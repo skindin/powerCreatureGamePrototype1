@@ -2,13 +2,6 @@ import { GameObject } from "../GameObject.js";
 import { ConsumableModule } from "../ConsumableModule.js";
 import { RollModule } from "../RollModule.js";
 import { GunModule } from "../GunModule.js";
-import { RollMovementModule } from "../../character/RollMovementModule.js";
-import { WalkingModule } from "../../character/WalkingModule.js";
-import { LocomotionStanceModule } from "../../character/LocomotionStanceModule.js";
-import { EnergyGrowthModule } from "../../character/EnergyGrowthModule.js";
-import { VomitModule } from "../../character/VomitModule.js";
-import { FlightModule } from "../../character/FlightModule.js";
-import { TelekinesisModule } from "../../character/TelekinesisModule.js";
 import { Prefab } from "./Prefab.js";
 import { Arena } from "../Arena.js";
 import { Character } from "../../character/Character.js";
@@ -168,11 +161,139 @@ export class PrefabManager {
       id: "archetype_player",
       name: "Laser Goat",
       color: "#f59e0b",
-      colliderRadius: 0.44,
-      mass: 1.2,
+      colliderRadius: 0.42,
+      mass: 1.35,
       strength: 1.0,
     });
-    playerArchetype.bounceMod = 0.15;
+    applyCharacterConfig(playerArchetype, {
+      id: "archetype_player",
+      name: "Laser Goat",
+      prefabId: "prefab_player",
+      color: "#f59e0b",
+      mass: 1.35,
+      colliderRadius: 0.42,
+      bounceMod: 0.15,
+      verticalBounce: false,
+      bounceModule: { enabled: true, bounceMod: 0.15, verticalBounce: false },
+      hasHealth: true,
+      healthModule: {
+        enabled: true,
+        maxHp: 115,
+        currentHp: 115,
+        naturalHealRate: 2.5,
+        joulesPerHp: 70,
+        hpPerJoule: 70,
+        maxPower: 400,
+        consumesEnergy: true,
+        allowPartialPower: true,
+      },
+      hasDamageSolverModule: true,
+      damageSolverModule: {
+        enabled: true,
+        impactSusceptibility: 0.9,
+        piercingMultiplier: 0.95,
+        minShockThreshold: 4,
+        selfImpactWeight: 0,
+      },
+      hasEnergyPool: true,
+      energyPool: {
+        enabled: true,
+        staminaCapacity: 9000,
+        currentStamina: 9000,
+        staminaRegenRate: 1200,
+        regenStaminaWhileUsingEnergy: true,
+        energyPoolCapacity: 22000,
+        currentEnergy: 22000,
+        muscleEfficiency: 0.25,
+        infiniteEnergy: false,
+        debugAutoRefillOnEmpty: false,
+      },
+      hasLaser: true,
+      laserModule: {
+        enabled: true,
+        maxRange: 15,
+        damageRate: 45,
+        thickness: 0.42,
+        maxPower: 2500,
+        allowPartialPower: true,
+      },
+      hasClimbing: true,
+      climbingModule: {
+        enabled: true,
+        climbSpeed: 4.8,
+        maxAdhesion: 28,
+        maxPower: 750,
+        horizontalClimb: true,
+        consumesEnergy: true,
+        allowPartialPower: true,
+      },
+      hasWalking: true,
+      walkingModule: {
+        enabled: true,
+        maxWalkForce: 40,
+        maxWalkSpeed: 5.8,
+        sprintSpeed: 9.2,
+        maxWalkPower: 320,
+        maxSprintPower: 650,
+        canSprint: true,
+        walkInAir: true,
+        walkConsumesEnergy: false,
+        walkAllowPartialPower: false,
+        sprintConsumesEnergy: true,
+        sprintAllowPartialPower: true,
+        airFriction: 1,
+      },
+      hasJump: true,
+      jumpModule: {
+        enabled: true,
+        jumpImpulse: 21,
+        maxInitialSpeed: 10.5,
+        jumpPowerCapacity: 1100,
+        jumpConsumesEnergy: true,
+        jumpAllowPartialPower: false,
+        jumpRequireNonPositiveVelocity: true,
+      },
+      hasMelee: true,
+      meleeModule: {
+        enabled: true,
+        impactForce: 95,
+        maxPower: 450,
+        punchFrequency: 2.2,
+        reach: 1.1,
+        width: 0.75,
+        allowPartialPower: true,
+      },
+      hasThrow: true,
+      throwModule: {
+        enabled: true,
+        throwForce: 28,
+        throwPowerCapacity: 750,
+        maxPower: 750,
+        maxThrowSpeed: 28,
+        maxThrowHeight: 5,
+        consumesEnergy: true,
+      },
+      hasGrapple: true,
+      grappleModule: {
+        enabled: true,
+        grappleReach: 1.25,
+        shoveImpulse: 14,
+        breakoutDistanceRatio: 1.4,
+        maxPower: 700,
+        consumesEnergy: true,
+        allowPartialPower: false,
+      },
+      hasConsume: true,
+      consumeModule: {
+        enabled: true,
+        consumptionSpeedMultiplier: 2,
+        acceptedTags: ["food"],
+      },
+    });
+    if (playerArchetype.energyPool) {
+      playerArchetype.energyPool.baseMaxEnergyProp.set(22000, playerArchetype.properties);
+      playerArchetype.energyPool.baseMaxStaminaProp.set(9000, playerArchetype.properties);
+    }
 
     const playerPrefab = new Prefab({
       id: "prefab_player",
@@ -181,6 +302,7 @@ export class PrefabManager {
       archetype: playerArchetype,
     });
 
+    playerArchetype.prefabId = "prefab_player";
     playerArchetype.controlSchema = JSON.parse(JSON.stringify(DefaultControlSchema));
     playerPrefab.controlSchema = JSON.parse(JSON.stringify(DefaultControlSchema));
     this.prefabs.set(playerPrefab.id, playerPrefab);
@@ -191,44 +313,158 @@ export class PrefabManager {
       name: "Speed Ball",
       color: "#38bdf8",
       colliderRadius: 0.44,
-      mass: 1.2,
+      mass: 2.2,
       strength: 1.0,
     });
-    speedBallArchetype.bounceMod = 0.85;
-    if (speedBallArchetype.bounceModule) {
-      speedBallArchetype.bounceModule.bounceMod = 0.85;
-      speedBallArchetype.bounceModule.verticalBounce = true;
+    applyCharacterConfig(speedBallArchetype, {
+      id: "archetype_speed_ball",
+      name: "Speed Ball",
+      prefabId: "prefab_speed_ball",
+      color: "#38bdf8",
+      mass: 2.2,
+      colliderRadius: 0.44,
+      bounceMod: 0.85,
+      verticalBounce: true,
+      bounceModule: { enabled: true, bounceMod: 0.85, verticalBounce: true },
+      hasHealth: true,
+      healthModule: {
+        enabled: true,
+        maxHp: 120,
+        currentHp: 120,
+        naturalHealRate: 2.0,
+        joulesPerHp: 75,
+        hpPerJoule: 75,
+        maxPower: 400,
+        consumesEnergy: true,
+        allowPartialPower: true,
+      },
+      hasDamageSolverModule: true,
+      damageSolverModule: {
+        enabled: true,
+        impactSusceptibility: 0.75,
+        piercingMultiplier: 1.15,
+        minShockThreshold: 7,
+        selfImpactWeight: 0.85,
+      },
+      hasEnergyPool: true,
+      energyPool: {
+        enabled: true,
+        staminaCapacity: 14000,
+        currentStamina: 14000,
+        staminaRegenRate: 1350,
+        regenStaminaWhileUsingEnergy: true,
+        energyPoolCapacity: 24000,
+        currentEnergy: 24000,
+        muscleEfficiency: 0.25,
+        infiniteEnergy: false,
+        debugAutoRefillOnEmpty: false,
+      },
+      hasRollModule: true,
+      rollModule: {
+        enabled: true,
+        rollResistance: 0.06,
+        bumpyRollEnabled: false,
+        bumpiness: 0,
+      },
+      hasRollMovement: true,
+      rollMovementModule: {
+        enabled: true,
+        baseAcceleration: 24,
+        sprintAcceleration: 48,
+        maxRollSpeed: 18,
+        maxSprintSpeed: 28,
+        enforceMaxRollSpeed: true,
+        enforceMaxSprintSpeed: true,
+        brakeDeceleration: 60,
+        freeRollResistance: 0.06,
+        brakeRollResistance: 10,
+        antiDriftResistance: 11,
+        rollPowerCapacity: 700,
+        sprintPowerCapacity: 1700,
+        brakePowerCapacity: 400,
+        consumesEnergy: true,
+        allowPartialPower: true,
+        sprintConsumesEnergy: true,
+        sprintAllowPartialPower: true,
+        brakeConsumesEnergy: false,
+        brakeAllowPartialPower: true,
+      },
+      hasLocomotionStance: true,
+      locomotionStanceModule: {
+        enabled: true,
+        activeMode: "roll",
+        supportedModes: ["roll", "walk"],
+        canWalkWhileRolling: false,
+      },
+      hasWalking: true,
+      walkingModule: {
+        enabled: true,
+        maxWalkForce: 30,
+        maxWalkSpeed: 3.0,
+        sprintSpeed: 8.06,
+        canSprint: false,
+        walkInAir: true,
+        walkConsumesEnergy: false,
+        walkAllowPartialPower: false,
+        sprintConsumesEnergy: true,
+        sprintAllowPartialPower: true,
+        maxWalkPower: 300,
+        maxSprintPower: 500,
+        airFriction: 1,
+      },
+      hasJump: true,
+      jumpModule: {
+        enabled: true,
+        jumpImpulse: 22,
+        maxInitialSpeed: 11.0,
+        jumpPowerCapacity: 1100,
+        jumpConsumesEnergy: true,
+        jumpAllowPartialPower: false,
+        jumpRequireNonPositiveVelocity: true,
+      },
+      hasMelee: true,
+      meleeModule: {
+        enabled: true,
+        impactForce: 75,
+        maxPower: 350,
+        punchFrequency: 2.0,
+        reach: 1.0,
+        width: 0.7,
+        allowPartialPower: true,
+      },
+      hasThrow: true,
+      throwModule: {
+        enabled: true,
+        throwForce: 24,
+        throwPowerCapacity: 650,
+        maxPower: 650,
+        maxThrowSpeed: 24,
+        maxThrowHeight: 5,
+        consumesEnergy: true,
+      },
+      hasGrapple: true,
+      grappleModule: {
+        enabled: true,
+        grappleReach: 1.2,
+        shoveImpulse: 14,
+        breakoutDistanceRatio: 1.4,
+        maxPower: 650,
+        consumesEnergy: true,
+        allowPartialPower: false,
+      },
+      hasConsume: true,
+      consumeModule: {
+        enabled: true,
+        consumptionSpeedMultiplier: 2,
+        acceptedTags: ["food"],
+      },
+      hasLaser: false,
+      hasClimbing: false,
+    });
+    if (speedBallArchetype.energyPool) {
+      speedBallArchetype.energyPool.baseMaxEnergyProp.set(24000, speedBallArchetype.properties);
+      speedBallArchetype.energyPool.baseMaxStaminaProp.set(14000, speedBallArchetype.properties);
     }
-    speedBallArchetype.walkingModule = new WalkingModule({
-      walkConsumesEnergy: false,
-      walkAllowPartialPower: false,
-      sprintConsumesEnergy: true,
-      sprintAllowPartialPower: true,
-    });
-    speedBallArchetype.laserModule = null;
-    speedBallArchetype.rollModule = new RollModule({
-      rollResistance: 0.08,
-      bumpyRollEnabled: false,
-      bumpiness: 0,
-    });
-    speedBallArchetype.rollMovementModule = new RollMovementModule({
-      baseAcceleration: 22.0,
-      sprintAcceleration: 45.0,
-      maxRollSpeed: 18.0,
-      maxSprintSpeed: 32.0,
-      freeRollResistance: 0.08,
-      brakeRollResistance: 2.5,
-      antiDriftResistance: 5.0,
-      rollConsumesEnergy: true,
-      rollAllowPartialPower: true,
-    });
-    speedBallArchetype.rollMovementModule.registerProperties(speedBallArchetype.properties);
-    speedBallArchetype.locomotionStanceModule = new LocomotionStanceModule({
-      activeMode: "roll",
-      supportedModes: ["roll", "walk"],
-      canWalkWhileRolling: false,
-      enabled: true,
-    });
 
     speedBallArchetype.prefabId = "prefab_speed_ball";
     speedBallArchetype.controlSchema = JSON.parse(JSON.stringify(SpeedBallControlSchema));
@@ -282,66 +518,200 @@ export class PrefabManager {
     });
     this.prefabs.set(fighterPrefab.id, fighterPrefab);
 
-    // 🧬 Default "Bulker" character prefab (Scale With Energy + Projectile Vomit, Goat base stats, no climbing)
+    // 🧬 Default "Bulker" character prefab (Scale With Energy + Projectile Vomit + Heavy Brawler, no laser/climbing)
     const growerArchetype = new Character({
       id: "archetype_grower_character",
       name: "Bulker",
       color: "#10b981",
       colliderRadius: 0.44,
-      mass: 1.2,
+      mass: 1.4,
     });
-    growerArchetype.bounceMod = 0.15;
-    growerArchetype.climbingModule = null;
-    if (growerArchetype.energyPool) {
-      growerArchetype.energyPool.maxEnergyProp.set(20000, growerArchetype.properties);
-      growerArchetype.energyPool.currentEnergyProp.set(6667, growerArchetype.properties);
-      growerArchetype.energyPool.maxStaminaProp.set(10000, growerArchetype.properties);
-      growerArchetype.energyPool.staminaRegenRateProp.set(1000, growerArchetype.properties);
-      growerArchetype.energyPool.currentStaminaProp.set(5000, growerArchetype.properties);
-    }
-    growerArchetype.energyGrowthModule = new EnergyGrowthModule({
-      enabled: true,
-      minScaleMultiplier: 0.5,
-      maxScaleMultiplier: 2.0,
-      startingScaleMultiplier: 1.0,
-      scaleMass: true,
-      scaleCollider: true,
-      scaleSprite: true,
-      autoScaleReachWithCollider: true,
-      baseValues: {
-        mass: 1.2,
-        colliderRadius: 0.44,
-        pickupReach: 1.3,
-        grappleReach: 1.3,
-        shoveImpulse: 16.0,
-        "walk.maxWalkForce": 35,
-        "walk.maxWalkSpeed": 5.2,
-        "walk.maxSprintSpeed": 8.06,
-        "walk.maxWalkPower": 300,
-        "walk.maxSprintPower": 500,
-        "jump.jumpStrength": 18.5,
-        "jump.maxPower": 1200,
-        "throw.maxPower": 1200,
-        "throw.maxThrowSpeed": 69,
-        "melee.maxForce": 350,
-        "melee.maxPower": 500,
-        "melee.reach": 1.2,
-        "melee.width": 0.8,
-        "laser.damageRate": 25,
-        "laser.maxPower": 2000,
-        "health.maxHealth": 100,
-        "stamina.maxStamina": 10000,
-        "stamina.regenRate": 1000,
+    applyCharacterConfig(growerArchetype, {
+      id: "archetype_grower_character",
+      name: "Bulker",
+      prefabId: "prefab_grower_character",
+      color: "#10b981",
+      mass: 1.4,
+      colliderRadius: 0.44,
+      bounceMod: 0.2,
+      verticalBounce: false,
+      bounceModule: { enabled: true, bounceMod: 0.2, verticalBounce: false },
+      hasLaser: false,
+      hasClimbing: false,
+      hasHealth: true,
+      healthModule: {
+        enabled: true,
+        maxHp: 115,
+        currentHp: 115,
+        naturalHealRate: 3.0,
+        joulesPerHp: 60,
+        hpPerJoule: 60,
+        maxPower: 500,
+        consumesEnergy: true,
+        allowPartialPower: true,
+      },
+      hasDamageSolverModule: true,
+      damageSolverModule: {
+        enabled: true,
+        impactSusceptibility: 0.85,
+        piercingMultiplier: 0.9,
+        minShockThreshold: 5,
+        selfImpactWeight: 0,
+      },
+      hasEnergyPool: true,
+      energyPool: {
+        enabled: true,
+        staminaCapacity: 11000,
+        currentStamina: 11000,
+        staminaRegenRate: 1100,
+        regenStaminaWhileUsingEnergy: true,
+        energyPoolCapacity: 42000,
+        currentEnergy: 12133,
+        muscleEfficiency: 0.25,
+        infiniteEnergy: false,
+        debugAutoRefillOnEmpty: false,
+      },
+      hasWalking: true,
+      walkingModule: {
+        enabled: true,
+        maxWalkForce: 42,
+        maxWalkSpeed: 5.0,
+        sprintSpeed: 7.8,
+        canSprint: true,
+        walkInAir: true,
+        walkConsumesEnergy: false,
+        walkAllowPartialPower: false,
+        sprintConsumesEnergy: true,
+        sprintAllowPartialPower: true,
+        maxWalkPower: 350,
+        maxSprintPower: 650,
+        airFriction: 1,
+      },
+      hasJump: true,
+      jumpModule: {
+        enabled: true,
+        jumpImpulse: 22,
+        maxInitialSpeed: 9.8,
+        jumpPowerCapacity: 1200,
+        jumpConsumesEnergy: true,
+        jumpAllowPartialPower: false,
+        jumpRequireNonPositiveVelocity: true,
+      },
+      hasMelee: true,
+      meleeModule: {
+        enabled: true,
+        impactForce: 135,
+        maxPower: 750,
+        punchFrequency: 2.4,
+        reach: 1.25,
+        width: 0.9,
+        allowPartialPower: true,
+      },
+      hasGrapple: true,
+      grappleModule: {
+        enabled: true,
+        grappleReach: 1.35,
+        shoveImpulse: 20,
+        breakoutDistanceRatio: 1.45,
+        maxPower: 1100,
+        consumesEnergy: true,
+        allowPartialPower: false,
+      },
+      hasPickup: true,
+      pickupModule: {
+        enabled: true,
+        pickupReach: 1.35,
+        maxPower: 300,
+        consumesEnergy: false,
+        allowPartialPower: false,
+      },
+      hasThrow: true,
+      throwModule: {
+        enabled: true,
+        throwForce: 36,
+        throwPowerCapacity: 1100,
+        maxPower: 1100,
+        maxThrowSpeed: 36,
+        maxThrowHeight: 5,
+        consumesEnergy: true,
+      },
+      hasConsume: true,
+      consumeModule: {
+        enabled: true,
+        consumptionSpeedMultiplier: 3.0,
+        acceptedTags: ["food"],
+      },
+      hasVomit: true,
+      vomitModule: {
+        enabled: true,
+        energyPerGlob: 2200,
+        minRemainingEnergyFloor: 500,
+        launchSpeed: 15,
+        launchVerticalSpeed: 5.0,
+        cooldownSeconds: 0.3,
+        recoilMultiplier: 1.35,
+        globColor: "#84cc16",
+        consumableTag: "food",
+        consumeRateWatts: 1800,
+      },
+      hasEnergyGrowth: true,
+      energyGrowthModule: {
+        enabled: true,
+        minScaleMultiplier: 0.5,
+        maxScaleMultiplier: 2.75,
+        startingScaleMultiplier: 1.15,
+        scaleMass: true,
+        scaleCollider: true,
+        scaleSprite: true,
+        autoScaleReachWithCollider: true,
+        baseValues: {
+          mass: 1.4,
+          colliderRadius: 0.44,
+          pickupReach: 1.35,
+          grappleReach: 1.35,
+          "grapple.shoveImpulse": 20,
+          "walk.maxWalkForce": 42,
+          "walk.maxWalkSpeed": 5.0,
+          "walk.maxSprintSpeed": 7.8,
+          "walk.maxWalkPower": 350,
+          "walk.maxSprintPower": 650,
+          "jump.jumpStrength": 22,
+          "jump.maxPower": 1200,
+          "throw.maxPower": 1100,
+          "throw.maxThrowSpeed": 36,
+          "melee.maxForce": 135,
+          "melee.maxPower": 750,
+          "melee.reach": 1.25,
+          "melee.width": 0.9,
+          "health.maxHealth": 115,
+          "stamina.maxStamina": 11000,
+          "stamina.regenRate": 1100,
+          "vomit.energyPerGlob": 2200,
+          "vomit.launchSpeed": 15,
+        },
+        scaledProperties: [
+          { propertyKey: "walk.maxWalkForce", key: "walk.maxWalkForce", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
+          { propertyKey: "walk.maxWalkPower", key: "walk.maxWalkPower", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
+          { propertyKey: "walk.maxSprintPower", key: "walk.maxSprintPower", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
+          { propertyKey: "jump.jumpStrength", key: "jump.jumpStrength", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
+          { propertyKey: "jump.maxPower", key: "jump.maxPower", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
+          { propertyKey: "throw.maxPower", key: "throw.maxPower", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
+          { propertyKey: "grapple.shoveImpulse", key: "grapple.shoveImpulse", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
+          { propertyKey: "melee.maxForce", key: "melee.maxForce", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
+          { propertyKey: "melee.maxPower", key: "melee.maxPower", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
+          { propertyKey: "melee.reach", key: "melee.reach", enabled: true, curveMode: "cbrt", curve: "cbrt", rateMultiplier: 1, customExponent: 1 },
+          { propertyKey: "melee.width", key: "melee.width", enabled: true, curveMode: "cbrt", curve: "cbrt", rateMultiplier: 1, customExponent: 1 },
+          { propertyKey: "health.maxHealth", key: "health.maxHealth", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
+          { propertyKey: "stamina.maxStamina", key: "stamina.maxStamina", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
+          { propertyKey: "stamina.regenRate", key: "stamina.regenRate", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
+          { propertyKey: "vomit.energyPerGlob", key: "vomit.energyPerGlob", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
+        ],
       },
     });
-    growerArchetype.vomitModule = new VomitModule({
-      enabled: true,
-      energyPerGlob: 2000,
-      launchSpeed: 11.0,
-      cooldownSeconds: 0.35,
-      globColor: "#84cc16",
-      consumeRateWatts: 1000,
-    });
+    if (growerArchetype.energyPool) {
+      growerArchetype.energyPool.baseMaxEnergyProp.set(42000, growerArchetype.properties);
+      growerArchetype.energyPool.baseMaxStaminaProp.set(11000, growerArchetype.properties);
+    }
     growerArchetype.prefabId = "prefab_grower_character";
 
     const growerSchema = JSON.parse(JSON.stringify(DefaultControlSchema));
@@ -402,57 +772,130 @@ export class PrefabManager {
       id: "archetype_flyer_character",
       name: "Telepath Hummingbird",
       color: "#a855f7",
-      colliderRadius: 0.38,
-      mass: 0.75,
+      colliderRadius: 0.36,
+      mass: 0.65,
       strength: 1.0,
     });
-    flyerArchetype.bounceMod = 0.15;
-    flyerArchetype.climbingModule = null;
-    flyerArchetype.jumpModule = null;
-    flyerArchetype.pickupModule = null;
-    flyerArchetype.grappleModule = null;
-    flyerArchetype.laserModule = null;
-    if (flyerArchetype.walkingModule) {
-      flyerArchetype.walkingModule.walkInAir = false;
-      flyerArchetype.walkingModule.walkConsumesEnergy = true;
-      flyerArchetype.walkingModule.sprintConsumesEnergy = true;
-      flyerArchetype.walkingModule.consumesEnergy = true;
-      flyerArchetype.walkingModule.maxWalkSpeedProp.set(4.5, flyerArchetype.properties);
-    }
+    applyCharacterConfig(flyerArchetype, {
+      id: "archetype_flyer_character",
+      name: "Telepath Hummingbird",
+      prefabId: "prefab_flyer_character",
+      color: "#a855f7",
+      mass: 0.65,
+      colliderRadius: 0.36,
+      bounceMod: 0.15,
+      verticalBounce: true,
+      bounceModule: { enabled: true, bounceMod: 0.15, verticalBounce: true },
+      hasJump: false,
+      hasPickup: false,
+      hasGrapple: false,
+      hasClimbing: false,
+      hasLaser: false,
+      hasWalking: true,
+      walkingModule: {
+        enabled: false,
+        maxWalkForce: 35,
+        maxWalkSpeed: 4.5,
+        sprintSpeed: 8.06,
+        canSprint: true,
+        walkInAir: false,
+        walkConsumesEnergy: true,
+        walkAllowPartialPower: false,
+        sprintConsumesEnergy: true,
+        sprintAllowPartialPower: true,
+        maxWalkPower: 300,
+        maxSprintPower: 500,
+        airFriction: 1,
+      },
+      hasMelee: true,
+      meleeModule: {
+        enabled: false,
+        impactForce: 350,
+        maxPower: 2000,
+        punchFrequency: 4,
+        reach: 1.2,
+        width: 0.8,
+        allowPartialPower: true,
+      },
+      hasHealth: true,
+      healthModule: {
+        enabled: true,
+        maxHp: 85,
+        currentHp: 85,
+        naturalHealRate: 2.0,
+        joulesPerHp: 75,
+        hpPerJoule: 75,
+        maxPower: 350,
+        consumesEnergy: true,
+        allowPartialPower: true,
+      },
+      hasDamageSolverModule: true,
+      damageSolverModule: {
+        enabled: true,
+        impactSusceptibility: 1.05,
+        piercingMultiplier: 1.05,
+        minShockThreshold: 3,
+        selfImpactWeight: 0,
+      },
+      hasEnergyPool: true,
+      energyPool: {
+        enabled: true,
+        staminaCapacity: 18000,
+        currentStamina: 18000,
+        staminaRegenRate: 1800,
+        regenStaminaWhileUsingEnergy: true,
+        energyPoolCapacity: 48000,
+        currentEnergy: 48000,
+        muscleEfficiency: 0.25,
+        infiniteEnergy: false,
+        debugAutoRefillOnEmpty: false,
+      },
+      hasFlight: true,
+      flightModule: {
+        enabled: true,
+        maxPower: 2800,
+        maxHorizontalSpeed: 9.5,
+        maxAscentSpeed: 6.2,
+        maxSinkSpeed: 6.5,
+        maxFlightAltitude: 5.5,
+        groundAnchorRange: 5.5,
+        stability: 0.92,
+        consumesEnergy: true,
+        allowPartialPower: true,
+      },
+      hasTelekinesis: true,
+      telekinesisModule: {
+        enabled: true,
+        maxPower: 2800,
+        telekinesisReach: 7.5,
+        maxMoveSpeed: 13.5,
+        holdHoverHeight: 0.65,
+        groundAnchorRange: 5.5,
+        stability: 0.9,
+        consumesEnergy: true,
+        allowPartialPower: true,
+      },
+      hasThrow: true,
+      throwModule: {
+        enabled: true,
+        throwForce: 38,
+        throwPowerCapacity: 1100,
+        maxPower: 1100,
+        maxThrowSpeed: 38,
+        maxThrowHeight: 5,
+        consumesEnergy: true,
+      },
+      hasConsume: true,
+      consumeModule: {
+        enabled: true,
+        consumptionSpeedMultiplier: 1.5,
+        acceptedTags: ["food"],
+      },
+    });
     if (flyerArchetype.energyPool) {
-      flyerArchetype.energyPool.baseMaxEnergyProp.set(75000, flyerArchetype.properties);
-      flyerArchetype.energyPool.maxEnergyProp.set(75000, flyerArchetype.properties);
-      flyerArchetype.energyPool.currentEnergyProp.set(75000, flyerArchetype.properties);
-      flyerArchetype.energyPool.baseMaxStaminaProp.set(40000, flyerArchetype.properties);
-      flyerArchetype.energyPool.maxStaminaProp.set(40000, flyerArchetype.properties);
-      flyerArchetype.energyPool.staminaRegenRateProp.set(4500, flyerArchetype.properties);
-      flyerArchetype.energyPool.currentStaminaProp.set(40000, flyerArchetype.properties);
+      flyerArchetype.energyPool.baseMaxEnergyProp.set(48000, flyerArchetype.properties);
+      flyerArchetype.energyPool.baseMaxStaminaProp.set(18000, flyerArchetype.properties);
     }
-    flyerArchetype.flightModule = new FlightModule({
-      enabled: true,
-      maxPower: 3000.0,
-      maxHorizontalSpeed: 8.5,
-      maxAscentSpeed: 5.5,
-      maxSinkSpeed: 5.5,
-      maxFlightAltitude: 5.0,
-      groundAnchorRange: 5.0,
-      stability: 0.9,
-      consumesEnergy: true,
-      allowPartialPower: true,
-    });
-    flyerArchetype.flightModule.registerProperties(flyerArchetype.properties);
-    flyerArchetype.telekinesisModule = new TelekinesisModule({
-      enabled: true,
-      maxPower: 2400.0,
-      telekinesisReach: 6.5,
-      maxMoveSpeed: 12.0,
-      holdHoverHeight: 0.65,
-      groundAnchorRange: 5.0,
-      stability: 0.85,
-      consumesEnergy: true,
-      allowPartialPower: true,
-    });
-    flyerArchetype.telekinesisModule.registerProperties(flyerArchetype.properties);
     flyerArchetype.prefabId = "prefab_flyer_character";
 
     const flyerSchema = JSON.parse(JSON.stringify(SkyKestrelControlSchema));

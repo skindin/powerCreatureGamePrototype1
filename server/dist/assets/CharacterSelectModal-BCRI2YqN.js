@@ -142,14 +142,14 @@ const _CharacterSelectModal = class _CharacterSelectModal {
           <div style="font-size: 3.5rem; margin-bottom: 8px; filter: drop-shadow(0 2px 8px rgba(245, 158, 11, 0.4));">🐐</div>
           <h3 style="margin: 0 0 6px; font-size: 1.35rem; color: #fbbf24; font-weight: 700;">Laser Goat</h3>
           <div style="font-size: 0.76rem; color: #cbd5e1; margin-bottom: 14px; line-height: 1.35;">
-            Ground trotting beast with foot friction, high grip, and high-power thermal laser beam.
+            Agile wall-climbing skirmisher with foot grip and a sustained high-power thermal laser beam.
           </div>
           <div style="display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: auto; font-size: 0.75rem; text-align: left;">
             <div style="background: rgba(15, 23, 42, 0.6); padding: 5px 8px; border-radius: 6px; color: #fde68a;">
               <span style="font-weight: 600;">Drive:</span> Ground Locomotion
             </div>
             <div style="background: rgba(15, 23, 42, 0.6); padding: 5px 8px; border-radius: 6px; color: #fde68a;">
-              <span style="font-weight: 600;">Weapon:</span> Thermal Laser Beam
+              <span style="font-weight: 600;">Abilities:</span> Thermal Laser Beam &amp; Wall Climbing
             </div>
             <div style="background: rgba(15, 23, 42, 0.6); padding: 5px 8px; border-radius: 6px; color: #fde68a;">
               <span style="font-weight: 600;">Bounciness:</span> Low (0.15)
@@ -188,14 +188,14 @@ const _CharacterSelectModal = class _CharacterSelectModal {
           <div style="font-size: 3.5rem; margin-bottom: 8px; filter: drop-shadow(0 2px 8px rgba(56, 189, 248, 0.4));">⚡</div>
           <h3 style="margin: 0 0 6px; font-size: 1.35rem; color: #38bdf8; font-weight: 700;">Speed Ball</h3>
           <div style="font-size: 0.76rem; color: #cbd5e1; margin-bottom: 14px; line-height: 1.35;">
-            Spherical speedster driven by torque. Keeps rolling endlessly with low resistance until active brake.
+            Heavy spherical juggernaut driven by roll torque. Slams foes at high speed and rebounds effortlessly.
           </div>
           <div style="display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: auto; font-size: 0.75rem; text-align: left;">
             <div style="background: rgba(15, 23, 42, 0.6); padding: 5px 8px; border-radius: 6px; color: #bae6fd;">
               <span style="font-weight: 600;">Drive:</span> 3D Angular Roll Torque
             </div>
             <div style="background: rgba(15, 23, 42, 0.6); padding: 5px 8px; border-radius: 6px; color: #bae6fd;">
-              <span style="font-weight: 600;">Momentum:</span> Continuous Free Roll
+              <span style="font-weight: 600;">Combat:</span> High-Speed Ramming &amp; Free Roll
             </div>
             <div style="background: rgba(15, 23, 42, 0.6); padding: 5px 8px; border-radius: 6px; color: #bae6fd;">
               <span style="font-weight: 600;">Bounciness:</span> Ultra Bouncy (0.85)
@@ -238,10 +238,10 @@ const _CharacterSelectModal = class _CharacterSelectModal {
           </div>
           <div style="display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: auto; font-size: 0.75rem; text-align: left;">
             <div style="background: rgba(15, 23, 42, 0.6); padding: 5px 8px; border-radius: 6px; color: #a7f3d0;">
-              <span style="font-weight: 600;">Growth:</span> Scale With Energy (0.5x – 2.0x)
+              <span style="font-weight: 600;">Growth:</span> Scale With Energy (0.5x – 2.75x)
             </div>
             <div style="background: rgba(15, 23, 42, 0.6); padding: 5px 8px; border-radius: 6px; color: #a7f3d0;">
-              <span style="font-weight: 600;">Ability:</span> Projectile Vomit (Key V)
+              <span style="font-weight: 600;">Combat:</span> Heavy Melee &amp; Projectile Vomit
             </div>
             <div style="background: rgba(15, 23, 42, 0.6); padding: 5px 8px; border-radius: 6px; color: #a7f3d0;">
               <span style="font-weight: 600;">Scaling:</span> Mass, Size, Reach & Power
@@ -284,13 +284,13 @@ const _CharacterSelectModal = class _CharacterSelectModal {
           </div>
           <div style="display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: auto; font-size: 0.75rem; text-align: left;">
             <div style="background: rgba(15, 23, 42, 0.6); padding: 5px 8px; border-radius: 6px; color: #e9d5ff;">
-              <span style="font-weight: 600;">Flight:</span> Space (Up) / C (0 W Glide) / G (Off)
+              <span style="font-weight: 600;">Flight:</span> Agile 3D Flight &amp; 0 W Glide
             </div>
             <div style="background: rgba(15, 23, 42, 0.6); padding: 5px 8px; border-radius: 6px; color: #e9d5ff;">
-              <span style="font-weight: 600;">Telekinesis:</span> Remote Grab, Move & Fling
+              <span style="font-weight: 600;">Telekinesis:</span> Remote Grab, Fling &amp; Gun Fire
             </div>
             <div style="background: rgba(15, 23, 42, 0.6); padding: 5px 8px; border-radius: 6px; color: #e9d5ff;">
-              <span style="font-weight: 600;">Remote Gun:</span> Right-Click Fires Held Gun
+              <span style="font-weight: 600;">Profile:</span> Lightweight Aerial Glass Cannon (85 HP)
             </div>
           </div>
           <button class="select-btn" style="

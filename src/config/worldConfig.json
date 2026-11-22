@@ -975,34 +975,34 @@
     "collisionMode": "dynamic"
   },
   "player": {
-    "name": "Speed Ball",
+    "name": "Laser Goat",
     "prefabId": "prefab_player",
-    "color": "#38bdf8",
-    "mass": 1.65,
-    "colliderRadius": 0.44,
+    "color": "#f59e0b",
+    "mass": 1.35,
+    "colliderRadius": 0.42,
     "hasWalking": true,
     "walkingModule": {
       "walkInAir": true,
       "canSprint": true,
-      "maxWalkForce": 35,
-      "maxWalkSpeed": 5.2,
-      "sprintSpeed": 8.06,
-      "walkPowerCapacity": 400,
-      "sprintPowerCapacity": 1200,
+      "maxWalkForce": 40,
+      "maxWalkSpeed": 5.8,
+      "sprintSpeed": 9.2,
+      "walkPowerCapacity": 320,
+      "sprintPowerCapacity": 650,
       "airFriction": 1,
       "walkConsumesEnergy": false,
       "walkAllowPartialPower": false,
       "sprintConsumesEnergy": true,
       "sprintAllowPartialPower": true,
-      "maxWalkPower": 300,
-      "maxSprintPower": 500,
+      "maxWalkPower": 320,
+      "maxSprintPower": 650,
       "enabled": true
     },
     "hasJump": true,
     "jumpModule": {
-      "jumpImpulse": 18.5,
-      "maxInitialSpeed": 9.67,
-      "jumpPowerCapacity": 1200,
+      "jumpImpulse": 21,
+      "maxInitialSpeed": 10.5,
+      "jumpPowerCapacity": 1100,
       "jumpConsumesEnergy": true,
       "jumpAllowPartialPower": false,
       "enabled": true,
@@ -1010,63 +1010,64 @@
     },
     "hasThrow": true,
     "throwModule": {
-      "throwPowerCapacity": 1200,
-      "maxPower": 1200,
-      "maxThrowSpeed": 69,
-      "throwForce": 69,
+      "enabled": true,
+      "throwForce": 28,
+      "throwPowerCapacity": 750,
+      "maxPower": 750,
+      "maxThrowSpeed": 28,
       "maxThrowHeight": 5,
-      "consumesEnergy": true,
-      "enabled": true
+      "consumesEnergy": true
     },
     "hasHealth": true,
     "healthModule": {
-      "maxHp": 100,
-      "naturalHealRate": 2,
-      "joulesPerHp": 80,
-      "maxPower": 500,
-      "currentHp": 100,
-      "hpPerJoule": 80,
+      "enabled": true,
+      "maxHp": 115,
+      "currentHp": 115,
+      "naturalHealRate": 2.5,
+      "joulesPerHp": 70,
+      "hpPerJoule": 70,
+      "maxPower": 400,
       "consumesEnergy": true,
-      "allowPartialPower": true,
-      "enabled": true
+      "allowPartialPower": true
     },
     "hasEnergyPool": true,
     "energyPool": {
-      "staminaCapacity": 10000,
-      "staminaRegenRate": 1000,
-      "energyPoolCapacity": 20000,
-      "currentStamina": 10000,
-      "currentEnergy": 20000,
+      "enabled": true,
+      "staminaCapacity": 9000,
+      "currentStamina": 9000,
+      "staminaRegenRate": 1200,
+      "regenStaminaWhileUsingEnergy": true,
+      "energyPoolCapacity": 22000,
+      "currentEnergy": 22000,
       "muscleEfficiency": 0.25,
       "infiniteEnergy": false,
-      "debugAutoRefillOnEmpty": false,
-      "enabled": true
+      "debugAutoRefillOnEmpty": false
     },
     "hasMelee": true,
     "meleeModule": {
-      "impactForce": 350,
-      "maxPower": 500,
-      "allowPartialPower": true,
-      "punchFrequency": 4,
-      "reach": 1.2,
-      "width": 0.8,
-      "enabled": true
+      "enabled": true,
+      "impactForce": 95,
+      "maxPower": 450,
+      "punchFrequency": 2.2,
+      "reach": 1.1,
+      "width": 0.75,
+      "allowPartialPower": true
     },
     "hasLaser": true,
     "laserModule": {
-      "maxPower": 2000,
+      "enabled": true,
       "maxRange": 15,
-      "damageRate": 50,
-      "thickness": 0.4,
-      "allowPartialPower": true,
-      "enabled": true
+      "damageRate": 45,
+      "thickness": 0.42,
+      "maxPower": 2500,
+      "allowPartialPower": true
     },
     "damageSolverModule": {
-      "selfImpactWeight": 0,
-      "minShockThreshold": 0,
       "enabled": true,
-      "impactSusceptibility": 1,
-      "piercingMultiplier": 1
+      "impactSusceptibility": 0.9,
+      "piercingMultiplier": 0.95,
+      "minShockThreshold": 4,
+      "selfImpactWeight": 0
     },
     "id": "obj-a0git3s",
     "controlSchema": {
@@ -3523,7 +3524,7 @@
     },
     "hasConsume": true,
     "hasBounce": true,
-    "bounceMod": 0.4,
+    "bounceMod": 0.15,
     "verticalBounce": false,
     "hasRollModule": false,
     "rollModule": {
@@ -3555,31 +3556,31 @@
     },
     "climbingModule": {
       "enabled": true,
-      "climbSpeed": 3.5,
-      "maxAdhesion": 20,
-      "maxPower": 600,
+      "climbSpeed": 4.8,
+      "maxAdhesion": 28,
+      "maxPower": 750,
       "horizontalClimb": true,
       "consumesEnergy": true,
-      "allowPartialPower": false
+      "allowPartialPower": true
     },
     "hasWallEdgeAssist": true,
     "hasDamageAuraModule": false,
     "bounceModule": {
       "enabled": true,
-      "bounceMod": 0.4,
+      "bounceMod": 0.15,
       "verticalBounce": false
     },
     "hasRigidbody": true,
     "rigidbodyModule": {
       "enabled": true,
-      "mass": 1.65,
+      "mass": 1.35,
       "collisionMode": "dynamic",
       "hasVerticalVelocity": true
     },
     "hasCollider": true,
     "colliderModule": {
       "enabled": true,
-      "radius": 0.44
+      "radius": 0.42
     },
     "hasFriction": true,
     "frictionModule": {
@@ -3602,10 +3603,10 @@
     "hasGrapple": true,
     "grappleModule": {
       "enabled": true,
-      "grappleReach": 1.3,
-      "shoveImpulse": 16,
+      "grappleReach": 1.25,
+      "shoveImpulse": 14,
       "breakoutDistanceRatio": 1.4,
-      "maxPower": 1000,
+      "maxPower": 700,
       "consumesEnergy": true,
       "allowPartialPower": false
     },
@@ -5296,11 +5297,11 @@
       "icon": "🐐",
       "archetype": {
         "id": "obj-a0git3s",
-        "name": "Speed Ball",
+        "name": "Laser Goat",
         "prefabId": "prefab_player",
-        "color": "#38bdf8",
-        "mass": 1.65,
-        "colliderRadius": 0.44,
+        "color": "#f59e0b",
+        "mass": 1.35,
+        "colliderRadius": 0.42,
         "controlSchema": {
           "id": "default",
           "name": "Default (Action Context)",
@@ -7729,25 +7730,25 @@
         "hasWalking": true,
         "walkingModule": {
           "enabled": true,
-          "maxWalkForce": 35,
-          "maxWalkSpeed": 5.2,
-          "sprintSpeed": 8.06,
+          "maxWalkForce": 40,
+          "maxWalkSpeed": 5.8,
+          "sprintSpeed": 9.2,
           "canSprint": true,
           "walkInAir": true,
           "walkConsumesEnergy": false,
           "walkAllowPartialPower": false,
           "sprintConsumesEnergy": true,
           "sprintAllowPartialPower": true,
-          "maxWalkPower": 300,
-          "maxSprintPower": 500,
+          "maxWalkPower": 320,
+          "maxSprintPower": 650,
           "airFriction": 1
         },
         "hasJump": true,
         "jumpModule": {
           "enabled": true,
-          "jumpImpulse": 18.5,
-          "maxInitialSpeed": 9.67,
-          "jumpPowerCapacity": 1200,
+          "jumpImpulse": 21,
+          "maxInitialSpeed": 10.5,
+          "jumpPowerCapacity": 1100,
           "jumpConsumesEnergy": true,
           "jumpAllowPartialPower": false,
           "jumpRequireNonPositiveVelocity": true
@@ -7755,10 +7756,10 @@
         "hasThrow": true,
         "throwModule": {
           "enabled": true,
-          "throwForce": 69,
-          "throwPowerCapacity": 1200,
-          "maxPower": 1200,
-          "maxThrowSpeed": 69,
+          "throwForce": 28,
+          "throwPowerCapacity": 750,
+          "maxPower": 750,
+          "maxThrowSpeed": 28,
           "maxThrowHeight": 5,
           "consumesEnergy": true
         },
@@ -7773,32 +7774,32 @@
         "hasGrapple": true,
         "grappleModule": {
           "enabled": true,
-          "grappleReach": 1.3,
-          "shoveImpulse": 16,
+          "grappleReach": 1.25,
+          "shoveImpulse": 14,
           "breakoutDistanceRatio": 1.4,
-          "maxPower": 1000,
+          "maxPower": 700,
           "consumesEnergy": true,
           "allowPartialPower": false
         },
         "hasClimbing": true,
         "climbingModule": {
           "enabled": true,
-          "climbSpeed": 3.5,
-          "maxAdhesion": 20,
-          "maxPower": 600,
+          "climbSpeed": 4.8,
+          "maxAdhesion": 28,
+          "maxPower": 750,
           "horizontalClimb": true,
           "consumesEnergy": true,
-          "allowPartialPower": false
+          "allowPartialPower": true
         },
         "hasHealth": true,
         "healthModule": {
           "enabled": true,
-          "maxHp": 100,
-          "currentHp": 100,
-          "naturalHealRate": 2,
-          "joulesPerHp": 80,
-          "hpPerJoule": 80,
-          "maxPower": 500,
+          "maxHp": 115,
+          "currentHp": 115,
+          "naturalHealRate": 2.5,
+          "joulesPerHp": 70,
+          "hpPerJoule": 70,
+          "maxPower": 400,
           "consumesEnergy": true,
           "allowPartialPower": true
         },
@@ -7814,30 +7815,30 @@
         "laserModule": {
           "enabled": true,
           "maxRange": 15,
-          "damageRate": 50,
-          "thickness": 0.4,
-          "maxPower": 2000,
+          "damageRate": 45,
+          "thickness": 0.42,
+          "maxPower": 2500,
           "allowPartialPower": true
         },
         "hasMelee": true,
         "meleeModule": {
           "enabled": true,
-          "impactForce": 350,
-          "maxPower": 500,
-          "punchFrequency": 4,
-          "reach": 1.2,
-          "width": 0.8,
+          "impactForce": 95,
+          "maxPower": 450,
+          "punchFrequency": 2.2,
+          "reach": 1.1,
+          "width": 0.75,
           "allowPartialPower": true
         },
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
-          "staminaCapacity": 10000,
-          "staminaRegenRate": 1000,
+          "staminaCapacity": 9000,
+          "currentStamina": 9000,
+          "staminaRegenRate": 1200,
           "regenStaminaWhileUsingEnergy": true,
-          "energyPoolCapacity": 20000,
-          "currentStamina": 10000,
-          "currentEnergy": 20000,
+          "energyPoolCapacity": 22000,
+          "currentEnergy": 22000,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
           "debugAutoRefillOnEmpty": false
@@ -7852,30 +7853,30 @@
         "hasDamageSolverModule": true,
         "damageSolverModule": {
           "enabled": true,
-          "impactSusceptibility": 1,
-          "piercingMultiplier": 1,
-          "minShockThreshold": 0,
+          "impactSusceptibility": 0.9,
+          "piercingMultiplier": 0.95,
+          "minShockThreshold": 4,
           "selfImpactWeight": 0
         },
         "hasBounce": true,
-        "bounceMod": 0.4,
+        "bounceMod": 0.15,
         "verticalBounce": false,
         "bounceModule": {
           "enabled": true,
-          "bounceMod": 0.4,
+          "bounceMod": 0.15,
           "verticalBounce": false
         },
         "hasRigidbody": true,
         "rigidbodyModule": {
           "enabled": true,
-          "mass": 1.65,
+          "mass": 1.35,
           "collisionMode": "dynamic",
           "hasVerticalVelocity": true
         },
         "hasCollider": true,
         "colliderModule": {
           "enabled": true,
-          "radius": 0.44
+          "radius": 0.42
         },
         "hasFriction": true,
         "frictionModule": {
@@ -10335,7 +10336,7 @@
         "name": "Speed Ball",
         "prefabId": "prefab_speed_ball",
         "color": "#38bdf8",
-        "mass": 2.1,
+        "mass": 2.2,
         "colliderRadius": 0.44,
         "controlSchema": {
           "id": "default",
@@ -12628,7 +12629,7 @@
         "hasWalking": true,
         "walkingModule": {
           "enabled": true,
-          "maxWalkForce": 35,
+          "maxWalkForce": 30,
           "maxWalkSpeed": 3,
           "sprintSpeed": 8.06,
           "canSprint": false,
@@ -12644,9 +12645,9 @@
         "hasJump": true,
         "jumpModule": {
           "enabled": true,
-          "jumpImpulse": 18.5,
-          "maxInitialSpeed": 9.67,
-          "jumpPowerCapacity": 1200,
+          "jumpImpulse": 22,
+          "maxInitialSpeed": 11,
+          "jumpPowerCapacity": 1100,
           "jumpConsumesEnergy": true,
           "jumpAllowPartialPower": false,
           "jumpRequireNonPositiveVelocity": true
@@ -12654,10 +12655,10 @@
         "hasThrow": true,
         "throwModule": {
           "enabled": true,
-          "throwForce": 69,
-          "throwPowerCapacity": 1200,
-          "maxPower": 1200,
-          "maxThrowSpeed": 69,
+          "throwForce": 24,
+          "throwPowerCapacity": 650,
+          "maxPower": 650,
+          "maxThrowSpeed": 24,
           "maxThrowHeight": 5,
           "consumesEnergy": true
         },
@@ -12672,10 +12673,10 @@
         "hasGrapple": true,
         "grappleModule": {
           "enabled": true,
-          "grappleReach": 1.3,
-          "shoveImpulse": 16,
+          "grappleReach": 1.2,
+          "shoveImpulse": 14,
           "breakoutDistanceRatio": 1.4,
-          "maxPower": 1000,
+          "maxPower": 650,
           "consumesEnergy": true,
           "allowPartialPower": false
         },
@@ -12683,12 +12684,12 @@
         "hasHealth": true,
         "healthModule": {
           "enabled": true,
-          "maxHp": 100,
-          "currentHp": 100,
+          "maxHp": 120,
+          "currentHp": 120,
           "naturalHealRate": 2,
-          "joulesPerHp": 80,
-          "hpPerJoule": 80,
-          "maxPower": 500,
+          "joulesPerHp": 75,
+          "hpPerJoule": 75,
+          "maxPower": 400,
           "consumesEnergy": true,
           "allowPartialPower": true
         },
@@ -12704,22 +12705,22 @@
         "hasMelee": true,
         "meleeModule": {
           "enabled": true,
-          "impactForce": 350,
-          "maxPower": 500,
-          "punchFrequency": 4,
-          "reach": 1.2,
-          "width": 0.8,
+          "impactForce": 75,
+          "maxPower": 350,
+          "punchFrequency": 2,
+          "reach": 1,
+          "width": 0.7,
           "allowPartialPower": true
         },
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
-          "staminaCapacity": 20000,
-          "staminaRegenRate": 1000,
+          "staminaCapacity": 14000,
+          "currentStamina": 14000,
+          "staminaRegenRate": 1350,
           "regenStaminaWhileUsingEnergy": true,
-          "energyPoolCapacity": 20000,
-          "currentStamina": 5000,
-          "currentEnergy": 20000,
+          "energyPoolCapacity": 24000,
+          "currentEnergy": 24000,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
           "debugAutoRefillOnEmpty": false
@@ -12734,23 +12735,23 @@
         "hasDamageSolverModule": true,
         "damageSolverModule": {
           "enabled": true,
-          "impactSusceptibility": 1,
-          "piercingMultiplier": 1,
-          "minShockThreshold": 0,
-          "selfImpactWeight": 0
+          "impactSusceptibility": 0.75,
+          "piercingMultiplier": 1.15,
+          "minShockThreshold": 7,
+          "selfImpactWeight": 0.85
         },
         "hasBounce": true,
-        "bounceMod": 0.5,
+        "bounceMod": 0.85,
         "verticalBounce": true,
         "bounceModule": {
           "enabled": true,
-          "bounceMod": 0.5,
+          "bounceMod": 0.85,
           "verticalBounce": true
         },
         "hasRigidbody": true,
         "rigidbodyModule": {
           "enabled": true,
-          "mass": 2.1,
+          "mass": 2.2,
           "collisionMode": "dynamic",
           "hasVerticalVelocity": true
         },
@@ -12777,7 +12778,7 @@
         "hasRollModule": true,
         "rollModule": {
           "enabled": true,
-          "rollResistance": 0.08,
+          "rollResistance": 0.06,
           "bumpyRollEnabled": false,
           "bumpiness": 0,
           "seed": 91781
@@ -12785,25 +12786,25 @@
         "hasRollMovement": true,
         "rollMovementModule": {
           "enabled": true,
-          "baseAcceleration": 22,
-          "sprintAcceleration": 45,
-          "maxRollSpeed": 100,
-          "maxSprintSpeed": 100,
-          "brakeDeceleration": 55,
-          "freeRollResistance": 0.08,
+          "baseAcceleration": 24,
+          "sprintAcceleration": 48,
+          "maxRollSpeed": 18,
+          "maxSprintSpeed": 28,
+          "enforceMaxRollSpeed": true,
+          "enforceMaxSprintSpeed": true,
+          "brakeDeceleration": 60,
+          "freeRollResistance": 0.06,
           "brakeRollResistance": 10,
-          "antiDriftResistance": 10,
-          "rollPowerCapacity": 800,
-          "sprintPowerCapacity": 1800,
+          "antiDriftResistance": 11,
+          "rollPowerCapacity": 700,
+          "sprintPowerCapacity": 1700,
           "brakePowerCapacity": 400,
           "consumesEnergy": true,
           "allowPartialPower": true,
           "sprintConsumesEnergy": true,
           "sprintAllowPartialPower": true,
           "brakeConsumesEnergy": false,
-          "brakeAllowPartialPower": true,
-          "enforceMaxRollSpeed": false,
-          "enforceMaxSprintSpeed": false
+          "brakeAllowPartialPower": true
         },
         "hasLocomotionStance": true,
         "locomotionStanceModule": {
@@ -15118,7 +15119,7 @@
         "name": "Bulker",
         "prefabId": "prefab_grower_character",
         "color": "#10b981",
-        "mass": 1.2,
+        "mass": 1.4,
         "colliderRadius": 0.44,
         "controlSchema": {
           "id": "grower-controls",
@@ -17383,24 +17384,24 @@
         "hasWalking": true,
         "walkingModule": {
           "enabled": true,
-          "maxWalkForce": 35,
-          "maxWalkSpeed": 5.2,
-          "sprintSpeed": 8.06,
+          "maxWalkForce": 42,
+          "maxWalkSpeed": 5,
+          "sprintSpeed": 7.8,
           "canSprint": true,
           "walkInAir": true,
           "walkConsumesEnergy": false,
           "walkAllowPartialPower": false,
           "sprintConsumesEnergy": true,
           "sprintAllowPartialPower": true,
-          "maxWalkPower": 300,
-          "maxSprintPower": 500,
+          "maxWalkPower": 350,
+          "maxSprintPower": 650,
           "airFriction": 1
         },
         "hasJump": true,
         "jumpModule": {
           "enabled": true,
-          "jumpImpulse": 18.5,
-          "maxInitialSpeed": 9.67,
+          "jumpImpulse": 22,
+          "maxInitialSpeed": 9.8,
           "jumpPowerCapacity": 1200,
           "jumpConsumesEnergy": true,
           "jumpAllowPartialPower": false,
@@ -17409,28 +17410,28 @@
         "hasThrow": true,
         "throwModule": {
           "enabled": true,
-          "throwForce": 69,
-          "throwPowerCapacity": 1200,
-          "maxPower": 1200,
-          "maxThrowSpeed": 69,
+          "throwForce": 36,
+          "throwPowerCapacity": 1100,
+          "maxPower": 1100,
+          "maxThrowSpeed": 36,
           "maxThrowHeight": 5,
           "consumesEnergy": true
         },
         "hasPickup": true,
         "pickupModule": {
           "enabled": true,
-          "pickupReach": 1.3,
-          "maxPower": 250,
+          "pickupReach": 1.35,
+          "maxPower": 300,
           "consumesEnergy": false,
           "allowPartialPower": false
         },
         "hasGrapple": true,
         "grappleModule": {
           "enabled": true,
-          "grappleReach": 1.3,
-          "shoveImpulse": 16,
-          "breakoutDistanceRatio": 1.4,
-          "maxPower": 1000,
+          "grappleReach": 1.35,
+          "shoveImpulse": 20,
+          "breakoutDistanceRatio": 1.45,
+          "maxPower": 1100,
           "consumesEnergy": true,
           "allowPartialPower": false
         },
@@ -17438,11 +17439,11 @@
         "hasHealth": true,
         "healthModule": {
           "enabled": true,
-          "maxHp": 100,
-          "currentHp": 100,
-          "naturalHealRate": 2,
-          "joulesPerHp": 80,
-          "hpPerJoule": 80,
+          "maxHp": 115,
+          "currentHp": 115,
+          "naturalHealRate": 3,
+          "joulesPerHp": 60,
+          "hpPerJoule": 60,
           "maxPower": 500,
           "consumesEnergy": true,
           "allowPartialPower": true
@@ -17450,39 +17451,31 @@
         "hasConsume": true,
         "consumeModule": {
           "enabled": true,
-          "consumptionSpeedMultiplier": 2,
+          "consumptionSpeedMultiplier": 3,
           "acceptedTags": [
             "food"
           ]
         },
-        "hasLaser": true,
-        "laserModule": {
-          "enabled": true,
-          "maxRange": 15,
-          "damageRate": 25,
-          "thickness": 0.1,
-          "maxPower": 2000,
-          "allowPartialPower": true
-        },
+        "hasLaser": false,
         "hasMelee": true,
         "meleeModule": {
           "enabled": true,
-          "impactForce": 350,
-          "maxPower": 500,
-          "punchFrequency": 4,
-          "reach": 1.2,
-          "width": 0.8,
+          "impactForce": 135,
+          "maxPower": 750,
+          "punchFrequency": 2.4,
+          "reach": 1.25,
+          "width": 0.9,
           "allowPartialPower": true
         },
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
-          "staminaCapacity": 10000,
-          "staminaRegenRate": 1000,
+          "staminaCapacity": 11000,
+          "currentStamina": 11000,
+          "staminaRegenRate": 1100,
           "regenStaminaWhileUsingEnergy": true,
-          "energyPoolCapacity": 20000,
-          "currentStamina": 5000,
-          "currentEnergy": 20000,
+          "energyPoolCapacity": 42000,
+          "currentEnergy": 12133,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
           "debugAutoRefillOnEmpty": false
@@ -17497,23 +17490,23 @@
         "hasDamageSolverModule": true,
         "damageSolverModule": {
           "enabled": true,
-          "impactSusceptibility": 1,
-          "piercingMultiplier": 1,
-          "minShockThreshold": 0,
+          "impactSusceptibility": 0.85,
+          "piercingMultiplier": 0.9,
+          "minShockThreshold": 5,
           "selfImpactWeight": 0
         },
         "hasBounce": true,
-        "bounceMod": 0.4,
+        "bounceMod": 0.2,
         "verticalBounce": false,
         "bounceModule": {
           "enabled": true,
-          "bounceMod": 0.4,
+          "bounceMod": 0.2,
           "verticalBounce": false
         },
         "hasRigidbody": true,
         "rigidbodyModule": {
           "enabled": true,
-          "mass": 1.2,
+          "mass": 1.4,
           "collisionMode": "dynamic",
           "hasVerticalVelocity": true
         },
@@ -17543,36 +17536,37 @@
         "hasEnergyGrowth": true,
         "energyGrowthModule": {
           "enabled": true,
-          "minScaleMultiplier": 0.2,
-          "maxScaleMultiplier": 10,
-          "startingScaleMultiplier": 1,
+          "minScaleMultiplier": 0.5,
+          "maxScaleMultiplier": 2.75,
+          "startingScaleMultiplier": 1.15,
           "scaleMass": true,
           "scaleCollider": true,
           "scaleSprite": true,
           "autoScaleReachWithCollider": true,
           "baseValues": {
-            "mass": 1.2,
+            "mass": 1.4,
             "colliderRadius": 0.44,
-            "pickupReach": 1.3,
-            "walk.maxWalkForce": 35,
-            "walk.maxWalkSpeed": 5.2,
-            "walk.maxSprintSpeed": 8.06,
-            "walk.maxWalkPower": 300,
-            "walk.maxSprintPower": 500,
-            "jump.jumpStrength": 18.5,
+            "pickupReach": 1.35,
+            "grappleReach": 1.35,
+            "grapple.shoveImpulse": 20,
+            "walk.maxWalkForce": 42,
+            "walk.maxWalkSpeed": 5,
+            "walk.maxSprintSpeed": 7.8,
+            "walk.maxWalkPower": 350,
+            "walk.maxSprintPower": 650,
+            "jump.jumpStrength": 22,
             "jump.maxPower": 1200,
-            "throw.maxPower": 1200,
-            "throw.maxThrowSpeed": 69,
-            "melee.maxForce": 350,
-            "melee.maxPower": 500,
-            "melee.reach": 1.2,
-            "melee.width": 0.8,
-            "laser.damageRate": 25,
-            "laser.maxPower": 2000,
-            "health.maxHealth": 100,
-            "stamina.maxStamina": 10000,
-            "stamina.regenRate": 1000,
-            "grappleReach": 1.3
+            "throw.maxPower": 1100,
+            "throw.maxThrowSpeed": 36,
+            "melee.maxForce": 135,
+            "melee.maxPower": 750,
+            "melee.reach": 1.25,
+            "melee.width": 0.9,
+            "health.maxHealth": 115,
+            "stamina.maxStamina": 11000,
+            "stamina.regenRate": 1100,
+            "vomit.energyPerGlob": 2200,
+            "vomit.launchSpeed": 15
           },
           "scaledProperties": [
             {
@@ -17630,6 +17624,15 @@
               "customExponent": 0.67
             },
             {
+              "propertyKey": "grapple.shoveImpulse",
+              "key": "grapple.shoveImpulse",
+              "enabled": true,
+              "curveMode": "cross_section",
+              "curve": "cross_section",
+              "rateMultiplier": 1,
+              "customExponent": 0.67
+            },
+            {
               "propertyKey": "melee.maxForce",
               "key": "melee.maxForce",
               "enabled": true,
@@ -17648,11 +17651,29 @@
               "customExponent": 0.67
             },
             {
+              "propertyKey": "melee.reach",
+              "key": "melee.reach",
+              "enabled": true,
+              "curveMode": "cbrt",
+              "curve": "cbrt",
+              "rateMultiplier": 1,
+              "customExponent": 1
+            },
+            {
+              "propertyKey": "melee.width",
+              "key": "melee.width",
+              "enabled": true,
+              "curveMode": "cbrt",
+              "curve": "cbrt",
+              "rateMultiplier": 1,
+              "customExponent": 1
+            },
+            {
               "propertyKey": "health.maxHealth",
               "key": "health.maxHealth",
               "enabled": true,
-              "curveMode": "linear",
-              "curve": "linear",
+              "curveMode": "cross_section",
+              "curve": "cross_section",
               "rateMultiplier": 1,
               "customExponent": 0.67
             },
@@ -17660,8 +17681,8 @@
               "propertyKey": "stamina.maxStamina",
               "key": "stamina.maxStamina",
               "enabled": true,
-              "curveMode": "linear",
-              "curve": "linear",
+              "curveMode": "cross_section",
+              "curve": "cross_section",
               "rateMultiplier": 1,
               "customExponent": 0.67
             },
@@ -17675,37 +17696,28 @@
               "customExponent": 0.67
             },
             {
-              "propertyKey": "melee.width",
-              "key": "melee.width",
+              "propertyKey": "vomit.energyPerGlob",
+              "key": "vomit.energyPerGlob",
               "enabled": true,
-              "curveMode": "cbrt",
-              "curve": "cbrt",
+              "curveMode": "cross_section",
+              "curve": "cross_section",
               "rateMultiplier": 1,
-              "customExponent": 1
-            },
-            {
-              "propertyKey": "melee.reach",
-              "key": "melee.reach",
-              "enabled": true,
-              "curveMode": "cbrt",
-              "curve": "cbrt",
-              "rateMultiplier": 1,
-              "customExponent": 1
+              "customExponent": 0.67
             }
           ]
         },
         "hasVomit": true,
         "vomitModule": {
           "enabled": true,
-          "energyPerGlob": 1200,
+          "energyPerGlob": 2200,
           "minRemainingEnergyFloor": 500,
-          "launchSpeed": 11,
-          "launchVerticalSpeed": 4.5,
-          "cooldownSeconds": 0.35,
-          "recoilMultiplier": 1,
+          "launchSpeed": 15,
+          "launchVerticalSpeed": 5,
+          "cooldownSeconds": 0.3,
+          "recoilMultiplier": 1.35,
           "globColor": "#84cc16",
           "consumableTag": "food",
-          "consumeRateWatts": 900
+          "consumeRateWatts": 1800
         },
         "hasFlight": false,
         "hasTelekinesis": false
@@ -19980,8 +19992,8 @@
         "name": "Telepath Hummingbird",
         "prefabId": "prefab_flyer_character",
         "color": "#a855f7",
-        "mass": 0.75,
-        "colliderRadius": 0.38,
+        "mass": 0.65,
+        "colliderRadius": 0.36,
         "controlSchema": {
           "id": "default",
           "name": "Default (Action Context)",
@@ -22256,10 +22268,10 @@
         "hasThrow": true,
         "throwModule": {
           "enabled": true,
-          "throwForce": 100,
-          "throwPowerCapacity": 1000,
-          "maxPower": 1000,
-          "maxThrowSpeed": 100,
+          "throwForce": 38,
+          "throwPowerCapacity": 1100,
+          "maxPower": 1100,
+          "maxThrowSpeed": 38,
           "maxThrowHeight": 5,
           "consumesEnergy": true
         },
@@ -22269,19 +22281,19 @@
         "hasHealth": true,
         "healthModule": {
           "enabled": true,
-          "maxHp": 100,
-          "currentHp": 100,
-          "naturalHealRate": 5,
-          "joulesPerHp": 25,
-          "hpPerJoule": 25,
-          "maxPower": 300,
+          "maxHp": 85,
+          "currentHp": 85,
+          "naturalHealRate": 2,
+          "joulesPerHp": 75,
+          "hpPerJoule": 75,
+          "maxPower": 350,
           "consumesEnergy": true,
           "allowPartialPower": true
         },
         "hasConsume": true,
         "consumeModule": {
           "enabled": true,
-          "consumptionSpeedMultiplier": 1,
+          "consumptionSpeedMultiplier": 1.5,
           "acceptedTags": [
             "food"
           ]
@@ -22300,12 +22312,12 @@
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
-          "staminaCapacity": 200000,
-          "staminaRegenRate": 4500,
+          "staminaCapacity": 18000,
+          "currentStamina": 18000,
+          "staminaRegenRate": 1800,
           "regenStaminaWhileUsingEnergy": true,
-          "energyPoolCapacity": 75000,
-          "currentStamina": 200000,
-          "currentEnergy": 75000,
+          "energyPoolCapacity": 48000,
+          "currentEnergy": 48000,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
           "debugAutoRefillOnEmpty": false
@@ -22320,9 +22332,9 @@
         "hasDamageSolverModule": true,
         "damageSolverModule": {
           "enabled": true,
-          "impactSusceptibility": 1,
-          "piercingMultiplier": 1,
-          "minShockThreshold": 5,
+          "impactSusceptibility": 1.05,
+          "piercingMultiplier": 1.05,
+          "minShockThreshold": 3,
           "selfImpactWeight": 0
         },
         "hasBounce": true,
@@ -22336,14 +22348,14 @@
         "hasRigidbody": true,
         "rigidbodyModule": {
           "enabled": true,
-          "mass": 0.75,
+          "mass": 0.65,
           "collisionMode": "dynamic",
           "hasVerticalVelocity": true
         },
         "hasCollider": true,
         "colliderModule": {
           "enabled": true,
-          "radius": 0.38
+          "radius": 0.36
         },
         "hasFriction": true,
         "frictionModule": {
@@ -22368,25 +22380,25 @@
         "hasFlight": true,
         "flightModule": {
           "enabled": true,
-          "maxPower": 3000,
-          "maxHorizontalSpeed": 8.5,
-          "maxAscentSpeed": 5.5,
-          "maxSinkSpeed": 5.5,
-          "maxFlightAltitude": 5,
-          "groundAnchorRange": 5,
-          "stability": 0.9,
+          "maxPower": 2800,
+          "maxHorizontalSpeed": 9.5,
+          "maxAscentSpeed": 6.2,
+          "maxSinkSpeed": 6.5,
+          "maxFlightAltitude": 5.5,
+          "groundAnchorRange": 5.5,
+          "stability": 0.92,
           "consumesEnergy": true,
           "allowPartialPower": true
         },
         "hasTelekinesis": true,
         "telekinesisModule": {
           "enabled": true,
-          "maxPower": 2400,
-          "telekinesisReach": 6.5,
-          "maxMoveSpeed": 12,
+          "maxPower": 2800,
+          "telekinesisReach": 7.5,
+          "maxMoveSpeed": 13.5,
           "holdHoverHeight": 0.65,
-          "groundAnchorRange": 5,
-          "stability": 0.85,
+          "groundAnchorRange": 5.5,
+          "stability": 0.9,
           "consumesEnergy": true,
           "allowPartialPower": true
         }
