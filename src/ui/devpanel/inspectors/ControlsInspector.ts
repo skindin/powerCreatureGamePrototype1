@@ -29,6 +29,7 @@ import type {
   ThrowControlBlock,
   ItemInteractionControlBlock,
   FacingControlBlock,
+  CursorControlBlock,
   LocomotionStanceControlBlock,
   VomitControlBlock,
 } from "../../../input/schema/ControlSchemaTypes.js";
@@ -40,10 +41,10 @@ import {
   DefaultPipelineBindings,
   DefaultControlBlocks,
   DefaultGamepadControlBlocks,
-  BuiltinControlSchemas,
 } from "../../../input/schema/presets/DefaultControlSchemas.js";
 import { ControlActionCatalog } from "../../../input/schema/ControlActionCatalog.js";
 import { ControlSchemaArbiter } from "../../../input/schema/ControlSchemaArbiter.js";
+import { ControlBlockInheritance, type BlockDeviceChannel } from "../../../input/schema/ControlBlockInheritance.js";
 import { prefabManager } from "../../../engine/prefab/PrefabManager.js";
 import { DevConfigPersistence } from "../DevConfigPersistence.js";
 
@@ -76,6 +77,106 @@ export class ControlsInspector {
   private static listeningLocoKey: "moveForwardKey" | "reverseKey" | "strafeLeftKey" | "strafeRightKey" | null = null;
   private static recorderCleanup: (() => void) | null = null;
   private static keydownListener: ((e: KeyboardEvent) => void) | null = null;
+  private static modifiedPrefabIds: Set<string> = new Set<string>();
+
+  private static syncPrefabSchemaToActiveCharacters(prefabId: string): void {
+    const p = prefabManager.get(prefabId);
+    if (!p || !p.controlSchema) return;
+    const copy = JSON.parse(JSON.stringify(p.controlSchema));
+    if (p.archetype instanceof Character) {
+      (p.archetype as Character).controlSchema = copy;
+    }
+    if (this.modalPanel) {
+      for (const ent of this.modalPanel.getActiveCharacters()) {
+        if (ent.prefabId === prefabId) {
+          ent.controlSchema = JSON.parse(JSON.stringify(copy));
+        }
+      }
+    }
+  }
+
+  private static handleParentBlockMutation(rootPrefabId: string, affectedPrefabIds: string[]): void {
+    this.modifiedPrefabIds.add(rootPrefabId);
+    for (const pid of affectedPrefabIds) {
+      this.modifiedPrefabIds.add(pid);
+      this.syncPrefabSchemaToActiveCharacters(pid);
+    }
+  }
+
+  private static getTargetPrefabId(char: Character | null | undefined): string | undefined {
+    if (!char) return undefined;
+    return char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
+  }
+
+  private static getEditableSchemaOptions(
+    currentChar: Character
+  ): Array<{ value: string; label: string; selected: boolean }> {
+    const currentPrefabId = this.getTargetPrefabId(currentChar);
+    const charPrefabs = prefabManager
+      .getAll()
+      .filter(
+        (p) =>
+          p.archetype instanceof Character ||
+          Boolean((p.archetype as any)?.isCharacter) ||
+          Boolean(p.controlSchema)
+      );
+
+    const options = charPrefabs.map((p) => ({
+      value: `prefab:${p.id}`,
+      label: `${p.icon ? `${p.icon} ` : ""}${ControlBlockInheritance.formatSchemaDisplayName(p)}`,
+      selected: Boolean(currentPrefabId && p.id === currentPrefabId),
+    }));
+
+    if (!currentPrefabId || !prefabManager.get(currentPrefabId)) {
+      options.unshift({
+        value: `char:${currentChar.id}`,
+        label: `👤 ${currentChar.name || "Character"} (Standalone)`,
+        selected: true,
+      });
+    }
+
+    return options;
+  }
+
+  private static switchEditingTarget(value: string): void {
+    if (!value.startsWith("prefab:")) return;
+    const nextPrefabId = value.slice("prefab:".length);
+    if (nextPrefabId === this.getTargetPrefabId(this.modalChar)) return;
+
+    const nextPrefab = prefabManager.get(nextPrefabId);
+    if (!nextPrefab) return;
+
+    this.syncLiveWorkingSchema();
+
+    if (this.recorderCleanup) {
+      this.recorderCleanup();
+      this.recorderCleanup = null;
+    }
+    this.listeningRuleId = null;
+    this.listeningTagId = null;
+    this.listeningForwardTrigger = false;
+    this.listeningLocoKey = null;
+    this.listeningBlockTarget = null;
+    this.showJsonEditor = false;
+    this.jsonErrorMessage = null;
+
+    const nextChar =
+      this.modalPanel?.getActiveCharacters().find((c) => c.prefabId === nextPrefabId) ||
+      (nextPrefab.archetype instanceof Character ? (nextPrefab.archetype as Character) : null);
+    if (!nextChar) return;
+
+    this.modalChar = nextChar;
+    const nextSchema = this.getActiveSchema(nextChar);
+    this.ensureChannels(nextSchema);
+    this.workingSchema = JSON.parse(JSON.stringify(nextSchema));
+
+    if (this.popoutWindow && !this.popoutWindow.closed) {
+      this.popoutWindow.document.title = `🎮 Controls Schema — ${nextChar.name || "Character"}`;
+    }
+
+    this.renderActiveView();
+    this.showToast(`Switched to ${nextPrefab.name} controls`);
+  }
 
   // --- Public API ---
 
@@ -93,15 +194,16 @@ export class ControlsInspector {
       schema.keyboardMouse.blocks = JSON.parse(JSON.stringify(DefaultControlBlocks));
     } else {
       for (const blk of schema.keyboardMouse.blocks) {
-        if (blk && blk.type === "throw") {
+        if (!blk || blk.inheritFromPrefabId) continue;
+        if (blk.type === "throw") {
           if (!blk.throwOverrideTrigger || blk.throwOverrideTrigger.code === "KeyT") {
             blk.throwOverrideTrigger = { code: "KeyR", requireCleanPress: false };
           }
-        } else if (blk && blk.type === "telekinesis") {
+        } else if (blk.type === "telekinesis") {
           if (blk.elevationControlTrigger === undefined) {
             blk.elevationControlTrigger = { code: "MouseRight", requireCleanPress: false };
           }
-        } else if (blk && blk.type === "itemInteraction") {
+        } else if (blk.type === "itemInteraction") {
           if (blk.pickupAndConsume === undefined) {
             blk.pickupAndConsume = { code: "KeyE", requireCleanPress: true };
           } else if (blk.pickupAndConsume.requireCleanPress === undefined) {
@@ -110,18 +212,42 @@ export class ControlsInspector {
           if (blk.pickupAndConsumeWhenEmpty === undefined) {
             blk.pickupAndConsumeWhenEmpty = true;
           }
+        } else if (blk.type === "flight") {
+          if (!blk.mode) blk.mode = "wasd";
+          if (!blk.moveKeys) {
+            blk.moveKeys = { upKey: "KeyW", downKey: "KeyS", leftKey: "KeyA", rightKey: "KeyD", requireCleanPress: false };
+          }
+          if (blk.forwardTrigger === undefined) {
+            blk.forwardTrigger = { code: "MouseRight", requireCleanPress: false };
+          }
+        } else if (blk.type === "rollMovement") {
+          if (!blk.mode) blk.mode = "wasd";
+          if (!blk.moveKeys) {
+            blk.moveKeys = { upKey: "KeyW", downKey: "KeyS", leftKey: "KeyA", rightKey: "KeyD", requireCleanPress: false };
+          }
+          if (blk.forwardTrigger === undefined) {
+            blk.forwardTrigger = { code: "MouseRight", requireCleanPress: false };
+          }
+          if (!blk.sprint) {
+            blk.sprint = { code: "ShiftLeft", mode: "hold", requireCleanPress: false };
+          }
+          if (!blk.brake) {
+            blk.brake = { code: "Space", requireCleanPress: false };
+          }
         }
       }
     }
     if (!schema.gamepad.blocks) {
       schema.gamepad.blocks = JSON.parse(JSON.stringify(DefaultGamepadControlBlocks));
+      schema.gamepad.hasCursorBlockMigrated = true;
     } else {
       for (const blk of schema.gamepad.blocks) {
-        if (blk && blk.type === "telekinesis") {
+        if (!blk || blk.inheritFromPrefabId) continue;
+        if (blk.type === "telekinesis") {
           if (blk.elevationControlTrigger === undefined) {
             blk.elevationControlTrigger = { code: "GamepadLT", requireCleanPress: false };
           }
-        } else if (blk && blk.type === "itemInteraction") {
+        } else if (blk.type === "itemInteraction") {
           if (blk.pickupAndConsume === undefined) {
             blk.pickupAndConsume = { code: "GamepadRB", requireCleanPress: true };
           } else if (blk.pickupAndConsume.requireCleanPress === undefined) {
@@ -130,7 +256,100 @@ export class ControlsInspector {
           if (blk.pickupAndConsumeWhenEmpty === undefined) {
             blk.pickupAndConsumeWhenEmpty = true;
           }
+        } else if (blk.type === "flight") {
+          if (!blk.mode) blk.mode = "analogStick";
+          if (!blk.moveKeys) {
+            blk.moveKeys = {
+              upKey: "GamepadDpadUp",
+              downKey: "GamepadDpadDown",
+              leftKey: "GamepadDpadLeft",
+              rightKey: "GamepadDpadRight",
+              requireCleanPress: false,
+            };
+          }
+          if (blk.forwardTrigger === undefined) {
+            blk.forwardTrigger = { code: "GamepadRT", requireCleanPress: false };
+          }
+        } else if (blk.type === "rollMovement") {
+          if (!blk.mode) blk.mode = "analogStick";
+          if (!blk.moveKeys) {
+            blk.moveKeys = {
+              upKey: "GamepadDpadUp",
+              downKey: "GamepadDpadDown",
+              leftKey: "GamepadDpadLeft",
+              rightKey: "GamepadDpadRight",
+              requireCleanPress: false,
+            };
+          }
+          if (blk.forwardTrigger === undefined) {
+            blk.forwardTrigger = { code: "GamepadRT", requireCleanPress: false };
+          }
+          if (!blk.sprint) {
+            blk.sprint = { code: "GamepadLS", mode: "hold", requireCleanPress: false };
+          }
+          if (!blk.brake) {
+            blk.brake = { code: "GamepadLT", requireCleanPress: false };
+          }
+          if (blk.mode === "analogStick") {
+            blk.cursorSteerMode = "never";
+            blk.cursorSteerTrigger = { code: null };
+            blk.stickCursorInFront = false;
+            blk.rawDirectionWhileWalking = false;
+          }
+        } else if (blk.type === "cursor") {
+          if (!blk.stick) blk.stick = "rightStick";
+          if (!blk.controlMode) blk.controlMode = "freeCursor";
+          if (!blk.activationMode) blk.activationMode = "always";
+          if (blk.activationTrigger === undefined) {
+            blk.activationTrigger = { code: null, requireCleanPress: false };
+          }
+          if (blk.recenterTrigger === undefined) {
+            blk.recenterTrigger = { code: null, requireCleanPress: true };
+          }
+          if (blk.cursorSpeed === undefined) blk.cursorSpeed = 17;
+          if (blk.maxDistance === undefined) blk.maxDistance = blk.controlMode === "aroundCharacter" ? 6.0 : 0;
+          if (blk.followCharacter === undefined) blk.followCharacter = false;
+          if (blk.speedBoostEnabled === undefined) blk.speedBoostEnabled = true;
+          if (blk.speedBoostThreshold === undefined) blk.speedBoostThreshold = 0.8;
+          if (blk.speedBoostMultiplier === undefined) blk.speedBoostMultiplier = 2.0;
+          if (blk.showBoostCircle === undefined) blk.showBoostCircle = true;
+        } else if (
+          (blk.type === "walkSprint" || blk.type === "locomotion") &&
+          blk.mode === "analogStick"
+        ) {
+          blk.cursorSteerMode = "never";
+          blk.cursorSteerTrigger = { code: null };
+          blk.stickCursorInFront = false;
+          blk.rawDirectionWhileWalking = false;
         }
+      }
+      if (!schema.gamepad.hasCursorBlockMigrated) {
+        if (!schema.gamepad.blocks.some((b) => b && b.type === "cursor")) {
+          const locoIdx = schema.gamepad.blocks.findIndex(
+            (b) => b && (b.type === "walkSprint" || b.type === "locomotion" || b.type === "rollMovement")
+          );
+          const insertIdx = locoIdx >= 0 ? locoIdx + 1 : 0;
+          schema.gamepad.blocks.splice(insertIdx, 0, {
+            type: "cursor",
+            id: "block-cursor-gp",
+            name: "Game Cursor",
+            enabled: true,
+            stick: "rightStick",
+            controlMode: "freeCursor",
+            activationMode: "always",
+            activationTrigger: { code: null, requireCleanPress: false },
+            recenterTrigger: { code: null, requireCleanPress: true },
+            cursorSpeed: 17,
+            maxDistance: 0,
+            lockDistanceToMax: false,
+            followCharacter: false,
+            speedBoostEnabled: true,
+            speedBoostThreshold: 0.8,
+            speedBoostMultiplier: 2.0,
+            showBoostCircle: true,
+          });
+        }
+        schema.gamepad.hasCursorBlockMigrated = true;
       }
     }
     if (!schema.keyboardMouse.pipeline) {
@@ -168,6 +387,7 @@ export class ControlsInspector {
     if (this.activeTab === "gamepad") {
       if (!schema.gamepad.blocks) {
         schema.gamepad.blocks = JSON.parse(JSON.stringify(DefaultGamepadControlBlocks));
+        schema.gamepad.hasCursorBlockMigrated = true;
       }
       return schema.gamepad.blocks!;
     }
@@ -175,7 +395,8 @@ export class ControlsInspector {
       schema.keyboardMouse.blocks = JSON.parse(JSON.stringify(DefaultControlBlocks));
     } else {
       for (const blk of schema.keyboardMouse.blocks) {
-        if (blk && blk.type === "throw") {
+        if (!blk || blk.inheritFromPrefabId) continue;
+        if (blk.type === "throw") {
           if (!blk.throwOverrideTrigger || blk.throwOverrideTrigger.code === "KeyT") {
             blk.throwOverrideTrigger = { code: "KeyR", requireCleanPress: false };
           }
@@ -362,7 +583,10 @@ export class ControlsInspector {
     if (!this.modalChar || !this.workingSchema) return;
     const schemaCopy = JSON.parse(JSON.stringify(this.workingSchema));
     this.modalChar.controlSchema = schemaCopy;
-    const targetPrefabId = this.modalChar.prefabId || (this.modalChar.id.startsWith("archetype_") ? this.modalChar.id.replace("archetype_", "prefab_") : undefined);
+    const targetPrefabId = this.getTargetPrefabId(this.modalChar);
+    if (targetPrefabId) {
+      this.modifiedPrefabIds.add(targetPrefabId);
+    }
     const prefab = targetPrefabId ? prefabManager.get(targetPrefabId) : undefined;
     if (prefab) {
       prefab.controlSchema = schemaCopy;
@@ -422,8 +646,8 @@ export class ControlsInspector {
       this.activeTab === "keyboardMouse"
         ? this.workingSchema.keyboardMouse.rules
         : this.activeTab === "gamepad"
-        ? this.workingSchema.gamepad.rules
-        : this.workingSchema.touch.rules;
+          ? this.workingSchema.gamepad.rules
+          : this.workingSchema.touch.rules;
 
     const effectiveCtx = ctx ?? {
       character: char,
@@ -498,12 +722,12 @@ export class ControlsInspector {
     if (typeof document !== "undefined" && document.pointerLockElement) {
       try {
         document.exitPointerLock();
-      } catch {}
+      } catch { }
     }
 
     try {
       localStorage.setItem("pcg_controls_popout_open", "true");
-    } catch {}
+    } catch { }
 
     // If popout window is already open, focus it and update content
     if (this.popoutWindow && !this.popoutWindow.closed) {
@@ -642,7 +866,7 @@ export class ControlsInspector {
       document.querySelectorAll("link[rel='stylesheet'], style").forEach((tag) => {
         try {
           popout!.document.head.appendChild(tag.cloneNode(true));
-        } catch {}
+        } catch { }
       });
 
       // Cleanup when user closes popout window
@@ -650,7 +874,7 @@ export class ControlsInspector {
         if (!ControlsInspector.isParentReloading) {
           try {
             localStorage.removeItem("pcg_controls_popout_open");
-          } catch {}
+          } catch { }
           ControlsInspector.popoutWindow = null;
         }
       });
@@ -665,7 +889,7 @@ export class ControlsInspector {
     let wasOpen = false;
     try {
       wasOpen = localStorage.getItem("pcg_controls_popout_open") === "true";
-    } catch {}
+    } catch { }
     if (!wasOpen) return;
 
     this.modalChar = char;
@@ -712,7 +936,7 @@ export class ControlsInspector {
     if (typeof document !== "undefined" && document.pointerLockElement) {
       try {
         document.exitPointerLock();
-      } catch {}
+      } catch { }
     }
 
     if (this.modalOverlay) {
@@ -760,7 +984,7 @@ export class ControlsInspector {
   public static closeModal(): void {
     try {
       localStorage.removeItem("pcg_controls_popout_open");
-    } catch {}
+    } catch { }
     if (this.recorderCleanup) {
       this.recorderCleanup();
       this.recorderCleanup = null;
@@ -787,6 +1011,7 @@ export class ControlsInspector {
     this.listeningForwardTrigger = false;
     this.listeningLocoKey = null;
     this.listeningBlockTarget = null;
+    this.modifiedPrefabIds.clear();
   }
 
   private static async saveAndCommit(): Promise<void> {
@@ -873,8 +1098,18 @@ export class ControlsInspector {
     }
 
     try {
-      await DevConfigPersistence.saveControlSchema(this.modalPanel, char, schema);
-      const prefab = char.prefabId ? prefabManager.get(char.prefabId) : undefined;
+      const flushedParents = ControlBlockInheritance.flushAndStripInheritedBlocks(
+        schema,
+        this.getTargetPrefabId(char)
+      );
+      for (const pid of flushedParents) {
+        this.modifiedPrefabIds.add(pid);
+        this.syncPrefabSchemaToActiveCharacters(pid);
+      }
+      await DevConfigPersistence.saveControlSchema(this.modalPanel, char, schema, this.modifiedPrefabIds);
+      this.modifiedPrefabIds.clear();
+      const targetPrefabId = this.getTargetPrefabId(char);
+      const prefab = targetPrefabId ? prefabManager.get(targetPrefabId) : undefined;
       const targetDesc = prefab ? `${char.name || "Character"} & ${prefab.name} Prefab` : (char.name || "Character");
       this.showToast(`✓ Saved & persisted controls for ${targetDesc} to worldConfig.json!`);
     } catch (err: any) {
@@ -949,16 +1184,18 @@ export class ControlsInspector {
 
     const char = this.modalChar;
     const schema = this.workingSchema;
-    const prefab = char.prefabId ? prefabManager.get(char.prefabId) : undefined;
+    const targetPrefabId = this.getTargetPrefabId(char);
+    const prefab = targetPrefabId ? prefabManager.get(targetPrefabId) : undefined;
     const prefabName = prefab ? `${prefab.icon} ${prefab.name}` : null;
+    const schemaOptions = this.getEditableSchemaOptions(char);
     const isPopout = Boolean(this.popoutWindow && !this.popoutWindow.closed);
 
     const activeRulesCount =
       this.activeTab === "keyboardMouse"
         ? schema.keyboardMouse.rules.length
         : this.activeTab === "gamepad"
-        ? schema.gamepad.rules.length
-        : schema.touch.rules.length;
+          ? schema.gamepad.rules.length
+          : schema.touch.rules.length;
 
     const dialogHtml = `
       <div id="controls-dialog-container" style="
@@ -991,7 +1228,7 @@ export class ControlsInspector {
           <button id="btn-close-controls-modal" class="btn-secondary-action" style="padding: 4px 10px; font-size: 0.82rem; color: #ffffff; border: 1px solid rgba(148, 163, 184, 0.25); background: transparent;" title="Close Window">✕ Close</button>
         </div>
 
-        <!-- Subheader: Linked Prefab Bar & Preset Selector -->
+        <!-- Subheader: Linked Prefab Bar & Schema Switcher -->
         <div style="flex-shrink: 0; padding: 10px 18px; background: rgba(15, 23, 42, 0.7); border-bottom: 1px solid rgba(148, 163, 184, 0.15); display: flex; flex-direction: column; gap: 8px;">
           <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 6px; padding: 6px 12px;">
             <div style="display: flex; align-items: center; gap: 8px;">
@@ -1000,25 +1237,23 @@ export class ControlsInspector {
               ${prefab ? `<span class="badge" style="background: rgba(255, 255, 255, 0.08); color: #ffffff; font-size: 0.68rem; padding: 2px 6px; border-radius: 4px; border: 1px solid rgba(148, 163, 184, 0.2);">Auto-Persists to Prefab on Save</span>` : ""}
             </div>
             <div style="display: flex; gap: 6px;">
-              ${
-                prefab
-                  ? `
+              ${prefab
+        ? `
                 <button id="btn-revert-controls-from-prefab" class="btn-secondary-action" style="font-size: 0.72rem; padding: 3px 8px; color: #ffffff; border: 1px solid rgba(148, 163, 184, 0.25); background: rgba(255, 255, 255, 0.05);" title="Discard unsaved changes and reload clean controls from prefab archetype">↺ Reset to Prefab Defaults</button>
               `
-                  : `
+        : `
                 <button id="btn-make-char-prefab" class="btn-secondary-action" style="font-size: 0.72rem; padding: 3px 8px; color: #ffffff; border: 1px solid rgba(148, 163, 184, 0.25); background: rgba(255, 255, 255, 0.05);" title="Turn this character into a reusable Character Prefab with this control schema">📦 Save as New Prefab</button>
               `
-              }
+      }
             </div>
           </div>
 
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
-            <label style="font-size: 0.78rem; font-weight: 600; color: #94a3b8; white-space: nowrap;">Preset Template:</label>
-            <select id="select-control-preset" class="dev-select" style="flex: 1; font-size: 0.76rem; color: #ffffff; background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.25);">
-              ${BuiltinControlSchemas.map(
-                (p) => `<option value="${p.id}" ${p.id === schema.id ? "selected" : ""}>${p.name}</option>`
-              ).join("")}
-              <option value="custom" ${!BuiltinControlSchemas.some((b) => b.id === schema.id) ? "selected" : ""}>Custom (User Modified)</option>
+            <label for="select-edit-control-schema" style="font-size: 0.78rem; font-weight: 600; color: #94a3b8; white-space: nowrap;">Edit Control Schema:</label>
+            <select id="select-edit-control-schema" class="dev-select" style="flex: 1; font-size: 0.76rem; color: #ffffff; background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.25);">
+              ${schemaOptions.map(
+        (opt) => `<option value="${opt.value}" ${opt.selected ? "selected" : ""}>${opt.label}</option>`
+      ).join("")}
             </select>
           </div>
         </div>
@@ -1081,28 +1316,26 @@ export class ControlsInspector {
               <span style="font-size: 0.70rem; color: #64748b;">Direct JSON Schema inspection & export</span>
             </div>
 
-            ${
-              this.showJsonEditor
-                ? `
+            ${this.showJsonEditor
+        ? `
               <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 6px; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 6px; padding: 8px;">
-                ${
-                  this.jsonErrorMessage
-                    ? `<div style="color: #ffffff; font-size: 0.72rem; background: rgba(239, 68, 68, 0.2); padding: 4px 8px; border-radius: 4px; border: 1px solid rgba(239, 68, 68, 0.4);">⚠️ ${this.jsonErrorMessage}</div>`
-                    : ""
-                }
+                ${this.jsonErrorMessage
+          ? `<div style="color: #ffffff; font-size: 0.72rem; background: rgba(239, 68, 68, 0.2); padding: 4px 8px; border-radius: 4px; border: 1px solid rgba(239, 68, 68, 0.4);">⚠️ ${this.jsonErrorMessage}</div>`
+          : ""
+        }
                 <textarea id="textarea-controls-json" style="width: 100%; height: 200px; font-family: monospace; font-size: 0.72rem; background: #090d16; color: #ffffff; border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 4px; padding: 8px; resize: vertical; box-sizing: border-box;" spellcheck="false">${JSON.stringify(
-                    schema,
-                    null,
-                    2
-                  )}</textarea>
+          schema,
+          null,
+          2
+        )}</textarea>
                 <div style="display: flex; justify-content: flex-end; gap: 6px;">
                   <button id="btn-copy-json" class="btn-secondary-action" style="font-size: 0.72rem; padding: 3px 8px; color: #ffffff; border: 1px solid rgba(148, 163, 184, 0.25); background: transparent;">📋 Copy JSON</button>
                   <button id="btn-apply-json" class="btn-secondary-action" style="font-size: 0.72rem; padding: 3px 12px; color: #ffffff; border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(255, 255, 255, 0.08); font-weight: 600;">Apply JSON Changes</button>
                 </div>
               </div>
             `
-                : ""
-            }
+        : ""
+      }
           </div>
         </div>
 
@@ -1154,9 +1387,9 @@ export class ControlsInspector {
           <span></span>
         </div>
         ${tags.map((tag) => {
-          const isListening = this.listeningTagId === tag.id;
-          const triggerLabel = this.formatTriggerLabel(tag);
-          return `
+      const isListening = this.listeningTagId === tag.id;
+      const triggerLabel = this.formatTriggerLabel(tag);
+      return `
             <div class="keybind-tag-row" style="display: grid; grid-template-columns: 1fr 150px 32px; gap: 8px; align-items: center; background: rgba(0,0,0,0.25); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 4px; padding: 4px 6px;">
               <input type="text" class="input-tag-name dev-input" data-tag-id="${tag.id}" value="${tag.name}" placeholder="e.g. Action, Sprint, Aim, Jump..." style="font-size: 0.74rem; padding: 2px 6px; font-weight: 600; color: #ffffff; background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.25);" />
               <button class="btn-bind-tag btn-secondary-action" data-tag-id="${tag.id}" style="font-size: 0.72rem; padding: 3px 8px; font-weight: 600; text-align: center; border: 1px solid rgba(148, 163, 184, 0.25); ${isListening ? "background: #ef4444; color: #fff; animation: pulse 1s infinite;" : "color: #ffffff; background: rgba(255, 255, 255, 0.05);"}" title="Click to bind key or mouse button">
@@ -1167,7 +1400,7 @@ export class ControlsInspector {
               </button>
             </div>
           `;
-        }).join("")}
+    }).join("")}
         <div style="display: flex; justify-content: flex-end; margin-top: 4px;">
           <button id="btn-add-tag" class="btn-secondary-action" type="button" style="font-size: 0.72rem; padding: 3px 10px; color: #ffffff; border: 1px solid rgba(148, 163, 184, 0.3); background: rgba(255, 255, 255, 0.05);">
             + Add Keybind Tag
@@ -1379,7 +1612,7 @@ export class ControlsInspector {
     return `
       <div style="display: flex; flex-direction: column; gap: 10px;">
         ${stageGroups
-          .map((group, gIdx) => `
+        .map((group, gIdx) => `
           <div class="stage-group-card" style="display: flex; flex-direction: column; gap: 6px; background: rgba(0, 0, 0, 0.28); border: 1px solid rgba(167, 139, 250, 0.25); border-radius: 6px; padding: 7px 9px;">
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; border-bottom: 1px solid rgba(167, 139, 250, 0.2); padding-bottom: 5px;">
               <div style="display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0;">
@@ -1406,9 +1639,9 @@ export class ControlsInspector {
 
             <div style="display: flex; flex-direction: column; gap: 4px; padding-left: 4px;">
               ${group.stages
-                .map((stg, sIdx) => {
-                  const isNone = stg === "none";
-                  return `
+            .map((stg, sIdx) => {
+              const isNone = stg === "none";
+              return `
                   <div class="control-stage-row" style="display: grid; grid-template-columns: 1fr 32px; gap: 8px; align-items: center; background: rgba(255,255,255,0.02); border: 1px solid rgba(148, 163, 184, 0.15); border-radius: 4px; padding: 3px 6px;">
                     <div style="display: flex; align-items: center; gap: 6px;">
                       <span style="font-size: 0.70rem;">🎭</span>
@@ -1433,8 +1666,8 @@ export class ControlsInspector {
                     </div>
                   </div>
                 `;
-                })
-                .join("")}
+            })
+            .join("")}
               <div style="display: flex; justify-content: flex-start; margin-top: 2px;">
                 <button class="btn-add-stage btn-secondary-action" data-group-idx="${gIdx}" type="button" style="font-size: 0.68rem; padding: 2px 8px; color: #ffffff; border: 1px dashed rgba(148, 163, 184, 0.3); background: rgba(255, 255, 255, 0.03); cursor: pointer;">
                   + Add Stage to "${group.name}"
@@ -1506,9 +1739,13 @@ export class ControlsInspector {
     if (
       slotName === "forwardTrigger" ||
       slotName === "sprint" ||
+      slotName === "brake" ||
       slotName === "aimTrigger" ||
+      slotName === "activationTrigger" ||
       slotName === "consume" ||
-      slotName === "jump"
+      slotName === "jump" ||
+      slotName === "ascendTrigger" ||
+      slotName === "descendTrigger"
     ) {
       return false;
     }
@@ -1566,13 +1803,13 @@ export class ControlsInspector {
 
           <!-- Gate Hold Keys Badges -->
           ${gateButtons.map((gCode, gIdx) => {
-            const isListeningGate =
-              this.listeningBlockTarget &&
-              this.listeningBlockTarget.blockId === blockId &&
-              this.listeningBlockTarget.slotName === slotName &&
-              this.listeningBlockTarget.gateIdx === gIdx;
-            const gLabel = this.formatChannelKeyLabel(gCode);
-            return `
+      const isListeningGate =
+        this.listeningBlockTarget &&
+        this.listeningBlockTarget.blockId === blockId &&
+        this.listeningBlockTarget.slotName === slotName &&
+        this.listeningBlockTarget.gateIdx === gIdx;
+      const gLabel = this.formatChannelKeyLabel(gCode);
+      return `
               <div style="display: inline-flex; align-items: center; gap: 2px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 4px; padding: 1px 4px;">
                 <span style="font-size: 0.62rem; color: #38bdf8; font-weight: 700;">+</span>
                 <button class="btn-block-slot-gate-bind btn-secondary-action" data-block-id="${blockId}" data-slot-name="${slotName}" data-gate-idx="${gIdx}" type="button" style="
@@ -1597,7 +1834,7 @@ export class ControlsInspector {
                 " title="Remove this held button requirement">✕</button>
               </div>
             `;
-          }).join("")}
+    }).join("")}
 
           <!-- Add Gate Button Button -->
           <button class="btn-block-slot-add-gate btn-secondary-action" data-block-id="${blockId}" data-slot-name="${slotName}" type="button" style="
@@ -1667,53 +1904,13 @@ export class ControlsInspector {
 
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start;">
               ${b.mode === "analogStick" ? `
-                <div style="display: flex; flex-direction: column; gap: 8px;">
+                <div style="display: flex; flex-direction: column; gap: 6px;">
                   <div style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">
-                    🕹️ Left Stick Direct Movement
+                    🕹️ Left Stick Direct Analog Movement
                   </div>
                   <div style="font-size: 0.60rem; color: #64748b; line-height: 1.3;">
-                    Left stick directly accelerates the creature in full 360° analog directions.
+                    Left stick directly accelerates the creature in full 360° analog directions. Cursor control is handled solely by the Game Cursor module (Right Stick).
                   </div>
-                  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 2px;">
-                    <div>
-                      ${this.renderInputSlot(b.id, "cursorSteerTrigger", b.cursorSteerTrigger, "Cursor Steering Button (e.g. GamepadLB)")}
-                    </div>
-                    <div>
-                      <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Cursor Steer Mode</span>
-                      <select class="block-loco-cursor-mode dev-select" data-block-id="${b.id}" style="margin-top: 4px; font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px; width: 100%;">
-                        <option value="toggleButton" ${b.cursorSteerMode === "toggleButton" ? "selected" : ""}>🔄 Toggle Cursor Mode (Press button to toggle)</option>
-                        <option value="cursorWhenIdle" ${b.cursorSteerMode === "cursorWhenIdle" ? "selected" : ""}>🕹️ Cursor When Stopped / Raw When Walking (Forward switch switches mode)</option>
-                        <option value="whenHoldingButton" ${b.cursorSteerMode === "whenHoldingButton" ? "selected" : ""}>✋ Hold Modifier Button (Hold to steer cursor)</option>
-                        <option value="whenAiming" ${b.cursorSteerMode === "whenAiming" ? "selected" : ""}>🎯 When Aiming / Throwing (Auto-steer when aiming)</option>
-                        <option value="never" ${b.cursorSteerMode === "never" ? "selected" : ""}>🚫 Never (Stick always controls direction)</option>
-                      </select>
-                    </div>
-                  </div>
-                  <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; margin-top: 6px;">
-                    <input type="checkbox" class="block-loco-raw-walking-toggle" data-block-id="${b.id}" ${b.rawDirectionWhileWalking ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
-                    <span style="font-size: 0.64rem; font-weight: 600; color: #e2e8f0;">🚶 Forward Switch Overrides to Raw Direction While Walking</span>
-                  </label>
-                  <div style="font-size: 0.58rem; color: #64748b; margin-top: 2px; line-height: 1.25;">
-                    When toggled on: releasing forward switch uses cursor mode; holding forward switch walks and attacks in raw stick direction.
-                  </div>
-                  <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; margin-top: 6px;">
-                    <input type="checkbox" class="block-loco-stick-cursor-toggle" data-block-id="${b.id}" ${b.stickCursorInFront ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
-                    <span style="font-size: 0.64rem; font-weight: 600; color: #e2e8f0;">🎯 Stick Cursor In Front Outside Cursor Mode</span>
-                  </label>
-                  <div style="font-size: 0.58rem; color: #64748b; margin-top: 2px; line-height: 1.25;">
-                    When outside/exiting cursor mode: sticks cursor directly in front along facing direction, with distance scaled by stick magnitude.
-                  </div>
-                  ${b.stickCursorInFront ? `
-                    <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px;">
-                      <span style="font-size: 0.62rem; color: #94a3b8; font-weight: 600;">Max / Clamp Distance:</span>
-                      <input type="number" step="0.5" min="1" max="30" class="block-loco-cursor-max-dist dev-input" data-block-id="${b.id}" value="${b.cursorMaxDistance ?? 6.0}" style="width: 60px; font-size: 0.68rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px;" />
-                      <span style="font-size: 0.58rem; color: #64748b;">units</span>
-                    </div>
-                    <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; margin-top: 4px;">
-                      <input type="checkbox" class="block-loco-lock-max-dist-toggle" data-block-id="${b.id}" ${b.lockCursorDistanceToMax ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
-                      <span style="font-size: 0.64rem; font-weight: 600; color: #e2e8f0;">🔒 Lock Cursor Distance to Max (Fixed distance, ignores stick magnitude)</span>
-                    </label>
-                  ` : ""}
                 </div>
               ` : b.mode === "stickDirectionDriveButton" ? `
                 <div style="display: flex; flex-direction: column; gap: 10px;">
@@ -1725,10 +1922,10 @@ export class ControlsInspector {
                   </div>
                   <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 2px;">
                     <div>
-                      ${this.renderInputSlot(b.id, "cursorSteerTrigger", b.cursorSteerTrigger, "Cursor Steering Button (e.g. GamepadLB)")}
+                      ${this.renderInputSlot(b.id, "cursorSteerTrigger", b.cursorSteerTrigger, "Left-Stick Cursor Override Button (e.g. GamepadLB)")}
                     </div>
                     <div>
-                      <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Cursor Steer Mode</span>
+                      <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Left-Stick Cursor Override Mode</span>
                       <select class="block-loco-cursor-mode dev-select" data-block-id="${b.id}" style="margin-top: 4px; font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px; width: 100%;">
                         <option value="toggleButton" ${b.cursorSteerMode === "toggleButton" ? "selected" : ""}>🔄 Toggle Cursor Mode (Press button to toggle)</option>
                         <option value="cursorWhenIdle" ${b.cursorSteerMode === "cursorWhenIdle" ? "selected" : ""}>🕹️ Cursor When Stopped / Raw When Walking (Forward switch switches mode)</option>
@@ -1816,10 +2013,18 @@ export class ControlsInspector {
 
       case "rollMovement": {
         const b = block as RollMovementControlBlock;
-        b.mode = b.mode || (this.activeTab === "gamepad" ? "analogStick" : "wasd");
-        b.moveKeys = b.moveKeys || { upKey: "KeyW", downKey: "KeyS", leftKey: "KeyA", rightKey: "KeyD" };
-        b.sprint = b.sprint || { code: this.activeTab === "gamepad" ? "GamepadLS" : "ShiftLeft", mode: "hold" };
-        b.brake = b.brake || { code: this.activeTab === "gamepad" ? "GamepadLT" : "Space" };
+        const isGp = this.activeTab === "gamepad";
+        b.mode = b.mode || (isGp ? "analogStick" : "wasd");
+        b.moveKeys = b.moveKeys || (isGp
+          ? { upKey: "GamepadDpadUp", downKey: "GamepadDpadDown", leftKey: "GamepadDpadLeft", rightKey: "GamepadDpadRight", requireCleanPress: false }
+          : { upKey: "KeyW", downKey: "KeyS", leftKey: "KeyA", rightKey: "KeyD", requireCleanPress: false });
+        b.forwardTrigger = b.forwardTrigger || { code: isGp ? "GamepadRT" : "MouseRight", requireCleanPress: false };
+        b.reverseKey = b.reverseKey !== undefined ? b.reverseKey : "KeyS";
+        b.strafeLeftKey = b.strafeLeftKey !== undefined ? b.strafeLeftKey : "KeyA";
+        b.strafeRightKey = b.strafeRightKey !== undefined ? b.strafeRightKey : "KeyD";
+        b.sprint = b.sprint || { code: isGp ? "GamepadLS" : "ShiftLeft", mode: "hold" };
+        b.brake = b.brake || { code: isGp ? "GamepadLT" : "Space" };
+        const faceRoll = b.faceRollDirection !== false;
 
         const renderMoveKey = (dir: string, keyName: "upKey" | "downKey" | "leftKey" | "rightKey" | "reverseKey" | "strafeLeftKey" | "strafeRightKey") => {
           const isListening = this.listeningBlockTarget?.blockId === b.id && this.listeningBlockTarget?.isMoveKey === keyName;
@@ -1840,38 +2045,72 @@ export class ControlsInspector {
 
         return `
           <div style="display: flex; flex-direction: column; gap: 10px;">
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-size: 0.68rem; font-weight: 700; color: #38bdf8;">Roll Mode:</span>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <span style="font-size: 0.68rem; font-weight: 700; color: #38bdf8;">Roll Horizontal Mode:</span>
               <select class="block-loco-mode dev-select" data-block-id="${b.id}" style="font-size: 0.72rem; padding: 3px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 4px;">
                 <option value="analogStick" ${b.mode === "analogStick" ? "selected" : ""}>🕹️ Left Stick Direct Analog Roll (Full 360° spin)</option>
                 <option value="wasd" ${b.mode === "wasd" || !b.mode ? "selected" : ""}>🎮 Directional Buttons / Keys (WASD / D-Pad Buttons)</option>
-                <option value="stickDirectionDriveButton" ${b.mode === "stickDirectionDriveButton" ? "selected" : ""}>🕹️ Stick Direction + Drive Button</option>
-                <option value="walkToMouse" ${b.mode === "walkToMouse" ? "selected" : ""}>🖱️ Roll to Mouse (Drive toward Cursor)</option>
+                <option value="stickDirectionDriveButton" ${b.mode === "stickDirectionDriveButton" ? "selected" : ""}>🕹️ Stick Direction + Drive Button (Hold Button to Roll Forward)</option>
+                <option value="walkToMouse" ${b.mode === "walkToMouse" ? "selected" : ""}>🖱️ Roll to Cursor (Forward Drive Toward Cursor)</option>
+                <option value="inheritLocomotion" ${b.mode === "inheritLocomotion" ? "selected" : ""}>🚶 Inherit Walk & Sprint Movement Block</option>
               </select>
             </div>
 
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: start;">
-              ${b.mode === "analogStick" ? `
-                <div>
-                  <div style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">🕹️ Left Stick Direct Analog Roll</div>
-                  <div style="font-size: 0.60rem; color: #64748b; line-height: 1.3; margin-top: 3px;">
-                    Left stick exerts physical rolling torque in 360° heading. Releasing stick lets creature coast and drift with roll resistance.
+            ${b.mode === "analogStick" ? `
+              <div style="display: flex; flex-direction: column; gap: 4px;">
+                <div style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">🕹️ Left Stick Direct Analog Roll</div>
+                <div style="font-size: 0.60rem; color: #64748b; line-height: 1.3;">
+                  Left stick exerts physical rolling torque in 360° heading. Cursor control stays independent (Right Stick). Releasing stick lets creature coast with roll resistance.
+                </div>
+              </div>
+            ` : b.mode === "stickDirectionDriveButton" ? `
+              <div>
+                ${this.renderInputSlot(b.id, "forwardTrigger", b.forwardTrigger, "Forward Roll Button / Trigger")}
+                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
+                  Point left stick in desired roll heading; hold this button down to apply rolling torque forward.
+                </div>
+              </div>
+            ` : b.mode === "walkToMouse" ? `
+              <div>
+                ${this.renderInputSlot(b.id, "forwardTrigger", b.forwardTrigger, "Forward Roll Button (Toward Cursor)")}
+                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
+                  Hold to roll directly toward cursor. Facing follows cursor when Auto-Face Roll Direction is enabled.
+                </div>
+                <div style="margin-top: 6px;">
+                  <span style="font-size: 0.62rem; color: #94a3b8; font-weight: 600;">Optional Relative Keys:</span>
+                  <div style="display: flex; gap: 4px; margin-top: 2px; flex-wrap: wrap;">
+                    ${renderMoveKey("Back", "reverseKey")}
+                    ${renderMoveKey("Left", "strafeLeftKey")}
+                    ${renderMoveKey("Right", "strafeRightKey")}
                   </div>
                 </div>
-              ` : `
-                <div>
-                  <div style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Directional Keys (WASD / D-Pad)</div>
-                  <div style="display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap;">
-                    ${renderMoveKey("↑", "upKey")}
-                    ${renderMoveKey("↓", "downKey")}
-                    ${renderMoveKey("←", "leftKey")}
-                    ${renderMoveKey("→", "rightKey")}
-                  </div>
-                  <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
-                    Applies physical roll torque in 8 directions.
-                  </div>
+              </div>
+            ` : b.mode === "inheritLocomotion" ? `
+              <div style="font-size: 0.62rem; color: #94a3b8; line-height: 1.3;">
+                🚶 Inheriting horizontal roll direction & sprint from your active Walk & Sprint block while keeping dedicated Roll Brake below.
+              </div>
+            ` : `
+              <div>
+                <div style="display: flex; align-items: center; justify-content: space-between;">
+                  <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Directional Keys (WASD / D-Pad Buttons)</span>
+                  <label style="display: inline-flex; align-items: center; gap: 3px; cursor: pointer; user-select: none;" title="Require clean tap for movement">
+                    <input type="checkbox" class="block-move-keys-clean-toggle" data-block-id="${b.id}" ${b.moveKeys?.requireCleanPress ? "checked" : ""} style="cursor: pointer; width: 11px; height: 11px; accent-color: #38bdf8;" />
+                    <span style="font-size: 0.58rem; font-weight: 600; ${b.moveKeys?.requireCleanPress ? "color: #38bdf8;" : "color: #64748b;"}">Clean Tap</span>
+                  </label>
                 </div>
-              `}
+                <div style="display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap;">
+                  ${renderMoveKey("↑", "upKey")}
+                  ${renderMoveKey("↓", "downKey")}
+                  ${renderMoveKey("←", "leftKey")}
+                  ${renderMoveKey("→", "rightKey")}
+                </div>
+                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
+                  Only the bound buttons above steer rolling torque. Left joystick will not steer in this mode.
+                </div>
+              </div>
+            `}
+
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: start; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
               <div>
                 ${this.renderInputSlot(b.id, "sprint", b.sprint, "Fast Roll / Sprint Acceleration")}
                 <div style="margin-top: 4px; display: flex; align-items: center; gap: 6px;">
@@ -1888,6 +2127,12 @@ export class ControlsInspector {
                   Applies strong braking deceleration. While released, the ball rolls freely with natural roll resistance.
                 </div>
               </div>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 16px; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.2); font-size: 0.68rem; color: #cbd5e1;">
+              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
+                <input type="checkbox" class="block-roll-face-toggle" data-block-id="${b.id}" ${faceRoll ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                <span>Auto-Face Roll Direction (unless aiming or shooting)</span>
+              </label>
             </div>
           </div>
         `;
@@ -1931,14 +2176,107 @@ export class ControlsInspector {
       case "flight": {
         const b = block as FlightControlBlock;
         const isGp = this.activeTab === "gamepad";
+        b.mode = b.mode || (isGp ? "analogStick" : "wasd");
+        b.moveKeys = b.moveKeys || (isGp
+          ? { upKey: "GamepadDpadUp", downKey: "GamepadDpadDown", leftKey: "GamepadDpadLeft", rightKey: "GamepadDpadRight", requireCleanPress: false }
+          : { upKey: "KeyW", downKey: "KeyS", leftKey: "KeyA", rightKey: "KeyD", requireCleanPress: false });
+        b.forwardTrigger = b.forwardTrigger || { code: isGp ? "GamepadRT" : "MouseRight", requireCleanPress: false };
+        b.reverseKey = b.reverseKey !== undefined ? b.reverseKey : "KeyS";
+        b.strafeLeftKey = b.strafeLeftKey !== undefined ? b.strafeLeftKey : "KeyA";
+        b.strafeRightKey = b.strafeRightKey !== undefined ? b.strafeRightKey : "KeyD";
         b.ascendTrigger = b.ascendTrigger || { code: isGp ? "GamepadA" : "Space", requireCleanPress: false };
         b.descendTrigger = b.descendTrigger || { code: isGp ? "GamepadB" : "ShiftLeft", requireCleanPress: false };
         b.flightToggleTrigger = b.flightToggleTrigger || { code: isGp ? "GamepadDpadDown" : "KeyG", requireCleanPress: true };
         const requireClean = b.requireCleanAscendPress === true || b.ascendTrigger.requireCleanPress === true;
         const faceFlight = b.faceFlightDirection !== false;
+
+        const renderMoveKey = (dir: string, keyName: "upKey" | "downKey" | "leftKey" | "rightKey" | "reverseKey" | "strafeLeftKey" | "strafeRightKey") => {
+          const isListening = this.listeningBlockTarget?.blockId === b.id && this.listeningBlockTarget?.isMoveKey === keyName;
+          const code = (keyName === "reverseKey" || keyName === "strafeLeftKey" || keyName === "strafeRightKey")
+            ? (b as any)[keyName]
+            : b.moveKeys![keyName];
+          const lbl = code ? this.formatChannelKeyLabel(code) : "None";
+          return `
+            <div style="display: inline-flex; align-items: center; gap: 2px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 4px; padding: 1px 4px;">
+              <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 700;">${dir}</span>
+              <button class="btn-block-move-key btn-secondary-action" data-block-id="${b.id}" data-move-key="${keyName}" type="button" style="
+                font-size: 0.68rem; padding: 2px 6px; font-weight: 600; border: none; background: transparent; ${isListening ? "color: #ef4444; font-weight: 700;" : (code ? "color: #fff;" : "color: #64748b; font-style: italic;")}
+              ">${isListening ? "🔴 Press..." : lbl}</button>
+              ${code ? `<button class="btn-block-move-key-clear" data-block-id="${b.id}" data-move-key="${keyName}" type="button" style="font-size: 0.62rem; color: #ef4444; background: transparent; border: none; cursor: pointer; padding: 0 2px;">✕</button>` : ""}
+            </div>
+          `;
+        };
+
         return `
           <div style="display: flex; flex-direction: column; gap: 10px;">
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; align-items: start;">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <span style="font-size: 0.68rem; font-weight: 700; color: #38bdf8;">Flight Horizontal Mode:</span>
+              <select class="block-loco-mode dev-select" data-block-id="${b.id}" style="font-size: 0.72rem; padding: 3px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 4px;">
+                <option value="analogStick" ${b.mode === "analogStick" ? "selected" : ""}>🕹️ Left Stick Direct Analog Flight (Stick directly flies player)</option>
+                <option value="wasd" ${b.mode === "wasd" || !b.mode ? "selected" : ""}>🎮 Directional Buttons / Keys (WASD / D-Pad Buttons)</option>
+                <option value="stickDirectionDriveButton" ${b.mode === "stickDirectionDriveButton" ? "selected" : ""}>🕹️ Stick Direction + Drive Button (Hold Button to Fly Forward)</option>
+                <option value="walkToMouse" ${b.mode === "walkToMouse" ? "selected" : ""}>🖱️ Fly to Cursor (Forward Drive Toward Cursor)</option>
+                <option value="inheritLocomotion" ${b.mode === "inheritLocomotion" ? "selected" : ""}>🚶 Inherit Walk / Roll Movement Block</option>
+              </select>
+            </div>
+
+            ${b.mode === "analogStick" ? `
+              <div style="display: flex; flex-direction: column; gap: 4px;">
+                <div style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">
+                  🕹️ Left Stick Direct Analog Flight
+                </div>
+                <div style="font-size: 0.60rem; color: #64748b; line-height: 1.3;">
+                  Left stick directly accelerates the flying creature in full 360° directions. Cursor control is handled solely by the Game Cursor module (Right Stick).
+                </div>
+              </div>
+            ` : b.mode === "stickDirectionDriveButton" ? `
+              <div>
+                ${this.renderInputSlot(b.id, "forwardTrigger", b.forwardTrigger, "Forward Flight Button / Trigger")}
+                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
+                  Point left stick in desired heading; hold this button down to fly forward.
+                </div>
+              </div>
+            ` : b.mode === "walkToMouse" ? `
+              <div>
+                ${this.renderInputSlot(b.id, "forwardTrigger", b.forwardTrigger, "Forward Flight Button (Toward Cursor)")}
+                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
+                  Hold to fly directly toward cursor. Facing automatically follows cursor when Auto-Face Flight Direction is enabled.
+                </div>
+                <div style="margin-top: 6px;">
+                  <span style="font-size: 0.62rem; color: #94a3b8; font-weight: 600;">Optional Relative Keys:</span>
+                  <div style="display: flex; gap: 4px; margin-top: 2px; flex-wrap: wrap;">
+                    ${renderMoveKey("Back", "reverseKey")}
+                    ${renderMoveKey("Left", "strafeLeftKey")}
+                    ${renderMoveKey("Right", "strafeRightKey")}
+                  </div>
+                </div>
+              </div>
+            ` : b.mode === "inheritLocomotion" ? `
+              <div style="font-size: 0.62rem; color: #94a3b8; line-height: 1.3;">
+                🚶 Inheriting horizontal direction from your active Walk & Sprint or Roll Movement block while airborne.
+              </div>
+            ` : `
+              <div>
+                <div style="display: flex; align-items: center; justify-content: space-between;">
+                  <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Directional Flight (WASD / D-Pad Buttons)</span>
+                  <label style="display: inline-flex; align-items: center; gap: 3px; cursor: pointer; user-select: none;" title="Require clean tap for movement">
+                    <input type="checkbox" class="block-move-keys-clean-toggle" data-block-id="${b.id}" ${b.moveKeys?.requireCleanPress ? "checked" : ""} style="cursor: pointer; width: 11px; height: 11px; accent-color: #38bdf8;" />
+                    <span style="font-size: 0.58rem; font-weight: 600; ${b.moveKeys?.requireCleanPress ? "color: #38bdf8;" : "color: #64748b;"}">Clean Tap</span>
+                  </label>
+                </div>
+                <div style="display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap;">
+                  ${renderMoveKey("↑", "upKey")}
+                  ${renderMoveKey("↓", "downKey")}
+                  ${renderMoveKey("←", "leftKey")}
+                  ${renderMoveKey("→", "rightKey")}
+                </div>
+                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
+                  Only the bound buttons above steer horizontal flight. The left joystick will not steer in this mode.
+                </div>
+              </div>
+            `}
+
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; align-items: start; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
               <div>
                 ${this.renderInputSlot(b.id, "ascendTrigger", b.ascendTrigger, "Ascend / Gain Altitude")}
                 <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
@@ -2059,14 +2397,23 @@ export class ControlsInspector {
       case "melee": {
         const b = block as MeleeControlBlock;
         b.punch = b.punch || { code: "KeyF" };
+        const punchInMoveDir = Boolean(b.punchInMovementDirection);
         return `
-          <div style="display: flex; gap: 16px; align-items: start;">
-            <div>
-              ${this.renderInputSlot(b.id, "punch", b.punch, "Melee Punch / Attack")}
+          <div style="display: flex; flex-direction: column; gap: 10px;">
+            <div style="display: flex; gap: 16px; align-items: start; flex-wrap: wrap;">
+              <div>
+                ${this.renderInputSlot(b.id, "punch", b.punch, "Melee Punch / Attack")}
+              </div>
+              <div style="font-size: 0.68rem; color: #64748b; padding-top: 14px;">
+                ${punchInMoveDir
+                  ? "Strikes in the character's latest movement direction with physical punch force and cooldown."
+                  : "Strikes in the direction of the aim cursor with physical punch force and cooldown."}
+              </div>
             </div>
-            <div style="font-size: 0.68rem; color: #64748b; padding-top: 14px;">
-              Strikes in the direction of the aim cursor with physical punch force and cooldown.
-            </div>
+            <label style="display: flex; align-items: center; gap: 6px; font-size: 0.72rem; color: #cbd5e1; cursor: pointer;">
+              <input type="checkbox" class="melee-punch-in-move-dir" data-block-id="${b.id}" ${punchInMoveDir ? "checked" : ""} />
+              <span>Punch in latest movement direction (instead of cursor)</span>
+            </label>
           </div>
         `;
       }
@@ -2182,17 +2529,16 @@ export class ControlsInspector {
                 <input type="checkbox" class="block-throw-cancel-toggle" data-block-id="${b.id}" ${b.enableProximityCancel ? "checked" : ""} style="cursor: pointer; accent-color: #38bdf8;" />
                 <span>Cancel Throw Up when target pos is close to character</span>
               </label>
-              ${
-                b.enableProximityCancel
-                  ? `
+              ${b.enableProximityCancel
+            ? `
                 <div style="display: flex; align-items: center; gap: 6px;">
                   <span style="font-size: 0.68rem; color: #94a3b8;">Cancel Radius:</span>
                   <input type="number" step="0.1" min="0.2" max="10" class="block-throw-cancel-radius dev-input" data-block-id="${b.id}" value="${b.cancelRadius ?? 1.5}" style="width: 55px; font-size: 0.72rem; padding: 2px 4px; background: #0f172a; color: #fff; border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 4px; text-align: center;" />
                   <span style="font-size: 0.65rem; color: #64748b;">tiles</span>
                 </div>
               `
-                  : ""
-              }
+            : ""
+          }
             </div>
           `
           : "";
@@ -2379,17 +2725,16 @@ export class ControlsInspector {
                 <input type="checkbox" class="block-throw-cancel-toggle" data-block-id="${b.id}" ${b.enableProximityCancel ? "checked" : ""} style="cursor: pointer; accent-color: #38bdf8;" />
                 <span>Cancel throw when target pos is close to character</span>
               </label>
-              ${
-                b.enableProximityCancel
-                  ? `
+              ${b.enableProximityCancel
+            ? `
                 <div style="display: flex; align-items: center; gap: 6px;">
                   <span style="font-size: 0.68rem; color: #94a3b8;">Cancel Radius:</span>
                   <input type="number" step="0.1" min="0.2" max="10" class="block-throw-cancel-radius dev-input" data-block-id="${b.id}" value="${b.cancelRadius ?? 1.5}" style="width: 55px; font-size: 0.72rem; padding: 2px 4px; background: #0f172a; color: #fff; border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 4px; text-align: center;" />
                   <span style="font-size: 0.65rem; color: #64748b;">tiles</span>
                 </div>
               `
-                  : ""
-              }
+            : ""
+          }
             </div>
           `
           : "";
@@ -2515,12 +2860,136 @@ export class ControlsInspector {
         const b = block as FacingControlBlock;
         b.mode = b.mode || "mouseWorldPos";
         return `
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <span style="font-size: 0.68rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Heading / Facing Direction:</span>
-            <select class="block-facing-mode dev-select" data-block-id="${b.id}" style="font-size: 0.72rem; padding: 2px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 4px;">
-              <option value="mouseWorldPos" ${b.mode === "mouseWorldPos" ? "selected" : ""}>🎯 Face Mouse Cursor / Reticle</option>
-              <option value="fromMovement" ${b.mode === "fromMovement" ? "selected" : ""}>🏃 Face Movement Vector Direction</option>
-            </select>
+          <div style="display: flex; flex-direction: column; gap: 6px;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <span style="font-size: 0.68rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Heading / Facing Direction:</span>
+              <select class="block-facing-mode dev-select" data-block-id="${b.id}" style="font-size: 0.72rem; padding: 2px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 4px;">
+                <option value="mouseWorldPos" ${b.mode === "mouseWorldPos" ? "selected" : ""}>🎯 Face Mouse Cursor / Reticle</option>
+                <option value="fromMovement" ${b.mode === "fromMovement" ? "selected" : ""}>🏃 Face Movement Vector Direction</option>
+              </select>
+            </div>
+            ${this.activeTab === "gamepad" ? `
+              <div style="font-size: 0.60rem; color: #64748b; line-height: 1.3;">
+                When a Game Cursor block is active: "Face Mouse Cursor / Reticle" aims the character toward the cursor continuously, while "Face Movement Vector Direction" faces movement during walking and aims at the cursor when using abilities.
+              </div>
+            ` : ""}
+          </div>
+        `;
+      }
+
+      case "cursor": {
+        const b = block as CursorControlBlock;
+        b.stick = b.stick || "rightStick";
+        b.controlMode = b.controlMode || "freeCursor";
+        b.activationMode = b.activationMode || "always";
+        b.activationTrigger = b.activationTrigger || { code: null, requireCleanPress: false };
+        b.recenterTrigger = b.recenterTrigger || { code: null, requireCleanPress: true };
+        if (b.cursorSpeed === undefined) b.cursorSpeed = 17;
+        if (b.maxDistance === undefined) b.maxDistance = b.controlMode === "aroundCharacter" ? 6.0 : 0;
+        if (b.followCharacter === undefined) b.followCharacter = false;
+        b.speedBoostEnabled = b.speedBoostEnabled !== false;
+        b.speedBoostThreshold = b.speedBoostThreshold ?? 0.8;
+        b.speedBoostMultiplier = b.speedBoostMultiplier ?? 2.0;
+        b.showBoostCircle = b.showBoostCircle !== false;
+        const showTriggerSlot = b.activationMode === "whenHoldingButton" || b.activationMode === "toggleButton";
+        const isAroundMode = b.controlMode === "aroundCharacter";
+
+        return `
+          <div style="display: flex; flex-direction: column; gap: 10px;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; align-items: start;">
+              <div>
+                <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Control Stick</span>
+                <select class="block-cursor-stick dev-select" data-block-id="${b.id}" style="margin-top: 4px; font-size: 0.70rem; padding: 3px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px; width: 100%;">
+                  <option value="rightStick" ${b.stick === "rightStick" ? "selected" : ""}>🕹️ Right Stick</option>
+                  <option value="leftStick" ${b.stick === "leftStick" ? "selected" : ""}>🕹️ Left Stick</option>
+                  <option value="none" ${b.stick === "none" ? "selected" : ""}>🚫 None (Disabled)</option>
+                </select>
+              </div>
+              <div>
+                <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Cursor Movement Style</span>
+                <select class="block-cursor-control-mode dev-select" data-block-id="${b.id}" style="margin-top: 4px; font-size: 0.70rem; padding: 3px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px; width: 100%;">
+                  <option value="freeCursor" ${!isAroundMode ? "selected" : ""}>🖱️ Free Cursor (Move smoothly with stick)</option>
+                  <option value="aroundCharacter" ${isAroundMode ? "selected" : ""}>🎯 Around Character (Stick angle &amp; distance)</option>
+                </select>
+              </div>
+              <div>
+                <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Activation Mode</span>
+                <select class="block-cursor-activation-mode dev-select" data-block-id="${b.id}" style="margin-top: 4px; font-size: 0.70rem; padding: 3px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px; width: 100%;">
+                  <option value="always" ${b.activationMode === "always" ? "selected" : ""}>✨ Always Active</option>
+                  <option value="whenHoldingButton" ${b.activationMode === "whenHoldingButton" ? "selected" : ""}>✋ Hold Button to Control Cursor</option>
+                  <option value="toggleButton" ${b.activationMode === "toggleButton" ? "selected" : ""}>🔄 Toggle Cursor Mode</option>
+                  <option value="whenAiming" ${b.activationMode === "whenAiming" ? "selected" : ""}>🎯 When Aiming / Throwing / Laser</option>
+                  ${b.stick === "leftStick" ? `<option value="cursorWhenIdle" ${b.activationMode === "cursorWhenIdle" ? "selected" : ""}>🕹️ Active When Stopped</option>` : ""}
+                  <option value="never" ${b.activationMode === "never" ? "selected" : ""}>🚫 Disabled</option>
+                </select>
+              </div>
+            </div>
+
+            ${showTriggerSlot ? `
+              <div>
+                ${this.renderInputSlot(b.id, "activationTrigger", b.activationTrigger, b.activationMode === "toggleButton" ? "Cursor Toggle Button" : "Hold Button to Control Cursor")}
+              </div>
+            ` : ""}
+
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: start; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
+              ${!isAroundMode ? `
+                <div style="display: flex; flex-direction: column; gap: 6px;">
+                  <div style="display: flex; align-items: center; gap: 8px;">
+                    <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">Cursor Speed:</span>
+                    <input type="number" step="1" min="1" max="60" class="block-cursor-speed dev-input" data-block-id="${b.id}" value="${b.cursorSpeed ?? 17}" style="width: 60px; font-size: 0.68rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px;" />
+                    <span style="font-size: 0.58rem; color: #64748b;">units/s</span>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 8px;">
+                    <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">Max Distance:</span>
+                    <input type="number" step="0.5" min="0" max="40" class="block-cursor-max-dist dev-input" data-block-id="${b.id}" value="${b.maxDistance ?? 0}" style="width: 60px; font-size: 0.68rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px;" />
+                    <span style="font-size: 0.58rem; color: #64748b;">(0 = full arena)</span>
+                  </div>
+                  <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;" title="When unchecked (default), cursor sticks to screen position like a mouse. When checked, cursor moves directly with character displacement.">
+                    <input type="checkbox" class="block-cursor-follow-char" data-block-id="${b.id}" ${b.followCharacter === true ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                    <span style="font-size: 0.64rem; font-weight: 600; color: #e2e8f0;">Follow Character Movement</span>
+                  </label>
+                  <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; margin-top: 4px;">
+                    <input type="checkbox" class="block-cursor-boost-enabled" data-block-id="${b.id}" ${b.speedBoostEnabled ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                    <span style="font-size: 0.64rem; font-weight: 600; color: #e2e8f0;">Outer-Zone Speed Boost (Multiplies speed past stick threshold)</span>
+                  </label>
+                  ${b.speedBoostEnabled ? `
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-left: 18px;">
+                      <div style="display: flex; align-items: center; gap: 6px;">
+                        <span style="font-size: 0.62rem; color: #94a3b8; font-weight: 600;">Boost Threshold:</span>
+                        <input type="number" step="0.05" min="0.2" max="0.98" class="block-cursor-boost-threshold dev-input" data-block-id="${b.id}" value="${b.speedBoostThreshold}" style="width: 58px; font-size: 0.68rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px;" />
+                      </div>
+                      <div style="display: flex; align-items: center; gap: 6px;">
+                        <span style="font-size: 0.62rem; color: #94a3b8; font-weight: 600;">Boost Multiplier:</span>
+                        <input type="number" step="0.25" min="1" max="5" class="block-cursor-boost-mult dev-input" data-block-id="${b.id}" value="${b.speedBoostMultiplier}" style="width: 55px; font-size: 0.68rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px;" />
+                        <span style="font-size: 0.58rem; color: #64748b;">x</span>
+                      </div>
+                    </div>
+                    <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; padding-left: 18px;">
+                      <input type="checkbox" class="block-cursor-show-boost-circle" data-block-id="${b.id}" ${b.showBoostCircle ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                      <span style="font-size: 0.62rem; font-weight: 600; color: #cbd5e1;">Draw Offset Boost-Threshold Circle Around Cursor</span>
+                    </label>
+                  ` : ""}
+                </div>
+              ` : `
+                <div style="display: flex; flex-direction: column; gap: 6px;">
+                  <div style="display: flex; align-items: center; gap: 8px;">
+                    <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">Max Distance:</span>
+                    <input type="number" step="0.5" min="1" max="30" class="block-cursor-max-dist dev-input" data-block-id="${b.id}" value="${b.maxDistance && b.maxDistance > 0 ? b.maxDistance : 6.0}" style="width: 60px; font-size: 0.68rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px;" />
+                    <span style="font-size: 0.58rem; color: #64748b;">units</span>
+                  </div>
+                  <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
+                    <input type="checkbox" class="block-cursor-lock-max-dist" data-block-id="${b.id}" ${b.lockDistanceToMax ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                    <span style="font-size: 0.64rem; font-weight: 600; color: #e2e8f0;">Lock Distance to Max (Fixed radius, ignores stick magnitude)</span>
+                  </label>
+                </div>
+              `}
+              <div>
+                ${this.renderInputSlot(b.id, "recenterTrigger", b.recenterTrigger, "Recenter Cursor Button (Optional, e.g. RS Click)")}
+                <div style="font-size: 0.58rem; color: #64748b; margin-top: 2px;">
+                  Snaps the game cursor back in front of the character.
+                </div>
+              </div>
+            </div>
           </div>
         `;
       }
@@ -2582,6 +3051,7 @@ export class ControlsInspector {
               <option value="walkSprint">+ Walk & Sprint (Movement & Speed)</option>
               <option value="rollMovement">+ Roll Movement & Brake (Spin & Torque)</option>
               <option value="locomotionStance">+ Locomotion Stance Switcher (Walk, Roll, Fly)</option>
+              <option value="cursor">+ Game Cursor / Reticle (Right Stick / Stick Cursor)</option>
               <option value="jump">+ Jump (Vertical Leap)</option>
               <option value="flight">+ Flight & Glide (Ascend, Descend, Toggle)</option>
               <option value="telekinesis">+ Telekinesis (Object Control Mode, Grab, Fling)</option>
@@ -2598,47 +3068,66 @@ export class ControlsInspector {
 
         <!-- Blocks Container -->
         <div id="control-blocks-container" style="display: flex; flex-direction: column; gap: 10px;">
-          ${blocks.length === 0 ? `
+          ${(() => {
+        const deviceChannel: BlockDeviceChannel = isGamepad ? "gamepad" : "keyboardMouse";
+        const targetPrefabId = this.getTargetPrefabId(this.modalChar);
+        const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        return blocks.length === 0 ? `
             <div style="text-align: center; color: #64748b; font-size: 0.76rem; padding: 24px; background: rgba(0,0,0,0.2); border-radius: 6px; border: 1px dashed rgba(148,163,184,0.2);">
               No control blocks assigned. Select an option from "+ Add Control Module" to assign controls!
             </div>
           ` : blocks.map((b) => {
-            const typeIcons: Record<string, string> = {
-              walkSprint: "🏃",
-              locomotion: "🏃",
-              rollMovement: "🌀",
-              locomotionStance: "🔄",
-              jump: "🦘",
-              flight: "🪽",
-              telekinesis: "🔮",
-              grapple: "🪢",
-              itemInteraction: "📦",
-              throw: "🏹",
-              melee: "🥊",
-              vomit: "🤮",
-              laser: "⚡",
-              facing: "🎯",
-            };
-            const icon = typeIcons[b.type] || "🎮";
+          const resolvedBlock = ControlBlockInheritance.resolveBlock(b, deviceChannel, targetPrefabId, true);
+          const status = ControlBlockInheritance.getInheritanceStatus(b, deviceChannel, targetPrefabId);
+          const candidates = ControlBlockInheritance.getInheritanceCandidates(b.type, deviceChannel, targetPrefabId);
+          const dependents = ControlBlockInheritance.getDependentPrefabs(targetPrefabId, b.type, deviceChannel);
+          const typeIcons: Record<string, string> = {
+            walkSprint: "🏃",
+            locomotion: "🏃",
+            rollMovement: "🌀",
+            locomotionStance: "🔄",
+            cursor: "🖱️",
+            jump: "🦘",
+            flight: "🪽",
+            telekinesis: "🔮",
+            grapple: "🪢",
+            itemInteraction: "📦",
+            throw: "🏹",
+            melee: "🥊",
+            vomit: "🤮",
+            laser: "⚡",
+            facing: "🎯",
+          };
+          const icon = typeIcons[b.type] || "🎮";
+          const cardBorder = !b.enabled
+            ? "rgba(239, 68, 68, 0.25)"
+            : status.isInheriting
+              ? "rgba(167, 139, 250, 0.45)"
+              : "rgba(148, 163, 184, 0.25)";
 
-            return `
+          return `
               <div class="control-block-card" data-block-id="${b.id}" style="
                 display: flex;
                 flex-direction: column;
                 gap: 8px;
                 background: rgba(15, 23, 42, 0.85);
-                border: 1px solid ${b.enabled ? "rgba(148, 163, 184, 0.25)" : "rgba(239, 68, 68, 0.25)"};
+                border: 1px solid ${cardBorder};
                 border-radius: 6px;
                 padding: 10px 14px;
                 box-shadow: 0 2px 6px rgba(0,0,0,0.25);
                 opacity: ${b.enabled ? "1" : "0.6"};
               ">
                 <!-- Block Header -->
-                <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(148, 163, 184, 0.15); padding-bottom: 6px;">
-                  <div style="display: flex; align-items: center; gap: 8px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; border-bottom: 1px solid rgba(148, 163, 184, 0.15); padding-bottom: 6px;">
+                  <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                     <span style="font-size: 0.90rem;">${icon}</span>
                     <span style="font-size: 0.78rem; font-weight: 700; color: #f8fafc;">${b.name || b.type.toUpperCase()}</span>
                     <span style="font-size: 0.60rem; padding: 1px 5px; background: rgba(56,189,248,0.15); color: #38bdf8; border-radius: 3px; font-weight: 700; text-transform: uppercase;">${b.type}</span>
+                    ${dependents.length > 0 ? `
+                      <span style="font-size: 0.60rem; padding: 1px 6px; background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.35); color: #6ee7b7; border-radius: 4px; font-weight: 600;" title="Changes to this module live-update these schemas">
+                        📡 Shared by: ${esc(dependents.map((d) => d.prefabName).join(", "))}
+                      </span>
+                    ` : ""}
                   </div>
                   <div style="display: flex; align-items: center; gap: 8px;">
                     <label style="display: flex; align-items: center; gap: 4px; font-size: 0.68rem; color: #94a3b8; cursor: pointer;">
@@ -2657,13 +3146,53 @@ export class ControlsInspector {
                   </div>
                 </div>
 
+                <!-- Inheritance Bar -->
+                <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; background: ${status.isInheriting ? "rgba(139, 92, 246, 0.10)" : "rgba(255, 255, 255, 0.03)"}; border: 1px solid ${status.isInheriting ? "rgba(167, 139, 250, 0.3)" : "rgba(148, 163, 184, 0.12)"}; border-radius: 4px;">
+                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <span style="font-size: 0.64rem; font-weight: 700; color: ${status.isInheriting ? "#c4b5fd" : "#94a3b8"};">🔗 Inherit from:</span>
+                    <select class="block-inherit-source dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #f8fafc; border: 1px solid ${status.isInheriting ? "rgba(167, 139, 250, 0.5)" : "rgba(148, 163, 184, 0.28)"}; border-radius: 4px;">
+                      <option value="" ${!b.inheritFromPrefabId ? "selected" : ""}>None (Local / Independent)</option>
+                      ${candidates.map((c) => {
+            const isSelected = b.inheritFromPrefabId === c.prefabId;
+            const canSelect = (c.hasMatchingBlock && !c.wouldCycle) || isSelected;
+            const suffix = !c.hasMatchingBlock
+              ? ` (no ${b.type} module)`
+              : c.wouldCycle
+                ? " (cycle)"
+                : "";
+            return `<option value="${esc(c.prefabId)}" ${isSelected ? "selected" : ""} ${canSelect ? "" : "disabled"}>${esc(c.label + suffix)}</option>`;
+          }).join("")}
+                    </select>
+                  </div>
+                  ${status.isInheriting ? `
+                    <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                      ${status.parentMissing ? `
+                        <span style="font-size: 0.62rem; color: #f59e0b; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 4px; padding: 1px 6px; font-weight: 600;">
+                          ⚠️ Source module missing — using local fallback
+                        </span>
+                      ` : status.overriddenFields.length === 0 ? `
+                        <span style="font-size: 0.62rem; color: #c4b5fd; background: rgba(139, 92, 246, 0.15); border: 1px solid rgba(167, 139, 250, 0.3); border-radius: 4px; padding: 1px 6px; font-weight: 600;">
+                          ✨ Shared with ${esc(status.parentLabel || "")} (edits update parent &amp; all linked schemas)
+                        </span>
+                      ` : `
+                        <span style="font-size: 0.60rem; color: #fbbf24; font-weight: 700;">Overrides:</span>
+                        ${status.overriddenFields.map((f) => `
+                          <button type="button" class="btn-block-reset-single-override" data-block-id="${b.id}" data-field-key="${esc(f)}" style="font-size: 0.60rem; padding: 1px 5px; background: rgba(251, 191, 36, 0.14); border: 1px solid rgba(251, 191, 36, 0.4); color: #fde68a; border-radius: 3px; cursor: pointer; font-weight: 600;" title="Revert '${esc(f)}' to inherited value">${esc(f)} ✕</button>
+                        `).join("")}
+                        <button type="button" class="btn-block-reset-overrides" data-block-id="${b.id}" style="font-size: 0.60rem; padding: 2px 6px; background: rgba(139, 92, 246, 0.18); border: 1px solid rgba(167, 139, 250, 0.45); color: #ddd6fe; border-radius: 3px; cursor: pointer; font-weight: 600;" title="Clear all local overrides and inherit all settings">↺ Reset All</button>
+                      `}
+                    </div>
+                  ` : ""}
+                </div>
+
                 <!-- Block Body -->
                 <div class="control-block-body">
-                  ${this.renderBlockBodyHtml(b)}
+                  ${this.renderBlockBodyHtml(resolvedBlock)}
                 </div>
               </div>
             `;
-          }).join("")}
+        }).join("");
+      })()}
         </div>
       </div>
     `;
@@ -2687,11 +3216,18 @@ export class ControlsInspector {
       const schema = this.workingSchema;
       if (!schema) return;
       const blocks = this.getActiveBlocks(schema);
-      const block = blocks.find((b) => b.id === blockId);
-      if (!block) return;
+      const rawBlock = blocks.find((b) => b.id === blockId);
+      if (!rawBlock) return;
+      const deviceChannel: BlockDeviceChannel = this.activeTab === "gamepad" ? "gamepad" : "keyboardMouse";
+      const block = ControlBlockInheritance.createOverrideTrackingProxy(
+        rawBlock,
+        deviceChannel,
+        this.getTargetPrefabId(this.modalChar),
+        (rootPrefabId, affectedPrefabIds) => this.handleParentBlockMutation(rootPrefabId, affectedPrefabIds)
+      );
 
-      if (isMoveKey && (block.type === "locomotion" || block.type === "walkSprint" || block.type === "rollMovement")) {
-        const loco = block as WalkSprintControlBlock;
+      if (isMoveKey && (block.type === "locomotion" || block.type === "walkSprint" || block.type === "rollMovement" || block.type === "flight")) {
+        const loco = block as WalkSprintControlBlock | RollMovementControlBlock | FlightControlBlock;
         if (isMoveKey === "reverseKey" || isMoveKey === "strafeLeftKey" || isMoveKey === "strafeRightKey") {
           (loco as any)[isMoveKey] = code;
         } else {
@@ -2818,9 +3354,8 @@ export class ControlsInspector {
             </select>
           </div>
 
-          ${
-            isFwd
-              ? `
+          ${isFwd
+          ? `
             <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(255, 255, 255, 0.04); padding: 6px 8px; border-radius: 4px; border: 1px solid rgba(148, 163, 184, 0.2);">
               <span style="font-size: 0.74rem; color: #ffffff; font-weight: 600;">Forward Drive Trigger:</span>
               <button id="btn-bind-fwd-trigger" class="btn-secondary-action" style="font-size: 0.74rem; padding: 2px 8px; font-weight: 600; border: 1px solid rgba(148, 163, 184, 0.25); background: rgba(255, 255, 255, 0.05); ${isListeningFwd ? "background: #ef4444; color: #fff; animation: pulse 1s infinite;" : "color: #ffffff;"}">
@@ -2836,7 +3371,7 @@ export class ControlsInspector {
               Creature faces mouse cursor. Drive trigger moves forward. Reverse and strafe keys are optional — click ✕ to unbind them and free A, S, D for abilities.
             </span>
           `
-              : `
+          : `
             <div style="display: flex; flex-direction: column; gap: 4px;">
               ${renderLocoKeyRow("Move Forward / Up", "moveForwardKey")}
               ${renderLocoKeyRow("Move Backward / Down", "reverseKey")}
@@ -2847,7 +3382,7 @@ export class ControlsInspector {
               Direct directional movement. Unbound keys will produce zero movement.
             </span>
           `
-          }
+        }
 
           <div style="display: flex; justify-content: space-between; align-items: center;">
             <label style="font-size: 0.76rem; color: #cbd5e1; font-weight: 600;">Aiming Mode:</label>
@@ -2909,8 +3444,8 @@ export class ControlsInspector {
       this.activeTab === "keyboardMouse"
         ? schema.keyboardMouse.rules
         : this.activeTab === "gamepad"
-        ? schema.gamepad.rules
-        : schema.touch.rules;
+          ? schema.gamepad.rules
+          : schema.touch.rules;
     const tags = this.getActiveDeviceTags(schema);
     const stageGroups = this.getActiveStageGroups(schema);
 
@@ -2966,9 +3501,9 @@ export class ControlsInspector {
               ${actionLabel} ▼
             </button>
             ${act.moduleId === "staging" ? (() => {
-              const currentGroup = act.args?.group || stageGroups[0]?.name || "default";
-              const stagesInGroup = ControlsInspector.getStagesForGroup(schema, currentGroup);
-              return `
+          const currentGroup = act.args?.group || stageGroups[0]?.name || "default";
+          const stagesInGroup = ControlsInspector.getStagesForGroup(schema, currentGroup);
+          return `
                 <select class="select-action-stage-group dev-select" data-rule-id="${rule.id}" data-statement-idx="${sIdx}" style="font-size: 0.68rem; padding: 1px 4px; color: #a78bfa; border: 1px solid rgba(167,139,250,0.3); background: #0f172a; max-width: 95px;" title="Target Stage Set">
                   ${stageGroups.map((g) => `<option value="${g.name}" ${currentGroup === g.name ? "selected" : ""}>📁 ${g.name}</option>`).join("")}
                 </select>
@@ -2976,7 +3511,7 @@ export class ControlsInspector {
                   ${stagesInGroup.map((stg) => `<option value="${stg}" ${(act.args?.stage || "none") === stg ? "selected" : ""}>🎭 ${stg}</option>`).join("")}
                 </select>
               `;
-            })() : ""}
+        })() : ""}
             ${isModuleMissing ? `<span style="font-size: 0.58rem; color: #94a3b8;" title="Character lacks this behavior module">⚠️ Missing</span>` : ""}
           </div>
           <div style="display: flex; align-items: center; gap: 3px; flex-shrink: 0;">
@@ -3017,14 +3552,14 @@ export class ControlsInspector {
           <!-- Cascade Branches in Block -->
           <div style="display: flex; flex-direction: column; gap: 6px;">
             ${threadRules
-              .map((r, rIdx) => {
-                const isLast = rIdx === threadRules.length - 1;
-                const conds = ControlSchemaArbiter.getRuleConditions(r);
-                const isAlways = conds.length === 1 && conds[0].type === "always";
-                const badge = rIdx === 0 ? "IF" : isLast && isAlways ? "ELSE" : "ELSE IF";
-                return renderBranchRowHtml(r, badge, depth, rIdx, threadRules.length, stmt.threadId);
-              })
-              .join("")}
+          .map((r, rIdx) => {
+            const isLast = rIdx === threadRules.length - 1;
+            const conds = ControlSchemaArbiter.getRuleConditions(r);
+            const isAlways = conds.length === 1 && conds[0].type === "always";
+            const badge = rIdx === 0 ? "IF" : isLast && isAlways ? "ELSE" : "ELSE IF";
+            return renderBranchRowHtml(r, badge, depth, rIdx, threadRules.length, stmt.threadId);
+          })
+          .join("")}
           </div>
 
           <!-- Add Branch to this Cascade Block -->
@@ -3048,16 +3583,16 @@ export class ControlsInspector {
       return `
         <div style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px;">
           ${condList
-            .map((cond, cIdx) => {
-              const currentPath = parentPath !== "" ? `${parentPath}.${cIdx}` : `${cIdx}`;
-              const opBadgeHtml = cIdx > 0 ? `
+          .map((cond, cIdx) => {
+            const currentPath = parentPath !== "" ? `${parentPath}.${cIdx}` : `${cIdx}`;
+            const opBadgeHtml = cIdx > 0 ? `
                 <button class="btn-toggle-cond-op" data-rule-id="${rule.id}" data-group-path="${parentPath}" type="button" style="font-size: 0.60rem; font-weight: 800; color: ${op === "or" ? "#f59e0b" : "#38bdf8"}; background: ${op === "or" ? "rgba(245, 158, 11, 0.15)" : "rgba(56, 189, 248, 0.15)"}; border: 1px solid ${op === "or" ? "rgba(245, 158, 11, 0.4)" : "rgba(56, 189, 248, 0.4)"}; border-radius: 3px; padding: 0 4px; cursor: pointer; text-transform: uppercase;" title="Click to toggle between AND / OR">${op.toUpperCase()}</button>
               ` : "";
 
-              if (cond.type === "group") {
-                const groupOp = cond.op || "or";
-                const subConds = cond.conditions || [];
-                return `
+            if (cond.type === "group") {
+              const groupOp = cond.op || "or";
+              const subConds = cond.conditions || [];
+              return `
                   ${opBadgeHtml}
                   <div class="cond-group-block" style="display: inline-flex; align-items: center; gap: 3px; background: rgba(168, 85, 247, 0.08); border: 1px solid rgba(168, 85, 247, 0.35); border-radius: 4px; padding: 1px 4px;">
                     <span style="font-size: 0.82rem; font-weight: 800; color: #c084fc; user-select: none;">(</span>
@@ -3066,9 +3601,9 @@ export class ControlsInspector {
                     <button class="btn-delete-condition btn-icon" data-rule-id="${rule.id}" data-cond-path="${currentPath}" type="button" style="font-size: 0.58rem; padding: 0 3px; color: #f87171; background: transparent; border: 1px solid rgba(248, 113, 113, 0.3); border-radius: 2px; cursor: pointer;" title="Remove Condition Group">✕</button>
                   </div>
                 `;
-              }
+            }
 
-              return `
+            return `
                 ${opBadgeHtml}
                 <div style="display: inline-flex; align-items: center; gap: 3px; background: rgba(255,255,255,0.04); border: 1px solid rgba(148,163,184,0.2); border-radius: 3px; padding: 1px 4px;">
                   <select class="select-rule-cond dev-select" data-rule-id="${rule.id}" data-cond-path="${currentPath}" style="font-size: 0.68rem; padding: 1px 4px; color: #ffffff; border: 1px solid rgba(148,163,184,0.2); background: #0f172a;">
@@ -3093,18 +3628,17 @@ export class ControlsInspector {
                       <option value="isAiming" ${cond.type === "isAiming" ? "selected" : ""}>Aiming (Any)</option>
                     </optgroup>
                   </select>
-                  ${
-                    cond.type === "tagPressed" || cond.type === "tagHeld" || cond.type === "tagReleased"
-                      ? `
+                  ${cond.type === "tagPressed" || cond.type === "tagHeld" || cond.type === "tagReleased"
+                ? `
                     <select class="select-cond-tag dev-select" data-rule-id="${rule.id}" data-cond-path="${currentPath}" style="font-size: 0.68rem; padding: 1px 4px; max-width: 140px; color: #ffffff; border: 1px solid rgba(148,163,184,0.2); background: #0f172a;" title="Select keybind tag to check">
                       ${tags.map((tg) => `<option value="${tg.id}" ${cond.param === tg.id || cond.param === tg.name ? "selected" : ""}>🏷️ ${tg.name}</option>`).join("")}
                     </select>
                   `
-                      : cond.type === "stagedActionIs"
-                      ? (() => {
-                        const currentGroup = cond.stageGroup || stageGroups[0]?.name || "default";
-                        const stagesInGroup = ControlsInspector.getStagesForGroup(schema, currentGroup);
-                        return `
+                : cond.type === "stagedActionIs"
+                  ? (() => {
+                    const currentGroup = cond.stageGroup || stageGroups[0]?.name || "default";
+                    const stagesInGroup = ControlsInspector.getStagesForGroup(schema, currentGroup);
+                    return `
                           <select class="select-cond-stage-group dev-select" data-rule-id="${rule.id}" data-cond-path="${currentPath}" style="font-size: 0.68rem; padding: 1px 4px; max-width: 95px; color: #a78bfa; border: 1px solid rgba(167,139,250,0.3); background: #0f172a;" title="Stage Set">
                             ${stageGroups.map((g) => `<option value="${g.name}" ${currentGroup === g.name ? "selected" : ""}>📁 ${g.name}</option>`).join("")}
                           </select>
@@ -3112,16 +3646,16 @@ export class ControlsInspector {
                             ${stagesInGroup.map((stg) => `<option value="${stg}" ${(cond.param || "none") === stg ? "selected" : ""}>🎭 ${stg}</option>`).join("")}
                           </select>
                         `;
-                      })()
-                      : cond.type === "buttonHeld"
-                      ? `<input class="input-cond-param dev-input" data-rule-id="${rule.id}" data-cond-path="${currentPath}" value="${cond.param ?? "MouseRight"}" placeholder="e.g. MouseRight" style="font-size: 0.68rem; padding: 1px 4px; width: 90px; color: #ffffff; border: 1px solid rgba(148,163,184,0.2); background: #0f172a;" />`
-                      : ""
-                  }
+                  })()
+                  : cond.type === "buttonHeld"
+                    ? `<input class="input-cond-param dev-input" data-rule-id="${rule.id}" data-cond-path="${currentPath}" value="${cond.param ?? "MouseRight"}" placeholder="e.g. MouseRight" style="font-size: 0.68rem; padding: 1px 4px; width: 90px; color: #ffffff; border: 1px solid rgba(148,163,184,0.2); background: #0f172a;" />`
+                    : ""
+              }
                   ${condList.length > 1 || !isRoot ? `<button class="btn-delete-condition btn-icon" data-rule-id="${rule.id}" data-cond-path="${currentPath}" type="button" style="font-size: 0.58rem; padding: 0 3px; color: #94a3b8; background: transparent; border: 1px solid rgba(148,163,184,0.2); border-radius: 2px; cursor: pointer;" title="Remove Condition">✕</button>` : ""}
                 </div>
               `;
-            })
-            .join("")}
+          })
+          .join("")}
           <button class="btn-add-condition btn-secondary-action" data-rule-id="${rule.id}" data-group-path="${parentPath}" type="button" style="font-size: 0.60rem; padding: 1px 5px; color: #ffffff; border: 1px solid rgba(148,163,184,0.25); background: rgba(255,255,255,0.04); border-radius: 3px;" title="Add condition">+ Cond</button>
           <button class="btn-add-cond-group btn-secondary-action" data-rule-id="${rule.id}" data-group-path="${parentPath}" type="button" style="font-size: 0.60rem; padding: 1px 5px; color: #c084fc; border: 1px solid rgba(168,85,247,0.35); background: rgba(168,85,247,0.1); border-radius: 3px;" title="Add nested condition group (OR / AND)">${isRoot ? "+ (Group)" : "+ ( )"}</button>
         </div>
@@ -3182,16 +3716,16 @@ export class ControlsInspector {
             <!-- Vertically Ordered Statements in THEN Body (Actions & Nested Cascade Blocks Interleaved) -->
             <div style="display: flex; flex-direction: column; gap: 4px;">
               ${statements.length === 0
-                ? `<div style="font-size: 0.62rem; color: #64748b; font-style: italic; padding: 2px 4px;">No actions or nested blocks in this THEN body.</div>`
-                : statements
-                    .map((stmt, sIdx) => {
-                      if (stmt.type === "action") {
-                        return renderActionStatementHtml(rule, stmt.action, sIdx, statements.length);
-                      } else {
-                        return renderNestedThreadStatementHtml(rule, stmt, sIdx, statements.length, depth + 1);
-                      }
-                    })
-                    .join("")}
+          ? `<div style="font-size: 0.62rem; color: #64748b; font-style: italic; padding: 2px 4px;">No actions or nested blocks in this THEN body.</div>`
+          : statements
+            .map((stmt, sIdx) => {
+              if (stmt.type === "action") {
+                return renderActionStatementHtml(rule, stmt.action, sIdx, statements.length);
+              } else {
+                return renderNestedThreadStatementHtml(rule, stmt, sIdx, statements.length, depth + 1);
+              }
+            })
+            .join("")}
             </div>
           </div>
         </div>
@@ -3230,14 +3764,14 @@ export class ControlsInspector {
             <!-- Cascade Branches in Block -->
             <div style="display: flex; flex-direction: column; gap: 8px;">
               ${threadRules
-                .map((r, rIdx) => {
-                  const isLast = rIdx === threadRules.length - 1;
-                  const conds = ControlSchemaArbiter.getRuleConditions(r);
-                  const isAlways = conds.length === 1 && conds[0].type === "always";
-                  const badge = rIdx === 0 ? "IF" : isLast && isAlways ? "ELSE" : "ELSE IF";
-                  return renderBranchRowHtml(r, badge, depth, rIdx, threadRules.length, tId);
-                })
-                .join("")}
+            .map((r, rIdx) => {
+              const isLast = rIdx === threadRules.length - 1;
+              const conds = ControlSchemaArbiter.getRuleConditions(r);
+              const isAlways = conds.length === 1 && conds[0].type === "always";
+              const badge = rIdx === 0 ? "IF" : isLast && isAlways ? "ELSE" : "ELSE IF";
+              return renderBranchRowHtml(r, badge, depth, rIdx, threadRules.length, tId);
+            })
+            .join("")}
             </div>
 
             <!-- Add Branch to this Cascade Block -->
@@ -3277,7 +3811,8 @@ export class ControlsInspector {
 
     const char = this.modalChar;
     const schema = this.workingSchema;
-    const prefab = char.prefabId ? prefabManager.get(char.prefabId) : undefined;
+    const activeTargetPrefabId = this.getTargetPrefabId(char);
+    const prefab = activeTargetPrefabId ? prefabManager.get(activeTargetPrefabId) : undefined;
 
     // Close button (X)
     root.querySelector("#btn-close-controls-modal")?.addEventListener("click", () => {
@@ -3313,16 +3848,11 @@ export class ControlsInspector {
       this.renderActiveView();
     });
 
-    // 1. Preset Selector
-    const selectPreset = root.querySelector("#select-control-preset") as HTMLSelectElement;
-    if (selectPreset) {
-      selectPreset.addEventListener("change", () => {
-        const pId = selectPreset.value;
-        const found = BuiltinControlSchemas.find((b) => b.id === pId);
-        if (found) {
-          this.workingSchema = JSON.parse(JSON.stringify(found));
-          this.renderActiveView();
-        }
+    // 1. Edit Control Schema Switcher
+    const selectEditSchema = root.querySelector("#select-edit-control-schema") as HTMLSelectElement | null;
+    if (selectEditSchema) {
+      selectEditSchema.addEventListener("change", () => {
+        this.switchEditingTarget(selectEditSchema.value);
       });
     }
 
@@ -3342,8 +3872,15 @@ export class ControlsInspector {
 
     // Modular Control Blocks Event Listeners
     if (this.activeTab === "keyboardMouse" || this.activeTab === "gamepad") {
-      const blocks = this.getActiveBlocks(schema);
+      const rawBlocks = this.getActiveBlocks(schema);
       const isGamepad = this.activeTab === "gamepad";
+      const deviceChannel: BlockDeviceChannel = isGamepad ? "gamepad" : "keyboardMouse";
+      const targetPrefabId = this.getTargetPrefabId(this.modalChar);
+      const refreshInheritanceUi = (bId: string | undefined) => {
+        if (bId && rawBlocks.find((b) => b.id === bId)?.inheritFromPrefabId) {
+          this.renderActiveView();
+        }
+      };
 
       // Add Control Block dropdown
       const selectAddBlock = root.querySelector("#select-add-control-block") as HTMLSelectElement;
@@ -3353,7 +3890,7 @@ export class ControlsInspector {
           if (!type) return;
           const newId = `block-${type}-${Date.now().toString(36)}`;
           if (type === "walkSprint" || type === "locomotion") {
-            blocks.push(isGamepad ? {
+            rawBlocks.push(isGamepad ? {
               type: "walkSprint",
               id: newId,
               name: "Walk & Sprint",
@@ -3379,31 +3916,34 @@ export class ControlsInspector {
               sprint: { code: "ShiftLeft", mode: "hold" },
             });
           } else if (type === "rollMovement") {
-            blocks.push(isGamepad ? {
+            rawBlocks.push(isGamepad ? {
               type: "rollMovement",
               id: newId,
               name: "Roll Movement & Brake",
               enabled: true,
               mode: "analogStick",
               moveKeys: { upKey: "GamepadDpadUp", downKey: "GamepadDpadDown", leftKey: "GamepadDpadLeft", rightKey: "GamepadDpadRight", requireCleanPress: false },
+              forwardTrigger: { code: "GamepadRT", requireCleanPress: false },
               sprint: { code: "GamepadLS", mode: "hold", requireCleanPress: false },
               brake: { code: "GamepadLT", requireCleanPress: false },
-              forwardTrigger: { code: "GamepadRT" },
-              cursorSteerTrigger: { code: "GamepadLB" },
-              cursorSteerMode: "toggleButton",
-              rawDirectionWhileWalking: true,
+              faceRollDirection: true,
             } : {
               type: "rollMovement",
               id: newId,
               name: "Roll Movement & Brake",
               enabled: true,
               mode: "wasd",
-              moveKeys: { upKey: "KeyW", downKey: "KeyS", leftKey: "KeyA", rightKey: "KeyD" },
-              sprint: { code: "ShiftLeft", mode: "hold" },
-              brake: { code: "Space" },
+              moveKeys: { upKey: "KeyW", downKey: "KeyS", leftKey: "KeyA", rightKey: "KeyD", requireCleanPress: false },
+              forwardTrigger: { code: "MouseRight", requireCleanPress: false },
+              reverseKey: "KeyS",
+              strafeLeftKey: "KeyA",
+              strafeRightKey: "KeyD",
+              sprint: { code: "ShiftLeft", mode: "hold", requireCleanPress: false },
+              brake: { code: "Space", requireCleanPress: false },
+              faceRollDirection: true,
             });
           } else if (type === "jump") {
-            blocks.push(isGamepad ? {
+            rawBlocks.push(isGamepad ? {
               type: "jump",
               id: newId,
               name: "Jump",
@@ -3419,7 +3959,7 @@ export class ControlsInspector {
               requireCleanPress: false,
             });
           } else if (type === "itemInteraction") {
-            blocks.push(isGamepad ? {
+            rawBlocks.push(isGamepad ? {
               type: "itemInteraction",
               id: newId,
               name: "Item Interaction",
@@ -3451,7 +3991,7 @@ export class ControlsInspector {
               pickupAndConsumeWhenEmpty: true,
             });
           } else if (type === "throw") {
-            blocks.push(isGamepad ? {
+            rawBlocks.push(isGamepad ? {
               type: "throw",
               id: newId,
               name: "Throwing & Ballistics",
@@ -3481,21 +4021,23 @@ export class ControlsInspector {
               cancelRadius: 1.5,
             });
           } else if (type === "melee") {
-            blocks.push(isGamepad ? {
+            rawBlocks.push(isGamepad ? {
               type: "melee",
               id: newId,
               name: "Melee Combat",
               enabled: true,
               punch: { code: "GamepadB", requireCleanPress: true },
+              punchInMovementDirection: true,
             } : {
               type: "melee",
               id: newId,
               name: "Melee Combat",
               enabled: true,
               punch: { code: "KeyF" },
+              punchInMovementDirection: false,
             });
           } else if (type === "vomit") {
-            blocks.push(isGamepad ? {
+            rawBlocks.push(isGamepad ? {
               type: "vomit",
               id: newId,
               name: "Throw Up / Vomit",
@@ -3523,7 +4065,7 @@ export class ControlsInspector {
               cancelRadius: 1.5,
             });
           } else if (type === "laser") {
-            blocks.push(isGamepad ? {
+            rawBlocks.push(isGamepad ? {
               type: "laser",
               id: newId,
               name: "Laser Beam",
@@ -3543,15 +4085,15 @@ export class ControlsInspector {
               powerLevel: { source: "mouseWheel", sensitivity: 1.0 },
             });
           } else if (type === "facing") {
-            blocks.push({
+            rawBlocks.push({
               type: "facing",
               id: newId,
               name: "Aim / Heading Facing",
               enabled: true,
-              mode: "mouseWorldPos",
+              mode: isGamepad ? "fromMovement" : "mouseWorldPos",
             });
           } else if (type === "locomotionStance") {
-            blocks.push(isGamepad ? {
+            rawBlocks.push(isGamepad ? {
               type: "locomotionStance",
               id: newId,
               name: "Locomotion Stance Switcher",
@@ -3571,11 +4113,14 @@ export class ControlsInspector {
               flyTrigger: { code: "Digit3" },
             });
           } else if (type === "flight") {
-            blocks.push(isGamepad ? {
+            rawBlocks.push(isGamepad ? {
               type: "flight",
               id: newId,
               name: "Flight & Glide",
               enabled: true,
+              mode: "analogStick",
+              moveKeys: { upKey: "GamepadDpadUp", downKey: "GamepadDpadDown", leftKey: "GamepadDpadLeft", rightKey: "GamepadDpadRight", requireCleanPress: false },
+              forwardTrigger: { code: "GamepadRT", requireCleanPress: false },
               ascendTrigger: { code: "GamepadA", requireCleanPress: false },
               descendTrigger: { code: "GamepadB", requireCleanPress: false },
               flightToggleTrigger: { code: "GamepadDpadDown", requireCleanPress: true },
@@ -3586,6 +4131,12 @@ export class ControlsInspector {
               id: newId,
               name: "Flight & Glide",
               enabled: true,
+              mode: "wasd",
+              moveKeys: { upKey: "KeyW", downKey: "KeyS", leftKey: "KeyA", rightKey: "KeyD", requireCleanPress: false },
+              forwardTrigger: { code: "MouseRight", requireCleanPress: false },
+              reverseKey: "KeyS",
+              strafeLeftKey: "KeyA",
+              strafeRightKey: "KeyD",
               ascendTrigger: { code: "Space", requireCleanPress: false },
               descendTrigger: { code: "ShiftLeft", requireCleanPress: false },
               flightToggleTrigger: { code: "KeyG", requireCleanPress: true },
@@ -3593,7 +4144,7 @@ export class ControlsInspector {
               faceFlightDirection: true,
             });
           } else if (type === "telekinesis") {
-            blocks.push(isGamepad ? {
+            rawBlocks.push(isGamepad ? {
               type: "telekinesis",
               id: newId,
               name: "Telekinesis & Object Control",
@@ -3617,7 +4168,7 @@ export class ControlsInspector {
               faceHeldObject: true,
             });
           } else if (type === "grapple") {
-            blocks.push({
+            rawBlocks.push({
               type: "grapple",
               id: newId,
               name: "Grapple & Shove",
@@ -3626,7 +4177,28 @@ export class ControlsInspector {
               releaseTrigger: { code: null, requireCleanPress: true },
               shoveTrigger: { code: null, requireCleanPress: true },
             });
+          } else if (type === "cursor") {
+            rawBlocks.push({
+              type: "cursor",
+              id: newId,
+              name: "Game Cursor",
+              enabled: true,
+              stick: isGamepad ? "rightStick" : "none",
+              controlMode: "freeCursor",
+              activationMode: "always",
+              activationTrigger: { code: null, requireCleanPress: false },
+              recenterTrigger: { code: null, requireCleanPress: true },
+              cursorSpeed: 17,
+              maxDistance: 0,
+              lockDistanceToMax: false,
+              followCharacter: false,
+              speedBoostEnabled: true,
+              speedBoostThreshold: 0.8,
+              speedBoostMultiplier: 2.0,
+              showBoostCircle: true,
+            });
           }
+          ControlsInspector.syncLiveWorkingSchema();
           this.renderActiveView();
         });
       }
@@ -3635,9 +4207,14 @@ export class ControlsInspector {
       root.querySelectorAll(".btn-block-delete").forEach((btn) => {
         btn.addEventListener("click", () => {
           const bId = (btn as HTMLElement).dataset.blockId;
-          const idx = blocks.findIndex((b) => b.id === bId);
+          const idx = rawBlocks.findIndex((b) => b.id === bId);
           if (idx >= 0) {
-            blocks.splice(idx, 1);
+            const deleted = rawBlocks[idx];
+            rawBlocks.splice(idx, 1);
+            if (isGamepad && deleted?.type === "cursor") {
+              schema.gamepad.hasCursorBlockMigrated = true;
+            }
+            ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
         });
@@ -3647,13 +4224,74 @@ export class ControlsInspector {
       root.querySelectorAll(".block-toggle-enabled").forEach((chk) => {
         chk.addEventListener("change", (e) => {
           const bId = (chk as HTMLElement).dataset.blockId;
-          const block = blocks.find((b) => b.id === bId);
+          const block = rawBlocks.find((b) => b.id === bId);
           if (block) {
             block.enabled = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
         });
       });
+
+      // Inherit From Schema selector
+      root.querySelectorAll(".block-inherit-source").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const rawBlock = rawBlocks.find((b) => b.id === bId);
+          if (!rawBlock) return;
+          const parentId = (e.target as HTMLSelectElement).value;
+          if (!parentId) {
+            ControlBlockInheritance.detachInheritance(rawBlock, deviceChannel, targetPrefabId);
+          } else if (!ControlBlockInheritance.wouldCreateCycle(targetPrefabId, parentId, rawBlock.type, deviceChannel)) {
+            rawBlock.inheritFromPrefabId = parentId;
+            ControlBlockInheritance.stripToInheritanceStub(rawBlock);
+          }
+          ControlsInspector.syncLiveWorkingSchema();
+          this.renderActiveView();
+        });
+      });
+
+      // Reset all per-field overrides on an inheriting block
+      root.querySelectorAll(".btn-block-reset-overrides").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const bId = (btn as HTMLElement).dataset.blockId;
+          const rawBlock = rawBlocks.find((b) => b.id === bId);
+          if (rawBlock) {
+            ControlBlockInheritance.stripToInheritanceStub(rawBlock);
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Reset single overridden field on an inheriting block
+      root.querySelectorAll(".btn-block-reset-single-override").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const bId = (btn as HTMLElement).dataset.blockId;
+          const fieldKey = (btn as HTMLElement).dataset.fieldKey;
+          const rawBlock = rawBlocks.find((b) => b.id === bId);
+          if (rawBlock && fieldKey && Array.isArray(rawBlock.overriddenFields)) {
+            rawBlock.overriddenFields = rawBlock.overriddenFields.filter((f) => f !== fieldKey);
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Override-tracking proxy view used by all setting edit listeners below
+      const blocks = {
+        find: (pred: (b: ControlBlock) => boolean): ControlBlock | undefined => {
+          const found = rawBlocks.find(pred);
+          return found
+            ? ControlBlockInheritance.createOverrideTrackingProxy(
+              found,
+              deviceChannel,
+              targetPrefabId,
+              (rootPrefabId, affectedPrefabIds) => this.handleParentBlockMutation(rootPrefabId, affectedPrefabIds)
+            )
+            : undefined;
+        },
+      };
 
       // Bind Primary Input Slot
       root.querySelectorAll(".btn-block-slot-bind").forEach((btn) => {
@@ -3677,6 +4315,7 @@ export class ControlsInspector {
             if (slot) {
               slot.code = null;
             }
+            ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
         });
@@ -3706,6 +4345,7 @@ export class ControlsInspector {
             if (slot && slot.gateButtons) {
               slot.gateButtons.splice(gateIdx, 1);
             }
+            ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
         });
@@ -3720,13 +4360,27 @@ export class ControlsInspector {
           if (bId && block && slotName) {
             let slot = (block as any)[slotName];
             if (!slot) {
-              slot = { code: null, gateButtons: [] };
-              (block as any)[slotName] = slot;
+              (block as any)[slotName] = { code: null, gateButtons: [] };
+              slot = (block as any)[slotName];
             }
             slot.gateButtons = slot.gateButtons || [];
             const newIdx = slot.gateButtons.length;
             slot.gateButtons.push("KeyD");
+            ControlsInspector.syncLiveWorkingSchema();
             this.startBlockKeyListening(bId, slotName, newIdx);
+          }
+        });
+      });
+
+      // Melee Punch in Latest Movement Direction Toggle
+      root.querySelectorAll(".melee-punch-in-move-dir").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const blk = blocks.find((b) => b.id === bId) as MeleeControlBlock | undefined;
+          if (blk) {
+            blk.punchInMovementDirection = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
           }
         });
       });
@@ -3748,25 +4402,33 @@ export class ControlsInspector {
           const bId = (btn as HTMLElement).dataset.blockId;
           const moveKey = (btn as HTMLElement).dataset.moveKey as any;
           const block = blocks.find((b) => b.id === bId);
-          if (block && (block.type === "locomotion" || block.type === "walkSprint" || block.type === "rollMovement") && moveKey) {
-            const loco = block as WalkSprintControlBlock | RollMovementControlBlock;
+          if (block && (block.type === "locomotion" || block.type === "walkSprint" || block.type === "rollMovement" || block.type === "flight") && moveKey) {
+            const loco = block as WalkSprintControlBlock | RollMovementControlBlock | FlightControlBlock;
             if (moveKey === "reverseKey" || moveKey === "strafeLeftKey" || moveKey === "strafeRightKey") {
               (loco as any)[moveKey] = null;
             } else if (loco.moveKeys) {
               loco.moveKeys[moveKey as "upKey" | "downKey" | "leftKey" | "rightKey"] = null;
             }
+            ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
         });
       });
 
-      // Locomotion Mode selector (WASD vs Walk to Mouse)
+      // Locomotion / Flight Mode selector
       root.querySelectorAll(".block-loco-mode").forEach((sel) => {
         sel.addEventListener("change", (e) => {
           const bId = (sel as HTMLElement).dataset.blockId;
-          const block = blocks.find((b) => b.id === bId) as WalkSprintControlBlock | RollMovementControlBlock;
+          const block = blocks.find((b) => b.id === bId) as WalkSprintControlBlock | RollMovementControlBlock | FlightControlBlock | undefined;
           if (block) {
             block.mode = (e.target as HTMLSelectElement).value as any;
+            if (block.mode === "analogStick" && block.type !== "flight") {
+              block.cursorSteerMode = "never";
+              block.cursorSteerTrigger = { code: null };
+              block.stickCursorInFront = false;
+              block.rawDirectionWhileWalking = false;
+            }
+            ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
         });
@@ -3797,10 +4459,11 @@ export class ControlsInspector {
         chk.addEventListener("change", (e) => {
           const bId = (chk as HTMLElement).dataset.blockId;
           const block = blocks.find((b) => b.id === bId);
-          if (block && (block.type === "locomotion" || block.type === "walkSprint" || block.type === "rollMovement")) {
-            const loco = block as WalkSprintControlBlock | RollMovementControlBlock;
+          if (block && (block.type === "locomotion" || block.type === "walkSprint" || block.type === "rollMovement" || block.type === "flight")) {
+            const loco = block as WalkSprintControlBlock | RollMovementControlBlock | FlightControlBlock;
             loco.moveKeys = loco.moveKeys || {};
             loco.moveKeys.requireCleanPress = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
         });
@@ -3814,6 +4477,7 @@ export class ControlsInspector {
           if (block && block.sprint) {
             block.sprint.mode = (e.target as HTMLSelectElement).value as any;
             ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
@@ -3857,6 +4521,20 @@ export class ControlsInspector {
           if (block) {
             block.faceFlightDirection = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      // Roll auto-face direction toggle
+      root.querySelectorAll(".block-roll-face-toggle").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as RollMovementControlBlock;
+          if (block) {
+            block.faceRollDirection = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
@@ -3869,6 +4547,7 @@ export class ControlsInspector {
           if (block) {
             block.faceHeldObject = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
@@ -3880,6 +4559,8 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as LaserControlBlock;
           if (block) {
             block.aimMode = (e.target as HTMLSelectElement).value as any;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
@@ -3891,6 +4572,8 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as LaserControlBlock;
           if (block && block.fireTrigger) {
             block.fireTrigger.autoFireWhenAiming = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
@@ -3903,6 +4586,7 @@ export class ControlsInspector {
           if (block) {
             block.powerLevel = block.powerLevel || {};
             block.powerLevel.source = (e.target as HTMLSelectElement).value as any;
+            ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
         });
@@ -3915,6 +4599,7 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as LaserControlBlock;
           if (block && block.powerLevel) {
             block.powerLevel.source = "none";
+            ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
         });
@@ -3954,6 +4639,7 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as LocomotionStanceControlBlock;
           if (block) {
             block.holdToShiftMode = (e.target as HTMLSelectElement).value as any;
+            ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
         });
@@ -4022,6 +4708,7 @@ export class ControlsInspector {
           if (block) {
             block.rawDirectionWhileWalking = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
@@ -4047,6 +4734,7 @@ export class ControlsInspector {
           if (block) {
             block.lockCursorDistanceToMax = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
@@ -4061,6 +4749,7 @@ export class ControlsInspector {
             if (!isNaN(val) && val > 0) {
               block.cursorMaxDistance = val;
               ControlsInspector.syncLiveWorkingSchema();
+              refreshInheritanceUi(bId);
             }
           }
         });
@@ -4078,6 +4767,8 @@ export class ControlsInspector {
             }
             const chk = root.querySelector(`.block-item-consume-toggle[data-block-id="${bId}"]`) as HTMLInputElement | null;
             if (chk) chk.checked = block.consumeMode !== "hold";
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
@@ -4094,6 +4785,8 @@ export class ControlsInspector {
             }
             const sel = root.querySelector(`.block-consume-mode[data-block-id="${bId}"]`) as HTMLSelectElement | null;
             if (sel) sel.value = block.consumeMode;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
@@ -4105,6 +4798,8 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as ItemInteractionControlBlock;
           if (block) {
             block.swapRequiresHolding = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
@@ -4117,6 +4812,7 @@ export class ControlsInspector {
           if (block) {
             block.triggerPickupWhenEmptyHanded = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
@@ -4129,6 +4825,7 @@ export class ControlsInspector {
           if (block) {
             block.pickupAndConsumeWhenEmpty = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
@@ -4140,6 +4837,168 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as FacingControlBlock;
           if (block) {
             block.mode = (e.target as HTMLSelectElement).value as any;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      // Game Cursor block controls
+      root.querySelectorAll(".block-cursor-stick").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            block.stick = (e.target as HTMLSelectElement).value as any;
+            if (block.stick !== "leftStick" && block.activationMode === "cursorWhenIdle") {
+              block.activationMode = "always";
+            }
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      root.querySelectorAll(".block-cursor-control-mode").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            block.controlMode = (e.target as HTMLSelectElement).value as any;
+            if (block.controlMode === "aroundCharacter" && (!block.maxDistance || block.maxDistance <= 0)) {
+              block.maxDistance = 6.0;
+            }
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      root.querySelectorAll(".block-cursor-activation-mode").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            block.activationMode = (e.target as HTMLSelectElement).value as any;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      root.querySelectorAll(".block-cursor-speed").forEach((inp) => {
+        const updateSpeed = (e: Event) => {
+          const bId = (inp as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            const val = parseFloat((e.target as HTMLInputElement).value);
+            if (!isNaN(val)) {
+              block.cursorSpeed = Math.max(1.0, val);
+              ControlsInspector.syncLiveWorkingSchema();
+              if (e.type === "change") refreshInheritanceUi(bId);
+            }
+          }
+        };
+        inp.addEventListener("input", updateSpeed);
+        inp.addEventListener("change", updateSpeed);
+      });
+
+      root.querySelectorAll(".block-cursor-max-dist").forEach((inp) => {
+        const updateMaxDist = (e: Event) => {
+          const bId = (inp as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            const val = parseFloat((e.target as HTMLInputElement).value);
+            if (!isNaN(val)) {
+              const minAllow = block.controlMode === "aroundCharacter" ? 1.0 : 0;
+              block.maxDistance = Math.max(minAllow, val);
+              ControlsInspector.syncLiveWorkingSchema();
+              if (e.type === "change") refreshInheritanceUi(bId);
+            }
+          }
+        };
+        inp.addEventListener("input", updateMaxDist);
+        inp.addEventListener("change", updateMaxDist);
+      });
+
+      root.querySelectorAll(".block-cursor-follow-char").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            block.followCharacter = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      root.querySelectorAll(".block-cursor-lock-max-dist").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            block.lockDistanceToMax = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      root.querySelectorAll(".block-cursor-boost-enabled").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            block.speedBoostEnabled = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      root.querySelectorAll(".block-cursor-boost-threshold").forEach((inp) => {
+        const updateThreshold = (e: Event) => {
+          const bId = (inp as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            const val = parseFloat((e.target as HTMLInputElement).value);
+            if (!isNaN(val)) {
+              block.speedBoostThreshold = Math.max(0.15, Math.min(0.98, val));
+              ControlsInspector.syncLiveWorkingSchema();
+              if (e.type === "change") refreshInheritanceUi(bId);
+            }
+          }
+        };
+        inp.addEventListener("input", updateThreshold);
+        inp.addEventListener("change", updateThreshold);
+      });
+
+      root.querySelectorAll(".block-cursor-boost-mult").forEach((inp) => {
+        const updateMult = (e: Event) => {
+          const bId = (inp as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            const val = parseFloat((e.target as HTMLInputElement).value);
+            if (!isNaN(val)) {
+              block.speedBoostMultiplier = Math.max(1.0, Math.min(5.0, val));
+              ControlsInspector.syncLiveWorkingSchema();
+              if (e.type === "change") refreshInheritanceUi(bId);
+            }
+          }
+        };
+        inp.addEventListener("input", updateMult);
+        inp.addEventListener("change", updateMult);
+      });
+
+      root.querySelectorAll(".block-cursor-show-boost-circle").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            block.showBoostCircle = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
@@ -4224,8 +5083,8 @@ export class ControlsInspector {
         this.activeTab === "keyboardMouse"
           ? schema.keyboardMouse.rules
           : this.activeTab === "gamepad"
-          ? schema.gamepad.rules
-          : schema.touch.rules;
+            ? schema.gamepad.rules
+            : schema.touch.rules;
       for (const r of rules) {
         this.collapsedRuleIds.add(r.id);
       }
@@ -4299,8 +5158,8 @@ export class ControlsInspector {
             this.activeTab === "keyboardMouse"
               ? schema.keyboardMouse.rules
               : this.activeTab === "gamepad"
-              ? schema.gamepad.rules
-              : schema.touch.rules;
+                ? schema.gamepad.rules
+                : schema.touch.rules;
           for (const rule of rules) {
             if (rule.tagId === tagId) {
               rule.tagId = tags[0]?.id;
@@ -4421,8 +5280,8 @@ export class ControlsInspector {
         this.activeTab === "keyboardMouse"
           ? schema.keyboardMouse.rules
           : this.activeTab === "gamepad"
-          ? schema.gamepad.rules
-          : schema.touch.rules;
+            ? schema.gamepad.rules
+            : schema.touch.rules;
       const threadId = `thread-${Date.now().toString(36)}`;
       const newRule: ControlRule = {
         id: "rule-" + Date.now().toString(36) + Math.random().toString(36).substring(2, 5),
@@ -4451,8 +5310,8 @@ export class ControlsInspector {
           this.activeTab === "keyboardMouse"
             ? schema.keyboardMouse.rules
             : this.activeTab === "gamepad"
-            ? schema.gamepad.rules
-            : schema.touch.rules;
+              ? schema.gamepad.rules
+              : schema.touch.rules;
         const targetList = this.findRuleListForThread(schema, threadId) ?? rootRules;
 
         const newRule: ControlRule = {
@@ -4910,8 +5769,8 @@ export class ControlsInspector {
       this.activeTab === "keyboardMouse"
         ? schema.keyboardMouse.rules
         : this.activeTab === "gamepad"
-        ? schema.gamepad.rules
-        : schema.touch.rules;
+          ? schema.gamepad.rules
+          : schema.touch.rules;
 
     function search(list: ControlRule[]): ControlRule | undefined {
       for (const r of list) {
@@ -4939,8 +5798,8 @@ export class ControlsInspector {
       this.activeTab === "keyboardMouse"
         ? schema.keyboardMouse.rules
         : this.activeTab === "gamepad"
-        ? schema.gamepad.rules
-        : schema.touch.rules;
+          ? schema.gamepad.rules
+          : schema.touch.rules;
 
     function remove(list: ControlRule[]): boolean {
       const idx = list.findIndex((r) => r.id === ruleId);
@@ -4972,8 +5831,8 @@ export class ControlsInspector {
       this.activeTab === "keyboardMouse"
         ? schema.keyboardMouse.rules
         : this.activeTab === "gamepad"
-        ? schema.gamepad.rules
-        : schema.touch.rules;
+          ? schema.gamepad.rules
+          : schema.touch.rules;
 
     function search(list: ControlRule[]): ControlRule[] | null {
       if (list.some((r) => r.threadId === threadId)) {
@@ -5078,8 +5937,8 @@ export class ControlsInspector {
       this.activeTab === "keyboardMouse"
         ? schema.keyboardMouse.rules
         : this.activeTab === "gamepad"
-        ? schema.gamepad.rules
-        : schema.touch.rules;
+          ? schema.gamepad.rules
+          : schema.touch.rules;
 
     const distinctThreadIds: string[] = [];
     for (const r of rootRules) {
@@ -5121,8 +5980,8 @@ export class ControlsInspector {
       this.activeTab === "keyboardMouse"
         ? schema.keyboardMouse.rules
         : this.activeTab === "gamepad"
-        ? schema.gamepad.rules
-        : schema.touch.rules;
+          ? schema.gamepad.rules
+          : schema.touch.rules;
     for (const rule of rules) {
       if (rule.tagId === tag.id) {
         rule.trigger.device = tag.trigger.device;
@@ -5467,60 +6326,59 @@ export class ControlsInspector {
       <div style="display: flex; flex-direction: column; gap: 4px;">
         <span style="font-size: 0.66rem; font-weight: 700; color: #94a3b8; letter-spacing: 0.05em;">⭐ ATTACHED MODULES</span>
         ${attached
-          .map(
-            (cat) => `
+        .map(
+          (cat) => `
           <div style="display: flex; flex-direction: column; background: rgba(255,255,255,0.03); border: 1px solid rgba(148, 163, 184, 0.15); border-radius: 4px; padding: 4px;">
             <span style="font-size: 0.70rem; font-weight: 600; color: #ffffff;">${cat.icon} ${cat.label}</span>
             <div style="display: flex; flex-direction: column; gap: 2px; margin-top: 2px; padding-left: 6px;">
               ${cat.actions
-                .map(
-                  (act) => `
+              .map(
+                (act) => `
                 <button class="btn-select-action" data-mod="${cat.id}" data-intent="${act.id}" style="text-align: left; background: none; border: none; color: #ffffff; font-size: 0.70rem; padding: 3px 4px; border-radius: 3px; cursor: pointer;">
                   • <strong style="color: #ffffff;">${act.label}</strong>
                 </button>
               `
-                )
-                .join("")}
+              )
+              .join("")}
             </div>
           </div>
         `
-          )
-          .join("")}
+        )
+        .join("")}
       </div>
 
       <!-- Unattached Modules (Collapsed by default) -->
-      ${
-        unattached.length > 0
-          ? `
+      ${unattached.length > 0
+        ? `
         <details style="margin-top: 4px;">
           <summary style="font-size: 0.66rem; font-weight: 700; color: #94a3b8; cursor: pointer;">
             📦 OTHER MODULES (${unattached.length})
           </summary>
           <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 4px;">
             ${unattached
-              .map(
-                (cat) => `
+          .map(
+            (cat) => `
               <div style="display: flex; flex-direction: column; background: rgba(0,0,0,0.3); border-radius: 4px; padding: 4px;">
                 <span style="font-size: 0.68rem; color: #64748b;">${cat.icon} ${cat.label}</span>
                 <div style="display: flex; flex-direction: column; gap: 2px; padding-left: 6px;">
                   ${cat.actions
-                    .map(
-                      (act) => `
+                .map(
+                  (act) => `
                     <button class="btn-select-action" data-mod="${cat.id}" data-intent="${act.id}" style="text-align: left; background: none; border: none; color: #64748b; font-size: 0.68rem; padding: 2px 4px; cursor: pointer;">
                       • ${act.label}
                     </button>
                   `
-                    )
-                    .join("")}
+                )
+                .join("")}
                 </div>
               </div>
             `
-              )
-              .join("")}
+          )
+          .join("")}
           </div>
         </details>
       `
-          : ""
+        : ""
       }
     `;
 
@@ -5610,7 +6468,7 @@ if (typeof window !== "undefined") {
             </div>
           `;
         }
-      } catch {}
+      } catch { }
     }
   });
 }

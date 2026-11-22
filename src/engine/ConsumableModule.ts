@@ -206,7 +206,7 @@ export class ConsumableModule {
         const healAmt = healHpPerSec * dt;
         consumer.healthModule.heal(healAmt, consumer.properties, {
           id: "consumable_nutrition",
-          name: this.tag ? `Consumable (${this.tag})` : "Consumable",
+          name: "🍎",
           type: "continuous",
           rate: healHpPerSec,
           color: "#ec4899",
@@ -251,7 +251,7 @@ export class ConsumableModule {
       const healAmt = healHpPerSec * dt;
       consumer.healthModule.heal(healAmt, consumer.properties, {
         id: "consumable_nutrition",
-        name: this.tag ? `Consumable (${this.tag})` : "Consumable",
+        name: "🍎",
         type: "continuous",
         rate: healHpPerSec,
         color: "#22c55e",

@@ -502,6 +502,31 @@ export interface WorldConfigDelta {
   spawners?: SerializedSpawnerConfig[];
 }
 
+function stripInheritedControlSchemaBlocks(schema: ControlSchema): ControlSchema {
+  const clone = JSON.parse(JSON.stringify(schema)) as ControlSchema;
+  for (const ch of ["keyboardMouse", "gamepad"] as const) {
+    const blocks = clone[ch]?.blocks;
+    if (!Array.isArray(blocks)) continue;
+    clone[ch].blocks = blocks.map((blk: any) => {
+      if (
+        blk &&
+        blk.inheritFromPrefabId &&
+        (!Array.isArray(blk.overriddenFields) || blk.overriddenFields.length === 0)
+      ) {
+        return {
+          type: blk.type,
+          id: blk.id,
+          ...(blk.name !== undefined ? { name: blk.name } : {}),
+          enabled: blk.enabled,
+          inheritFromPrefabId: blk.inheritFromPrefabId,
+        };
+      }
+      return blk;
+    }) as any;
+  }
+  return clone;
+}
+
 /**
  * Serializes a live runtime Character into a persistent JSON-safe configuration object.
  */
@@ -516,7 +541,7 @@ export function serializeCharacter(char: Character): SerializedCharacterConfig {
   };
 
   if (char.controlSchema) {
-    result.controlSchema = JSON.parse(JSON.stringify(char.controlSchema));
+    result.controlSchema = stripInheritedControlSchemaBlocks(char.controlSchema);
   }
 
   if (char.walkingModule) {
@@ -2098,6 +2123,6 @@ export function serializePrefab(prefab: { id: string; name: string; icon?: strin
     archetype: isChar
       ? (serializeCharacter(prefab.archetype as Character) as any)
       : serializeGameObject(prefab.archetype),
-    ...(schema ? { controlSchema: schema } : {}),
+    ...(schema ? { controlSchema: stripInheritedControlSchemaBlocks(schema) } : {}),
   };
 }

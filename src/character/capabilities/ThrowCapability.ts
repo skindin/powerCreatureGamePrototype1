@@ -66,6 +66,9 @@ export class ThrowCapability {
 
   public static syncHeldObjectTransform(char: Character, arena: Arena): void {
     if (char.heldObject) {
+      if ((char.heldObject as any).facingAngle !== undefined) {
+        delete (char.heldObject as any).facingAngle;
+      }
       const heldPos = ThrowCapability.calculateHeldObjectPosition(char, arena);
       char.heldObject.position.x = heldPos.x;
       char.heldObject.position.y = heldPos.y;

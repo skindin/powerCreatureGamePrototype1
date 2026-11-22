@@ -127,7 +127,7 @@ export class HealthAndDamageInspector {
       container.querySelector("#btn-health-sub10")?.addEventListener("click", () => {
         hm.takeDamage(10, e.properties, {
           id: "damage",
-          name: "Damage",
+          name: "🩸",
           type: "instant",
           amount: 10,
           color: "#ef4444",
@@ -138,7 +138,7 @@ export class HealthAndDamageInspector {
       container.querySelector("#btn-health-add10")?.addEventListener("click", () => {
         hm.heal(10, e.properties, {
           id: "heal",
-          name: "Heal",
+          name: "❤️‍🩹",
           type: "instant",
           amount: 10,
           color: "#22c55e",

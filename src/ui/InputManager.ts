@@ -47,6 +47,16 @@ export interface GamepadSlotState {
   wasLaserAiming?: boolean;
   isMeleeRequested?: boolean;
   meleeAimDir?: Vector2D | null;
+  cursorBoostVisual?: {
+    active: boolean;
+    stickX: number;
+    stickY: number;
+    threshold: number;
+    isBoosted: boolean;
+  } | null;
+  aimViewportPos?: { u: number; v: number } | null;
+  pinToScreen?: boolean;
+  isTkControlActive?: boolean;
 }
 
 export interface CanvasViewport {
@@ -108,6 +118,7 @@ export class InputManager {
   public canvas: HTMLCanvasElement;
   private arena: Arena;
   public keyboardViewport: CanvasViewport | null = null;
+  public gamepadViewports: Map<number, CanvasViewport> = new Map();
 
   public get pixelsPerUnit(): number {
     if (this.keyboardViewport) {
@@ -821,12 +832,18 @@ export class InputManager {
         const scaleX = rect.width > 0 ? this.canvas.width / rect.width : 1;
         const scaleY = rect.height > 0 ? this.canvas.height / rect.height : 1;
         const ppu = Math.max(1, this.pixelsPerUnit);
-        const nextX = Math.max(0.05, Math.min(this.arena.width - 0.05, this.actualMousePos.x + (movementDx * scaleX) / ppu));
-        const nextY = Math.max(0.05, Math.min(this.arena.height - 0.05, this.actualMousePos.y + (movementDy * scaleY) / ppu));
-        this.actualMousePos.x = nextX;
-        this.actualMousePos.y = nextY;
-        this.mousePos.x = nextX;
-        this.mousePos.y = nextY;
+        const nextPos = this.clampWorldPosToView(
+          {
+            x: this.actualMousePos.x + (movementDx * scaleX) / ppu,
+            y: this.actualMousePos.y + (movementDy * scaleY) / ppu,
+          },
+          this.keyboardViewport,
+          10
+        );
+        this.actualMousePos.x = nextPos.x;
+        this.actualMousePos.y = nextPos.y;
+        this.mousePos.x = nextPos.x;
+        this.mousePos.y = nextPos.y;
         if (this.onMouseMove) {
           this.onMouseMove(this.mousePos.x, this.mousePos.y);
         }
@@ -1192,7 +1209,115 @@ export class InputManager {
 
   public setKeyboardViewport(vp: CanvasViewport | null): void {
     this.keyboardViewport = vp;
+    for (const slotIndex of this.gamepadSlots.keys()) {
+      if (!this.gamepadViewports.has(slotIndex)) {
+        this.recomputeGamepadAimPos(slotIndex);
+      }
+    }
+    if (this.telekineticVirtualMouseActive) {
+      this.clampWorldPosToView(this.actualMousePos, vp, 10);
+      this.mousePos.x = this.actualMousePos.x;
+      this.mousePos.y = this.actualMousePos.y;
+      return;
+    }
+    if (this.lockedAimPos) {
+      this.clampWorldPosToView(this.lockedAimPos, vp, 0);
+    }
+    if (this.recordedMousePos && (this.lockedAimPos || this.isAwaitingUnlock)) {
+      this.clampWorldPosToView(this.recordedMousePos, vp, 0);
+    }
     this.recomputeMouseWorldPos();
+  }
+
+  public setGamepadViewport(slotIndex: number, vp: CanvasViewport | null): void {
+    if (vp) {
+      this.gamepadViewports.set(slotIndex, vp);
+      this.recomputeGamepadAimPos(slotIndex);
+    } else {
+      this.gamepadViewports.delete(slotIndex);
+    }
+  }
+
+  public getGamepadViewport(slotIndex: number): CanvasViewport | null {
+    return this.gamepadViewports.get(slotIndex) ?? this.keyboardViewport;
+  }
+
+  public syncGamepadViewportPosFromWorldPos(slotIndex: number, worldPos: { x: number; y: number }): void {
+    const slot = this.gamepadSlots.get(slotIndex);
+    if (!slot) return;
+    const vp = this.getGamepadViewport(slotIndex);
+    if (!vp || vp.width <= 0 || vp.height <= 0 || vp.scale <= 0.0001) return;
+    const canvasPxX = worldPos.x * vp.scale + vp.offsetX;
+    const canvasPxY = worldPos.y * vp.scale + vp.offsetY;
+    slot.aimViewportPos = {
+      u: Math.max(0, Math.min(1, (canvasPxX - vp.x) / vp.width)),
+      v: Math.max(0, Math.min(1, (canvasPxY - vp.y) / vp.height)),
+    };
+  }
+
+  public recomputeGamepadAimPos(slotIndex: number): void {
+    const slot = this.gamepadSlots.get(slotIndex);
+    if (!slot || !slot.connected || !slot.aimPos) return;
+    const vp = this.getGamepadViewport(slotIndex);
+    if (!vp || vp.width <= 0 || vp.height <= 0 || vp.scale <= 0.0001) return;
+    if (!slot.aimViewportPos) {
+      this.clampWorldPosToView(slot.aimPos, vp, 10);
+      this.syncGamepadViewportPosFromWorldPos(slotIndex, slot.aimPos);
+      return;
+    }
+    if (slot.pinToScreen === false || slot.isTkControlActive) {
+      this.clampWorldPosToView(slot.aimPos, vp, 10);
+      return;
+    }
+    const canvasPxX = vp.x + slot.aimViewportPos.u * vp.width;
+    const canvasPxY = vp.y + slot.aimViewportPos.v * vp.height;
+    slot.aimPos.x = (canvasPxX - vp.offsetX) / vp.scale;
+    slot.aimPos.y = (canvasPxY - vp.offsetY) / vp.scale;
+    this.clampWorldPosToView(slot.aimPos, vp, 10);
+  }
+
+  public clampWorldPosToView(
+    pos: { x: number; y: number },
+    vp?: CanvasViewport | null,
+    marginPx = 10,
+    arenaOverride?: Arena | null
+  ): { x: number; y: number } {
+    const arenaRef = arenaOverride ?? this.arena;
+    const arenaMargin = marginPx > 0 ? 0.1 : 0;
+    let minX = arenaMargin;
+    let maxX = Math.max(minX, (arenaRef ? arenaRef.width : 1e6) - arenaMargin);
+    let minY = arenaMargin;
+    let maxY = Math.max(minY, (arenaRef ? arenaRef.height : 1e6) - arenaMargin);
+
+    const activeVp = vp !== undefined ? vp : this.keyboardViewport;
+    if (activeVp && activeVp.scale > 0.0001 && activeVp.width > 0 && activeVp.height > 0) {
+      const insetX = Math.min(marginPx, activeVp.width * 0.25) / activeVp.scale;
+      const insetY = Math.min(marginPx, activeVp.height * 0.25) / activeVp.scale;
+      const viewMinX = (activeVp.x - activeVp.offsetX) / activeVp.scale + insetX;
+      const viewMaxX = (activeVp.x + activeVp.width - activeVp.offsetX) / activeVp.scale - insetX;
+      const viewMinY = (activeVp.y - activeVp.offsetY) / activeVp.scale + insetY;
+      const viewMaxY = (activeVp.y + activeVp.height - activeVp.offsetY) / activeVp.scale - insetY;
+
+      minX = Math.max(minX, viewMinX);
+      maxX = Math.min(maxX, viewMaxX);
+      minY = Math.max(minY, viewMinY);
+      maxY = Math.min(maxY, viewMaxY);
+    }
+
+    if (minX > maxX) {
+      const midX = (minX + maxX) * 0.5;
+      minX = midX;
+      maxX = midX;
+    }
+    if (minY > maxY) {
+      const midY = (minY + maxY) * 0.5;
+      minY = midY;
+      maxY = midY;
+    }
+
+    pos.x = Math.max(minX, Math.min(maxX, pos.x));
+    pos.y = Math.max(minY, Math.min(maxY, pos.y));
+    return pos;
   }
 
   public syncClientPosFromWorldPos(worldPos: Vector2D): void {
@@ -1212,8 +1337,13 @@ export class InputManager {
   }
 
   public recomputeMouseWorldPos(): void {
-    if (this.lastClientX === null || this.lastClientY === null) return;
     if (this.lockedAimPos || this.isAwaitingUnlock || this.telekineticVirtualMouseActive) return;
+    if (this.lastClientX === null || this.lastClientY === null) {
+      this.clampWorldPosToView(this.actualMousePos, this.keyboardViewport, 0);
+      this.mousePos.x = this.actualMousePos.x;
+      this.mousePos.y = this.actualMousePos.y;
+      return;
+    }
 
     const rect = this.canvas.getBoundingClientRect();
     let rawMx = 0;
@@ -1229,12 +1359,11 @@ export class InputManager {
       rawMy = (this.lastClientY - rect.top) * (this.arena.height / Math.max(1, rect.height));
     }
 
-    const mx = Math.max(0, Math.min(this.arena.width, rawMx));
-    const my = Math.max(0, Math.min(this.arena.height, rawMy));
-    this.actualMousePos.x = mx;
-    this.actualMousePos.y = my;
-    this.mousePos.x = mx;
-    this.mousePos.y = my;
+    const clamped = this.clampWorldPosToView({ x: rawMx, y: rawMy }, this.keyboardViewport, 0);
+    this.actualMousePos.x = clamped.x;
+    this.actualMousePos.y = clamped.y;
+    this.mousePos.x = clamped.x;
+    this.mousePos.y = clamped.y;
   }
 
   private updateMousePos(e: MouseEvent): void {
@@ -1245,24 +1374,23 @@ export class InputManager {
 
   private updateTouchPos(touch: Touch): void {
     const rect = this.canvas.getBoundingClientRect();
+    let rawMx = 0;
+    let rawMy = 0;
     if (this.keyboardViewport) {
       const vp = this.keyboardViewport;
       const canvasPixelX = (touch.clientX - rect.left) * (this.canvas.width / Math.max(1, rect.width));
       const canvasPixelY = (touch.clientY - rect.top) * (this.canvas.height / Math.max(1, rect.height));
-      const mx = Math.max(0, Math.min(this.arena.width, (canvasPixelX - vp.offsetX) / Math.max(0.0001, vp.scale)));
-      const my = Math.max(0, Math.min(this.arena.height, (canvasPixelY - vp.offsetY) / Math.max(0.0001, vp.scale)));
-      this.actualMousePos.x = mx;
-      this.actualMousePos.y = my;
-      this.mousePos.x = mx;
-      this.mousePos.y = my;
+      rawMx = (canvasPixelX - vp.offsetX) / Math.max(0.0001, vp.scale);
+      rawMy = (canvasPixelY - vp.offsetY) / Math.max(0.0001, vp.scale);
     } else {
-      const mx = Math.max(0, Math.min(this.arena.width, (touch.clientX - rect.left) * (this.arena.width / Math.max(1, rect.width))));
-      const my = Math.max(0, Math.min(this.arena.height, (touch.clientY - rect.top) * (this.arena.height / Math.max(1, rect.height))));
-      this.actualMousePos.x = mx;
-      this.actualMousePos.y = my;
-      this.mousePos.x = mx;
-      this.mousePos.y = my;
+      rawMx = (touch.clientX - rect.left) * (this.arena.width / Math.max(1, rect.width));
+      rawMy = (touch.clientY - rect.top) * (this.arena.height / Math.max(1, rect.height));
     }
+    const clamped = this.clampWorldPosToView({ x: rawMx, y: rawMy }, this.keyboardViewport, 0);
+    this.actualMousePos.x = clamped.x;
+    this.actualMousePos.y = clamped.y;
+    this.mousePos.x = clamped.x;
+    this.mousePos.y = clamped.y;
   }
 
   public updateCanvasCursorClass(): void {
@@ -1484,7 +1612,21 @@ export class InputManager {
         slot.aimStickVector = { x: 0, y: 0 };
       }
 
-      // Initialize aimPos & aimOffset if uninitialized
+      // Initialize aimPos & aimOffset in front of the character on first active poll
+      if (!slot.aimOffsetInitialized) {
+        const facing = char.facingAngle ?? 0;
+        slot.aimPos = {
+          x: char.position.x + Math.cos(facing) * 3.0,
+          y: char.position.y + Math.sin(facing) * 3.0,
+        };
+        this.clampWorldPosToView(slot.aimPos, this.getGamepadViewport(i), 10, arena);
+        this.syncGamepadViewportPosFromWorldPos(i, slot.aimPos);
+        slot.aimOffset = {
+          x: slot.aimPos.x - char.position.x,
+          y: slot.aimPos.y - char.position.y,
+        };
+        slot.aimOffsetInitialized = true;
+      }
       if (!slot.aimPos) {
         slot.aimPos = { x: char.position.x, y: char.position.y };
       }
@@ -1492,11 +1634,11 @@ export class InputManager {
         slot.aimOffset = { x: 0, y: 0 };
       }
 
-      // Keep aimPos bounded within arena
-      const clampedX = Math.max(0.1, Math.min(arena.width - 0.1, slot.aimPos.x));
-      const clampedY = Math.max(0.1, Math.min(arena.height - 0.1, slot.aimPos.y));
-      slot.aimPos.x = clampedX;
-      slot.aimPos.y = clampedY;
+      // Keep aimPos bounded within visible game view and arena
+      this.clampWorldPosToView(slot.aimPos, this.getGamepadViewport(i), 10, arena);
+      if (!slot.aimViewportPos) {
+        this.syncGamepadViewportPosFromWorldPos(i, slot.aimPos);
+      }
 
       slot.prevButtons = slot.buttons ? [...slot.buttons] : [];
     }

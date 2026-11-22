@@ -388,7 +388,7 @@ export class LaserModule {
           if (targetChar.healthModule && targetChar.healthModule.enabled) {
             targetChar.healthModule.takeDamage(damageTick, targetChar.properties, {
               id: "laser_blast",
-              name: "Laser Blast",
+              name: "🔥",
               type: "continuous",
               rate: effectiveDamageRate,
               color: "#06b6d4",

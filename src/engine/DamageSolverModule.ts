@@ -150,7 +150,7 @@ export class DamageSolverModule {
       this.lastImpactTime = now;
       healthModule.takeDamage(finalDamage, registry, {
         id: "collision_damage",
-        name: "Collision",
+        name: "💢",
         type: "instant",
         amount: finalDamage,
         color: "#f87171",
@@ -182,7 +182,7 @@ export class DamageSolverModule {
     if (finalDamage > 0.001) {
       healthModule.takeDamage(finalDamage, registry, {
         id: "piercing_damage",
-        name: "Piercing",
+        name: "📌",
         type: "instant",
         amount: finalDamage,
         color: "#f59e0b",

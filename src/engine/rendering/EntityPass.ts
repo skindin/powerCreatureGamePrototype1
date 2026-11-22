@@ -130,7 +130,9 @@ export class EntityPass {
         (obj as any).grappledBy ||
         allCharacters.find((c) => c.heldObject === obj || c.telekineticTarget === obj || c.grappledTarget === obj);
       const angle = holder
-        ? ((obj as any).facingAngle ?? (holder as any)?.facingAngle ?? 0)
+        ? (holder.heldObject === obj
+          ? ((holder as any)?.facingAngle ?? 0)
+          : ((obj as any).facingAngle ?? (holder as any)?.facingAngle ?? 0))
         : 0;
       const gunLength = Math.max(16, renderRadius * 2.2);
       const gunWidth = Math.max(8, renderRadius * 0.85);

@@ -76,6 +76,7 @@ export const DefaultControlBlocks: ControlBlock[] = [
     name: "Melee Combat",
     enabled: true,
     punch: { code: "KeyF", requireCleanPress: true },
+    punchInMovementDirection: false,
   },
   {
     type: "vomit",
@@ -132,6 +133,25 @@ export const DefaultGamepadControlBlocks: ControlBlock[] = [
     rawDirectionWhileWalking: true,
   },
   {
+    type: "cursor",
+    id: "block-cursor-gp",
+    name: "Game Cursor",
+    enabled: true,
+    stick: "rightStick",
+    controlMode: "freeCursor",
+    activationMode: "always",
+    activationTrigger: { code: null, requireCleanPress: false },
+    recenterTrigger: { code: null, requireCleanPress: true },
+    cursorSpeed: 17,
+    maxDistance: 0,
+    lockDistanceToMax: false,
+    followCharacter: false,
+    speedBoostEnabled: true,
+    speedBoostThreshold: 0.8,
+    speedBoostMultiplier: 2.0,
+    showBoostCircle: true,
+  },
+  {
     type: "jump",
     id: "block-jump-gp",
     name: "Jump",
@@ -185,6 +205,7 @@ export const DefaultGamepadControlBlocks: ControlBlock[] = [
     name: "Melee Combat",
     enabled: true,
     punch: { code: "GamepadB", requireCleanPress: true },
+    punchInMovementDirection: true,
   },
   {
     type: "vomit",
@@ -217,7 +238,7 @@ export const DefaultGamepadControlBlocks: ControlBlock[] = [
     id: "block-facing-gp",
     name: "Aim / Heading Facing",
     enabled: true,
-    mode: "mouseWorldPos",
+    mode: "fromMovement",
   },
 ];
 
@@ -565,6 +586,7 @@ export const DefaultControlSchema: ControlSchema = {
   },
   gamepad: {
     blocks: JSON.parse(JSON.stringify(DefaultGamepadControlBlocks)),
+    hasCursorBlockMigrated: true,
     leftStick: {
       primaryMode: "directLocomotion",
       dynamicOverride: {
@@ -825,6 +847,7 @@ export const GamepadHybridSchema: ControlSchema = {
   keyboardMouse: DefaultControlSchema.keyboardMouse,
   gamepad: {
     blocks: JSON.parse(JSON.stringify(DefaultGamepadControlBlocks)),
+    hasCursorBlockMigrated: true,
     leftStick: {
       primaryMode: "directLocomotion",
       dynamicOverride: {
@@ -856,8 +879,13 @@ export const SpeedBallControlBlocks: ControlBlock[] = [
       rightKey: "KeyD",
       requireCleanPress: false,
     },
+    forwardTrigger: { code: "MouseRight", requireCleanPress: false },
+    reverseKey: "KeyS",
+    strafeLeftKey: "KeyA",
+    strafeRightKey: "KeyD",
     sprint: { code: "ShiftLeft", mode: "hold", requireCleanPress: false },
     brake: { code: "Space", requireCleanPress: false },
+    faceRollDirection: true,
   },
   {
     type: "locomotionStance",
@@ -907,6 +935,7 @@ export const SpeedBallControlBlocks: ControlBlock[] = [
     name: "Melee Combat",
     enabled: true,
     punch: { code: "KeyF", requireCleanPress: true },
+    punchInMovementDirection: false,
   },
   {
     type: "vomit",
@@ -946,12 +975,29 @@ export const SpeedBallGamepadControlBlocks: ControlBlock[] = [
       rightKey: "GamepadDpadRight",
       requireCleanPress: false,
     },
+    forwardTrigger: { code: "GamepadRT", requireCleanPress: false },
     sprint: { code: "GamepadLS", mode: "hold", requireCleanPress: false },
     brake: { code: "GamepadLT", requireCleanPress: false },
-    forwardTrigger: { code: "GamepadRT" },
-    cursorSteerTrigger: { code: "GamepadLB" },
-    cursorSteerMode: "toggleButton",
-    rawDirectionWhileWalking: true,
+    faceRollDirection: true,
+  },
+  {
+    type: "cursor",
+    id: "block-roll-cursor-gp",
+    name: "Game Cursor",
+    enabled: true,
+    stick: "rightStick",
+    controlMode: "freeCursor",
+    activationMode: "always",
+    activationTrigger: { code: null, requireCleanPress: false },
+    recenterTrigger: { code: null, requireCleanPress: true },
+    cursorSpeed: 17,
+    maxDistance: 0,
+    lockDistanceToMax: false,
+    followCharacter: false,
+    speedBoostEnabled: true,
+    speedBoostThreshold: 0.8,
+    speedBoostMultiplier: 2.0,
+    showBoostCircle: true,
   },
   {
     type: "locomotionStance",
@@ -999,6 +1045,7 @@ export const SpeedBallGamepadControlBlocks: ControlBlock[] = [
     name: "Melee Combat",
     enabled: true,
     punch: { code: "GamepadB", requireCleanPress: true },
+    punchInMovementDirection: true,
   },
   {
     type: "vomit",
@@ -1021,7 +1068,7 @@ export const SpeedBallGamepadControlBlocks: ControlBlock[] = [
     id: "block-facing-gp",
     name: "Aim / Heading Facing",
     enabled: true,
-    mode: "mouseWorldPos",
+    mode: "fromMovement",
   },
 ];
 
@@ -1101,6 +1148,7 @@ export const SpeedBallControlSchema: ControlSchema = {
   },
   gamepad: {
     blocks: JSON.parse(JSON.stringify(SpeedBallGamepadControlBlocks)),
+    hasCursorBlockMigrated: true,
     leftStick: {
       primaryMode: "directLocomotion",
       cursorSteerSpeed: 14,
@@ -1133,9 +1181,9 @@ export const SpeedBallControlSchema: ControlSchema = {
 
 export const SkyKestrelControlBlocks: ControlBlock[] = [
   {
-    type: "walkSprint",
-    id: "block-kestrel-walk",
-    name: "Air & Ground Movement",
+    type: "flight",
+    id: "block-kestrel-flight",
+    name: "Flight & Glide",
     enabled: true,
     mode: "wasd",
     moveKeys: {
@@ -1149,13 +1197,6 @@ export const SkyKestrelControlBlocks: ControlBlock[] = [
     reverseKey: "KeyS",
     strafeLeftKey: "KeyA",
     strafeRightKey: "KeyD",
-    sprint: { code: "ShiftLeft", mode: "hold", requireCleanPress: false },
-  },
-  {
-    type: "flight",
-    id: "block-kestrel-flight",
-    name: "Flight & Glide",
-    enabled: true,
     ascendTrigger: { code: "Space", requireCleanPress: false },
     descendTrigger: { code: "ShiftLeft", requireCleanPress: false },
     flightToggleTrigger: { code: "KeyG", requireCleanPress: true },
@@ -1212,6 +1253,7 @@ export const SkyKestrelControlBlocks: ControlBlock[] = [
     name: "Melee Combat",
     enabled: true,
     punch: { code: "KeyF", requireCleanPress: true },
+    punchInMovementDirection: false,
   },
   {
     type: "facing",
@@ -1224,11 +1266,11 @@ export const SkyKestrelControlBlocks: ControlBlock[] = [
 
 export const SkyKestrelGamepadControlBlocks: ControlBlock[] = [
   {
-    type: "walkSprint",
-    id: "block-kestrel-walk-gp",
-    name: "Air & Ground Movement",
+    type: "flight",
+    id: "block-kestrel-flight-gp",
+    name: "Flight & Glide",
     enabled: true,
-    mode: "stickDirectionDriveButton",
+    mode: "analogStick",
     moveKeys: {
       upKey: "GamepadDpadUp",
       downKey: "GamepadDpadDown",
@@ -1236,22 +1278,31 @@ export const SkyKestrelGamepadControlBlocks: ControlBlock[] = [
       rightKey: "GamepadDpadRight",
       requireCleanPress: false,
     },
-    sprint: { code: "GamepadLS", mode: "hold", requireCleanPress: false },
-    forwardTrigger: { code: "GamepadRT" },
-    cursorSteerTrigger: { code: "GamepadLB" },
-    cursorSteerMode: "toggleButton",
-    rawDirectionWhileWalking: true,
-  },
-  {
-    type: "flight",
-    id: "block-kestrel-flight-gp",
-    name: "Flight & Glide",
-    enabled: true,
+    forwardTrigger: { code: "GamepadRT", requireCleanPress: false },
     ascendTrigger: { code: "GamepadA", requireCleanPress: false },
     descendTrigger: { code: "GamepadB", requireCleanPress: false },
     flightToggleTrigger: { code: "GamepadDpadDown", requireCleanPress: true },
     requireCleanAscendPress: false,
     faceFlightDirection: true,
+  },
+  {
+    type: "cursor",
+    id: "block-kestrel-cursor-gp",
+    name: "Game Cursor",
+    enabled: true,
+    stick: "rightStick",
+    controlMode: "freeCursor",
+    activationMode: "always",
+    activationTrigger: { code: null, requireCleanPress: false },
+    recenterTrigger: { code: null, requireCleanPress: true },
+    cursorSpeed: 17,
+    maxDistance: 0,
+    lockDistanceToMax: false,
+    followCharacter: false,
+    speedBoostEnabled: true,
+    speedBoostThreshold: 0.8,
+    speedBoostMultiplier: 2.0,
+    showBoostCircle: true,
   },
   {
     type: "telekinesis",
@@ -1304,6 +1355,7 @@ export const SkyKestrelGamepadControlBlocks: ControlBlock[] = [
     name: "Melee Combat",
     enabled: true,
     punch: { code: "GamepadB", requireCleanPress: true },
+    punchInMovementDirection: true,
   },
   {
     type: "facing",
@@ -1316,7 +1368,7 @@ export const SkyKestrelGamepadControlBlocks: ControlBlock[] = [
 
 export const SkyKestrelControlSchema: ControlSchema = {
   id: "sky-kestrel",
-  name: "Sky Kestrel (Flight & Telekinesis)",
+  name: "Telepath Hummingbird (Flight & Telekinesis)",
   description: "Telekinetic flight with Space/Shift altitude control, G glide toggle, and LMB-hold Object Control Mode.",
   activeDevice: "keyboardMouse",
   stages: ["none", "throw", "melee"],
@@ -1335,6 +1387,7 @@ export const SkyKestrelControlSchema: ControlSchema = {
   },
   gamepad: {
     blocks: JSON.parse(JSON.stringify(SkyKestrelGamepadControlBlocks)),
+    hasCursorBlockMigrated: true,
     leftStick: {
       primaryMode: "directLocomotion",
       cursorSteerSpeed: 14,

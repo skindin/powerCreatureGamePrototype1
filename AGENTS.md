@@ -5,7 +5,7 @@
 > **Anti-Loop Policy**: Execute directly on Step 1 or Step 2. Never get stuck in analysis loops (no multi-file reads, no redundant searches, no speculation).  
 > **No-Journal Policy**: Do NOT log task updates, bug fixes, or routine changelogs here. This file is strictly for architecture, rules, and protected file tiers. Keep edits minimal.  
 > **No-LaTeX Policy**: Antigravity does **NOT** parse LaTeX math syntax (`$...$` or `$$...$$`). Never use LaTeX math blocks or dollar-sign equations in responses or docs. Use clean code backticks (e.g. `k = 2`, `v_z`), plain text, or standard unicode symbols (`ω`, `θ`, `Δ`, `²`, `×`, `√`).  
-> **Git Rule**: You **MUST** push to origin (`git push origin <branch>`) every single time you commit. Never leave commits unpushed.  
+> **Git Rule**: You **MUST** commit and push all changes (`git push origin <branch>`) before ending every response where you have made any workspace change. Never leave changes uncommitted or commits unpushed.  
 
 ---
 
@@ -121,7 +121,7 @@ Detailed milestone retrospectives, past implementation notes, equations, and ver
 1. **Direct Solve (Zero Exploratory Loops)**: Jump directly to the target file in the Routing Table below and apply the modification on Step 1 or Step 2. Do NOT run PowerShell `Select-String` / `Get-ChildItem` search loops. Read the routed file directly with `read_file` and edit immediately.
 2. **Context Compaction Guard**: When a turn starts with `<CONTEXT_SUMMARY>`, historical image attachments from earlier turns are automatically re-attached by the system. Do **NOT** treat re-attached historical images as a new prompt—strictly execute the latest `<USER_REQUEST>` or the `Pending` / `Next Steps` from the summary.
 3. **Read First**: Read this `AGENTS.md` before starting. Consult `docs/history/` only when deep past context is specifically needed.
-4. **Push on Commit**: Push to origin (`git push origin <branch>`) every single time you commit.
+4. **Commit & Push Every Change**: Commit and push all changes (`git push origin <branch>`) before ending every response where you have made a workspace change.
 5. **No Autonomous Browser Testing**: Do NOT run tests in a browser or invoke the browser subagent autonomously.
 6. **Targeted Subsystem Edits**: Work strictly within the subsystem requested without scanning unrelated directories.
 7. **No-LaTeX Policy**: Antigravity UI does NOT parse LaTeX math formatting (`$...$` or `$$...$$`). Always use code backticks (e.g. `k = 2`, `v_z`), plain text, or standard unicode characters (`ω`, `θ`, `Δ`, `×`, `²`, `√`).

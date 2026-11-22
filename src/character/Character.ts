@@ -262,6 +262,7 @@ export class Character extends GameObject {
   public flightModule: FlightModule | null = null;
   public isFlightAscendHeld: boolean = false;
   public isFlightDescendHeld: boolean = false;
+  public hasFlightControlBlock: boolean = false;
   public get hasFlight(): boolean {
     return Boolean(this.flightModule && this.flightModule.enabled);
   }
@@ -767,7 +768,7 @@ export class Character extends GameObject {
       }
     }
 
-    if (this.hasFlight && !this.isLaserAiming && !this.isLaserFiring) {
+    if (this.hasFlight && !this.isLaserAiming && !this.isLaserFiring && !(this as any).isFiringWeapon) {
       if (movementInput && Math.hypot(movementInput.x, movementInput.y) > 0.05) {
         this.lastMovementInputAngle = Math.atan2(movementInput.y, movementInput.x);
         this.facingAngle = this.lastMovementInputAngle;
@@ -905,8 +906,10 @@ export class Character extends GameObject {
     const tkAim = this.telekineticAimPos ?? aimTargetPos;
     TelekinesisCapability.registerDemand(this, tkAim, dt, arena);
     const canFly = FlightCapability.canFly(this);
+    const isFlightAscend = this.hasFlightControlBlock ? this.isFlightAscendHeld : (isClimbInput || this.isFlightAscendHeld);
+    const isFlightDescend = this.hasFlightControlBlock ? this.isFlightDescendHeld : (this.isFlightDescendHeld || this.isBraking);
     const flightVertIntent = canFly
-      ? FlightCapability.getVerticalIntent(this, isClimbInput || this.isFlightAscendHeld, this.isFlightDescendHeld || this.isBraking)
+      ? FlightCapability.getVerticalIntent(this, isFlightAscend, isFlightDescend)
       : 0;
     if (canFly) {
       FlightCapability.registerDemand(this, movementInput, flightVertIntent, dt, arena);
@@ -939,7 +942,7 @@ export class Character extends GameObject {
     } else if (mode === "roll") {
       this.isActivelyWalking = false;
       if (this.rollMovementModule) {
-        RollMovementCapability.actuate(this, movementInput, this.isBraking, this.isSprinting, dt, arena);
+        RollMovementCapability.actuate(this, movementInput, this.isBraking, this.isSprinting, dt, arena, hasAuthoredFacingAngle);
       }
     }
 
@@ -1102,6 +1105,7 @@ export class Character extends GameObject {
           CharacterSelectModal.getInstance().open({
             playerNumber: this.playerNumber,
             playerId: this.playerId,
+            initialPrefabId: this.prefabId ?? undefined,
             onSelect: (chosenPrefabId: string) => {
               const prefab = prefabManager.get(chosenPrefabId);
               if (prefab && prefab.archetype instanceof Character) {

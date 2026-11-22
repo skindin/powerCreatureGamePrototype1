@@ -26,6 +26,12 @@ export interface ActiveAimCursor {
   playerNumber: number;
   character: Character;
   isGamepad: boolean;
+  boostVisual?: {
+    stickX: number;
+    stickY: number;
+    threshold: number;
+    isBoosted: boolean;
+  } | null;
 }
 
 export interface SplitScreenPlayerView {
@@ -1028,6 +1034,18 @@ export class Renderer {
             const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
             const reticleColor = isCancelZone ? "#ef4444" : cursor.color;
             this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor);
+          }
+
+          if (cursor.boostVisual) {
+            this.trajectoryRenderer.drawCursorBoostCircle(
+              cursorX,
+              cursorY,
+              cursor.boostVisual.stickX,
+              cursor.boostVisual.stickY,
+              cursor.boostVisual.threshold,
+              cursor.boostVisual.isBoosted,
+              cursor.color
+            );
           }
         }
       } else {

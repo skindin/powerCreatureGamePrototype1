@@ -761,4 +761,60 @@ export class TrajectoryRenderer {
 
     ctx.restore();
   }
+
+  /**
+   * Draws an offset threshold circle around the cursor while pushing the joystick:
+   * center is offset by the joystick's opposite value, and radius scales with the boost threshold.
+   */
+  public drawCursorBoostCircle(
+    screenX: number,
+    screenY: number,
+    stickX: number,
+    stickY: number,
+    threshold: number,
+    isBoosted: boolean,
+    color = "#ffffff"
+  ): void {
+    const ctx = this.ctx;
+    const scalePx = 44;
+    const centerX = screenX - stickX * scalePx;
+    const centerY = screenY - stickY * scalePx;
+    const radiusPx = Math.max(6, threshold * scalePx);
+
+    ctx.save();
+
+    // Subtle tether from offset neutral origin to current cursor
+    ctx.beginPath();
+    ctx.moveTo(centerX, centerY);
+    ctx.lineTo(screenX, screenY);
+    ctx.strokeStyle = isBoosted ? "rgba(56, 189, 248, 0.45)" : "rgba(255, 255, 255, 0.22)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Small neutral-origin dot at the offset circle center
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, 2.2, 0, Math.PI * 2);
+    ctx.fillStyle = isBoosted ? "rgba(56, 189, 248, 0.75)" : "rgba(255, 255, 255, 0.35)";
+    ctx.fill();
+
+    // Offset threshold circle
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, radiusPx, 0, Math.PI * 2);
+    if (isBoosted) {
+      ctx.shadowColor = "rgba(56, 189, 248, 0.7)";
+      ctx.shadowBlur = 8;
+      ctx.strokeStyle = "#38bdf8";
+      ctx.globalAlpha = 0.9;
+      ctx.lineWidth = 2.2;
+    } else {
+      ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
+      ctx.shadowBlur = 3;
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.48;
+      ctx.lineWidth = 1.6;
+    }
+    ctx.stroke();
+
+    ctx.restore();
+  }
 }

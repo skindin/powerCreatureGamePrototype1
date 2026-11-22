@@ -85,7 +85,7 @@ export class VomitCapability {
     return {
       id: "anticipated_vomit",
       abilityId: "vomit",
-      name: "Throw Up",
+      name: "🤮",
       color: "#84cc16",
       amount: Math.round(stats.expelledEnergy),
       isBurst: true,

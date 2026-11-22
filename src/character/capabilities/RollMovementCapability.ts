@@ -90,7 +90,8 @@ export class RollMovementCapability {
     isBraking: boolean,
     isSprinting: boolean,
     dt: number,
-    _arena: Arena
+    _arena: Arena,
+    hasAuthoredFacingAngle: boolean = false
   ): void {
     if (!RollMovementCapability.canRoll(char) || !char.rollMovementModule || !char.rollModule) return;
 
@@ -239,8 +240,23 @@ export class RollMovementCapability {
       roll.angularVelocity.y = char.velocity.x / R;
       roll.angularVelocity.x = -char.velocity.y / R;
 
-      // Update facing angle toward movement
-      char.facingAngle = Math.atan2(dirY, dirX);
+      // Update facing angle toward movement only when facing isn't authored by control schema or locked by aiming/firing
+      const isAimingOrFiring = Boolean(
+        (char as any).isFiringWeapon ||
+        char.isLaserAiming ||
+        char.isLaserFiring ||
+        char.isAimingTrajectory ||
+        char.isChargingThrow ||
+        char.isHoldingThrowRelease ||
+        char.isTriggerPullThrowing ||
+        char.isVomitAiming ||
+        char.isChargingShove ||
+        char.isSteeringCursor ||
+        char.telekineticTarget
+      );
+      if (!hasAuthoredFacingAngle && !isAimingOrFiring) {
+        char.facingAngle = Math.atan2(dirY, dirX);
+      }
     } else {
       mod.isRolling = false;
       // No input and not braking: creature continues rolling freely!

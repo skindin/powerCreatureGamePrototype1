@@ -97,7 +97,7 @@ export class ServerObjectSync {
               const secondsEaten = energyEaten / consumeRate;
               holder.healthModule.heal(healRate * secondsEaten, holder.properties, {
                 id: "consumable_nutrition",
-                name: sObj.consumableModule.tag ? `Consumable (${sObj.consumableModule.tag})` : "Consumable",
+                name: "🍎",
                 type: "continuous",
                 rate: healRate,
                 color: "#22c55e",
@@ -218,7 +218,7 @@ export class ServerObjectSync {
           const secondsLeft = remaining / cm.getConsumeRate(obj.properties);
           holder.healthModule.heal(healRate * secondsLeft, holder.properties, {
             id: "consumable_nutrition",
-            name: cm.tag ? `Consumable (${cm.tag})` : "Consumable",
+            name: "🍎",
             type: "continuous",
             rate: healRate,
             color: "#22c55e",

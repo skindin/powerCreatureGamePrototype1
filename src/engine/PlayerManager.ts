@@ -2018,6 +2018,11 @@ export class PlayerManager {
         const aimPos = this.inputManager.lockedAimPos
           ? this.inputManager.lockedAimPos
           : this.inputManager.mousePos;
+        this.inputManager.clampWorldPosToView(aimPos, this.inputManager.keyboardViewport, 0, this.arena);
+        if (aimPos === this.inputManager.mousePos) {
+          this.inputManager.actualMousePos.x = aimPos.x;
+          this.inputManager.actualMousePos.y = aimPos.y;
+        }
 
         activeAimCursors.push({
           x: aimPos.x,
@@ -2031,17 +2036,26 @@ export class PlayerManager {
         const slot = this.inputManager.gamepadSlots.get(entry.slotIndex);
         if (!slot || !slot.connected) continue;
 
+        let initializedAimPos = false;
         if (!slot.aimPos) {
           const facing = char.facingAngle ?? 0;
           slot.aimPos = {
             x: char.position.x + Math.cos(facing) * 3.0,
             y: char.position.y + Math.sin(facing) * 3.0,
           };
+          initializedAimPos = true;
         }
 
-        // Clamp cursor within arena boundaries
-        slot.aimPos.x = Math.max(0.1, Math.min(this.arena.width - 0.1, slot.aimPos.x));
-        slot.aimPos.y = Math.max(0.1, Math.min(this.arena.height - 0.1, slot.aimPos.y));
+        // Clamp cursor within visible camera viewport and arena boundaries
+        this.inputManager.clampWorldPosToView(
+          slot.aimPos,
+          this.inputManager.getGamepadViewport(entry.slotIndex),
+          10,
+          this.arena
+        );
+        if (initializedAimPos || !slot.aimViewportPos) {
+          this.inputManager.syncGamepadViewportPosFromWorldPos(entry.slotIndex, slot.aimPos);
+        }
 
         if (!slot.aimOffset) {
           slot.aimOffset = { x: 0, y: 0 };
@@ -2076,6 +2090,14 @@ export class PlayerManager {
           playerNumber: char.playerNumber,
           character: char,
           isGamepad: true,
+          boostVisual: slot.cursorBoostVisual?.active
+            ? {
+                stickX: slot.cursorBoostVisual.stickX,
+                stickY: slot.cursorBoostVisual.stickY,
+                threshold: slot.cursorBoostVisual.threshold,
+                isBoosted: slot.cursorBoostVisual.isBoosted,
+              }
+            : null,
         });
       }
     }

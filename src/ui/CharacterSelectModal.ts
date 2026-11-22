@@ -1,11 +1,12 @@
 /**
  * CharacterSelectModal: Interactive selection window for picking creature archetypes.
- * Players choose between Laser Goat, Speed Ball, and Bio-Grower.
- * Supports Keyboard (A/D/Arrows/Enter/Space), Gamepad (Stick/D-Pad/(A)), and Mouse clicks.
+ * Players choose between Laser Goat, Speed Ball, Bulker, and Telepath Hummingbird.
+ * Supports Keyboard (A/D/Arrows/Enter/Space), Gamepad (Stick/D-Pad/LB/RB/(A)), and Mouse clicks.
  */
 export interface CharacterSelectOptions {
   playerNumber: number;
   playerId: string;
+  initialPrefabId?: string;
   onSelect: (prefabId: string) => void;
 }
 
@@ -20,10 +21,15 @@ export class CharacterSelectModal {
   private static instance: CharacterSelectModal | null = null;
   private containerEl: HTMLElement | null = null;
   private activeOptions: CharacterSelectOptions | null = null;
-  private selectedIndex: number = 0; // 0 = Laser Goat, 1 = Speed Ball, 2 = Bio-Grower
+  private selectedIndex: number = 0; // 0 = Laser Goat, 1 = Speed Ball, 2 = Bulker, 3 = Telepath Hummingbird
   private keyListener: ((e: KeyboardEvent) => void) | null = null;
-  private pollIntervalId: number | null = null;
+  private pollRafId: number | null = null;
   private lastGamepadNavDir: number = 0;
+  private nextNavRepeatAt: number = 0;
+  private awaitingConfirmRelease: boolean = false;
+  private prevConfirmPressed: boolean = false;
+  private targetGamepadIndex: number | null = null;
+  private openedAt: number = 0;
 
   public static getInstance(): CharacterSelectModal {
     if (!CharacterSelectModal.instance) {
@@ -36,12 +42,70 @@ export class CharacterSelectModal {
     return this.containerEl !== null && this.activeOptions !== null;
   }
 
+  private readActiveGamepads(): Gamepad[] {
+    if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") {
+      return [];
+    }
+    const gamepads = navigator.getGamepads();
+    if (this.targetGamepadIndex !== null) {
+      const target = gamepads[this.targetGamepadIndex];
+      return target && target.connected ? [target] : [];
+    }
+    const connected: Gamepad[] = [];
+    for (const gp of gamepads) {
+      if (gp && gp.connected) connected.push(gp);
+    }
+    return connected;
+  }
+
+  private isConfirmButtonPressed(gps: Gamepad[]): boolean {
+    return gps.some((gp) => Boolean(gp.buttons[0]?.pressed));
+  }
+
+  private readNavDirection(gps: Gamepad[], prevDir: number): number {
+    let dir = 0;
+    let inDeadzoneOrReleased = true;
+    for (const gp of gps) {
+      const dpadLeft = Boolean(gp.buttons[14]?.pressed);
+      const dpadRight = Boolean(gp.buttons[15]?.pressed);
+      const lbPressed = Boolean(gp.buttons[4]?.pressed);
+      const rbPressed = Boolean(gp.buttons[5]?.pressed);
+      const stickX = gp.axes[0] ?? 0;
+
+      if (dpadLeft || lbPressed || stickX < -0.45) {
+        dir = -1;
+        inDeadzoneOrReleased = false;
+      } else if (dpadRight || rbPressed || stickX > 0.45) {
+        dir = 1;
+        inDeadzoneOrReleased = false;
+      } else if (Math.abs(stickX) >= 0.25) {
+        inDeadzoneOrReleased = false;
+      }
+    }
+    if (dir !== 0) return dir;
+    return inDeadzoneOrReleased ? 0 : prevDir;
+  }
+
   public open(options: CharacterSelectOptions): void {
     if (this.isOpen()) {
       this.close();
     }
     this.activeOptions = options;
-    this.selectedIndex = 0;
+    const initialIdx = options.initialPrefabId
+      ? (CREATURE_CHOICES as readonly string[]).indexOf(options.initialPrefabId)
+      : -1;
+    this.selectedIndex = initialIdx >= 0 ? initialIdx : 0;
+    this.openedAt = performance.now();
+
+    const gpMatch = /^gamepad-(\d+)$/.exec(options.playerId || "");
+    this.targetGamepadIndex = gpMatch ? parseInt(gpMatch[1], 10) : null;
+
+    const initialGps = this.readActiveGamepads();
+    const initiallyHeldConfirm = this.isConfirmButtonPressed(initialGps);
+    this.awaitingConfirmRelease = initiallyHeldConfirm;
+    this.prevConfirmPressed = initiallyHeldConfirm;
+    this.lastGamepadNavDir = this.readNavDirection(initialGps, 0);
+    this.nextNavRepeatAt = this.lastGamepadNavDir !== 0 ? this.openedAt + 360 : 0;
 
     const wrapper = document.getElementById("canvas-wrapper") || document.body;
 
@@ -170,7 +234,7 @@ export class CharacterSelectModal {
           ">Choose Speed Ball</button>
         </div>
 
-        <!-- Card 3: Bio-Grower -->
+        <!-- Card 3: Bulker -->
         <div class="creature-card" data-index="2" data-prefab-id="prefab_grower_character" style="
           flex: 1;
           background: rgba(6, 38, 30, 0.6);
@@ -186,7 +250,7 @@ export class CharacterSelectModal {
           box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
         ">
           <div style="font-size: 3.5rem; margin-bottom: 8px; filter: drop-shadow(0 2px 8px rgba(16, 185, 129, 0.45));">🧬</div>
-          <h3 style="margin: 0 0 6px; font-size: 1.35rem; color: #34d399; font-weight: 700;">Bio-Grower</h3>
+          <h3 style="margin: 0 0 6px; font-size: 1.35rem; color: #34d399; font-weight: 700;">Bulker</h3>
           <div style="font-size: 0.76rem; color: #cbd5e1; margin-bottom: 14px; line-height: 1.35;">
             Metabolic creature that dynamically grows in size, mass, reach, and power as it eats and stores energy.
           </div>
@@ -213,10 +277,10 @@ export class CharacterSelectModal {
             font-size: 0.88rem;
             cursor: pointer;
             transition: background 0.15s ease;
-          ">Choose Bio-Grower</button>
+          ">Choose Bulker</button>
         </div>
 
-        <!-- Card 4: Sky Kestrel -->
+        <!-- Card 4: Telepath Hummingbird -->
         <div class="creature-card" data-index="3" data-prefab-id="prefab_flyer_character" style="
           flex: 1;
           background: rgba(46, 16, 101, 0.55);
@@ -232,7 +296,7 @@ export class CharacterSelectModal {
           box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
         ">
           <div style="font-size: 3.5rem; margin-bottom: 8px; filter: drop-shadow(0 2px 8px rgba(168, 85, 247, 0.45));">🦅</div>
-          <h3 style="margin: 0 0 6px; font-size: 1.35rem; color: #c084fc; font-weight: 700;">Sky Kestrel</h3>
+          <h3 style="margin: 0 0 6px; font-size: 1.35rem; color: #c084fc; font-weight: 700;">Telepath Hummingbird</h3>
           <div style="font-size: 0.76rem; color: #cbd5e1; margin-bottom: 14px; line-height: 1.35;">
             Telekinetic flyer with remote object levitation, remote gun firing, and 0 W gravity-powered gliding.
           </div>
@@ -259,14 +323,14 @@ export class CharacterSelectModal {
             font-size: 0.88rem;
             cursor: pointer;
             transition: background 0.15s ease;
-          ">Choose Sky Kestrel</button>
+          ">Choose Telepath Hummingbird</button>
         </div>
       </div>
 
       <div style="margin-top: 24px; color: #64748b; font-size: 0.78rem; display: flex; gap: 16px; align-items: center;">
-        <span>🎮 <b>Navigate:</b> A / D, Arrows or D-Pad</span>
+        <span>🎮 <b>Navigate:</b> Left Stick, D-Pad, LB/RB, A/D or Arrows</span>
         <span>•</span>
-        <span>✅ <b>Confirm:</b> Enter, Space or (A) Button</span>
+        <span>✅ <b>Confirm:</b> Press (A), Enter or Space</span>
       </div>
     `;
 
@@ -302,45 +366,57 @@ export class CharacterSelectModal {
         this.updateCardStyles();
         e.preventDefault();
       } else if (e.code === "Enter" || e.code === "Space") {
+        e.preventDefault();
+        if (e.repeat || performance.now() - this.openedAt < 150) {
+          return;
+        }
         const choice = CREATURE_CHOICES[this.selectedIndex] ?? "prefab_player";
         this.confirmChoice(choice);
-        e.preventDefault();
       }
     };
     window.addEventListener("keydown", this.keyListener, { capture: true });
 
-    // Gamepad polling
-    this.lastGamepadNavDir = 0;
-    this.pollIntervalId = window.setInterval(() => {
-      if (!navigator.getGamepads) return;
-      const gamepads = navigator.getGamepads();
-      let activeNavDir = 0;
-      for (const gp of gamepads) {
-        if (!gp || !gp.connected) continue;
-        const dpadLeft = gp.buttons[14]?.pressed;
-        const dpadRight = gp.buttons[15]?.pressed;
-        const stickX = gp.axes[0] ?? 0;
-        const btnA = gp.buttons[0]?.pressed;
+    // Smooth rAF Gamepad polling with rising-edge (A) confirmation and release guard
+    const tickGamepad = () => {
+      if (!this.isOpen()) return;
+      const now = performance.now();
+      const gps = this.readActiveGamepads();
+      const confirmPressed = this.isConfirmButtonPressed(gps);
 
-        if (dpadLeft || stickX < -0.5) {
-          activeNavDir = -1;
-        } else if (dpadRight || stickX > 0.5) {
-          activeNavDir = 1;
+      if (this.awaitingConfirmRelease) {
+        if (!confirmPressed) {
+          this.awaitingConfirmRelease = false;
         }
-
-        if (btnA) {
+        this.prevConfirmPressed = confirmPressed;
+      } else {
+        const cleanRisingEdge = confirmPressed && !this.prevConfirmPressed && (now - this.openedAt >= 150);
+        this.prevConfirmPressed = confirmPressed;
+        if (cleanRisingEdge) {
           const choice = CREATURE_CHOICES[this.selectedIndex] ?? "prefab_player";
           this.confirmChoice(choice);
           return;
         }
       }
 
-      if (activeNavDir !== 0 && activeNavDir !== this.lastGamepadNavDir) {
-        this.selectedIndex = (this.selectedIndex + activeNavDir + CREATURE_CHOICES.length) % CREATURE_CHOICES.length;
-        this.updateCardStyles();
+      const activeNavDir = this.readNavDirection(gps, this.lastGamepadNavDir);
+      if (activeNavDir !== 0) {
+        if (activeNavDir !== this.lastGamepadNavDir) {
+          this.selectedIndex = (this.selectedIndex + activeNavDir + CREATURE_CHOICES.length) % CREATURE_CHOICES.length;
+          this.updateCardStyles();
+          this.nextNavRepeatAt = now + 360;
+        } else if (now >= this.nextNavRepeatAt) {
+          this.selectedIndex = (this.selectedIndex + activeNavDir + CREATURE_CHOICES.length) % CREATURE_CHOICES.length;
+          this.updateCardStyles();
+          this.nextNavRepeatAt = now + 150;
+        }
+      } else {
+        this.nextNavRepeatAt = 0;
       }
       this.lastGamepadNavDir = activeNavDir;
-    }, 100);
+
+      this.pollRafId = window.requestAnimationFrame(tickGamepad);
+    };
+    this.pollRafId = window.requestAnimationFrame(tickGamepad);
   }
 
   private updateCardStyles(): void {
@@ -348,6 +424,7 @@ export class CharacterSelectModal {
     const cards = this.containerEl.querySelectorAll(".creature-card");
     cards.forEach((card, idx) => {
       const el = card as HTMLElement;
+      const btn = el.querySelector(".select-btn") as HTMLElement | null;
       const isSelected = idx === this.selectedIndex;
       if (idx === 0) {
         // Laser Goat
@@ -364,19 +441,23 @@ export class CharacterSelectModal {
           : "0 4px 20px rgba(0, 0, 0, 0.35)";
         el.style.transform = isSelected ? "translateY(-4px) scale(1.02)" : "translateY(0) scale(1.0)";
       } else if (idx === 2) {
-        // Bio-Grower
+        // Bulker
         el.style.borderColor = isSelected ? "#10b981" : "rgba(16, 185, 129, 0.25)";
         el.style.boxShadow = isSelected
           ? "0 0 25px rgba(16, 185, 129, 0.45), inset 0 0 15px rgba(16, 185, 129, 0.15)"
           : "0 4px 20px rgba(0, 0, 0, 0.35)";
         el.style.transform = isSelected ? "translateY(-4px) scale(1.02)" : "translateY(0) scale(1.0)";
       } else {
-        // Sky Kestrel
+        // Telepath Hummingbird
         el.style.borderColor = isSelected ? "#a855f7" : "rgba(168, 85, 247, 0.25)";
         el.style.boxShadow = isSelected
           ? "0 0 25px rgba(168, 85, 247, 0.45), inset 0 0 15px rgba(168, 85, 247, 0.15)"
           : "0 4px 20px rgba(0, 0, 0, 0.35)";
         el.style.transform = isSelected ? "translateY(-4px) scale(1.02)" : "translateY(0) scale(1.0)";
+      }
+      if (btn) {
+        btn.style.boxShadow = isSelected ? "0 0 0 2px rgba(255, 255, 255, 0.85), 0 4px 12px rgba(0, 0, 0, 0.4)" : "none";
+        btn.style.filter = isSelected ? "brightness(1.15)" : "brightness(0.85)";
       }
     });
   }
@@ -394,10 +475,15 @@ export class CharacterSelectModal {
       window.removeEventListener("keydown", this.keyListener, { capture: true });
       this.keyListener = null;
     }
-    if (this.pollIntervalId !== null) {
-      window.clearInterval(this.pollIntervalId);
-      this.pollIntervalId = null;
+    if (this.pollRafId !== null) {
+      window.cancelAnimationFrame(this.pollRafId);
+      this.pollRafId = null;
     }
+    this.lastGamepadNavDir = 0;
+    this.nextNavRepeatAt = 0;
+    this.awaitingConfirmRelease = false;
+    this.prevConfirmPressed = false;
+    this.targetGamepadIndex = null;
     if (this.containerEl) {
       this.containerEl.remove();
       this.containerEl = null;

@@ -347,7 +347,7 @@ export class MeleeModule {
             const fallbackDamage = Math.max(5.0, targetDv * 2.0);
             target.healthModule.takeDamage(fallbackDamage, target.properties, {
               id: "collision_damage",
-              name: "Collision",
+              name: "💢",
               type: "instant",
               amount: fallbackDamage,
               color: "#f87171",

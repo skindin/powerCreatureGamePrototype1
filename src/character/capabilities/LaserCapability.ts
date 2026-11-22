@@ -17,7 +17,7 @@ export class LaserCapability {
         return {
           id: "anticipated_laser",
           abilityId: "laser_blast",
-          name: "Laser",
+          name: "☀️",
           color: "#06b6d4",
           amount: Math.round(demandedPower),
           isBurst: false,

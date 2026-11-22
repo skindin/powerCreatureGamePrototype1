@@ -282,10 +282,10 @@ export class PrefabManager {
     });
     this.prefabs.set(fighterPrefab.id, fighterPrefab);
 
-    // 🧬 Default "Bio-Grower" character prefab (Scale With Energy + Projectile Vomit, Goat base stats, no climbing)
+    // 🧬 Default "Bulker" character prefab (Scale With Energy + Projectile Vomit, Goat base stats, no climbing)
     const growerArchetype = new Character({
       id: "archetype_grower_character",
-      name: "Bio-Grower",
+      name: "Bulker",
       color: "#10b981",
       colliderRadius: 0.44,
       mass: 1.2,
@@ -390,17 +390,17 @@ export class PrefabManager {
 
     const growerPrefab = new Prefab({
       id: "prefab_grower_character",
-      name: "Bio-Grower",
+      name: "Bulker",
       icon: "🧬",
       archetype: growerArchetype,
       controlSchema: JSON.parse(JSON.stringify(growerSchema)),
     });
     this.prefabs.set(growerPrefab.id, growerPrefab);
 
-    // 🦅 Default "Sky Kestrel" Flying Telekinetic Bird prefab
+    // 🦅 Default "Telepath Hummingbird" Flying Telekinetic Bird prefab
     const flyerArchetype = new Character({
       id: "archetype_flyer_character",
-      name: "Sky Kestrel",
+      name: "Telepath Hummingbird",
       color: "#a855f7",
       colliderRadius: 0.38,
       mass: 0.75,
@@ -460,7 +460,7 @@ export class PrefabManager {
 
     const flyerPrefab = new Prefab({
       id: "prefab_flyer_character",
-      name: "Sky Kestrel",
+      name: "Telepath Hummingbird",
       icon: "🦅",
       archetype: flyerArchetype,
       controlSchema: JSON.parse(JSON.stringify(flyerSchema)),

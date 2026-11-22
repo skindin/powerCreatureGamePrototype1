@@ -269,6 +269,7 @@ export class GameLoop {
       ];
 
       let kbVp: CanvasViewport | null = null;
+      this.inputManager.gamepadViewports.clear();
       for (let i = 0; i < activeEntries.length && i < 4; i++) {
         const entry = activeEntries[i];
         const vpX = isQuadrant ? quadOffsets[i].x : i * vpW;
@@ -276,6 +277,9 @@ export class GameLoop {
         const vp = this.renderer.computeCameraViewport(this.arena, entry.character, vpX, vpY, vpW, vpH, ppu, advanceSmoother);
         if (entry.isKeyboard) {
           kbVp = vp;
+        }
+        if (entry.slotIndex !== undefined) {
+          this.inputManager.setGamepadViewport(entry.slotIndex, vp);
         }
       }
       this.inputManager.setKeyboardViewport(kbVp);
@@ -294,6 +298,7 @@ export class GameLoop {
         undefined,
         advanceSmoother
       );
+      this.inputManager.gamepadViewports.clear();
       this.inputManager.setKeyboardViewport(singleVp);
     }
   }

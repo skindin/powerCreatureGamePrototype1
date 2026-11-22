@@ -29,7 +29,7 @@ export class RemotePlayerNetReconciler {
       if (damage > 0.05) {
         dummy.healthModule.takeDamage(damage, dummy.properties, {
           id: "collision_damage",
-          name: "Collision",
+          name: "💢",
           type: "instant",
           amount: damage,
           color: "#f87171",
@@ -102,7 +102,7 @@ export class RemotePlayerNetReconciler {
       if (damage > 0.05) {
         remChar.healthModule.takeDamage(damage, remChar.properties, {
           id: "collision_damage",
-          name: "Collision",
+          name: "💢",
           type: "instant",
           amount: damage,
           color: "#f87171",

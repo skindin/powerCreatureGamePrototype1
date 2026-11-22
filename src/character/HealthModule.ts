@@ -256,7 +256,7 @@ export class HealthModule {
     } else {
       this.registerInstantModifier({
         id: source?.id ?? "collision_damage",
-        name: source?.name ?? "Collision",
+        name: source?.name ?? "💢",
         color: source?.color ?? "#f87171",
         type: "instant",
         isHeal: false,
@@ -286,7 +286,7 @@ export class HealthModule {
     } else {
       this.registerInstantModifier({
         id: source?.id ?? "heal",
-        name: source?.name ?? "Heal",
+        name: source?.name ?? "❤️‍🩹",
         color: source?.color ?? "#22c55e",
         type: "instant",
         isHeal: true,
@@ -372,7 +372,7 @@ export class HealthModule {
     if (activeHealRate > 0.001) {
       this.registerContinuousModifier({
         id: "passive_heal",
-        name: "Heal",
+        name: "❤️‍🩹",
         color: "#22c55e",
         type: "continuous",
         isHeal: true,

@@ -118,7 +118,7 @@ export class LocalPlayerNetReconciler {
         if (damageTaken > 0.001) {
           localChar.healthModule.takeDamage(damageTaken, localChar.properties, {
             id: "collision_damage",
-            name: "Collision",
+            name: "💢",
             type: "instant",
             amount: damageTaken,
             color: "#f87171",

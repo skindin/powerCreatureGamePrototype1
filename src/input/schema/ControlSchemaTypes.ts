@@ -295,11 +295,18 @@ export interface BlockInputSlot {
   requireCleanPress?: boolean;  // Whether this input requires a clean press per action (releasing before triggering again)
 }
 
-export interface WalkSprintControlBlock {
-  type: "walkSprint" | "locomotion"; // "walkSprint" (preferred) or legacy "locomotion"
+export interface ControlBlockBase {
   id: string;
   name?: string;
   enabled: boolean;
+  /** Prefab ID (e.g. "prefab_player") whose schema supplies the parent module of the same type & device channel. */
+  inheritFromPrefabId?: string | null;
+  /** Top-level field keys overridden locally on this module; un-overridden fields inherit live from parent. */
+  overriddenFields?: string[];
+}
+
+export interface WalkSprintControlBlock extends ControlBlockBase {
+  type: "walkSprint" | "locomotion"; // "walkSprint" (preferred) or legacy "locomotion"
   mode?: "wasd" | "analogStick" | "walkToMouse" | "stickDirectionDriveButton"; // "wasd" (8-way WASD/D-Pad buttons), "analogStick" (direct left stick move), "walkToMouse" (drive toward cursor), or "stickDirectionDriveButton" (point joystick, hold button to drive)
   moveKeys?: {
     upKey?: string | null;
@@ -326,12 +333,9 @@ export interface WalkSprintControlBlock {
   jump?: BlockInputSlot; // Legacy fallback if jump is embedded in this block
 }
 
-export interface RollMovementControlBlock {
+export interface RollMovementControlBlock extends ControlBlockBase {
   type: "rollMovement";
-  id: string;
-  name?: string;
-  enabled: boolean;
-  mode?: "wasd" | "analogStick" | "walkToMouse" | "stickDirectionDriveButton";
+  mode?: "wasd" | "analogStick" | "walkToMouse" | "stickDirectionDriveButton" | "inheritLocomotion";
   moveKeys?: {
     upKey?: string | null;
     downKey?: string | null;
@@ -354,16 +358,14 @@ export interface RollMovementControlBlock {
     mode?: "hold" | "toggle";
   };
   brake?: BlockInputSlot; // Dedicated brake key/button for rolling creatures (e.g. Space / Gamepad LT)
+  faceRollDirection?: boolean; // Default true: automatically face roll movement direction
 }
 
 // Backward compatibility alias
 export type LocomotionControlBlock = WalkSprintControlBlock;
 
-export interface JumpControlBlock {
+export interface JumpControlBlock extends ControlBlockBase {
   type: "jump";
-  id: string;
-  name?: string;
-  enabled: boolean;
   jump?: BlockInputSlot;
   jumpTrigger?: BlockInputSlot; // Alias for jump slot
   descendTrigger?: BlockInputSlot; // Optional hold slot to descend/glide when flying
@@ -371,19 +373,14 @@ export interface JumpControlBlock {
   requireCleanPress?: boolean;  // When false (default), holding button continuously auto-jumps on touching ground
 }
 
-export interface MeleeControlBlock {
+export interface MeleeControlBlock extends ControlBlockBase {
   type: "melee";
-  id: string;
-  name?: string;
-  enabled: boolean;
   punch?: BlockInputSlot;
+  punchInMovementDirection?: boolean; // When true, strikes in the character's latest movement direction instead of toward cursor
 }
 
-export interface VomitControlBlock {
+export interface VomitControlBlock extends ControlBlockBase {
   type: "vomit";
-  id: string;
-  name?: string;
-  enabled: boolean;
   mode?: ThrowBlockMode;          // Defaults to "holdAndRelease"
   chargeTrigger?: BlockInputSlot; // For holdAndRelease, chargeAndRelease, and triggerPullForce
   aimTrigger?: BlockInputSlot;    // For aimAndFire and aimWallClear
@@ -400,11 +397,8 @@ export interface VomitControlBlock {
   cancelRadius?: number;           // Optional radius within which aiming cancels the throw up
 }
 
-export interface LaserControlBlock {
+export interface LaserControlBlock extends ControlBlockBase {
   type: "laser";
-  id: string;
-  name?: string;
-  enabled: boolean;
   aimTrigger?: BlockInputSlot;
   aimMode?: "mouseWorldPos" | "mouseScreenPos" | "rawDirection";
   fireTrigger?: BlockInputSlot & {
@@ -425,11 +419,8 @@ export type ThrowBlockMode =
   | "aimWallClear"     // Aim lowest energy wall-clearing trajectory, release to fire
   | "triggerPullForce"; // Analog trigger depth scales force/arc height, release fires
 
-export interface ThrowControlBlock {
+export interface ThrowControlBlock extends ControlBlockBase {
   type: "throw";
-  id: string;
-  name?: string;
-  enabled: boolean;
   mode: ThrowBlockMode;
   chargeTrigger?: BlockInputSlot; // For chargeAndRelease, holdAndRelease, and triggerPullForce
   aimTrigger?: BlockInputSlot;    // For aimAndFire and aimWallClear
@@ -447,11 +438,8 @@ export interface ThrowControlBlock {
   cancelRadius?: number; // Distance in tiles/world units to cancel throw (default: 1.5)
 }
 
-export interface ItemInteractionControlBlock {
+export interface ItemInteractionControlBlock extends ControlBlockBase {
   type: "itemInteraction";
-  id: string;
-  name?: string;
-  enabled: boolean;
   pickup?: BlockInputSlot;
   drop?: BlockInputSlot;
   swap?: BlockInputSlot;
@@ -467,19 +455,30 @@ export interface ItemInteractionControlBlock {
   pickupAndConsumeWhenEmpty?: boolean;       // Default true: allow pickupAndConsume button to grab + eat consumables when empty-handed
 }
 
-export interface FacingControlBlock {
+export interface FacingControlBlock extends ControlBlockBase {
   type: "facing";
-  id: string;
-  name?: string;
-  enabled: boolean;
   mode: "mouseWorldPos" | "fromMovement";
 }
 
-export interface LocomotionStanceControlBlock {
+export interface CursorControlBlock extends ControlBlockBase {
+  type: "cursor";
+  stick?: "rightStick" | "leftStick" | "none"; // Default "rightStick"
+  controlMode?: "freeCursor" | "aroundCharacter"; // "freeCursor": velocity-driven cursor across arena; "aroundCharacter": radial offset around character
+  activationMode?: "always" | "whenHoldingButton" | "toggleButton" | "whenAiming" | "cursorWhenIdle" | "never"; // Default "always"
+  activationTrigger?: BlockInputSlot; // Optional trigger for "whenHoldingButton" or "toggleButton"
+  recenterTrigger?: BlockInputSlot;   // Optional trigger to snap cursor back in front of character (e.g. GamepadRS)
+  cursorSpeed?: number;        // World units/sec in freeCursor mode (default 17)
+  maxDistance?: number;        // Optional clamp radius around character (0 = full arena in freeCursor; default 6.0 in aroundCharacter)
+  lockDistanceToMax?: boolean; // In aroundCharacter mode, lock cursor distance to maxDistance instead of scaling with stick deflection
+  followCharacter?: boolean;   // In freeCursor mode, shift cursor with character displacement (default false; cursor stays fixed in world space)
+  speedBoostEnabled?: boolean;   // Default true: multiply cursor speed when stick deflection exceeds speedBoostThreshold
+  speedBoostThreshold?: number;  // Stick magnitude threshold (0.15-0.98, default 0.8) where cursor exits boost circle and speeds up
+  speedBoostMultiplier?: number; // Speed multiplier when boosted (default 2.0)
+  showBoostCircle?: boolean;     // Default true: draw offset threshold circle around cursor while stick is pushed
+}
+
+export interface LocomotionStanceControlBlock extends ControlBlockBase {
   type: "locomotionStance";
-  id: string;
-  name?: string;
-  enabled: boolean;
   cycleTrigger?: BlockInputSlot; // e.g. "KeyC", "GamepadLB" (press to cycle to next available mode)
   walkTrigger?: BlockInputSlot;  // direct switch to walk (e.g. "Digit1")
   rollTrigger?: BlockInputSlot;  // direct switch to roll (e.g. "Digit2")
@@ -489,11 +488,20 @@ export interface LocomotionStanceControlBlock {
   availableModes?: ("walk" | "roll" | "fly")[]; // default ["walk", "roll"]
 }
 
-export interface FlightControlBlock {
+export interface FlightControlBlock extends ControlBlockBase {
   type: "flight";
-  id: string;
-  name?: string;
-  enabled: boolean;
+  mode?: "wasd" | "walkToMouse" | "analogStick" | "stickDirectionDriveButton" | "inheritLocomotion";
+  moveKeys?: {
+    upKey?: string | null;
+    downKey?: string | null;
+    leftKey?: string | null;
+    rightKey?: string | null;
+    requireCleanPress?: boolean;
+  };
+  forwardTrigger?: BlockInputSlot;
+  reverseKey?: string | null;
+  strafeLeftKey?: string | null;
+  strafeRightKey?: string | null;
   ascendTrigger?: BlockInputSlot;       // Hold to ascend / gain altitude (e.g. Space / GamepadA)
   descendTrigger?: BlockInputSlot;      // Hold to descend / dive while flying (e.g. KeyC / GamepadB)
   flightToggleTrigger?: BlockInputSlot; // Press to toggle FlightModule on/off (powered flight vs passive free-fall/glide, e.g. KeyG / GamepadDpadDown)
@@ -501,11 +509,8 @@ export interface FlightControlBlock {
   faceFlightDirection?: boolean;        // Default true: automatically face flight movement direction
 }
 
-export interface TelekinesisControlBlock {
+export interface TelekinesisControlBlock extends ControlBlockBase {
   type: "telekinesis";
-  id: string;
-  name?: string;
-  enabled: boolean;
   objectControlTrigger?: BlockInputSlot; // Hold to freeze floating object and enter Object Control Mode with virtual cursor (e.g. MouseLeft / GamepadRT)
   elevationControlTrigger?: BlockInputSlot; // Hold to lock horizontal movement of floating object and adjust elevation with vertical drag (e.g. MouseRight / GamepadLT)
   grabTrigger?: BlockInputSlot;          // Optional dedicated remote grab trigger (falls back to Item Interaction pickup when empty)
@@ -514,11 +519,8 @@ export interface TelekinesisControlBlock {
   faceHeldObject?: boolean;              // Default true: automatically face the floating object while holding it
 }
 
-export interface GrappleControlBlock {
+export interface GrappleControlBlock extends ControlBlockBase {
   type: "grapple";
-  id: string;
-  name?: string;
-  enabled: boolean;
   grabTrigger?: BlockInputSlot;          // Optional dedicated grapple grab trigger (falls back to Item Interaction pickup when empty)
   releaseTrigger?: BlockInputSlot;       // Optional dedicated release grapple trigger (falls back to Item Interaction drop when empty)
   shoveTrigger?: BlockInputSlot;         // Optional dedicated quick shove trigger (falls back to Throwing block when empty)
@@ -537,7 +539,8 @@ export type ControlBlock =
   | LaserControlBlock
   | ThrowControlBlock
   | ItemInteractionControlBlock
-  | FacingControlBlock;
+  | FacingControlBlock
+  | CursorControlBlock;
 
 export interface KeyboardMouseConfig {
   tags?: InputTagBinding[];
@@ -561,6 +564,7 @@ export interface KeyboardMouseConfig {
 export interface GamepadConfig {
   tags?: InputTagBinding[];
   blocks?: ControlBlock[];
+  hasCursorBlockMigrated?: boolean;
   leftStick: {
     primaryMode: "directLocomotion" | "cursorSteer";
     dynamicOverride?: {

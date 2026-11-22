@@ -1185,6 +1185,22 @@ async function bootstrap(): Promise<void> {
     setViewSettingsOpen(!isOpen);
   });
 
+  const openControlsBuilder = () => {
+    const targetChar =
+      gameLoop?.primaryCharacter ||
+      gameLoop?.players.get("keyboard")?.character ||
+      (devPanel.selectedEntity instanceof Character ? devPanel.selectedEntity : null) ||
+      character;
+    if (targetChar) {
+      ControlsInspector.openModal(devPanel, targetChar);
+    }
+  };
+  document.getElementById("btn-open-controls-builder")?.addEventListener("click", openControlsBuilder);
+  document.getElementById("mobile-btn-controls-builder")?.addEventListener("click", () => {
+    document.getElementById("mobile-expanded-menu")?.classList.add("hidden");
+    openControlsBuilder();
+  });
+
   btnCloseViewSettings?.addEventListener("click", () => {
     setViewSettingsOpen(false);
   });

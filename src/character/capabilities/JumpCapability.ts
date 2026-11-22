@@ -41,6 +41,10 @@ export class JumpCapability {
       return false;
     }
 
+    if (char.jumpRequireNonPositiveVelocity && char.verticalVelocity > 0) {
+      return false;
+    }
+
     // Base unencumbered target takeoff speed (aiming for standard jump height)
     const baseMass = Math.max(0.2, char.baseMass ?? 1.2);
     const totalMass = Math.max(0.2, char.mass);

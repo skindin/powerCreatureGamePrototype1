@@ -18,6 +18,7 @@ import { PlayerDeltaBuilder } from "./PlayerDeltaBuilder.js";
 import { EntityModuleLifecycle } from "./EntityModuleLifecycle.js";
 import type { DevPanel } from "../DevPanel.js";
 import type { ControlSchema } from "../../input/schema/ControlSchemaTypes.js";
+import { ControlBlockInheritance } from "../../input/schema/ControlBlockInheritance.js";
 
 /**
  * Isolated DevPanel persistence service for saving individual properties,
@@ -486,15 +487,21 @@ export class DevConfigPersistence {
     public static async saveControlSchema(
     panel: DevPanel | null,
     char: Character,
-    schema: ControlSchema
+    schema: ControlSchema,
+    extraPrefabIds?: Iterable<string>
   ): Promise<void> {
     if ((panel as any)?.isOnlineLocked) {
       panel?.showSaveToast("🔒 DevTools save disabled in online mode", true);
       return;
     }
 
-    // 1. Assign to live character instance immediately
-    char.controlSchema = JSON.parse(JSON.stringify(schema));
+    // 1. Flush any overrides onto inherited parent modules and strip child blocks to inheritance stubs
+    const schemaToSave: ControlSchema = JSON.parse(JSON.stringify(schema));
+    const targetPrefabId = char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
+    const flushedParentIds = ControlBlockInheritance.flushAndStripInheritedBlocks(schemaToSave, targetPrefabId);
+
+    // Assign cleaned schema to live character instance immediately
+    char.controlSchema = JSON.parse(JSON.stringify(schemaToSave));
 
     const sections: ("prefabs" | "player" | "objects")[] = [];
     const clientVersion = (panel as any)?.currentConfigVersion ?? 1;
@@ -504,31 +511,72 @@ export class DevConfigPersistence {
     };
 
     // 2. Update linked prefab archetype if exists and sync to all live instances
-    const targetPrefabId = char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
     const prefab = targetPrefabId ? prefabManager.get(targetPrefabId) : undefined;
     if (prefab) {
-      prefab.controlSchema = JSON.parse(JSON.stringify(schema));
+      prefab.controlSchema = JSON.parse(JSON.stringify(schemaToSave));
       if (prefab.archetype instanceof Character) {
-        (prefab.archetype as Character).controlSchema = JSON.parse(JSON.stringify(schema));
+        (prefab.archetype as Character).controlSchema = JSON.parse(JSON.stringify(schemaToSave));
       }
       if (panel) {
         for (const ent of panel.getActiveCharacters()) {
           if (ent.prefabId === targetPrefabId) {
-            ent.controlSchema = JSON.parse(JSON.stringify(schema));
+            ent.controlSchema = JSON.parse(JSON.stringify(schemaToSave));
           }
         }
       }
+    }
+
+    const prefabIdsToPersist = new Set<string>();
+    if (targetPrefabId) {
+      prefabIdsToPersist.add(targetPrefabId);
+    }
+    for (const parentId of flushedParentIds) {
+      prefabIdsToPersist.add(parentId);
+    }
+    for (const refId of ControlBlockInheritance.collectReferencedParentPrefabIds(schemaToSave)) {
+      prefabIdsToPersist.add(refId);
+    }
+    if (extraPrefabIds) {
+      for (const extraId of extraPrefabIds) {
+        if (extraId) prefabIdsToPersist.add(extraId);
+      }
+    }
+
+    const upserts: SerializedPrefabConfig[] = [];
+    for (const pid of prefabIdsToPersist) {
+      const p = prefabManager.get(pid);
+      if (!p) continue;
+      if (pid !== targetPrefabId && p.controlSchema) {
+        ControlBlockInheritance.flushAndStripInheritedBlocks(p.controlSchema, pid);
+        const schemaCopy = JSON.parse(JSON.stringify(p.controlSchema));
+        if (p.archetype instanceof Character) {
+          (p.archetype as Character).controlSchema = schemaCopy;
+        }
+        if (panel) {
+          for (const ent of panel.getActiveCharacters()) {
+            if (ent.prefabId === pid) {
+              ent.controlSchema = JSON.parse(JSON.stringify(schemaCopy));
+            }
+          }
+        }
+      }
+      upserts.push(serializePrefab(p));
+    }
+
+    if (upserts.length > 0) {
       sections.push("prefabs");
       delta.prefabsDelta = {
-        upsert: [serializePrefab(prefab)],
+        upsert: upserts,
       };
     }
 
-    // 3. Save to player config only if this is the default player prefab / base player
-    if (targetPrefabId === "prefab_player" || !targetPrefabId) {
+    // 3. Save to player config if this is or references the default player prefab
+    if (prefabIdsToPersist.has("prefab_player") || !targetPrefabId) {
+      const playerPrefab = prefabManager.get("prefab_player");
+      const playerSchema = playerPrefab?.controlSchema ?? schemaToSave;
       sections.push("player");
       delta.player = {
-        controlSchema: JSON.parse(JSON.stringify(schema)),
+        controlSchema: JSON.parse(JSON.stringify(playerSchema)),
       } as any;
     }
 

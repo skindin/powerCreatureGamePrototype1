@@ -151,7 +151,7 @@ export class GrappleCapability {
     return {
       id: "anticipated_shove",
       abilityId: "grapple",
-      name: "Shove",
+      name: "🥌",
       color: "#f43f5e",
       amount: Math.round(kinematics.demandedMetabolicJoules),
       isBurst: true,

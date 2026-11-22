@@ -91,7 +91,7 @@ export class DamageAuraModule {
       if (distSq <= radiusSq) {
         healthMod.takeDamage(damageThisFrame, target.properties, {
           id: "damage_aura",
-          name: "Aura",
+          name: "☠️",
           type: "continuous",
           rate: rate,
           color: "#a855f7",

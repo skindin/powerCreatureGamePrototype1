@@ -158,6 +158,57 @@ export class BulletManager {
   }
 
   /**
+   * Computes a unit launch direction (dirX, dirY, angle) that compensates for emitter 2D velocity
+   * inheritance (v_bullet = dir * bulletSpeed + emitVel) so bullets travel straight toward aimPos.
+   */
+  public static calculateCompensatedAimDirection(
+    originX: number,
+    originY: number,
+    aimX: number,
+    aimY: number,
+    emitVx: number,
+    emitVy: number,
+    bulletSpeed: number,
+    fallbackAngle = 0
+  ): { dirX: number; dirY: number; angle: number } {
+    const dx = aimX - originX;
+    const dy = aimY - originY;
+    const dist = Math.hypot(dx, dy);
+    const ux = dist > 0.001 ? dx / dist : Math.cos(fallbackAngle);
+    const uy = dist > 0.001 ? dy / dist : Math.sin(fallbackAngle);
+
+    const s = Math.max(0.01, bulletSpeed);
+    const vParallel = emitVx * ux + emitVy * uy;
+    const vPerpX = emitVx - vParallel * ux;
+    const vPerpY = emitVy - vParallel * uy;
+    const vPerpSq = vPerpX * vPerpX + vPerpY * vPerpY;
+
+    let dirX: number;
+    let dirY: number;
+    const maxPerpSq = s * s * 0.98;
+    const radialMarginSq = Math.max(0, s * s - vPerpSq);
+    if (vPerpSq < maxPerpSq && vParallel + Math.sqrt(radialMarginSq) > 0.05) {
+      const forwardMuzzle = Math.sqrt(radialMarginSq);
+      dirX = (forwardMuzzle * ux - vPerpX) / s;
+      dirY = (forwardMuzzle * uy - vPerpY) / s;
+    } else if (vPerpSq > 1e-8) {
+      const vPerpMag = Math.sqrt(vPerpSq);
+      const sinTheta = 0.92;
+      const cosTheta = Math.sqrt(1 - sinTheta * sinTheta);
+      dirX = cosTheta * ux - sinTheta * (vPerpX / vPerpMag);
+      dirY = cosTheta * uy - sinTheta * (vPerpY / vPerpMag);
+    } else {
+      dirX = ux;
+      dirY = uy;
+    }
+
+    const len = Math.hypot(dirX, dirY) || 1;
+    dirX /= len;
+    dirY /= len;
+    return { dirX, dirY, angle: Math.atan2(dirY, dirX) };
+  }
+
+  /**
    * Fires a bullet from a character wielding a gun towards aimPos, OR from a remotely
    * held telekinetic gunEntity directly at aimPos (applying recoil to the floating gun).
    */
@@ -179,24 +230,39 @@ export class BulletManager {
     if (!isRemoteGun) {
       launchPos.z = Math.max(char.position.z + 0.45, launchPos.z);
     }
-    const speed = gun.bulletSpeed;
-
-    const dx = aimPos.x - launchPos.x;
-    const dy = aimPos.y - launchPos.y;
-    const dist = Math.hypot(dx, dy);
-
-    const dirX = dist > 0.001 ? dx / dist : Math.cos(char.facingAngle);
-    const dirY = dist > 0.001 ? dy / dist : Math.sin(char.facingAngle);
-
-    if (isRemoteGun && gunEntity) {
-      (gunEntity as any).facingAngle = Math.atan2(dirY, dirX);
-    }
+    const speed = gunEntity ? gun.getBulletSpeed(gunEntity.properties) : gun.bulletSpeed;
 
     // Incorporate shooter / floating gun velocity into bullet launch momentum
     const emitter = isRemoteGun && gunEntity ? gunEntity : char;
     const emitVx = emitter.velocity ? emitter.velocity.x : 0;
     const emitVy = emitter.velocity ? emitter.velocity.y : 0;
     const emitVz = emitter.verticalVelocity || 0;
+
+    let aimOriginX = launchPos.x;
+    let aimOriginY = launchPos.y;
+    if (!isRemoteGun) {
+      const aimDistFromChar = Math.hypot(aimPos.x - char.position.x, aimPos.y - char.position.y);
+      const muzzleDistFromChar = Math.hypot(launchPos.x - char.position.x, launchPos.y - char.position.y);
+      if (aimDistFromChar < muzzleDistFromChar + 0.25) {
+        aimOriginX = char.position.x;
+        aimOriginY = char.position.y;
+      }
+    }
+
+    const { dirX, dirY, angle } = BulletManager.calculateCompensatedAimDirection(
+      aimOriginX,
+      aimOriginY,
+      aimPos.x,
+      aimPos.y,
+      emitVx,
+      emitVy,
+      speed,
+      char.facingAngle
+    );
+
+    if (isRemoteGun && gunEntity) {
+      (gunEntity as any).facingAngle = angle;
+    }
 
     const vx = dirX * speed + emitVx;
     const vy = dirY * speed + emitVy;
@@ -251,19 +317,29 @@ export class BulletManager {
   ): TrajectoryCalculation {
     const launchPos = char.calculateHeldObjectPosition(arena);
     launchPos.z = Math.max(char.position.z + 0.45, launchPos.z);
-    const speed = gun.bulletSpeed;
-
-    const dx = aimPos.x - launchPos.x;
-    const dy = aimPos.y - launchPos.y;
-    const dist = Math.hypot(dx, dy);
-
-    const dirX = dist > 0.001 ? dx / dist : Math.cos(char.facingAngle);
-    const dirY = dist > 0.001 ? dy / dist : Math.sin(char.facingAngle);
+    const speed = char.heldObject ? gun.getBulletSpeed(char.heldObject.properties) : gun.bulletSpeed;
 
     // Incorporate character's rigidbody velocity into preview trajectory
     const charVx = char.velocity ? char.velocity.x : 0;
     const charVy = char.velocity ? char.velocity.y : 0;
     const charVz = char.verticalVelocity || 0;
+
+    const aimDistFromChar = Math.hypot(aimPos.x - char.position.x, aimPos.y - char.position.y);
+    const muzzleDistFromChar = Math.hypot(launchPos.x - char.position.x, launchPos.y - char.position.y);
+    const useCharOrigin = aimDistFromChar < muzzleDistFromChar + 0.25;
+    const aimOriginX = useCharOrigin ? char.position.x : launchPos.x;
+    const aimOriginY = useCharOrigin ? char.position.y : launchPos.y;
+
+    const { dirX, dirY } = BulletManager.calculateCompensatedAimDirection(
+      aimOriginX,
+      aimOriginY,
+      aimPos.x,
+      aimPos.y,
+      charVx,
+      charVy,
+      speed,
+      char.facingAngle
+    );
 
     const vx = dirX * speed + charVx;
     const vy = dirY * speed + charVy;
