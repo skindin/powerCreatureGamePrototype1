@@ -26,6 +26,7 @@ import { DamageAuraModule } from "../engine/DamageAuraModule.js";
 import { DamageSolverModule } from "../engine/DamageSolverModule.js";
 import { EnergyGrowthModule, type EnergyGrowthConfig } from "../character/EnergyGrowthModule.js";
 import { VomitModule, type VomitModuleConfig } from "../character/VomitModule.js";
+import { ZeroEnergyDeathModule, type ZeroEnergyDeathModuleConfig } from "../character/ZeroEnergyDeathModule.js";
 import { FlightModule } from "../character/FlightModule.js";
 import { TelekinesisModule } from "../character/TelekinesisModule.js";
 import { quarryPreset, createQuarryStones } from "../engine/maps/QuarryMap.js";
@@ -412,6 +413,9 @@ export interface SerializedCharacterConfig {
 
   hasVomit?: boolean;
   vomitModule?: VomitModuleConfig | null;
+
+  hasZeroEnergyDeath?: boolean;
+  zeroEnergyDeathModule?: ZeroEnergyDeathModuleConfig | null;
 
   hasFlight?: boolean;
   flightModule?: {
@@ -878,6 +882,13 @@ export function serializeCharacter(char: Character): SerializedCharacterConfig {
     result.vomitModule = char.vomitModule.toConfig(char.properties);
   } else {
     result.hasVomit = false;
+  }
+
+  if (char.zeroEnergyDeathModule) {
+    result.hasZeroEnergyDeath = true;
+    result.zeroEnergyDeathModule = char.zeroEnergyDeathModule.toConfig();
+  } else {
+    result.hasZeroEnergyDeath = false;
   }
 
   if (char.flightModule) {
@@ -1604,6 +1615,12 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
     char.vomitModule = null;
   } else if (config.vomitModule || config.hasVomit === true) {
     char.vomitModule = new VomitModule(config.vomitModule ?? { enabled: true });
+  }
+
+  if (config.hasZeroEnergyDeath === false) {
+    char.zeroEnergyDeathModule = null;
+  } else if (config.zeroEnergyDeathModule || config.hasZeroEnergyDeath === true) {
+    char.zeroEnergyDeathModule = new ZeroEnergyDeathModule(config.zeroEnergyDeathModule ?? { enabled: true });
   }
 
   if (config.hasFlight === false) {

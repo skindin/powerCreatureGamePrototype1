@@ -35,6 +35,8 @@ import { FlightModule } from "./FlightModule.js";
 import { FlightCapability } from "./capabilities/FlightCapability.js";
 import { TelekinesisModule } from "./TelekinesisModule.js";
 import { TelekinesisCapability } from "./capabilities/TelekinesisCapability.js";
+import { ZeroEnergyDeathModule } from "./ZeroEnergyDeathModule.js";
+import { ZeroEnergyDeathCapability } from "./capabilities/ZeroEnergyDeathCapability.js";
 import type { ControlSchema } from "../input/schema/ControlSchemaTypes.js";
 
 export type CharacterControllerType = "local" | "ai" | "remote" | "none";
@@ -257,6 +259,7 @@ export class Character extends GameObject {
   // Scale With Energy & Projectile Vomit modules
   public energyGrowthModule: EnergyGrowthModule | null = null;
   public vomitModule: VomitModule | null = null;
+  public zeroEnergyDeathModule: ZeroEnergyDeathModule | null = null;
   public isVomitAiming: boolean = false;
   public isVomitRequested: boolean = false;
   public flightModule: FlightModule | null = null;
@@ -991,6 +994,10 @@ export class Character extends GameObject {
     // Energy pool stamina recovery (runs after all physical abilities and buffers in the tick)
     if (this.energyPool && this.energyPool.enabled) {
       this.energyPool.update(dt, this.properties);
+    }
+
+    if (ZeroEnergyDeathCapability.tick(this, arena)) {
+      return;
     }
 
     // Scale With Energy (updates mass, collider, sprite, and connected module properties from current energy)

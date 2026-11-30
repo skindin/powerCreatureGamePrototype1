@@ -1,6 +1,6 @@
 {
-  "version": 469,
-  "lastSaved": "2026-11-30T12:38:56.862Z",
+  "version": 470,
+  "lastSaved": "2026-11-30T12:43:28.526Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -3611,7 +3611,8 @@
       "allowPartialPower": false
     },
     "hasFlight": false,
-    "hasTelekinesis": false
+    "hasTelekinesis": false,
+    "hasZeroEnergyDeath": false
   },
   "objects": [
     {
@@ -8321,7 +8322,8 @@
         "hasEnergyGrowth": false,
         "hasVomit": false,
         "hasFlight": false,
-        "hasTelekinesis": false
+        "hasTelekinesis": false,
+        "hasZeroEnergyDeath": false
       },
       "controlSchema": {
         "id": "default",
@@ -13241,7 +13243,8 @@
         "hasEnergyGrowth": false,
         "hasVomit": false,
         "hasFlight": false,
-        "hasTelekinesis": false
+        "hasTelekinesis": false,
+        "hasZeroEnergyDeath": false
       },
       "controlSchema": {
         "id": "default",
@@ -22052,7 +22055,8 @@
           "consumeRateWatts": 1800
         },
         "hasFlight": false,
-        "hasTelekinesis": false
+        "hasTelekinesis": false,
+        "hasZeroEnergyDeath": false
       },
       "controlSchema": {
         "id": "grower-controls",
@@ -25862,11 +25866,13 @@
                   "requireCleanPress": false
                 },
                 "flightToggleTrigger": {
-                  "code": "KeyG",
+                  "code": "Space",
                   "requireCleanPress": true
                 },
                 "requireCleanAscendPress": false,
-                "faceFlightDirection": true
+                "faceFlightDirection": true,
+                "altitudeMode": "fixedSurfaceOffset",
+                "coastHeight": 1.5
               },
               {
                 "type": "itemInteraction",
@@ -26733,6 +26739,10 @@
           "stability": 0.9,
           "consumesEnergy": true,
           "allowPartialPower": true
+        },
+        "hasZeroEnergyDeath": true,
+        "zeroEnergyDeathModule": {
+          "enabled": true
         }
       },
       "controlSchema": {
@@ -28271,11 +28281,13 @@
                 "requireCleanPress": false
               },
               "flightToggleTrigger": {
-                "code": "KeyG",
+                "code": "Space",
                 "requireCleanPress": true
               },
               "requireCleanAscendPress": false,
-              "faceFlightDirection": true
+              "faceFlightDirection": true,
+              "altitudeMode": "fixedSurfaceOffset",
+              "coastHeight": 1.5
             },
             {
               "type": "itemInteraction",

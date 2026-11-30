@@ -104,6 +104,9 @@ export class EntityModuleCardsHtml {
     const hasVomitModule = isChar && Boolean(char?.vomitModule);
     const vomitEnabled = isChar && Boolean(char?.vomitModule?.enabled);
 
+    const hasZeroEnergyDeathModule = isChar && Boolean(char?.zeroEnergyDeathModule);
+    const zeroEnergyDeathEnabled = isChar && Boolean(char?.zeroEnergyDeathModule?.enabled);
+
     const hasFlightModule = isChar && Boolean(char?.flightModule);
     const flightEnabled = isChar && Boolean(char?.flightModule?.enabled);
 
@@ -1017,6 +1020,23 @@ export class EntityModuleCardsHtml {
       `;
     }
 
+    // Zero-Energy Death Module
+    if (hasZeroEnergyDeathModule && char?.zeroEnergyDeathModule) {
+      attachedCount++;
+      html += `
+        <div class="module-card ${!zeroEnergyDeathEnabled ? "module-disabled" : ""}" data-module-id="zeroEnergyDeath">
+          ${panel.renderModuleHeader("zeroEnergyDeath", "💀 Zero-Energy Death", renderToggleBtn("zeroEnergyDeath", zeroEnergyDeathEnabled))}
+          <div id="collapse-body-mod-zeroEnergyDeath" style="display: ${isCollapsed("mod-zeroEnergyDeath") ? "none" : "block"};">
+            ${!zeroEnergyDeathEnabled ? `<div class="module-dep-warning">⚠️ Inactive: Zero-Energy Death is disabled</div>` : ""}
+            ${!hasEnergyPool ? `<div class="module-dep-warning">⚠️ Requires Energy Pool & Stamina behavior</div>` : ""}
+            <div style="font-size: 0.76rem; color: #94a3b8; margin: 4px 0 6px 0;">
+              Kills the character immediately once their stored energy pool reaches 0 J.
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     // Flight & Hover Module
     if (hasFlightModule && char?.flightModule) {
       attachedCount++;
@@ -1122,6 +1142,7 @@ export class EntityModuleCardsHtml {
         { id: "energyPool", name: "Energy Pool & Stamina", icon: "⚡", description: "Consolidated biochemical energy reservoir (Joules) and burst stamina", isAttached: hasEnergyPool },
         { id: "energyGrowth", name: "Scale With Energy", icon: "📈", description: "Scales mass, collider, sprite, and connected ability properties with stored energy", isAttached: hasEnergyGrowthModule },
         { id: "vomit", name: "Projectile Vomit", icon: "🤮", description: "Expels stored energy as a ballistic consumable glob, shrinking the character", isAttached: hasVomitModule },
+        { id: "zeroEnergyDeath", name: "Zero-Energy Death", icon: "💀", description: "Kills the character immediately once their stored energy reaches zero", isAttached: hasZeroEnergyDeathModule },
         { id: "flight", name: "Flight & Hover", icon: "🦅", description: "Equivalence-principle hover, 0-energy momentum transfer/glide, and 3D flight", isAttached: hasFlightModule },
         { id: "telekinesis", name: "Telekinesis & Remote Grab", icon: "🔮", description: "Remotely levitate, move, fling, and shoot objects/guns at range", isAttached: hasTelekinesisModule }
       );

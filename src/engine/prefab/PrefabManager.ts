@@ -891,6 +891,10 @@ export class PrefabManager {
         consumptionSpeedMultiplier: 1.5,
         acceptedTags: ["food"],
       },
+      hasZeroEnergyDeath: true,
+      zeroEnergyDeathModule: {
+        enabled: true,
+      },
     });
     if (flyerArchetype.energyPool) {
       flyerArchetype.energyPool.baseMaxEnergyProp.set(48000, flyerArchetype.properties);
@@ -936,7 +940,7 @@ export class PrefabManager {
         cfg.id === "prefab_fighter" ||
         cfg.id === "prefab_grower_character" ||
         cfg.id === "prefab_flyer_character" ||
-        Boolean(arc.walkingModule || arc.jumpModule || arc.rollMovementModule || arc.energyGrowthModule || arc.vomitModule || arc.flightModule || arc.telekinesisModule || arc.isCharacter);
+        Boolean(arc.walkingModule || arc.jumpModule || arc.rollMovementModule || arc.energyGrowthModule || arc.vomitModule || arc.zeroEnergyDeathModule || arc.flightModule || arc.telekinesisModule || arc.isCharacter);
 
       let archetype: GameObject;
       if (isCharacterConfig) {

@@ -28,6 +28,7 @@ import { RollMovementModule } from "../../character/RollMovementModule.js";
 import { LocomotionStanceModule } from "../../character/LocomotionStanceModule.js";
 import { EnergyGrowthModule } from "../../character/EnergyGrowthModule.js";
 import { VomitModule } from "../../character/VomitModule.js";
+import { ZeroEnergyDeathModule } from "../../character/ZeroEnergyDeathModule.js";
 import { FlightModule } from "../../character/FlightModule.js";
 import { TelekinesisModule } from "../../character/TelekinesisModule.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
@@ -133,6 +134,9 @@ export class EntityModuleLifecycle {
         break;
       case "vomit":
         if (char?.vomitModule) char.vomitModule.enabled = !char.vomitModule.enabled;
+        break;
+      case "zeroEnergyDeath":
+        if (char?.zeroEnergyDeathModule) char.zeroEnergyDeathModule.enabled = !char.zeroEnergyDeathModule.enabled;
         break;
       case "flight":
         if (char?.flightModule) {
@@ -296,6 +300,11 @@ export class EntityModuleLifecycle {
       case "vomit":
         if (e instanceof Character) {
           (e as Character).vomitModule = null;
+        }
+        break;
+      case "zeroEnergyDeath":
+        if (e instanceof Character) {
+          (e as Character).zeroEnergyDeathModule = null;
         }
         break;
       case "flight":
@@ -510,6 +519,11 @@ export class EntityModuleLifecycle {
           (e as Character).vomitModule = new VomitModule();
         }
         break;
+      case "zeroEnergyDeath":
+        if (e instanceof Character) {
+          (e as Character).zeroEnergyDeathModule = new ZeroEnergyDeathModule();
+        }
+        break;
       case "flight":
         if (e instanceof Character) {
           const char = e as Character;
@@ -564,6 +578,7 @@ export class EntityModuleLifecycle {
     "energyPool",
     "energyGrowth",
     "vomit",
+    "zeroEnergyDeath",
     "flight",
     "telekinesis",
     "damageAura",
@@ -1071,6 +1086,16 @@ export class EntityModuleLifecycle {
             destChar.vomitModule = new VomitModule(srcChar.vomitModule.toConfig(srcChar.properties));
           } else {
             destChar.vomitModule = null;
+          }
+        }
+        break;
+
+      case "zeroEnergyDeath":
+        if (destChar) {
+          if (srcChar?.zeroEnergyDeathModule) {
+            destChar.zeroEnergyDeathModule = new ZeroEnergyDeathModule(srcChar.zeroEnergyDeathModule.toConfig());
+          } else {
+            destChar.zeroEnergyDeathModule = null;
           }
         }
         break;

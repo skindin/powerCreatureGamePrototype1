@@ -308,7 +308,7 @@ export class CharacterSelectModal {
               <span style="font-weight: 600;">Telekinesis:</span> Remote Grab, Fling &amp; Gun Fire
             </div>
             <div style="background: rgba(15, 23, 42, 0.6); padding: 5px 8px; border-radius: 6px; color: #e9d5ff;">
-              <span style="font-weight: 600;">Profile:</span> Lightweight Aerial Glass Cannon (85 HP)
+              <span style="font-weight: 600;">Profile:</span> Glass Cannon (85 HP) · Dies at 0 J Energy
             </div>
           </div>
           <button class="select-btn" style="
