@@ -2187,6 +2187,16 @@ export class ControlsInspector {
         b.ascendTrigger = b.ascendTrigger || { code: isGp ? "GamepadA" : "Space", requireCleanPress: false };
         b.descendTrigger = b.descendTrigger || { code: isGp ? "GamepadB" : "ShiftLeft", requireCleanPress: false };
         b.flightToggleTrigger = b.flightToggleTrigger || { code: isGp ? "GamepadDpadDown" : "KeyG", requireCleanPress: true };
+        b.altitudeMode = b.altitudeMode || "manual";
+        b.flightActivationMode = b.flightActivationMode || "toggle";
+        b.coastHeight = Number.isFinite(b.coastHeight) ? Math.max(0.1, Number(b.coastHeight)) : 1.5;
+        const altitudeMode = b.altitudeMode;
+        const activationMode = b.flightActivationMode;
+        const coastHeight = b.coastHeight;
+        const flightSlotLabel = activationMode === "hold" ? "Hold to Fly" : "Toggle Powered Flight On/Off";
+        const flightSlotHelp = activationMode === "hold"
+          ? "Hold button down to keep powered flight active; release to drop/land."
+          : "Press to switch FlightModule on/off (active hover vs free-fall).";
         const requireClean = b.requireCleanAscendPress === true || b.ascendTrigger.requireCleanPress === true;
         const faceFlight = b.faceFlightDirection !== false;
 
@@ -2218,6 +2228,24 @@ export class ControlsInspector {
                 <option value="walkToMouse" ${b.mode === "walkToMouse" ? "selected" : ""}>🖱️ Fly to Cursor (Forward Drive Toward Cursor)</option>
                 <option value="inheritLocomotion" ${b.mode === "inheritLocomotion" ? "selected" : ""}>🚶 Inherit Walk / Roll Movement Block</option>
               </select>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <span style="font-size: 0.68rem; font-weight: 700; color: #38bdf8;">Flight Altitude Mode:</span>
+                <select class="block-flight-altitude-mode dev-select" data-block-id="${b.id}" style="font-size: 0.72rem; padding: 3px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 4px;">
+                  <option value="manual" ${altitudeMode === "manual" ? "selected" : ""}>⬆️ Manual Altitude (Ascend / Descend / Hover)</option>
+                  <option value="fixedSurfaceOffset" ${altitudeMode === "fixedSurfaceOffset" ? "selected" : ""}>🌊 Fixed Surface Offset (Coast at Set Height Above Surface)</option>
+                </select>
+              </div>
+
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <span style="font-size: 0.68rem; font-weight: 700; color: #38bdf8;">Flight Activation Mode:</span>
+                <select class="block-flight-activation-mode dev-select" data-block-id="${b.id}" style="font-size: 0.72rem; padding: 3px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 4px;">
+                  <option value="toggle" ${activationMode === "toggle" ? "selected" : ""}>🔘 Toggle (Press to Turn Flight On/Off)</option>
+                  <option value="hold" ${activationMode === "hold" ? "selected" : ""}>✊ Hold (Fly While Button Held)</option>
+                </select>
+              </div>
             </div>
 
             ${b.mode === "analogStick" ? `
@@ -2276,36 +2304,62 @@ export class ControlsInspector {
               </div>
             `}
 
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; align-items: start; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
-              <div>
-                ${this.renderInputSlot(b.id, "ascendTrigger", b.ascendTrigger, "Ascend / Gain Altitude")}
-                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
-                  Hold to lift off and climb up to max flight altitude.
+            ${altitudeMode === "fixedSurfaceOffset" ? `
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; align-items: start; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
+                <div style="background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 6px; padding: 8px 10px;">
+                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                    <span style="font-size: 0.66rem; font-weight: 700; color: #e2e8f0;">Default Coast Distance Above Surface (u)</span>
+                    <input type="number" class="block-flight-coast-height" data-block-id="${b.id}" min="0.1" max="20" step="0.1" value="${coastHeight}" style="width: 72px; font-size: 0.72rem; padding: 3px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 4px;" />
+                  </div>
+                  <div style="font-size: 0.60rem; color: #64748b; margin-top: 4px; line-height: 1.3;">
+                    While flying, maintains this fixed height above the highest ground or wall surface below (clamped by Max Flight Altitude).
+                  </div>
+                </div>
+                <div>
+                  ${this.renderInputSlot(b.id, "flightToggleTrigger", b.flightToggleTrigger, flightSlotLabel)}
+                  <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
+                    ${flightSlotHelp}
+                  </div>
                 </div>
               </div>
-              <div>
-                ${this.renderInputSlot(b.id, "descendTrigger", b.descendTrigger, "Descend / Dive")}
-                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
-                  Hold to lower altitude smoothly at controlled sink rate.
+              <div style="display: flex; flex-wrap: wrap; gap: 16px; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.2); font-size: 0.68rem; color: #cbd5e1;">
+                <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
+                  <input type="checkbox" class="block-flight-face-toggle" data-block-id="${b.id}" ${faceFlight ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                  <span>Auto-Face Flight Direction (unless holding floating object)</span>
+                </label>
+              </div>
+            ` : `
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; align-items: start; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
+                <div>
+                  ${this.renderInputSlot(b.id, "ascendTrigger", b.ascendTrigger, "Ascend / Gain Altitude")}
+                  <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
+                    Hold to lift off and climb up to max flight altitude.
+                  </div>
+                </div>
+                <div>
+                  ${this.renderInputSlot(b.id, "descendTrigger", b.descendTrigger, "Descend / Dive")}
+                  <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
+                    Hold to lower altitude smoothly at controlled sink rate.
+                  </div>
+                </div>
+                <div>
+                  ${this.renderInputSlot(b.id, "flightToggleTrigger", b.flightToggleTrigger, flightSlotLabel)}
+                  <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
+                    ${flightSlotHelp}
+                  </div>
                 </div>
               </div>
-              <div>
-                ${this.renderInputSlot(b.id, "flightToggleTrigger", b.flightToggleTrigger, "Toggle Powered Flight On/Off")}
-                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
-                  Switches FlightModule on/off (active hover vs free-fall).
-                </div>
+              <div style="display: flex; flex-wrap: wrap; gap: 16px; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.2); font-size: 0.68rem; color: #cbd5e1;">
+                <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
+                  <input type="checkbox" class="block-flight-clean-toggle" data-block-id="${b.id}" ${requireClean ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                  <span>Require Fresh Press to Ascend</span>
+                </label>
+                <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
+                  <input type="checkbox" class="block-flight-face-toggle" data-block-id="${b.id}" ${faceFlight ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                  <span>Auto-Face Flight Direction (unless holding floating object)</span>
+                </label>
               </div>
-            </div>
-            <div style="display: flex; flex-wrap: wrap; gap: 16px; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.2); font-size: 0.68rem; color: #cbd5e1;">
-              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
-                <input type="checkbox" class="block-flight-clean-toggle" data-block-id="${b.id}" ${requireClean ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
-                <span>Require Fresh Press to Ascend</span>
-              </label>
-              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
-                <input type="checkbox" class="block-flight-face-toggle" data-block-id="${b.id}" ${faceFlight ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
-                <span>Auto-Face Flight Direction (unless holding floating object)</span>
-              </label>
-            </div>
+            `}
           </div>
         `;
       }
@@ -4126,6 +4180,9 @@ export class ControlsInspector {
               flightToggleTrigger: { code: "GamepadDpadDown", requireCleanPress: true },
               requireCleanAscendPress: false,
               faceFlightDirection: true,
+              altitudeMode: "manual",
+              coastHeight: 1.5,
+              flightActivationMode: "toggle",
             } : {
               type: "flight",
               id: newId,
@@ -4142,6 +4199,9 @@ export class ControlsInspector {
               flightToggleTrigger: { code: "KeyG", requireCleanPress: true },
               requireCleanAscendPress: false,
               faceFlightDirection: true,
+              altitudeMode: "manual",
+              coastHeight: 1.5,
+              flightActivationMode: "toggle",
             });
           } else if (type === "telekinesis") {
             rawBlocks.push(isGamepad ? {
@@ -4511,6 +4571,60 @@ export class ControlsInspector {
             this.renderActiveView();
           }
         });
+      });
+
+      // Flight altitude mode selector
+      root.querySelectorAll(".block-flight-altitude-mode").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as FlightControlBlock | undefined;
+          if (block) {
+            block.altitudeMode = (e.target as HTMLSelectElement).value as any;
+            block.coastHeight = Number.isFinite(block.coastHeight) ? Math.max(0.1, Number(block.coastHeight)) : 1.5;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Flight activation mode selector
+      root.querySelectorAll(".block-flight-activation-mode").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as FlightControlBlock | undefined;
+          if (block) {
+            block.flightActivationMode = (e.target as HTMLSelectElement).value as any;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Flight fixed-surface coast distance numeric input
+      root.querySelectorAll(".block-flight-coast-height").forEach((inp) => {
+        const applyCoastHeight = (e: Event, clampOnFinish: boolean) => {
+          const bId = (inp as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as FlightControlBlock | undefined;
+          if (!block) return;
+          const raw = parseFloat((e.target as HTMLInputElement).value);
+          if (Number.isFinite(raw)) {
+            const clamped = Math.max(0.1, Math.min(20, raw));
+            block.coastHeight = clamped;
+            if (clampOnFinish) {
+              (e.target as HTMLInputElement).value = String(clamped);
+            }
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          } else if (clampOnFinish) {
+            const fallback = Number.isFinite(block.coastHeight) ? Math.max(0.1, Math.min(20, Number(block.coastHeight))) : 1.5;
+            block.coastHeight = fallback;
+            (e.target as HTMLInputElement).value = String(fallback);
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        };
+        inp.addEventListener("input", (e) => applyCoastHeight(e, false));
+        inp.addEventListener("change", (e) => applyCoastHeight(e, true));
       });
 
       // Flight auto-face direction toggle

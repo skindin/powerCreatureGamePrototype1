@@ -1,6 +1,6 @@
 {
-  "version": 463,
-  "lastSaved": "2026-11-28T06:01:33.872Z",
+  "version": 469,
+  "lastSaved": "2026-11-30T12:38:56.862Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2667,7 +2667,7 @@
             "id": "block-throw",
             "name": "Throwing & Ballistics",
             "enabled": true,
-            "mode": "chargeAndRelease",
+            "mode": "holdAndRelease",
             "chargeTrigger": {
               "code": "MouseLeft",
               "requireCleanPress": false
@@ -3099,7 +3099,7 @@
             "id": "block-throw-gp",
             "name": "Throwing & Ballistics",
             "enabled": true,
-            "mode": "triggerPullForce",
+            "mode": "holdAndRelease",
             "chargeTrigger": {
               "code": "GamepadRT",
               "requireCleanPress": true
@@ -7317,7 +7317,7 @@
                 "id": "block-throw",
                 "name": "Throwing & Ballistics",
                 "enabled": true,
-                "mode": "chargeAndRelease",
+                "mode": "holdAndRelease",
                 "chargeTrigger": {
                   "code": "MouseLeft",
                   "requireCleanPress": false
@@ -7749,7 +7749,7 @@
                 "id": "block-throw-gp",
                 "name": "Throwing & Ballistics",
                 "enabled": true,
-                "mode": "triggerPullForce",
+                "mode": "holdAndRelease",
                 "chargeTrigger": {
                   "code": "GamepadRT",
                   "requireCleanPress": true
@@ -9916,7 +9916,7 @@
               "id": "block-throw",
               "name": "Throwing & Ballistics",
               "enabled": true,
-              "mode": "chargeAndRelease",
+              "mode": "holdAndRelease",
               "chargeTrigger": {
                 "code": "MouseLeft",
                 "requireCleanPress": false
@@ -10348,7 +10348,7 @@
               "id": "block-throw-gp",
               "name": "Throwing & Ballistics",
               "enabled": true,
-              "mode": "triggerPullForce",
+              "mode": "holdAndRelease",
               "chargeTrigger": {
                 "code": "GamepadRT",
                 "requireCleanPress": true
@@ -21007,7 +21007,7 @@
                 "id": "block-vomit",
                 "name": "Throw Up / Vomit",
                 "enabled": true,
-                "mode": "chargeAndRelease",
+                "mode": "holdAndRelease",
                 "chargeTrigger": {
                   "code": "MouseLeft",
                   "gateButtons": [
@@ -23608,7 +23608,7 @@
               "id": "block-vomit",
               "name": "Throw Up / Vomit",
               "enabled": true,
-              "mode": "chargeAndRelease",
+              "mode": "holdAndRelease",
               "chargeTrigger": {
                 "code": "MouseLeft",
                 "gateButtons": [

@@ -507,6 +507,9 @@ export interface FlightControlBlock extends ControlBlockBase {
   flightToggleTrigger?: BlockInputSlot; // Press to toggle FlightModule on/off (powered flight vs passive free-fall/glide, e.g. KeyG / GamepadDpadDown)
   requireCleanAscendPress?: boolean;    // When false (default), holding ascend continuously climbs
   faceFlightDirection?: boolean;        // Default true: automatically face flight movement direction
+  altitudeMode?: "manual" | "fixedSurfaceOffset"; // Default "manual": Ascend/Descend/Hover; "fixedSurfaceOffset": coast at fixed height above highest surface below
+  coastHeight?: number;                          // Default 1.5 (world units): target height above highest surface below in fixedSurfaceOffset mode
+  flightActivationMode?: "toggle" | "hold";      // Default "toggle": press to toggle flight on/off; "hold": flight active only while button is held
 }
 
 export interface TelekinesisControlBlock extends ControlBlockBase {

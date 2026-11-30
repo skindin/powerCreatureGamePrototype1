@@ -263,6 +263,8 @@ export class Character extends GameObject {
   public isFlightAscendHeld: boolean = false;
   public isFlightDescendHeld: boolean = false;
   public hasFlightControlBlock: boolean = false;
+  public flightAltitudeMode: "manual" | "fixedSurfaceOffset" = "manual";
+  public flightCoastHeight: number = 1.5;
   public get hasFlight(): boolean {
     return Boolean(this.flightModule && this.flightModule.enabled);
   }

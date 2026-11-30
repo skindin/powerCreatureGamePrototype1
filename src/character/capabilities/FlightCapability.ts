@@ -36,6 +36,34 @@ export class FlightCapability {
     return Boolean(char.flightModule && char.flightModule.enabled && char.hasVerticalPosition);
   }
 
+  public static getHighestSurfaceBelow(
+    char: Character,
+    arena: Arena,
+    referenceZ: number
+  ): number {
+    let highest = 0;
+    const radius = char.hasCollider ? char.colliderRadius : (char.colliderModule?.radius ?? 0.35);
+    const zTolerance = referenceZ + 0.25;
+
+    if (char.standingWall && char.standingWall.wallHeight <= zTolerance) {
+      highest = Math.max(highest, char.standingWall.wallHeight);
+    }
+    const supHeight = char.supportingSurfaceHeight ?? 0;
+    if (supHeight <= zTolerance) {
+      highest = Math.max(highest, supHeight);
+    }
+
+    for (const wall of arena.walls) {
+      if (wall.wallHeight > highest && wall.wallHeight <= zTolerance) {
+        if (arena.testWallOverlap(char.position.x, char.position.y, radius, wall)) {
+          highest = wall.wallHeight;
+        }
+      }
+    }
+
+    return Math.max(0, highest);
+  }
+
   /**
    * Computes the vertical intent [-1, +1] for flight:
    * +1 = ascend (holding jump/climb input)
@@ -66,12 +94,16 @@ export class FlightCapability {
     const safeDt = Math.max(dt, 1 / 120);
     const g = arena.gravity || 30.0;
 
-    const surfaceHeight = Math.max(
-      0,
-      char.supportingSurfaceHeight ?? 0,
-      char.standingWall ? arena.wallHeight : 0
-    );
-    const meanZ = Math.max(surfaceHeight, char.position.z - mod.appliedWaveOffsetZ);
+    const isFixedSurfaceMode = char.flightAltitudeMode === "fixedSurfaceOffset";
+    const rawMeanZ = Math.max(0, char.position.z - mod.appliedWaveOffsetZ);
+    const surfaceHeight = isFixedSurfaceMode
+      ? FlightCapability.getHighestSurfaceBelow(char, arena, rawMeanZ)
+      : Math.max(
+          0,
+          char.supportingSurfaceHeight ?? 0,
+          char.standingWall ? arena.wallHeight : 0
+        );
+    const meanZ = Math.max(surfaceHeight, rawMeanZ);
     const heightAboveSurface = Math.max(0, meanZ - surfaceHeight);
     const isAirborne = heightAboveSurface > 0.02 || Math.max(0, char.position.z - surfaceHeight) > 0.02;
     const anchorRange = mod.getGroundAnchorRange(reg);
@@ -91,9 +123,29 @@ export class FlightCapability {
 
     const vWantMag = hasHorizInput ? inputMag * maxHorizSpeed : 0;
 
+    const totalMass = Math.max(0.2, char.hasMass ? char.mass : 1.2) + (char.carriedMass || 0);
+    const efficiency = Math.max(0.01, char.energyPool ? char.energyPool.getMuscleEfficiency(reg) : 0.25);
+    const cap = mod.getMaxPower(reg);
+    const forcePowerFactor = 0.5 * g;
+    const aMaxAtCap = cap > 0 ? (cap * efficiency) / (forcePowerFactor * totalMass) : 60.0;
+
     // Determine desired vertical velocity vzWant using wave-stripped meanZ so oscillation never changes power cost
     let vzWant = 0;
-    if (verticalIntent > 0.05) {
+    if (isFixedSurfaceMode) {
+      const coastHeight = Math.max(0.1, Number.isFinite(char.flightCoastHeight) ? char.flightCoastHeight : 1.5);
+      const targetZ = Math.min(effectiveMaxAlt, surfaceHeight + coastHeight);
+      const errZ = targetZ - meanZ;
+      if (Math.abs(errZ) <= 0.015) {
+        vzWant = 0;
+      } else if (errZ > 0) {
+        const vStopUp = Math.sqrt(2 * g * 0.65 * errZ);
+        vzWant = Math.min(maxAscentSpeed, errZ * 7.0, vStopUp);
+      } else {
+        const brakeDecel = Math.max(8.0, Math.min(30.0, aMaxAtCap - g));
+        const vStopDown = Math.sqrt(2 * brakeDecel * 0.65 * Math.abs(errZ));
+        vzWant = -Math.min(maxSinkSpeed, Math.abs(errZ) * 7.0, vStopDown);
+      }
+    } else if (verticalIntent > 0.05) {
       vzWant = verticalIntent * maxAscentSpeed;
       if (meanZ >= effectiveMaxAlt) {
         vzWant = 0;
@@ -121,12 +173,6 @@ export class FlightCapability {
     let hoverAz = 0;
     let extraAz = 0;
 
-    const totalMass = Math.max(0.2, char.hasMass ? char.mass : 1.2) + (char.carriedMass || 0);
-    const efficiency = Math.max(0.01, char.energyPool ? char.energyPool.getMuscleEfficiency(reg) : 0.25);
-    const cap = mod.getMaxPower(reg);
-    const forcePowerFactor = 0.5 * g;
-    const aMaxAtCap = cap > 0 ? (cap * efficiency) / (forcePowerFactor * totalMass) : 60.0;
-
     const isActivelyDescending = verticalIntent < -0.05;
     const isFlyingActive = isAnchored && (isAirborne || vzWant > 0.01 || hasHorizInput);
 
@@ -148,7 +194,27 @@ export class FlightCapability {
       }
 
       if (isAirborne || vzWant > 0.01) {
-        if (isActivelyDescending) {
+        if (isFixedSurfaceMode) {
+          if (vzWant < -0.01) {
+            if (vz0 > vzWant) {
+              // Descend smoothly via gravity until reaching desired sink speed toward surface offset
+              hoverAz = 0;
+              extraAz = 0;
+            } else {
+              hoverAz = g + Math.max(0, (vzWant - vz0) / safeDt);
+              extraAz = 0;
+            }
+          } else if (vzWant > 0.01) {
+            const antiFallAz = g + Math.max(0, -vz0 / safeDt);
+            const desiredTotalAz = Math.max(0, g + Math.max(-g, (vzWant - vz0) / safeDt));
+            hoverAz = Math.min(desiredTotalAz, antiFallAz);
+            extraAz = Math.min(Math.max(24.0, aMaxAtCap * 0.6), Math.max(0, desiredTotalAz - hoverAz));
+          } else {
+            const climbAccel = Math.max(-g, (0 - vz0) / safeDt);
+            hoverAz = Math.max(0, g + climbAccel);
+            extraAz = 0;
+          }
+        } else if (isActivelyDescending) {
           if (vz0 > vzWant) {
             // Player wants to descend and hasn't exceeded maxSinkSpeed yet: gravity accelerates downward for 0 W
             hoverAz = 0;
@@ -348,17 +414,20 @@ export class FlightCapability {
     // Apply Long-Period, High-Amplitude Telekinetic Stability Wave on elevation (Z) strictly while powered & airborne
     const stability = mod.getStability(reg);
     const instability = Math.max(0, Math.min(1, 1.0 - stability));
-    const surfaceHeight = Math.max(
-      0,
-      char.supportingSurfaceHeight ?? 0,
-      char.standingWall ? arena.wallHeight : 0
-    );
-    const meanZNow = Math.max(surfaceHeight, char.position.z - mod.appliedWaveOffsetZ);
+    const rawMeanZNow = Math.max(0, char.position.z - mod.appliedWaveOffsetZ);
+    const surfaceHeight = char.flightAltitudeMode === "fixedSurfaceOffset"
+      ? FlightCapability.getHighestSurfaceBelow(char, arena, rawMeanZNow)
+      : Math.max(
+          0,
+          char.supportingSurfaceHeight ?? 0,
+          char.standingWall ? arena.wallHeight : 0
+        );
+    const meanZNow = Math.max(surfaceHeight, rawMeanZNow);
     const heightAboveSurface = Math.max(0, meanZNow - surfaceHeight);
     const isAirborne = heightAboveSurface > 0.02 || Math.max(0, char.position.z - surfaceHeight) > 0.02;
 
     // Auto-disable FlightModule when the player intentionally descends all the way down to the ground
-    if (verticalIntent < -0.05 && heightAboveSurface <= 0.04 && char.verticalVelocity <= 0.05) {
+    if (char.flightAltitudeMode !== "fixedSurfaceOffset" && verticalIntent < -0.05 && heightAboveSurface <= 0.04 && char.verticalVelocity <= 0.05) {
       mod.enabled = false;
       (char as any)._flightAutoGroundedOff = true;
       mod.appliedWaveVx = 0;

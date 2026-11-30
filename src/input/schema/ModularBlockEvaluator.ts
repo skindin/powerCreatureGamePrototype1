@@ -108,6 +108,7 @@ export class ModularBlockEvaluator {
         intent.includes("jump") ||
         intent.includes("flight.ascend") ||
         intent.includes("flight.descend") ||
+        intent.includes("flight.hold") ||
         intent.includes("roll.brake")
       ) {
         return false;
@@ -158,6 +159,7 @@ export class ModularBlockEvaluator {
         intent.includes("forwardDrive") ||
         intent.includes("flight.ascend") ||
         intent.includes("flight.descend") ||
+        intent.includes("flight.hold") ||
         intent.includes("flight.forward") ||
         intent.includes("roll.brake") ||
         intent.includes("roll.forward") ||
@@ -268,6 +270,8 @@ export class ModularBlockEvaluator {
     let isSteerCursorActive = false;
     char.isFlightAscendHeld = false;
     char.isFlightDescendHeld = false;
+    char.flightAltitudeMode = "manual";
+    char.flightCoastHeight = 1.5;
 
     // Clear initial pickup press lockout as soon as that button is physically released
     const topPickupCode = (char as any)._pickupPressCode as string | null | undefined;
@@ -1533,8 +1537,21 @@ export class ModularBlockEvaluator {
         case "flight": {
           const b = block as FlightControlBlock;
           if (!char.flightModule) break;
+          const effectiveAltitudeMode = b.altitudeMode || "manual";
+          const effectiveActivationMode = b.flightActivationMode || "toggle";
+          const coastHeight = Math.max(0.1, Number.isFinite(b.coastHeight) ? Number(b.coastHeight) : 1.5);
+          char.flightAltitudeMode = effectiveAltitudeMode;
+          char.flightCoastHeight = coastHeight;
+
           if (b.flightToggleTrigger?.code) {
-            if (isSlotActive(b.flightToggleTrigger, "down", true, b.id, "flight.toggle")) {
+            if (effectiveActivationMode === "hold") {
+              const isFlightHeld = isSlotActive(b.flightToggleTrigger, "hold", false, b.id, "flight.hold");
+              char.flightModule.enabled = isFlightHeld;
+              (char as any)._flightAutoGroundedOff = false;
+              if (isFlightHeld) {
+                claimSlot(b.flightToggleTrigger, b.id, "flight.hold", false);
+              }
+            } else if (isSlotActive(b.flightToggleTrigger, "down", true, b.id, "flight.toggle")) {
               char.flightModule.enabled = !char.flightModule.enabled;
               (char as any)._flightAutoGroundedOff = false;
               claimSlot(b.flightToggleTrigger, b.id, "flight.toggle", true);
@@ -1562,46 +1579,53 @@ export class ModularBlockEvaluator {
             }
           };
 
-          if (
-            char.hasFlight &&
-            b.descendTrigger?.code &&
-            (isSlotActive(b.descendTrigger, "hold", false, b.id, "flight.descend") ||
-              (b.descendTrigger.code === "ShiftLeft" && tokens.isDown("ShiftRight")))
-          ) {
-            char.isFlightDescendHeld = true;
-            claimSlot(b.descendTrigger, b.id, "flight.descend", false);
-          }
+          if (effectiveAltitudeMode !== "fixedSurfaceOffset") {
+            if (
+              char.hasFlight &&
+              b.descendTrigger?.code &&
+              (isSlotActive(b.descendTrigger, "hold", false, b.id, "flight.descend") ||
+                (b.descendTrigger.code === "ShiftLeft" && tokens.isDown("ShiftRight")))
+            ) {
+              char.isFlightDescendHeld = true;
+              claimSlot(b.descendTrigger, b.id, "flight.descend", false);
+            }
 
-          const ascendSlot = b.ascendTrigger;
-          if (ascendSlot?.code) {
-            const skipForConflict =
-              ((isVomitAiming || (char as any).isChargingVomit || isVomitRequested) &&
-                (ascendSlot.code === vomitBlock?.chargeTrigger?.code ||
-                  ascendSlot.code === vomitBlock?.aimTrigger?.code ||
-                  ascendSlot.code === vomitBlock?.fireTrigger?.code)) ||
-              ((isLaserAiming || isLaserFiring) &&
-                (ascendSlot.code === laserBlock?.aimTrigger?.code ||
-                  ascendSlot.code === laserBlock?.fireTrigger?.code));
-            if (!skipForConflict) {
-              const requireCleanAscend = Boolean(b.requireCleanAscendPress || ascendSlot.requireCleanPress);
-              const wantsAscend = requireCleanAscend
-                ? isSlotActive(ascendSlot, "down", true, b.id, "flight.ascend")
-                : isSlotActive(ascendSlot, "hold", false, b.id, "flight.ascend");
-              if (wantsAscend) {
-                if (!char.flightModule.enabled && !char.jumpModule?.enabled) {
-                  tryAutoReenableFlight();
-                }
-                if (char.hasFlight) {
-                  char.isFlightAscendHeld = true;
-                  isJumpHeld = true;
-                  claimSlot(ascendSlot, b.id, "flight.ascend", false);
+            const ascendSlot = b.ascendTrigger;
+            if (ascendSlot?.code) {
+              const skipForConflict =
+                ((isVomitAiming || (char as any).isChargingVomit || isVomitRequested) &&
+                  (ascendSlot.code === vomitBlock?.chargeTrigger?.code ||
+                    ascendSlot.code === vomitBlock?.aimTrigger?.code ||
+                    ascendSlot.code === vomitBlock?.fireTrigger?.code)) ||
+                ((isLaserAiming || isLaserFiring) &&
+                  (ascendSlot.code === laserBlock?.aimTrigger?.code ||
+                    ascendSlot.code === laserBlock?.fireTrigger?.code));
+              if (!skipForConflict) {
+                const requireCleanAscend = Boolean(b.requireCleanAscendPress || ascendSlot.requireCleanPress);
+                const wantsAscend = requireCleanAscend
+                  ? isSlotActive(ascendSlot, "down", true, b.id, "flight.ascend")
+                  : isSlotActive(ascendSlot, "hold", false, b.id, "flight.ascend");
+                if (wantsAscend) {
+                  if (!char.flightModule.enabled && !char.jumpModule?.enabled) {
+                    tryAutoReenableFlight();
+                  }
+                  if (char.hasFlight) {
+                    char.isFlightAscendHeld = true;
+                    isJumpHeld = true;
+                    claimSlot(ascendSlot, b.id, "flight.ascend", false);
+                  }
                 }
               }
             }
           }
 
           const effectiveFlightMode = b.mode || (execCtx.gamepadStates ? "analogStick" : "wasd");
-          const canAutoTakeoffOnHoriz = Boolean((char as any)._flightAutoGroundedOff) && !char.walkingModule?.enabled && !char.rollMovementModule?.enabled;
+          const canAutoTakeoffOnHoriz =
+            effectiveAltitudeMode !== "fixedSurfaceOffset" &&
+            effectiveActivationMode !== "hold" &&
+            Boolean((char as any)._flightAutoGroundedOff) &&
+            !char.walkingModule?.enabled &&
+            !char.rollMovementModule?.enabled;
           const ownsHorizontalFlight = effectiveFlightMode !== "inheritLocomotion" && (char.hasFlight || canAutoTakeoffOnHoriz);
 
           if (ownsHorizontalFlight) {
