@@ -2422,7 +2422,7 @@ export class ControlsInspector {
               <div>
                 ${this.renderInputSlot(b.id, "objectControlTrigger", b.objectControlTrigger, "Object Control Mode (Hold)")}
                 <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
-                  Hold while floating an object to freeze it and aim throws or floating gun direction with a virtual cursor.
+                  Hold while floating an object to freeze it and aim throws or floating gun direction with a virtual cursor. Falls back to Throw / MouseLeft if unassigned.
                 </div>
               </div>
               <div>
@@ -4643,6 +4643,9 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as FlightControlBlock | undefined;
           if (block) {
             block.flightActivationMode = (e.target as HTMLSelectElement).value as any;
+            if (block.flightToggleTrigger) {
+              block.flightToggleTrigger.requireCleanPress = block.flightActivationMode !== "hold";
+            }
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
@@ -4710,6 +4713,10 @@ export class ControlsInspector {
           if (block) {
             block.elevationMode = (e.target as HTMLSelectElement).value as any;
             block.floatHeight = Number.isFinite(block.floatHeight) ? Math.max(0.1, Number(block.floatHeight)) : 1.5;
+            if (block.elevationControlTrigger) {
+              block.elevationControlTrigger.requireCleanPress =
+                block.elevationMode === "fixedSurfaceOffset" && (block.floatActivationMode || "toggle") === "toggle";
+            }
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
@@ -4723,6 +4730,10 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as TelekinesisControlBlock | undefined;
           if (block) {
             block.floatActivationMode = (e.target as HTMLSelectElement).value as any;
+            if (block.elevationControlTrigger) {
+              block.elevationControlTrigger.requireCleanPress =
+                (block.elevationMode || "manualDrag") === "fixedSurfaceOffset" && block.floatActivationMode === "toggle";
+            }
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }

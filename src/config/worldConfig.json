@@ -1,6 +1,6 @@
 {
-  "version": 470,
-  "lastSaved": "2026-11-30T12:43:28.526Z",
+  "version": 475,
+  "lastSaved": "2026-12-02T11:52:36.568Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -8321,9 +8321,9 @@
         "hasLocomotionStance": false,
         "hasEnergyGrowth": false,
         "hasVomit": false,
+        "hasZeroEnergyDeath": false,
         "hasFlight": false,
-        "hasTelekinesis": false,
-        "hasZeroEnergyDeath": false
+        "hasTelekinesis": false
       },
       "controlSchema": {
         "id": "default",
@@ -25896,18 +25896,41 @@
                 "inheritFromPrefabId": "prefab_player"
               },
               {
-                "type": "laser",
-                "id": "block-laser",
-                "name": "Laser Beam",
-                "enabled": true,
-                "inheritFromPrefabId": "prefab_player"
-              },
-              {
                 "type": "facing",
                 "id": "block-facing",
                 "name": "Aim / Heading Facing",
                 "enabled": true,
                 "inheritFromPrefabId": "prefab_player"
+              },
+              {
+                "type": "telekinesis",
+                "id": "block-telekinesis-mx625fxm",
+                "name": "Telekinesis & Object Control",
+                "enabled": true,
+                "objectControlTrigger": {
+                  "code": "MouseLeft",
+                  "requireCleanPress": false
+                },
+                "elevationControlTrigger": {
+                  "code": "MouseRight",
+                  "requireCleanPress": false
+                },
+                "grabTrigger": {
+                  "code": null,
+                  "requireCleanPress": true
+                },
+                "releaseTrigger": {
+                  "code": null,
+                  "requireCleanPress": true
+                },
+                "flingTrigger": {
+                  "code": null,
+                  "requireCleanPress": true
+                },
+                "faceHeldObject": true,
+                "elevationMode": "manualDrag",
+                "floatHeight": 1.5,
+                "floatActivationMode": "toggle"
               }
             ]
           },
@@ -26715,6 +26738,10 @@
         "hasLocomotionStance": false,
         "hasEnergyGrowth": false,
         "hasVomit": false,
+        "hasZeroEnergyDeath": true,
+        "zeroEnergyDeathModule": {
+          "enabled": true
+        },
         "hasFlight": true,
         "flightModule": {
           "enabled": true,
@@ -26739,10 +26766,6 @@
           "stability": 0.9,
           "consumesEnergy": true,
           "allowPartialPower": true
-        },
-        "hasZeroEnergyDeath": true,
-        "zeroEnergyDeathModule": {
-          "enabled": true
         }
       },
       "controlSchema": {
@@ -28311,18 +28334,41 @@
               "inheritFromPrefabId": "prefab_player"
             },
             {
-              "type": "laser",
-              "id": "block-laser",
-              "name": "Laser Beam",
-              "enabled": true,
-              "inheritFromPrefabId": "prefab_player"
-            },
-            {
               "type": "facing",
               "id": "block-facing",
               "name": "Aim / Heading Facing",
               "enabled": true,
               "inheritFromPrefabId": "prefab_player"
+            },
+            {
+              "type": "telekinesis",
+              "id": "block-telekinesis-mx625fxm",
+              "name": "Telekinesis & Object Control",
+              "enabled": true,
+              "objectControlTrigger": {
+                "code": "MouseLeft",
+                "requireCleanPress": false
+              },
+              "elevationControlTrigger": {
+                "code": "MouseRight",
+                "requireCleanPress": false
+              },
+              "grabTrigger": {
+                "code": null,
+                "requireCleanPress": true
+              },
+              "releaseTrigger": {
+                "code": null,
+                "requireCleanPress": true
+              },
+              "flingTrigger": {
+                "code": null,
+                "requireCleanPress": true
+              },
+              "faceHeldObject": true,
+              "elevationMode": "manualDrag",
+              "floatHeight": 1.5,
+              "floatActivationMode": "toggle"
             }
           ]
         },

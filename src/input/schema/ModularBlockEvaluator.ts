@@ -292,30 +292,37 @@ export class ModularBlockEvaluator {
     let flightHandledHorizontal = false;
     let rollHandledHorizontal = false;
 
-    // Telekinetic Object Control Mode (configurable on TelekinesisControlBlock, defaults to MouseLeft):
+    // Telekinetic Object Control Mode (configurable on TelekinesisControlBlock, defaults to Throw chargeTrigger / MouseLeft):
     // Freezes the floating object at its current world coordinates while held (on a fresh press after grab),
     // switches the mouse into a virtual reticle anchored from that object to aim throws / shoot direction,
     // and releases back to the object on trigger release (after throw release evaluation finishes).
     const itemBlockForTk = blocks.find((blk) => blk.enabled && blk.type === "itemInteraction") as ItemInteractionControlBlock | undefined;
-    const tkObjCtrlSlot: BlockInputSlot | null = tkControlBlock
-      ? (tkControlBlock.objectControlTrigger ?? null)
-      : (!execCtx.gamepadStates
-        ? { code: "MouseLeft", requireCleanPress: false }
-        : (itemBlockForTk?.fireWeapon?.code
-          ? itemBlockForTk.fireWeapon
-          : { code: "GamepadRT", requireCleanPress: false }));
+    const throwBlockForTk = blocks.find((blk) => blk.enabled && blk.type === "throw") as ThrowControlBlock | undefined;
+    const isThrowHoldModeForTk =
+      throwBlockForTk?.mode === "holdAndRelease" ||
+      throwBlockForTk?.mode === "chargeAndRelease" ||
+      throwBlockForTk?.mode === "triggerPullForce";
+    const fallbackTkObjCtrlSlot: BlockInputSlot | null =
+      (isThrowHoldModeForTk && throwBlockForTk?.chargeTrigger?.code)
+        ? { ...throwBlockForTk.chargeTrigger, requireCleanPress: false }
+        : (!execCtx.gamepadStates
+          ? { code: "MouseLeft", requireCleanPress: false }
+          : (itemBlockForTk?.fireWeapon?.code
+            ? itemBlockForTk.fireWeapon
+            : { code: "GamepadRT", requireCleanPress: false }));
+    const hasExplicitTkObjCtrl = Boolean(tkControlBlock?.objectControlTrigger?.code);
+    const tkObjCtrlSlot: BlockInputSlot | null = hasExplicitTkObjCtrl
+      ? tkControlBlock!.objectControlTrigger!
+      : fallbackTkObjCtrlSlot;
     const tkObjCtrlCode = tkObjCtrlSlot?.code ?? null;
+    const tkObjCtrlOwnerId = tkControlBlock?.id || throwBlockForTk?.id || itemBlockForTk?.id || "tk-default";
     const blockedByInitialPickup = Boolean(activePickupLockCode && tkObjCtrlCode && activePickupLockCode === tkObjCtrlCode);
 
     const isTkObjectControlTriggerDown = !blockedByInitialPickup && Boolean(
       tkObjCtrlSlot?.code && (
-        tkControlBlock
-          ? (isSlotActive(tkObjCtrlSlot, "hold", false, tkControlBlock.id, "tk.objectControl") ||
-             getSlotAnalogValue(tkObjCtrlSlot) > 0.15)
-          : (!execCtx.gamepadStates
-            ? tokens.isDown("MouseLeft")
-            : (isSlotActive(tkObjCtrlSlot, "hold", false, itemBlockForTk?.id || "tk-default", "tk.objectControl") ||
-               getSlotAnalogValue(tkObjCtrlSlot) > 0.15))
+        (!hasExplicitTkObjCtrl && !execCtx.gamepadStates && tkObjCtrlCode === "MouseLeft" && tokens.isDown("MouseLeft")) ||
+        isSlotActive(tkObjCtrlSlot, "hold", false, tkObjCtrlOwnerId, "tk.objectControl") ||
+        getSlotAnalogValue(tkObjCtrlSlot) > 0.15
       )
     );
 
@@ -611,6 +618,7 @@ export class ModularBlockEvaluator {
         const wasGrounded = tkMod.isGroundedHold;
         tkMod.isGroundedHold = true;
         tkMod.groundedLiftAccum = 0;
+        tkMod.waveRamp = 0;
         if (!wasGrounded) {
           tkObj.velocity.x -= tkMod.appliedWaveVx;
           tkObj.velocity.y -= tkMod.appliedWaveVy;
@@ -626,7 +634,7 @@ export class ModularBlockEvaluator {
         }
       };
 
-      if (tkElevCtrlCode && tkControlBlock) {
+      if (tkElevCtrlCode && tkControlBlock && tkElevCtrlSlot) {
         if (tkFloatActivationMode === "hold") {
           const isFloatHeld = isSlotActive(tkElevCtrlSlot, "hold", false, tkControlBlock.id, "tk.floatHold");
           if (isFloatHeld) {
@@ -637,14 +645,15 @@ export class ModularBlockEvaluator {
             dropTkToGrounded();
           }
         } else {
-          if (isSlotActive(tkElevCtrlSlot, "down", true, tkControlBlock.id, "tk.floatToggle")) {
+          const tkFloatToggleSlot: BlockInputSlot = { ...tkElevCtrlSlot, requireCleanPress: true };
+          if (isSlotActive(tkFloatToggleSlot, "down", true, tkControlBlock.id, "tk.floatToggle")) {
             if (tkMod.isGroundedHold) {
               tkMod.isGroundedHold = false;
               tkMod.groundedLiftAccum = 0;
             } else {
               dropTkToGrounded();
             }
-            claimSlot(tkElevCtrlSlot, tkControlBlock.id, "tk.floatToggle", true);
+            claimSlot(tkFloatToggleSlot, tkControlBlock.id, "tk.floatToggle", true);
           }
         }
       }
@@ -726,6 +735,7 @@ export class ModularBlockEvaluator {
         mod.isGroundedHold = true;
         mod.targetHoldZ = groundFloorZ;
         mod.groundedLiftAccum = 0;
+        mod.waveRamp = 0;
         if (!wasGrounded) {
           tkObj.velocity.x -= mod.appliedWaveVx;
           tkObj.velocity.y -= mod.appliedWaveVy;
@@ -1618,10 +1628,13 @@ export class ModularBlockEvaluator {
               if (isFlightHeld) {
                 claimSlot(b.flightToggleTrigger, b.id, "flight.hold", false);
               }
-            } else if (isSlotActive(b.flightToggleTrigger, "down", true, b.id, "flight.toggle")) {
-              char.flightModule.enabled = !char.flightModule.enabled;
-              (char as any)._flightAutoGroundedOff = false;
-              claimSlot(b.flightToggleTrigger, b.id, "flight.toggle", true);
+            } else {
+              const flightToggleSlot: BlockInputSlot = { ...b.flightToggleTrigger, requireCleanPress: true };
+              if (isSlotActive(flightToggleSlot, "down", true, b.id, "flight.toggle")) {
+                char.flightModule.enabled = !char.flightModule.enabled;
+                (char as any)._flightAutoGroundedOff = false;
+                claimSlot(flightToggleSlot, b.id, "flight.toggle", true);
+              }
             }
           }
 
@@ -3541,6 +3554,7 @@ export class ModularBlockEvaluator {
     }
 
     const isAiming = !isEditMode && (isLaserAiming || isVomitAiming || isAimingTrajectory || isGunAimFiring || Boolean(char.isChargingShove));
+    const preExitThrowAimPos = isThrow ? { ...getEffectiveAimPos() } : null;
     const kLaunchVel = isThrow && char.activeTrajectory?.launchVel ? char.activeTrajectory.launchVel : undefined;
     const kLaunchPos = isThrow && char.activeTrajectory?.launchPos ? char.activeTrajectory.launchPos : undefined;
 
@@ -3691,8 +3705,8 @@ export class ModularBlockEvaluator {
       meleeAimDirY,
       meleeAimX,
       meleeAimY,
-      aimX: finalAimPos.x,
-      aimY: finalAimPos.y,
+      aimX: preExitThrowAimPos ? preExitThrowAimPos.x : finalAimPos.x,
+      aimY: preExitThrowAimPos ? preExitThrowAimPos.y : finalAimPos.y,
       isAiming,
       isLockHeld: false,
       lockedAimPos: null,

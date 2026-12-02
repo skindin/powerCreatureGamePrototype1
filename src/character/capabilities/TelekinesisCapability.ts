@@ -126,6 +126,7 @@ export class TelekinesisCapability {
     mod.appliedWaveVx = 0;
     mod.appliedWaveVy = 0;
     mod.appliedWaveVz = 0;
+    mod.waveRamp = 0;
     mod.isGroundedHold = false;
     mod.groundedLiftAccum = 0;
     mod.targetHoldZ = Math.max(
@@ -147,6 +148,7 @@ export class TelekinesisCapability {
       mod.targetHoldZ = null;
       mod.isGroundedHold = false;
       mod.groundedLiftAccum = 0;
+      mod.waveRamp = 0;
       mod.appliedWaveOffsetX = 0;
       mod.appliedWaveOffsetY = 0;
       mod.appliedWaveOffsetZ = 0;
@@ -296,6 +298,17 @@ export class TelekinesisCapability {
     target.velocity.y = vyOut;
     if (target.hasVerticalVelocity) {
       target.verticalVelocity = vzOut;
+      if (vzOut > 0.05) {
+        const wallAtTarget = arena.getWallAt(target.position.x, target.position.y);
+        const surfZ = Math.max(
+          0,
+          target.supportingSurfaceHeight ?? 0,
+          wallAtTarget ? wallAtTarget.wallHeight : 0
+        );
+        if (target.position.z <= surfZ + 0.02) {
+          target.position.z = surfZ + 0.035;
+        }
+      }
     }
     target.isInFlight = true;
     target.lastThrower = char;
@@ -513,11 +526,12 @@ export class TelekinesisCapability {
     const stability = mod.getStability(reg);
     const instability = Math.max(0, Math.min(1, 1.0 - stability));
     if (!mod.isGroundedHold && instability > 0.001) {
+      mod.waveRamp = Math.min(1.0, mod.waveRamp + safeDt * 3.0);
       mod.oscillationPhase += safeDt * (1.25 + instability * 1.15);
       const p = mod.oscillationPhase;
-      const waveX = (Math.sin(p * 0.71) * 0.68 + Math.cos(p * 1.33) * 0.32) * instability * 2.5;
-      const waveY = (Math.cos(p * 0.57 + 0.9) * 0.68 + Math.sin(p * 1.21) * 0.32) * instability * 2.5;
-      const waveZ = (Math.sin(p * 0.81 + 0.4) * 0.70 + Math.cos(p * 1.49) * 0.30) * instability * 1.5;
+      const waveX = (Math.sin(p * 0.71) * 0.68 + Math.cos(p * 1.33) * 0.32) * instability * 2.5 * mod.waveRamp;
+      const waveY = (Math.cos(p * 0.57 + 0.9) * 0.68 + Math.sin(p * 1.21) * 0.32) * instability * 2.5 * mod.waveRamp;
+      const waveZ = (Math.sin(p * 0.81 + 0.4) * 0.70 + Math.cos(p * 1.49) * 0.30) * instability * 1.5 * mod.waveRamp;
 
       const waveVx = (waveX - mod.appliedWaveOffsetX) / safeDt;
       const waveVy = (waveY - mod.appliedWaveOffsetY) / safeDt;
@@ -536,6 +550,7 @@ export class TelekinesisCapability {
       mod.appliedWaveOffsetY = waveY;
       mod.appliedWaveOffsetZ = waveZ;
     } else {
+      mod.waveRamp = 0;
       mod.appliedWaveOffsetX = 0;
       mod.appliedWaveOffsetY = 0;
       mod.appliedWaveOffsetZ = 0;

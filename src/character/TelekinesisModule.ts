@@ -62,6 +62,9 @@ export class TelekinesisModule {
   /** Internal harmonic phase accumulator for stability wobble */
   public oscillationPhase: number = 0;
 
+  /** Smooth ramp-in [0, 1] for stability wobble after grab or lift-off from grounded hold */
+  public waveRamp: number = 0;
+
   /** Target mean hover elevation (world Z) maintained during movement unless adjusted via Elevation Control Mode */
   public targetHoldZ: number | null = null;
 
@@ -202,6 +205,7 @@ export class TelekinesisModule {
     this.targetHoldZ = null;
     this.isGroundedHold = false;
     this.groundedLiftAccum = 0;
+    this.waveRamp = 0;
     character.telekineticTarget = null;
     character.isTelekineticObjectControl = false;
     character.telekineticFrozenPos = null;
