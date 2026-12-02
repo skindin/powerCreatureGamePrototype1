@@ -1,6 +1,6 @@
 {
-  "version": 488,
-  "lastSaved": "2026-12-02T13:04:00.953Z",
+  "version": 502,
+  "lastSaved": "2026-12-02T13:56:57.809Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -4188,9 +4188,9 @@
       "consumableModule": {
         "enabled": true,
         "tag": "food",
-        "totalEnergyJoules": 8000,
+        "totalEnergyJoules": 20000,
         "remainingEnergyJoules": 4000,
-        "consumeRateWatts": 2400,
+        "consumeRateWatts": 5000,
         "healRate": 0,
         "minScaleFloor": 0.35,
         "minRadiusFloor": 0.12,
@@ -4325,9 +4325,9 @@
       "consumableModule": {
         "enabled": true,
         "tag": "food",
-        "totalEnergyJoules": 8000,
-        "remainingEnergyJoules": 4000,
-        "consumeRateWatts": 2400,
+        "totalEnergyJoules": 20000,
+        "remainingEnergyJoules": 20000,
+        "consumeRateWatts": 5000,
         "healRate": 0,
         "minScaleFloor": 0.35,
         "minRadiusFloor": 0.12,
@@ -4394,9 +4394,9 @@
       "consumableModule": {
         "enabled": true,
         "tag": "food",
-        "totalEnergyJoules": 8000,
+        "totalEnergyJoules": 20000,
         "remainingEnergyJoules": 4000,
-        "consumeRateWatts": 2400,
+        "consumeRateWatts": 5000,
         "healRate": 0,
         "minScaleFloor": 0.35,
         "minRadiusFloor": 0.12,
@@ -4463,9 +4463,9 @@
       "consumableModule": {
         "enabled": true,
         "tag": "food",
-        "totalEnergyJoules": 8000,
+        "totalEnergyJoules": 20000,
         "remainingEnergyJoules": 4000,
-        "consumeRateWatts": 2400,
+        "consumeRateWatts": 5000,
         "healRate": 0,
         "minScaleFloor": 0.35,
         "minRadiusFloor": 0.12,
@@ -5067,9 +5067,9 @@
       "consumableModule": {
         "enabled": true,
         "tag": "food",
-        "totalEnergyJoules": 8000,
+        "totalEnergyJoules": 20000,
         "remainingEnergyJoules": 4000,
-        "consumeRateWatts": 2400,
+        "consumeRateWatts": 5000,
         "healRate": 0,
         "minScaleFloor": 0.35,
         "minRadiusFloor": 0.12,
@@ -5136,9 +5136,9 @@
       "consumableModule": {
         "enabled": true,
         "tag": "food",
-        "totalEnergyJoules": 8000,
+        "totalEnergyJoules": 20000,
         "remainingEnergyJoules": 4000,
-        "consumeRateWatts": 2400,
+        "consumeRateWatts": 5000,
         "healRate": 0,
         "minScaleFloor": 0.35,
         "minRadiusFloor": 0.12,
@@ -5205,9 +5205,9 @@
       "consumableModule": {
         "enabled": true,
         "tag": "food",
-        "totalEnergyJoules": 8000,
+        "totalEnergyJoules": 20000,
         "remainingEnergyJoules": 4000,
-        "consumeRateWatts": 2400,
+        "consumeRateWatts": 5000,
         "healRate": 0,
         "minScaleFloor": 0.35,
         "minRadiusFloor": 0.12,
@@ -5274,9 +5274,9 @@
       "consumableModule": {
         "enabled": true,
         "tag": "food",
-        "totalEnergyJoules": 8000,
+        "totalEnergyJoules": 20000,
         "remainingEnergyJoules": 4000,
-        "consumeRateWatts": 2400,
+        "consumeRateWatts": 5000,
         "healRate": 0,
         "minScaleFloor": 0.35,
         "minRadiusFloor": 0.12,
@@ -5343,9 +5343,9 @@
       "consumableModule": {
         "enabled": true,
         "tag": "food",
-        "totalEnergyJoules": 8000,
+        "totalEnergyJoules": 20000,
         "remainingEnergyJoules": 4000,
-        "consumeRateWatts": 2400,
+        "consumeRateWatts": 5000,
         "healRate": 0,
         "minScaleFloor": 0.35,
         "minRadiusFloor": 0.12,
@@ -5412,9 +5412,78 @@
       "consumableModule": {
         "enabled": true,
         "tag": "food",
-        "totalEnergyJoules": 8000,
+        "totalEnergyJoules": 20000,
         "remainingEnergyJoules": 4000,
-        "consumeRateWatts": 2400,
+        "consumeRateWatts": 5000,
+        "healRate": 0,
+        "minScaleFloor": 0.35,
+        "minRadiusFloor": 0.12,
+        "unlimited": false
+      }
+    },
+    {
+      "id": "obj-9spx580",
+      "name": "Apple",
+      "prefabId": "prefab_apple",
+      "position": {
+        "x": 8.5,
+        "y": 21.5,
+        "z": 0
+      },
+      "color": "#22c55e",
+      "visualShape": "circle",
+      "isSleeping": true,
+      "hasRigidbody": true,
+      "hasCollider": true,
+      "hasFriction": true,
+      "hasBounce": true,
+      "hasVerticalPosition": true,
+      "hasGravity": true,
+      "hasRollModule": false,
+      "hasConsumableModule": true,
+      "hasGunModule": false,
+      "hasHealthModule": false,
+      "hasDamageAuraModule": false,
+      "hasDamageSolverModule": false,
+      "mass": 0.35,
+      "colliderRadius": 0.25,
+      "bounceMod": 0.2,
+      "verticalBounce": true,
+      "staticGroundFrictionMod": 1,
+      "dynamicGroundFrictionMod": 1,
+      "rigidbodyModule": {
+        "enabled": true,
+        "mass": 0.35,
+        "collisionMode": "dynamic",
+        "hasVerticalVelocity": true
+      },
+      "colliderModule": {
+        "enabled": true,
+        "radius": 0.25
+      },
+      "frictionModule": {
+        "enabled": true,
+        "staticFrictionMod": 1,
+        "dynamicFrictionMod": 1
+      },
+      "bounceModule": {
+        "enabled": true,
+        "bounceMod": 0.2,
+        "verticalBounce": true
+      },
+      "verticalPositionModule": {
+        "enabled": true,
+        "z": 0
+      },
+      "gravityModule": {
+        "enabled": true
+      },
+      "consumableModule": {
+        "enabled": true,
+        "tag": "food",
+        "totalEnergyJoules": 20000,
+        "remainingEnergyJoules": 20000,
+        "consumeRateWatts": 5000,
         "healRate": 0,
         "minScaleFloor": 0.35,
         "minRadiusFloor": 0.12,
@@ -5486,9 +5555,9 @@
         "consumableModule": {
           "enabled": true,
           "tag": "food",
-          "totalEnergyJoules": 8000,
+          "totalEnergyJoules": 20000,
           "remainingEnergyJoules": 4000,
-          "consumeRateWatts": 2400,
+          "consumeRateWatts": 5000,
           "healRate": 0,
           "minScaleFloor": 0.35,
           "minRadiusFloor": 0.12,
@@ -13230,8 +13299,8 @@
           "sprintAllowPartialPower": true,
           "brakeConsumesEnergy": false,
           "brakeAllowPartialPower": true,
-          "enforceMaxRollSpeed": true,
-          "enforceMaxSprintSpeed": true
+          "enforceMaxRollSpeed": false,
+          "enforceMaxSprintSpeed": false
         },
         "hasLocomotionStance": true,
         "locomotionStanceModule": {
@@ -21357,7 +21426,7 @@
                 "id": "block-vomit-gp",
                 "name": "Throw Up / Vomit",
                 "enabled": true,
-                "mode": "chargeAndRelease",
+                "mode": "holdAndRelease",
                 "chargeTrigger": {
                   "code": "GamepadRT",
                   "gateButtons": [
@@ -23969,7 +24038,7 @@
               "id": "block-vomit-gp",
               "name": "Throw Up / Vomit",
               "enabled": true,
-              "mode": "chargeAndRelease",
+              "mode": "holdAndRelease",
               "chargeTrigger": {
                 "code": "GamepadRT",
                 "gateButtons": [
@@ -26218,14 +26287,16 @@
                   "requireCleanPress": false
                 },
                 "flightToggleTrigger": {
-                  "code": null,
+                  "code": "GamepadA",
                   "requireCleanPress": true
                 },
                 "requireCleanAscendPress": false,
                 "faceFlightDirection": true,
                 "reverseKey": "KeyS",
                 "strafeLeftKey": "KeyA",
-                "strafeRightKey": "KeyD"
+                "strafeRightKey": "KeyD",
+                "altitudeMode": "fixedSurfaceOffset",
+                "coastHeight": 1.5
               },
               {
                 "type": "cursor",
@@ -26275,7 +26346,7 @@
                 "name": "Telekinesis & Object Control",
                 "enabled": true,
                 "objectControlTrigger": {
-                  "code": "GamepadRT",
+                  "code": null,
                   "requireCleanPress": false
                 },
                 "elevationControlTrigger": {
@@ -26294,7 +26365,10 @@
                   "code": null,
                   "requireCleanPress": true
                 },
-                "faceHeldObject": true
+                "faceHeldObject": true,
+                "elevationMode": "fixedSurfaceOffset",
+                "floatHeight": 1.5,
+                "floatActivationMode": "hold"
               }
             ],
             "hasCursorBlockMigrated": true
@@ -28656,14 +28730,16 @@
                 "requireCleanPress": false
               },
               "flightToggleTrigger": {
-                "code": null,
+                "code": "GamepadA",
                 "requireCleanPress": true
               },
               "requireCleanAscendPress": false,
               "faceFlightDirection": true,
               "reverseKey": "KeyS",
               "strafeLeftKey": "KeyA",
-              "strafeRightKey": "KeyD"
+              "strafeRightKey": "KeyD",
+              "altitudeMode": "fixedSurfaceOffset",
+              "coastHeight": 1.5
             },
             {
               "type": "cursor",
@@ -28713,7 +28789,7 @@
               "name": "Telekinesis & Object Control",
               "enabled": true,
               "objectControlTrigger": {
-                "code": "GamepadRT",
+                "code": null,
                 "requireCleanPress": false
               },
               "elevationControlTrigger": {
@@ -28732,7 +28808,10 @@
                 "code": null,
                 "requireCleanPress": true
               },
-              "faceHeldObject": true
+              "faceHeldObject": true,
+              "elevationMode": "fixedSurfaceOffset",
+              "floatHeight": 1.5,
+              "floatActivationMode": "hold"
             }
           ],
           "hasCursorBlockMigrated": true
