@@ -3088,14 +3088,15 @@ export class ModularBlockEvaluator {
           if ((char.isTelekineticObjectControl || isHoldingTkGunTrigger) && char.telekineticTarget?.gunModule?.enabled) {
             const tkGun = char.telekineticTarget;
             const effAimGun = getEffectiveAimPos();
+            const gunPlaneY = effAimGun.y + (tkGun.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
             const gDx = effAimGun.x - tkGun.position.x;
-            const gDy = effAimGun.y - tkGun.position.y;
+            const gDy = gunPlaneY - tkGun.position.y;
             if (Math.hypot(gDx, gDy) > 0.05) {
               (tkGun as any).facingAngle = BulletManager.calculateCompensatedAimDirection(
                 tkGun.position.x,
                 tkGun.position.y,
                 effAimGun.x,
-                effAimGun.y,
+                gunPlaneY,
                 tkGun.velocity?.x ?? 0,
                 tkGun.velocity?.y ?? 0,
                 tkGun.gunModule!.getBulletSpeed(tkGun.properties),
@@ -3136,15 +3137,16 @@ export class ModularBlockEvaluator {
             const emitter = isRemoteGun ? activeGunObj : char;
             const originX = isRemoteGun ? activeGunObj.position.x : char.position.x;
             const originY = isRemoteGun ? activeGunObj.position.y : char.position.y;
+            const planeAimY = effAim.y + (emitter.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
             const aimDx = effAim.x - originX;
-            const aimDy = effAim.y - originY;
+            const aimDy = planeAimY - originY;
             const gunSpeed = gun.getBulletSpeed(activeGunObj.properties);
             const targetAimAngle = Math.hypot(aimDx, aimDy) > 0.05
               ? BulletManager.calculateCompensatedAimDirection(
                 originX,
                 originY,
                 effAim.x,
-                effAim.y,
+                planeAimY,
                 emitter.velocity?.x ?? 0,
                 emitter.velocity?.y ?? 0,
                 gunSpeed,
@@ -3452,14 +3454,15 @@ export class ModularBlockEvaluator {
           char.facingAngle = gunAimFacingAngle;
         } else {
           const effAim = getEffectiveAimPos();
+          const planeAimY = effAim.y + (char.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
           const aimDx = effAim.x - char.position.x;
-          const aimDy = effAim.y - char.position.y;
+          const aimDy = planeAimY - char.position.y;
           if (Math.hypot(aimDx, aimDy) > 0.05 && char.heldObject?.gunModule) {
             char.facingAngle = BulletManager.calculateCompensatedAimDirection(
               char.position.x,
               char.position.y,
               effAim.x,
-              effAim.y,
+              planeAimY,
               char.velocity?.x ?? 0,
               char.velocity?.y ?? 0,
               char.heldObject.gunModule.getBulletSpeed(char.heldObject.properties),

@@ -51,56 +51,6 @@ export class ElevationRaycaster {
   }
 
   /**
-   * Resolves the 3D surface aim point directly beneath the cursor using physical
-   * 2D wall footprints (ignoring visual roof elevation offset, matching throw aiming).
-   * Hovering over a wall's upward-projected roof offset targets the ground layer (z = 0).
-   */
-  public static resolveSurfaceAimPoint(
-    aimX: number,
-    aimY: number,
-    arena: Arena
-  ): { x: number; y: number; z: number; wall: Wall | null } {
-    let bestWall: Wall | null = null;
-    let bestHeight = -Infinity;
-    let bestDist = Infinity;
-
-    for (const wall of arena.walls) {
-      const isOverWallTile =
-        aimX >= wall.x &&
-        aimX <= wall.x + wall.width &&
-        aimY >= wall.y &&
-        aimY <= wall.y + wall.height;
-
-      if (isOverWallTile) {
-        const midX = wall.x + wall.width * 0.5;
-        const midY = wall.y + wall.height * 0.5;
-        const d = Math.hypot(midX - aimX, midY - aimY);
-        if (wall.wallHeight > bestHeight || (wall.wallHeight === bestHeight && d < bestDist)) {
-          bestHeight = wall.wallHeight;
-          bestDist = d;
-          bestWall = wall;
-        }
-      }
-    }
-
-    if (bestWall) {
-      return {
-        x: aimX,
-        y: aimY,
-        z: Math.max(0, bestWall.wallHeight),
-        wall: bestWall,
-      };
-    }
-
-    return {
-      x: aimX,
-      y: aimY,
-      z: 0,
-      wall: null,
-    };
-  }
-
-  /**
    * Calculates the distance along ray (startX, startY) + s * (dirX, dirY)
    * where the ray enters and exits a wall's 2D bounding box.
    */

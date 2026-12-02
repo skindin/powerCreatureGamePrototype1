@@ -210,16 +210,15 @@ export class BulletManager {
 
   /**
    * Computes a 3D unit launch direction (dirX, dirY, dirZ) and world bullet velocity (vx, vy, vz)
-   * compensating for emitter 3D velocity and semi-implicit Euler gravity so the projectile passes
-   * directly through the resolved 3D surface target (targetX, targetY, targetZ).
+   * that aims onto the shooter's / gun's own elevation plane (dz = 0), compensating for gravity
+   * and emitter velocity so bullets reach (targetX, targetY) at launch elevation and only drop
+   * afterward (or earlier if the cursor is beyond the gun's maximum ballistic range).
    */
-  public static compute3DBulletLaunch(
+  public static computeSamePlaneBulletLaunch(
     originX: number,
     originY: number,
-    originZ: number,
     targetX: number,
     targetY: number,
-    targetZ: number,
     emitVx: number,
     emitVy: number,
     emitVz: number,
@@ -231,11 +230,9 @@ export class BulletManager {
     const g = Math.max(0, gravity);
     const rawDx = targetX - originX;
     const rawDy = targetY - originY;
-    const rawDz = targetZ - originZ;
-    const rawDist2D = Math.hypot(rawDx, rawDy);
-    const rawDist3D = Math.hypot(rawDx, rawDy, rawDz);
+    const rawDist = Math.hypot(rawDx, rawDy);
 
-    if (rawDist3D < 0.05) {
+    if (rawDist < 0.05) {
       const dirX = Math.cos(fallbackAngle);
       const dirY = Math.sin(fallbackAngle);
       return {
@@ -250,33 +247,27 @@ export class BulletManager {
     }
 
     const dtFixed = 1 / 60;
-    const evalMuzzleVel = (t: number, dx: number, dy: number, dz: number) => {
+    const evalMuzzleVel = (t: number, dx: number, dy: number) => {
       const mvx = dx / t - emitVx;
       const mvy = dy / t - emitVy;
-      const mvz = dz / t + 0.5 * g * (t + dtFixed) - emitVz;
+      const mvz = 0.5 * g * (t + dtFixed) - emitVz;
       const mag = Math.hypot(mvx, mvy, mvz);
       return { mvx, mvy, mvz, mag };
     };
 
-    const solveForDisplacement = (dx: number, dy: number, dz: number) => {
-      const dist2D = Math.hypot(dx, dy);
-      const dist3D = Math.hypot(dx, dy, dz);
-      if (dist3D < 0.01) return null;
+    const solveForHorizontal = (dx: number, dy: number) => {
+      const dist = Math.hypot(dx, dy);
+      if (dist < 0.01) return null;
 
       if (g <= 0.01) {
-        const vxRel = (dx / dist3D) * s;
-        const vyRel = (dy / dist3D) * s;
-        const vzRel = (dz / dist3D) * s;
-        return {
-          mvx: vxRel - emitVx,
-          mvy: vyRel - emitVy,
-          mvz: vzRel - emitVz,
-        };
+        const mvx = (dx / dist) * s - emitVx;
+        const mvy = (dy / dist) * s - emitVy;
+        const mvz = -emitVz;
+        return { mvx, mvy, mvz };
       }
 
-      // Build sorted candidate flight times including analytic flat & peak times plus a dense scan
       const candidates: number[] = [];
-      const tMinScan = Math.max(0.005, dist3D / (s * 4 + Math.hypot(emitVx, emitVy, emitVz) + 1));
+      const tMinScan = Math.max(0.005, dist / (s * 4 + Math.hypot(emitVx, emitVy, emitVz) + 1));
       const tMaxScan = Math.max(1.2, (2 * s + Math.abs(emitVz)) / g + 0.5);
       let tPow = tMinScan;
       while (tPow < tMaxScan) {
@@ -286,8 +277,8 @@ export class BulletManager {
       candidates.push(tMaxScan);
 
       const aCoeff = 0.25 * g * g;
-      const bCoeff = -(s * s - g * dz);
-      const cCoeff = dist2D * dist2D + dz * dz;
+      const bCoeff = -(s * s);
+      const cCoeff = dist * dist;
       const disc = bCoeff * bCoeff - 4 * aCoeff * cCoeff;
       if (disc >= 0) {
         const sqrtDisc = Math.sqrt(disc);
@@ -295,13 +286,13 @@ export class BulletManager {
         const uMid = -bCoeff / (2 * aCoeff);
         if (uLow > 0) candidates.push(Math.sqrt(uLow));
         if (uMid > 0) candidates.push(Math.sqrt(uMid));
-      } else if (bCoeff < 0) {
+      } else {
         candidates.push(Math.sqrt(-bCoeff / (2 * aCoeff)));
       }
       candidates.sort((a, b) => a - b);
 
       let prevT = candidates[0];
-      let prevEval = evalMuzzleVel(prevT, dx, dy, dz);
+      const prevEval = evalMuzzleVel(prevT, dx, dy);
       if (prevEval.mag <= s) {
         return { mvx: prevEval.mvx, mvy: prevEval.mvy, mvz: prevEval.mvz };
       }
@@ -309,14 +300,14 @@ export class BulletManager {
       for (let i = 1; i < candidates.length; i++) {
         const curT = candidates[i];
         if (curT - prevT < 1e-6) continue;
-        const curEval = evalMuzzleVel(curT, dx, dy, dz);
+        const curEval = evalMuzzleVel(curT, dx, dy);
         if (curEval.mag <= s) {
           let lo = prevT;
           let hi = curT;
           let bestEval = curEval;
           for (let iter = 0; iter < 18; iter++) {
             const mid = 0.5 * (lo + hi);
-            const midEval = evalMuzzleVel(mid, dx, dy, dz);
+            const midEval = evalMuzzleVel(mid, dx, dy);
             if (midEval.mag <= s) {
               hi = mid;
               bestEval = midEval;
@@ -327,22 +318,30 @@ export class BulletManager {
           return { mvx: bestEval.mvx, mvy: bestEval.mvy, mvz: bestEval.mvz };
         }
         prevT = curT;
-        prevEval = curEval;
       }
       return null;
     };
 
-    let solved = solveForDisplacement(rawDx, rawDy, rawDz);
+    let solved = solveForHorizontal(rawDx, rawDy);
 
-    // If beyond maximum ballistic range, clamp along horizontal cursor bearing to max reach (matching throw aiming)
-    if (!solved && g > 0.01 && rawDist2D > 0.01) {
-      const radicand = s * s - 2 * g * rawDz;
-      if (radicand > 0) {
-        const maxReach = (s / g) * Math.sqrt(radicand);
-        if (maxReach > 0.2 && rawDist2D > maxReach) {
-          const clampedDx = (rawDx / rawDist2D) * maxReach * 0.995;
-          const clampedDy = (rawDy / rawDist2D) * maxReach * 0.995;
-          solved = solveForDisplacement(clampedDx, clampedDy, rawDz);
+    // Beyond max flat range (gun lacks power to reach cursor at same elevation):
+    // fire along max-range arc toward the cursor so gravity drops it naturally past max reach.
+    if (!solved && g > 0.01) {
+      const maxReach = (s * s) / g;
+      if (maxReach > 0.2) {
+        const capDist = Math.min(rawDist, maxReach);
+        for (const factor of [0.97, 0.92, 0.85, 0.72, 0.55]) {
+          const clampedDx = (rawDx / rawDist) * capDist * factor;
+          const clampedDy = (rawDy / rawDist) * capDist * factor;
+          solved = solveForHorizontal(clampedDx, clampedDy);
+          if (solved) break;
+        }
+      }
+      if (!solved) {
+        const tPeak = Math.min(2.5, Math.sqrt((2 * rawDist) / g));
+        const peakEval = evalMuzzleVel(tPeak, rawDx, rawDy);
+        if (peakEval.mag > 1e-6) {
+          solved = { mvx: peakEval.mvx, mvy: peakEval.mvy, mvz: peakEval.mvz };
         }
       }
     }
@@ -356,16 +355,16 @@ export class BulletManager {
       dirY = solved.mvy / len;
       dirZ = solved.mvz / len;
     } else {
-      dirX = rawDx / rawDist3D;
-      dirY = rawDy / rawDist3D;
-      dirZ = rawDz / rawDist3D;
+      dirX = rawDx / rawDist;
+      dirY = rawDy / rawDist;
+      dirZ = 0;
     }
 
     const vx = dirX * s + emitVx;
     const vy = dirY * s + emitVy;
     const vz = dirZ * s + emitVz;
     const horizLen = Math.hypot(dirX, dirY);
-    const angle = horizLen > 1e-4 ? Math.atan2(dirY, dirX) : (rawDist2D > 0.01 ? Math.atan2(rawDy, rawDx) : fallbackAngle);
+    const angle = horizLen > 1e-4 ? Math.atan2(dirY, dirX) : Math.atan2(rawDy, rawDx);
     return { dirX, dirY, dirZ, vx, vy, vz, angle };
   }
 
@@ -399,13 +398,16 @@ export class BulletManager {
     const emitVy = emitter.velocity ? emitter.velocity.y : 0;
     const emitVz = emitter.verticalVelocity || 0;
 
-    // Resolve physical 3D cursor surface point (ignoring visual roof elevation offset, matching throw aiming)
-    const aimPoint = ElevationRaycaster.resolveSurfaceAimPoint(aimPos.x, aimPos.y, arena);
+    // Project cursor onto the shooter's / gun's elevation plane
+    const hoverScale = arena.visualAltitudeScale ?? 0.5;
+    const emitterZ = emitter.position.z ?? 0;
+    const planeTargetX = aimPos.x;
+    const planeTargetY = aimPos.y + emitterZ * hoverScale;
 
     let aimOriginX = launchPos.x;
     let aimOriginY = launchPos.y;
-    if (!isRemoteGun && Math.abs(aimPoint.z - launchPos.z) < 0.6) {
-      const aimDistFromChar = Math.hypot(aimPoint.x - char.position.x, aimPoint.y - char.position.y);
+    if (!isRemoteGun) {
+      const aimDistFromChar = Math.hypot(planeTargetX - char.position.x, planeTargetY - char.position.y);
       const muzzleDistFromChar = Math.hypot(launchPos.x - char.position.x, launchPos.y - char.position.y);
       if (aimDistFromChar < muzzleDistFromChar + 0.25) {
         aimOriginX = char.position.x;
@@ -413,13 +415,11 @@ export class BulletManager {
       }
     }
 
-    const { dirX, dirY, dirZ, vx, vy, vz, angle } = BulletManager.compute3DBulletLaunch(
+    const { dirX, dirY, dirZ, vx, vy, vz, angle } = BulletManager.computeSamePlaneBulletLaunch(
       aimOriginX,
       aimOriginY,
-      launchPos.z,
-      aimPoint.x,
-      aimPoint.y,
-      aimPoint.z,
+      planeTargetX,
+      planeTargetY,
       emitVx,
       emitVy,
       emitVz,
@@ -490,21 +490,21 @@ export class BulletManager {
     const charVy = char.velocity ? char.velocity.y : 0;
     const charVz = char.verticalVelocity || 0;
 
-    const aimPoint = ElevationRaycaster.resolveSurfaceAimPoint(aimPos.x, aimPos.y, arena);
+    const hoverScale = arena.visualAltitudeScale ?? 0.5;
+    const planeTargetX = aimPos.x;
+    const planeTargetY = aimPos.y + (char.position.z ?? 0) * hoverScale;
 
-    const aimDistFromChar = Math.hypot(aimPoint.x - char.position.x, aimPoint.y - char.position.y);
+    const aimDistFromChar = Math.hypot(planeTargetX - char.position.x, planeTargetY - char.position.y);
     const muzzleDistFromChar = Math.hypot(launchPos.x - char.position.x, launchPos.y - char.position.y);
-    const useCharOrigin = Math.abs(aimPoint.z - launchPos.z) < 0.6 && aimDistFromChar < muzzleDistFromChar + 0.25;
+    const useCharOrigin = aimDistFromChar < muzzleDistFromChar + 0.25;
     const aimOriginX = useCharOrigin ? char.position.x : launchPos.x;
     const aimOriginY = useCharOrigin ? char.position.y : launchPos.y;
 
-    const { vx, vy, vz } = BulletManager.compute3DBulletLaunch(
+    const { vx, vy, vz } = BulletManager.computeSamePlaneBulletLaunch(
       aimOriginX,
       aimOriginY,
-      launchPos.z,
-      aimPoint.x,
-      aimPoint.y,
-      aimPoint.z,
+      planeTargetX,
+      planeTargetY,
       charVx,
       charVy,
       charVz,
@@ -852,7 +852,7 @@ export class BulletManager {
         const hitX = b.x + earliestHitToi * dx;
         const hitY = b.y + earliestHitToi * dy;
         const hitZ = Math.max(0, b.z + earliestHitToi * dz);
-        
+
         // Preserve lingering trail connecting all the way to impact point so it lingers and smoothly fades
         const finalTrailPoints: BulletTrailPoint[] = [
           ...b.trail,

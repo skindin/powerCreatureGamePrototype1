@@ -1,6 +1,6 @@
 {
-  "version": 475,
-  "lastSaved": "2026-12-02T11:52:36.568Z",
+  "version": 480,
+  "lastSaved": "2026-12-02T12:40:20.864Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2594,7 +2594,7 @@
             },
             "sprint": {
               "code": "ShiftLeft",
-              "mode": "hold"
+              "mode": "toggle"
             },
             "mode": "wasd",
             "forwardTrigger": {
@@ -7245,7 +7245,7 @@
                 },
                 "sprint": {
                   "code": "ShiftLeft",
-                  "mode": "hold"
+                  "mode": "toggle"
                 },
                 "mode": "wasd",
                 "forwardTrigger": {
@@ -9845,7 +9845,7 @@
               },
               "sprint": {
                 "code": "ShiftLeft",
-                "mode": "hold"
+                "mode": "toggle"
               },
               "mode": "wasd",
               "forwardTrigger": {
@@ -25908,12 +25908,12 @@
                 "name": "Telekinesis & Object Control",
                 "enabled": true,
                 "objectControlTrigger": {
-                  "code": "MouseLeft",
+                  "code": null,
                   "requireCleanPress": false
                 },
                 "elevationControlTrigger": {
                   "code": "MouseRight",
-                  "requireCleanPress": false
+                  "requireCleanPress": true
                 },
                 "grabTrigger": {
                   "code": null,
@@ -25928,7 +25928,7 @@
                   "requireCleanPress": true
                 },
                 "faceHeldObject": true,
-                "elevationMode": "manualDrag",
+                "elevationMode": "fixedSurfaceOffset",
                 "floatHeight": 1.5,
                 "floatActivationMode": "toggle"
               }
@@ -28346,12 +28346,12 @@
               "name": "Telekinesis & Object Control",
               "enabled": true,
               "objectControlTrigger": {
-                "code": "MouseLeft",
+                "code": null,
                 "requireCleanPress": false
               },
               "elevationControlTrigger": {
                 "code": "MouseRight",
-                "requireCleanPress": false
+                "requireCleanPress": true
               },
               "grabTrigger": {
                 "code": null,
@@ -28366,7 +28366,7 @@
                 "requireCleanPress": true
               },
               "faceHeldObject": true,
-              "elevationMode": "manualDrag",
+              "elevationMode": "fixedSurfaceOffset",
               "floatHeight": 1.5,
               "floatActivationMode": "toggle"
             }

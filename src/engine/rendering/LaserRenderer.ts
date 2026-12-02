@@ -37,7 +37,7 @@ export class LaserRenderer {
     };
     laser.startPoint = startPoint;
 
-    // Keep laser endpoint pinned to live character/cursor position while aiming or firing
+    // Keep laser endpoint pinned to live character/cursor position on the shooter's elevation plane
     if ((laser.isAiming || laser.isFiring) && character.laserAimTarget) {
       const hoverScale = (viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both")
         ? (arena.visualAltitudeScale ?? 0.5)
