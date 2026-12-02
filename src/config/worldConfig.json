@@ -1,6 +1,6 @@
 {
-  "version": 485,
-  "lastSaved": "2026-12-02T13:00:26.530Z",
+  "version": 488,
+  "lastSaved": "2026-12-02T13:04:00.953Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2594,7 +2594,8 @@
             },
             "sprint": {
               "code": "ShiftLeft",
-              "mode": "hold"
+              "mode": "toggle",
+              "requireCleanPress": true
             },
             "mode": "wasd",
             "forwardTrigger": {
@@ -7245,7 +7246,8 @@
                 },
                 "sprint": {
                   "code": "ShiftLeft",
-                  "mode": "hold"
+                  "mode": "toggle",
+                  "requireCleanPress": true
                 },
                 "mode": "wasd",
                 "forwardTrigger": {
@@ -9845,7 +9847,8 @@
               },
               "sprint": {
                 "code": "ShiftLeft",
-                "mode": "hold"
+                "mode": "toggle",
+                "requireCleanPress": true
               },
               "mode": "wasd",
               "forwardTrigger": {

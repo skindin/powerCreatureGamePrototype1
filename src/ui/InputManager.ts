@@ -447,7 +447,6 @@ export class InputManager {
         this.keysPressed.delete("ShiftLeft");
         this.keysPressed.delete("ShiftRight");
         this.isKeyboardSprintActive = false;
-        this.onStopKeyboardSprint?.();
         this.updateMovementVector();
       }
     }
@@ -737,20 +736,10 @@ export class InputManager {
         }
       }
 
-      // Release Shift stops sprint
-      if (e.code === "ShiftLeft" || e.code === "ShiftRight") {
-        const isShiftHeld = this.keysPressed.has("ShiftLeft") || this.keysPressed.has("ShiftRight");
-        if (!isShiftHeld) {
-          this.isKeyboardSprintActive = false;
-          this.onStopKeyboardSprint?.();
-        }
-      }
-
-      // If no movement keys are pressed and Shift is not held, ensure sprint is stopped
+      // Clear legacy sprint modifier mirror cleanly on Shift/movement release; Control Schema decides Hold vs Toggle sprint
       const isShiftStillHeld = this.keysPressed.has("ShiftLeft") || this.keysPressed.has("ShiftRight");
-      if (!this.hasAnyMovementKeyPressed() && !isShiftStillHeld) {
+      if (!isShiftStillHeld && !this.hasAnyMovementKeyPressed()) {
         this.isKeyboardSprintActive = false;
-        this.onStopKeyboardSprint?.();
       }
     };
 
