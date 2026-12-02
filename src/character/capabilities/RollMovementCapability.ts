@@ -217,17 +217,20 @@ export class RollMovementCapability {
         const effectiveAccel = accel * powerScale;
         if (enforceMax) {
           // Max speed is enforced: check current velocity projected along input direction
+          const preAccelSpeed = Math.hypot(char.velocity.x, char.velocity.y);
           const currentSpeedInDir = char.velocity.x * dirX + char.velocity.y * dirY;
-          const effectiveMaxSpeed = maxSpeed * (mod.rollAllowPartialPower ? Math.max(0.2, powerScale) : 1.0);
+          const allowPartialForCap = sprintingNow ? mod.sprintAllowPartialPower : mod.rollAllowPartialPower;
+          const effectiveMaxSpeed = maxSpeed * (allowPartialForCap ? Math.max(0.2, powerScale) : 1.0);
           if (currentSpeedInDir < effectiveMaxSpeed) {
             const addedSpeed = Math.min(effectiveAccel * dt, effectiveMaxSpeed - currentSpeedInDir);
             char.velocity.x += dirX * addedSpeed;
             char.velocity.y += dirY * addedSpeed;
           }
+          const maxAllowedSpeed = Math.max(preAccelSpeed, effectiveMaxSpeed);
           const curSpeed = Math.hypot(char.velocity.x, char.velocity.y);
-          if (curSpeed > effectiveMaxSpeed) {
-            char.velocity.x = (char.velocity.x / curSpeed) * effectiveMaxSpeed;
-            char.velocity.y = (char.velocity.y / curSpeed) * effectiveMaxSpeed;
+          if (curSpeed > maxAllowedSpeed) {
+            char.velocity.x = (char.velocity.x / curSpeed) * maxAllowedSpeed;
+            char.velocity.y = (char.velocity.y / curSpeed) * maxAllowedSpeed;
           }
         } else {
           // Max speed is NOT enforced (off by default): accelerate freely without speed cap!

@@ -1495,7 +1495,9 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
       });
       char.rollMovementModule.registerProperties(char.properties);
     } else {
-      char.rollMovementModule.enabled = config.rollMovementModule?.enabled ?? true;
+      if (config.rollMovementModule?.enabled !== undefined) {
+        char.rollMovementModule.enabled = config.rollMovementModule.enabled;
+      }
       if (config.rollMovementModule) {
         if (config.rollMovementModule.baseAcceleration !== undefined) {
           char.rollMovementModule.baseAccelerationProp.set(config.rollMovementModule.baseAcceleration, char.properties);

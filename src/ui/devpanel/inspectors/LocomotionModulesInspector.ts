@@ -133,10 +133,10 @@ export class LocomotionModulesInspector {
       checkRollEnergy?.addEventListener("change", () => {
         if (fieldRollPartial) fieldRollPartial.style.display = checkRollEnergy.checked ? "block" : "none";
       });
-      bindToggleSave("check-roll-energy", char, "rollMovementModule.rollConsumesEnergy", "Roll Consumes Energy", (v) => {
+      bindToggleSave("check-roll-energy", char, "rollMovementModule.consumesEnergy", "Roll Consumes Energy", (v) => {
         if (char.rollMovementModule) char.rollMovementModule.rollConsumesEnergy = v;
       });
-      bindToggleSave("check-roll-partial-power", char, "rollMovementModule.rollAllowPartialPower", "Allow Partial Power", (v) => {
+      bindToggleSave("check-roll-partial-power", char, "rollMovementModule.allowPartialPower", "Allow Partial Power", (v) => {
         if (char.rollMovementModule) char.rollMovementModule.rollAllowPartialPower = v;
       });
 

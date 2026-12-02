@@ -349,6 +349,8 @@ export class PlayerDeltaBuilder {
       assistRadius: "wallEdgeAssistModule.hangDistance",
       hangDistance: "wallEdgeAssistModule.hangDistance",
       "Edge Assist Radius (u)": "wallEdgeAssistModule.hangDistance",
+      "rollMovementModule.rollConsumesEnergy": "rollMovementModule.consumesEnergy",
+      "rollMovementModule.rollAllowPartialPower": "rollMovementModule.allowPartialPower",
     };
 
     if (aliasMap[norm]) {

@@ -7163,17 +7163,20 @@ class RollMovementCapability {
       if (powerScale > 1e-3) {
         const effectiveAccel = accel * powerScale;
         if (enforceMax) {
+          const preAccelSpeed = Math.hypot(char.velocity.x, char.velocity.y);
           const currentSpeedInDir = char.velocity.x * dirX + char.velocity.y * dirY;
-          const effectiveMaxSpeed = maxSpeed * (mod.rollAllowPartialPower ? Math.max(0.2, powerScale) : 1);
+          const allowPartialForCap = sprintingNow ? mod.sprintAllowPartialPower : mod.rollAllowPartialPower;
+          const effectiveMaxSpeed = maxSpeed * (allowPartialForCap ? Math.max(0.2, powerScale) : 1);
           if (currentSpeedInDir < effectiveMaxSpeed) {
             const addedSpeed = Math.min(effectiveAccel * dt, effectiveMaxSpeed - currentSpeedInDir);
             char.velocity.x += dirX * addedSpeed;
             char.velocity.y += dirY * addedSpeed;
           }
+          const maxAllowedSpeed = Math.max(preAccelSpeed, effectiveMaxSpeed);
           const curSpeed = Math.hypot(char.velocity.x, char.velocity.y);
-          if (curSpeed > effectiveMaxSpeed) {
-            char.velocity.x = char.velocity.x / curSpeed * effectiveMaxSpeed;
-            char.velocity.y = char.velocity.y / curSpeed * effectiveMaxSpeed;
+          if (curSpeed > maxAllowedSpeed) {
+            char.velocity.x = char.velocity.x / curSpeed * maxAllowedSpeed;
+            char.velocity.y = char.velocity.y / curSpeed * maxAllowedSpeed;
           }
         } else {
           char.velocity.x += dirX * effectiveAccel * dt;
@@ -14861,7 +14864,9 @@ function applyCharacterConfig(char, config) {
       });
       char.rollMovementModule.registerProperties(char.properties);
     } else {
-      char.rollMovementModule.enabled = ((_db = config.rollMovementModule) == null ? void 0 : _db.enabled) ?? true;
+      if (((_db = config.rollMovementModule) == null ? void 0 : _db.enabled) !== void 0) {
+        char.rollMovementModule.enabled = config.rollMovementModule.enabled;
+      }
       if (config.rollMovementModule) {
         if (config.rollMovementModule.baseAcceleration !== void 0) {
           char.rollMovementModule.baseAccelerationProp.set(config.rollMovementModule.baseAcceleration, char.properties);
@@ -15775,7 +15780,9 @@ class PlayerDeltaBuilder {
       "Muscle Metabolic Efficiency (Ratio)": "energyPool.muscleEfficiency",
       assistRadius: "wallEdgeAssistModule.hangDistance",
       hangDistance: "wallEdgeAssistModule.hangDistance",
-      "Edge Assist Radius (u)": "wallEdgeAssistModule.hangDistance"
+      "Edge Assist Radius (u)": "wallEdgeAssistModule.hangDistance",
+      "rollMovementModule.rollConsumesEnergy": "rollMovementModule.consumesEnergy",
+      "rollMovementModule.rollAllowPartialPower": "rollMovementModule.allowPartialPower"
     };
     if (aliasMap[norm]) {
       canonical = aliasMap[norm];

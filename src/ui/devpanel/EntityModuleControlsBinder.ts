@@ -31,9 +31,17 @@ export class EntityModuleControlsBinder {
       onApply?: (val: boolean) => void
     ) => {
       const chk = container.querySelector(`#${checkboxId}`) as HTMLInputElement | null;
+      if (!chk) return;
+      if (onApply) {
+        chk.addEventListener("change", () => {
+          onApply(chk.checked);
+          const ownerIsChar = owner instanceof Character || (owner as any).isCharacter;
+          panel.markDirty(ownerIsChar ? "player" : "objects", owner);
+        });
+      }
       const saveBtnId = `btn-save-${checkboxId.replace(/^check-/, "")}`;
       const btn = container.querySelector(`#${saveBtnId}`) as HTMLButtonElement | null;
-      if (!chk || !btn) return;
+      if (!btn) return;
       btn.addEventListener("click", (evt) => {
         evt.stopPropagation();
         const val = chk.checked;
