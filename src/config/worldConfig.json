@@ -1,6 +1,6 @@
 {
-  "version": 502,
-  "lastSaved": "2026-12-02T13:56:57.809Z",
+  "version": 503,
+  "lastSaved": "2026-12-02T14:02:08.286Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -13200,7 +13200,7 @@
         "hasLaser": false,
         "hasMelee": true,
         "meleeModule": {
-          "enabled": true,
+          "enabled": false,
           "impactForce": 75,
           "maxPower": 350,
           "punchFrequency": 2,
