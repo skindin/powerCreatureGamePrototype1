@@ -109,6 +109,7 @@ export class ModularBlockEvaluator {
         intent.includes("flight.ascend") ||
         intent.includes("flight.descend") ||
         intent.includes("flight.hold") ||
+        intent.includes("tk.floatHold") ||
         intent.includes("roll.brake")
       ) {
         return false;
@@ -160,6 +161,7 @@ export class ModularBlockEvaluator {
         intent.includes("flight.ascend") ||
         intent.includes("flight.descend") ||
         intent.includes("flight.hold") ||
+        intent.includes("tk.floatHold") ||
         intent.includes("flight.forward") ||
         intent.includes("roll.brake") ||
         intent.includes("roll.forward") ||
@@ -272,6 +274,8 @@ export class ModularBlockEvaluator {
     char.isFlightDescendHeld = false;
     char.flightAltitudeMode = "manual";
     char.flightCoastHeight = 1.5;
+    char.tkElevationMode = "manualDrag";
+    char.tkFloatHeight = 1.5;
 
     // Clear initial pickup press lockout as soon as that button is physically released
     const topPickupCode = (char as any)._pickupPressCode as string | null | undefined;
@@ -580,11 +584,74 @@ export class ModularBlockEvaluator {
     // Telekinetic Elevation Movement Mode (configurable on TelekinesisControlBlock, defaults to MouseRight / GamepadLT):
     // Locks horizontal X/Y movement of the floating object at its current oscillation center and lets vertical drag
     // (or gamepad right stick Y) freely raise or lower the target's Z elevation without wall auto-climbing.
+    const tkElevMode = tkControlBlock?.elevationMode || "manualDrag";
+    const tkFloatActivationMode = tkControlBlock?.floatActivationMode || "toggle";
+    const tkFloatHeight = Math.max(0.1, Number.isFinite(tkControlBlock?.floatHeight) ? Number(tkControlBlock!.floatHeight) : 1.5);
+    char.tkElevationMode = tkElevMode;
+    char.tkFloatHeight = tkFloatHeight;
+
     const tkElevCtrlSlot = tkControlBlock
       ? tkControlBlock.elevationControlTrigger
       : (!execCtx.gamepadStates ? { code: "MouseRight", requireCleanPress: false } : null);
     const tkElevCtrlCode = tkElevCtrlSlot?.code ?? null;
+
+    if (
+      tkElevMode === "fixedSurfaceOffset" &&
+      char.telekineticTarget &&
+      char.telekinesisModule &&
+      !char.heldObject &&
+      !char.grappledTarget &&
+      !isLaserAiming &&
+      !isLaserFiring &&
+      !isVomitAiming
+    ) {
+      const tkMod = char.telekinesisModule;
+      const tkObj = char.telekineticTarget;
+      const dropTkToGrounded = () => {
+        const wasGrounded = tkMod.isGroundedHold;
+        tkMod.isGroundedHold = true;
+        tkMod.groundedLiftAccum = 0;
+        if (!wasGrounded) {
+          tkObj.velocity.x -= tkMod.appliedWaveVx;
+          tkObj.velocity.y -= tkMod.appliedWaveVy;
+          if (tkObj.hasVerticalVelocity) {
+            tkObj.verticalVelocity -= tkMod.appliedWaveVz;
+          }
+          tkMod.appliedWaveOffsetX = 0;
+          tkMod.appliedWaveOffsetY = 0;
+          tkMod.appliedWaveOffsetZ = 0;
+          tkMod.appliedWaveVx = 0;
+          tkMod.appliedWaveVy = 0;
+          tkMod.appliedWaveVz = 0;
+        }
+      };
+
+      if (tkElevCtrlCode && tkControlBlock) {
+        if (tkFloatActivationMode === "hold") {
+          const isFloatHeld = isSlotActive(tkElevCtrlSlot, "hold", false, tkControlBlock.id, "tk.floatHold");
+          if (isFloatHeld) {
+            tkMod.isGroundedHold = false;
+            tkMod.groundedLiftAccum = 0;
+            claimSlot(tkElevCtrlSlot, tkControlBlock.id, "tk.floatHold", false);
+          } else if (!tkMod.isGroundedHold) {
+            dropTkToGrounded();
+          }
+        } else {
+          if (isSlotActive(tkElevCtrlSlot, "down", true, tkControlBlock.id, "tk.floatToggle")) {
+            if (tkMod.isGroundedHold) {
+              tkMod.isGroundedHold = false;
+              tkMod.groundedLiftAccum = 0;
+            } else {
+              dropTkToGrounded();
+            }
+            claimSlot(tkElevCtrlSlot, tkControlBlock.id, "tk.floatToggle", true);
+          }
+        }
+      }
+    }
+
     const isTkElevationControlNow =
+      tkElevMode !== "fixedSurfaceOffset" &&
       !isTkObjectControlNow &&
       !isLaserAiming &&
       !isLaserFiring &&

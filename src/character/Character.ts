@@ -169,6 +169,8 @@ export class Character extends GameObject {
   public isTelekineticObjectControl: boolean = false;
   public isTelekineticElevationControl: boolean = false;
   public telekineticFrozenPos: Vector2D | null = null;
+  public tkElevationMode: "manualDrag" | "fixedSurfaceOffset" = "manualDrag";
+  public tkFloatHeight: number = 1.5;
   public throwModule: ThrowModule | null;
   public jumpModule: JumpModule | null;
   public wallEdgeAssistModule: WallEdgeAssistModule | null;

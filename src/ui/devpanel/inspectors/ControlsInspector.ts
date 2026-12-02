@@ -2372,9 +2372,52 @@ export class ControlsInspector {
         b.grabTrigger = b.grabTrigger || { code: null, requireCleanPress: true };
         b.releaseTrigger = b.releaseTrigger || { code: null, requireCleanPress: true };
         b.flingTrigger = b.flingTrigger || { code: null, requireCleanPress: true };
+        b.elevationMode = b.elevationMode || "manualDrag";
+        b.floatActivationMode = b.floatActivationMode || "toggle";
+        b.floatHeight = Number.isFinite(b.floatHeight) ? Math.max(0.1, Number(b.floatHeight)) : 1.5;
+        const elevationMode = b.elevationMode;
+        const floatActivationMode = b.floatActivationMode;
+        const floatHeight = b.floatHeight;
+        const elevSlotLabel = elevationMode === "fixedSurfaceOffset"
+          ? (floatActivationMode === "hold" ? "Hold to Float" : "Toggle Floating On/Off")
+          : "Elevation Mode (Hold)";
+        const elevSlotHelp = elevationMode === "fixedSurfaceOffset"
+          ? (floatActivationMode === "hold"
+            ? "Hold while moving an object horizontally to float it at the set height above ground/walls; release to rest it on ground."
+            : "Press while moving an object horizontally to toggle floating at the set height above ground/walls vs resting on ground.")
+          : "Hold while floating an object to lock X/Y movement and adjust elevation with vertical mouse drag.";
         const faceHeld = b.faceHeldObject !== false;
         return `
           <div style="display: flex; flex-direction: column; gap: 10px;">
+            <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <span style="font-size: 0.68rem; font-weight: 700; color: #a855f7;">Elevation Mode:</span>
+                <select class="block-tk-elevation-mode dev-select" data-block-id="${b.id}" style="font-size: 0.72rem; padding: 3px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(168,85,247,0.45); border-radius: 4px;">
+                  <option value="manualDrag" ${elevationMode === "manualDrag" ? "selected" : ""}>⬆️ Manual Elevation Drag (Hold + Vertical Drag)</option>
+                  <option value="fixedSurfaceOffset" ${elevationMode === "fixedSurfaceOffset" ? "selected" : ""}>🌊 Fixed Surface Offset (Float at Set Height Above Surface)</option>
+                </select>
+              </div>
+              ${elevationMode === "fixedSurfaceOffset" ? `
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <span style="font-size: 0.68rem; font-weight: 700; color: #a855f7;">Float Activation Mode:</span>
+                  <select class="block-tk-float-activation-mode dev-select" data-block-id="${b.id}" style="font-size: 0.72rem; padding: 3px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(168,85,247,0.45); border-radius: 4px;">
+                    <option value="toggle" ${floatActivationMode === "toggle" ? "selected" : ""}>🔘 Toggle (Press to Turn Floating On/Off)</option>
+                    <option value="hold" ${floatActivationMode === "hold" ? "selected" : ""}>✊ Hold (Float While Button Held)</option>
+                  </select>
+                </div>
+              ` : ""}
+            </div>
+            ${elevationMode === "fixedSurfaceOffset" ? `
+              <div style="background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(168, 85, 247, 0.25); border-radius: 6px; padding: 8px 10px;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                  <span style="font-size: 0.66rem; font-weight: 700; color: #e2e8f0;">Default Float Height Above Surface (u)</span>
+                  <input type="number" class="block-tk-float-height" data-block-id="${b.id}" min="0.1" max="20" step="0.1" value="${floatHeight}" style="width: 72px; font-size: 0.72rem; padding: 3px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(168, 85, 247, 0.45); border-radius: 4px;" />
+                </div>
+                <div style="font-size: 0.60rem; color: #64748b; margin-top: 4px; line-height: 1.3;">
+                  While floating, maintains this fixed height above the highest ground or wall surface below the item while preserving normal horizontal movement.
+                </div>
+              </div>
+            ` : ""}
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 12px; align-items: start;">
               <div>
                 ${this.renderInputSlot(b.id, "objectControlTrigger", b.objectControlTrigger, "Object Control Mode (Hold)")}
@@ -2383,9 +2426,9 @@ export class ControlsInspector {
                 </div>
               </div>
               <div>
-                ${this.renderInputSlot(b.id, "elevationControlTrigger", b.elevationControlTrigger, "Elevation Mode (Hold)")}
+                ${this.renderInputSlot(b.id, "elevationControlTrigger", b.elevationControlTrigger, elevSlotLabel)}
                 <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
-                  Hold while floating an object to lock X/Y movement and adjust elevation with vertical mouse drag.
+                  ${elevSlotHelp}
                 </div>
               </div>
               <div>
@@ -4215,6 +4258,9 @@ export class ControlsInspector {
               releaseTrigger: { code: null, requireCleanPress: true },
               flingTrigger: { code: null, requireCleanPress: true },
               faceHeldObject: true,
+              elevationMode: "manualDrag",
+              floatHeight: 1.5,
+              floatActivationMode: "toggle",
             } : {
               type: "telekinesis",
               id: newId,
@@ -4226,6 +4272,9 @@ export class ControlsInspector {
               releaseTrigger: { code: null, requireCleanPress: true },
               flingTrigger: { code: null, requireCleanPress: true },
               faceHeldObject: true,
+              elevationMode: "manualDrag",
+              floatHeight: 1.5,
+              floatActivationMode: "toggle",
             });
           } else if (type === "grapple") {
             rawBlocks.push({
@@ -4651,6 +4700,60 @@ export class ControlsInspector {
             refreshInheritanceUi(bId);
           }
         });
+      });
+
+      // Telekinesis elevation mode selector
+      root.querySelectorAll(".block-tk-elevation-mode").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as TelekinesisControlBlock | undefined;
+          if (block) {
+            block.elevationMode = (e.target as HTMLSelectElement).value as any;
+            block.floatHeight = Number.isFinite(block.floatHeight) ? Math.max(0.1, Number(block.floatHeight)) : 1.5;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Telekinesis fixed-surface float activation mode selector
+      root.querySelectorAll(".block-tk-float-activation-mode").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as TelekinesisControlBlock | undefined;
+          if (block) {
+            block.floatActivationMode = (e.target as HTMLSelectElement).value as any;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Telekinesis fixed-surface float height numeric input
+      root.querySelectorAll(".block-tk-float-height").forEach((inp) => {
+        const applyFloatHeight = (e: Event, clampOnFinish: boolean) => {
+          const bId = (inp as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as TelekinesisControlBlock | undefined;
+          if (!block) return;
+          const raw = parseFloat((e.target as HTMLInputElement).value);
+          if (Number.isFinite(raw)) {
+            const clamped = Math.max(0.1, Math.min(20, raw));
+            block.floatHeight = clamped;
+            if (clampOnFinish) {
+              (e.target as HTMLInputElement).value = String(clamped);
+            }
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          } else if (clampOnFinish) {
+            const fallback = Number.isFinite(block.floatHeight) ? Math.max(0.1, Math.min(20, Number(block.floatHeight))) : 1.5;
+            block.floatHeight = fallback;
+            (e.target as HTMLInputElement).value = String(fallback);
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        };
+        inp.addEventListener("input", (e) => applyFloatHeight(e, false));
+        inp.addEventListener("change", (e) => applyFloatHeight(e, true));
       });
 
       // Telekinesis auto-face floating object toggle

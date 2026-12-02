@@ -520,6 +520,9 @@ export interface TelekinesisControlBlock extends ControlBlockBase {
   releaseTrigger?: BlockInputSlot;       // Optional dedicated release trigger (falls back to Item Interaction drop when empty)
   flingTrigger?: BlockInputSlot;         // Optional dedicated quick fling trigger (falls back to Throwing block when empty)
   faceHeldObject?: boolean;              // Default true: automatically face the floating object while holding it
+  elevationMode?: "manualDrag" | "fixedSurfaceOffset"; // Default "manualDrag": hold + vertical drag; "fixedSurfaceOffset": toggle/hold floating at fixed height above highest surface below
+  floatHeight?: number;                                // Default 1.5 (world units): target height above highest surface below when floating in fixedSurfaceOffset mode
+  floatActivationMode?: "toggle" | "hold";             // Default "toggle": press to toggle floating on/off; "hold": float only while button held
 }
 
 export interface GrappleControlBlock extends ControlBlockBase {

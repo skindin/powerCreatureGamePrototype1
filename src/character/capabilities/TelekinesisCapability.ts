@@ -13,6 +13,36 @@ import type { Arena } from "../../engine/Arena.js";
  *   and imparts the equal-and-opposite reaction impulse `-Δp` directly onto the caster.
  */
 export class TelekinesisCapability {
+  public static getHighestSurfaceBelowTarget(
+    target: GameObject,
+    arena: Arena,
+    meanX: number,
+    meanY: number,
+    meanZ: number
+  ): number {
+    let highest = 0;
+    const radius = target.hasCollider ? target.colliderRadius : (target.colliderModule?.radius ?? 0.25);
+    const zTolerance = meanZ + 0.25;
+
+    if (target.standingWall && target.standingWall.wallHeight <= zTolerance) {
+      highest = Math.max(highest, target.standingWall.wallHeight);
+    }
+    const supHeight = target.supportingSurfaceHeight ?? 0;
+    if (supHeight <= zTolerance) {
+      highest = Math.max(highest, supHeight);
+    }
+
+    for (const wall of arena.walls) {
+      if (wall.wallHeight > highest && wall.wallHeight <= zTolerance) {
+        if (arena.testWallOverlap(meanX, meanY, radius, wall)) {
+          highest = wall.wallHeight;
+        }
+      }
+    }
+
+    return Math.max(0, highest);
+  }
+
   public static canUseTelekinesis(char: Character): boolean {
     return Boolean(char.telekinesisModule && char.telekinesisModule.enabled);
   }
@@ -596,11 +626,14 @@ export class TelekinesisCapability {
     goalX = Math.max(0, Math.min(arena.width, goalX));
     goalY = Math.max(0, Math.min(arena.height, goalY));
 
-    const wallAtTarget = arena.getWallAt(meanPosX, meanPosY);
+    const isFixedSurfaceMode = char.tkElevationMode === "fixedSurfaceOffset";
+    const wallAtTarget = isFixedSurfaceMode ? null : arena.getWallAt(meanPosX, meanPosY);
     const wallTopDirectlyUnderTarget = (wallAtTarget && meanPosZ >= wallAtTarget.wallHeight - 0.05)
       ? wallAtTarget.wallHeight
       : 0;
-    const currentFloorZ = Math.max(0, target.supportingSurfaceHeight ?? 0, wallTopDirectlyUnderTarget);
+    const currentFloorZ = isFixedSurfaceMode
+      ? TelekinesisCapability.getHighestSurfaceBelowTarget(target, arena, meanPosX, meanPosY, meanPosZ)
+      : Math.max(0, target.supportingSurfaceHeight ?? 0, wallTopDirectlyUnderTarget);
 
     if (mod.targetHoldZ === null || mod.targetHoldZ === undefined) {
       mod.targetHoldZ = mod.isGroundedHold
@@ -615,6 +648,24 @@ export class TelekinesisCapability {
     let vzWant = 0;
     if (mod.isGroundedHold) {
       mod.targetHoldZ = currentFloorZ;
+    } else if (isFixedSurfaceMode) {
+      const floatHeight = Math.max(0.1, Number.isFinite(char.tkFloatHeight) ? char.tkFloatHeight : 1.5);
+      const minHoldZ = Math.max(0.05, currentFloorZ + 0.05);
+      const maxHoldZ = char.position.z + Math.max(1.5, reach * 0.92);
+      const goalZ = Math.max(minHoldZ, Math.min(maxHoldZ, currentFloorZ + floatHeight));
+      mod.targetHoldZ = goalZ;
+      const errZ = goalZ - meanPosZ;
+      const kpVert = 10.0;
+      if (Math.abs(errZ) <= 0.015) {
+        vzWant = 0;
+      } else if (errZ > 0) {
+        const vStopSafeZ = aVertAvail > 0.05 ? Math.sqrt(2.0 * (0.75 * Math.min(maxVertCreateAccel, aVertAvail)) * errZ) : maxMoveSpeed;
+        vzWant = Math.min(maxMoveSpeed, errZ * kpVert, vStopSafeZ);
+      } else {
+        const brakeDecelZ = aVertAvail > 0.05 ? Math.max(8.0, Math.min(maxVertCreateAccel, aVertAvail)) : 20.0;
+        const vStopDownZ = Math.sqrt(2.0 * 0.65 * brakeDecelZ * Math.abs(errZ));
+        vzWant = -Math.min(maxMoveSpeed, Math.abs(errZ) * kpVert, vStopDownZ);
+      }
     } else {
       const minHoldZ = Math.max(0.05, currentFloorZ + 0.05);
       const maxHoldZ = char.position.z + Math.max(1.5, reach * 0.92);
