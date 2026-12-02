@@ -5061,6 +5061,43 @@ class ElevationRaycaster {
     return null;
   }
   /**
+   * Resolves the 3D surface aim point directly beneath the cursor using physical
+   * 2D wall footprints (ignoring visual roof elevation offset, matching throw aiming).
+   * Hovering over a wall's upward-projected roof offset targets the ground layer (z = 0).
+   */
+  static resolveSurfaceAimPoint(aimX, aimY, arena2) {
+    let bestWall = null;
+    let bestHeight = -Infinity;
+    let bestDist = Infinity;
+    for (const wall of arena2.walls) {
+      const isOverWallTile = aimX >= wall.x && aimX <= wall.x + wall.width && aimY >= wall.y && aimY <= wall.y + wall.height;
+      if (isOverWallTile) {
+        const midX = wall.x + wall.width * 0.5;
+        const midY = wall.y + wall.height * 0.5;
+        const d = Math.hypot(midX - aimX, midY - aimY);
+        if (wall.wallHeight > bestHeight || wall.wallHeight === bestHeight && d < bestDist) {
+          bestHeight = wall.wallHeight;
+          bestDist = d;
+          bestWall = wall;
+        }
+      }
+    }
+    if (bestWall) {
+      return {
+        x: aimX,
+        y: aimY,
+        z: Math.max(0, bestWall.wallHeight),
+        wall: bestWall
+      };
+    }
+    return {
+      x: aimX,
+      y: aimY,
+      z: 0,
+      wall: null
+    };
+  }
+  /**
    * Calculates the distance along ray (startX, startY) + s * (dirX, dirY)
    * where the ray enters and exits a wall's 2D bounding box.
    */
@@ -5189,53 +5226,89 @@ class LaserModule {
     return curDamage / maxDamage * maxPower * clampedThrottle;
   }
   /**
-   * Computes the 3D laser ray from the character to the aim target, testing for wall obstructions.
+   * Computes the 3D laser ray from the character to the surface point under the cursor,
+   * testing for both ground-plane termination and 3D wall face / roof obstructions.
    */
-  calculateLaserRay(character, targetScreenX, targetScreenY, arena2, hoverScale = 0) {
-    const startZ = character.position.z;
+  calculateLaserRay(character, targetScreenX, targetScreenY, arena2, _hoverScale = 0) {
     const startX = character.position.x;
     const startY = character.position.y;
-    const scale = hoverScale > 0 ? hoverScale : arena2.visualAltitudeScale ?? 0.5;
-    const wallOver = ElevationRaycaster.findWallOverlappingCollider(targetScreenX, targetScreenY, 0.2, arena2, scale);
-    const targetSurfaceHeight = wallOver ? wallOver.targetSurfaceHeight : arena2.getSupportingSurfaceHeight(targetScreenX, targetScreenY, 0);
-    const targetX = targetScreenX;
-    const targetY = targetScreenY;
-    const targetZ = targetSurfaceHeight;
+    const startZ = character.position.z;
+    const aimPoint = ElevationRaycaster.resolveSurfaceAimPoint(targetScreenX, targetScreenY, arena2);
+    const targetX = aimPoint.x;
+    const targetY = aimPoint.y;
+    const targetZ = aimPoint.z;
     const dx = targetX - startX;
     const dy = targetY - startY;
     const dz = targetZ - startZ;
-    const dist2D = Math.hypot(dx, dy);
-    let dirX = 1;
-    let dirY = 0;
-    let slopeZ = 0;
-    if (dist2D >= 0.05) {
-      dirX = dx / dist2D;
-      dirY = dy / dist2D;
-      slopeZ = dz / dist2D;
+    const dist3D = Math.hypot(dx, dy, dz);
+    let ux = 1;
+    let uy = 0;
+    let uz = 0;
+    if (dist3D >= 0.01) {
+      ux = dx / dist3D;
+      uy = dy / dist3D;
+      uz = dz / dist3D;
     } else {
       const angle = character.facingAngle ?? 0;
-      dirX = Math.cos(angle);
-      dirY = Math.sin(angle);
-      slopeZ = 0;
+      ux = Math.cos(angle);
+      uy = Math.sin(angle);
+      uz = 0;
     }
     const maxLaserRange = 150;
-    let closestWallDist = maxLaserRange;
+    let closestDist = maxLaserRange;
     let hitWall = null;
     let isBlocked = false;
+    if (uz < -1e-6) {
+      const sGround = (0 - startZ) / uz;
+      if (sGround >= 0 && sGround < closestDist) {
+        closestDist = sGround;
+        hitWall = null;
+        isBlocked = false;
+      }
+    }
     for (const wall of arena2.walls) {
-      const enterInfo = ElevationRaycaster.getRayWallEnterDistance(startX, startY, dirX, dirY, wall);
-      if (enterInfo && enterInfo.enterDist > 0.05 && enterInfo.enterDist < closestWallDist) {
-        const beamZ = startZ + slopeZ * enterInfo.enterDist;
-        if (beamZ <= wall.wallHeight + 0.01) {
-          closestWallDist = enterInfo.enterDist;
+      const isStandingOnWall = startX >= wall.x && startX <= wall.x + wall.width && startY >= wall.y && startY <= wall.y + wall.height && startZ >= wall.wallHeight - 0.05;
+      const enterInfo = ElevationRaycaster.getRayWallEnterDistance(startX, startY, ux, uy, wall);
+      if (!enterInfo) continue;
+      if (isStandingOnWall) {
+        if (uz < -1e-6 && aimPoint.wall !== wall && Number.isFinite(enterInfo.exitDist)) {
+          const eyeZ = startZ + 0.35;
+          const eyeDz = targetZ - eyeZ;
+          if (eyeDz < -1e-6 && dist3D >= 0.01) {
+            const zAtExit = eyeZ + eyeDz * (enterInfo.exitDist / dist3D);
+            if (zAtExit < wall.wallHeight) {
+              const sRoof = (wall.wallHeight - eyeZ) / eyeDz * dist3D;
+              if (sRoof > 0.05 && sRoof < closestDist) {
+                closestDist = sRoof;
+                hitWall = wall;
+                isBlocked = true;
+              }
+            }
+          }
+        }
+        continue;
+      }
+      const sEnter = Math.max(0, enterInfo.enterDist);
+      if (sEnter > 0.05 && sEnter < closestDist) {
+        const zAtEnter = startZ + uz * sEnter;
+        if (zAtEnter <= wall.wallHeight + 0.01) {
+          closestDist = sEnter;
+          hitWall = wall;
+          isBlocked = true;
+        }
+      }
+      if (uz < -1e-6) {
+        const sTop = (wall.wallHeight - startZ) / uz;
+        if (sTop > 0.05 && sTop < closestDist && sTop >= enterInfo.enterDist - 1e-4 && sTop <= enterInfo.exitDist + 1e-4) {
+          closestDist = sTop;
           hitWall = wall;
           isBlocked = true;
         }
       }
     }
-    const endX = startX + dirX * closestWallDist;
-    const endY = startY + dirY * closestWallDist;
-    const endZ = Math.max(0, startZ + slopeZ * closestWallDist);
+    const endX = startX + ux * closestDist;
+    const endY = startY + uy * closestDist;
+    const endZ = Math.max(0, startZ + uz * closestDist);
     return {
       endpoint: { x: endX, y: endY, z: endZ },
       hitWall,

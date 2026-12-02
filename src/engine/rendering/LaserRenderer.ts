@@ -37,8 +37,8 @@ export class LaserRenderer {
     };
     laser.startPoint = startPoint;
 
-    // Extend active firing laser past cursor position until it hits a wall or leaves the screen
-    if (laser.isFiring && character.laserAimTarget) {
+    // Keep laser endpoint pinned to live character/cursor position while aiming or firing
+    if ((laser.isAiming || laser.isFiring) && character.laserAimTarget) {
       const hoverScale = (viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both")
         ? (arena.visualAltitudeScale ?? 0.5)
         : 0;
