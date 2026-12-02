@@ -701,6 +701,12 @@ export class ControlSchemaArbiter {
         isSprinting = tokens.isDown(loco.sprintKey);
       }
     }
+    if (moveMag < 0.05) {
+      isSprinting = false;
+      if (char.isSprinting) {
+        char.setSprinting(false);
+      }
+    }
 
     // Jumping
     const isJumpHeld = loco.jumpKey ? tokens.isDown(loco.jumpKey) : false;

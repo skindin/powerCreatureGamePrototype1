@@ -252,7 +252,6 @@ export class ModularBlockEvaluator {
     let moveX = 0;
     let moveY = 0;
     let isSprinting = false;
-    let isSprintToggleMode = false;
     let isBraking = false;
     char.isBraking = false;
     let isJumpHeld = false;
@@ -1290,7 +1289,6 @@ export class ModularBlockEvaluator {
       if (!sprintSlot) return;
       const isSprintHold = sprintSlot.mode !== "toggle";
       if (!isSprintHold) {
-        isSprintToggleMode = true;
         const toggleSprintSlot: BlockInputSlot = { ...sprintSlot, requireCleanPress: true };
         if (isSlotActive(toggleSprintSlot, "down", true, blockId, `${intentPrefix}.sprintToggle`)) {
           char.isSprinting = !char.isSprinting;
@@ -3509,10 +3507,10 @@ export class ModularBlockEvaluator {
       moveY /= moveLen;
     }
 
-    // In Hold mode, sprint cancels when movement stops; in Toggle mode, sprint stays latched until toggled off
-    if (moveLen < 0.05 && !isSprintToggleMode) {
+    // Cancel sprint (both hold and toggle) whenever movement input stops
+    if (moveLen < 0.05) {
       isSprinting = false;
-      char.isSprinting = false;
+      char.setSprinting(false);
     }
 
     // Direct guarantee for Telekinetic Object Control charge-and-release throw (even if Throw block is absent or in another mode)

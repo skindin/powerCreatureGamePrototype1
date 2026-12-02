@@ -23128,6 +23128,12 @@ const _ControlSchemaArbiter = class _ControlSchemaArbiter {
         isSprinting = tokens.isDown(loco.sprintKey);
       }
     }
+    if (moveMag < 0.05) {
+      isSprinting = false;
+      if (char.isSprinting) {
+        char.setSprinting(false);
+      }
+    }
     const isJumpHeld = loco.jumpKey ? tokens.isDown(loco.jumpKey) : false;
     if (channels.aiming.mode === "faceMouseCursor") {
       const aimDx = input.actualMousePos.x - char.position.x;
