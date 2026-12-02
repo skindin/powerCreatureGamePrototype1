@@ -4585,6 +4585,7 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as WalkSprintControlBlock | RollMovementControlBlock;
           if (block && block.sprint) {
             block.sprint.mode = (e.target as HTMLSelectElement).value as any;
+            block.sprint.requireCleanPress = block.sprint.mode === "toggle";
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

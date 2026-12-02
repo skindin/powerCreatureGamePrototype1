@@ -1,6 +1,6 @@
 {
-  "version": 480,
-  "lastSaved": "2026-12-02T12:40:20.864Z",
+  "version": 485,
+  "lastSaved": "2026-12-02T13:00:26.530Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2594,7 +2594,7 @@
             },
             "sprint": {
               "code": "ShiftLeft",
-              "mode": "toggle"
+              "mode": "hold"
             },
             "mode": "wasd",
             "forwardTrigger": {
@@ -7245,7 +7245,7 @@
                 },
                 "sprint": {
                   "code": "ShiftLeft",
-                  "mode": "toggle"
+                  "mode": "hold"
                 },
                 "mode": "wasd",
                 "forwardTrigger": {
@@ -9845,7 +9845,7 @@
               },
               "sprint": {
                 "code": "ShiftLeft",
-                "mode": "toggle"
+                "mode": "hold"
               },
               "mode": "wasd",
               "forwardTrigger": {
@@ -13242,9 +13242,9 @@
         },
         "hasEnergyGrowth": false,
         "hasVomit": false,
+        "hasZeroEnergyDeath": false,
         "hasFlight": false,
-        "hasTelekinesis": false,
-        "hasZeroEnergyDeath": false
+        "hasTelekinesis": false
       },
       "controlSchema": {
         "id": "default",
@@ -16411,6 +16411,7 @@
         "hasLocomotionStance": false,
         "hasEnergyGrowth": false,
         "hasVomit": false,
+        "hasZeroEnergyDeath": false,
         "hasFlight": false,
         "hasTelekinesis": false
       },
@@ -18366,6 +18367,7 @@
         "hasLocomotionStance": false,
         "hasEnergyGrowth": false,
         "hasVomit": false,
+        "hasZeroEnergyDeath": false,
         "hasFlight": false,
         "hasTelekinesis": false
       },
@@ -21901,7 +21903,8 @@
             "stamina.maxStamina": 11000,
             "stamina.regenRate": 1100,
             "vomit.energyPerGlob": 2200,
-            "vomit.launchSpeed": 15
+            "vomit.launchSpeed": 15,
+            "consume.speedMult": 3
           },
           "scaledProperties": [
             {
@@ -22038,6 +22041,15 @@
               "curve": "cross_section",
               "rateMultiplier": 1,
               "customExponent": 0.67
+            },
+            {
+              "propertyKey": "consume.speedMult",
+              "key": "consume.speedMult",
+              "enabled": true,
+              "curveMode": "cbrt",
+              "curve": "cbrt",
+              "rateMultiplier": 1,
+              "customExponent": 1
             }
           ]
         },
@@ -22054,9 +22066,9 @@
           "consumableTag": "food",
           "consumeRateWatts": 1800
         },
+        "hasZeroEnergyDeath": false,
         "hasFlight": false,
-        "hasTelekinesis": false,
-        "hasZeroEnergyDeath": false
+        "hasTelekinesis": false
       },
       "controlSchema": {
         "id": "grower-controls",
@@ -25913,7 +25925,7 @@
                 },
                 "elevationControlTrigger": {
                   "code": "MouseRight",
-                  "requireCleanPress": true
+                  "requireCleanPress": false
                 },
                 "grabTrigger": {
                   "code": null,
@@ -25930,7 +25942,7 @@
                 "faceHeldObject": true,
                 "elevationMode": "fixedSurfaceOffset",
                 "floatHeight": 1.5,
-                "floatActivationMode": "toggle"
+                "floatActivationMode": "hold"
               }
             ]
           },
@@ -28351,7 +28363,7 @@
               },
               "elevationControlTrigger": {
                 "code": "MouseRight",
-                "requireCleanPress": true
+                "requireCleanPress": false
               },
               "grabTrigger": {
                 "code": null,
@@ -28368,7 +28380,7 @@
               "faceHeldObject": true,
               "elevationMode": "fixedSurfaceOffset",
               "floatHeight": 1.5,
-              "floatActivationMode": "toggle"
+              "floatActivationMode": "hold"
             }
           ]
         },

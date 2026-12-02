@@ -101,7 +101,7 @@ export class ModularBlockEvaluator {
     const defaultCleanForIntent = (intent: string): boolean => {
       if (
         intent.includes("forward") ||
-        intent.includes("sprint") ||
+        (intent.includes("sprint") && !intent.includes("Toggle")) ||
         intent.includes("aim") ||
         intent.includes("consume") ||
         intent.includes("laser.fire") ||
@@ -155,7 +155,7 @@ export class ModularBlockEvaluator {
       // no other block can hold or trigger on it until physically released!
       // Modifier, cursor steer, forward drive, or continuous flight/roll hold intents are non-exclusive
       const isModifierIntent =
-        intent.includes("cursorSteer") ||
+        (intent.includes("cursorSteer") && !intent.includes("Toggle")) ||
         intent.includes("cursor.hold") ||
         intent.includes("forwardDrive") ||
         intent.includes("flight.ascend") ||
@@ -165,7 +165,7 @@ export class ModularBlockEvaluator {
         intent.includes("flight.forward") ||
         intent.includes("roll.brake") ||
         intent.includes("roll.forward") ||
-        intent.includes("sprint");
+        (intent.includes("sprint") && !intent.includes("Toggle"));
       if (tokens.isConsumed(slot.code) && !isModifierIntent) {
         if (!tokens.isClaimedBy(slot.code, blockId) || requireClean) {
           return false;
@@ -252,6 +252,7 @@ export class ModularBlockEvaluator {
     let moveX = 0;
     let moveY = 0;
     let isSprinting = false;
+    let isSprintToggleMode = false;
     let isBraking = false;
     char.isBraking = false;
     let isJumpHeld = false;
@@ -459,9 +460,10 @@ export class ModularBlockEvaluator {
       } else {
         const isToggleMode = locoBlock.cursorSteerMode === "toggleButton";
         if (isToggleMode && locoBlock.cursorSteerTrigger) {
-          if (isSlotActive(locoBlock.cursorSteerTrigger, "down", true, locoBlock.id, "locomotion.cursorSteerToggle")) {
+          const cursorSteerToggleSlot: BlockInputSlot = { ...locoBlock.cursorSteerTrigger, requireCleanPress: true };
+          if (isSlotActive(cursorSteerToggleSlot, "down", true, locoBlock.id, "locomotion.cursorSteerToggle")) {
             char.isCursorModeActive = !char.isCursorModeActive;
-            claimSlot(locoBlock.cursorSteerTrigger, locoBlock.id, "locomotion.cursorSteerToggle", true);
+            claimSlot(cursorSteerToggleSlot, locoBlock.id, "locomotion.cursorSteerToggle", true);
           }
         }
 
@@ -890,9 +892,10 @@ export class ModularBlockEvaluator {
       const toggleKey = `_cursorBlockToggle_${cursorControlBlock.id}`;
 
       if (actMode === "toggleButton" && cursorControlBlock.activationTrigger?.code) {
-        if (isSlotActive(cursorControlBlock.activationTrigger, "down", true, cursorControlBlock.id, "cursor.toggle")) {
+        const cursorBlockToggleSlot: BlockInputSlot = { ...cursorControlBlock.activationTrigger, requireCleanPress: true };
+        if (isSlotActive(cursorBlockToggleSlot, "down", true, cursorControlBlock.id, "cursor.toggle")) {
           (char as any)[toggleKey] = !Boolean((char as any)[toggleKey]);
-          claimSlot(cursorControlBlock.activationTrigger, cursorControlBlock.id, "cursor.toggle", true);
+          claimSlot(cursorBlockToggleSlot, cursorControlBlock.id, "cursor.toggle", true);
         }
       }
 
@@ -1287,9 +1290,11 @@ export class ModularBlockEvaluator {
       if (!sprintSlot) return;
       const isSprintHold = sprintSlot.mode !== "toggle";
       if (!isSprintHold) {
-        if (isSlotActive(sprintSlot, "down", false, blockId, `${intentPrefix}.sprintToggle`)) {
+        isSprintToggleMode = true;
+        const toggleSprintSlot: BlockInputSlot = { ...sprintSlot, requireCleanPress: true };
+        if (isSlotActive(toggleSprintSlot, "down", true, blockId, `${intentPrefix}.sprintToggle`)) {
           char.isSprinting = !char.isSprinting;
-          claimSlot(sprintSlot, blockId, `${intentPrefix}.sprintToggle`, true);
+          claimSlot(toggleSprintSlot, blockId, `${intentPrefix}.sprintToggle`, true);
         }
         if (char.isSprinting) isSprinting = true;
       } else {
@@ -3504,8 +3509,8 @@ export class ModularBlockEvaluator {
       moveY /= moveLen;
     }
 
-    // When the creature stops moving, sprint naturally cancels (matches keyboard mode)
-    if (moveLen < 0.05) {
+    // In Hold mode, sprint cancels when movement stops; in Toggle mode, sprint stays latched until toggled off
+    if (moveLen < 0.05 && !isSprintToggleMode) {
       isSprinting = false;
       char.isSprinting = false;
     }
