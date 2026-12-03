@@ -9640,6 +9640,9 @@ class FlightCapability {
    * (prioritizing vertical lift over horizontal thrust), applies paid acceleration, and applies stability oscillation.
    */
   static actuate(char, movementInput, verticalIntent, dt, arena2) {
+    if (char.flightModule) {
+      char.flightModule.isActivelyFlying = false;
+    }
     const plan = FlightCapability.computePlan(char, movementInput, verticalIntent, dt, arena2);
     if (!plan || !char.flightModule) return;
     const mod = char.flightModule;
@@ -9732,6 +9735,7 @@ class FlightCapability {
     }
     const isAnchoredNow = heightAboveSurface <= mod.getGroundAnchorRange(reg) + 0.05;
     const canSustainHover = isAnchoredNow && actualAz > 0.01 && (!checksEnergy || hoverScale > 1e-4 || extraScale > 1e-4);
+    mod.isActivelyFlying = Boolean(isAirborne && canSustainHover);
     if (instability > 1e-3 && isAirborne && canSustainHover) {
       mod.oscillationPhase += safeDt * (1.25 + instability * 1.15);
       const p = mod.oscillationPhase;
@@ -11102,6 +11106,7 @@ class Character extends GameObject {
     if (canFly) {
       FlightCapability.actuate(this, movementInput, flightVertIntent, dt, arena2);
     } else if (this.flightModule) {
+      this.flightModule.isActivelyFlying = false;
       this.flightModule.appliedWaveVx = 0;
       this.flightModule.appliedWaveVy = 0;
       this.flightModule.appliedWaveVz = 0;
@@ -13295,6 +13300,8 @@ class FlightModule {
     __publicField(this, "appliedWaveVy", 0);
     __publicField(this, "appliedWaveVz", 0);
     __publicField(this, "appliedWaveOffsetZ", 0);
+    /** True while powered flight hover/lift is actively sustaining the character in the air */
+    __publicField(this, "isActivelyFlying", false);
     this.maxPowerProp = new DynamicProperty((options == null ? void 0 : options.maxPower) ?? 3e3);
     this.maxHorizontalSpeedProp = new DynamicProperty((options == null ? void 0 : options.maxHorizontalSpeed) ?? 7.5);
     this.maxAscentSpeedProp = new DynamicProperty((options == null ? void 0 : options.maxAscentSpeed) ?? 5);

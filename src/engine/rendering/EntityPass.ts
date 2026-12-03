@@ -518,86 +518,331 @@ export class EntityPass {
     }
   }
 
+  private static hashEntitySeed(id: string): number {
+    let h = 2166136261;
+    for (let i = 0; i < id.length; i++) {
+      h ^= id.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return ((h >>> 0) % 10000) / 10000;
+  }
+
+  private static fract(x: number): number {
+    return x - Math.floor(x);
+  }
+
   /**
-   * Draws glowing psychokinetic tethers and target aura rings for active telekinetic grabs.
-   * Renders with subtle harmonic ripple reflecting `telekinesisModule.stability`.
+   * Draws a soft, organic wavy psychokinetic aura around an entity with subtle orbiting motes.
+   */
+  private static drawWavyAura(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    radiusPx: number,
+    instability: number,
+    nowSec: number,
+    seed: number
+  ): void {
+    const phase = seed * Math.PI * 2;
+    const segs = 36;
+
+    ctx.save();
+    ctx.shadowColor = "rgba(168, 85, 247, 0.78)";
+    ctx.shadowBlur = 10;
+
+    // Outer wavy aura loop
+    ctx.beginPath();
+    const amp1 = 2.4 + instability * 4.2;
+    const amp2 = 1.3 + instability * 2.2;
+    for (let i = 0; i < segs; i++) {
+      const theta = (i / segs) * Math.PI * 2;
+      const r =
+        radiusPx +
+        5.5 +
+        Math.sin(theta * 3 + nowSec * 3.8 + phase) * amp1 +
+        Math.cos(theta * 5 - nowSec * 5.2 + phase * 1.7) * amp2;
+      const px = x + Math.cos(theta) * r;
+      const py = y + Math.sin(theta) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = "rgba(168, 85, 247, 0.58)";
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Inner counter-rotating shimmering wavy loop
+    ctx.beginPath();
+    const innerAmp1 = 1.7 + instability * 3.0;
+    const innerAmp2 = 0.9 + instability * 1.5;
+    for (let i = 0; i < segs; i++) {
+      const theta = (i / segs) * Math.PI * 2;
+      const r =
+        radiusPx +
+        3.2 +
+        Math.sin(theta * 4 - nowSec * 4.6 + phase * 2.1) * innerAmp1 +
+        Math.cos(theta * 6 + nowSec * 6.0 + phase) * innerAmp2;
+      const px = x + Math.cos(theta) * r;
+      const py = y + Math.sin(theta) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = "rgba(216, 180, 254, 0.85)";
+    ctx.lineWidth = 1.4;
+    ctx.shadowBlur = 6;
+    ctx.stroke();
+
+    // Subtle ambient aura motes orbiting the perimeter
+    const moteCount = 5;
+    for (let i = 0; i < moteCount; i++) {
+      const h1 = EntityPass.fract(Math.sin((i + 1) * 12.9898 + seed * 78.233) * 43758.5453);
+      const h2 = EntityPass.fract(Math.sin((i + 1) * 41.1234 + seed * 19.871) * 29431.1923);
+      const speed = 1.1 + h1 * 1.2;
+      const theta = (i / moteCount) * Math.PI * 2 + nowSec * speed * (i % 2 === 0 ? 1 : -1) + phase;
+      const rMote = radiusPx + 4.0 + Math.sin(nowSec * 3.2 + h2 * 10) * (2.5 + instability * 3.5);
+      const mx = x + Math.cos(theta) * rMote;
+      const my = y + Math.sin(theta) * rMote;
+      const alpha = 0.45 + 0.45 * (0.5 + 0.5 * Math.sin(nowSec * 5.0 + h1 * 12));
+      const moteRadius = 1.3 + h2 * 0.9;
+
+      ctx.fillStyle = `rgba(233, 213, 255, ${alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(mx, my, moteRadius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Streams glowing stray psychokinetic particles from (sx, sy) toward (ex, ey) without any solid tether line.
+   */
+  private static drawStrayParticleStream(
+    ctx: CanvasRenderingContext2D,
+    sx: number,
+    sy: number,
+    ex: number,
+    ey: number,
+    startSpreadPx: number,
+    endSpreadPx: number,
+    count: number,
+    instability: number,
+    nowSec: number,
+    seed: number
+  ): void {
+    const dx = ex - sx;
+    const dy = ey - sy;
+    const len = Math.hypot(dx, dy);
+    if (len < 2) return;
+
+    const ux = dx / len;
+    const uy = dy / len;
+    const nx = -uy;
+    const ny = ux;
+    const colors = ["#c084fc", "#a855f7", "#e879f9", "#e9d5ff"];
+
+    const sampleAt = (u: number, h1: number, h2: number, h3: number, h4: number) => {
+      const lateralBias = (h1 - 0.5) * 2.0;
+      const spread = startSpreadPx * (1 - u) + endSpreadPx * u;
+      const waveFreq = 4.0 + h2 * 4.5;
+      const strayAmp = (5.0 + h3 * 12.0) * (1.0 + instability * 1.1);
+      const sway = Math.sin(u * waveFreq + h4 * 12.0 + nowSec * 1.5) * strayAmp * Math.sin(u * Math.PI);
+      const offset = lateralBias * spread + sway;
+      return {
+        x: sx + dx * u + nx * offset,
+        y: sy + dy * u + ny * offset,
+      };
+    };
+
+    ctx.save();
+    ctx.shadowColor = "rgba(192, 132, 252, 0.85)";
+    ctx.shadowBlur = 7;
+    ctx.lineCap = "round";
+
+    for (let i = 0; i < count; i++) {
+      const h1 = EntityPass.fract(Math.sin((i + 1) * 19.31 + seed * 91.7) * 43758.5453);
+      const h2 = EntityPass.fract(Math.sin((i + 1) * 53.17 + seed * 37.9) * 29431.1923);
+      const h3 = EntityPass.fract(Math.sin((i + 1) * 87.43 + seed * 61.3) * 15731.7431);
+      const h4 = EntityPass.fract(Math.sin((i + 1) * 113.9 + seed * 13.1) * 63149.2817);
+
+      const speed = 0.65 + h1 * 0.55;
+      const u = (nowSec * speed + h2 + i / count) % 1.0;
+      const alpha = Math.sin(u * Math.PI) * 0.92;
+      if (alpha <= 0.03) continue;
+
+      const head = sampleAt(u, h1, h2, h3, h4);
+      const tailU = Math.max(0, u - 0.045);
+      const tail = sampleAt(tailU, h1, h2, h3, h4);
+      const pRadius = 1.4 + h3 * 1.6;
+      const color = colors[i % colors.length];
+
+      // Short subtle glowing comet tail
+      ctx.globalAlpha = alpha * 0.45;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(1.0, pRadius * 0.95);
+      ctx.beginPath();
+      ctx.moveTo(tail.x, tail.y);
+      ctx.lineTo(head.x, head.y);
+      ctx.stroke();
+
+      // Particle head
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(head.x, head.y, pRadius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Draws wavy psychokinetic auras and stray flowing particles for active telekinesis and flight.
+   * Deduplicates per entity so a character who is both flying and using telekinesis only gets one aura.
    */
   public static drawTelekinesisTethers(
     ctx: CanvasRenderingContext2D,
     characters: Character[],
     ppu: number,
     viewSettings: ViewSettings,
-    getEffectiveObjectPosition: (obj: GameObject) => { x: number; y: number; z: number }
+    getEffectiveObjectPosition: (obj: GameObject) => { x: number; y: number; z: number },
+    arena?: Arena
   ): void {
     const useHover = viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both";
     const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;
     const nowSec = performance.now() * 0.001;
+    const drawnAuraEntities = new Set<GameObject>();
 
     for (const char of characters) {
       const target = char.telekineticTarget;
-      if (!target) continue;
+      const isFlying = Boolean(
+        char.flightModule &&
+        char.flightModule.enabled &&
+        (char.flightModule.isActivelyFlying ||
+          (!char.isClimbing && char.controllerType === "remote" && char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.08))
+      );
+
+      if (!target && !isFlying) continue;
 
       const charEffPos = getEffectiveObjectPosition(char);
-      const targetEffPos = getEffectiveObjectPosition(target);
-
       const charVx = char.visualOffset ? char.visualOffset.x : 0;
       const charVy = char.visualOffset ? char.visualOffset.y : 0;
-      const x = (charEffPos.x - charVx) * ppu;
-      const y = (charEffPos.y - charVy - charEffPos.z * hoverScale) * ppu;
+      const cx = (charEffPos.x - charVx) * ppu;
+      const cy = (charEffPos.y - charVy - charEffPos.z * hoverScale) * ppu;
+      const charRadiusPx = Math.max(0.22, char.colliderRadius || 0.35) * ppu;
+      const charSeed = EntityPass.hashEntitySeed(char.id || "char");
 
-      const targetVx = target.visualOffset ? target.visualOffset.x : 0;
-      const targetVy = target.visualOffset ? target.visualOffset.y : 0;
-      const tx = (targetEffPos.x - targetVx) * ppu;
-      const ty = (targetEffPos.y - targetVy - targetEffPos.z * hoverScale) * ppu;
+      const tkStability = char.telekinesisModule ? char.telekinesisModule.getStability(char.properties) : 0.85;
+      const flStability = char.flightModule ? char.flightModule.getStability(char.properties) : 0.85;
+      const combinedInstability = Math.max(
+        0,
+        target && isFlying
+          ? Math.max(1.0 - tkStability, 1.0 - flStability)
+          : target
+          ? 1.0 - tkStability
+          : 1.0 - flStability
+      );
 
-      const stability = char.telekinesisModule ? char.telekinesisModule.getStability(char.properties) : 0.85;
-      const instability = Math.max(0, 1.0 - stability);
-      const waveAmp = (2.0 + instability * 14.0);
-
-      const dx = tx - x;
-      const dy = ty - y;
-      const len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len;
-      const ny = dx / len;
-
-      ctx.save();
-      ctx.shadowColor = "rgba(168, 85, 247, 0.75)";
-      ctx.shadowBlur = 8;
-      ctx.strokeStyle = "rgba(192, 132, 252, 0.85)";
-      ctx.lineWidth = 2.5;
-      ctx.lineCap = "round";
-
-      ctx.beginPath();
-      const segs = 12;
-      for (let i = 0; i <= segs; i++) {
-        const t = i / segs;
-        const env = Math.sin(t * Math.PI);
-        const ripple = Math.sin(t * 10.0 - nowSec * 9.0) * waveAmp * env;
-        const px = x + dx * t + nx * ripple;
-        const py = y + dy * t + ny * ripple;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+      // Draw wavy aura around character ONCE (deduplicated across flight + telekinesis)
+      if (!drawnAuraEntities.has(char)) {
+        drawnAuraEntities.add(char);
+        EntityPass.drawWavyAura(ctx, cx, cy, charRadiusPx, combinedInstability, nowSec, charSeed);
       }
-      ctx.stroke();
 
-      // Target telekinetic ring
-      const tr = Math.max(0.18, target.colliderRadius || 0.25) * ppu;
-      ctx.beginPath();
-      ctx.arc(tx, ty, tr + 5, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
-      ctx.lineWidth = 2.0;
-      ctx.setLineDash([5, 4]);
-      ctx.lineDashOffset = -nowSec * 18;
-      ctx.stroke();
+      // 1. Telekinesis effect: wavy aura around target + stray particles from character -> target
+      if (target) {
+        const targetEffPos = getEffectiveObjectPosition(target);
+        const targetVx = target.visualOffset ? target.visualOffset.x : 0;
+        const targetVy = target.visualOffset ? target.visualOffset.y : 0;
+        const tx = (targetEffPos.x - targetVx) * ppu;
+        const ty = (targetEffPos.y - targetVy - targetEffPos.z * hoverScale) * ppu;
+        const targetRadiusPx = Math.max(0.18, target.colliderRadius || 0.25) * ppu;
+        const targetSeed = EntityPass.hashEntitySeed(target.id || "target");
+        const tkInstability = Math.max(0, 1.0 - tkStability);
 
-      // Glowing focus dot at character & target
-      ctx.setLineDash([]);
-      ctx.fillStyle = "#c084fc";
-      ctx.beginPath();
-      ctx.arc(x, y, 3.5, 0, Math.PI * 2);
-      ctx.arc(tx, ty, 3.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+        if (!drawnAuraEntities.has(target)) {
+          drawnAuraEntities.add(target);
+          EntityPass.drawWavyAura(ctx, tx, ty, targetRadiusPx, tkInstability, nowSec, targetSeed);
+        }
+
+        const distPx = Math.hypot(tx - cx, ty - cy);
+        const particleCount = Math.max(8, Math.min(18, Math.round(distPx / 20)));
+        EntityPass.drawStrayParticleStream(
+          ctx,
+          cx,
+          cy,
+          tx,
+          ty,
+          charRadiusPx * 0.45,
+          targetRadiusPx * 0.5,
+          particleCount,
+          tkInstability,
+          nowSec,
+          charSeed + targetSeed
+        );
+      }
+
+      // 2. Flight effect: stray particles flowing downward from character -> ground below + subtle ground ripple
+      if (isFlying) {
+        let surfaceZ = Math.max(0, char.supportingSurfaceHeight ?? 0, char.standingWall ? (arena?.wallHeight ?? 1.0) : 0);
+        if (arena) {
+          const zTol = charEffPos.z + 0.25;
+          const rCheck = char.hasCollider ? char.colliderRadius : (char.colliderModule?.radius ?? 0.35);
+          for (const wall of arena.walls) {
+            if (wall.wallHeight > surfaceZ && wall.wallHeight <= zTol) {
+              if (arena.testWallOverlap(charEffPos.x, charEffPos.y, rCheck, wall)) {
+                surfaceZ = wall.wallHeight;
+              }
+            }
+          }
+        }
+
+        const gx = cx;
+        const rawGy = hoverScale > 0.001
+          ? (charEffPos.y - charVy - surfaceZ * hoverScale) * ppu
+          : cy + charRadiusPx * 1.4;
+        const gy = Math.max(cy + charRadiusPx * 0.9, rawGy);
+        const flInstability = Math.max(0, 1.0 - flStability);
+
+        // Subtle flattened wavy ground-push ripple where telekinetic lift meets the surface
+        ctx.save();
+        ctx.beginPath();
+        const rippleSegs = 28;
+        const rxBase = charRadiusPx * 0.95;
+        const ryBase = rxBase * 0.42;
+        for (let i = 0; i < rippleSegs; i++) {
+          const theta = (i / rippleSegs) * Math.PI * 2;
+          const wobble = 1.0 + Math.sin(theta * 4 + nowSec * 5.0 + charSeed * 6.28) * (0.1 + flInstability * 0.14);
+          const px = gx + Math.cos(theta) * rxBase * wobble;
+          const py = gy + Math.sin(theta) * ryBase * wobble;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.strokeStyle = "rgba(192, 132, 252, 0.48)";
+        ctx.lineWidth = 1.6;
+        ctx.shadowColor = "rgba(168, 85, 247, 0.7)";
+        ctx.shadowBlur = 7;
+        ctx.stroke();
+        ctx.restore();
+
+        const flightDistPx = Math.hypot(gx - cx, gy - cy);
+        const flightParticleCount = Math.max(6, Math.min(14, Math.round(flightDistPx / 16)));
+        EntityPass.drawStrayParticleStream(
+          ctx,
+          cx,
+          cy + charRadiusPx * 0.2,
+          gx,
+          gy,
+          charRadiusPx * 0.45,
+          charRadiusPx * 0.85,
+          flightParticleCount,
+          flInstability,
+          nowSec,
+          charSeed + 0.37
+        );
+      }
     }
   }
 

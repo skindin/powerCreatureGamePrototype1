@@ -981,7 +981,8 @@ export class Renderer {
         characters,
         ppu,
         this.viewSettings,
-        (obj) => this.getEffectiveObjectPosition(obj, arena, characters)
+        (obj) => this.getEffectiveObjectPosition(obj, arena, characters),
+        arena
       );
 
       // 8. Collider Position Outlines (Renders ON TOP OF EVERYTHING - only the shadow fill is covered!)

@@ -316,6 +316,9 @@ export class FlightCapability {
     dt: number,
     arena: Arena
   ): void {
+    if (char.flightModule) {
+      char.flightModule.isActivelyFlying = false;
+    }
     const plan = FlightCapability.computePlan(char, movementInput, verticalIntent, dt, arena);
     if (!plan || !char.flightModule) return;
 
@@ -441,6 +444,7 @@ export class FlightCapability {
 
     const isAnchoredNow = heightAboveSurface <= mod.getGroundAnchorRange(reg) + 0.05;
     const canSustainHover = isAnchoredNow && actualAz > 0.01 && (!checksEnergy || hoverScale > 0.0001 || extraScale > 0.0001);
+    mod.isActivelyFlying = Boolean(isAirborne && canSustainHover);
     if (instability > 0.001 && isAirborne && canSustainHover) {
       mod.oscillationPhase += safeDt * (1.25 + instability * 1.15);
       const p = mod.oscillationPhase;

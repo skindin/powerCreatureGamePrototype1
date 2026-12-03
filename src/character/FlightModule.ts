@@ -73,6 +73,9 @@ export class FlightModule {
   public appliedWaveVz: number = 0;
   public appliedWaveOffsetZ: number = 0;
 
+  /** True while powered flight hover/lift is actively sustaining the character in the air */
+  public isActivelyFlying: boolean = false;
+
   constructor(options?: FlightModuleOptions) {
     this.maxPowerProp = new DynamicProperty(options?.maxPower ?? 3000.0);
     this.maxHorizontalSpeedProp = new DynamicProperty(options?.maxHorizontalSpeed ?? 7.5);

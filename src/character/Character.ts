@@ -931,6 +931,7 @@ export class Character extends GameObject {
     if (canFly) {
       FlightCapability.actuate(this, movementInput, flightVertIntent, dt, arena);
     } else if (this.flightModule) {
+      this.flightModule.isActivelyFlying = false;
       this.flightModule.appliedWaveVx = 0;
       this.flightModule.appliedWaveVy = 0;
       this.flightModule.appliedWaveVz = 0;
