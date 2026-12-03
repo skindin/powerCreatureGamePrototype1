@@ -98,8 +98,8 @@ export class DevConfigPersistence {
       const sections: ("player" | "prefabs")[] = isDefaultPlayer ? ["player", "prefabs"] : ["prefabs"];
       const playerDelta = isDefaultPlayer
         ? (playerPrefab && playerPrefab.archetype instanceof Character
-            ? serializeCharacter(playerPrefab.archetype as Character)
-            : PlayerDeltaBuilder.buildSinglePropertyPlayerDelta(canonicalPath, value))
+          ? serializeCharacter(playerPrefab.archetype as Character)
+          : PlayerDeltaBuilder.buildSinglePropertyPlayerDelta(canonicalPath, value))
         : undefined;
       const delta: WorldConfigDelta = {
         clientVersion: (panel as any).currentConfigVersion,
@@ -157,10 +157,10 @@ export class DevConfigPersistence {
         sections,
         ...(persistedAffected.length > 0
           ? {
-              objectsDelta: {
-                upsert: persistedAffected.map(serializeGameObject),
-              },
-            }
+            objectsDelta: {
+              upsert: persistedAffected.map(serializeGameObject),
+            },
+          }
           : {}),
         prefabsDelta: prefabsUpsert ? { upsert: prefabsUpsert } : undefined,
       };
@@ -227,8 +227,8 @@ export class DevConfigPersistence {
         const sections: ("player" | "prefabs")[] = isDefaultPlayer ? ["player", "prefabs"] : ["prefabs"];
         const playerDelta = isDefaultPlayer
           ? (playerPrefab && playerPrefab.archetype instanceof Character
-              ? serializeCharacter(playerPrefab.archetype as Character)
-              : PlayerDeltaBuilder.buildSinglePropertyPlayerDelta(keyPath, value))
+            ? serializeCharacter(playerPrefab.archetype as Character)
+            : PlayerDeltaBuilder.buildSinglePropertyPlayerDelta(keyPath, value))
           : undefined;
         const delta: WorldConfigDelta = {
           clientVersion: (panel as any).currentConfigVersion,
@@ -281,10 +281,10 @@ export class DevConfigPersistence {
           sections,
           ...(persistedAffected.length > 0
             ? {
-                objectsDelta: {
-                  upsert: persistedAffected.map(serializeGameObject),
-                },
-              }
+              objectsDelta: {
+                upsert: persistedAffected.map(serializeGameObject),
+              },
+            }
             : {}),
           prefabsDelta: prefabsUpsert ? { upsert: prefabsUpsert } : undefined,
         };
@@ -366,10 +366,10 @@ export class DevConfigPersistence {
       prefabs: prefabManager.getAll().map(serializePrefab) as any,
       ...(persistedAffected.length > 0
         ? {
-            objectsDelta: {
-              upsert: persistedAffected.map(serializeGameObject),
-            },
-          }
+          objectsDelta: {
+            upsert: persistedAffected.map(serializeGameObject),
+          },
+        }
         : {}),
       player: isDefaultPlayer ? serializeCharacter(prefab.archetype as Character) : undefined,
     };
@@ -432,10 +432,10 @@ export class DevConfigPersistence {
       prefabs: prefabManager.getAll().map(serializePrefab) as any,
       ...(persistedAffected.length > 0
         ? {
-            objectsDelta: {
-              upsert: persistedAffected.map(serializeGameObject),
-            },
-          }
+          objectsDelta: {
+            upsert: persistedAffected.map(serializeGameObject),
+          },
+        }
         : {}),
       player: isDefaultPlayer ? serializeCharacter(prefab.archetype as Character) : undefined,
     };
@@ -542,7 +542,7 @@ export class DevConfigPersistence {
     panel.showSaveToast(`🗑️ Permanently removed ${spawnerName} Spawner from project file!`);
   }
 
-    public static async saveControlSchema(
+  public static async saveControlSchema(
     panel: DevPanel | null,
     char: Character,
     schema: ControlSchema,
@@ -945,6 +945,7 @@ export class DevConfigPersistence {
       const preservedCtrlType = c.controllerType;
       const preservedPrefabId = c.prefabId;
 
+      c.resetTransientControlState();
       c.isDying = false;
       (c as any).isAwaitingRespawn = false;
       c.hasDiedAwaitingNewPickup = false;

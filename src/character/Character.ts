@@ -309,6 +309,12 @@ export class Character extends GameObject {
       return this.locomotionStanceModule.activeMode;
     }
     if (this._internalLocomotionMode) {
+      if (this._internalLocomotionMode === "roll" && !this.rollMovementModule) {
+        return "walk";
+      }
+      if (this._internalLocomotionMode === "fly" && !this.flightModule) {
+        return "walk";
+      }
       return this._internalLocomotionMode;
     }
     if (this.rollMovementModule && !this.walkingModule) {
@@ -756,6 +762,60 @@ export class Character extends GameObject {
   }
 
   /**
+   * Resets transient locomotion stance, cursor-steer, flight, telekinesis, and combat states
+   * when switching prefabs, respawning, removing a player, or resetting the game.
+   */
+  public resetTransientControlState(): void {
+    this._internalLocomotionMode = "walk";
+    this.isCursorModeActive = false;
+    this.isSteeringCursor = false;
+    this.isBraking = false;
+    this.isActivelyWalking = false;
+    this.isClimbing = false;
+    this.isClimbInputHeld = false;
+    this.setSprinting(false);
+    this.isFlightAscendHeld = false;
+    this.isFlightDescendHeld = false;
+    this.hasFlightControlBlock = false;
+    (this as any)._flightAutoGroundedOff = false;
+
+    if (this.telekineticTarget) {
+      TelekinesisCapability.releaseTarget(this);
+    }
+    if (this.telekinesedBy) {
+      TelekinesisCapability.releaseTarget(this.telekinesedBy);
+    }
+    this.telekinesedBy = null;
+    this.isTelekineticObjectControl = false;
+    this.isTelekineticElevationControl = false;
+    this.telekineticFrozenPos = null;
+    this.telekineticAimPos = null;
+
+    this.isLaserAiming = false;
+    this.isLaserFiring = false;
+    this.isVomitAiming = false;
+    this.isVomitRequested = false;
+    this.activeTrajectory = null;
+    (this as any)._prevSteerCursorActive = false;
+    (this as any)._throwRequiresFreshPress = false;
+
+    if (this.walkingModule) {
+      this.walkingModule.isBrakingPlanned = false;
+      this.walkingModule.wasMovingLastTick = false;
+    }
+    if (this.flightModule) {
+      this.flightModule.isActivelyFlying = false;
+      this.flightModule.appliedWaveVx = 0;
+      this.flightModule.appliedWaveVy = 0;
+      this.flightModule.appliedWaveVz = 0;
+      this.flightModule.appliedWaveOffsetZ = 0;
+    }
+    if (this.locomotionStanceModule) {
+      this.locomotionStanceModule.isRollDisabledByWalkStance = false;
+    }
+  }
+
+  /**
    * Updates character facing direction:
    * Faces in the direction the player is aiming. If not aiming (or no aim function),
    * faces in the direction the player INTENDS to move (movement input), not post-collision velocity.
@@ -1119,6 +1179,7 @@ export class Character extends GameObject {
             playerId: this.playerId,
             initialPrefabId: this.prefabId ?? undefined,
             onSelect: (chosenPrefabId: string) => {
+              this.resetTransientControlState();
               const prefab = prefabManager.get(chosenPrefabId);
               if (prefab && prefab.archetype instanceof Character) {
                 const config = serializeCharacter(prefab.archetype);

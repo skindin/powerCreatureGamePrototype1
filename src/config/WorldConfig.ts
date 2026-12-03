@@ -1565,6 +1565,7 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
 
   if (config.hasLocomotionStance === false) {
     char.locomotionStanceModule = null;
+    (char as any)._internalLocomotionMode = "walk";
   } else if (config.locomotionStanceModule || config.hasLocomotionStance === true) {
     if (!char.locomotionStanceModule) {
       char.locomotionStanceModule = new LocomotionStanceModule({
@@ -1587,6 +1588,8 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
         }
       }
     }
+    char.locomotionStanceModule.isRollDisabledByWalkStance = false;
+    (char as any)._internalLocomotionMode = char.locomotionStanceModule.activeMode;
   }
 
   if (config.hasDamageSolverModule === false) {
@@ -1627,6 +1630,8 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
 
   if (config.hasFlight === false) {
     char.flightModule = null;
+    (char as any)._flightAutoGroundedOff = false;
+    char.hasFlightControlBlock = false;
   } else if (config.flightModule || config.hasFlight === true) {
     if (!char.flightModule) {
       char.flightModule = new FlightModule(config.flightModule ?? { enabled: true });
@@ -1647,6 +1652,8 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
 
   if (config.hasTelekinesis === false) {
     char.telekinesisModule = null;
+    char.isTelekineticObjectControl = false;
+    char.isTelekineticElevationControl = false;
   } else if (config.telekinesisModule || config.hasTelekinesis === true) {
     if (!char.telekinesisModule) {
       char.telekinesisModule = new TelekinesisModule(config.telekinesisModule ?? { enabled: true });

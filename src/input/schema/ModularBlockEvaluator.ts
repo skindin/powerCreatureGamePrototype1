@@ -452,7 +452,7 @@ export class ModularBlockEvaluator {
         : walkBlockForPreEval
     ) as (WalkSprintControlBlock | RollMovementControlBlock) | undefined;
     if (locoBlock) {
-      if (locoBlock.mode === "analogStick") {
+      if (locoBlock.mode === "analogStick" || (locoBlock.mode === "wasd" && !execCtx.gamepadStates)) {
         isSteerCursorActive = false;
         char.isCursorModeActive = false;
         char.isSteeringCursor = false;
@@ -1368,7 +1368,7 @@ export class ModularBlockEvaluator {
           const gpLeftStick = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(0, "LeftStick");
           const fwdActive = isSlotActive(b.forwardTrigger, "hold", false, b.id, "locomotion.forwardDrive");
 
-          if (isSteerCursorActive) {
+          if (isSteerCursorActive && (Boolean(execCtx.gamepadStates) || b.mode !== "wasd")) {
             if (b.cursorSteerMode === "whenHoldingButton") {
               claimSlot(b.cursorSteerTrigger, b.id, "locomotion.cursorSteer", false);
             }

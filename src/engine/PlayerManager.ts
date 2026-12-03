@@ -419,6 +419,7 @@ export class PlayerManager {
       });
     }
 
+    char.resetTransientControlState();
     if (targetPrefab && targetPrefab.archetype instanceof Character) {
       const config = serializeCharacter(targetPrefab.archetype);
       applyCharacterConfig(char, config);
@@ -568,6 +569,7 @@ export class PlayerManager {
     if (!entry) return;
 
     entry.character.cleanupBeforeRemoval();
+    entry.character.resetTransientControlState();
     entry.character.velocity.x = 0;
     entry.character.velocity.y = 0;
 
@@ -708,6 +710,7 @@ export class PlayerManager {
     if (!entry) return;
 
     entry.character.cleanupBeforeRemoval();
+    entry.character.resetTransientControlState();
     entry.character.velocity.x = 0;
     entry.character.velocity.y = 0;
 
