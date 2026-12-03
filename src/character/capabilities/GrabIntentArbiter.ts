@@ -36,6 +36,10 @@ export class GrabIntentArbiter {
       return false;
     }
     if (
+      character.isDying ||
+      (character as any).isAwaitingRespawn ||
+      (obj as any).isDying ||
+      (obj as any).isAwaitingRespawn ||
       obj === character ||
       obj === character.heldObject ||
       obj === character.grappledTarget ||
@@ -128,7 +132,15 @@ export class GrabIntentArbiter {
     target: GameObject,
     wallHeight: number = 1.0
   ): { success: boolean; mode: "pickup" | "grapple" | "telekinesis" | "none" } {
-    if (character.heldObject || character.grappledTarget || character.telekineticTarget) {
+    if (
+      character.isDying ||
+      (character as any).isAwaitingRespawn ||
+      (target as any).isDying ||
+      (target as any).isAwaitingRespawn ||
+      character.heldObject ||
+      character.grappledTarget ||
+      character.telekineticTarget
+    ) {
       return { success: false, mode: "none" };
     }
 

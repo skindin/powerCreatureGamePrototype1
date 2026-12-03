@@ -761,7 +761,8 @@ export class PlayerManager {
     // 1. Keyboard & Mouse Input Capture (Fully Schema-Driven via kSchema)
     const kEntry = this.players.get("keyboard");
     const isUnassignedKeyboard = !kEntry && this.players.size === 0 && input.isKeyboardActive && !input.isKeyboardSuspended;
-    if ((kEntry || isUnassignedKeyboard) && !input.isKeyboardSuspended) {
+    const kCharCheck = kEntry ? kEntry.character : this.baseCharacter;
+    if ((kEntry || isUnassignedKeyboard) && !input.isKeyboardSuspended && !kCharCheck.isDying && !(kCharCheck as any).isAwaitingRespawn) {
       const kChar = kEntry ? kEntry.character : this.baseCharacter;
       const kSchema = ControlsInspector.getActiveSchema(kChar);
       const isHolding = kChar.heldObject !== null || Boolean(kChar.grappledTarget) || Boolean(kChar.telekineticTarget);
@@ -1084,6 +1085,7 @@ export class PlayerManager {
       if (!slot || !slot.connected) continue;
 
       const cChar = entry.character;
+      if (cChar.isDying || (cChar as any).isAwaitingRespawn) continue;
       const gpSchema = ControlsInspector.getActiveSchema(cChar);
       const isCharHolding = cChar.heldObject !== null || Boolean(cChar.grappledTarget) || Boolean(cChar.telekineticTarget);
       const isCharHoldingConsumable = Boolean(cChar.canConsumeHeldObject ? cChar.canConsumeHeldObject() : false);
@@ -1208,6 +1210,23 @@ export class PlayerManager {
       const entry = this.players.get(playerId);
       const char = entry ? entry.character : (this.players.size === 0 && playerId === "keyboard" ? this.baseCharacter : null);
       if (!char) continue;
+      if (char.isDying || (char as any).isAwaitingRespawn) {
+        char.velocity.x = 0;
+        char.velocity.y = 0;
+        char.verticalVelocity = 0;
+        this.lastHeldObjectIds.set(char.id, null);
+        continue;
+      }
+      if ((char as any)._justRespawnedSuppressGrab) {
+        (char as any)._justRespawnedSuppressGrab = false;
+        this.lastHeldObjectIds.set(char.id, null);
+        const gState = this.getGrabSuppressionState(char.id);
+        gState.grabSuppressed = true;
+        gState.mouseGrabSuppressed = true;
+        gState.keyEGrabSuppressed = true;
+        gState.rtGrabSuppressed = true;
+        gState.bGrabSuppressed = true;
+      }
       if (input.draggedEntity === char) {
         char.velocity.x = 0;
         char.velocity.y = 0;

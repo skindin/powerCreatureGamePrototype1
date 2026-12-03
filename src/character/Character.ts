@@ -836,6 +836,7 @@ export class Character extends GameObject {
     this.activeTrajectory = null;
     (this as any)._prevSteerCursorActive = false;
     (this as any)._throwRequiresFreshPress = false;
+    this.releaseAllGrabs();
 
     if (this.walkingModule) {
       this.walkingModule.isBrakingPlanned = false;
@@ -1190,32 +1191,63 @@ export class Character extends GameObject {
   }
 
   /**
+   * Releases all outgoing and incoming grabs (heldObject, grappledTarget, telekineticTarget,
+   * heldBy, grappledBy, telekinesedBy) and clears item-use state. Used on death, prefab switch, and respawn.
+   */
+  public releaseAllGrabs(arena?: Arena): void {
+    if (this.heldObject) {
+      const held = this.heldObject;
+      const dropPos = arena
+        ? this.calculateHeldObjectPosition(arena)
+        : { x: this.position.x, y: this.position.y, z: this.position.z };
+      held.position.x = dropPos.x;
+      held.position.y = dropPos.y;
+      held.position.z = dropPos.z;
+      held.velocity.x = 0;
+      held.velocity.y = 0;
+      held.verticalVelocity = 0;
+      held.wakeUp();
+      held.isHeld = false;
+      held.heldBy = null;
+      this.heldObject = null;
+    }
+    if (this.grappledTarget) {
+      GrappleCapability.releaseGrapple(this);
+    }
+    if (this.telekineticTarget) {
+      TelekinesisCapability.releaseTarget(this);
+    }
+    if (this.isHeld || this.heldBy) {
+      if (this.heldBy instanceof Character && this.heldBy.heldObject === this) {
+        this.heldBy.heldObject = null;
+      }
+      this.isHeld = false;
+      this.heldBy = null;
+    }
+    if (this.grappledBy) {
+      GrappleCapability.releaseGrapple(this.grappledBy);
+      this.grappledBy = null;
+    }
+    if (this.telekinesedBy) {
+      TelekinesisCapability.releaseTarget(this.telekinesedBy);
+      this.telekinesedBy = null;
+    }
+    this.isUsingItem = false;
+    this.eatRateWatts = 0;
+    this.activeTrajectory = null;
+    (this as any)._pendingConsumeAfterGrab = false;
+    (this as any)._pendingConsumeTargetId = null;
+    (this as any)._isConsumeToggledOn = false;
+    (this as any)._toggledConsumeItemId = null;
+  }
+
+  /**
    * Primary entry point for dying and respawning.
    */
   public dieAndRespawn(_arena?: Arena, explicitPos?: { x: number; y: number; z?: number }): void {
     if (this.isDying) return;
 
-    if (this.heldObject) {
-      if (_arena) {
-        const dropPos = this.calculateHeldObjectPosition(_arena);
-        this.heldObject.position.x = dropPos.x;
-        this.heldObject.position.y = dropPos.y;
-        this.heldObject.position.z = dropPos.z;
-      } else {
-        this.heldObject.position.x = this.position.x;
-        this.heldObject.position.y = this.position.y;
-        this.heldObject.position.z = this.position.z;
-      }
-      this.heldObject.velocity.x = 0;
-      this.heldObject.velocity.y = 0;
-      this.heldObject.verticalVelocity = 0;
-      this.heldObject.isHeld = false;
-      this.heldObject.heldBy = null;
-      this.heldObject = null;
-    }
-    if (this.telekineticTarget) {
-      TelekinesisCapability.releaseTarget(this);
-    }
+    this.releaseAllGrabs(_arena);
     this.hasDiedAwaitingNewPickup = true;
     this.velocity = { x: 0, y: 0 };
     this.verticalVelocity = 0;
@@ -1273,6 +1305,9 @@ export class Character extends GameObject {
   }
 
   private performRespawn(_arena?: Arena, explicitPos?: { x: number; y: number; z?: number }): void {
+    this.releaseAllGrabs(_arena);
+    this.hasDiedAwaitingNewPickup = true;
+    (this as any)._justRespawnedSuppressGrab = true;
     if (this.playerColor) {
       this.color = this.playerColor;
     } else if (this.color) {

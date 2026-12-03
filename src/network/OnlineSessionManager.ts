@@ -290,7 +290,7 @@ export class OnlineSessionManager {
           ev.winnerPlayerId === localChar.serverCharId ||
           (this.client.clientId !== null && (ev.winnerPlayerId === this.client.clientId || ev.winnerPlayerId === `${this.client.clientId}:${p.id}`));
 
-        if (matchesWinner) {
+        if (matchesWinner && !localChar.isDying && !(localChar as any).isAwaitingRespawn && !localChar.hasDiedAwaitingNewPickup) {
           // Confirm local possession of winning object
           const targetObj = this.gameLoop.objects.find((o) => o.id === ev.targetObjectId);
           if (targetObj) {
@@ -348,6 +348,9 @@ export class OnlineSessionManager {
     }
 
     if (localWinnerChar) {
+      if (localWinnerChar.isDying || (localWinnerChar as any).isAwaitingRespawn) {
+        return;
+      }
       // Local client won the grab contest!
       localWinnerChar.pickupModule?.pickup(localWinnerChar, targetObj);
       localWinnerChar.heldObject = targetObj;
@@ -375,7 +378,7 @@ export class OnlineSessionManager {
                c.id === winnerId ||
                (winnerId.includes(":") && c.playerId === winnerId.split(":")[1])
       );
-      if (remWinner) {
+      if (remWinner && !remWinner.isDying && !(remWinner as any).isAwaitingRespawn) {
         remWinner.heldObject = targetObj;
         targetObj.isHeld = true;
         targetObj.heldBy = remWinner;
@@ -498,13 +501,7 @@ export class OnlineSessionManager {
       this.gameLoop?.interpolator.clearEntity(info.localPlayerId);
 
       // Release any object falsely carried over from local sandbox
-      if (targetChar.heldObject) {
-        const held = targetChar.heldObject;
-        held.isHeld = false;
-        held.heldBy = null;
-        held.wakeUp();
-        targetChar.heldObject = null;
-      }
+      targetChar.releaseAllGrabs(this.gameLoop?.arena);
     }
 
     if (p) {
