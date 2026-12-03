@@ -3001,7 +3001,26 @@ export class ControlsInspector {
                 </div>
               </div>
             </div>
-            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Gun & Item-Select Mode")}
+            ${this.renderControllerAimSettings(
+              b.id,
+              "aimInputModeOverride",
+              b.aimInputModeOverride,
+              "cursorPresetId",
+              b.cursorPresetId,
+              "rawVectorPresetId",
+              b.rawVectorPresetId,
+              "Item Selection Input Mode"
+            )}
+            ${this.renderControllerAimSettings(
+              b.id,
+              "gunAimInputModeOverride",
+              b.gunAimInputModeOverride,
+              "gunCursorPresetId",
+              b.gunCursorPresetId,
+              "gunRawVectorPresetId",
+              b.gunRawVectorPresetId,
+              "Gun / Weapon Aiming Mode"
+            )}
           </div>
         `;
       }
@@ -5560,7 +5579,7 @@ export class ControlsInspector {
           const field = el.dataset.field;
           const block = blocks.find((b) => b.id === bId) as any;
           if (block && field) {
-            block[field] = el.value || undefined;
+            block[field] = el.value;
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

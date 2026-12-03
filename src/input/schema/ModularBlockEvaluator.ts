@@ -851,8 +851,14 @@ export class ModularBlockEvaluator {
 
     // Determine if any aiming/throwing/laser/vomit/telekinesis state is active this frame
     const throwControlBlock = blocks.find((blk) => blk.enabled && blk.type === "throw") as ThrowControlBlock | undefined;
+    const isHoldingGunWithoutThrowOverride = Boolean(
+      ((char.heldObject?.gunModule && char.heldObject.gunModule.enabled) ||
+        (isTkObjectControlNow && char.telekineticTarget?.gunModule && char.telekineticTarget.gunModule.enabled)) &&
+      !isGunThrowOverrideHeldPreEval
+    );
     const isThrowSlotAimingNow = Boolean(
       throwControlBlock &&
+      !isHoldingGunWithoutThrowOverride &&
       (char.heldObject || isTkObjectControlNow || char.grappledTarget) &&
       (
         (throwControlBlock.mode === "chargeAndRelease" && isSlotActive(throwControlBlock.chargeTrigger, "hold", false, throwControlBlock.id, "check")) ||
@@ -932,6 +938,11 @@ export class ModularBlockEvaluator {
       isSlotActive(meleeBlockForMode.punch, "down", false, meleeBlockForMode.id, "check")
     );
     const isTkHoldingObjNow = Boolean(char.telekineticTarget && !char.heldObject && !char.grappledTarget);
+    const isHoldingGunForAimPreEval = Boolean(
+      char.heldObject?.gunModule &&
+      char.heldObject.gunModule.enabled &&
+      !isGunThrowOverrideHeldPreEval
+    );
     const isThrowOrShoveActivePreEval = Boolean(
       isThrowSlotAimingNow ||
       char.isChargingThrow ||
@@ -970,14 +981,14 @@ export class ModularBlockEvaluator {
         if (tkObjOverride !== "inherit") {
           activeModeOverride = tkObjOverride;
         } else if (isTkGunControlPreEval) {
-          activeModeOverride = itemBlockForTk?.aimInputModeOverride ?? "inherit";
+          activeModeOverride = itemBlockForTk?.gunAimInputModeOverride ?? "inherit";
         } else {
           activeModeOverride = throwBlockForPreEval?.aimInputModeOverride ?? "inherit";
         }
         activeCursorPresetId = tkControlBlock?.objectCursorPresetId
-          || (isTkGunControlPreEval ? itemBlockForTk?.cursorPresetId : throwBlockForPreEval?.cursorPresetId);
+          || (isTkGunControlPreEval ? itemBlockForTk?.gunCursorPresetId : throwBlockForPreEval?.cursorPresetId);
         activeRawVectorPresetId = tkControlBlock?.objectRawVectorPresetId
-          || (isTkGunControlPreEval ? itemBlockForTk?.rawVectorPresetId : throwBlockForPreEval?.rawVectorPresetId);
+          || (isTkGunControlPreEval ? itemBlockForTk?.gunRawVectorPresetId : throwBlockForPreEval?.rawVectorPresetId);
       } else if (isTkHoldingObjNow) {
         activeModeOverride = tkControlBlock?.aimInputModeOverride ?? "cursor";
         activeCursorPresetId = tkControlBlock?.cursorPresetId;
@@ -992,10 +1003,10 @@ export class ModularBlockEvaluator {
           activeCursorPresetId = throwBlockForPreEval?.cursorPresetId;
           activeRawVectorPresetId = throwBlockForPreEval?.rawVectorPresetId;
         }
-      } else if (isFireWeaponDownPreEval && activeGunObjPreEval) {
-        activeModeOverride = itemBlockForTk?.aimInputModeOverride ?? "inherit";
-        activeCursorPresetId = itemBlockForTk?.cursorPresetId;
-        activeRawVectorPresetId = itemBlockForTk?.rawVectorPresetId;
+      } else if ((isFireWeaponDownPreEval && activeGunObjPreEval) || (isHoldingGunForAimPreEval && !isMeleePreEval)) {
+        activeModeOverride = itemBlockForTk?.gunAimInputModeOverride ?? "inherit";
+        activeCursorPresetId = itemBlockForTk?.gunCursorPresetId;
+        activeRawVectorPresetId = itemBlockForTk?.gunRawVectorPresetId;
       } else if (isMeleePreEval) {
         activeModeOverride = meleeBlockForMode?.aimInputModeOverride ?? "inherit";
         activeCursorPresetId = meleeBlockForMode?.cursorPresetId;

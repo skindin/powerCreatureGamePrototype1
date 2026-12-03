@@ -496,6 +496,9 @@ export interface ItemInteractionControlBlock extends ControlBlockBase {
   aimInputModeOverride?: ControllerAimModeOverride;
   cursorPresetId?: string;
   rawVectorPresetId?: string;
+  gunAimInputModeOverride?: ControllerAimModeOverride;
+  gunCursorPresetId?: string;
+  gunRawVectorPresetId?: string;
 }
 
 export interface FacingControlBlock extends ControlBlockBase {
