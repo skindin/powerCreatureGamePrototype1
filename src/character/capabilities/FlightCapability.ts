@@ -444,7 +444,8 @@ export class FlightCapability {
 
     const isAnchoredNow = heightAboveSurface <= mod.getGroundAnchorRange(reg) + 0.05;
     const canSustainHover = isAnchoredNow && actualAz > 0.01 && (!checksEnergy || hoverScale > 0.0001 || extraScale > 0.0001);
-    mod.isActivelyFlying = Boolean(isAirborne && canSustainHover);
+    const hasFlightPower = !checksEnergy || hoverScale > 0.0001 || extraScale > 0.0001 || plan.rawDemandedWatts <= 0.01;
+    mod.isActivelyFlying = Boolean(isAnchoredNow && hasFlightPower && (isAirborne || (plan.isFlyingActive && actualAz > 0.01)));
     if (instability > 0.001 && isAirborne && canSustainHover) {
       mod.oscillationPhase += safeDt * (1.25 + instability * 1.15);
       const p = mod.oscillationPhase;

@@ -518,6 +518,51 @@ export class EntityPass {
     }
   }
 
+  private static _lastPsychokineticDrawMs: number = 0;
+  private static _auraFadeStates: Map<
+    string,
+    {
+      alpha: number;
+      entity: GameObject;
+      x: number;
+      y: number;
+      radiusPx: number;
+      instability: number;
+      seed: number;
+    }
+  > = new Map();
+  private static _tkStreamFadeStates: Map<
+    string,
+    {
+      alpha: number;
+      char: Character;
+      target: GameObject;
+      sx: number;
+      sy: number;
+      tx: number;
+      ty: number;
+      startSpread: number;
+      endSpread: number;
+      instability: number;
+      seed: number;
+    }
+  > = new Map();
+  private static _flightStreamFadeStates: Map<
+    string,
+    {
+      alpha: number;
+      char: Character;
+      sx: number;
+      sy: number;
+      gx: number;
+      gy: number;
+      startSpread: number;
+      endSpread: number;
+      instability: number;
+      seed: number;
+    }
+  > = new Map();
+
   private static hashEntitySeed(id: string): number {
     let h = 2166136261;
     for (let i = 0; i < id.length; i++) {
@@ -541,12 +586,17 @@ export class EntityPass {
     radiusPx: number,
     instability: number,
     nowSec: number,
-    seed: number
+    seed: number,
+    intensityAlpha: number = 1.0
   ): void {
+    const clampedAlpha = Math.max(0, Math.min(1, intensityAlpha));
+    if (clampedAlpha <= 0.005) return;
+
     const phase = seed * Math.PI * 2;
     const segs = 36;
 
     ctx.save();
+    ctx.globalAlpha = clampedAlpha;
     ctx.shadowColor = "rgba(168, 85, 247, 0.78)";
     ctx.shadowBlur = 10;
 
@@ -629,8 +679,11 @@ export class EntityPass {
     count: number,
     instability: number,
     nowSec: number,
-    seed: number
+    seed: number,
+    intensityAlpha: number = 1.0
   ): void {
+    const clampedIntensity = Math.max(0, Math.min(1, intensityAlpha));
+    if (clampedIntensity <= 0.005) return;
     const dx = ex - sx;
     const dy = ey - sy;
     const len = Math.hypot(dx, dy);
@@ -668,8 +721,8 @@ export class EntityPass {
 
       const speed = 0.65 + h1 * 0.55;
       const u = (nowSec * speed + h2 + i / count) % 1.0;
-      const alpha = Math.sin(u * Math.PI) * 0.92;
-      if (alpha <= 0.03) continue;
+      const alpha = Math.sin(u * Math.PI) * 0.92 * clampedIntensity;
+      if (alpha <= 0.02) continue;
 
       const head = sampleAt(u, h1, h2, h3, h4);
       const tailU = Math.max(0, u - 0.045);
@@ -699,7 +752,8 @@ export class EntityPass {
 
   /**
    * Draws wavy psychokinetic auras and stray flowing particles for active telekinesis and flight.
-   * Deduplicates per entity so a character who is both flying and using telekinesis only gets one aura.
+   * Smoothly fades in and out, deduplicates per entity (one aura even if both flying and using telekinesis),
+   * and omits ground-projected ring graphics.
    */
   public static drawTelekinesisTethers(
     ctx: CanvasRenderingContext2D,
@@ -711,8 +765,34 @@ export class EntityPass {
   ): void {
     const useHover = viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both";
     const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;
-    const nowSec = performance.now() * 0.001;
-    const drawnAuraEntities = new Set<GameObject>();
+    const nowMs = performance.now();
+    const nowSec = nowMs * 0.001;
+    const dtSec = EntityPass._lastPsychokineticDrawMs > 0
+      ? Math.max(0, Math.min(0.05, (nowMs - EntityPass._lastPsychokineticDrawMs) / 1000))
+      : 1 / 60;
+    EntityPass._lastPsychokineticDrawMs = nowMs;
+
+    const fadeInRate = 4.5;
+    const fadeOutRate = 4.0;
+    const activeAuraIds = new Set<string>();
+    const activeTkStreamIds = new Set<string>();
+    const activeFlightStreamIds = new Set<string>();
+
+    const computeSurfaceBelow = (char: Character, charEffPos: { x: number; y: number; z: number }): number => {
+      let surfaceZ = Math.max(0, char.supportingSurfaceHeight ?? 0, char.standingWall ? (arena?.wallHeight ?? 1.0) : 0);
+      if (arena) {
+        const zTol = charEffPos.z + 0.25;
+        const rCheck = char.hasCollider ? char.colliderRadius : (char.colliderModule?.radius ?? 0.35);
+        for (const wall of arena.walls) {
+          if (wall.wallHeight > surfaceZ && wall.wallHeight <= zTol) {
+            if (arena.testWallOverlap(charEffPos.x, charEffPos.y, rCheck, wall)) {
+              surfaceZ = wall.wallHeight;
+            }
+          }
+        }
+      }
+      return surfaceZ;
+    };
 
     for (const char of characters) {
       const target = char.telekineticTarget;
@@ -744,11 +824,18 @@ export class EntityPass {
           : 1.0 - flStability
       );
 
-      // Draw wavy aura around character ONCE (deduplicated across flight + telekinesis)
-      if (!drawnAuraEntities.has(char)) {
-        drawnAuraEntities.add(char);
-        EntityPass.drawWavyAura(ctx, cx, cy, charRadiusPx, combinedInstability, nowSec, charSeed);
-      }
+      // Register character aura ONCE (deduplicated across flight + telekinesis)
+      activeAuraIds.add(char.id);
+      const prevCharAura = EntityPass._auraFadeStates.get(char.id);
+      EntityPass._auraFadeStates.set(char.id, {
+        alpha: prevCharAura ? prevCharAura.alpha : 0,
+        entity: char,
+        x: cx,
+        y: cy,
+        radiusPx: charRadiusPx,
+        instability: combinedInstability,
+        seed: charSeed,
+      });
 
       // 1. Telekinesis effect: wavy aura around target + stray particles from character -> target
       if (target) {
@@ -761,43 +848,38 @@ export class EntityPass {
         const targetSeed = EntityPass.hashEntitySeed(target.id || "target");
         const tkInstability = Math.max(0, 1.0 - tkStability);
 
-        if (!drawnAuraEntities.has(target)) {
-          drawnAuraEntities.add(target);
-          EntityPass.drawWavyAura(ctx, tx, ty, targetRadiusPx, tkInstability, nowSec, targetSeed);
-        }
+        activeAuraIds.add(target.id);
+        const prevTargetAura = EntityPass._auraFadeStates.get(target.id);
+        EntityPass._auraFadeStates.set(target.id, {
+          alpha: prevTargetAura ? prevTargetAura.alpha : 0,
+          entity: target,
+          x: tx,
+          y: ty,
+          radiusPx: targetRadiusPx,
+          instability: tkInstability,
+          seed: targetSeed,
+        });
 
-        const distPx = Math.hypot(tx - cx, ty - cy);
-        const particleCount = Math.max(8, Math.min(18, Math.round(distPx / 20)));
-        EntityPass.drawStrayParticleStream(
-          ctx,
-          cx,
-          cy,
+        activeTkStreamIds.add(char.id);
+        const prevTkStream = EntityPass._tkStreamFadeStates.get(char.id);
+        EntityPass._tkStreamFadeStates.set(char.id, {
+          alpha: prevTkStream ? prevTkStream.alpha : 0,
+          char,
+          target,
+          sx: cx,
+          sy: cy,
           tx,
           ty,
-          charRadiusPx * 0.45,
-          targetRadiusPx * 0.5,
-          particleCount,
-          tkInstability,
-          nowSec,
-          charSeed + targetSeed
-        );
+          startSpread: charRadiusPx * 0.45,
+          endSpread: targetRadiusPx * 0.5,
+          instability: tkInstability,
+          seed: charSeed + targetSeed,
+        });
       }
 
-      // 2. Flight effect: stray particles flowing downward from character -> ground below + subtle ground ripple
+      // 2. Flight effect: stray particles flowing downward from character -> ground below (no ground ring)
       if (isFlying) {
-        let surfaceZ = Math.max(0, char.supportingSurfaceHeight ?? 0, char.standingWall ? (arena?.wallHeight ?? 1.0) : 0);
-        if (arena) {
-          const zTol = charEffPos.z + 0.25;
-          const rCheck = char.hasCollider ? char.colliderRadius : (char.colliderModule?.radius ?? 0.35);
-          for (const wall of arena.walls) {
-            if (wall.wallHeight > surfaceZ && wall.wallHeight <= zTol) {
-              if (arena.testWallOverlap(charEffPos.x, charEffPos.y, rCheck, wall)) {
-                surfaceZ = wall.wallHeight;
-              }
-            }
-          }
-        }
-
+        const surfaceZ = computeSurfaceBelow(char, charEffPos);
         const gx = cx;
         const rawGy = hoverScale > 0.001
           ? (charEffPos.y - charVy - surfaceZ * hoverScale) * ppu
@@ -805,44 +887,123 @@ export class EntityPass {
         const gy = Math.max(cy + charRadiusPx * 0.9, rawGy);
         const flInstability = Math.max(0, 1.0 - flStability);
 
-        // Subtle flattened wavy ground-push ripple where telekinetic lift meets the surface
-        ctx.save();
-        ctx.beginPath();
-        const rippleSegs = 28;
-        const rxBase = charRadiusPx * 0.95;
-        const ryBase = rxBase * 0.42;
-        for (let i = 0; i < rippleSegs; i++) {
-          const theta = (i / rippleSegs) * Math.PI * 2;
-          const wobble = 1.0 + Math.sin(theta * 4 + nowSec * 5.0 + charSeed * 6.28) * (0.1 + flInstability * 0.14);
-          const px = gx + Math.cos(theta) * rxBase * wobble;
-          const py = gy + Math.sin(theta) * ryBase * wobble;
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-        ctx.strokeStyle = "rgba(192, 132, 252, 0.48)";
-        ctx.lineWidth = 1.6;
-        ctx.shadowColor = "rgba(168, 85, 247, 0.7)";
-        ctx.shadowBlur = 7;
-        ctx.stroke();
-        ctx.restore();
-
-        const flightDistPx = Math.hypot(gx - cx, gy - cy);
-        const flightParticleCount = Math.max(6, Math.min(14, Math.round(flightDistPx / 16)));
-        EntityPass.drawStrayParticleStream(
-          ctx,
-          cx,
-          cy + charRadiusPx * 0.2,
+        activeFlightStreamIds.add(char.id);
+        const prevFlightStream = EntityPass._flightStreamFadeStates.get(char.id);
+        EntityPass._flightStreamFadeStates.set(char.id, {
+          alpha: prevFlightStream ? prevFlightStream.alpha : 0,
+          char,
+          sx: cx,
+          sy: cy + charRadiusPx * 0.2,
           gx,
           gy,
-          charRadiusPx * 0.45,
-          charRadiusPx * 0.85,
-          flightParticleCount,
-          flInstability,
-          nowSec,
-          charSeed + 0.37
-        );
+          startSpread: charRadiusPx * 0.45,
+          endSpread: charRadiusPx * 0.85,
+          instability: flInstability,
+          seed: charSeed + 0.37,
+        });
       }
+    }
+
+    // Advance & render all wavy auras (with smooth fade-in / fade-out)
+    for (const [id, st] of EntityPass._auraFadeStates.entries()) {
+      if (activeAuraIds.has(id)) {
+        st.alpha = Math.min(1, st.alpha + dtSec * fadeInRate);
+      } else {
+        st.alpha = Math.max(0, st.alpha - dtSec * fadeOutRate);
+        if (st.alpha <= 0.005) {
+          EntityPass._auraFadeStates.delete(id);
+          continue;
+        }
+        const eff = getEffectiveObjectPosition(st.entity);
+        const evx = st.entity.visualOffset ? st.entity.visualOffset.x : 0;
+        const evy = st.entity.visualOffset ? st.entity.visualOffset.y : 0;
+        st.x = (eff.x - evx) * ppu;
+        st.y = (eff.y - evy - eff.z * hoverScale) * ppu;
+      }
+      const smoothAlpha = st.alpha * st.alpha * (3 - 2 * st.alpha);
+      EntityPass.drawWavyAura(ctx, st.x, st.y, st.radiusPx, st.instability, nowSec, st.seed, smoothAlpha);
+    }
+
+    // Advance & render all telekinesis stray particle streams
+    for (const [id, st] of EntityPass._tkStreamFadeStates.entries()) {
+      if (activeTkStreamIds.has(id)) {
+        st.alpha = Math.min(1, st.alpha + dtSec * fadeInRate);
+      } else {
+        st.alpha = Math.max(0, st.alpha - dtSec * fadeOutRate);
+        if (st.alpha <= 0.005) {
+          EntityPass._tkStreamFadeStates.delete(id);
+          continue;
+        }
+        const ce = getEffectiveObjectPosition(st.char);
+        const cvx = st.char.visualOffset ? st.char.visualOffset.x : 0;
+        const cvy = st.char.visualOffset ? st.char.visualOffset.y : 0;
+        st.sx = (ce.x - cvx) * ppu;
+        st.sy = (ce.y - cvy - ce.z * hoverScale) * ppu;
+
+        const te = getEffectiveObjectPosition(st.target);
+        const tvx = st.target.visualOffset ? st.target.visualOffset.x : 0;
+        const tvy = st.target.visualOffset ? st.target.visualOffset.y : 0;
+        st.tx = (te.x - tvx) * ppu;
+        st.ty = (te.y - tvy - te.z * hoverScale) * ppu;
+      }
+      const smoothAlpha = st.alpha * st.alpha * (3 - 2 * st.alpha);
+      const distPx = Math.hypot(st.tx - st.sx, st.ty - st.sy);
+      const particleCount = Math.max(8, Math.min(18, Math.round(distPx / 20)));
+      EntityPass.drawStrayParticleStream(
+        ctx,
+        st.sx,
+        st.sy,
+        st.tx,
+        st.ty,
+        st.startSpread,
+        st.endSpread,
+        particleCount,
+        st.instability,
+        nowSec,
+        st.seed,
+        smoothAlpha
+      );
+    }
+
+    // Advance & render all flight downward stray particle streams
+    for (const [id, st] of EntityPass._flightStreamFadeStates.entries()) {
+      if (activeFlightStreamIds.has(id)) {
+        st.alpha = Math.min(1, st.alpha + dtSec * fadeInRate);
+      } else {
+        st.alpha = Math.max(0, st.alpha - dtSec * fadeOutRate);
+        if (st.alpha <= 0.005) {
+          EntityPass._flightStreamFadeStates.delete(id);
+          continue;
+        }
+        const ce = getEffectiveObjectPosition(st.char);
+        const cvx = st.char.visualOffset ? st.char.visualOffset.x : 0;
+        const cvy = st.char.visualOffset ? st.char.visualOffset.y : 0;
+        const rPx = Math.max(0.22, st.char.colliderRadius || 0.35) * ppu;
+        const cx = (ce.x - cvx) * ppu;
+        const cy = (ce.y - cvy - ce.z * hoverScale) * ppu;
+        const surfaceZ = computeSurfaceBelow(st.char, ce);
+        st.sx = cx;
+        st.sy = cy + rPx * 0.2;
+        st.gx = cx;
+        st.gy = Math.max(cy + rPx * 0.9, hoverScale > 0.001 ? (ce.y - cvy - surfaceZ * hoverScale) * ppu : cy + rPx * 1.4);
+      }
+      const smoothAlpha = st.alpha * st.alpha * (3 - 2 * st.alpha);
+      const flightDistPx = Math.hypot(st.gx - st.sx, st.gy - st.sy);
+      const flightParticleCount = Math.max(6, Math.min(14, Math.round(flightDistPx / 16)));
+      EntityPass.drawStrayParticleStream(
+        ctx,
+        st.sx,
+        st.sy,
+        st.gx,
+        st.gy,
+        st.startSpread,
+        st.endSpread,
+        flightParticleCount,
+        st.instability,
+        nowSec,
+        st.seed,
+        smoothAlpha
+      );
     }
   }
 
