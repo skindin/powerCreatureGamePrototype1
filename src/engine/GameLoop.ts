@@ -72,7 +72,9 @@ export class GameLoop {
   public targetTimeDilation = 1.0;
   public timeDilationLerpRate = 0.08;
   public latestClockSync: import("../server/ServerJitterBuffer.js").ClockSyncPacket | null = null;
-  public isPhysicsPaused = false;
+  public isPhysicsPaused = true;
+  private _hasRuntimeSpawned: boolean = false;
+  public onSimulationStateChanged?: () => void;
   public globalCollisionMode: CollisionMode = "dynamic";
   /** World physics conversion multiplier for converting absorbed impact shock to raw HP damage */
   public get worldCollisionDamageScale(): number {
@@ -120,6 +122,31 @@ export class GameLoop {
   }
   public set isPaused(val: boolean) {
     this.isPhysicsPaused = val;
+  }
+
+  public get hasSceneSpawnedAnything(): boolean {
+    return this._hasRuntimeSpawned || this.objects.some((o) => o.isRuntimeSpawned);
+  }
+
+  public markRuntimeSpawned(): void {
+    if (!this._hasRuntimeSpawned) {
+      this._hasRuntimeSpawned = true;
+      this.onSimulationStateChanged?.();
+    }
+  }
+
+  public resetRuntimeSpawnedFlag(): void {
+    this._hasRuntimeSpawned = false;
+    this.onSimulationStateChanged?.();
+  }
+
+  public setPhysicsPaused(paused: boolean): void {
+    this.isPhysicsPaused = paused;
+    if (!paused) {
+      this.lastTime = performance.now();
+      this.accumulator = 0;
+    }
+    this.onSimulationStateChanged?.();
   }
 
   public stepSingleTick(): void {
@@ -647,10 +674,20 @@ export class GameLoop {
       }
     }
 
-    // 3c. Update background scene spawners (periodic random item dispensing in offline mode)
+    // 3c. Update background scene spawners (periodic random item dispensing in offline mode when running)
     const isOnline = (this.primaryCharacter as any)?._isInOnlineMode === true;
-    if (!isOnline) {
-      sceneSpawnerManager.update(dt, this.arena, this.objects);
+    if (!isOnline && !this.isPhysicsPaused) {
+      const spawned = sceneSpawnerManager.update(dt, this.arena, this.objects);
+      if (spawned.length > 0) {
+        this.markRuntimeSpawned();
+        this.devPanel.updateSelectorOptions();
+        this.devPanel.renderScenePrefabs();
+      }
+    }
+
+    // Check if any runtime action (e.g. vomit, clone spawner) spawned an object this tick
+    if (!this._hasRuntimeSpawned && this.objects.some((o) => o.isRuntimeSpawned)) {
+      this.markRuntimeSpawned();
     }
 
     // 3d. Update active ballistic bullets and gun overheat cooldown

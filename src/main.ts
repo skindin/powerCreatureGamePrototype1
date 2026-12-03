@@ -307,8 +307,12 @@ async function bootstrap(): Promise<void> {
   });
 
   // 3. Initialize Initial Freebody Objects in unit coordinates (from worldConfig.json or createQuarryStones fallback)
-  const objects: GameObject[] = (worldConfig.objects && worldConfig.objects.length > 0)
-    ? worldConfig.objects.map((o: any) => deserializeGameObject(o))
+  const objects: GameObject[] = Array.isArray(worldConfig.objects)
+    ? worldConfig.objects.map((o: any) => {
+        const obj = deserializeGameObject(o);
+        obj.isRuntimeSpawned = false;
+        return obj;
+      })
     : createQuarryStones();
 
   // Synchronize initial entities with the arena walls so any entity placed on a wall starts at wall elevation (Layer 2)
@@ -329,7 +333,9 @@ async function bootstrap(): Promise<void> {
     getAllCharacters: getAllActiveCharacters,
     onSpawnObject: (newObj) => {
       arena.syncEntitiesWithWalls([newObj]);
-      objects.push(newObj);
+      if (!objects.includes(newObj)) {
+        objects.push(newObj);
+      }
       devPanel.updateSelectorOptions();
     },
     onDeleteObject: (targetObj) => {
@@ -427,6 +433,12 @@ async function bootstrap(): Promise<void> {
 
   devPanel.getGameLoop = () => gameLoop;
   devPanel.getRenderer = () => renderer;
+  gameLoop.onSimulationStateChanged = () => {
+    devPanel.updateSimulationControlsUI();
+    devPanel.updateSceneSaveButtonState();
+  };
+  devPanel.updateSimulationControlsUI();
+  devPanel.updateSceneSaveButtonState();
 
   (window as any).character = character;
   (window as any).devPanel = devPanel;
@@ -837,6 +849,7 @@ async function bootstrap(): Promise<void> {
 
       onlineHud?.classList.remove("hidden");
       onlineStatusPill?.classList.remove("hidden");
+      gameLoop?.setPhysicsPaused(false);
 
       onlineSession.connect();
     }

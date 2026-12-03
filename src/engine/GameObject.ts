@@ -71,6 +71,9 @@ export class GameObject {
   public isSleeping: boolean = false;
   public sleepTimer: number = 0; // Number of consecutive ticks with near-zero kinetic energy
 
+  /** True when created at runtime (by spawners, vomit, cloning, etc.) rather than loaded from saved scene config */
+  public isRuntimeSpawned: boolean = false;
+
   // Phase 8: Client Prediction Reconciliation & Visual Smoothing Dampener
   public visualOffset: Vector2D = { x: 0, y: 0 };
 

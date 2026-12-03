@@ -171,14 +171,22 @@ export class SpawnersPanelSection {
 
     listEl.querySelectorAll(".btn-spawner-spawn-now").forEach((btn) => {
       btn.addEventListener("click", () => {
+        const loop = panel.getGameLoop?.();
+        if (!loop || loop.isPhysicsPaused) {
+          panel.showSaveToast("⏸️ Spawners cannot spawn while the game is not running", true);
+          return;
+        }
         const sid = (btn as HTMLElement).dataset.spawnerId!;
         const s = sceneSpawnerManager.get(sid);
         if (s) {
           const spawned = s.spawnNow(arena, objects, prefabManager);
           if (spawned) {
+            spawned.isRuntimeSpawned = true;
+            loop.markRuntimeSpawned?.();
             (panel as any).onSpawnObject(spawned);
             panel.updateSelectorOptions();
             panel.renderScenePrefabs();
+            panel.updateSceneSaveButtonState?.();
           }
         }
       });
@@ -241,6 +249,9 @@ export class SpawnersPanelSection {
   public static updateSceneSpawnersTelemetry(panel: DevPanel): void {
     const container = (panel as any).container as HTMLElement;
     const objects = (panel as any).objects as any[];
+    const loop = panel.getGameLoop?.();
+    const isStopped = Boolean(!loop || loop.isPhysicsPaused);
+
     for (const spawner of sceneSpawnerManager.getAll()) {
       const activeEl = container.querySelector(`#spawner-active-count-${spawner.id}`);
       if (activeEl) {
@@ -248,11 +259,21 @@ export class SpawnersPanelSection {
         activeEl.textContent = `${count} / ${spawner.maxCount}`;
       }
 
+      const spawnNowBtn = container.querySelector(`.btn-spawner-spawn-now[data-spawner-id="${spawner.id}"]`) as HTMLButtonElement | null;
+      if (spawnNowBtn) {
+        spawnNowBtn.disabled = isStopped;
+        spawnNowBtn.style.opacity = isStopped ? "0.45" : "1";
+        spawnNowBtn.style.cursor = isStopped ? "not-allowed" : "pointer";
+      }
+
       const timerEl = container.querySelector(`#spawner-timer-${spawner.id}`) as HTMLElement | null;
       if (timerEl) {
         if (!spawner.enabled) {
           timerEl.textContent = "Disabled";
           timerEl.style.color = "#64748b";
+        } else if (isStopped) {
+          timerEl.textContent = "⏸️ Stopped";
+          timerEl.style.color = "#94a3b8";
         } else if (spawner.getActiveCount(objects) >= spawner.maxCount) {
           timerEl.textContent = "Max reached (paused)";
           timerEl.style.color = "#fbbf24";

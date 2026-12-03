@@ -1,9 +1,14 @@
 import { Character } from "../../character/Character.js";
+import { HealthModule } from "../../character/HealthModule.js";
+import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
 import { GameObject } from "../../engine/GameObject.js";
 import type { DynamicProperty } from "../../engine/properties/DynamicProperty.js";
 import type { Prefab } from "../../engine/prefab/Prefab.js";
 import { prefabManager } from "../../engine/prefab/PrefabManager.js";
 import { sceneSpawnerManager } from "../../engine/spawner/SceneSpawnerManager.js";
+import { BulletManager } from "../../engine/bullet/BulletManager.js";
+import { QUARRY_DUMMY_SPAWN } from "../../engine/maps/QuarryMap.js";
+import { StateHistoryBuffer } from "../../engine/physics/StateHistoryBuffer.js";
 import {
   type WorldConfig,
   type WorldConfigDelta,
@@ -31,6 +36,10 @@ export class DevConfigPersistence {
   ): Promise<void> {
     if ((panel as any).isOnlineLocked) {
       panel.showSaveToast("🔒 DevTools save disabled in online mode", true);
+      return;
+    }
+    if (entity.isRuntimeSpawned) {
+      panel.showSaveToast("⚠️ Cannot save a runtime-spawned object without a prefab to Scene Config", true);
       return;
     }
     const dirtyState = (panel as any).dirtyState;
@@ -119,7 +128,7 @@ export class DevConfigPersistence {
     } else {
       let affectedObjects: GameObject[] = [owner];
       let prefabsUpsert: SerializedPrefabConfig[] | undefined = undefined;
-      const sections: ("objects" | "prefabs")[] = ["objects"];
+      const sections: ("objects" | "prefabs")[] = [];
 
       if (owner.prefabId) {
         const prefab = prefabManager.get(owner.prefabId);
@@ -134,12 +143,25 @@ export class DevConfigPersistence {
         }
       }
 
+      const persistedAffected = affectedObjects.filter((o) => !o.isRuntimeSpawned);
+      if (!owner.prefabId && persistedAffected.length === 0) {
+        panel.showSaveToast("⚠️ Runtime-spawned object has no prefab — not saved to Scene Config", true);
+        return;
+      }
+      if (persistedAffected.length > 0) {
+        sections.push("objects");
+      }
+
       const delta: WorldConfigDelta = {
         clientVersion: (panel as any).currentConfigVersion,
         sections,
-        objectsDelta: {
-          upsert: affectedObjects.map(serializeGameObject),
-        },
+        ...(persistedAffected.length > 0
+          ? {
+              objectsDelta: {
+                upsert: persistedAffected.map(serializeGameObject),
+              },
+            }
+          : {}),
         prefabsDelta: prefabsUpsert ? { upsert: prefabsUpsert } : undefined,
       };
 
@@ -154,12 +176,15 @@ export class DevConfigPersistence {
       }
       const res = await resp.json();
       (panel as any).currentConfigVersion = res.version ?? ((panel as any).currentConfigVersion + 1);
-      for (const obj of affectedObjects) {
+      for (const obj of persistedAffected) {
         dirtyState.modifiedObjects.delete(obj.id);
       }
       panel.updateDirtyBadge();
-      const instanceText = affectedObjects.length > 1 ? ` (${affectedObjects.length} instances)` : "";
-      panel.showSaveToast(`💾 Saved ${label || canonicalPath}: ${Number(value.toFixed(2))} to ${owner.name}${owner.prefabId ? " Prefab & Scene" : ""}${instanceText}`);
+      const instanceText = persistedAffected.length > 1 ? ` (${persistedAffected.length} instances)` : "";
+      const targetSuffix = owner.prefabId
+        ? (persistedAffected.length > 0 ? " Prefab & Scene" : " Prefab")
+        : "";
+      panel.showSaveToast(`💾 Saved ${label || canonicalPath}: ${Number(value.toFixed(2))} to ${owner.name}${targetSuffix}${instanceText}`);
     }
   }
 
@@ -230,7 +255,7 @@ export class DevConfigPersistence {
       } else {
         let affectedObjects: GameObject[] = [owner];
         let prefabsUpsert: SerializedPrefabConfig[] | undefined = undefined;
-        const sections: ("objects" | "prefabs")[] = ["objects"];
+        const sections: ("objects" | "prefabs")[] = [];
 
         if (owner.prefabId) {
           const prefab = prefabManager.get(owner.prefabId);
@@ -243,12 +268,24 @@ export class DevConfigPersistence {
             if (!affectedObjects.includes(owner)) affectedObjects.push(owner);
           }
         }
+        const persistedAffected = affectedObjects.filter((o) => !o.isRuntimeSpawned);
+        if (!owner.prefabId && persistedAffected.length === 0) {
+          panel.showSaveToast("⚠️ Runtime-spawned object has no prefab — not saved to Scene Config", true);
+          return;
+        }
+        if (persistedAffected.length > 0) {
+          sections.push("objects");
+        }
         const delta: WorldConfigDelta = {
           clientVersion: (panel as any).currentConfigVersion,
           sections,
-          objectsDelta: {
-            upsert: affectedObjects.map(serializeGameObject),
-          },
+          ...(persistedAffected.length > 0
+            ? {
+                objectsDelta: {
+                  upsert: persistedAffected.map(serializeGameObject),
+                },
+              }
+            : {}),
           prefabsDelta: prefabsUpsert ? { upsert: prefabsUpsert } : undefined,
         };
         const resp = await fetch("/api/dev/save-config", {
@@ -259,12 +296,15 @@ export class DevConfigPersistence {
         if (!resp.ok) throw new Error(`Server returned ${resp.status}`);
         const res = await resp.json();
         (panel as any).currentConfigVersion = res.version ?? ((panel as any).currentConfigVersion + 1);
-        for (const obj of affectedObjects) {
+        for (const obj of persistedAffected) {
           dirtyState.modifiedObjects.delete(obj.id);
         }
         panel.updateDirtyBadge();
-        const instanceText = affectedObjects.length > 1 ? ` (${affectedObjects.length} instances)` : "";
-        panel.showSaveToast(`💾 Saved ${label}: ${value ? "ON" : "OFF"} to ${owner.name}${owner.prefabId ? " Prefab & Scene" : ""}${instanceText}`);
+        const instanceText = persistedAffected.length > 1 ? ` (${persistedAffected.length} instances)` : "";
+        const targetSuffix = owner.prefabId
+          ? (persistedAffected.length > 0 ? " Prefab & Scene" : " Prefab")
+          : "";
+        panel.showSaveToast(`💾 Saved ${label}: ${value ? "ON" : "OFF"} to ${owner.name}${targetSuffix}${instanceText}`);
       }
     } catch (err: any) {
       console.error(`Failed to save toggle ${label}:`, err);
@@ -309,9 +349,11 @@ export class DevConfigPersistence {
       prefab.setProperty(propKey, value, objects);
     }
     const affectedObjects = objects.filter((o) => o.prefabId === prefab.id && !o.overriddenProperties.has(propKey));
+    const persistedAffected = affectedObjects.filter((o) => !o.isRuntimeSpawned);
 
     const isDefaultPlayer = isChar && prefab.id === "prefab_player";
-    const sections: ("prefabs" | "objects" | "player")[] = ["prefabs", "objects"];
+    const sections: ("prefabs" | "objects" | "player")[] = ["prefabs"];
+    if (persistedAffected.length > 0) sections.push("objects");
     if (isDefaultPlayer) sections.push("player");
 
     const delta: WorldConfigDelta = {
@@ -322,9 +364,13 @@ export class DevConfigPersistence {
         upsert: [serializePrefab(prefab)],
       },
       prefabs: prefabManager.getAll().map(serializePrefab) as any,
-      objectsDelta: {
-        upsert: affectedObjects.map(serializeGameObject),
-      },
+      ...(persistedAffected.length > 0
+        ? {
+            objectsDelta: {
+              upsert: persistedAffected.map(serializeGameObject),
+            },
+          }
+        : {}),
       player: isDefaultPlayer ? serializeCharacter(prefab.archetype as Character) : undefined,
     };
 
@@ -339,12 +385,15 @@ export class DevConfigPersistence {
     }
     const res = await resp.json();
     (panel as any).currentConfigVersion = res.version ?? ((panel as any).currentConfigVersion + 1);
-    for (const obj of affectedObjects) {
+    for (const obj of persistedAffected) {
       dirtyState.modifiedObjects.delete(obj.id);
     }
     panel.updateDirtyBadge();
     const valDisplay = typeof value === "number" ? Number(value.toFixed(2)) : value;
-    panel.showSaveToast(`💾 Saved ${label || propKey}: ${valDisplay} to ${prefab.name} Prefab & ${affectedObjects.length} live instance${affectedObjects.length === 1 ? "" : "s"}`);
+    const savedInstancesText = persistedAffected.length > 0
+      ? ` & ${persistedAffected.length} scene instance${persistedAffected.length === 1 ? "" : "s"}`
+      : "";
+    panel.showSaveToast(`💾 Saved ${label || propKey}: ${valDisplay} to ${prefab.name} Prefab${savedInstancesText}`);
   }
 
   public static async savePrefab(panel: DevPanel, prefab: Prefab): Promise<void> {
@@ -366,9 +415,11 @@ export class DevConfigPersistence {
     }
 
     const affectedObjects = objects.filter((o) => o.prefabId === prefab.id);
+    const persistedAffected = affectedObjects.filter((o) => !o.isRuntimeSpawned);
     const isChar = prefab.archetype instanceof Character;
     const isDefaultPlayer = isChar && prefab.id === "prefab_player";
-    const sections: ("prefabs" | "objects" | "player")[] = ["prefabs", "objects"];
+    const sections: ("prefabs" | "objects" | "player")[] = ["prefabs"];
+    if (persistedAffected.length > 0) sections.push("objects");
     if (isDefaultPlayer) sections.push("player");
 
     const delta: WorldConfigDelta = {
@@ -379,9 +430,13 @@ export class DevConfigPersistence {
         upsert: [serializePrefab(prefab)],
       },
       prefabs: prefabManager.getAll().map(serializePrefab) as any,
-      objectsDelta: {
-        upsert: affectedObjects.map(serializeGameObject),
-      },
+      ...(persistedAffected.length > 0
+        ? {
+            objectsDelta: {
+              upsert: persistedAffected.map(serializeGameObject),
+            },
+          }
+        : {}),
       player: isDefaultPlayer ? serializeCharacter(prefab.archetype as Character) : undefined,
     };
 
@@ -396,11 +451,14 @@ export class DevConfigPersistence {
     }
     const res = await resp.json();
     (panel as any).currentConfigVersion = res.version ?? ((panel as any).currentConfigVersion + 1);
-    for (const obj of affectedObjects) {
+    for (const obj of persistedAffected) {
       dirtyState.modifiedObjects.delete(obj.id);
     }
     panel.updateDirtyBadge();
-    panel.showSaveToast(`💾 Saved ${prefab.name} Prefab to Project & ${affectedObjects.length} live instances`);
+    const savedInstancesText = persistedAffected.length > 0
+      ? ` & ${persistedAffected.length} scene instance${persistedAffected.length === 1 ? "" : "s"}`
+      : "";
+    panel.showSaveToast(`💾 Saved ${prefab.name} Prefab to Project${savedInstancesText}`);
   }
 
   public static async savePrefabDeletion(panel: DevPanel, prefabId: string, prefabName: string): Promise<void> {
@@ -679,11 +737,11 @@ export class DevConfigPersistence {
       panel.updateDirtyBadge();
 
       if (btn) {
-        btn.textContent = "✓ Saved Physics, Arena & Spawners!";
+        btn.textContent = "✓ Saved Arena & Spawners!";
         setTimeout(() => {
           if (btn) {
             btn.disabled = false;
-            btn.textContent = "💾 Save Physics, Arena & Spawners";
+            btn.textContent = "💾 Save Arena & Spawners";
           }
         }, 1500);
       }
@@ -695,9 +753,292 @@ export class DevConfigPersistence {
       alert("Failed to save project configuration:\n" + (err.message || String(err)));
       if (btn) {
         btn.disabled = false;
-        btn.textContent = "💾 Save Physics, Arena & Spawners";
+        btn.textContent = "💾 Save Arena & Spawners";
       }
     }
+  }
+
+  public static async saveSceneObjects(panel: DevPanel): Promise<void> {
+    if ((panel as any).isOnlineLocked) {
+      panel.showSaveToast("🔒 DevTools save disabled in online mode", true);
+      return;
+    }
+
+    const loop = (panel as any).getGameLoop?.();
+    const objects = (panel as any).objects as GameObject[];
+    const dirtyState = (panel as any).dirtyState;
+    const container = (panel as any).container as HTMLElement;
+
+    if (loop?.hasSceneSpawnedAnything || objects.some((o) => o.isRuntimeSpawned)) {
+      panel.showSaveToast("🚫 Cannot save scene objects after runtime objects have spawned. Click Reset first.", true);
+      panel.updateSceneSaveButtonState?.();
+      return;
+    }
+
+    const persistedObjects = objects.filter((o) => !o.isRuntimeSpawned);
+    const btn = container.querySelector("#btn-save-scene-objects") as HTMLButtonElement | null;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "💾 Saving...";
+    }
+
+    try {
+      const delta: WorldConfigDelta = {
+        clientVersion: (panel as any).currentConfigVersion,
+        sections: ["objects"],
+        objectsDelta: {
+          replaceAll: persistedObjects.map(serializeGameObject),
+        },
+      };
+
+      const resp = await fetch("/api/dev/save-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(delta),
+      });
+
+      if (!resp.ok) {
+        const errText = await resp.text();
+        throw new Error(errText || `Server responded with status ${resp.status}`);
+      }
+
+      const res = await resp.json();
+      (panel as any).currentConfigVersion = res.version ?? ((panel as any).currentConfigVersion + 1);
+      dirtyState.modifiedObjects.clear();
+      dirtyState.deletedObjectIds.clear();
+      panel.updateDirtyBadge();
+      panel.updateSceneSaveButtonState?.();
+
+      if (btn) {
+        btn.textContent = "✓ Saved Objects!";
+        setTimeout(() => {
+          panel.updateSceneSaveButtonState?.();
+        }, 1200);
+      }
+
+      panel.showSaveToast(
+        `💾 Saved ${persistedObjects.length} scene object${persistedObjects.length === 1 ? "" : "s"} to Scene Config (v${(panel as any).currentConfigVersion})`
+      );
+    } catch (err: any) {
+      console.error("Failed to save scene objects:", err);
+      panel.showSaveToast(`❌ Failed to save scene objects: ${err?.message || String(err)}`, true);
+      panel.updateSceneSaveButtonState?.();
+    }
+  }
+
+  public static async resetGame(panel: DevPanel, autoPlay: boolean = false): Promise<void> {
+    if ((panel as any).isOnlineLocked) {
+      panel.showSaveToast("🔒 Reset disabled in online mode", true);
+      return;
+    }
+
+    const arena = (panel as any).arena;
+    const objects = (panel as any).objects as GameObject[];
+    const dirtyState = (panel as any).dirtyState;
+    const getAllCharacters = (panel as any).getAllCharacters as (() => Character[]) | undefined;
+    const character = (panel as any).character as Character | undefined;
+    const getGameLoop = (panel as any).getGameLoop as (() => any) | undefined;
+    const loop = getGameLoop ? getGameLoop() : null;
+
+    if (loop) {
+      loop.setPhysicsPaused(true);
+    }
+
+    let config: WorldConfig | null = null;
+    try {
+      const resp = await fetch("/api/dev/world-config", { cache: "no-store" });
+      if (resp.ok) {
+        config = await resp.json();
+      }
+    } catch (err) {
+      console.warn("resetGame: could not fetch /api/dev/world-config, resetting with in-memory state:", err);
+    }
+
+    BulletManager.getInstance().clear();
+
+    // Gather all active characters (players, baseCharacter, dummies)
+    const charSet = new Set<Character>();
+    if (getAllCharacters) {
+      for (const c of getAllCharacters()) charSet.add(c);
+    } else if (character) {
+      charSet.add(character);
+    }
+    if (loop?.playerManager) {
+      if (loop.playerManager.baseCharacter) charSet.add(loop.playerManager.baseCharacter);
+      for (const d of loop.playerManager.dummyCharacters || []) charSet.add(d);
+    }
+    const allChars = Array.from(charSet);
+
+    // Release any held or telekinetic targets before clearing objects
+    for (const c of allChars) {
+      if (c.heldObject) {
+        c.heldObject.isHeld = false;
+        c.heldObject.heldBy = null;
+        c.heldObject = null;
+      }
+      if (c.telekineticTarget) {
+        TelekinesisCapability.releaseTarget(c);
+      }
+      c.grappledTarget = null;
+      c.grappledBy = null;
+    }
+
+    if (config?.arena) {
+      arena.setStandardWallHeight(config.arena.wallHeight);
+      if (config.arena.tileGrid && config.arena.tileGrid.length > 0) {
+        arena.tileGrid = config.arena.tileGrid.map((row) => [...row]);
+        arena.rebuildWalls();
+      } else if (config.arena.presetId) {
+        arena.loadWallPreset(config.arena.presetId, [...allChars, ...objects]);
+      }
+      panel.updateWallPresetUI();
+    }
+
+    if (config?.globalPhysics) {
+      arena.gravity = config.globalPhysics.gravity;
+      GameObject.globalWorldCollisionDamageScale = config.globalPhysics.collisionDamageScale;
+      if (loop) {
+        loop.worldCollisionDamageScale = config.globalPhysics.collisionDamageScale;
+      }
+    }
+
+    if (config?.prefabs && Array.isArray(config.prefabs)) {
+      prefabManager.loadFromConfig(config.prefabs);
+    }
+
+    if (config?.spawners && Array.isArray(config.spawners)) {
+      sceneSpawnerManager.loadFromConfig(config.spawners);
+    }
+    sceneSpawnerManager.resetTimers();
+
+    // Clear and restore scene-saved objects
+    if (config && Array.isArray(config.objects)) {
+      (panel as any).onClearObjects();
+      for (const ser of config.objects) {
+        const obj = deserializeGameObject(ser);
+        obj.isRuntimeSpawned = false;
+        (panel as any).onSpawnObject(obj);
+      }
+    } else {
+      // Fallback if config fetch failed: remove any runtime-spawned objects and zero velocities
+      for (let i = objects.length - 1; i >= 0; i--) {
+        if (objects[i].isRuntimeSpawned) {
+          objects.splice(i, 1);
+        } else {
+          objects[i].velocity.x = 0;
+          objects[i].velocity.y = 0;
+          objects[i].verticalVelocity = 0;
+        }
+      }
+    }
+
+    // Reset all characters cleanly to starting state & spawn locations
+    let playerSpawnIdx = 0;
+    for (const c of allChars) {
+      const preservedId = c.id;
+      const preservedName = c.name;
+      const preservedPlayerId = c.playerId;
+      const preservedPlayerNumber = c.playerNumber;
+      const preservedPlayerColor = c.playerColor;
+      const preservedColor = c.color;
+      const preservedRole = c.role;
+      const preservedCtrlType = c.controllerType;
+      const preservedPrefabId = c.prefabId;
+
+      c.isDying = false;
+      (c as any).isAwaitingRespawn = false;
+      c.hasDiedAwaitingNewPickup = false;
+      c.velocity = { x: 0, y: 0 };
+      c.verticalVelocity = 0;
+      c.isClimbing = false;
+      c.standingWall = null;
+      c.isInFlight = false;
+      c.isAiming = false;
+      c.isAimingTrajectory = false;
+      c.isChargingThrow = false;
+      c.throwChargeStartTime = null;
+      c.throwChargeProgress = 0;
+      c.activeTrajectory = null;
+      c.isLaserAiming = false;
+      c.isLaserFiring = false;
+      c.isVomitAiming = false;
+      (c as any).lastVomitTrajectory = null;
+      c.knockbackUntilTime = 0;
+      c.setSprinting(false);
+      if (c.laserModule) {
+        c.laserModule.isAiming = false;
+        c.laserModule.isFiring = false;
+        c.laserModule.actualPowerWatts = 0;
+      }
+
+      if (c.isDummy || c.role === "dummy") {
+        c.position.x = QUARRY_DUMMY_SPAWN.x;
+        c.position.y = QUARRY_DUMMY_SPAWN.y;
+        c.position.z = 0;
+        c.resetDynamicValues();
+      } else {
+        const targetPrefabId = preservedPrefabId || "prefab_player";
+        const prefab = prefabManager.get(targetPrefabId);
+        if (prefab && prefab.archetype instanceof Character) {
+          EntityModuleLifecycle.syncAllModules(prefab.archetype, c);
+          applyCharacterConfig(c, serializeCharacter(prefab.archetype));
+        }
+        c.id = preservedId;
+        c.name = preservedName;
+        c.playerId = preservedPlayerId;
+        c.playerNumber = preservedPlayerNumber;
+        c.playerColor = preservedPlayerColor;
+        c.color = preservedColor;
+        c.role = preservedRole;
+        c.controllerType = preservedCtrlType;
+        c.prefabId = targetPrefabId;
+
+        const spawn = c.spawnPos
+          ? { x: c.spawnPos.x, y: c.spawnPos.y, z: c.spawnPos.z ?? 0 }
+          : HealthModule.RESPAWN_SPAWNS[playerSpawnIdx % HealthModule.RESPAWN_SPAWNS.length];
+        playerSpawnIdx++;
+        c.position.x = spawn.x;
+        c.position.y = spawn.y;
+        c.position.z = spawn.z ?? 0;
+        c.resetDynamicValues();
+      }
+    }
+
+    arena.syncEntitiesWithWalls([...allChars, ...objects]);
+
+    if (loop) {
+      loop.currentTick = 0;
+      loop.accumulator = 0;
+      loop.lastTime = performance.now();
+      loop.deletedConsumableIds.clear();
+      loop.historyBuffer = new StateHistoryBuffer(
+        loop.historyBuffer.getCapacity(),
+        loop.historyBuffer.maxRollbackTicks
+      );
+      loop.resetRuntimeSpawnedFlag();
+      loop.setPhysicsPaused(!autoPlay);
+    }
+
+    if (config) {
+      (panel as any).currentConfigVersion = config.version;
+    }
+    dirtyState.arena = false;
+    dirtyState.globalPhysics = false;
+    dirtyState.spawners = false;
+    dirtyState.modifiedObjects.clear();
+    dirtyState.deletedObjectIds.clear();
+
+    panel.updateDirtyBadge();
+    panel.updateSelectorOptions();
+    panel.renderEntityModules();
+    panel.renderScenePrefabs();
+    panel.renderSceneSpawners();
+    (panel as any).syncEntitySliders();
+    panel.updateInspector();
+    panel.updateSimulationControlsUI?.();
+    panel.updateSceneSaveButtonState?.();
+
+    panel.showSaveToast(autoPlay ? "🔁 Game restarted & running" : "↺ Game reset to saved scene (Stopped)");
   }
 
   public static async pushDataToGit(panel: DevPanel): Promise<void> {
@@ -767,10 +1108,11 @@ export class DevConfigPersistence {
         }
       }
 
-      if (config.objects) {
+      if (Array.isArray(config.objects)) {
         (panel as any).onClearObjects();
         for (const ser of config.objects) {
           const obj = deserializeGameObject(ser);
+          obj.isRuntimeSpawned = false;
           (panel as any).onSpawnObject(obj);
         }
       }
@@ -791,7 +1133,15 @@ export class DevConfigPersistence {
 
       if (config.spawners && Array.isArray(config.spawners)) {
         sceneSpawnerManager.loadFromConfig(config.spawners);
+        sceneSpawnerManager.resetTimers();
         panel.renderSceneSpawners();
+      }
+
+      BulletManager.getInstance().clear();
+      const loop = getGameLoop ? getGameLoop() : null;
+      if (loop) {
+        loop.resetRuntimeSpawnedFlag?.();
+        loop.setPhysicsPaused?.(true);
       }
 
       (panel as any).currentConfigVersion = config.version;
@@ -806,6 +1156,8 @@ export class DevConfigPersistence {
       panel.renderEntityModules();
       (panel as any).syncEntitySliders();
       panel.updateInspector();
+      panel.updateSimulationControlsUI?.();
+      panel.updateSceneSaveButtonState?.();
 
       const popover = container.querySelector("#save-options-popover") as HTMLElement | null;
       if (popover) popover.style.display = "none";

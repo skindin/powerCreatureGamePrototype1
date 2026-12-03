@@ -437,6 +437,7 @@ export class VomitCapability {
       colliderRadius: globRadius,
       color: mod.globColor || "#84cc16",
     });
+    glob.isRuntimeSpawned = true;
     if (glob.bounceModule) {
       glob.bounceModule.verticalBounce = true;
     }

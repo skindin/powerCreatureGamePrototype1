@@ -364,6 +364,7 @@ export class DevPanel {
     if (isOnline) {
       this.setMode(false);
     }
+    this.updateSceneSaveButtonState();
   }
 
   public setMode(editMode: boolean): void {
@@ -480,24 +481,32 @@ export class DevPanel {
         <div class="mode-switcher" style="display: flex; gap: 4px; align-items: center;">
           <button id="mode-play" class="mode-btn ${!this.isEditMode ? 'active-play' : ''}">🎮 Play Mode</button>
           <button id="mode-edit" class="mode-btn ${this.isEditMode ? 'active-edit' : ''}">✏️ Edit Mode</button>
-          <button id="btn-top-sim-pause" class="mode-btn" style="flex: 0 0 auto; padding: 4px 8px; font-weight: 600; font-size: 0.74rem;" title="Freeze or resume physics simulation">⏸️ Pause</button>
+        </div>
+        <!-- Simulation Playback & Reset Bar -->
+        <div class="sim-playback-bar" style="display: flex; gap: 4px; align-items: center; margin-top: 6px;">
+          <button id="btn-top-sim-pause" class="mode-btn" style="flex: 1.2; padding: 5px 8px; font-weight: 700; font-size: 0.76rem; background: #059669; border-color: #34d399; color: #ffffff;" title="Start or pause the game simulation & spawners">▶️ Play</button>
+          <button id="btn-sim-reset" class="btn-secondary-action" style="flex: 1; padding: 5px 8px; font-weight: 600; font-size: 0.74rem; color: #fbbf24; border-color: rgba(251, 191, 36, 0.35);" title="Reset game to saved scene objects (stays stopped)">↺ Reset</button>
+          <button id="btn-sim-restart-play" class="btn-secondary-action" style="flex: 1.3; padding: 5px 8px; font-weight: 600; font-size: 0.74rem; color: #38bdf8; border-color: rgba(56, 189, 248, 0.4);" title="Reset game to saved scene objects and start running immediately">🔁 Restart & Play</button>
         </div>
         <div id="edit-submode-container" class="edit-submode-switcher" style="display: ${this.isEditMode ? 'flex' : 'none'};">
           <button id="submode-entities" class="submode-btn ${this.editTool === 'entities' ? 'active' : ''}">📦 Move Entities</button>
           <button id="submode-walls" class="submode-btn ${this.editTool === 'walls' ? 'active' : ''}">🧱 Edit Walls</button>
         </div>
 
-        <!-- Project Save & Version Control Persistence Bar (Arena & Physics only) -->
-        <div class="project-save-bar" style="display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; margin-top: 6px; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 6px;">
-          <div style="display: flex; align-items: center; gap: 6px;">
+        <!-- Project Save & Version Control Persistence Bar -->
+        <div class="project-save-bar" style="display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; margin-top: 6px; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 6px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
             <span id="dev-save-badge" class="badge-status-clean" style="font-size: 0.72rem; padding: 2px 6px; border-radius: 4px; font-weight: 600; background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.3);">
               ✓ In Sync (v1)
             </span>
+            <button id="btn-revert-from-project" class="btn-secondary-action" style="padding: 3px 8px; font-size: 0.70rem; color: #f87171; border-color: rgba(248, 113, 113, 0.3);" title="Reload arena, objects, and physics from project config">↺ Reload</button>
           </div>
           <div style="display: flex; gap: 4px; align-items: center;">
-            <button id="btn-revert-from-project" class="btn-secondary-action" style="padding: 3px 6px; font-size: 0.70rem; color: #f87171; border-color: rgba(248, 113, 113, 0.3);" title="Reload arena and physics from project config">↺ Reload</button>
-            <button id="btn-save-project-config" class="btn-primary-action" style="padding: 3px 8px; font-size: 0.72rem; display: flex; align-items: center; gap: 4px; background: #0284c7; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 600;" title="Save Arena walls, global physics, and spawner settings to src/config/worldConfig.json">
-              💾 Save Physics, Arena & Spawners
+            <button id="btn-save-scene-objects" class="btn-primary-action" style="flex: 1; padding: 4px 6px; font-size: 0.71rem; display: flex; align-items: center; justify-content: center; gap: 4px; background: #10b981; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 600;" title="Save all current scene objects to worldConfig.json (only enabled when nothing has spawned at runtime)">
+              💾 Save Scene Objects
+            </button>
+            <button id="btn-save-project-config" class="btn-primary-action" style="flex: 1; padding: 4px 6px; font-size: 0.71rem; display: flex; align-items: center; justify-content: center; gap: 4px; background: #0284c7; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 600;" title="Save Arena walls, global physics, and spawner settings to src/config/worldConfig.json">
+              💾 Save Arena & Spawners
             </button>
           </div>
         </div>
@@ -589,7 +598,7 @@ export class DevPanel {
           <!-- Simulation Play / Pause / Step -->
           <div style="display: flex; gap: 6px; margin-bottom: 10px;">
             <button id="btn-sim-pause" class="btn-secondary-action" style="flex: 1; padding: 6px 10px; font-weight: 600;">
-              ⏸️ Pause Sim
+              ▶️ Play Sim
             </button>
             <button id="btn-sim-step" class="btn-secondary-action" style="flex: 1; padding: 6px 10px; font-weight: 600; color: #38bdf8; border-color: rgba(56, 189, 248, 0.4);">
               ⏭️ Step 1 Tick
@@ -1406,33 +1415,29 @@ export class DevPanel {
     });
 
     const btnTopPause = this.container.querySelector("#btn-top-sim-pause") as HTMLButtonElement | null;
-    const updatePauseUI = (paused: boolean) => {
-      if (btnTopPause) {
-        btnTopPause.textContent = paused ? "▶️ Resume" : "⏸️ Pause";
-        btnTopPause.style.background = paused ? "#059669" : "";
-        btnTopPause.style.borderColor = paused ? "#34d399" : "";
-        btnTopPause.style.color = paused ? "#ffffff" : "";
-        btnTopPause.style.boxShadow = paused ? "0 0 10px rgba(16, 185, 129, 0.5)" : "";
-      }
-      const btnSimPause = this.container.querySelector("#btn-sim-pause") as HTMLButtonElement | null;
-      if (btnSimPause) {
-        btnSimPause.textContent = paused ? "▶️ Resume Sim" : "⏸️ Pause Sim";
-        btnSimPause.style.color = paused ? "#10b981" : "#f1f5f9";
-      }
-    };
+    const btnSimReset = this.container.querySelector("#btn-sim-reset") as HTMLButtonElement | null;
+    const btnSimRestartPlay = this.container.querySelector("#btn-sim-restart-play") as HTMLButtonElement | null;
 
     // Synchronize initial state
     setTimeout(() => {
-      const loop = this.getGameLoop?.();
-      if (loop) updatePauseUI(loop.isPhysicsPaused);
+      this.updateSimulationControlsUI();
+      this.updateSceneSaveButtonState();
     }, 100);
 
     btnTopPause?.addEventListener("click", () => {
       const loop = this.getGameLoop?.();
       if (!loop) return;
-      loop.isPhysicsPaused = !loop.isPhysicsPaused;
-      updatePauseUI(loop.isPhysicsPaused);
-      this.showSaveToast(loop.isPhysicsPaused ? "⏸️ Simulation Frozen (safe to inspect and save)" : "▶️ Simulation Resumed");
+      loop.setPhysicsPaused(!loop.isPhysicsPaused);
+      this.updateSimulationControlsUI();
+      this.showSaveToast(loop.isPhysicsPaused ? "⏸️ Simulation Stopped (safe to inspect and save)" : "▶️ Simulation Running");
+    });
+
+    btnSimReset?.addEventListener("click", () => {
+      this.resetGame(false);
+    });
+
+    btnSimRestartPlay?.addEventListener("click", () => {
+      this.resetGame(true);
     });
 
     this.container.querySelector("#submode-entities")?.addEventListener("click", () => {
@@ -1443,7 +1448,11 @@ export class DevPanel {
       this.setEditTool("walls");
     });
 
-    // 1b. Project Config Save (Arena & Physics only)
+    // 1b. Project Config Save & Scene Objects Save
+    this.container.querySelector("#btn-save-scene-objects")?.addEventListener("click", () => {
+      this.saveSceneObjects();
+    });
+
     this.container.querySelector("#btn-save-project-config")?.addEventListener("click", () => {
       this.saveProjectConfig();
     });
@@ -1614,8 +1623,8 @@ export class DevPanel {
     btnSimPause?.addEventListener("click", () => {
       const loop = this.getGameLoop?.();
       if (!loop) return;
-      loop.isPhysicsPaused = !loop.isPhysicsPaused;
-      updatePauseUI(loop.isPhysicsPaused);
+      loop.setPhysicsPaused(!loop.isPhysicsPaused);
+      this.updateSimulationControlsUI();
     });
 
     btnSimStep?.addEventListener("click", () => {
@@ -1668,6 +1677,8 @@ export class DevPanel {
         hasGravity: false,
         hasVerticalPosition: true,
       });
+      cannonBall.isRuntimeSpawned = true;
+      this.getGameLoop?.()?.markRuntimeSpawned?.();
       this.onSpawnObject(cannonBall);
     });
 
@@ -2315,9 +2326,12 @@ export class DevPanel {
     if (simTickBadge) {
       const modeLabel = loop ? String(loop.globalCollisionMode).toUpperCase() : "DYNAMIC";
       const tickNum = loop ? loop.currentTick : 0;
-      const isPaused = loop ? loop.isPhysicsPaused : false;
-      simTickBadge.textContent = isPaused ? `⏸️ PAUSED (Tick ${tickNum})` : `Tick ${tickNum} (${modeLabel})`;
+      const isPaused = loop ? loop.isPhysicsPaused : true;
+      simTickBadge.textContent = isPaused
+        ? (tickNum === 0 ? `⏸️ STOPPED (Tick 0)` : `⏸️ PAUSED (Tick ${tickNum})`)
+        : `Tick ${tickNum} (${modeLabel})`;
     }
+    this.updateSceneSaveButtonState();
     const entityModeBadge = this.container.querySelector("#badge-entity-effective-mode") as HTMLElement | null;
     if (entityModeBadge && e) {
       const eff = e.getEffectiveCollisionMode(1 / 60);
@@ -2585,11 +2599,59 @@ export class DevPanel {
     this.updateDirtyBadge();
   }
 
+  public updateSimulationControlsUI(): void {
+    const loop = this.getGameLoop?.();
+    const paused = loop ? loop.isPhysicsPaused : true;
+
+    const btnTopPause = this.container.querySelector("#btn-top-sim-pause") as HTMLButtonElement | null;
+    if (btnTopPause) {
+      btnTopPause.textContent = paused ? "▶️ Play" : "⏸️ Pause";
+      btnTopPause.style.background = paused ? "#059669" : "";
+      btnTopPause.style.borderColor = paused ? "#34d399" : "";
+      btnTopPause.style.color = paused ? "#ffffff" : "";
+      btnTopPause.style.boxShadow = paused ? "0 0 10px rgba(16, 185, 129, 0.5)" : "";
+    }
+    const btnSimPause = this.container.querySelector("#btn-sim-pause") as HTMLButtonElement | null;
+    if (btnSimPause) {
+      btnSimPause.textContent = paused ? "▶️ Play Sim" : "⏸️ Pause Sim";
+      btnSimPause.style.color = paused ? "#10b981" : "#f1f5f9";
+    }
+    this.updateSceneSpawnersTelemetry();
+  }
+
+  public updateSceneSaveButtonState(): void {
+    const btn = this.container.querySelector("#btn-save-scene-objects") as HTMLButtonElement | null;
+    if (!btn) return;
+    const loop = this.getGameLoop?.();
+    const hasSpawned = Boolean(loop?.hasSceneSpawnedAnything || this.objects.some((o) => o.isRuntimeSpawned));
+    const disabled = this.isOnlineLocked || hasSpawned;
+    btn.disabled = disabled;
+    btn.style.opacity = disabled ? "0.45" : "1";
+    btn.style.cursor = disabled ? "not-allowed" : "pointer";
+    if (hasSpawned) {
+      btn.textContent = "🔒 Save Objects (Spawned)";
+      btn.style.background = "#475569";
+      btn.title = "Disabled: runtime objects have spawned. Click Reset to return to a clean scene before saving objects.";
+    } else {
+      btn.textContent = "💾 Save Scene Objects";
+      btn.style.background = "#10b981";
+      btn.title = "Save all current scene objects to worldConfig.json (only enabled when nothing has spawned at runtime)";
+    }
+  }
+
   public updateDirtyBadge(): void {
     let count = 0;
     if (this.dirtyState.arena) count++;
     if (this.dirtyState.globalPhysics) count++;
     if (this.dirtyState.spawners) count++;
+    const loop = this.getGameLoop?.();
+    const hasSpawned = Boolean(loop?.hasSceneSpawnedAnything || this.objects.some((o) => o.isRuntimeSpawned));
+    if (!hasSpawned) {
+      for (const obj of this.dirtyState.modifiedObjects.values()) {
+        if (!obj.isRuntimeSpawned) count++;
+      }
+      count += this.dirtyState.deletedObjectIds.size;
+    }
 
     const badge = this.container.querySelector("#dev-save-badge") as HTMLElement | null;
     if (badge) {
@@ -2605,6 +2667,7 @@ export class DevPanel {
         badge.style.borderColor = "rgba(34, 197, 94, 0.3)";
       }
     }
+    this.updateSceneSaveButtonState();
   }
 
   public showSaveToast(message: string, isError: boolean = false): void {
@@ -2681,6 +2744,14 @@ export class DevPanel {
 
   public async saveSpawnerDeletion(spawnerId: string, spawnerName: string): Promise<void> {
     return DevConfigPersistence.saveSpawnerDeletion(this, spawnerId, spawnerName);
+  }
+
+  public async saveSceneObjects(): Promise<void> {
+    return DevConfigPersistence.saveSceneObjects(this);
+  }
+
+  public async resetGame(autoPlay: boolean = false): Promise<void> {
+    return DevConfigPersistence.resetGame(this, autoPlay);
   }
 
   public async saveProjectConfig(): Promise<void> {

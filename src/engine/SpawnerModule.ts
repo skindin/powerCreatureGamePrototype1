@@ -96,6 +96,7 @@ export class SpawnerModule {
 
     // The clone does NOT have spawner behavior!
     cloneObj.spawnerModule = null;
+    cloneObj.isRuntimeSpawned = true;
 
     // Synchronize clone elevation with arena walls if arena provided
     if (arena && typeof (arena as any).syncEntitiesWithWalls === "function") {

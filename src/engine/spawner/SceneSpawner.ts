@@ -109,6 +109,9 @@ export class SceneSpawner {
     }
 
     const instance = prefabManager.spawn(this.prefabId, pos, arena, objects);
+    if (instance) {
+      instance.isRuntimeSpawned = true;
+    }
     return instance;
   }
 

@@ -94,11 +94,20 @@ export class SceneSpawnerManager {
     this.notifyChanged();
   }
 
-  public update(dt: number, arena: Arena, objects: GameObject[]): void {
+  public update(dt: number, arena: Arena, objects: GameObject[]): GameObject[] {
+    const spawned: GameObject[] = [];
     for (const spawner of this.spawners.values()) {
       if (spawner.enabled) {
-        spawner.update(dt, arena, objects, this.prefabManager);
+        const inst = spawner.update(dt, arena, objects, this.prefabManager);
+        if (inst) spawned.push(inst);
       }
+    }
+    return spawned;
+  }
+
+  public resetTimers(): void {
+    for (const spawner of this.spawners.values()) {
+      spawner.timerSeconds = 0;
     }
   }
 
