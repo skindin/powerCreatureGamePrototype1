@@ -1222,7 +1222,7 @@ export class ModularBlockEvaluator {
       ? ((execCtx.gamepadStates as any)?.leftStick ?? (execCtx.gamepadStates ? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick") : null))
       : ((execCtx.gamepadStates as any)?.rightStick ?? (execCtx.gamepadStates ? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick") : null));
     const rawAimProj: RawStickViewportProjection = (execCtx.gamepadStates && effectiveAimMode === "rawVector")
-      ? projectStickToViewportEdge(rawOrigin, rawStickSource, activeCursorVp, execCtx.arena, 10, 0.08)
+      ? projectStickToViewportEdge(rawOrigin, rawStickSource, activeCursorVp, execCtx.arena, 10, 0.001)
       : { x: targetAimPos.x, y: targetAimPos.y, deflected: false, dirX: 0, dirY: 0, deflection: 0, edgeDist: 0 };
 
     if (
@@ -1284,11 +1284,16 @@ export class ModularBlockEvaluator {
           return { x: projFwd.x, y: projFwd.y };
         }
         if (rawAimProj.deflected) {
-          const dist = Math.max(4.5, rawAimProj.deflection * rawAimProj.edgeDist);
-          return {
-            x: rawOrigin.x + rawAimProj.dirX * dist,
-            y: rawOrigin.y + rawAimProj.dirY * dist,
-          };
+          if (purpose === "directional") {
+            const projDist = Math.hypot(rawAimProj.x - rawOrigin.x, rawAimProj.y - rawOrigin.y);
+            if (projDist < 0.05) {
+              return {
+                x: rawOrigin.x + rawAimProj.dirX * 0.5,
+                y: rawOrigin.y + rawAimProj.dirY * 0.5,
+              };
+            }
+          }
+          return { x: rawAimProj.x, y: rawAimProj.y };
         }
         if (isTkObjectControlNow && char.telekineticTarget?.gunModule?.enabled) {
           return { x: rawOrigin.x, y: rawOrigin.y };
