@@ -12,6 +12,15 @@ export interface RawStickViewportProjection {
   edgeDist: number;
 }
 
+export interface RawStickProjectionOptions {
+  marginPx?: number;
+  deadzone?: number;
+  mappingMode?: "warpedViewport" | "circle";
+  maxDistance?: number;   // > 0 clamps reach from origin to min(viewportEdgeDist, maxDistance) so 0..100% stick maps smoothly with no wasted area
+  minDistance?: number;   // >= 0 minimum reach when deflected (default 0)
+  responseCurve?: number; // exponent (default 1.0)
+}
+
 function getClampedViewportBounds(
   vp: CanvasViewport | null | undefined,
   arena: Arena | null | undefined,
@@ -78,9 +87,19 @@ export function projectStickToViewportEdge(
   stick: Vector2D | null | undefined,
   vp: CanvasViewport | null | undefined,
   arena: Arena | null | undefined,
-  marginPx: number = 10,
-  deadzone: number = 0.08
+  marginPxOrOptions: number | RawStickProjectionOptions = 10,
+  deadzoneArg: number = 0.08
 ): RawStickViewportProjection {
+  const opts: RawStickProjectionOptions = typeof marginPxOrOptions === "object" && marginPxOrOptions !== null
+    ? marginPxOrOptions
+    : { marginPx: marginPxOrOptions, deadzone: deadzoneArg };
+  const marginPx = opts.marginPx ?? 10;
+  const deadzone = opts.deadzone ?? deadzoneArg;
+  const mappingMode = opts.mappingMode ?? "warpedViewport";
+  const maxDistance = opts.maxDistance ?? 0;
+  const minDistance = opts.minDistance ?? 0;
+  const responseCurve = opts.responseCurve ?? 1.0;
+
   const bounds = getClampedViewportBounds(vp, arena, marginPx);
   const ox = Math.max(bounds.minX, Math.min(bounds.maxX, origin.x));
   const oy = Math.max(bounds.minY, Math.min(bounds.maxY, origin.y));
@@ -94,19 +113,39 @@ export function projectStickToViewportEdge(
     return { x: ox, y: oy, deflected: false, dirX: 0, dirY: 0, deflection: 0, edgeDist: 0 };
   }
 
-  const r = Math.min(1.0, (rawMag - deadzone) / Math.max(0.01, 1.0 - deadzone));
+  let r = Math.min(1.0, (rawMag - deadzone) / Math.max(0.01, 1.0 - deadzone));
+  const curve = Math.max(0.2, Math.min(4.0, responseCurve));
+  if (curve !== 1.0) {
+    r = Math.pow(r, curve);
+  }
   const ux = stick.x / rawMag;
   const uy = stick.y / rawMag;
-  const edgeDist = rayDistanceToBounds(ox, oy, ux, uy, bounds);
+  const viewportEdgeDist = rayDistanceToBounds(ox, oy, ux, uy, bounds);
+  let effectiveEdgeDist = viewportEdgeDist;
+  if (maxDistance > 0) {
+    effectiveEdgeDist = Math.min(viewportEdgeDist, maxDistance);
+  } else if (mappingMode === "circle") {
+    const inscribed = Math.min(
+      ox - bounds.minX,
+      bounds.maxX - ox,
+      oy - bounds.minY,
+      bounds.maxY - oy
+    );
+    if (inscribed > 0.5) {
+      effectiveEdgeDist = Math.min(viewportEdgeDist, inscribed);
+    }
+  }
+  const clampedMin = Math.min(effectiveEdgeDist, Math.max(0, minDistance));
+  const dist = clampedMin + r * (effectiveEdgeDist - clampedMin);
 
   return {
-    x: ox + ux * (r * edgeDist),
-    y: oy + uy * (r * edgeDist),
+    x: ox + ux * dist,
+    y: oy + uy * dist,
     deflected: true,
     dirX: ux,
     dirY: uy,
     deflection: r,
-    edgeDist,
+    edgeDist: effectiveEdgeDist,
   };
 }
 

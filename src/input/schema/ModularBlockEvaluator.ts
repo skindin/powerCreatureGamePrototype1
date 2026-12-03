@@ -18,6 +18,8 @@ import type {
   LocomotionStanceControlBlock,
   ControllerAimInputMode,
   ControllerAimModeOverride,
+  StickCursorPreset,
+  RawVectorPreset,
 } from "./ControlSchemaTypes.js";
 import type { InputManager } from "../../ui/InputManager.js";
 import { InputPressTokenManager } from "./InputPressTokenManager.js";
@@ -29,6 +31,10 @@ import { TelekinesisCapability } from "../../character/capabilities/TelekinesisC
 import { ControlSchemaArbiter } from "./ControlSchemaArbiter.js";
 import { ControlBlockInheritance } from "./ControlBlockInheritance.js";
 import { BulletManager } from "../../engine/bullet/BulletManager.js";
+import {
+  DEFAULT_STICK_CURSOR_PRESETS,
+  DEFAULT_RAW_VECTOR_PRESETS,
+} from "./presets/DefaultControlSchemas.js";
 import {
   projectStickToViewportEdge,
   projectDirectionToViewport,
@@ -941,9 +947,13 @@ export class ModularBlockEvaluator {
     );
 
     let activeModeOverride: ControllerAimModeOverride = "inherit";
+    let activeCursorPresetId: string | undefined;
+    let activeRawVectorPresetId: string | undefined;
     if (execCtx.gamepadStates) {
       if (isLaserAiming || isLaserFiring) {
         activeModeOverride = laserBlock?.aimInputModeOverride ?? "inherit";
+        activeCursorPresetId = laserBlock?.cursorPresetId;
+        activeRawVectorPresetId = laserBlock?.rawVectorPresetId;
       } else if (
         isVomitAiming ||
         char.isVomitAiming ||
@@ -953,6 +963,8 @@ export class ModularBlockEvaluator {
         Boolean((char as any).isTriggerPullVomiting)
       ) {
         activeModeOverride = vomitBlock?.aimInputModeOverride ?? "inherit";
+        activeCursorPresetId = vomitBlock?.cursorPresetId;
+        activeRawVectorPresetId = vomitBlock?.rawVectorPresetId;
       } else if (isTkAimingNowPreEval) {
         const tkObjOverride = tkControlBlock?.objectAimModeOverride ?? "inherit";
         if (tkObjOverride !== "inherit") {
@@ -962,21 +974,54 @@ export class ModularBlockEvaluator {
         } else {
           activeModeOverride = throwBlockForPreEval?.aimInputModeOverride ?? "inherit";
         }
+        activeCursorPresetId = tkControlBlock?.objectCursorPresetId
+          || (isTkGunControlPreEval ? itemBlockForTk?.cursorPresetId : throwBlockForPreEval?.cursorPresetId);
+        activeRawVectorPresetId = tkControlBlock?.objectRawVectorPresetId
+          || (isTkGunControlPreEval ? itemBlockForTk?.rawVectorPresetId : throwBlockForPreEval?.rawVectorPresetId);
       } else if (isTkHoldingObjNow) {
         activeModeOverride = tkControlBlock?.aimInputModeOverride ?? "cursor";
+        activeCursorPresetId = tkControlBlock?.cursorPresetId;
+        activeRawVectorPresetId = tkControlBlock?.rawVectorPresetId;
       } else if (isThrowOrShoveActivePreEval) {
-        activeModeOverride = char.isChargingShove
-          ? (grappleBlockForMode?.aimInputModeOverride ?? throwBlockForPreEval?.aimInputModeOverride ?? "inherit")
-          : (throwBlockForPreEval?.aimInputModeOverride ?? "inherit");
+        if (char.isChargingShove) {
+          activeModeOverride = grappleBlockForMode?.aimInputModeOverride ?? throwBlockForPreEval?.aimInputModeOverride ?? "inherit";
+          activeCursorPresetId = grappleBlockForMode?.cursorPresetId || throwBlockForPreEval?.cursorPresetId;
+          activeRawVectorPresetId = grappleBlockForMode?.rawVectorPresetId || throwBlockForPreEval?.rawVectorPresetId;
+        } else {
+          activeModeOverride = throwBlockForPreEval?.aimInputModeOverride ?? "inherit";
+          activeCursorPresetId = throwBlockForPreEval?.cursorPresetId;
+          activeRawVectorPresetId = throwBlockForPreEval?.rawVectorPresetId;
+        }
       } else if (isFireWeaponDownPreEval && activeGunObjPreEval) {
         activeModeOverride = itemBlockForTk?.aimInputModeOverride ?? "inherit";
+        activeCursorPresetId = itemBlockForTk?.cursorPresetId;
+        activeRawVectorPresetId = itemBlockForTk?.rawVectorPresetId;
       } else if (isMeleePreEval) {
         activeModeOverride = meleeBlockForMode?.aimInputModeOverride ?? "inherit";
+        activeCursorPresetId = meleeBlockForMode?.cursorPresetId;
+        activeRawVectorPresetId = meleeBlockForMode?.rawVectorPresetId;
       } else {
         const itemOv = itemBlockForTk?.aimInputModeOverride ?? "inherit";
         activeModeOverride = itemOv !== "inherit" ? itemOv : (facingBlockForMode?.aimInputModeOverride ?? "inherit");
+        activeCursorPresetId = itemBlockForTk?.cursorPresetId || facingBlockForMode?.cursorPresetId;
+        activeRawVectorPresetId = itemBlockForTk?.rawVectorPresetId || facingBlockForMode?.rawVectorPresetId;
       }
     }
+
+    const cursorPresetPool: StickCursorPreset[] =
+      cursorControlBlock?.cursorPresets && cursorControlBlock.cursorPresets.length > 0
+        ? cursorControlBlock.cursorPresets
+        : DEFAULT_STICK_CURSOR_PRESETS;
+    const rawPresetPool: RawVectorPreset[] =
+      cursorControlBlock?.rawVectorPresets && cursorControlBlock.rawVectorPresets.length > 0
+        ? cursorControlBlock.rawVectorPresets
+        : DEFAULT_RAW_VECTOR_PRESETS;
+    const activeCursorPreset = activeCursorPresetId
+      ? cursorPresetPool.find((p) => p.id === activeCursorPresetId)
+      : undefined;
+    const activeRawVectorPreset = activeRawVectorPresetId
+      ? rawPresetPool.find((p) => p.id === activeRawVectorPresetId)
+      : undefined;
 
     const effectiveAimMode: ControllerAimInputMode = execCtx.gamepadStates
       ? (activeModeOverride !== "inherit" ? activeModeOverride : (isSteerCursorActive ? "cursor" : manualAimMode))
@@ -1034,7 +1079,12 @@ export class ModularBlockEvaluator {
     if (execCtx.gamepadStates && cursorControlBlock && cursorControlBlock.enabled && cursorControlBlock.stick !== "none") {
       const stickChoice = cursorControlBlock.stick || "rightStick";
       const actMode = cursorControlBlock.activationMode || "always";
-      const controlMode = cursorControlBlock.controlMode || "freeCursor";
+      const controlMode = activeCursorPreset?.controlMode ?? cursorControlBlock.controlMode ?? "freeCursor";
+      const presetMaxDist = activeCursorPreset?.maxDistance !== undefined
+        ? activeCursorPreset.maxDistance
+        : (cursorControlBlock.maxDistance ?? 0);
+      const presetLockDistToMax = activeCursorPreset?.lockDistanceToMax ?? cursorControlBlock.lockDistanceToMax ?? false;
+      const presetFollowChar = activeCursorPreset?.followCharacter ?? (cursorControlBlock.followCharacter === true);
       const toggleKey = `_cursorBlockToggle_${cursorControlBlock.id}`;
 
       if (actMode === "toggleButton" && cursorControlBlock.activationTrigger?.code) {
@@ -1065,7 +1115,7 @@ export class ModularBlockEvaluator {
 
       if (cursorControlBlock.recenterTrigger?.code && isSlotActive(cursorControlBlock.recenterTrigger, "down", true, cursorControlBlock.id, "cursor.recenter")) {
         const facing = char.facingAngle ?? 0;
-        const maxD = cursorControlBlock.maxDistance ?? 0;
+        const maxD = presetMaxDist;
         const recenterDist = controlMode === "aroundCharacter" ? (maxD > 0 ? maxD : 6.0) : 3.0;
         targetAimPos.x = char.position.x + Math.cos(facing) * recenterDist;
         targetAimPos.y = char.position.y + Math.sin(facing) * recenterDist;
@@ -1097,23 +1147,32 @@ export class ModularBlockEvaluator {
           : ((execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick"));
         const stickMag = stickVec ? Math.hypot(stickVec.x, stickVec.y) : 0;
         const skipForTkElevation = stickChoice === "rightStick" && isTkElevationControlNow;
-        const baseSpeed = Math.max(1.0, cursorControlBlock.cursorSpeed ?? 17.0);
-        const boostEnabled = cursorControlBlock.speedBoostEnabled !== false;
-        const boostThreshold = Math.max(0.15, Math.min(0.98, cursorControlBlock.speedBoostThreshold ?? 0.8));
-        const boostMultiplier = Math.max(1.0, cursorControlBlock.speedBoostMultiplier ?? 2.0);
+        const baseSpeed = Math.max(
+          0.5,
+          (activeCursorPreset?.cursorSpeed && activeCursorPreset.cursorSpeed > 0
+            ? activeCursorPreset.cursorSpeed
+            : cursorControlBlock.cursorSpeed) ?? 17.0
+        );
+        const boostEnabled = activeCursorPreset
+          ? Boolean(activeCursorPreset.speedBoostEnabled)
+          : (cursorControlBlock.speedBoostEnabled !== false);
+        const boostThreshold = Math.max(0.0, Math.min(0.98, activeCursorPreset?.speedBoostThreshold ?? cursorControlBlock.speedBoostThreshold ?? 0.8));
+        const boostMultiplier = Math.max(0.1, Math.min(5.0, activeCursorPreset?.speedBoostMultiplier ?? cursorControlBlock.speedBoostMultiplier ?? 2.0));
+        const minCursorSpeed = Math.max(0, activeCursorPreset?.minCursorSpeed ?? 0);
         const isSpeedBoosted = boostEnabled && stickMag >= boostThreshold;
-        const effectiveSpeed = isSpeedBoosted ? baseSpeed * boostMultiplier : baseSpeed;
+        const effectiveSpeed = Math.max(minCursorSpeed, isSpeedBoosted ? baseSpeed * boostMultiplier : baseSpeed);
+        const showBoostCircleNow = (activeCursorPreset
+          ? (activeCursorPreset.showBoostCircle !== false)
+          : (cursorControlBlock.showBoostCircle !== false)) && boostThreshold > 0.05;
 
         let clampedByMaxDist = false;
         if (controlMode === "aroundCharacter") {
-          const maxDist = (cursorControlBlock.maxDistance && cursorControlBlock.maxDistance > 0)
-            ? cursorControlBlock.maxDistance
-            : 6.0;
+          const maxDist = presetMaxDist > 0 ? presetMaxDist : 6.0;
           const minDist = Math.max(0.8, (char.colliderRadius ?? 0.35) + 0.45);
           if (!skipForTkElevation && stickVec && stickMag > 0.08) {
             const unitX = stickVec.x / stickMag;
             const unitY = stickVec.y / stickMag;
-            const curDist = cursorControlBlock.lockDistanceToMax
+            const curDist = presetLockDistToMax
               ? maxDist
               : minDist + Math.min(1.0, (stickMag - 0.08) / 0.92) * (maxDist - minDist);
             const offX = unitX * curDist;
@@ -1140,7 +1199,7 @@ export class ModularBlockEvaluator {
             }
           }
         } else {
-          if (cursorControlBlock.followCharacter === true && !isTkObjectControlNow && !isTkElevationControlNow) {
+          if (presetFollowChar && !isTkObjectControlNow && !isTkElevationControlNow) {
             targetAimPos.x += charDx;
             targetAimPos.y += charDy;
           }
@@ -1148,7 +1207,7 @@ export class ModularBlockEvaluator {
             targetAimPos.x += stickVec.x * effectiveSpeed * execCtx.dt;
             targetAimPos.y += stickVec.y * effectiveSpeed * execCtx.dt;
           }
-          const maxDist = cursorControlBlock.maxDistance ?? 0;
+          const maxDist = presetMaxDist;
           if (maxDist > 0) {
             const dx = targetAimPos.x - char.position.x;
             const dy = targetAimPos.y - char.position.y;
@@ -1170,10 +1229,10 @@ export class ModularBlockEvaluator {
           if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
           slot.aimOffset.x = slot.aimPos.x - char.position.x;
           slot.aimOffset.y = slot.aimPos.y - char.position.y;
-          slot.pinToScreen = controlMode !== "aroundCharacter" && cursorControlBlock.followCharacter !== true;
+          slot.pinToScreen = controlMode !== "aroundCharacter" && !presetFollowChar;
           if (
             controlMode === "aroundCharacter" ||
-            cursorControlBlock.followCharacter === true ||
+            presetFollowChar ||
             (!skipForTkElevation && Boolean(stickVec) && stickMag > 0.02) ||
             clampedByMaxDist ||
             !slot.aimViewportPos
@@ -1189,7 +1248,7 @@ export class ModularBlockEvaluator {
             controlMode !== "aroundCharacter" &&
             !skipForTkElevation &&
             boostEnabled &&
-            cursorControlBlock.showBoostCircle !== false &&
+            showBoostCircleNow &&
             stickVec &&
             stickMag > 0.02
           ) {
@@ -1222,13 +1281,40 @@ export class ModularBlockEvaluator {
       ? ((execCtx.gamepadStates as any)?.leftStick ?? (execCtx.gamepadStates ? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick") : null))
       : ((execCtx.gamepadStates as any)?.rightStick ?? (execCtx.gamepadStates ? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick") : null));
     const rawAimProj: RawStickViewportProjection = (execCtx.gamepadStates && effectiveAimMode === "rawVector")
-      ? projectStickToViewportEdge(rawOrigin, rawStickSource, activeCursorVp, execCtx.arena, 10, 0.001)
+      ? projectStickToViewportEdge(rawOrigin, rawStickSource, activeCursorVp, execCtx.arena, {
+          marginPx: 10,
+          deadzone: 0.001,
+          mappingMode: activeRawVectorPreset?.mappingMode ?? "warpedViewport",
+          maxDistance: (activeRawVectorPreset?.clampMaxDistance || activeRawVectorPreset?.mappingMode === "circle")
+            ? (activeRawVectorPreset?.maxDistance ?? 0)
+            : 0,
+          minDistance: activeRawVectorPreset?.minDistance ?? 0,
+          responseCurve: activeRawVectorPreset?.responseCurve ?? 1.0,
+        })
       : { x: targetAimPos.x, y: targetAimPos.y, deflected: false, dirX: 0, dirY: 0, deflection: 0, edgeDist: 0 };
+
+    const isHoldingAnyEntity = Boolean(char.heldObject || char.grappledTarget || char.telekineticTarget);
+    const isUsingAimControlPreEval = Boolean(
+      isLaserAiming ||
+      isLaserFiring ||
+      isVomitAiming ||
+      char.isVomitAiming ||
+      Boolean((char as any).isChargingVomit) ||
+      Boolean((char as any).isHoldingVomitRelease) ||
+      Boolean((char as any).isAimingVomitWallClear) ||
+      Boolean((char as any).isTriggerPullVomiting) ||
+      isThrowOrShoveActivePreEval ||
+      isFireWeaponDownPreEval ||
+      isTkGunControlPreEval ||
+      isTkObjectControlNow ||
+      (isMeleePreEval && !meleeBlockForMode?.punchInMovementDirection)
+    );
 
     if (
       execCtx.gamepadStates &&
       effectiveAimMode === "rawVector" &&
       rawAimProj.deflected &&
+      (isHoldingAnyEntity || isUsingAimControlPreEval) &&
       !(isTkHoldingObjNow && (tkControlBlock?.faceHeldObject ?? true) && !isTkObjectControlNow && !isTkGunControlPreEval)
     ) {
       if (!(char.telekineticTarget && (isTkObjectControlNow || isTkGunControlPreEval))) {
@@ -3463,11 +3549,27 @@ export class ModularBlockEvaluator {
               ? { mode: rollControlBlock.mode || (execCtx.gamepadStates ? "analogStick" : "wasd"), faceDir: rollControlBlock.faceRollDirection !== false }
               : null;
           if (execCtx.gamepadStates) {
-            if (effectiveAimMode === "rawVector" && rawAimProj.deflected) {
+            const isHoldingAnyForFacing = Boolean(char.heldObject || char.grappledTarget || char.telekineticTarget);
+            const meleeBlkFacing = blocks.find((blk) => blk.enabled && blk.type === "melee") as MeleeControlBlock | undefined;
+            const canFaceAimOnGamepad = Boolean(
+              isHoldingAnyForFacing ||
+              isLaserAiming ||
+              isLaserFiring ||
+              isVomitAiming ||
+              isAimingTrajectory ||
+              isThrowOrShoveActivePreEval ||
+              isGunAimFiring ||
+              isFireWeaponDownPreEval ||
+              isTkGunControlPreEval ||
+              isTkObjectControlNow ||
+              char.isChargingShove ||
+              ((isMeleeRequested || isMeleePreEval) && !meleeBlkFacing?.punchInMovementDirection)
+            );
+            if (canFaceAimOnGamepad && effectiveAimMode === "rawVector" && rawAimProj.deflected) {
               char.facingAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
               break;
             }
-            if ((effectiveAimMode === "cursor" || isRightStickCursorActive) && b.mode === "mouseWorldPos") {
+            if (canFaceAimOnGamepad && (effectiveAimMode === "cursor" || isRightStickCursorActive) && b.mode === "mouseWorldPos") {
               const angle = resolveMouseWorldFacingAngle();
               if (angle !== null) {
                 char.facingAngle = angle;
@@ -3625,9 +3727,23 @@ export class ModularBlockEvaluator {
     (char as any)._wasGunAimFiring = isGunAimFiring;
 
     const activeFacingBlock = blocks.find((blk) => blk.enabled && blk.type === "facing") as FacingControlBlock | undefined;
+    const activeMeleeBlock = blocks.find((blk) => blk.enabled && blk.type === "melee") as MeleeControlBlock | undefined;
+    const meleePunchInMovementDir = Boolean(activeMeleeBlock?.punchInMovementDirection);
+    const canFaceAimPost = Boolean(
+      !execCtx.gamepadStates ||
+      isHoldingAnyEntity ||
+      isLaserAiming ||
+      isLaserFiring ||
+      isVomitAiming ||
+      isAimingTrajectory ||
+      isGunAimFiring ||
+      char.isChargingShove ||
+      (isMeleeRequested && !meleePunchInMovementDir)
+    );
     const isMouseWorldFacingMode = Boolean(
       activeFacingBlock?.mode === "mouseWorldPos" &&
-      (!execCtx.gamepadStates || isRightStickCursorActive)
+      canFaceAimPost &&
+      (!execCtx.gamepadStates || isRightStickCursorActive || effectiveAimMode === "cursor")
     );
     const activeHorizontalMode = flightHandledHorizontal
       ? (flightControlBlock?.mode || (execCtx.gamepadStates ? "analogStick" : "wasd"))
@@ -3635,8 +3751,6 @@ export class ModularBlockEvaluator {
         ? (rollControlBlock?.mode || (execCtx.gamepadStates ? "analogStick" : "wasd"))
         : locoBlock?.mode;
     const isWalkToMouseMode = activeHorizontalMode === "walkToMouse";
-    const activeMeleeBlock = blocks.find((blk) => blk.enabled && blk.type === "melee") as MeleeControlBlock | undefined;
-    const meleePunchInMovementDir = Boolean(activeMeleeBlock?.punchInMovementDirection);
     const latestMovePunchAngle = activeInputMoveAngle ?? char.lastMovementInputAngle ?? char.facingAngle ?? 0;
     const isAnyOtherAimActive = Boolean(
       isLaserAiming ||

@@ -32,6 +32,8 @@ import type {
   CursorControlBlock,
   LocomotionStanceControlBlock,
   VomitControlBlock,
+  StickCursorPreset,
+  RawVectorPreset,
 } from "../../../input/schema/ControlSchemaTypes.js";
 import {
   DefaultControlSchema,
@@ -41,6 +43,8 @@ import {
   DefaultPipelineBindings,
   DefaultControlBlocks,
   DefaultGamepadControlBlocks,
+  DEFAULT_STICK_CURSOR_PRESETS,
+  DEFAULT_RAW_VECTOR_PRESETS,
 } from "../../../input/schema/presets/DefaultControlSchemas.js";
 import { ControlActionCatalog } from "../../../input/schema/ControlActionCatalog.js";
 import { ControlSchemaArbiter } from "../../../input/schema/ControlSchemaArbiter.js";
@@ -317,6 +321,12 @@ export class ControlsInspector {
           if (blk.speedBoostThreshold === undefined) blk.speedBoostThreshold = 0.8;
           if (blk.speedBoostMultiplier === undefined) blk.speedBoostMultiplier = 2.0;
           if (blk.showBoostCircle === undefined) blk.showBoostCircle = true;
+          if (blk.cursorPresets === undefined) {
+            blk.cursorPresets = DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p }));
+          }
+          if (blk.rawVectorPresets === undefined) {
+            blk.rawVectorPresets = DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p }));
+          }
         } else if ((blk as any).type === "telekinesis") {
           const tkBlk = blk as any;
           if (tkBlk.aimInputModeOverride === undefined) tkBlk.aimInputModeOverride = "cursor";
@@ -357,6 +367,8 @@ export class ControlsInspector {
             speedBoostThreshold: 0.8,
             speedBoostMultiplier: 2.0,
             showBoostCircle: true,
+            cursorPresets: DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p })),
+            rawVectorPresets: DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p })),
           });
         }
         schema.gamepad.hasCursorBlockMigrated = true;
@@ -2467,9 +2479,27 @@ export class ControlsInspector {
               </label>
             </div>
             ${isGp ? `
-              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
-                ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride ?? "cursor", "Moving Object Input Mode")}
-                ${this.renderAimModeOverrideSelect(b.id, "objectAimModeOverride", b.objectAimModeOverride ?? "inherit", "Aiming Floating Object Mode")}
+              <div style="display: flex; flex-direction: column; gap: 8px;">
+                ${this.renderControllerAimSettings(
+                  b.id,
+                  "aimInputModeOverride",
+                  b.aimInputModeOverride ?? "cursor",
+                  "cursorPresetId",
+                  b.cursorPresetId,
+                  "rawVectorPresetId",
+                  b.rawVectorPresetId,
+                  "Moving Object Input Mode"
+                )}
+                ${this.renderControllerAimSettings(
+                  b.id,
+                  "objectAimModeOverride",
+                  b.objectAimModeOverride ?? "inherit",
+                  "objectCursorPresetId",
+                  b.objectCursorPresetId,
+                  "objectRawVectorPresetId",
+                  b.objectRawVectorPresetId,
+                  "Aiming Floating Object Mode"
+                )}
               </div>
             ` : ""}
           </div>
@@ -2503,7 +2533,7 @@ export class ControlsInspector {
                 </div>
               </div>
             </div>
-            ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride, "Controller Shove Aim Mode")}
+            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Shove Aim Mode")}
           </div>
         `;
       }
@@ -2528,7 +2558,7 @@ export class ControlsInspector {
               <input type="checkbox" class="melee-punch-in-move-dir" data-block-id="${b.id}" ${punchInMoveDir ? "checked" : ""} />
               <span>Punch in latest movement direction (instead of cursor)</span>
             </label>
-            ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride, "Controller Punch Aim Mode")}
+            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Punch Aim Mode")}
           </div>
         `;
       }
@@ -2684,7 +2714,7 @@ export class ControlsInspector {
             ${modeSpecificHtml}
             ${cancelSlotHtml}
             ${proximityCancelHtml}
-            ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride, "Controller Throw Up Aim Mode")}
+            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Throw Up Aim Mode")}
           </div>
         `;
       }
@@ -2731,7 +2761,7 @@ export class ControlsInspector {
                 </div>
               </div>
             </div>
-            ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride, "Controller Laser Aim Mode")}
+            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Laser Aim Mode")}
           </div>
         `;
       }
@@ -2890,7 +2920,7 @@ export class ControlsInspector {
             ${modeSpecificHtml}
             ${cancelSlotHtml}
             ${proximityCancelHtml}
-            ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride, "Controller Throw Aim Mode")}
+            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Throw Aim Mode")}
           </div>
         `;
       }
@@ -2971,7 +3001,7 @@ export class ControlsInspector {
                 </div>
               </div>
             </div>
-            ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride, "Controller Gun & Item-Select Mode")}
+            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Gun & Item-Select Mode")}
           </div>
         `;
       }
@@ -2992,7 +3022,7 @@ export class ControlsInspector {
               <div style="font-size: 0.60rem; color: #64748b; line-height: 1.3;">
                 When a Game Cursor block is active: "Face Mouse Cursor / Reticle" aims the character toward the cursor continuously, while "Face Movement Vector Direction" faces movement during walking and aims at the cursor when using abilities.
               </div>
-              ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride, "Controller Idle Look Mode")}
+              ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Idle Look Mode")}
             ` : ""}
           </div>
         `;
@@ -3014,6 +3044,12 @@ export class ControlsInspector {
         b.speedBoostThreshold = b.speedBoostThreshold ?? 0.8;
         b.speedBoostMultiplier = b.speedBoostMultiplier ?? 2.0;
         b.showBoostCircle = b.showBoostCircle !== false;
+        const cursorPresets: StickCursorPreset[] = (b.cursorPresets && b.cursorPresets.length > 0)
+          ? b.cursorPresets
+          : DEFAULT_STICK_CURSOR_PRESETS;
+        const rawVectorPresets: RawVectorPreset[] = (b.rawVectorPresets && b.rawVectorPresets.length > 0)
+          ? b.rawVectorPresets
+          : DEFAULT_RAW_VECTOR_PRESETS;
         const showTriggerSlot = b.activationMode === "whenHoldingButton" || b.activationMode === "toggleButton";
         const isAroundMode = b.controlMode === "aroundCharacter";
 
@@ -3126,6 +3162,150 @@ export class ControlsInspector {
                 </div>
               </div>
             </div>
+
+            <!-- Stick Cursor Presets -->
+            <div style="display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px dashed rgba(56, 189, 248, 0.25);">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                <div>
+                  <span style="font-size: 0.66rem; font-weight: 700; color: #38bdf8; text-transform: uppercase;">🖱️ Stick Cursor Presets</span>
+                  <div style="font-size: 0.58rem; color: #64748b;">Selectable in each ability's Stick Cursor Preset dropdown when using Cursor Mode.</div>
+                </div>
+                <button type="button" class="btn-add-cursor-preset dev-btn" data-block-id="${b.id}" style="font-size: 0.64rem; font-weight: 700; padding: 3px 8px; background: rgba(56,189,248,0.16); color: #38bdf8; border: 1px solid rgba(56,189,248,0.45); border-radius: 4px; cursor: pointer;">+ Add Cursor Preset</button>
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 6px;">
+                ${cursorPresets.map((p, idx) => {
+                  const pAround = p.controlMode === "aroundCharacter";
+                  const pBoost = Boolean(p.speedBoostEnabled);
+                  return `
+                    <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(56, 189, 248, 0.22); border-radius: 5px;">
+                      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                        <div style="display: flex; align-items: center; gap: 6px; flex: 1;">
+                          <span style="font-size: 0.62rem; color: #94a3b8; font-weight: 700;">Name:</span>
+                          <input type="text" class="cursor-preset-name dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${this.escHtml(p.name)}" style="flex: 1; min-width: 120px; max-width: 240px; font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #f8fafc; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;" />
+                        </div>
+                        <button type="button" class="btn-del-cursor-preset" data-block-id="${b.id}" data-preset-idx="${idx}" title="Delete preset" style="font-size: 0.66rem; color: #f87171; background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.3); border-radius: 3px; padding: 1px 6px; cursor: pointer;">✕</button>
+                      </div>
+                      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px;">
+                        <div style="display: flex; align-items: center; gap: 5px;">
+                          <span style="font-size: 0.60rem; color: #94a3b8;">Style:</span>
+                          <select class="cursor-preset-control-mode dev-select" data-block-id="${b.id}" data-preset-idx="${idx}" style="font-size: 0.65rem; padding: 2px 5px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
+                            <option value="freeCursor" ${!pAround ? "selected" : ""}>Free Cursor</option>
+                            <option value="aroundCharacter" ${pAround ? "selected" : ""}>Around Character</option>
+                          </select>
+                        </div>
+                        ${!pAround ? `
+                          <div style="display: flex; align-items: center; gap: 5px;" title="0 = inherit Cursor Module base speed">
+                            <span style="font-size: 0.60rem; color: #94a3b8;">Base Speed:</span>
+                            <input type="number" step="1" min="0" max="60" class="cursor-preset-speed dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.cursorSpeed ?? 0}" style="width: 52px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;" />
+                            <span style="font-size: 0.56rem; color: #64748b;">(0=base)</span>
+                          </div>
+                        ` : ""}
+                        <div style="display: flex; align-items: center; gap: 5px;" title="0 = full viewport/arena">
+                          <span style="font-size: 0.60rem; color: #94a3b8;">Max Dist:</span>
+                          <input type="number" step="0.5" min="0" max="40" class="cursor-preset-max-dist dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.maxDistance ?? (pAround ? 6 : 0)}" style="width: 52px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;" />
+                          <span style="font-size: 0.56rem; color: #64748b;">u</span>
+                        </div>
+                        ${!pAround ? `
+                          <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.60rem; color: #cbd5e1;">
+                            <input type="checkbox" class="cursor-preset-follow-char" data-block-id="${b.id}" data-preset-idx="${idx}" ${p.followCharacter ? "checked" : ""} style="cursor: pointer; accent-color: #38bdf8;" />
+                            <span>Follow Char</span>
+                          </label>
+                        ` : `
+                          <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.60rem; color: #cbd5e1;">
+                            <input type="checkbox" class="cursor-preset-lock-max" data-block-id="${b.id}" data-preset-idx="${idx}" ${p.lockDistanceToMax ? "checked" : ""} style="cursor: pointer; accent-color: #38bdf8;" />
+                            <span>Lock Max Dist</span>
+                          </label>
+                        `}
+                      </div>
+                      ${!pAround ? `
+                        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 4px; border-top: 1px dashed rgba(148,163,184,0.14);">
+                          <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.60rem; color: #e2e8f0;">
+                            <input type="checkbox" class="cursor-preset-boost-enabled" data-block-id="${b.id}" data-preset-idx="${idx}" ${pBoost ? "checked" : ""} style="cursor: pointer; accent-color: #38bdf8;" />
+                            <span>Enable Speed Multiplier</span>
+                          </label>
+                          ${pBoost ? `
+                            <div style="display: flex; align-items: center; gap: 4px;">
+                              <span style="font-size: 0.60rem; color: #94a3b8;">Mult:</span>
+                              <input type="number" step="0.05" min="0.1" max="5" class="cursor-preset-boost-mult dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.speedBoostMultiplier ?? 1.0}" style="width: 52px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;" />
+                              <span style="font-size: 0.56rem; color: #64748b;">x</span>
+                            </div>
+                            <div style="display: flex; align-items: center; gap: 4px;" title="Stick deflection threshold (0 = always multiply speed)">
+                              <span style="font-size: 0.60rem; color: #94a3b8;">Min Stick:</span>
+                              <input type="number" step="0.05" min="0" max="0.98" class="cursor-preset-boost-threshold dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.speedBoostThreshold ?? 0}" style="width: 52px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;" />
+                            </div>
+                            <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.60rem; color: #cbd5e1;">
+                              <input type="checkbox" class="cursor-preset-show-boost-circle" data-block-id="${b.id}" data-preset-idx="${idx}" ${p.showBoostCircle !== false ? "checked" : ""} style="cursor: pointer; accent-color: #38bdf8;" />
+                              <span>Boost Circle</span>
+                            </label>
+                          ` : ""}
+                          <div style="display: flex; align-items: center; gap: 4px;" title="Minimum effective cursor speed floor (units/s)">
+                            <span style="font-size: 0.60rem; color: #94a3b8;">Min Speed:</span>
+                            <input type="number" step="0.5" min="0" max="40" class="cursor-preset-min-speed dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.minCursorSpeed ?? 0}" style="width: 52px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;" />
+                            <span style="font-size: 0.56rem; color: #64748b;">u/s</span>
+                          </div>
+                        </div>
+                      ` : ""}
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+
+            <!-- Raw Vector Presets -->
+            <div style="display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px dashed rgba(168, 85, 247, 0.25);">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                <div>
+                  <span style="font-size: 0.66rem; font-weight: 700; color: #c084fc; text-transform: uppercase;">🕹️ Raw Vector Presets</span>
+                  <div style="font-size: 0.58rem; color: #64748b;">Selectable in each ability's Raw Vector Preset dropdown (clamp reach, shape, or stick response curve).</div>
+                </div>
+                <button type="button" class="btn-add-raw-preset dev-btn" data-block-id="${b.id}" style="font-size: 0.64rem; font-weight: 700; padding: 3px 8px; background: rgba(168,85,247,0.16); color: #c084fc; border: 1px solid rgba(168,85,247,0.45); border-radius: 4px; cursor: pointer;">+ Add Raw Preset</button>
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 6px;">
+                ${rawVectorPresets.map((p, idx) => {
+                  const showMaxDist = Boolean(p.clampMaxDistance || p.mappingMode === "circle");
+                  return `
+                    <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(168, 85, 247, 0.22); border-radius: 5px;">
+                      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                        <div style="display: flex; align-items: center; gap: 6px; flex: 1;">
+                          <span style="font-size: 0.62rem; color: #94a3b8; font-weight: 700;">Name:</span>
+                          <input type="text" class="raw-preset-name dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${this.escHtml(p.name)}" style="flex: 1; min-width: 120px; max-width: 240px; font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #f8fafc; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;" />
+                        </div>
+                        <button type="button" class="btn-del-raw-preset" data-block-id="${b.id}" data-preset-idx="${idx}" title="Delete preset" style="font-size: 0.66rem; color: #f87171; background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.3); border-radius: 3px; padding: 1px 6px; cursor: pointer;">✕</button>
+                      </div>
+                      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px;">
+                        <div style="display: flex; align-items: center; gap: 5px;">
+                          <span style="font-size: 0.60rem; color: #94a3b8;">Shape:</span>
+                          <select class="raw-preset-mapping-mode dev-select" data-block-id="${b.id}" data-preset-idx="${idx}" style="font-size: 0.65rem; padding: 2px 5px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
+                            <option value="warpedViewport" ${p.mappingMode !== "circle" ? "selected" : ""}>Screen-Warped Rectangle</option>
+                            <option value="circle" ${p.mappingMode === "circle" ? "selected" : ""}>Uniform Circle</option>
+                          </select>
+                        </div>
+                        <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.60rem; color: #e2e8f0;">
+                          <input type="checkbox" class="raw-preset-clamp-max" data-block-id="${b.id}" data-preset-idx="${idx}" ${p.clampMaxDistance ? "checked" : ""} style="cursor: pointer; accent-color: #c084fc;" />
+                          <span>Clamp Max Distance</span>
+                        </label>
+                        ${showMaxDist ? `
+                          <div style="display: flex; align-items: center; gap: 4px;">
+                            <span style="font-size: 0.60rem; color: #94a3b8;">Max Dist:</span>
+                            <input type="number" step="0.5" min="0.5" max="40" class="raw-preset-max-dist dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.maxDistance && p.maxDistance > 0 ? p.maxDistance : 6.0}" style="width: 52px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #c084fc; border: 1px solid rgba(168,85,247,0.35); border-radius: 3px;" />
+                            <span style="font-size: 0.56rem; color: #64748b;">u</span>
+                          </div>
+                        ` : ""}
+                        <div style="display: flex; align-items: center; gap: 4px;">
+                          <span style="font-size: 0.60rem; color: #94a3b8;">Min Dist:</span>
+                          <input type="number" step="0.25" min="0" max="15" class="raw-preset-min-dist dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.minDistance ?? 0}" style="width: 50px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #c084fc; border: 1px solid rgba(168,85,247,0.35); border-radius: 3px;" />
+                          <span style="font-size: 0.56rem; color: #64748b;">u</span>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 4px;" title="Stick curve exponent (1.0 = linear, >1 = finer low-range control)">
+                          <span style="font-size: 0.60rem; color: #94a3b8;">Curve:</span>
+                          <input type="number" step="0.05" min="0.25" max="3.0" class="raw-preset-curve dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.responseCurve ?? 1.0}" style="width: 50px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #c084fc; border: 1px solid rgba(168,85,247,0.35); border-radius: 3px;" />
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            </div>
           </div>
         `;
       }
@@ -3169,22 +3349,74 @@ export class ControlsInspector {
     return "";
   }
 
-  private static renderAimModeOverrideSelect(
+  private static escHtml(str: string): string {
+    return (str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  private static getActiveCursorPresets(schema: ControlSchema | null | undefined): {
+    cursorPresets: StickCursorPreset[];
+    rawVectorPresets: RawVectorPreset[];
+  } {
+    const gpBlocks = schema?.gamepad?.blocks || [];
+    const rawCursor = gpBlocks.find((b) => b && b.type === "cursor") as CursorControlBlock | undefined;
+    const ownerPrefabId = this.getTargetPrefabId(this.modalChar);
+    const resolvedCursor = rawCursor
+      ? ControlBlockInheritance.resolveBlock(rawCursor, "gamepad", ownerPrefabId)
+      : undefined;
+    const cursorPresets =
+      resolvedCursor?.cursorPresets && resolvedCursor.cursorPresets.length > 0
+        ? resolvedCursor.cursorPresets
+        : DEFAULT_STICK_CURSOR_PRESETS;
+    const rawVectorPresets =
+      resolvedCursor?.rawVectorPresets && resolvedCursor.rawVectorPresets.length > 0
+        ? resolvedCursor.rawVectorPresets
+        : DEFAULT_RAW_VECTOR_PRESETS;
+    return { cursorPresets, rawVectorPresets };
+  }
+
+  private static renderControllerAimSettings(
     blockId: string,
-    field: string,
-    value: "inherit" | "cursor" | "rawVector" | undefined,
+    overrideField: string,
+    overrideValue: "inherit" | "cursor" | "rawVector" | undefined,
+    cursorPresetField: string,
+    cursorPresetId: string | undefined,
+    rawPresetField: string,
+    rawPresetId: string | undefined,
     label: string
   ): string {
     if (this.activeTab !== "gamepad") return "";
-    const cur = value || "inherit";
+    const curOverride = overrideValue || "inherit";
+    const schema = this.workingSchema || (this.modalChar ? this.getActiveSchema(this.modalChar) : null);
+    const { cursorPresets, rawVectorPresets } = this.getActiveCursorPresets(schema);
     return `
-      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.18);">
-        <span style="font-size: 0.62rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">${label}:</span>
-        <select class="block-aim-mode-override dev-select" data-block-id="${blockId}" data-field="${field}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;">
-          <option value="inherit" ${cur === "inherit" ? "selected" : ""}>🔄 Inherit Manual Mode</option>
-          <option value="rawVector" ${cur === "rawVector" ? "selected" : ""}>🕹️ Auto Raw Vector Mode</option>
-          <option value="cursor" ${cur === "cursor" ? "selected" : ""}>🖱️ Auto Cursor Mode</option>
-        </select>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.18);">
+        <div style="display: flex; flex-direction: column; gap: 3px;">
+          <span style="font-size: 0.60rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">${label}</span>
+          <select class="block-aim-mode-override dev-select" data-block-id="${blockId}" data-field="${overrideField}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;">
+            <option value="inherit" ${curOverride === "inherit" ? "selected" : ""}>🔄 Inherit Manual Mode</option>
+            <option value="rawVector" ${curOverride === "rawVector" ? "selected" : ""}>🕹️ Auto Raw Vector Mode</option>
+            <option value="cursor" ${curOverride === "cursor" ? "selected" : ""}>🖱️ Auto Cursor Mode</option>
+          </select>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 3px;">
+          <span style="font-size: 0.60rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Stick Cursor Preset</span>
+          <select class="block-aim-preset-select dev-select" data-block-id="${blockId}" data-field="${cursorPresetField}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;">
+            <option value="" ${!cursorPresetId ? "selected" : ""}>Default (Cursor Module)</option>
+            ${cursorPresets.map((p) => `<option value="${this.escHtml(p.id)}" ${cursorPresetId === p.id ? "selected" : ""}>🖱️ ${this.escHtml(p.name)}</option>`).join("")}
+          </select>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 3px;">
+          <span style="font-size: 0.60rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Raw Vector Preset</span>
+          <select class="block-aim-preset-select dev-select" data-block-id="${blockId}" data-field="${rawPresetField}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(168,85,247,0.35); border-radius: 3px;">
+            <option value="" ${!rawPresetId ? "selected" : ""}>Default (Full Screen Warped)</option>
+            ${rawVectorPresets.map((p) => `<option value="${this.escHtml(p.id)}" ${rawPresetId === p.id ? "selected" : ""}>🕹️ ${this.escHtml(p.name)}</option>`).join("")}
+          </select>
+        </div>
       </div>
     `;
   }
@@ -4366,6 +4598,8 @@ export class ControlsInspector {
               speedBoostThreshold: 0.8,
               speedBoostMultiplier: 2.0,
               showBoostCircle: true,
+              cursorPresets: DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p })),
+              rawVectorPresets: DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p })),
             });
           }
           ControlsInspector.syncLiveWorkingSchema();
@@ -5317,6 +5551,363 @@ export class ControlsInspector {
             refreshInheritanceUi(bId);
           }
         });
+      });
+
+      root.querySelectorAll(".block-aim-preset-select").forEach((sel) => {
+        sel.addEventListener("change", () => {
+          const el = sel as HTMLSelectElement;
+          const bId = el.dataset.blockId;
+          const field = el.dataset.field;
+          const block = blocks.find((b) => b.id === bId) as any;
+          if (block && field) {
+            block[field] = el.value || undefined;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      const mutateCursorPreset = (
+        bId: string | undefined,
+        idx: number,
+        fn: (preset: StickCursorPreset, list: StickCursorPreset[]) => void,
+        reRender: boolean
+      ) => {
+        if (!bId || isNaN(idx)) return;
+        const block = blocks.find((b) => b.id === bId) as CursorControlBlock | undefined;
+        if (!block) return;
+        const baseList = block.cursorPresets && block.cursorPresets.length > 0
+          ? block.cursorPresets
+          : DEFAULT_STICK_CURSOR_PRESETS;
+        const list = JSON.parse(JSON.stringify(baseList)) as StickCursorPreset[];
+        if (!list[idx]) return;
+        fn(list[idx], list);
+        block.cursorPresets = list;
+        ControlsInspector.syncLiveWorkingSchema();
+        if (reRender) {
+          this.renderActiveView();
+        } else {
+          refreshInheritanceUi(bId);
+        }
+      };
+
+      const mutateRawPreset = (
+        bId: string | undefined,
+        idx: number,
+        fn: (preset: RawVectorPreset, list: RawVectorPreset[]) => void,
+        reRender: boolean
+      ) => {
+        if (!bId || isNaN(idx)) return;
+        const block = blocks.find((b) => b.id === bId) as CursorControlBlock | undefined;
+        if (!block) return;
+        const baseList = block.rawVectorPresets && block.rawVectorPresets.length > 0
+          ? block.rawVectorPresets
+          : DEFAULT_RAW_VECTOR_PRESETS;
+        const list = JSON.parse(JSON.stringify(baseList)) as RawVectorPreset[];
+        if (!list[idx]) return;
+        fn(list[idx], list);
+        block.rawVectorPresets = list;
+        ControlsInspector.syncLiveWorkingSchema();
+        if (reRender) {
+          this.renderActiveView();
+        } else {
+          refreshInheritanceUi(bId);
+        }
+      };
+
+      root.querySelectorAll(".btn-add-cursor-preset").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const bId = (btn as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock | undefined;
+          if (!block) return;
+          const baseList = block.cursorPresets && block.cursorPresets.length > 0
+            ? block.cursorPresets
+            : DEFAULT_STICK_CURSOR_PRESETS;
+          const list = JSON.parse(JSON.stringify(baseList)) as StickCursorPreset[];
+          const newIdx = list.length + 1;
+          list.push({
+            id: `cursor_preset_${Date.now()}_${newIdx}`,
+            name: `Cursor Preset ${newIdx}`,
+            controlMode: "freeCursor",
+            cursorSpeed: 0,
+            maxDistance: 0,
+            followCharacter: false,
+            speedBoostEnabled: true,
+            speedBoostThreshold: 0.0,
+            speedBoostMultiplier: 1.0,
+            minCursorSpeed: 0,
+            showBoostCircle: false,
+          });
+          block.cursorPresets = list;
+          ControlsInspector.syncLiveWorkingSchema();
+          this.renderActiveView();
+        });
+      });
+
+      root.querySelectorAll(".btn-del-cursor-preset").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const el = btn as HTMLElement;
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateCursorPreset(bId, idx, (_p, list) => {
+            list.splice(idx, 1);
+          }, true);
+        });
+      });
+
+      root.querySelectorAll(".cursor-preset-name").forEach((inp) => {
+        const el = inp as HTMLInputElement;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        el.addEventListener("input", () => {
+          mutateCursorPreset(bId, idx, (p) => { p.name = el.value; }, false);
+        });
+        el.addEventListener("change", () => {
+          mutateCursorPreset(bId, idx, (p) => { p.name = el.value.trim() || `Cursor Preset ${idx + 1}`; }, true);
+        });
+      });
+
+      root.querySelectorAll(".cursor-preset-control-mode").forEach((sel) => {
+        const el = sel as HTMLSelectElement;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateCursorPreset(bId, idx, (p) => {
+            p.controlMode = el.value as "freeCursor" | "aroundCharacter";
+            if (p.controlMode === "aroundCharacter" && (!p.maxDistance || p.maxDistance <= 0)) {
+              p.maxDistance = 6.0;
+            }
+          }, true);
+        });
+      });
+
+      root.querySelectorAll(".cursor-preset-speed").forEach((inp) => {
+        const el = inp as HTMLInputElement;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e: Event) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateCursorPreset(bId, idx, (p) => { p.cursorSpeed = Math.max(0, val); }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
+      });
+
+      root.querySelectorAll(".cursor-preset-max-dist").forEach((inp) => {
+        const el = inp as HTMLInputElement;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e: Event) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateCursorPreset(bId, idx, (p) => { p.maxDistance = Math.max(0, val); }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
+      });
+
+      root.querySelectorAll(".cursor-preset-follow-char").forEach((chk) => {
+        const el = chk as HTMLInputElement;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateCursorPreset(bId, idx, (p) => { p.followCharacter = el.checked; }, false);
+        });
+      });
+
+      root.querySelectorAll(".cursor-preset-lock-max").forEach((chk) => {
+        const el = chk as HTMLInputElement;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateCursorPreset(bId, idx, (p) => { p.lockDistanceToMax = el.checked; }, false);
+        });
+      });
+
+      root.querySelectorAll(".cursor-preset-boost-enabled").forEach((chk) => {
+        const el = chk as HTMLInputElement;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateCursorPreset(bId, idx, (p) => { p.speedBoostEnabled = el.checked; }, true);
+        });
+      });
+
+      root.querySelectorAll(".cursor-preset-boost-mult").forEach((inp) => {
+        const el = inp as HTMLInputElement;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e: Event) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateCursorPreset(bId, idx, (p) => { p.speedBoostMultiplier = Math.max(0.1, Math.min(5.0, val)); }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
+      });
+
+      root.querySelectorAll(".cursor-preset-boost-threshold").forEach((inp) => {
+        const el = inp as HTMLInputElement;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e: Event) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateCursorPreset(bId, idx, (p) => { p.speedBoostThreshold = Math.max(0.0, Math.min(0.98, val)); }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
+      });
+
+      root.querySelectorAll(".cursor-preset-min-speed").forEach((inp) => {
+        const el = inp as HTMLInputElement;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e: Event) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateCursorPreset(bId, idx, (p) => { p.minCursorSpeed = Math.max(0, val); }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
+      });
+
+      root.querySelectorAll(".cursor-preset-show-boost-circle").forEach((chk) => {
+        const el = chk as HTMLInputElement;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateCursorPreset(bId, idx, (p) => { p.showBoostCircle = el.checked; }, false);
+        });
+      });
+
+      root.querySelectorAll(".btn-add-raw-preset").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const bId = (btn as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock | undefined;
+          if (!block) return;
+          const baseList = block.rawVectorPresets && block.rawVectorPresets.length > 0
+            ? block.rawVectorPresets
+            : DEFAULT_RAW_VECTOR_PRESETS;
+          const list = JSON.parse(JSON.stringify(baseList)) as RawVectorPreset[];
+          const newIdx = list.length + 1;
+          list.push({
+            id: `raw_preset_${Date.now()}_${newIdx}`,
+            name: `Raw Preset ${newIdx}`,
+            mappingMode: "warpedViewport",
+            clampMaxDistance: true,
+            maxDistance: 6.0,
+            minDistance: 0,
+            responseCurve: 1.0,
+          });
+          block.rawVectorPresets = list;
+          ControlsInspector.syncLiveWorkingSchema();
+          this.renderActiveView();
+        });
+      });
+
+      root.querySelectorAll(".btn-del-raw-preset").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const el = btn as HTMLElement;
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateRawPreset(bId, idx, (_p, list) => {
+            list.splice(idx, 1);
+          }, true);
+        });
+      });
+
+      root.querySelectorAll(".raw-preset-name").forEach((inp) => {
+        const el = inp as HTMLInputElement;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        el.addEventListener("input", () => {
+          mutateRawPreset(bId, idx, (p) => { p.name = el.value; }, false);
+        });
+        el.addEventListener("change", () => {
+          mutateRawPreset(bId, idx, (p) => { p.name = el.value.trim() || `Raw Preset ${idx + 1}`; }, true);
+        });
+      });
+
+      root.querySelectorAll(".raw-preset-mapping-mode").forEach((sel) => {
+        const el = sel as HTMLSelectElement;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateRawPreset(bId, idx, (p) => {
+            p.mappingMode = el.value as "warpedViewport" | "circle";
+          }, true);
+        });
+      });
+
+      root.querySelectorAll(".raw-preset-clamp-max").forEach((chk) => {
+        const el = chk as HTMLInputElement;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateRawPreset(bId, idx, (p) => {
+            p.clampMaxDistance = el.checked;
+            if (p.clampMaxDistance && (!p.maxDistance || p.maxDistance <= 0)) {
+              p.maxDistance = 6.0;
+            }
+          }, true);
+        });
+      });
+
+      root.querySelectorAll(".raw-preset-max-dist").forEach((inp) => {
+        const el = inp as HTMLInputElement;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e: Event) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateRawPreset(bId, idx, (p) => { p.maxDistance = Math.max(0.5, val); }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
+      });
+
+      root.querySelectorAll(".raw-preset-min-dist").forEach((inp) => {
+        const el = inp as HTMLInputElement;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e: Event) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateRawPreset(bId, idx, (p) => { p.minDistance = Math.max(0, val); }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
+      });
+
+      root.querySelectorAll(".raw-preset-curve").forEach((inp) => {
+        const el = inp as HTMLInputElement;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e: Event) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateRawPreset(bId, idx, (p) => { p.responseCurve = Math.max(0.25, Math.min(3.0, val)); }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
       });
     }
 

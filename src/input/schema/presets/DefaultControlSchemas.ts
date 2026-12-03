@@ -1,4 +1,60 @@
-import type { ControlSchema, PrebuiltControlChannels, InputPipelineBinding, ControlBlock } from "../ControlSchemaTypes.js";
+import type {
+  ControlSchema,
+  PrebuiltControlChannels,
+  InputPipelineBinding,
+  ControlBlock,
+  StickCursorPreset,
+  RawVectorPreset,
+} from "../ControlSchemaTypes.js";
+
+export const DEFAULT_STICK_CURSOR_PRESETS: StickCursorPreset[] = [
+  {
+    id: "cursor_default",
+    name: "Default Stick Cursor",
+    controlMode: "freeCursor",
+    maxDistance: 0,
+    followCharacter: false,
+    speedBoostEnabled: true,
+    speedBoostThreshold: 0.8,
+    speedBoostMultiplier: 2.0,
+    minCursorSpeed: 0,
+    showBoostCircle: true,
+  },
+  {
+    id: "cursor_precision",
+    name: "Precision Aim (Slow)",
+    controlMode: "freeCursor",
+    cursorSpeed: 12,
+    maxDistance: 0,
+    followCharacter: false,
+    speedBoostEnabled: true,
+    speedBoostThreshold: 0.0,
+    speedBoostMultiplier: 0.6,
+    minCursorSpeed: 5,
+    showBoostCircle: false,
+  },
+];
+
+export const DEFAULT_RAW_VECTOR_PRESETS: RawVectorPreset[] = [
+  {
+    id: "raw_full_view",
+    name: "Full Screen Warped",
+    mappingMode: "warpedViewport",
+    clampMaxDistance: false,
+    maxDistance: 0,
+    minDistance: 0,
+    responseCurve: 1.0,
+  },
+  {
+    id: "raw_clamped_close",
+    name: "Clamped Range (6u)",
+    mappingMode: "warpedViewport",
+    clampMaxDistance: true,
+    maxDistance: 6.0,
+    minDistance: 0,
+    responseCurve: 1.0,
+  },
+];
 
 export const DefaultControlBlocks: ControlBlock[] = [
   {
@@ -152,6 +208,8 @@ export const DefaultGamepadControlBlocks: ControlBlock[] = [
     speedBoostThreshold: 0.8,
     speedBoostMultiplier: 2.0,
     showBoostCircle: true,
+    cursorPresets: DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p })),
+    rawVectorPresets: DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p })),
   },
   {
     type: "jump",
@@ -1002,6 +1060,8 @@ export const SpeedBallGamepadControlBlocks: ControlBlock[] = [
     speedBoostThreshold: 0.8,
     speedBoostMultiplier: 2.0,
     showBoostCircle: true,
+    cursorPresets: DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p })),
+    rawVectorPresets: DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p })),
   },
   {
     type: "locomotionStance",
@@ -1309,6 +1369,8 @@ export const SkyKestrelGamepadControlBlocks: ControlBlock[] = [
     speedBoostThreshold: 0.8,
     speedBoostMultiplier: 2.0,
     showBoostCircle: true,
+    cursorPresets: DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p })),
+    rawVectorPresets: DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p })),
   },
   {
     type: "telekinesis",

@@ -292,6 +292,31 @@ export interface InputPipelineBinding {
 export type ControllerAimInputMode = "rawVector" | "cursor";
 export type ControllerAimModeOverride = "inherit" | "cursor" | "rawVector";
 
+export interface StickCursorPreset {
+  id: string;
+  name: string;
+  controlMode?: "freeCursor" | "aroundCharacter";
+  cursorSpeed?: number;          // Optional override in world units/sec (0 or undefined = inherit Cursor Control block base speed)
+  maxDistance?: number;          // 0 = full viewport/arena; > 0 clamps radius from character
+  lockDistanceToMax?: boolean;   // For aroundCharacter mode
+  followCharacter?: boolean;     // Shift cursor with character movement in freeCursor mode
+  speedBoostEnabled?: boolean;   // Whether a cursor speed multiplier applies (past speedBoostThreshold)
+  speedBoostThreshold?: number;  // Minimum stick deflection (0.0 - 0.98) for multiplier (0.0 = always active)
+  speedBoostMultiplier?: number; // Cursor speed multiplier (0.1 - 5.0)
+  minCursorSpeed?: number;       // Minimum effective cursor speed floor in world units/sec (default 0)
+  showBoostCircle?: boolean;     // Show threshold boost ring around cursor
+}
+
+export interface RawVectorPreset {
+  id: string;
+  name: string;
+  mappingMode?: "warpedViewport" | "circle"; // Default "warpedViewport"
+  clampMaxDistance?: boolean;    // Clamp aim point within maxDistance from character/origin
+  maxDistance?: number;          // Clamp radius in world units (when clampMaxDistance is true or mappingMode is "circle")
+  minDistance?: number;          // Optional minimum distance when deflected (default 0)
+  responseCurve?: number;        // Stick deflection exponent (default 1.0 = linear)
+}
+
 export interface BlockInputSlot {
   code?: string | null;         // Primary button/key code (e.g. "KeyF", "MouseLeft"), or null/undefined if unassigned
   gateButtons?: string[];       // Extra buttons that must be held down (chords / modifiers)
@@ -381,6 +406,8 @@ export interface MeleeControlBlock extends ControlBlockBase {
   punch?: BlockInputSlot;
   punchInMovementDirection?: boolean; // When true, strikes in the character's latest movement direction instead of toward cursor
   aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
 }
 
 export interface VomitControlBlock extends ControlBlockBase {
@@ -400,6 +427,8 @@ export interface VomitControlBlock extends ControlBlockBase {
   enableProximityCancel?: boolean; // Optional toggle to cancel when cursor is near character
   cancelRadius?: number;           // Optional radius within which aiming cancels the throw up
   aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
 }
 
 export interface LaserControlBlock extends ControlBlockBase {
@@ -414,6 +443,8 @@ export interface LaserControlBlock extends ControlBlockBase {
     sensitivity?: number;
   };
   aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
 }
 
 export type ThrowBlockMode =
@@ -443,6 +474,8 @@ export interface ThrowControlBlock extends ControlBlockBase {
   enableProximityCancel?: boolean;
   cancelRadius?: number; // Distance in tiles/world units to cancel throw (default: 1.5)
   aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
 }
 
 export interface ItemInteractionControlBlock extends ControlBlockBase {
@@ -461,12 +494,16 @@ export interface ItemInteractionControlBlock extends ControlBlockBase {
   pickupAndConsume?: BlockInputSlot;         // Button to immediately pick up an in-reach consumable and start eating it when empty-handed (Default: KeyE)
   pickupAndConsumeWhenEmpty?: boolean;       // Default true: allow pickupAndConsume button to grab + eat consumables when empty-handed
   aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
 }
 
 export interface FacingControlBlock extends ControlBlockBase {
   type: "facing";
   mode: "mouseWorldPos" | "fromMovement";
   aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
 }
 
 export interface CursorControlBlock extends ControlBlockBase {
@@ -486,6 +523,8 @@ export interface CursorControlBlock extends ControlBlockBase {
   speedBoostThreshold?: number;  // Stick magnitude threshold (0.15-0.98, default 0.8) where cursor exits boost circle and speeds up
   speedBoostMultiplier?: number; // Speed multiplier when boosted (default 2.0)
   showBoostCircle?: boolean;     // Default true: draw offset threshold circle around cursor while stick is pushed
+  cursorPresets?: StickCursorPreset[];
+  rawVectorPresets?: RawVectorPreset[];
 }
 
 export interface LocomotionStanceControlBlock extends ControlBlockBase {
@@ -535,7 +574,11 @@ export interface TelekinesisControlBlock extends ControlBlockBase {
   floatHeight?: number;                                // Default 1.5 (world units): target height above highest surface below when floating in fixedSurfaceOffset mode
   floatActivationMode?: "toggle" | "hold";             // Default "toggle": press to toggle floating on/off; "hold": float only while button held
   aimInputModeOverride?: ControllerAimModeOverride;    // Mode override when moving/manipulating a floating object (Default "cursor")
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
   objectAimModeOverride?: ControllerAimModeOverride;   // Mode override when aiming/throwing/firing a telepathically held object (Default "inherit")
+  objectCursorPresetId?: string;
+  objectRawVectorPresetId?: string;
 }
 
 export interface GrappleControlBlock extends ControlBlockBase {
@@ -544,6 +587,8 @@ export interface GrappleControlBlock extends ControlBlockBase {
   releaseTrigger?: BlockInputSlot;       // Optional dedicated release grapple trigger (falls back to Item Interaction drop when empty)
   shoveTrigger?: BlockInputSlot;         // Optional dedicated quick shove trigger (falls back to Throwing block when empty)
   aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
 }
 
 export type ControlBlock =
