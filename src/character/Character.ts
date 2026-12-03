@@ -432,7 +432,7 @@ export class Character extends GameObject {
   public hasPrimaryItemAbility(): boolean {
     const target = this.heldObject || this.grappledTarget || this.telekineticTarget;
     if (!target) return false;
-    if (target.hasPrimaryItemAbility?.()) {
+    if (target.hasOwnPrimaryItemAbility?.()) {
       const type = target.getPrimaryItemAbilityType?.();
       if (type === "consume") {
         return this.canConsumeHeldObject();
@@ -448,7 +448,7 @@ export class Character extends GameObject {
   public isPrimaryAbilityNonDirectional(): boolean {
     const target = this.heldObject || this.grappledTarget || this.telekineticTarget;
     if (!target) return false;
-    if (target.hasPrimaryItemAbility?.()) {
+    if (target.hasOwnPrimaryItemAbility?.()) {
       const type = target.getPrimaryItemAbilityType?.();
       if (type === "consume") {
         return this.consumeModule ? !this.consumeModule.involvesDirection : true;
@@ -475,7 +475,7 @@ export class Character extends GameObject {
   public useHeldItemPrimaryAbility(dt: number, objects?: GameObject[], arena?: Arena): boolean {
     const target = this.heldObject || this.grappledTarget || this.telekineticTarget;
     if (!target) return false;
-    if (target.hasPrimaryItemAbility?.()) {
+    if (target.hasOwnPrimaryItemAbility?.()) {
       const res = target.usePrimaryItemAbility(dt, this, objects, arena);
       if (res.success && res.watts !== undefined) {
         this.eatRateWatts = res.watts;

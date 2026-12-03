@@ -310,10 +310,10 @@ export class GameObject {
   }
 
   /**
-   * Returns whether this object has a primary item ability when held by a creature.
-   * Any consumable object has a primary item ability.
+   * Returns whether this object ITSELF has a primary item ability when held by a creature
+   * (never delegates to objects carried by a Character subclass).
    */
-  public hasPrimaryItemAbility(): boolean {
+  public hasOwnPrimaryItemAbility(): boolean {
     if (this.gunModule && this.gunModule.enabled) {
       return true;
     }
@@ -321,6 +321,14 @@ export class GameObject {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Returns whether this object has a primary item ability when held by a creature.
+   * Any consumable object has a primary item ability.
+   */
+  public hasPrimaryItemAbility(): boolean {
+    return this.hasOwnPrimaryItemAbility();
   }
 
   /**
@@ -897,7 +905,7 @@ export class GameObject {
         // Sub-step interpolation approach (continuous collision detection):
         // Step by at most 1 cm per sub-step to catch any gaps or wall transitions between current point and next point
         const stepSize = 0.01;
-        const numSteps = Math.max(1, Math.ceil(moveDist / stepSize));
+        const numSteps = Math.min(2000, Math.max(1, Math.ceil(moveDist / stepSize)));
         const stepDx = deltaX / numSteps;
         const stepDy = deltaY / numSteps;
         // Standard movement / dismount / airborne:

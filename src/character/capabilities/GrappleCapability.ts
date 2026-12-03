@@ -535,12 +535,12 @@ export class GrappleCapability {
 
       if (separatingSpeed > 0) {
         const restitution = 0.0; // Inelastic leash
-        const impulse = ((1.0 + restitution) * separatingSpeed) / invSum;
+        const deltaV = (1.0 + restitution) * separatingSpeed;
 
-        character.velocity.x += nx * impulse * fractionChar;
-        character.velocity.y += ny * impulse * fractionChar;
-        target.velocity.x -= nx * impulse * fractionTarget;
-        target.velocity.y -= ny * impulse * fractionTarget;
+        character.velocity.x += nx * deltaV * fractionChar;
+        character.velocity.y += ny * deltaV * fractionChar;
+        target.velocity.x -= nx * deltaV * fractionTarget;
+        target.velocity.y -= ny * deltaV * fractionTarget;
       }
     }
   }

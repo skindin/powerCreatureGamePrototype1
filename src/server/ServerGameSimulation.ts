@@ -245,7 +245,7 @@ export class ServerGameSimulation {
     if (!isUsing || (!char.heldObject && !char.grappledTarget)) return;
     const heldObj = char.heldObject || char.grappledTarget;
     if (!heldObj) return;
-    if (heldObj.hasPrimaryItemAbility?.()) {
+    if (heldObj.hasOwnPrimaryItemAbility?.()) {
       const res = heldObj.usePrimaryItemAbility(dt, char, this.objects, this.arena);
       if (res.isDepleted && !heldObj.consumableModule?.unlimited) {
         if (char.grappledTarget === heldObj) {

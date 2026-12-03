@@ -1524,7 +1524,7 @@ export class PlayerManager {
         const heldItem = activeConsumable;
         let isDepleted = false;
 
-        if (heldItem.hasPrimaryItemAbility()) {
+        if (heldItem.hasOwnPrimaryItemAbility()) {
           const res = heldItem.usePrimaryItemAbility(dt, char, objects, this.arena);
           char.eatRateWatts = res.watts ?? 0;
           isDepleted = Boolean(res.isDepleted);
@@ -2098,11 +2098,11 @@ export class PlayerManager {
           isGamepad: true,
           boostVisual: slot.cursorBoostVisual?.active
             ? {
-                stickX: slot.cursorBoostVisual.stickX,
-                stickY: slot.cursorBoostVisual.stickY,
-                threshold: slot.cursorBoostVisual.threshold,
-                isBoosted: slot.cursorBoostVisual.isBoosted,
-              }
+              stickX: slot.cursorBoostVisual.stickX,
+              stickY: slot.cursorBoostVisual.stickY,
+              threshold: slot.cursorBoostVisual.threshold,
+              isBoosted: slot.cursorBoostVisual.isBoosted,
+            }
             : null,
         });
       }
