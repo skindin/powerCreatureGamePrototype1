@@ -72,9 +72,9 @@ export class GameLoop {
   public targetTimeDilation = 1.0;
   public timeDilationLerpRate = 0.08;
   public latestClockSync: import("../server/ServerJitterBuffer.js").ClockSyncPacket | null = null;
-  public isPhysicsPaused = true;
+  public isPhysicsPaused = false;
   private _hasRuntimeSpawned: boolean = false;
-  private _hasSimulationStarted: boolean = false;
+  private _hasSimulationStarted: boolean = true;
   public onSimulationStateChanged?: () => void;
   public globalCollisionMode: CollisionMode = "dynamic";
   /** World physics conversion multiplier for converting absorbed impact shock to raw HP damage */

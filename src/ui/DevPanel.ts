@@ -488,7 +488,7 @@ export class DevPanel {
         </div>
         <!-- Simulation Playback & Reset Bar -->
         <div class="sim-playback-bar" style="display: flex; gap: 4px; align-items: center; margin-top: 6px;">
-          <button id="btn-top-sim-pause" class="mode-btn" style="flex: 1.2; padding: 5px 8px; font-weight: 700; font-size: 0.76rem; background: #059669; border-color: #34d399; color: #ffffff;" title="Start or pause the game simulation & spawners">▶️ Play</button>
+          <button id="btn-top-sim-pause" class="mode-btn" style="flex: 1.2; padding: 5px 8px; font-weight: 700; font-size: 0.76rem;" title="Start or pause the game simulation & spawners">⏸️ Pause</button>
           <button id="btn-sim-reset" class="btn-secondary-action" style="flex: 1; padding: 5px 8px; font-weight: 600; font-size: 0.74rem; color: #fbbf24; border-color: rgba(251, 191, 36, 0.35);" title="Reset game to saved scene objects (stays stopped)">↺ Reset</button>
           <button id="btn-sim-restart-play" class="btn-secondary-action" style="flex: 1.3; padding: 5px 8px; font-weight: 600; font-size: 0.74rem; color: #38bdf8; border-color: rgba(56, 189, 248, 0.4);" title="Reset game to saved scene objects and start running immediately">🔁 Restart & Play</button>
         </div>
@@ -506,8 +506,8 @@ export class DevPanel {
             <button id="btn-revert-from-project" class="btn-secondary-action" style="padding: 3px 8px; font-size: 0.70rem; color: #f87171; border-color: rgba(248, 113, 113, 0.3);" title="Reload arena, objects, and physics from project config">↺ Reload</button>
           </div>
           <div style="display: flex; gap: 4px; align-items: center;">
-            <button id="btn-save-scene-objects" class="btn-primary-action" style="flex: 1; padding: 4px 6px; font-size: 0.71rem; display: flex; align-items: center; justify-content: center; gap: 4px; background: #10b981; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 600;" title="Save all current scene objects to worldConfig.json (only enabled when nothing has spawned at runtime)">
-              💾 Save Scene Objects
+            <button id="btn-save-scene-objects" class="btn-primary-action" style="flex: 1; padding: 4px 6px; font-size: 0.71rem; display: flex; align-items: center; justify-content: center; gap: 4px; background: #475569; color: white; border: none; border-radius: 4px; cursor: not-allowed; font-weight: 600; opacity: 0.45;" disabled title="Disabled once Play has started. Click Reset to return to a clean scene before saving scene objects.">
+              🔒 Save Objects (Reset First)
             </button>
             <button id="btn-save-project-config" class="btn-primary-action" style="flex: 1; padding: 4px 6px; font-size: 0.71rem; display: flex; align-items: center; justify-content: center; gap: 4px; background: #0284c7; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 600;" title="Save Arena walls, global physics, and spawner settings to src/config/worldConfig.json">
               💾 Save Arena & Spawners
@@ -602,7 +602,7 @@ export class DevPanel {
           <!-- Simulation Play / Pause / Step -->
           <div style="display: flex; gap: 6px; margin-bottom: 10px;">
             <button id="btn-sim-pause" class="btn-secondary-action" style="flex: 1; padding: 6px 10px; font-weight: 600;">
-              ▶️ Play Sim
+              ⏸️ Pause Sim
             </button>
             <button id="btn-sim-step" class="btn-secondary-action" style="flex: 1; padding: 6px 10px; font-weight: 600; color: #38bdf8; border-color: rgba(56, 189, 248, 0.4);">
               ⏭️ Step 1 Tick
