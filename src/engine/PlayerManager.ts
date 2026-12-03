@@ -1732,7 +1732,7 @@ export class PlayerManager {
         }
       }
       const isSeeking = !justDepletedConsumable && pkt.isGrabHeld && !isDeviceSuppressed;
-      if (!isEditMode && isSeeking && !char.isHeld && !char.heldBy && !char.heldObject && !char.grappledTarget && !char.telekineticTarget && (char.pickupModule || char.grappleModule || char.telekinesisModule)) {
+      if (!isEditMode && isSeeking && !char.heldObject && !char.grappledTarget && !char.telekineticTarget && (char.pickupModule || char.grappleModule || char.telekinesisModule)) {
         if (pkt.grabTargetObjectId !== undefined) {
           if (pkt.grabTargetObjectId !== null) {
             const otherEntities = [...this.allCharacters.filter((c) => c !== char), ...objects];

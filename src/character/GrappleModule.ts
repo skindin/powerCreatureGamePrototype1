@@ -100,17 +100,7 @@ export class GrappleModule {
     target: GameObject,
     wallHeight: number = 1.0
   ): boolean {
-    if (
-      !this.enabled ||
-      target === character ||
-      target.isHeld ||
-      character.isHeld ||
-      character.heldBy ||
-      (target as any).grappledBy ||
-      (character as any).grappledBy === target ||
-      (target as any).grappledTarget === character ||
-      character.wouldCreateGrabCycle(target)
-    ) return false;
+    if (!this.enabled || target === character || target.isHeld) return false;
     if (target.lastThrower === character) return false;
 
     const charZ = Math.max(
@@ -168,18 +158,7 @@ export class GrappleModule {
    */
   public grapple(character: Character, target: GameObject): boolean {
     if (!this.enabled) return false;
-    if (
-      character.heldObject ||
-      (character as any).grappledTarget ||
-      character.isHeld ||
-      character.heldBy ||
-      target === character ||
-      target.isHeld ||
-      (target as any).grappledBy ||
-      (character as any).grappledBy === target ||
-      (target as any).grappledTarget === character ||
-      character.wouldCreateGrabCycle(target)
-    ) return false;
+    if (character.heldObject || (character as any).grappledTarget) return false;
 
     // Wake target up
     target.wakeUp();

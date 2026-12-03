@@ -408,7 +408,18 @@ export class GrappleCapability {
 
     // Release the grapple first, then apply shove velocity and knockback window
     character.activeTrajectory = null;
+    const wasHeldByTarget = Boolean(character.isHeld && character.heldBy === target);
     GrappleCapability.releaseGrapple(character);
+    if (wasHeldByTarget) {
+      const holder = target as unknown as { unhold?: () => GameObject | null; heldObject?: GameObject | null };
+      if (typeof holder.unhold === "function") {
+        holder.unhold();
+      } else {
+        holder.heldObject = null;
+        character.isHeld = false;
+        character.heldBy = null;
+      }
+    }
 
     // Accelerate target forward
     target.velocity.x += dirX * effShoveSpeed;
@@ -430,15 +441,6 @@ export class GrappleCapability {
     const target = character.grappledTarget;
     if (!target) return;
 
-    if (character.isHeld || character.heldBy || target === character) {
-      GrappleCapability.releaseGrapple(character);
-      return;
-    }
-    if ((target as any).grappledTarget === character && character.id >= target.id) {
-      GrappleCapability.releaseGrapple(character);
-      return;
-    }
-
     // Neutralize any residual projectile / knockback threat flags while actively grappled
     target.isInFlight = false;
     target.knockbackUntilTime = 0;
@@ -446,6 +448,10 @@ export class GrappleCapability {
     target.originalThrower = null;
 
     // Target cleanup check
+    if (target === character) {
+      GrappleCapability.releaseGrapple(character);
+      return;
+    }
     if (target.isHeld && target.heldBy !== character) {
       GrappleCapability.releaseGrapple(character);
       return;
@@ -453,6 +459,9 @@ export class GrappleCapability {
     if ((target as any).isDying) {
       GrappleCapability.releaseGrapple(character);
       return;
+    }
+    if (!(target as any).grappledBy) {
+      (target as any).grappledBy = character;
     }
 
     const reach = character.grappleModule
@@ -468,15 +477,38 @@ export class GrappleCapability {
     const dz = target.position.z - character.position.z;
     const dist = Math.hypot(dx, dy, dz);
 
-    // Option A Breakout: Distance exceeds breakout threshold -> grip snaps!
+    // Option A Breakout: Distance exceeds this grappler's breakout threshold -> this grip snaps!
+    // In a mutual grapple, the other character's grip stays connected if their own reach/breakout hasn't snapped.
     if (dist > maxBreakoutDist) {
       GrappleCapability.releaseGrapple(character);
       return;
     }
 
-    // Leash constraint: If dist > reach, enforce two-way tug-of-war along the leash normal
-    if (dist > reach && dist > 0.001) {
-      const overExtension = dist - reach;
+    // While carried directly in target's hands, avoid tug-of-war pulling against the carrier's hand transform
+    if (character.isHeld && character.heldBy === target) {
+      return;
+    }
+
+    // Mutual grapple: shorter grapple reach governs the primary leash until that grip breaks or disconnects.
+    const isMutualGrapple = (target as any).grappledTarget === character;
+    let effectiveReach = reach;
+    if (isMutualGrapple) {
+      const otherReach = (target as any).grappleModule
+        ? (target as any).grappleModule.grappleReachProp.get((target as any).properties)
+        : 1.3;
+      effectiveReach = Math.min(reach, otherReach);
+      // Solve the mutual leash constraint once per tick from the primary (shorter-reach) owner
+      const isPrimaryLeashOwner =
+        reach < otherReach - 1e-6 ||
+        (Math.abs(reach - otherReach) <= 1e-6 && character.id < target.id);
+      if (!isPrimaryLeashOwner) {
+        return;
+      }
+    }
+
+    // Leash constraint: If dist > effectiveReach, enforce two-way tug-of-war along the leash normal
+    if (dist > effectiveReach && dist > 0.001) {
+      const overExtension = dist - effectiveReach;
       const nx = dx / dist;
       const ny = dy / dist;
 

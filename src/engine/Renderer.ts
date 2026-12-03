@@ -767,7 +767,7 @@ export class Renderer {
       }
 
       allRenderables.sort((a, b) => {
-        // Objects held by a character render ON TOP of that character at all times (antisymmetric if cyclic)!
+        // Objects held by a character render ON TOP of that character at all times (antisymmetric)!
         const aHeldByB = (a.isHeld && a.heldBy === b) || characters.some((c) => c === b && c.heldObject === a);
         const bHeldByA = (b.isHeld && b.heldBy === a) || characters.some((c) => c === a && c.heldObject === b);
         if (aHeldByB && !bHeldByA) return 1;

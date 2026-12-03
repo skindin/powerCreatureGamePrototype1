@@ -65,17 +65,25 @@ export class ThrowCapability {
   }
 
   public static syncHeldObjectTransform(char: Character, arena: Arena): void {
-    if (char.heldObject) {
-      if ((char.heldObject as any).facingAngle !== undefined) {
-        delete (char.heldObject as any).facingAngle;
+    const visited = new Set<GameObject>([char]);
+    let carrier: Character | null = char;
+    while (carrier && carrier.heldObject) {
+      const held: GameObject = carrier.heldObject;
+      if (visited.has(held)) break;
+      visited.add(held);
+
+      if (!held.isCharacter && (held as any).facingAngle !== undefined) {
+        delete (held as any).facingAngle;
       }
-      const heldPos = ThrowCapability.calculateHeldObjectPosition(char, arena);
-      char.heldObject.position.x = heldPos.x;
-      char.heldObject.position.y = heldPos.y;
-      char.heldObject.position.z = heldPos.z;
-      char.heldObject.velocity.x = char.velocity.x;
-      char.heldObject.velocity.y = char.velocity.y;
-      char.heldObject.verticalVelocity = 0;
+      const heldPos = ThrowCapability.calculateHeldObjectPosition(carrier, arena);
+      held.position.x = heldPos.x;
+      held.position.y = heldPos.y;
+      held.position.z = heldPos.z;
+      held.velocity.x = carrier.velocity.x;
+      held.velocity.y = carrier.velocity.y;
+      held.verticalVelocity = 0;
+
+      carrier = held.isCharacter ? (held as Character) : null;
     }
   }
 

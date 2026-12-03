@@ -165,18 +165,7 @@ export class TelekinesisModule {
   }
 
   public grab(character: Character, target: GameObject): boolean {
-    if (
-      !this.enabled ||
-      !target ||
-      target === character ||
-      target.isHeld ||
-      target.isImmovable ||
-      character.isHeld ||
-      character.heldBy ||
-      (character as any).telekinesedBy === target ||
-      (target as any).telekineticTarget === character ||
-      character.wouldCreateGrabCycle(target)
-    ) {
+    if (!this.enabled || !target || target === character || target.isHeld || target.isImmovable) {
       return false;
     }
     if (this.consumesEnergy && character.energyPool && character.energyPool.enabled && !character.energyPool.infiniteEnergy) {

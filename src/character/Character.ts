@@ -92,11 +92,8 @@ export class Character extends GameObject {
     return this._heldObject;
   }
   public set heldObject(obj: GameObject | null) {
-    if (obj && (obj === this || this.isHeld || this.wouldCreateHoldCycle(obj))) {
+    if (obj && (obj === this || this.wouldCreateHoldCycle(obj))) {
       return;
-    }
-    if (obj instanceof Character && obj.grappledTarget === this) {
-      GrappleCapability.releaseGrapple(obj);
     }
     if (this._heldObject && this._heldObject !== obj) {
       this._heldObject.isHeld = false;
@@ -124,31 +121,6 @@ export class Character extends GameObject {
       cursor = cursor instanceof Character ? cursor.heldObject : null;
     }
     return cursor === this;
-  }
-
-  /**
-   * Returns true if grabbing/grappling/telekinesing `target` would form any grab cycle.
-   */
-  public wouldCreateGrabCycle(target: GameObject): boolean {
-    if (target === this) return true;
-    const visited = new Set<GameObject>([this]);
-    const stack: GameObject[] = [target];
-    while (stack.length > 0) {
-      const cur = stack.pop()!;
-      if (cur === this) return true;
-      if (visited.has(cur)) continue;
-      visited.add(cur);
-      if (cur instanceof Character) {
-        const nextRefs = [cur.heldObject, cur.grappledTarget, cur.telekineticTarget];
-        for (const next of nextRefs) {
-          if (next === this) return true;
-          if (next && !visited.has(next)) {
-            stack.push(next);
-          }
-        }
-      }
-    }
-    return false;
   }
 
   public override isCharacter = true;
@@ -567,12 +539,8 @@ export class Character extends GameObject {
     if (!this.grappledTarget || this.heldObject) return;
     if (!this.pickupModule || !this.pickupModule.enabled) return;
     const obj = this.grappledTarget;
-    if (this.isHeld || this.heldBy || obj === this || obj.isHeld || this.wouldCreateHoldCycle(obj)) {
-      GrappleCapability.releaseGrapple(this);
+    if (obj === this || obj.isHeld || this.wouldCreateHoldCycle(obj)) {
       return;
-    }
-    if (obj instanceof Character && obj.grappledTarget === this) {
-      GrappleCapability.releaseGrapple(obj);
     }
     GrappleCapability.releaseGrapple(this);
     this.heldObject = obj;
@@ -613,10 +581,10 @@ export class Character extends GameObject {
       options.controllerType === "none"
         ? "dummy"
         : options.controllerType === "remote"
-        ? "remote_player"
-        : options.controllerType === "ai"
-        ? "local_ai"
-        : "local_player"
+          ? "remote_player"
+          : options.controllerType === "ai"
+            ? "local_ai"
+            : "local_player"
     );
     const initialCharacterModule = options.characterModule !== undefined
       ? options.characterModule
@@ -646,8 +614,8 @@ export class Character extends GameObject {
     this.playerColor = initialColor;
     const isExplicitCustom = options.name
       ? (!/^Player(\s+\d+)?$/i.test(options.name.trim()) &&
-         !/^Controller\s+#\d+$/i.test(options.name.trim()) &&
-         !/Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(options.name))
+        !/^Controller\s+#\d+$/i.test(options.name.trim()) &&
+        !/Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(options.name))
       : false;
     this.hasCustomName = options.hasCustomName ?? isExplicitCustom;
 
@@ -993,15 +961,27 @@ export class Character extends GameObject {
       if (this.energyPool && this.energyPool.enabled) {
         this.energyPool.beginTick();
       }
+      const tkAim = this.telekineticAimPos ?? aimTargetPos;
+      TelekinesisCapability.registerDemand(this, tkAim, dt, arena);
+
+      TelekinesisCapability.actuate(this, tkAim, dt, arena);
 
       // Combat abilities (Laser & Melee punch) while held
       LaserCapability.actuate(this, dt, arena);
       MeleeCapability.actuate(this, arena);
 
+      // Keep active grapple / shove charging functional even while carried
+      GrappleCapability.updateGrapple(this, dt, arena);
+      if (this.isChargingShove && this.grappledTarget) {
+        GrappleCapability.updateShoveTrajectoryPreview(this, arena, aimTargetPos);
+      }
+
       // End of tick: resolve energy pool
       if (this.energyPool && this.energyPool.enabled) {
         this.energyPool.update(dt, this.properties);
       }
+
+      ThrowCapability.syncHeldObjectTransform(this, arena);
 
       // If hold was broken by a punch/ability during this frame, integrate recoil movement immediately
       if (!this.isHeld) {
@@ -1139,7 +1119,13 @@ export class Character extends GameObject {
     // Dynamic handoff between Lift and Grapple/Drag as strength/mass scales
     if (this.heldObject && !GrappleCapability.canHold(this, this.heldObject)) {
       this.transitionHeldToGrapple(arena);
-    } else if (this.grappledTarget && !this.heldObject && GrappleCapability.canLift(this, this.grappledTarget)) {
+    } else if (
+      this.grappledTarget &&
+      !this.heldObject &&
+      !this.grappledTarget.isHeld &&
+      !this.wouldCreateHoldCycle(this.grappledTarget) &&
+      GrappleCapability.canLift(this, this.grappledTarget)
+    ) {
       this.transitionGrappleToHeld(arena);
     }
 

@@ -192,7 +192,7 @@ export class UniversalRoomManager {
         );
         try {
           client.ws.terminate();
-        } catch (_) {}
+        } catch (_) { }
         this.handleDisconnection(clientId);
       }
     }
@@ -257,7 +257,7 @@ export class UniversalRoomManager {
       if (client.ws.readyState === WebSocket.OPEN) {
         try {
           client.ws.send(payload);
-        } catch (_) {}
+        } catch (_) { }
       }
     }
   }
@@ -285,7 +285,7 @@ export class UniversalRoomManager {
     );
     if (dist3D > maxReach) return;
 
-    if (sChar.isHeld || sChar.heldBy || target === sChar || sChar.wouldCreateGrabCycle(target)) {
+    if (target === sChar || sChar.wouldCreateHoldCycle(target)) {
       return;
     }
 
@@ -430,7 +430,7 @@ export class UniversalRoomManager {
     const serverCharId = localPlayerId === "keyboard"
       ? client.id
       : `${client.id}:${localPlayerId}`;
-    
+
     const isExplicitCustom = Boolean(
       name &&
       name.trim().length > 0 &&
@@ -564,7 +564,7 @@ export class UniversalRoomManager {
       if (other.ws.readyState === WebSocket.OPEN) {
         try {
           other.ws.send(leftPayload);
-        } catch (_) {}
+        } catch (_) { }
       }
     }
     this.broadcastSnapshot();
@@ -600,7 +600,7 @@ export class UniversalRoomManager {
 
         if (data.type === "leave_room") {
           this.handleDisconnection(clientId);
-          try { ws.close(); } catch (_) {}
+          try { ws.close(); } catch (_) { }
           return;
         }
 
@@ -973,7 +973,7 @@ export class UniversalRoomManager {
         if (other.ws.readyState === WebSocket.OPEN) {
           try {
             other.ws.send(leftPayload);
-          } catch (_) {}
+          } catch (_) { }
         }
       }
       // Broadcast an immediate snapshot reflecting the character deletion without waiting for next tick

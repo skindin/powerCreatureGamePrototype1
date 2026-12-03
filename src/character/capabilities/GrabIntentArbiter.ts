@@ -13,6 +13,7 @@ export class GrabIntentArbiter {
    */
   public static canLift(carrier: Character, target: GameObject): boolean {
     if (!carrier.pickupModule || !carrier.pickupModule.enabled) return false;
+    if (carrier.wouldCreateHoldCycle(target)) return false;
     const targetMass = Math.max(0.1, target.hasMass ? target.mass : 0.5);
     const carrierMass = Math.max(0.1, carrier.hasMass ? (carrier.baseMass ?? carrier.mass) : 1.2);
     const carrierStrength = carrier.hasStrength ? carrier.strength : 1.0;
@@ -35,16 +36,11 @@ export class GrabIntentArbiter {
       return false;
     }
     if (
-      character.isHeld ||
-      character.heldBy ||
       obj === character ||
       obj === character.heldObject ||
       obj === character.grappledTarget ||
       obj === character.telekineticTarget ||
-      obj.isHeld ||
-      (character as any).grappledBy === obj ||
-      (obj as any).grappledBy === character ||
-      character.wouldCreateGrabCycle(obj)
+      obj.isHeld
     ) {
       return false;
     }
@@ -132,17 +128,7 @@ export class GrabIntentArbiter {
     target: GameObject,
     wallHeight: number = 1.0
   ): { success: boolean; mode: "pickup" | "grapple" | "telekinesis" | "none" } {
-    if (
-      character.heldObject ||
-      character.grappledTarget ||
-      character.telekineticTarget ||
-      character.isHeld ||
-      character.heldBy ||
-      target === character ||
-      target.isHeld ||
-      (character as any).grappledBy === target ||
-      character.wouldCreateGrabCycle(target)
-    ) {
+    if (character.heldObject || character.grappledTarget || character.telekineticTarget) {
       return { success: false, mode: "none" };
     }
 

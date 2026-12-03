@@ -54,16 +54,11 @@ export class TelekinesisCapability {
   ): boolean {
     if (!TelekinesisCapability.canUseTelekinesis(char) || !char.telekinesisModule) return false;
     if (
-      char.isHeld ||
-      char.heldBy ||
       obj === char ||
       obj === char.heldObject ||
       obj === char.grappledTarget ||
       obj === char.telekineticTarget ||
-      obj.isHeld ||
-      (char as any).telekinesedBy === obj ||
-      (obj as any).telekineticTarget === char ||
-      char.wouldCreateGrabCycle(obj)
+      obj.isHeld
     ) {
       return false;
     }
@@ -94,17 +89,7 @@ export class TelekinesisCapability {
 
   public static grabTarget(char: Character, target: GameObject): boolean {
     if (!TelekinesisCapability.canUseTelekinesis(char) || !char.telekinesisModule) return false;
-    if (
-      !target ||
-      target === char ||
-      target.isHeld ||
-      target.isImmovable ||
-      char.isHeld ||
-      char.heldBy ||
-      (char as any).telekinesedBy === target ||
-      (target as any).telekineticTarget === char ||
-      char.wouldCreateGrabCycle(target)
-    ) return false;
+    if (!target || target === char || target.isHeld || target.isImmovable) return false;
 
     const mod = char.telekinesisModule;
     if (mod.consumesEnergy && char.energyPool && char.energyPool.enabled && !char.energyPool.infiniteEnergy) {
