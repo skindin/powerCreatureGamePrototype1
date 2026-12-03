@@ -9010,7 +9010,12 @@
               "speedBoostEnabled": true,
               "speedBoostThreshold": 0.8,
               "speedBoostMultiplier": 2,
-              "showBoostCircle": true
+              "showBoostCircle": true,
+              "defaultAimMode": "rawVector",
+              "modeToggleTrigger": {
+                "code": "GamepadRS",
+                "requireCleanPress": true
+              }
             },
             {
               "type": "jump",
@@ -15417,7 +15422,12 @@
               "speedBoostEnabled": true,
               "speedBoostThreshold": 0.8,
               "speedBoostMultiplier": 2,
-              "showBoostCircle": true
+              "showBoostCircle": true,
+              "defaultAimMode": "rawVector",
+              "modeToggleTrigger": {
+                "code": "GamepadRS",
+                "requireCleanPress": true
+              }
             },
             {
               "type": "jump",
@@ -17745,7 +17755,12 @@
               "speedBoostEnabled": true,
               "speedBoostThreshold": 0.8,
               "speedBoostMultiplier": 2,
-              "showBoostCircle": true
+              "showBoostCircle": true,
+              "defaultAimMode": "rawVector",
+              "modeToggleTrigger": {
+                "code": "GamepadRS",
+                "requireCleanPress": true
+              }
             },
             {
               "type": "jump",
@@ -27461,7 +27476,9 @@
               "faceHeldObject": true,
               "elevationMode": "fixedSurfaceOffset",
               "floatHeight": 1.5,
-              "floatActivationMode": "hold"
+              "floatActivationMode": "hold",
+              "aimInputModeOverride": "cursor",
+              "objectAimModeOverride": "inherit"
             }
           ],
           "hasCursorBlockMigrated": true

@@ -300,6 +300,10 @@ export class ControlsInspector {
           if (!blk.stick) blk.stick = "rightStick";
           if (!blk.controlMode) blk.controlMode = "freeCursor";
           if (!blk.activationMode) blk.activationMode = "always";
+          if (blk.defaultAimMode === undefined) blk.defaultAimMode = "rawVector";
+          if (blk.modeToggleTrigger === undefined) {
+            blk.modeToggleTrigger = { code: "GamepadRS", requireCleanPress: true };
+          }
           if (blk.activationTrigger === undefined) {
             blk.activationTrigger = { code: null, requireCleanPress: false };
           }
@@ -313,6 +317,10 @@ export class ControlsInspector {
           if (blk.speedBoostThreshold === undefined) blk.speedBoostThreshold = 0.8;
           if (blk.speedBoostMultiplier === undefined) blk.speedBoostMultiplier = 2.0;
           if (blk.showBoostCircle === undefined) blk.showBoostCircle = true;
+        } else if ((blk as any).type === "telekinesis") {
+          const tkBlk = blk as any;
+          if (tkBlk.aimInputModeOverride === undefined) tkBlk.aimInputModeOverride = "cursor";
+          if (tkBlk.objectAimModeOverride === undefined) tkBlk.objectAimModeOverride = "inherit";
         } else if (
           (blk.type === "walkSprint" || blk.type === "locomotion") &&
           blk.mode === "analogStick"
@@ -337,6 +345,8 @@ export class ControlsInspector {
             stick: "rightStick",
             controlMode: "freeCursor",
             activationMode: "always",
+            defaultAimMode: "rawVector",
+            modeToggleTrigger: { code: "GamepadRS", requireCleanPress: true },
             activationTrigger: { code: null, requireCleanPress: false },
             recenterTrigger: { code: null, requireCleanPress: true },
             cursorSpeed: 17,
@@ -2456,6 +2466,12 @@ export class ControlsInspector {
                 <span>Auto-Face Floating Object While Telekinesis Is Active</span>
               </label>
             </div>
+            ${isGp ? `
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
+                ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride ?? "cursor", "Moving Object Input Mode")}
+                ${this.renderAimModeOverrideSelect(b.id, "objectAimModeOverride", b.objectAimModeOverride ?? "inherit", "Aiming Floating Object Mode")}
+              </div>
+            ` : ""}
           </div>
         `;
       }
@@ -2487,6 +2503,7 @@ export class ControlsInspector {
                 </div>
               </div>
             </div>
+            ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride, "Controller Shove Aim Mode")}
           </div>
         `;
       }
@@ -2511,6 +2528,7 @@ export class ControlsInspector {
               <input type="checkbox" class="melee-punch-in-move-dir" data-block-id="${b.id}" ${punchInMoveDir ? "checked" : ""} />
               <span>Punch in latest movement direction (instead of cursor)</span>
             </label>
+            ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride, "Controller Punch Aim Mode")}
           </div>
         `;
       }
@@ -2666,6 +2684,7 @@ export class ControlsInspector {
             ${modeSpecificHtml}
             ${cancelSlotHtml}
             ${proximityCancelHtml}
+            ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride, "Controller Throw Up Aim Mode")}
           </div>
         `;
       }
@@ -2676,40 +2695,43 @@ export class ControlsInspector {
         b.fireTrigger = b.fireTrigger || { code: "MouseLeft" };
         b.powerLevel = b.powerLevel || { source: "mouseWheel", sensitivity: 1.0 };
         return `
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start;">
-            <div>
-              ${this.renderInputSlot(b.id, "aimTrigger", b.aimTrigger, "Aim Feature Trigger")}
-              <div style="margin-top: 4px; display: flex; flex-direction: column; gap: 2px;">
-                <span style="font-size: 0.62rem; color: #94a3b8;">Aim Method (2D Input):</span>
-                <select class="block-laser-aim-mode dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
-                  <option value="mouseWorldPos" ${b.aimMode !== "rawDirection" && b.aimMode !== "mouseScreenPos" ? "selected" : ""}>🌐 Game Cursor (Mouse World Pos)</option>
-                  <option value="mouseScreenPos" ${b.aimMode === "mouseScreenPos" ? "selected" : ""}>🖥️ Screen Coordinates</option>
-                  <option value="rawDirection" ${b.aimMode === "rawDirection" ? "selected" : ""}>🧭 Raw Direction Heading</option>
-                </select>
+          <div style="display: flex; flex-direction: column; gap: 10px;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start;">
+              <div>
+                ${this.renderInputSlot(b.id, "aimTrigger", b.aimTrigger, "Aim Feature Trigger")}
+                <div style="margin-top: 4px; display: flex; flex-direction: column; gap: 2px;">
+                  <span style="font-size: 0.62rem; color: #94a3b8;">Aim Method (2D Input):</span>
+                  <select class="block-laser-aim-mode dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
+                    <option value="mouseWorldPos" ${b.aimMode !== "rawDirection" && b.aimMode !== "mouseScreenPos" ? "selected" : ""}>🌐 Game Cursor (Mouse World Pos)</option>
+                    <option value="mouseScreenPos" ${b.aimMode === "mouseScreenPos" ? "selected" : ""}>🖥️ Screen Coordinates</option>
+                    <option value="rawDirection" ${b.aimMode === "rawDirection" ? "selected" : ""}>🧭 Raw Direction Heading</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                ${this.renderInputSlot(b.id, "fireTrigger", b.fireTrigger, "Fire Laser Trigger")}
+                <div style="margin-top: 4px;">
+                  <label style="display: flex; align-items: center; gap: 4px; font-size: 0.64rem; color: #94a3b8; cursor: pointer;">
+                    <input type="checkbox" class="block-laser-autofire" data-block-id="${b.id}" ${b.fireTrigger.autoFireWhenAiming ? "checked" : ""} />
+                    <span>Auto-fire continuously while aiming</span>
+                  </label>
+                </div>
+              </div>
+              <div>
+                <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Power Level (1D Input)</span>
+                <div style="margin-top: 4px; display: flex; align-items: center; gap: 6px;">
+                  <select class="block-laser-power-source dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
+                    <option value="mouseWheel" ${b.powerLevel.source === "mouseWheel" ? "selected" : ""}>🎡 Mouse Scroll Wheel</option>
+                    <option value="mouseDeltaY" ${b.powerLevel.source === "mouseDeltaY" ? "selected" : ""}>🖱️ Mouse Delta Y (Vertical Drag)</option>
+                    <option value="none" ${b.powerLevel.source === "none" ? "selected" : ""}>🚫 None / Fixed Power</option>
+                  </select>
+                  ${b.powerLevel.source !== "none" ? `
+                    <button class="btn-block-laser-power-clear" data-block-id="${b.id}" type="button" style="font-size: 0.62rem; color: #ef4444; background: transparent; border: none; cursor: pointer; padding: 0 3px;" title="Disable power level modulation">✕</button>
+                  ` : ""}
+                </div>
               </div>
             </div>
-            <div>
-              ${this.renderInputSlot(b.id, "fireTrigger", b.fireTrigger, "Fire Laser Trigger")}
-              <div style="margin-top: 4px;">
-                <label style="display: flex; align-items: center; gap: 4px; font-size: 0.64rem; color: #94a3b8; cursor: pointer;">
-                  <input type="checkbox" class="block-laser-autofire" data-block-id="${b.id}" ${b.fireTrigger.autoFireWhenAiming ? "checked" : ""} />
-                  <span>Auto-fire continuously while aiming</span>
-                </label>
-              </div>
-            </div>
-            <div>
-              <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Power Level (1D Input)</span>
-              <div style="margin-top: 4px; display: flex; align-items: center; gap: 6px;">
-                <select class="block-laser-power-source dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
-                  <option value="mouseWheel" ${b.powerLevel.source === "mouseWheel" ? "selected" : ""}>🎡 Mouse Scroll Wheel</option>
-                  <option value="mouseDeltaY" ${b.powerLevel.source === "mouseDeltaY" ? "selected" : ""}>🖱️ Mouse Delta Y (Vertical Drag)</option>
-                  <option value="none" ${b.powerLevel.source === "none" ? "selected" : ""}>🚫 None / Fixed Power</option>
-                </select>
-                ${b.powerLevel.source !== "none" ? `
-                  <button class="btn-block-laser-power-clear" data-block-id="${b.id}" type="button" style="font-size: 0.62rem; color: #ef4444; background: transparent; border: none; cursor: pointer; padding: 0 3px;" title="Disable power level modulation">✕</button>
-                ` : ""}
-              </div>
-            </div>
+            ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride, "Controller Laser Aim Mode")}
           </div>
         `;
       }
@@ -2868,10 +2890,10 @@ export class ControlsInspector {
             ${modeSpecificHtml}
             ${cancelSlotHtml}
             ${proximityCancelHtml}
+            ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride, "Controller Throw Aim Mode")}
           </div>
         `;
       }
-
       case "itemInteraction": {
         const b = block as ItemInteractionControlBlock;
         const isGp = this.activeTab === "gamepad";
@@ -2949,6 +2971,7 @@ export class ControlsInspector {
                 </div>
               </div>
             </div>
+            ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride, "Controller Gun & Item-Select Mode")}
           </div>
         `;
       }
@@ -2969,6 +2992,7 @@ export class ControlsInspector {
               <div style="font-size: 0.60rem; color: #64748b; line-height: 1.3;">
                 When a Game Cursor block is active: "Face Mouse Cursor / Reticle" aims the character toward the cursor continuously, while "Face Movement Vector Direction" faces movement during walking and aims at the cursor when using abilities.
               </div>
+              ${this.renderAimModeOverrideSelect(b.id, "aimInputModeOverride", b.aimInputModeOverride, "Controller Idle Look Mode")}
             ` : ""}
           </div>
         `;
@@ -2979,6 +3003,8 @@ export class ControlsInspector {
         b.stick = b.stick || "rightStick";
         b.controlMode = b.controlMode || "freeCursor";
         b.activationMode = b.activationMode || "always";
+        b.defaultAimMode = b.defaultAimMode || "rawVector";
+        b.modeToggleTrigger = b.modeToggleTrigger !== undefined ? b.modeToggleTrigger : { code: "GamepadRS", requireCleanPress: true };
         b.activationTrigger = b.activationTrigger || { code: null, requireCleanPress: false };
         b.recenterTrigger = b.recenterTrigger || { code: null, requireCleanPress: true };
         if (b.cursorSpeed === undefined) b.cursorSpeed = 17;
@@ -2994,6 +3020,19 @@ export class ControlsInspector {
         return `
           <div style="display: flex; flex-direction: column; gap: 10px;">
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; align-items: start;">
+              <div>
+                <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Default Aim Input Mode</span>
+                <select class="block-cursor-default-aim-mode dev-select" data-block-id="${b.id}" style="margin-top: 4px; font-size: 0.70rem; padding: 3px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px; width: 100%;">
+                  <option value="rawVector" ${b.defaultAimMode !== "cursor" ? "selected" : ""}>🕹️ Raw Vector Input (Screen-Warped Stick)</option>
+                  <option value="cursor" ${b.defaultAimMode === "cursor" ? "selected" : ""}>🖱️ Cursor Mode (Free Reticle)</option>
+                </select>
+              </div>
+              <div>
+                ${this.renderInputSlot(b.id, "modeToggleTrigger", b.modeToggleTrigger, "Switch Cursor / Raw Vector Mode")}
+                <div style="font-size: 0.58rem; color: #64748b; margin-top: 2px;">
+                  Toggles manual controller input between Raw Vector and Cursor modes.
+                </div>
+              </div>
               <div>
                 <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Control Stick</span>
                 <select class="block-cursor-stick dev-select" data-block-id="${b.id}" style="margin-top: 4px; font-size: 0.70rem; padding: 3px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px; width: 100%;">
@@ -3128,6 +3167,26 @@ export class ControlsInspector {
       }
     }
     return "";
+  }
+
+  private static renderAimModeOverrideSelect(
+    blockId: string,
+    field: string,
+    value: "inherit" | "cursor" | "rawVector" | undefined,
+    label: string
+  ): string {
+    if (this.activeTab !== "gamepad") return "";
+    const cur = value || "inherit";
+    return `
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.18);">
+        <span style="font-size: 0.62rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">${label}:</span>
+        <select class="block-aim-mode-override dev-select" data-block-id="${blockId}" data-field="${field}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;">
+          <option value="inherit" ${cur === "inherit" ? "selected" : ""}>🔄 Inherit Manual Mode</option>
+          <option value="rawVector" ${cur === "rawVector" ? "selected" : ""}>🕹️ Auto Raw Vector Mode</option>
+          <option value="cursor" ${cur === "cursor" ? "selected" : ""}>🖱️ Auto Cursor Mode</option>
+        </select>
+      </div>
+    `;
   }
 
   private static renderBlocksHtml(schema: ControlSchema): string {
@@ -4295,6 +4354,8 @@ export class ControlsInspector {
               stick: isGamepad ? "rightStick" : "none",
               controlMode: "freeCursor",
               activationMode: "always",
+              defaultAimMode: "rawVector",
+              modeToggleTrigger: { code: "GamepadRS", requireCleanPress: true },
               activationTrigger: { code: null, requireCleanPress: false },
               recenterTrigger: { code: null, requireCleanPress: true },
               cursorSpeed: 17,
@@ -5226,6 +5287,32 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
           if (block) {
             block.showBoostCircle = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      root.querySelectorAll(".block-cursor-default-aim-mode").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            block.defaultAimMode = (e.target as HTMLSelectElement).value as any;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      root.querySelectorAll(".block-aim-mode-override").forEach((sel) => {
+        sel.addEventListener("change", () => {
+          const el = sel as HTMLSelectElement;
+          const bId = el.dataset.blockId;
+          const field = el.dataset.field;
+          const block = blocks.find((b) => b.id === bId) as any;
+          if (block && field) {
+            block[field] = el.value;
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

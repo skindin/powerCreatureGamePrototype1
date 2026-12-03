@@ -57,6 +57,10 @@ export interface GamepadSlotState {
   aimViewportPos?: { u: number; v: number } | null;
   pinToScreen?: boolean;
   isTkControlActive?: boolean;
+  manualAimInputMode?: "rawVector" | "cursor";
+  effectiveAimInputMode?: "rawVector" | "cursor";
+  rawAimTargetPos?: Vector2D | null;
+  showRawAimReticle?: boolean;
 }
 
 export interface CanvasViewport {

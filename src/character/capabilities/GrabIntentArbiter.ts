@@ -124,6 +124,67 @@ export class GrabIntentArbiter {
   }
 
   /**
+   * Finds the best reachable object or character using a directional input vector
+   * (either explicit right-stick aim vector or fallback movement/facing vector).
+   */
+  public static findTargetByDirection(
+    character: Character,
+    dirX: number,
+    dirY: number,
+    isExplicitAimStick: boolean,
+    candidates: GameObject[],
+    wallHeight: number = 1.0
+  ): GameObject | null {
+    if (!character.pickupModule?.enabled && !character.grappleModule?.enabled && !character.telekinesisModule?.enabled) {
+      return null;
+    }
+
+    const dirLen = Math.hypot(dirX, dirY);
+    const ux = dirLen > 1e-4 ? dirX / dirLen : Math.cos(character.facingAngle ?? 0);
+    const uy = dirLen > 1e-4 ? dirY / dirLen : Math.sin(character.facingAngle ?? 0);
+
+    let bestForward: GameObject | null = null;
+    let bestForwardScore = Infinity;
+    let bestFallback: GameObject | null = null;
+    let bestFallbackScore = Infinity;
+
+    for (const obj of candidates) {
+      if (!GrabIntentArbiter.isTargetInReach(character, obj, wallHeight)) {
+        continue;
+      }
+
+      const dx = obj.position.x - character.position.x;
+      const dy = obj.position.y - character.position.y;
+      const dist = Math.hypot(dx, dy);
+      const dot = dist < 0.05 ? 1.0 : (dx * ux + dy * uy) / dist;
+
+      if (isExplicitAimStick) {
+        if (dot > 0.25) {
+          const score = (1.0 - dot) * 2.5 + dist * 0.35;
+          if (score < bestForwardScore) {
+            bestForwardScore = score;
+            bestForward = obj;
+          }
+        } else {
+          const score = (1.0 - dot) * 2.5 + dist * 0.5;
+          if (score < bestFallbackScore) {
+            bestFallbackScore = score;
+            bestFallback = obj;
+          }
+        }
+      } else {
+        const score = dist * 0.7 + (1.0 - dot) * 0.9;
+        if (score < bestFallbackScore) {
+          bestFallbackScore = score;
+          bestFallback = obj;
+        }
+      }
+    }
+
+    return bestForward ?? bestFallback;
+  }
+
+  /**
    * Executes grab on target: arbitrates whether to lift overhead into heldObject,
    * tether with grappledTarget, or levitate remotely with telekineticTarget.
    */

@@ -289,6 +289,9 @@ export interface InputPipelineBinding {
   target: ModuleTargetSocket;
 }
 
+export type ControllerAimInputMode = "rawVector" | "cursor";
+export type ControllerAimModeOverride = "inherit" | "cursor" | "rawVector";
+
 export interface BlockInputSlot {
   code?: string | null;         // Primary button/key code (e.g. "KeyF", "MouseLeft"), or null/undefined if unassigned
   gateButtons?: string[];       // Extra buttons that must be held down (chords / modifiers)
@@ -377,6 +380,7 @@ export interface MeleeControlBlock extends ControlBlockBase {
   type: "melee";
   punch?: BlockInputSlot;
   punchInMovementDirection?: boolean; // When true, strikes in the character's latest movement direction instead of toward cursor
+  aimInputModeOverride?: ControllerAimModeOverride;
 }
 
 export interface VomitControlBlock extends ControlBlockBase {
@@ -395,6 +399,7 @@ export interface VomitControlBlock extends ControlBlockBase {
   };
   enableProximityCancel?: boolean; // Optional toggle to cancel when cursor is near character
   cancelRadius?: number;           // Optional radius within which aiming cancels the throw up
+  aimInputModeOverride?: ControllerAimModeOverride;
 }
 
 export interface LaserControlBlock extends ControlBlockBase {
@@ -408,6 +413,7 @@ export interface LaserControlBlock extends ControlBlockBase {
     source?: "mouseWheel" | "mouseDeltaY" | "none";
     sensitivity?: number;
   };
+  aimInputModeOverride?: ControllerAimModeOverride;
 }
 
 export type ThrowBlockMode =
@@ -436,6 +442,7 @@ export interface ThrowControlBlock extends ControlBlockBase {
   };
   enableProximityCancel?: boolean;
   cancelRadius?: number; // Distance in tiles/world units to cancel throw (default: 1.5)
+  aimInputModeOverride?: ControllerAimModeOverride;
 }
 
 export interface ItemInteractionControlBlock extends ControlBlockBase {
@@ -453,11 +460,13 @@ export interface ItemInteractionControlBlock extends ControlBlockBase {
   additionalPickup?: BlockInputSlot;         // Optional extra button that triggers pickup when emptyhanded
   pickupAndConsume?: BlockInputSlot;         // Button to immediately pick up an in-reach consumable and start eating it when empty-handed (Default: KeyE)
   pickupAndConsumeWhenEmpty?: boolean;       // Default true: allow pickupAndConsume button to grab + eat consumables when empty-handed
+  aimInputModeOverride?: ControllerAimModeOverride;
 }
 
 export interface FacingControlBlock extends ControlBlockBase {
   type: "facing";
   mode: "mouseWorldPos" | "fromMovement";
+  aimInputModeOverride?: ControllerAimModeOverride;
 }
 
 export interface CursorControlBlock extends ControlBlockBase {
@@ -465,6 +474,8 @@ export interface CursorControlBlock extends ControlBlockBase {
   stick?: "rightStick" | "leftStick" | "none"; // Default "rightStick"
   controlMode?: "freeCursor" | "aroundCharacter"; // "freeCursor": velocity-driven cursor across arena; "aroundCharacter": radial offset around character
   activationMode?: "always" | "whenHoldingButton" | "toggleButton" | "whenAiming" | "cursorWhenIdle" | "never"; // Default "always"
+  defaultAimMode?: ControllerAimInputMode; // Default "rawVector": controller starts in raw vector mode vs cursor mode
+  modeToggleTrigger?: BlockInputSlot; // Trigger that manually toggles between cursor mode and raw vector mode (Default: GamepadRS)
   activationTrigger?: BlockInputSlot; // Optional trigger for "whenHoldingButton" or "toggleButton"
   recenterTrigger?: BlockInputSlot;   // Optional trigger to snap cursor back in front of character (e.g. GamepadRS)
   cursorSpeed?: number;        // World units/sec in freeCursor mode (default 17)
@@ -523,6 +534,8 @@ export interface TelekinesisControlBlock extends ControlBlockBase {
   elevationMode?: "manualDrag" | "fixedSurfaceOffset"; // Default "manualDrag": hold + vertical drag; "fixedSurfaceOffset": toggle/hold floating at fixed height above highest surface below
   floatHeight?: number;                                // Default 1.5 (world units): target height above highest surface below when floating in fixedSurfaceOffset mode
   floatActivationMode?: "toggle" | "hold";             // Default "toggle": press to toggle floating on/off; "hold": float only while button held
+  aimInputModeOverride?: ControllerAimModeOverride;    // Mode override when moving/manipulating a floating object (Default "cursor")
+  objectAimModeOverride?: ControllerAimModeOverride;   // Mode override when aiming/throwing/firing a telepathically held object (Default "inherit")
 }
 
 export interface GrappleControlBlock extends ControlBlockBase {
@@ -530,6 +543,7 @@ export interface GrappleControlBlock extends ControlBlockBase {
   grabTrigger?: BlockInputSlot;          // Optional dedicated grapple grab trigger (falls back to Item Interaction pickup when empty)
   releaseTrigger?: BlockInputSlot;       // Optional dedicated release grapple trigger (falls back to Item Interaction drop when empty)
   shoveTrigger?: BlockInputSlot;         // Optional dedicated quick shove trigger (falls back to Throwing block when empty)
+  aimInputModeOverride?: ControllerAimModeOverride;
 }
 
 export type ControlBlock =

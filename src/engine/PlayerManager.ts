@@ -1098,13 +1098,7 @@ export class PlayerManager {
         const candidateEntities = [...this.allCharacters.filter((c) => c !== cChar), ...objects].filter(
           (c) => c !== cChar.heldObject && c !== (cChar as any).grappledTarget && c !== cChar.telekineticTarget
         );
-        const target = GrabIntentArbiter.findTarget(
-          cChar,
-          aimX,
-          aimY,
-          candidateEntities,
-          this.arena.wallHeight
-        );
+        const target = this.findGamepadGrabTarget(cChar, slot, candidateEntities);
         if (target) {
           grabTargetObject = target;
         }
@@ -2088,46 +2082,122 @@ export class PlayerManager {
         slot.aimOffset.x = slot.aimPos.x - char.position.x;
         slot.aimOffset.y = slot.aimPos.y - char.position.y;
 
-        // Unified single-object target selection via GrabIntentArbiter (suppressed during Alt Telekinetic Object Control Mode):
+        // Dynamic single-object target selection via GrabIntentArbiter (adapts to Cursor vs Raw Vector mode):
         if (!char.isTelekineticObjectControl && (char.pickupModule?.enabled || char.grappleModule?.enabled || char.telekinesisModule?.enabled)) {
           const candidateEntities = [...this.allCharacters.filter((c) => c !== char), ...objects].filter(
             (o) => o !== char.heldObject && o !== (char as any).grappledTarget && o !== char.telekineticTarget && !o.isHeld
           );
-          const target = GrabIntentArbiter.findTarget(
-            char,
-            slot.aimPos.x,
-            slot.aimPos.y,
-            candidateEntities,
-            this.arena.wallHeight
-          );
+          const target = this.findGamepadGrabTarget(char, slot, candidateEntities);
           if (target) {
             targetGrabEntities.set(char, target);
           }
         }
 
-        entry.wasCursorVisible = true;
-        slot.isCursorVisible = true;
+        const effectiveAimMode = (char as any).effectiveAimInputMode ?? slot.effectiveAimInputMode ?? "rawVector";
+        if (effectiveAimMode === "cursor") {
+          entry.wasCursorVisible = true;
+          slot.isCursorVisible = true;
 
-        activeAimCursors.push({
-          x: slot.aimPos.x,
-          y: slot.aimPos.y,
-          color: char.playerColor,
-          playerNumber: char.playerNumber,
-          character: char,
-          isGamepad: true,
-          boostVisual: slot.cursorBoostVisual?.active
-            ? {
-              stickX: slot.cursorBoostVisual.stickX,
-              stickY: slot.cursorBoostVisual.stickY,
-              threshold: slot.cursorBoostVisual.threshold,
-              isBoosted: slot.cursorBoostVisual.isBoosted,
-            }
-            : null,
-        });
+          activeAimCursors.push({
+            x: slot.aimPos.x,
+            y: slot.aimPos.y,
+            color: char.playerColor,
+            playerNumber: char.playerNumber,
+            character: char,
+            isGamepad: true,
+            boostVisual: slot.cursorBoostVisual?.active
+              ? {
+                stickX: slot.cursorBoostVisual.stickX,
+                stickY: slot.cursorBoostVisual.stickY,
+                threshold: slot.cursorBoostVisual.threshold,
+                isBoosted: slot.cursorBoostVisual.isBoosted,
+              }
+              : null,
+          });
+        } else if (slot.showRawAimReticle && slot.rawAimTargetPos) {
+          entry.wasCursorVisible = true;
+          slot.isCursorVisible = true;
+
+          activeAimCursors.push({
+            x: slot.rawAimTargetPos.x,
+            y: slot.rawAimTargetPos.y,
+            color: char.playerColor,
+            playerNumber: char.playerNumber,
+            character: char,
+            isGamepad: true,
+            boostVisual: null,
+          });
+        } else {
+          entry.wasCursorVisible = false;
+          slot.isCursorVisible = false;
+        }
       }
     }
 
     return { targetGrabEntities, activeAimCursors };
+  }
+
+  private findGamepadGrabTarget(
+    char: Character,
+    slot: GamepadSlotState,
+    candidates: GameObject[]
+  ): GameObject | null {
+    const schema = ControlsInspector.getActiveSchema(char);
+    const gpBlocks = schema?.gamepad?.blocks || [];
+    const cursorBlock = gpBlocks.find((b) => b && b.enabled && b.type === "cursor") as any;
+    const itemBlock = gpBlocks.find((b) => b && b.enabled && b.type === "itemInteraction") as any;
+    const facingBlock = gpBlocks.find((b) => b && b.enabled && b.type === "facing") as any;
+    const itemOv = itemBlock?.aimInputModeOverride;
+    const resolvedOv = itemOv && itemOv !== "inherit" ? itemOv : facingBlock?.aimInputModeOverride;
+    const defaultMode: "rawVector" | "cursor" = cursorBlock?.defaultAimMode === "cursor" ? "cursor" : "rawVector";
+    const baseMode: "rawVector" | "cursor" =
+      (resolvedOv === "cursor" || resolvedOv === "rawVector")
+        ? resolvedOv
+        : ((char as any).effectiveAimInputMode ?? slot.effectiveAimInputMode ?? defaultMode);
+
+    if (baseMode === "cursor") {
+      return GrabIntentArbiter.findTarget(
+        char,
+        slot.aimPos.x,
+        slot.aimPos.y,
+        candidates,
+        this.arena.wallHeight
+      );
+    }
+
+    const rStick = slot.aimStickVector;
+    if (rStick && Math.hypot(rStick.x, rStick.y) > 0.12) {
+      return GrabIntentArbiter.findTargetByDirection(
+        char,
+        rStick.x,
+        rStick.y,
+        true,
+        candidates,
+        this.arena.wallHeight
+      );
+    }
+
+    const lStick = slot.movementVector;
+    if (lStick && Math.hypot(lStick.x, lStick.y) > 0.12) {
+      return GrabIntentArbiter.findTargetByDirection(
+        char,
+        lStick.x,
+        lStick.y,
+        false,
+        candidates,
+        this.arena.wallHeight
+      );
+    }
+
+    const facing = char.facingAngle ?? 0;
+    return GrabIntentArbiter.findTargetByDirection(
+      char,
+      Math.cos(facing),
+      Math.sin(facing),
+      false,
+      candidates,
+      this.arena.wallHeight
+    );
   }
 
   /**
