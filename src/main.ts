@@ -436,6 +436,7 @@ async function bootstrap(): Promise<void> {
   gameLoop.onSimulationStateChanged = () => {
     devPanel.updateSimulationControlsUI();
     devPanel.updateSceneSaveButtonState();
+    updateJoinBanner();
   };
   devPanel.updateSimulationControlsUI();
   devPanel.updateSceneSaveButtonState();
@@ -474,17 +475,29 @@ async function bootstrap(): Promise<void> {
   const updateJoinBanner = () => {
     if (!gameLoop) return;
     const count = gameLoop.playerManager.players.size;
+    if (gameLoop.isPhysicsPaused) {
+      if (count === 0) {
+        joinBanner.style.display = "flex";
+        joinBanner.innerHTML = `
+          <span style="font-size: 0.82rem; opacity: 0.85;">⏸️</span>
+          <span style="color: #cbd5e1;">Game Stopped — Press ▶️ Play to start</span>
+        `;
+      } else {
+        joinBanner.style.display = "none";
+      }
+      return;
+    }
     if (count === 0) {
       joinBanner.style.display = "flex";
       joinBanner.innerHTML = `
         <span style="font-size: 0.82rem; opacity: 0.85;">🎮</span>
-        <span style="color: #cbd5e1;">Press Any Key or Controller Button to Join</span>
+        <span style="color: #cbd5e1;">Click inside the Game View to Join (or press Controller Button)</span>
       `;
     } else if (count === 1) {
       joinBanner.style.display = "flex";
       joinBanner.innerHTML = `
         <span style="font-size: 0.82rem; opacity: 0.85;">🎮</span>
-        <span style="color: #cbd5e1;">Press Any Key or Controller Button to Join Player 2</span>
+        <span style="color: #cbd5e1;">Click Game View or press Controller Button to Join Player 2</span>
       `;
     } else {
       joinBanner.style.display = "none";

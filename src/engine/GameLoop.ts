@@ -152,7 +152,11 @@ export class GameLoop {
 
   public setPhysicsPaused(paused: boolean): void {
     this.isPhysicsPaused = paused;
-    if (!paused) {
+    if (paused) {
+      this.inputManager.hasGameViewFocus = false;
+      this.inputManager.updateCanvasCursorClass();
+      this.inputManager.clearHeldInputs();
+    } else {
       this._hasSimulationStarted = true;
       this.lastTime = performance.now();
       this.accumulator = 0;
@@ -199,6 +203,7 @@ export class GameLoop {
     }
     this.renderer = options.renderer;
     this.inputManager = options.inputManager;
+    this.inputManager.isGameRunning = () => !this.isPhysicsPaused;
     this.devPanel = options.devPanel;
 
     this.playerManager = new PlayerManager({

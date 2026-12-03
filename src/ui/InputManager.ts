@@ -162,9 +162,31 @@ export class InputManager {
   public isPointerLocked = false;
   public devPanel?: DevPanel;
 
+  // Whether the game simulation is currently running (wired by GameLoop)
+  public isGameRunning?: () => boolean;
+
+  // Whether the user has clicked inside the game view (canvas) and not clicked outside / pressed Escape
+  public hasGameViewFocus: boolean = false;
+
   // Whether keyboard and mouse input to the character is suspended (e.g. after pressing Escape)
   // until the user clicks the game view again
   public isKeyboardSuspended = false;
+
+  public clearHeldInputs(): void {
+    this.keysPressed.clear();
+    this.isEKeyDepressed = false;
+    this.isQKeyDepressed = false;
+    this.isKeyboardSprintActive = false;
+    this.isKeyboardJumpRequested = false;
+    this.isAltHeld = false;
+    this.isMouseDown = false;
+    this.isRightMouseDown = false;
+    this.isMiddleMouseDown = false;
+    this.isThrowingPress = false;
+    this.isKeyboardMeleeRequested = false;
+    this.onStopKeyboardSprint?.();
+    this.updateMovementVector();
+  }
 
   public hideCursor(): void {
     if (this.canvas) {
@@ -465,6 +487,7 @@ export class InputManager {
     const canKeyGrab = this.isEKeyDepressed || this.keysPressed.has("KeyE");
     return (
       this.isKeyboardActive &&
+      this.hasGameViewFocus &&
       !this.isKeyboardSuspended &&
       !this.isThrowingPress &&
       (canMouseGrab || canKeyGrab)
@@ -505,6 +528,8 @@ export class InputManager {
   public get isKeyboardJumpHeld(): boolean {
     return (
       this.isKeyboardActive &&
+      this.hasGameViewFocus &&
+      !this.isKeyboardSuspended &&
       !this.isTextInputFocused() &&
       (this.keysPressed.has("Space") || this.isKeyboardJumpRequested)
     );
@@ -558,10 +583,30 @@ export class InputManager {
   private setupListeners(): void {
     if (typeof window === "undefined") return;
 
+    // Clicking anywhere outside the game canvas drops game-view focus and releases held keys
+    window.addEventListener("mousedown", (e) => {
+      const target = e.target;
+      const isInsideCanvas = target === this.canvas || (target instanceof Node && this.canvas.contains(target));
+      if (!isInsideCanvas) {
+        this.hasGameViewFocus = false;
+        this.updateCanvasCursorClass();
+        this.keysPressed.clear();
+        this.isEKeyDepressed = false;
+        this.isQKeyDepressed = false;
+        this.isKeyboardSprintActive = false;
+        this.isKeyboardJumpRequested = false;
+        this.isAltHeld = false;
+        this.onStopKeyboardSprint?.();
+        this.updateMovementVector();
+      }
+    }, { capture: true });
+
     // When an input/textarea/select receives focus, immediately release any active game keys
     // so the character doesn't keep running or jumping while the user types.
     window.addEventListener("focusin", (e) => {
       if (this.isTextInputFocused() || this.isTargetTextInput(e.target)) {
+        this.hasGameViewFocus = false;
+        this.updateCanvasCursorClass();
         this.keysPressed.clear();
         this.isEKeyDepressed = false;
         this.isKeyboardSprintActive = false;
@@ -655,34 +700,23 @@ export class InputManager {
         return;
       }
 
-      // Space key: Claim Keyboard Player 1 if not yet active
-      if (e.code === "Space") {
-        this.isKeyboardSuspended = false;
-        this.updateCanvasCursorClass();
-        if (!this.isKeyboardActive) {
-          this.onKeyboardJoin?.();
-        }
+      // Do not listen for first-player or keyboard gameplay input until the game is running
+      const gameRunning = !this.isGameRunning || this.isGameRunning();
+      if (!gameRunning) {
+        return;
       }
 
       if (e.code === "Escape") {
         this.isKeyboardSuspended = true;
+        this.hasGameViewFocus = false;
         this.updateCanvasCursorClass();
-        this.keysPressed.clear();
-        this.isQKeyDepressed = false;
-        this.isEKeyDepressed = false;
-        this.isKeyboardSprintActive = false;
-        this.isKeyboardJumpRequested = false;
-        this.isAltHeld = false;
-        this.isMouseDown = false;
-        this.isRightMouseDown = false;
-      this.isMiddleMouseDown = false;
-        this.updateMovementVector();
+        this.clearHeldInputs();
         this.exitPointerLock();
         return;
       }
 
-      // If suspended from Escape, ignore all game key inputs until user clicks the game view again
-      if (this.isKeyboardSuspended) {
+      // Ignore all game key inputs unless the user clicked inside the game view (and is not suspended)
+      if (!this.hasGameViewFocus || this.isKeyboardSuspended) {
         return;
       }
 
@@ -690,11 +724,6 @@ export class InputManager {
         this.isAltHeld = true;
         // Prevent default browser alt menu activation in browsers
         e.preventDefault();
-      }
-
-      // On-demand join if keyboard player is not yet active
-      if (!this.isKeyboardActive && e.code !== "Escape") {
-        this.onKeyboardJoin?.();
       }
 
       this.activeInputDevice = "keyboard";
@@ -749,6 +778,7 @@ export class InputManager {
 
     window.addEventListener("blur", () => {
       this.isKeyboardSuspended = true;
+      this.hasGameViewFocus = false;
       this.isRightMouseDown = false;
       this.isMiddleMouseDown = false;
       this.isAwaitingUnlock = false;
@@ -767,6 +797,7 @@ export class InputManager {
 
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
+        this.hasGameViewFocus = false;
         this.isRightMouseDown = false;
       this.isMiddleMouseDown = false;
         this.isAwaitingUnlock = false;
@@ -785,7 +816,7 @@ export class InputManager {
     });
 
     window.addEventListener("focus", () => {
-      this.isKeyboardSuspended = false;
+      // Do not auto-enable game view focus on window focus; user must click inside the game view.
       this.updateCanvasCursorClass();
     });
 
@@ -946,23 +977,41 @@ export class InputManager {
       this.activeInputDevice = "keyboard";
       this.lastMouseMoveTime = performance.now();
 
-      // On-demand join if keyboard player is not yet active
-      if (!this.isKeyboardActive) {
-        this.onKeyboardJoin?.();
-      }
+      const gameRunning = !this.isGameRunning || this.isGameRunning();
+      const isEditMode = Boolean(this.devPanel?.isEditMode);
 
-      // Resume keyboard/mouse control when clicking on the game view
-      const wasSuspended = this.isKeyboardSuspended;
-      this.isKeyboardSuspended = false;
-      this.updateCanvasCursorClass();
-
-      if (!this.telekineticVirtualMouseActive) {
-        this.updateMousePos(e);
-      }
-
-      // If we just clicked to refocus/unpause the game view from Escape, don't trigger an accidental throw or grab
-      if (wasSuspended) {
+      if (!isEditMode && !gameRunning) {
+        if (!this.telekineticVirtualMouseActive) {
+          this.updateMousePos(e);
+        }
         return;
+      }
+
+      if (!isEditMode) {
+        const hadFocus = this.hasGameViewFocus;
+        const wasSuspended = this.isKeyboardSuspended;
+        this.hasGameViewFocus = true;
+        this.isKeyboardSuspended = false;
+        this.updateCanvasCursorClass();
+
+        if (!this.telekineticVirtualMouseActive) {
+          this.updateMousePos(e);
+        }
+
+        // On-demand join if keyboard player is not yet active (only when game is running & clicked inside game view)
+        if (!this.isKeyboardActive) {
+          this.onKeyboardJoin?.();
+          return;
+        }
+
+        // If we just clicked to focus/resume the game view, don't trigger an accidental throw or grab
+        if (wasSuspended || !hadFocus) {
+          return;
+        }
+      } else {
+        if (!this.telekineticVirtualMouseActive) {
+          this.updateMousePos(e);
+        }
       }
 
       if (e.button === 1) {
@@ -1135,8 +1184,20 @@ export class InputManager {
     // Touch support for mobile / touchscreens
     this.canvas.addEventListener("touchstart", (e) => {
       if (e.touches.length > 0) {
-        if (!this.isKeyboardActive) {
-          this.onKeyboardJoin?.();
+        const gameRunning = !this.isGameRunning || this.isGameRunning();
+        const isEditMode = Boolean(this.devPanel?.isEditMode);
+        if (!isEditMode && !gameRunning) {
+          return;
+        }
+        if (!isEditMode) {
+          this.hasGameViewFocus = true;
+          this.isKeyboardSuspended = false;
+          this.updateCanvasCursorClass();
+          if (!this.isKeyboardActive) {
+            this.updateTouchPos(e.touches[0]);
+            this.onKeyboardJoin?.();
+            return;
+          }
         }
         this.isMouseDown = true;
         this.lastMouseMoveTime = performance.now();
@@ -1384,7 +1445,7 @@ export class InputManager {
 
   public updateCanvasCursorClass(): void {
     if (typeof document === "undefined" || !this.canvas) return;
-    if (this.isKeyboardSuspended || this.devPanel?.isEditMode) {
+    if (this.isKeyboardSuspended || !this.hasGameViewFocus || this.devPanel?.isEditMode) {
       this.canvas.classList.add("show-os-cursor");
     } else {
       this.canvas.classList.remove("show-os-cursor");
@@ -1554,7 +1615,7 @@ export class InputManager {
       // 1. Controller is connected but its character is NOT currently in the arena:
       // Pressing A (Xbox button 0 / Cross) or Right Under-Paddle adds their character back in!
       if (!slot.isActive || !char) {
-        if (rightPaddleJustPressed) {
+        if (rightPaddleJustPressed && (!this.isGameRunning || this.isGameRunning())) {
           this.onGamepadJoin?.(i);
         }
         slot.prevButtons = gp.buttons.map((b) => (typeof b === "object" ? b.pressed || b.value > 0.3 : (b as unknown as number) > 0.3));

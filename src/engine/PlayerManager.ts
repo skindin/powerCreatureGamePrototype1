@@ -442,6 +442,9 @@ export class PlayerManager {
 
     if (isKeyboard) {
       this.inputManager.isKeyboardActive = true;
+      this.inputManager.hasGameViewFocus = true;
+      this.inputManager.isKeyboardSuspended = false;
+      this.inputManager.updateCanvasCursorClass();
     } else if (slotIndex !== undefined) {
       const slot = this.inputManager.gamepadSlots.get(slotIndex);
       if (slot) {
