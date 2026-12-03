@@ -74,6 +74,7 @@ export class GameLoop {
   public latestClockSync: import("../server/ServerJitterBuffer.js").ClockSyncPacket | null = null;
   public isPhysicsPaused = true;
   private _hasRuntimeSpawned: boolean = false;
+  private _hasSimulationStarted: boolean = false;
   public onSimulationStateChanged?: () => void;
   public globalCollisionMode: CollisionMode = "dynamic";
   /** World physics conversion multiplier for converting absorbed impact shock to raw HP damage */
@@ -124,6 +125,14 @@ export class GameLoop {
     this.isPhysicsPaused = val;
   }
 
+  public get hasSimulationStarted(): boolean {
+    return this._hasSimulationStarted || !this.isPhysicsPaused || this.currentTick > 0;
+  }
+
+  public get isSceneObjectSaveLocked(): boolean {
+    return this.hasSimulationStarted || this.hasSceneSpawnedAnything;
+  }
+
   public get hasSceneSpawnedAnything(): boolean {
     return this._hasRuntimeSpawned || this.objects.some((o) => o.isRuntimeSpawned);
   }
@@ -137,12 +146,14 @@ export class GameLoop {
 
   public resetRuntimeSpawnedFlag(): void {
     this._hasRuntimeSpawned = false;
+    this._hasSimulationStarted = false;
     this.onSimulationStateChanged?.();
   }
 
   public setPhysicsPaused(paused: boolean): void {
     this.isPhysicsPaused = paused;
     if (!paused) {
+      this._hasSimulationStarted = true;
       this.lastTime = performance.now();
       this.accumulator = 0;
     }
@@ -150,12 +161,14 @@ export class GameLoop {
   }
 
   public stepSingleTick(): void {
+    this._hasSimulationStarted = true;
     this.updatePhysics(this.fixedDt);
     if (this.onPhysicsTick) {
       this.onPhysicsTick(this.fixedDt, performance.now());
     }
     this.renderFrame(this.fixedDt);
     this.devPanel.updateInspector();
+    this.onSimulationStateChanged?.();
   }
 
   /**

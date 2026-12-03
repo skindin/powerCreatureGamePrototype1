@@ -25266,8 +25266,8 @@ class DevConfigPersistence {
     const objects2 = panel.objects;
     const dirtyState = panel.dirtyState;
     const container = panel.container;
-    if ((loop == null ? void 0 : loop.hasSceneSpawnedAnything) || objects2.some((o) => o.isRuntimeSpawned)) {
-      panel.showSaveToast("🚫 Cannot save scene objects after runtime objects have spawned. Click Reset first.", true);
+    if ((loop == null ? void 0 : loop.isSceneObjectSaveLocked) || (loop == null ? void 0 : loop.hasSceneSpawnedAnything) || objects2.some((o) => o.isRuntimeSpawned)) {
+      panel.showSaveToast("🚫 Cannot save scene objects once Play has started. Click Reset first.", true);
       (_b = panel.updateSceneSaveButtonState) == null ? void 0 : _b.call(panel);
       return;
     }
@@ -25593,8 +25593,9 @@ class DevConfigPersistence {
       BulletManager.getInstance().clear();
       const loop = getGameLoop ? getGameLoop() : null;
       if (loop) {
-        (_a = loop.resetRuntimeSpawnedFlag) == null ? void 0 : _a.call(loop);
-        (_b = loop.setPhysicsPaused) == null ? void 0 : _b.call(loop, true);
+        loop.currentTick = 0;
+        (_a = loop.setPhysicsPaused) == null ? void 0 : _a.call(loop, true);
+        (_b = loop.resetRuntimeSpawnedFlag) == null ? void 0 : _b.call(loop);
       }
       panel.currentConfigVersion = config.version;
       dirtyState.arena = false;

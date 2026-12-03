@@ -769,8 +769,8 @@ export class DevConfigPersistence {
     const dirtyState = (panel as any).dirtyState;
     const container = (panel as any).container as HTMLElement;
 
-    if (loop?.hasSceneSpawnedAnything || objects.some((o) => o.isRuntimeSpawned)) {
-      panel.showSaveToast("🚫 Cannot save scene objects after runtime objects have spawned. Click Reset first.", true);
+    if (loop?.isSceneObjectSaveLocked || loop?.hasSceneSpawnedAnything || objects.some((o) => o.isRuntimeSpawned)) {
+      panel.showSaveToast("🚫 Cannot save scene objects once Play has started. Click Reset first.", true);
       panel.updateSceneSaveButtonState?.();
       return;
     }
@@ -1140,8 +1140,9 @@ export class DevConfigPersistence {
       BulletManager.getInstance().clear();
       const loop = getGameLoop ? getGameLoop() : null;
       if (loop) {
-        loop.resetRuntimeSpawnedFlag?.();
+        loop.currentTick = 0;
         loop.setPhysicsPaused?.(true);
+        loop.resetRuntimeSpawnedFlag?.();
       }
 
       (panel as any).currentConfigVersion = config.version;

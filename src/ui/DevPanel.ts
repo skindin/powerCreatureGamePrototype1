@@ -2623,19 +2623,23 @@ export class DevPanel {
     const btn = this.container.querySelector("#btn-save-scene-objects") as HTMLButtonElement | null;
     if (!btn) return;
     const loop = this.getGameLoop?.();
-    const hasSpawned = Boolean(loop?.hasSceneSpawnedAnything || this.objects.some((o) => o.isRuntimeSpawned));
-    const disabled = this.isOnlineLocked || hasSpawned;
+    const isLocked = Boolean(
+      loop?.isSceneObjectSaveLocked ||
+      loop?.hasSceneSpawnedAnything ||
+      this.objects.some((o) => o.isRuntimeSpawned)
+    );
+    const disabled = this.isOnlineLocked || isLocked;
     btn.disabled = disabled;
     btn.style.opacity = disabled ? "0.45" : "1";
     btn.style.cursor = disabled ? "not-allowed" : "pointer";
-    if (hasSpawned) {
-      btn.textContent = "🔒 Save Objects (Spawned)";
+    if (isLocked) {
+      btn.textContent = "🔒 Save Objects (Reset First)";
       btn.style.background = "#475569";
-      btn.title = "Disabled: runtime objects have spawned. Click Reset to return to a clean scene before saving objects.";
+      btn.title = "Disabled once Play has started. Click Reset to return to a clean scene before saving scene objects.";
     } else {
       btn.textContent = "💾 Save Scene Objects";
       btn.style.background = "#10b981";
-      btn.title = "Save all current scene objects to worldConfig.json (only enabled when nothing has spawned at runtime)";
+      btn.title = "Save all current scene objects to worldConfig.json (available before Play or after Reset)";
     }
   }
 
@@ -2645,8 +2649,12 @@ export class DevPanel {
     if (this.dirtyState.globalPhysics) count++;
     if (this.dirtyState.spawners) count++;
     const loop = this.getGameLoop?.();
-    const hasSpawned = Boolean(loop?.hasSceneSpawnedAnything || this.objects.some((o) => o.isRuntimeSpawned));
-    if (!hasSpawned) {
+    const isLocked = Boolean(
+      loop?.isSceneObjectSaveLocked ||
+      loop?.hasSceneSpawnedAnything ||
+      this.objects.some((o) => o.isRuntimeSpawned)
+    );
+    if (!isLocked) {
       for (const obj of this.dirtyState.modifiedObjects.values()) {
         if (!obj.isRuntimeSpawned) count++;
       }
