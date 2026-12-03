@@ -285,6 +285,10 @@ export class UniversalRoomManager {
     );
     if (dist3D > maxReach) return;
 
+    if (sChar.isHeld || sChar.heldBy || target === sChar || sChar.wouldCreateGrabCycle(target)) {
+      return;
+    }
+
     if (target.isHeld && target.heldBy && target.heldBy !== sChar) {
       // Already held by another client; silently ignore (winner already received grab_result)
       return;
@@ -297,9 +301,10 @@ export class UniversalRoomManager {
       if (clone) itemToHold = clone;
     }
     sChar.pickupModule?.pickup(sChar, itemToHold);
+    sChar.heldObject = itemToHold;
+    if (sChar.heldObject !== itemToHold) return;
     itemToHold.isHeld = true;
     itemToHold.heldBy = sChar;
-    sChar.heldObject = itemToHold;
 
     const resultMsg = {
       type: "grab_result",

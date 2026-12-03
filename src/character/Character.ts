@@ -92,6 +92,12 @@ export class Character extends GameObject {
     return this._heldObject;
   }
   public set heldObject(obj: GameObject | null) {
+    if (obj && (obj === this || this.isHeld || this.wouldCreateHoldCycle(obj))) {
+      return;
+    }
+    if (obj instanceof Character && obj.grappledTarget === this) {
+      GrappleCapability.releaseGrapple(obj);
+    }
     if (this._heldObject && this._heldObject !== obj) {
       this._heldObject.isHeld = false;
       if (this._heldObject.heldBy === this) {
@@ -104,6 +110,45 @@ export class Character extends GameObject {
       obj.heldBy = this;
       this.hasDiedAwaitingNewPickup = false;
     }
+  }
+
+  /**
+   * Returns true if holding `target` would create a self-hold or circular `heldObject` chain.
+   */
+  public wouldCreateHoldCycle(target: GameObject): boolean {
+    if (target === this) return true;
+    const visited = new Set<GameObject>([this]);
+    let cursor: GameObject | null = target;
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor);
+      cursor = cursor instanceof Character ? cursor.heldObject : null;
+    }
+    return cursor === this;
+  }
+
+  /**
+   * Returns true if grabbing/grappling/telekinesing `target` would form any grab cycle.
+   */
+  public wouldCreateGrabCycle(target: GameObject): boolean {
+    if (target === this) return true;
+    const visited = new Set<GameObject>([this]);
+    const stack: GameObject[] = [target];
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      if (cur === this) return true;
+      if (visited.has(cur)) continue;
+      visited.add(cur);
+      if (cur instanceof Character) {
+        const nextRefs = [cur.heldObject, cur.grappledTarget, cur.telekineticTarget];
+        for (const next of nextRefs) {
+          if (next === this) return true;
+          if (next && !visited.has(next)) {
+            stack.push(next);
+          }
+        }
+      }
+    }
+    return false;
   }
 
   public override isCharacter = true;
@@ -131,8 +176,7 @@ export class Character extends GameObject {
    */
   public override get mass(): number {
     const base = this.hasMass && this.rigidbodyModule ? this.rigidbodyModule.massProp.get(this.properties) : 0;
-    const carried = (this.heldObject && this.heldObject.hasMass) ? this.heldObject.mass : 0;
-    return base + carried;
+    return base + this.carriedMass;
   }
 
   public override set mass(val: number) {
@@ -143,7 +187,21 @@ export class Character extends GameObject {
   }
 
   public get carriedMass(): number {
-    return (this.heldObject && this.heldObject.hasMass) ? this.heldObject.mass : 0;
+    const visited = new Set<GameObject>([this]);
+    let total = 0;
+    let cursor: GameObject | null = this._heldObject;
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor);
+      if (cursor.hasMass) {
+        if (cursor instanceof Character) {
+          total += cursor.rigidbodyModule ? cursor.rigidbodyModule.massProp.get(cursor.properties) : 0;
+        } else {
+          total += cursor.mass;
+        }
+      }
+      cursor = cursor instanceof Character ? cursor.heldObject : null;
+    }
+    return total;
   }
 
   public get hangDistance(): number {
@@ -509,8 +567,16 @@ export class Character extends GameObject {
     if (!this.grappledTarget || this.heldObject) return;
     if (!this.pickupModule || !this.pickupModule.enabled) return;
     const obj = this.grappledTarget;
+    if (this.isHeld || this.heldBy || obj === this || obj.isHeld || this.wouldCreateHoldCycle(obj)) {
+      GrappleCapability.releaseGrapple(this);
+      return;
+    }
+    if (obj instanceof Character && obj.grappledTarget === this) {
+      GrappleCapability.releaseGrapple(obj);
+    }
     GrappleCapability.releaseGrapple(this);
     this.heldObject = obj;
+    if (this.heldObject !== obj) return;
     obj.isHeld = true;
     obj.heldBy = this;
     obj.velocity.x = 0;

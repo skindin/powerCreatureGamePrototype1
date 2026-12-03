@@ -35,11 +35,16 @@ export class GrabIntentArbiter {
       return false;
     }
     if (
+      character.isHeld ||
+      character.heldBy ||
       obj === character ||
       obj === character.heldObject ||
       obj === character.grappledTarget ||
       obj === character.telekineticTarget ||
-      obj.isHeld
+      obj.isHeld ||
+      (character as any).grappledBy === obj ||
+      (obj as any).grappledBy === character ||
+      character.wouldCreateGrabCycle(obj)
     ) {
       return false;
     }
@@ -127,7 +132,17 @@ export class GrabIntentArbiter {
     target: GameObject,
     wallHeight: number = 1.0
   ): { success: boolean; mode: "pickup" | "grapple" | "telekinesis" | "none" } {
-    if (character.heldObject || character.grappledTarget || character.telekineticTarget) {
+    if (
+      character.heldObject ||
+      character.grappledTarget ||
+      character.telekineticTarget ||
+      character.isHeld ||
+      character.heldBy ||
+      target === character ||
+      target.isHeld ||
+      (character as any).grappledBy === target ||
+      character.wouldCreateGrabCycle(target)
+    ) {
       return { success: false, mode: "none" };
     }
 

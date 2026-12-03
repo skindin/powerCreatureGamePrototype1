@@ -767,13 +767,11 @@ export class Renderer {
       }
 
       allRenderables.sort((a, b) => {
-        // Objects held by a character render ON TOP of that character at all times!
-        if (a.isHeld && a.heldBy === b) return 1;
-        if (b.isHeld && b.heldBy === a) return -1;
-        for (const char of characters) {
-          if (char.heldObject === a && b === char) return 1;
-          if (char.heldObject === b && a === char) return -1;
-        }
+        // Objects held by a character render ON TOP of that character at all times (antisymmetric if cyclic)!
+        const aHeldByB = (a.isHeld && a.heldBy === b) || characters.some((c) => c === b && c.heldObject === a);
+        const bHeldByA = (b.isHeld && b.heldBy === a) || characters.some((c) => c === a && c.heldObject === b);
+        if (aHeldByB && !bHeldByA) return 1;
+        if (bHeldByA && !aHeldByB) return -1;
 
         // Primary: Objects at higher virtual position (height z) ALWAYS render on top
         if (Math.abs(a.position.z - b.position.z) > 0.001) {

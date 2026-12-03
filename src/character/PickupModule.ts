@@ -62,7 +62,7 @@ export class PickupModule {
     obj: GameObject,
     wallHeight: number = 1.0
   ): boolean {
-    if (!this.enabled || obj === character || obj.isHeld) return false;
+    if (!this.enabled || obj === character || obj.isHeld || character.isHeld || character.heldBy || character.wouldCreateGrabCycle(obj)) return false;
     // Cannot grab an object you just threw while it is departing your reach
     if (obj.lastThrower === character) return false;
 
@@ -137,6 +137,9 @@ export class PickupModule {
   public pickup(character: Character, target: GameObject): boolean {
     if (!this.enabled) return false;
     if (character.heldObject) return false;
+    if (character.isHeld || character.heldBy || target === character || target.isHeld || character.wouldCreateHoldCycle(target)) {
+      return false;
+    }
 
     // Energy consumption: physical work of lifting the object to hand height.
     // W_mech = m * g * h, metabolic cost = W_mech / 0.25 (muscle efficiency).
@@ -177,6 +180,7 @@ export class PickupModule {
     }
 
     character.heldObject = target;
+    if (character.heldObject !== target) return false;
     target.wakeUp();
     target.isHeld = true;
     target.heldBy = character;

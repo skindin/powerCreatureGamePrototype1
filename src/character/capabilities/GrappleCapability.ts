@@ -430,6 +430,15 @@ export class GrappleCapability {
     const target = character.grappledTarget;
     if (!target) return;
 
+    if (character.isHeld || character.heldBy || target === character) {
+      GrappleCapability.releaseGrapple(character);
+      return;
+    }
+    if ((target as any).grappledTarget === character && character.id >= target.id) {
+      GrappleCapability.releaseGrapple(character);
+      return;
+    }
+
     // Neutralize any residual projectile / knockback threat flags while actively grappled
     target.isInFlight = false;
     target.knockbackUntilTime = 0;
