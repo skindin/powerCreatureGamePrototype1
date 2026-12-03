@@ -361,6 +361,8 @@ async function bootstrap(): Promise<void> {
   // 5. Initialize Input Manager with Dev Panel interaction
   const inputManager = new InputManager(canvas, arena);
   inputManager.handleInteractions(character, arena, objects, devPanel, getAllActiveCharacters);
+  inputManager.onEditPanStart = () => renderer.beginEditCameraPan(arena);
+  inputManager.onEditPanMove = (dxWorld, dyWorld) => renderer.panEditCamera(dxWorld, dyWorld, arena);
   devPanel.onSelectionChange = (entity) => {
     inputManager.selectedCanvasEntity = entity;
   };

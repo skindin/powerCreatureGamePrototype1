@@ -154,6 +154,9 @@ export class InputManager {
   public isMouseDown = false;
   public isMiddleMouseDown = false;
   public isRightMouseDown = false;
+  public isEditPanning = false;
+  private editPanLastClientX: number = 0;
+  private editPanLastClientY: number = 0;
   public hoverWallTile: { col: number; row: number } | null = null;
   public movementVector: Vector2D = { x: 0, y: 0 };
   public justPickedUp = false;
@@ -182,6 +185,7 @@ export class InputManager {
     this.isMouseDown = false;
     this.isRightMouseDown = false;
     this.isMiddleMouseDown = false;
+    this.isEditPanning = false;
     this.isThrowingPress = false;
     this.isKeyboardMeleeRequested = false;
     this.onStopKeyboardSprint?.();
@@ -568,6 +572,8 @@ export class InputManager {
   public onGamepadDisconnected?: (slotIndex: number) => void;
   public canLockAim?: () => boolean;
   public onLaserWheelAdjust?: (delta: number) => void;
+  public onEditPanStart?: () => void;
+  public onEditPanMove?: (dxWorld: number, dyWorld: number) => void;
   /** Scrolling sensitivity for laser power adjustment (higher = faster rate changes) */
   public laserScrollSensitivity: number = 10.0;
 
@@ -779,6 +785,7 @@ export class InputManager {
     window.addEventListener("blur", () => {
       this.isKeyboardSuspended = true;
       this.hasGameViewFocus = false;
+      this.isEditPanning = false;
       this.isRightMouseDown = false;
       this.isMiddleMouseDown = false;
       this.isAwaitingUnlock = false;
@@ -798,6 +805,7 @@ export class InputManager {
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         this.hasGameViewFocus = false;
+        this.isEditPanning = false;
         this.isRightMouseDown = false;
       this.isMiddleMouseDown = false;
         this.isAwaitingUnlock = false;
@@ -822,6 +830,23 @@ export class InputManager {
 
     window.addEventListener("mousemove", (e) => {
       this.syncModifierStates(e, true);
+      if (this.isEditPanning) {
+        const dxClient = e.clientX - this.editPanLastClientX;
+        const dyClient = e.clientY - this.editPanLastClientY;
+        this.editPanLastClientX = e.clientX;
+        this.editPanLastClientY = e.clientY;
+        this.lastClientX = e.clientX;
+        this.lastClientY = e.clientY;
+        const rect = this.canvas.getBoundingClientRect();
+        const scaleX = rect.width > 0 ? this.canvas.width / rect.width : 1;
+        const scaleY = rect.height > 0 ? this.canvas.height / rect.height : 1;
+        const ppu = Math.max(1, this.pixelsPerUnit);
+        const dxWorld = -(dxClient * scaleX) / ppu;
+        const dyWorld = -(dyClient * scaleY) / ppu;
+        this.onEditPanMove?.(dxWorld, dyWorld);
+        this.canvas.style.cursor = "grabbing";
+        return;
+      }
       if (this.telekineticVirtualMouseActive) {
         if (this.isKeyboardSuspended) {
           return;
@@ -1009,6 +1034,17 @@ export class InputManager {
           return;
         }
       } else {
+        const isWallTool = this.devPanel?.editTool === "walls";
+        const shouldPan = (e.button === 2 && (!isWallTool || e.altKey)) || e.button === 1;
+        if (shouldPan) {
+          e.preventDefault();
+          this.isEditPanning = true;
+          this.editPanLastClientX = e.clientX;
+          this.editPanLastClientY = e.clientY;
+          this.canvas.style.cursor = "grabbing";
+          this.onEditPanStart?.();
+          return;
+        }
         if (!this.telekineticVirtualMouseActive) {
           this.updateMousePos(e);
         }
@@ -1056,6 +1092,7 @@ export class InputManager {
 
     this.canvas.addEventListener("contextmenu", (e) => {
       e.preventDefault(); // Prevent browser context menu
+      if (this.isEditPanning) return;
       // Do not hijack mouse during virtual-mouse object control mode or unlock
       if (this.telekineticVirtualMouseActive) return;
       if (this.isKeyboardSuspended || this.lockedAimPos || this.isAwaitingUnlock || (typeof document !== "undefined" && document.pointerLockElement)) {
@@ -1075,6 +1112,13 @@ export class InputManager {
 
     window.addEventListener("mouseup", (e) => {
       this.syncModifierStates(e);
+      if (this.isEditPanning && (e.button === 2 || e.button === 1)) {
+        this.isEditPanning = false;
+        this.isRightMouseDown = false;
+        this.isMiddleMouseDown = false;
+        this.canvas.style.cursor = this.devPanel?.isEditMode && this.devPanel.editTool === "walls" ? "cell" : "crosshair";
+        return;
+      }
       if (this.isRawDragging) {
         this.endRawDrag();
       }

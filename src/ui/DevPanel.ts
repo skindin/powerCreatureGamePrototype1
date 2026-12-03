@@ -373,8 +373,12 @@ export class DevPanel {
     if (this.isEditMode && typeof document !== "undefined" && document.pointerLockElement) {
       try {
         document.exitPointerLock();
-      } catch {}
+      } catch { }
     }
+    if (!this.isEditMode) {
+      this.getRenderer?.()?.resetEditCamera?.();
+    }
+    this.getGameLoop?.()?.inputManager?.updateCanvasCursorClass?.();
     if (this.modePlayBtn && this.modeEditBtn) {
       if (this.isEditMode) {
         this.modePlayBtn.classList.remove("active-play");
@@ -412,9 +416,9 @@ export class DevPanel {
       if (!this.isEditMode) {
         hint.textContent = "Right-click in arena to select";
       } else if (this.editTool === "walls") {
-        hint.textContent = "Left-drag: Draw | Right-drag: Erase";
+        hint.textContent = "L-drag: Draw | R-drag: Erase | Mid/Alt+R: Pan";
       } else {
-        hint.textContent = "Click & drag object in arena";
+        hint.textContent = "Left-drag: Move | Right-drag: Pan";
       }
     }
   }
@@ -562,7 +566,7 @@ export class DevPanel {
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
             <h3>🎯 Target Entity</h3>
             <span style="font-size: 0.72rem; color: var(--accent-amber);" id="edit-hint-label">
-              ${this.isEditMode ? "Click & drag object in arena" : "Right-click in arena to select"}
+              ${this.isEditMode ? "Left-drag: Move | Right-drag: Pan" : "Right-click in arena to select"}
             </span>
           </div>
           <select id="entity-selector" class="dev-select"></select>
@@ -588,10 +592,10 @@ export class DevPanel {
         <!-- ⚡ Physics & Collision Simulation (Phase A) -->
         <div class="dev-section" style="border: 1px solid rgba(6, 182, 212, 0.3); background: rgba(6, 182, 212, 0.04);">
           ${this.renderCollapsibleHeader(
-            "physics",
-            "<span style='color: #38bdf8;'>⚡ Physics & Collisions</span>",
-            `<span id="badge-sim-tick" class="badge" style="background: rgba(6, 182, 212, 0.2); color: #06b6d4; border: 1px solid rgba(6, 182, 212, 0.4);">Tick 0 (60Hz)</span>`
-          )}
+      "physics",
+      "<span style='color: #38bdf8;'>⚡ Physics & Collisions</span>",
+      `<span id="badge-sim-tick" class="badge" style="background: rgba(6, 182, 212, 0.2); color: #06b6d4; border: 1px solid rgba(6, 182, 212, 0.4);">Tick 0 (60Hz)</span>`
+    )}
           <div id="collapse-body-physics" style="display: ${this.isSectionCollapsed('physics') ? 'none' : 'block'}; margin-top: 8px;">
           <p class="section-desc">Test Discrete TOI Rollback vs. Continuous Swept CCD vs. Legacy Naive Overlap.</p>
 
@@ -777,10 +781,10 @@ export class DevPanel {
         <!-- ✨ Add New Object (Creator & Presets) -->
         <div class="dev-section">
           ${this.renderCollapsibleHeader(
-            "new-object",
-            "✨ Add New Object",
-            `<span class="not-live-badge">⚠️ NOT LIVE OBJECT</span>`
-          )}
+      "new-object",
+      "✨ Add New Object",
+      `<span class="not-live-badge">⚠️ NOT LIVE OBJECT</span>`
+    )}
           <div id="collapse-body-new-object" style="display: ${this.isSectionCollapsed('new-object') ? 'none' : 'block'}; margin-top: 8px;">
           <p class="section-desc">Configure template properties or choose a preset to spawn into the arena.</p>
           
@@ -2354,7 +2358,7 @@ export class DevPanel {
       </div>
       <div class="inspect-item">
         <span class="inspect-k">Collision Mode</span>
-        <span class="inspect-v ${e.getEffectiveCollisionMode(1/60) === 'continuous' ? 'highlight-z' : ''}">${e.collisionMode.toUpperCase()} (${e.getEffectiveCollisionMode(1/60) === 'continuous' ? 'CCD' : 'TOI'})</span>
+        <span class="inspect-v ${e.getEffectiveCollisionMode(1 / 60) === 'continuous' ? 'highlight-z' : ''}">${e.collisionMode.toUpperCase()} (${e.getEffectiveCollisionMode(1 / 60) === 'continuous' ? 'CCD' : 'TOI'})</span>
       </div>
       <div class="inspect-item">
         <span class="inspect-k">Last Collision</span>

@@ -77,6 +77,9 @@ export class Renderer {
   private trajectoryRenderer: TrajectoryRenderer;
   private laserRenderer: LaserRenderer;
   public cameraSmoothedPositions: Map<string, { x: number; y: number }> = new Map();
+  public isEditCameraActive: boolean = false;
+  public editCameraPos: { x: number; y: number } | null = null;
+  private lastComputedCameraCenter: { x: number; y: number } = { x: 0, y: 0 };
 
   public viewSettings: ViewSettings = {
     verticalVisuals: "hover",
@@ -128,6 +131,44 @@ export class Renderer {
     };
   }
 
+  public beginEditCameraPan(arena: Arena): void {
+    if (!this.isEditCameraActive || !this.editCameraPos) {
+      const hasCenter = this.lastComputedCameraCenter.x !== 0 || this.lastComputedCameraCenter.y !== 0;
+      this.editCameraPos = hasCenter
+        ? { x: this.lastComputedCameraCenter.x, y: this.lastComputedCameraCenter.y }
+        : { x: arena.width / 2, y: arena.height / 2 };
+      this.isEditCameraActive = true;
+    }
+  }
+
+  public panEditCamera(dxWorld: number, dyWorld: number, arena: Arena): void {
+    this.beginEditCameraPan(arena);
+    if (!this.editCameraPos) return;
+
+    const vpW = this.ctx.canvas.width;
+    const vpH = this.ctx.canvas.height;
+    const ppu = Math.max(30, Math.min(60, vpW / 20));
+    const viewWorldW = vpW / ppu;
+    const viewWorldH = vpH / ppu;
+    const halfViewW = viewWorldW / 2;
+    const halfViewH = viewWorldH / 2;
+
+    const nextX = this.editCameraPos.x + dxWorld;
+    const nextY = this.editCameraPos.y + dyWorld;
+
+    this.editCameraPos.x = arena.width > viewWorldW
+      ? Math.max(halfViewW, Math.min(arena.width - halfViewW, nextX))
+      : arena.width / 2;
+    this.editCameraPos.y = arena.height > viewWorldH
+      ? Math.max(halfViewH, Math.min(arena.height - halfViewH, nextY))
+      : arena.height / 2;
+  }
+
+  public resetEditCamera(): void {
+    this.isEditCameraActive = false;
+    this.editCameraPos = null;
+  }
+
   /**
    * Computes the camera viewport with border clamping and smooth tracking for a character.
    * Can advance the smoother during render preparation, or sample without advance during draw passes.
@@ -150,7 +191,10 @@ export class Renderer {
 
     let targetCamX = arena.width / 2;
     let targetCamY = arena.height / 2;
-    if (char) {
+    if (this.isEditCameraActive && this.editCameraPos) {
+      targetCamX = this.editCameraPos.x;
+      targetCamY = this.editCameraPos.y;
+    } else if (char) {
       targetCamX = char.position.x;
       targetCamY = char.position.y;
     }
@@ -164,7 +208,9 @@ export class Renderer {
 
     const camKey = char?.playerId || "single-cam";
     let currentCam = this.cameraSmoothedPositions.get(camKey);
-    if (!currentCam || Math.hypot(clampedCamX - currentCam.x, clampedCamY - currentCam.y) > 12) {
+    if (this.isEditCameraActive && this.editCameraPos) {
+      currentCam = { x: clampedCamX, y: clampedCamY };
+    } else if (!currentCam || Math.hypot(clampedCamX - currentCam.x, clampedCamY - currentCam.y) > 12) {
       currentCam = { x: clampedCamX, y: clampedCamY };
     } else if (advanceSmoother) {
       const dist = Math.hypot(clampedCamX - currentCam.x, clampedCamY - currentCam.y);
@@ -177,6 +223,7 @@ export class Renderer {
       }
     }
     this.cameraSmoothedPositions.set(camKey, currentCam);
+    this.lastComputedCameraCenter = { x: currentCam.x, y: currentCam.y };
 
     const offsetX = vpX + vpW / 2 - currentCam.x * ppu;
     const offsetY = vpY + vpH / 2 - currentCam.y * ppu;
