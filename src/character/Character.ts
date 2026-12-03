@@ -773,6 +773,10 @@ export class Character extends GameObject {
     this.isActivelyWalking = false;
     this.isClimbing = false;
     this.isClimbInputHeld = false;
+    this.isInFlight = false;
+    this.lastThrower = null;
+    this.originalThrower = null;
+    this.knockbackUntilTime = 0;
     this.setSprinting(false);
     this.isFlightAscendHeld = false;
     this.isFlightDescendHeld = false;
@@ -1163,6 +1167,10 @@ export class Character extends GameObject {
     this.hasDiedAwaitingNewPickup = true;
     this.velocity = { x: 0, y: 0 };
     this.verticalVelocity = 0;
+    this.isInFlight = false;
+    this.lastThrower = null;
+    this.originalThrower = null;
+    this.knockbackUntilTime = 0;
 
     // For active local players, delay 1.2s and open the Character Selection Window
     if (!this.isDummy && this.controllerType !== "none" && typeof window !== "undefined") {
@@ -1227,6 +1235,10 @@ export class Character extends GameObject {
 
     this.velocity = { x: 0, y: 0 };
     this.verticalVelocity = 0;
+    this.isInFlight = false;
+    this.lastThrower = null;
+    this.originalThrower = null;
+    this.knockbackUntilTime = 0;
 
     const picked = explicitPos ?? HealthModule.getRandomSpawnPosition({
       excludeNearPos: { x: this.position.x, y: this.position.y },

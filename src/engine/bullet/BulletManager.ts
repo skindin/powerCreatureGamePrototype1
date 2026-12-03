@@ -442,9 +442,6 @@ export class BulletManager {
     if (emitter.hasVerticalVelocity && ((emitter.position.z ?? 0) > (emitter.supportingSurfaceHeight ?? 0) + 0.02 || dirZ < 0)) {
       emitter.verticalVelocity = (emitter.verticalVelocity || 0) - (dirZ * recoilImpulse) / recoilMass;
     }
-    if (!isRemoteGun && recoilImpulse / recoilMass > 0.8) {
-      char.applyKnockbackWindow(180);
-    }
 
     const bullet: Bullet = {
       id: `bullet-${this.nextBulletId++}-${performance.now().toFixed(0)}`,

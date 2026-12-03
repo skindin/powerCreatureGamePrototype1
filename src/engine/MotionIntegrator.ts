@@ -33,15 +33,20 @@ export class MotionIntegrator {
             entity.rollModule.lastContactRadius = 0;
           }
           const impactVz = Math.abs(entity.verticalVelocity);
+          const fullSpeed = Math.hypot(entity.velocity.x, entity.velocity.y, impactVz);
           // Contextual collision damage: Involuntary crashes (thrown bodies in flight or under knockback)
-          // always take full damage. Intentional jumps and falls scale by selfImpactWeight (default 0.0 arcade immunity).
-          const isThreat = Boolean((entity.isUnderKnockback || entity.isInFlight) && !(entity as any).grappledBy);
+          // always take full damage when striking with meaningful speed (> 2.5 u/s, and for characters a non-trivial
+          // downward impact > 1.0 u/s so low-speed horizontal grazing of a floor/wall top does not count as a crash).
+          // Intentional jumps and falls scale by selfImpactWeight (default 0.0 arcade immunity).
+          const isThreat = Boolean(
+            (entity.isUnderKnockback || entity.isInFlight) &&
+            !(entity as any).grappledBy &&
+            (!entity.isCharacter || (impactVz > 1.0 && fullSpeed > 2.5))
+          );
           const kSelf = isThreat
             ? 1.0
             : (entity.damageSolverModule ? Math.max(0, Math.min(1.0, entity.damageSolverModule.getSelfImpactWeight(entity.properties))) : 0.0);
-          const impactSpeed = isThreat
-            ? Math.hypot(entity.velocity.x, entity.velocity.y, impactVz)
-            : impactVz;
+          const impactSpeed = isThreat ? fullSpeed : impactVz;
           const effectiveSpeed = impactSpeed * kSelf;
 
           if (effectiveSpeed > 0.01) {
@@ -59,8 +64,9 @@ export class MotionIntegrator {
             }
           }
           const landingHorizSpeed = Math.hypot(entity.velocity.x, entity.velocity.y);
-          if (entity.isInFlight && landingHorizSpeed < 0.25) {
+          if ((entity.isInFlight || entity.originalThrower) && landingHorizSpeed < 0.25) {
             entity.isInFlight = false;
+            entity.originalThrower = null;
           }
           const bounceThreshold = Math.max(0.25, 1.25 * arena.gravity * dt);
           if (
