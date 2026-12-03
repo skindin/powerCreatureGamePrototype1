@@ -4038,21 +4038,21 @@ export class ModularBlockEvaluator {
       const gpSlot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
       if (gpSlot) {
         if (effectiveAimMode === "rawVector") {
-          gpSlot.rawAimTargetPos = { x: finalAimPos.x, y: finalAimPos.y };
+          gpSlot.rawAimTargetPos = rawAimProj.deflected ? { x: finalAimPos.x, y: finalAimPos.y } : null;
           gpSlot.showRawAimReticle = Boolean(
-            isAimingTrajectory ||
-            isLaserAiming ||
-            isLaserFiring ||
-            isVomitAiming ||
-            isGunAimFiring ||
-            isTkGunControlPreEval ||
-            char.isChargingShove ||
-            (rawAimProj.deflected && Boolean(
+            rawAimProj.deflected && (
+              isAimingTrajectory ||
+              isLaserAiming ||
+              isLaserFiring ||
+              isVomitAiming ||
+              isGunAimFiring ||
+              isTkGunControlPreEval ||
+              char.isChargingShove ||
               char.heldObject?.gunModule?.enabled ||
               char.laserModule?.enabled ||
               char.throwModule?.enabled ||
               char.vomitModule?.enabled
-            ))
+            )
           );
         } else {
           gpSlot.rawAimTargetPos = null;
