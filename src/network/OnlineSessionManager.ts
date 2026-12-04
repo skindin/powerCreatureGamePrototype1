@@ -356,7 +356,7 @@ export class OnlineSessionManager {
           ev.winnerPlayerId === localChar.serverCharId ||
           (this.client.clientId !== null && (ev.winnerPlayerId === this.client.clientId || ev.winnerPlayerId === `${this.client.clientId}:${p.id}`));
 
-        if (matchesWinner && !localChar.isDying && !(localChar as any).isAwaitingRespawn && !localChar.hasDiedAwaitingNewPickup) {
+        if (matchesWinner && !localChar.isDying && !(localChar as any).isAwaitingRespawn) {
           // Confirm local possession of winning target if not already holding it
           const targetObj = this.findEntityById(ev.targetObjectId);
           if (
@@ -365,6 +365,7 @@ export class OnlineSessionManager {
             localChar.grappledTarget !== targetObj &&
             localChar.telekineticTarget !== targetObj
           ) {
+            localChar.hasDiedAwaitingNewPickup = false;
             GrabIntentArbiter.executeGrab(localChar, targetObj, this.gameLoop.arena.wallHeight);
           }
         }
@@ -392,6 +393,7 @@ export class OnlineSessionManager {
     if (!winnerId) return;
 
     const applyGrabMode = (char: Character, target: GameObject) => {
+      char.hasDiedAwaitingNewPickup = false;
       if (char.heldObject === target || char.grappledTarget === target || char.telekineticTarget === target) {
         return;
       }

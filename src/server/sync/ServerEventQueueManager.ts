@@ -9,7 +9,7 @@
  */
 
 import type { ServerGameSimulation } from "../ServerGameSimulation.js";
-import type { Character } from "../../character/Character.js";
+import { Character } from "../../character/Character.js";
 import type { GameObject } from "../../engine/GameObject.js";
 import type { PlayerInputPacket } from "../../engine/physics/StateHistoryBuffer.js";
 import type { DeathRespawnEvent, ObjectDeletionEvent } from "../../network/RelayClient.js";
@@ -26,9 +26,99 @@ export class ServerEventQueueManager {
     sim: ServerGameSimulation,
     grabRequests: { char: Character; target: GameObject; pkt: PlayerInputPacket }[]
   ): void {
+    const emptyHandedChars = new Set<Character>(
+      grabRequests
+        .filter((r) => !r.char.heldObject && !r.char.grappledTarget && !r.char.telekineticTarget)
+        .map((r) => r.char)
+    );
+    const savedTargetState = new Map<GameObject, { x: number; y: number; z: number; vx: number; vy: number; vz: number }>();
+    const savedCharVel = new Map<Character, { vx: number; vy: number; vz: number }>();
+    for (const r of grabRequests) {
+      if (!savedTargetState.has(r.target)) {
+        savedTargetState.set(r.target, {
+          x: r.target.position.x,
+          y: r.target.position.y,
+          z: r.target.position.z,
+          vx: r.target.velocity.x,
+          vy: r.target.velocity.y,
+          vz: (r.target as any).hasVerticalVelocity ? r.target.verticalVelocity : 0,
+        });
+      }
+      if (!savedCharVel.has(r.char)) {
+        savedCharVel.set(r.char, {
+          vx: r.char.velocity.x,
+          vy: r.char.velocity.y,
+          vz: r.char.hasVerticalVelocity ? r.char.verticalVelocity : 0,
+        });
+      }
+    }
+    const resolveNetId = (ent: GameObject): string =>
+      ent instanceof Character
+        ? (ent.playerId || (ent as any).serverCharId || ent.id)
+        : ent.id;
+
     const results = ContestedGrabArbiter.arbitrate(grabRequests, sim.currentTick, sim.contestedGrabEvents, sim.arena, sim.objects);
+    const contestedWinners = new Set<string>(results.map((r) => r.winnerPlayerId));
+
+    const reArbitrateGrab = (char: Character, item: GameObject): "pickup" | "grapple" | "telekinesis" | "none" => {
+      char.heldObject = null;
+      item.isHeld = false;
+      item.heldBy = null;
+      const savedT = savedTargetState.get(item);
+      if (savedT) {
+        item.position.x = savedT.x;
+        item.position.y = savedT.y;
+        item.position.z = savedT.z;
+        item.velocity.x = savedT.vx;
+        item.velocity.y = savedT.vy;
+        if ((item as any).hasVerticalVelocity) {
+          item.verticalVelocity = savedT.vz;
+        }
+      }
+      const savedCV = savedCharVel.get(char);
+      if (savedCV) {
+        char.velocity.x = savedCV.vx;
+        char.velocity.y = savedCV.vy;
+        if (char.hasVerticalVelocity) {
+          char.verticalVelocity = savedCV.vz;
+        }
+      }
+      const intentRes = GrabIntentArbiter.executeGrab(char, item, sim.arena.wallHeight);
+      if (intentRes.success && intentRes.mode !== "none") {
+        return intentRes.mode;
+      }
+      // 1.45x network latency reach fallback
+      const dx = item.position.x - char.position.x;
+      const dy = item.position.y - char.position.y;
+      const dz = (item.position.z ?? 0) - (char.position.z ?? 0);
+      const dist3D = Math.hypot(dx, dy, dz);
+      const pickupR = char.pickupModule?.enabled ? char.pickupModule.pickupReachProp.get(char.properties) * 1.45 : 0;
+      const grappleR = char.grappleModule?.enabled ? char.grappleModule.getGrappleReach(char.properties) * 1.45 : 0;
+      const tkR = char.telekinesisModule?.enabled ? char.telekinesisModule.getTelekinesisReach(char.properties) * 1.45 : 0;
+
+      if (char.pickupModule?.enabled && GrabIntentArbiter.canLift(char, item) && dist3D <= pickupR) {
+        char.pickupModule.pickup(char, item);
+        if ((char.heldObject as GameObject | null) === item) {
+          item.isHeld = true;
+          item.heldBy = char;
+          return "pickup";
+        }
+      } else if (char.grappleModule?.enabled && !char.grappledTarget && dist3D <= grappleR) {
+        char.grappledTarget = item;
+        (item as any).grappledBy = char;
+        char.hasDiedAwaitingNewPickup = false;
+        return "grapple";
+      } else if (char.telekinesisModule?.enabled && !char.telekineticTarget && dist3D <= tkR) {
+        if (TelekinesisCapability.grabTarget(char, item)) {
+          return "telekinesis";
+        }
+      }
+      return "none";
+    };
+
     for (const res of results) {
       let resolvedMode: "pickup" | "grapple" | "telekinesis" = "pickup";
+      let resolvedNetId = res.targetObjectId;
       const winnerReq = grabRequests.find(
         (r) =>
           (r.char.playerId || r.char.id) === res.winnerPlayerId ||
@@ -38,30 +128,11 @@ export class ServerEventQueueManager {
         const winnerChar = winnerReq.char;
         const heldItem = winnerChar.heldObject;
         if (heldItem) {
-          // ContestedGrabArbiter (Tier 1) always attaches into heldObject; re-arbitrate through GrabIntentArbiter
-          // so heavy targets become grappledTarget or remote targets become telekineticTarget.
-          winnerChar.heldObject = null;
-          heldItem.isHeld = false;
-          heldItem.heldBy = null;
-          const intentRes = GrabIntentArbiter.executeGrab(winnerChar, heldItem, sim.arena.wallHeight);
-          if (intentRes.success && intentRes.mode !== "none") {
-            resolvedMode = intentRes.mode;
-          } else {
-            // Fallback to lift only if liftable; otherwise grapple/telekinesis or drop
-            if (GrabIntentArbiter.canLift(winnerChar, heldItem)) {
-              winnerChar.heldObject = heldItem;
-              heldItem.isHeld = true;
-              heldItem.heldBy = winnerChar;
-              resolvedMode = "pickup";
-            } else if (winnerChar.grappleModule?.enabled && !winnerChar.grappledTarget) {
-              winnerChar.grappledTarget = heldItem;
-              (heldItem as any).grappledBy = winnerChar;
-              resolvedMode = "grapple";
-            } else if (winnerChar.telekinesisModule?.enabled && !winnerChar.telekineticTarget) {
-              TelekinesisCapability.grabTarget(winnerChar, heldItem);
-              resolvedMode = "telekinesis";
-            }
+          const mode = reArbitrateGrab(winnerChar, heldItem);
+          if (mode !== "none") {
+            resolvedMode = mode;
           }
+          resolvedNetId = resolveNetId(heldItem);
         }
       }
 
@@ -75,8 +146,30 @@ export class ServerEventQueueManager {
           type: "grab_result",
           eventId: res.eventId,
           tick: res.tick,
-          targetObjectId: res.targetObjectId,
+          targetObjectId: resolvedNetId,
           playerId: res.winnerPlayerId,
+          grabMode: resolvedMode,
+        });
+      }
+    }
+
+    // Re-arbitrate uncontested winners (where ContestedGrabArbiter placed item into heldObject and returned no result entry)
+    for (const req of grabRequests) {
+      const winnerChar = req.char;
+      const pId = winnerChar.playerId || winnerChar.id;
+      if (contestedWinners.has(pId)) continue;
+      if (!emptyHandedChars.has(winnerChar)) continue;
+      const heldItem = winnerChar.heldObject;
+      if (!heldItem) continue;
+
+      const resolvedMode = reArbitrateGrab(winnerChar, heldItem);
+      if (resolvedMode !== "none" && sim.onGrabResult) {
+        sim.onGrabResult({
+          type: "grab_result",
+          eventId: `grab_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+          tick: sim.currentTick,
+          targetObjectId: resolveNetId(heldItem),
+          playerId: pId,
           grabMode: resolvedMode,
         });
       }

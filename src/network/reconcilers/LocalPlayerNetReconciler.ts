@@ -13,6 +13,8 @@ import type { GameLoop } from "../../engine/GameLoop.js";
 import type { OnlineRoomClient } from "../OnlineRoomClient.js";
 import type { GhostEntityState, DeathRespawnEvent } from "../RelayClient.js";
 import { Character } from "../../character/Character.js";
+import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
+import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
 
 export class LocalPlayerNetReconciler {
   /**
@@ -143,6 +145,40 @@ export class LocalPlayerNetReconciler {
           localChar.verticalVelocity = c.vz;
         }
         localChar.applyKnockbackWindow(1200);
+      }
+    }
+
+    // Sync incoming grapple tether if another player is grappling this local character
+    if (c.grappledBy) {
+      const remGrappler = gameLoop.allCharacters.find(
+        (ch) => ch !== localChar && (ch.playerId === c.grappledBy || ch.serverCharId === c.grappledBy || ch.id === c.grappledBy)
+      );
+      if (remGrappler) {
+        remGrappler.grappledTarget = localChar;
+        localChar.grappledBy = remGrappler;
+      }
+    } else if (localChar.grappledBy && c.grappledBy === null) {
+      const prevGrappler = localChar.grappledBy;
+      const isRemoteGrappler = Array.from(gameLoop.players.values()).every((pl) => pl.character !== prevGrappler);
+      if (isRemoteGrappler) {
+        GrappleCapability.releaseGrapple(prevGrappler);
+      }
+    }
+
+    // Sync incoming telekinetic levitation if another player is telekinesing this local character
+    if (c.telekinesedBy) {
+      const remCaster = gameLoop.allCharacters.find(
+        (ch) => ch !== localChar && (ch.playerId === c.telekinesedBy || ch.serverCharId === c.telekinesedBy || ch.id === c.telekinesedBy)
+      );
+      if (remCaster) {
+        remCaster.telekineticTarget = localChar;
+        localChar.telekinesedBy = remCaster;
+      }
+    } else if (localChar.telekinesedBy && c.telekinesedBy === null) {
+      const prevCaster = localChar.telekinesedBy;
+      const isRemoteCaster = Array.from(gameLoop.players.values()).every((pl) => pl.character !== prevCaster);
+      if (isRemoteCaster) {
+        TelekinesisCapability.releaseTarget(prevCaster);
       }
     }
 
@@ -301,8 +337,22 @@ export class LocalPlayerNetReconciler {
         const dx = myServerState.x - localChar.position.x;
         const dy = myServerState.y - localChar.position.y;
         const dist = Math.hypot(dx, dy);
+        const isExternallyLevitatedOrLaunched =
+          Boolean(myServerState.telekinesedBy) || Boolean(myServerState.isInFlight);
 
-        if (dist > 6.0 || (!isRecentlyLocomoting && (dist > 1.5 || isBackgrounded))) {
+        if (isExternallyLevitatedOrLaunched) {
+          const blend = 0.45;
+          localChar.position.x += dx * blend;
+          localChar.position.y += dy * blend;
+          if (myServerState.z !== undefined) {
+            localChar.position.z += (myServerState.z - localChar.position.z) * blend;
+          }
+          if (myServerState.vx !== undefined) localChar.velocity.x = myServerState.vx;
+          if (myServerState.vy !== undefined) localChar.velocity.y = myServerState.vy;
+          if (myServerState.vz !== undefined && localChar.hasVerticalVelocity) {
+            localChar.verticalVelocity = myServerState.vz;
+          }
+        } else if (dist > 6.0 || (!isRecentlyLocomoting && (dist > 1.5 || isBackgrounded))) {
           localChar.position.x = myServerState.x;
           localChar.position.y = myServerState.y;
           if (myServerState.z !== undefined) {

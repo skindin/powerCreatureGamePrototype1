@@ -9,6 +9,10 @@ import { ConsumableModule } from "../src/engine/ConsumableModule.js";
 import { BulletManager } from "../src/engine/bullet/BulletManager.js";
 import { ObjectBallisticsReconciler } from "../src/network/reconcilers/ObjectBallisticsReconciler.js";
 import { LocalPlayerNetReconciler } from "../src/network/reconcilers/LocalPlayerNetReconciler.js";
+import { RemotePlayerNetReconciler } from "../src/network/reconcilers/RemotePlayerNetReconciler.js";
+import { PlayerManager } from "../src/engine/PlayerManager.js";
+import { ServerCharacterSync } from "../src/server/sync/ServerCharacterSync.js";
+import { TelekinesisCapability } from "../src/character/capabilities/TelekinesisCapability.js";
 import { prefabManager } from "../src/engine/prefab/PrefabManager.js";
 import { GhostSnapshot } from "../src/network/RelayClient.js";
 
@@ -545,7 +549,7 @@ async function runTest(): Promise<void> {
     interpolator: { clearEntity: () => {} },
     historyBuffer: { clear: () => {} },
   };
-  LocalPlayerNetReconciler.processDeathRespawnEvents(mockLoopB, clientB, [pendingEventA]);
+  LocalPlayerNetReconciler.processDeathRespawnEvents(mockLoopB, clientB, new Set<string>(), [pendingEventA]);
   assert(
     Math.hypot(mockCharBPrimary.position.x - bPosBeforeDeathA.x, mockCharBPrimary.position.y - bPosBeforeDeathA.y) < 0.001,
     "Client B did not erroneously respawn its own primaryCharacter from Client A's DeathRespawnEvent"
@@ -632,6 +636,169 @@ async function runTest(): Promise<void> {
   assert(
     dummyTarget.healthModule!.getCurrentHp(dummyTarget.properties) === hpTargetBefore,
     "Client visual-only bullet does not locally mutate HP on collision"
+  );
+
+  // =========================================================================
+  // 6. Online Character Grabbing End-to-End (Canonical IDs, Uncontested Arbiter, TK Levitation, Victim & Dummy Protection)
+  // =========================================================================
+  assert(
+    sCharA.id === clientA.clientId && sCharB.id === clientB.clientId,
+    `Server characters use canonical serverCharId as id (${sCharA.id}, ${sCharB.id})`
+  );
+
+  const syntheticRemoteB = new Character({ id: "obj_random_local_999", x: 12, y: 12 });
+  syntheticRemoteB.serverCharId = clientB.clientId!;
+  syntheticRemoteB.playerId = clientB.clientId!;
+  assert(
+    PlayerManager.getNetworkEntityId(syntheticRemoteB) === clientB.clientId,
+    "PlayerManager.getNetworkEntityId resolves remote Character to canonical serverCharId"
+  );
+
+  // Release Blaster from sCharA and switch B to Bulker (heavy) to test uncontested pkt.isGrabHeld grapple arbitration
+  sCharA.releaseAllGrabs(sim.arena);
+  localCharA.grappledTarget = null;
+  localCharA.heldObject = null;
+  localCharA.telekineticTarget = null;
+  localCharA.isUsingItem = false;
+  clientB.sendSwitchCharacter("keyboard", "prefab_grower_character", { x: 8.6, y: 7.5, z: 0 });
+  await waitUntil(() => sCharB.prefabId === "prefab_grower_character", 1500, "switch B to prefab_grower_character");
+  sCharA.position.x = 7.6;
+  sCharA.position.y = 7.5;
+  sCharA.position.z = 0;
+  localCharA.position.x = 7.6;
+  localCharA.position.y = 7.5;
+  localCharA.position.z = 0;
+  localCharA.velocity.x = 0;
+  localCharA.velocity.y = 0;
+  sCharB.position.x = 8.6;
+  sCharB.position.y = 7.5;
+  sCharB.position.z = 0;
+  grabResultsA.length = 0;
+
+  for (let i = 1; i <= 2; i++) {
+    clientA.sendPlayerInput(
+      {
+        tick: sim.currentTick + i,
+        playerId: clientA.clientId!,
+        moveX: 0,
+        moveY: 0,
+        isSprinting: false,
+        isJumpHeld: false,
+        isGrabHeld: i === 1,
+        grabTargetObjectId: clientB.clientId!,
+        isDrop: false,
+        isThrow: false,
+        isAiming: false,
+        isLockHeld: false,
+        facingAngle: 0,
+        timestamp: Date.now(),
+      } as any,
+      localCharA,
+      []
+    );
+    await wait(16);
+  }
+  await waitUntil(
+    () => sCharA.grappledTarget === sCharB,
+    1500,
+    `Uncontested pkt.isGrabHeld attached heavy remote character into grappledTarget (A.pos=${JSON.stringify(sCharA.position)}, B.pos=${JSON.stringify(sCharB.position)}, A.pickup=${sCharA.pickupModule?.enabled}, A.grapple=${sCharA.grappleModule?.enabled}, A.grappled=${sCharA.grappledTarget?.id}, A.held=${sCharA.heldObject?.id}, B.held=${sCharB.isHeld}, B.dying=${sCharB.isDying}, B.await=${(sCharB as any).isAwaitingRespawn}, jb=${JSON.stringify(sim.jitterBuffer.getStats(clientA.clientId!))}, grabRes=${JSON.stringify(grabResultsA)})`
+  );
+  assert(sCharA.heldObject === null, "Laser Goat did not illegally lift heavy Bulker into heldObject");
+  const charGrappleRes = grabResultsA.find((g) => g.targetObjectId === clientB.clientId);
+  assert(
+    charGrappleRes?.grabMode === "grapple",
+    `Uncontested character grab emitted grab_result with canonical ID & grabMode="grapple" (got ${charGrappleRes?.grabMode})`
+  );
+  sCharA.releaseAllGrabs(sim.arena);
+
+  // Test Telekinetic levitation of a remote player character + ServerCharacterSync victim protection
+  clientB.sendSwitchCharacter("keyboard", "prefab_flyer_character", { x: 15.0, y: 12.0, z: 0 });
+  await waitUntil(() => sCharB.prefabId === "prefab_flyer_character", 1500, "switch B back to prefab_flyer_character");
+  sCharA.position.x = 18.0;
+  sCharA.position.y = 12.0;
+  sCharA.position.z = 0;
+  sCharB.position.x = 15.0;
+  sCharB.position.y = 12.0;
+  sCharB.position.z = 0;
+  const grabbedTkChar = TelekinesisCapability.grabTarget(sCharB, sCharA);
+  assert(grabbedTkChar && sCharB.telekineticTarget === sCharA, "Flyer acquired telekineticTarget on Character A");
+  sCharA.position.z = 2.0;
+  // Simulate trailing ground telemetry from victim client A while telekinetically levitated
+  ServerCharacterSync.syncCharacterFromPacket(sim, {
+    id: clientA.clientId!,
+    x: 18.0,
+    y: 12.0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    isGrounded: true,
+    surfaceZ: 0,
+  });
+  assert(
+    sCharA.position.z >= 1.9,
+    `ServerCharacterSync preserved levitated victim Z=${sCharA.position.z.toFixed(2)} against trailing ground packet`
+  );
+  TelekinesisCapability.releaseTarget(sCharB);
+
+  // Verify LocalPlayerNetReconciler attaches incoming telekinesedBy & blends Z upward even while moving
+  const victimLocalChar = new Character({ id: clientA.clientId!, x: 18.0, y: 12.0, playerId: clientA.clientId! });
+  victimLocalChar.serverCharId = clientA.clientId!;
+  const casterRemoteChar = new Character({ id: clientB.clientId!, x: 15.0, y: 12.0, playerId: clientB.clientId! });
+  casterRemoteChar.serverCharId = clientB.clientId!;
+  const mockVictimLoop: any = {
+    allCharacters: [victimLocalChar, casterRemoteChar],
+    players: new Map([["keyboard", { id: "keyboard", character: victimLocalChar }]]),
+    playerManager: { players: new Map([["keyboard", { id: "keyboard", character: victimLocalChar }]]), baseCharacter: victimLocalChar },
+    primaryCharacter: victimLocalChar,
+    arena: new Arena(),
+  };
+  victimLocalChar.isActivelyWalking = true;
+  const tkGhostForVictim: any = {
+    id: clientA.clientId!,
+    x: 18.0,
+    y: 12.0,
+    z: 2.0,
+    vx: 0,
+    vy: 0,
+    vz: 0.5,
+    telekinesedBy: clientB.clientId!,
+  };
+  LocalPlayerNetReconciler.reconcileLocalCharacterStats(mockVictimLoop, clientA, tkGhostForVictim);
+  LocalPlayerNetReconciler.reconcileLocalCharacterPushes(mockVictimLoop, clientA, [tkGhostForVictim]);
+  assert(
+    (victimLocalChar as any).telekinesedBy === casterRemoteChar && casterRemoteChar.telekineticTarget === victimLocalChar,
+    "LocalPlayerNetReconciler attached incoming telekinesedBy relation"
+  );
+  assert(
+    victimLocalChar.position.z > 0.5,
+    `LocalPlayerNetReconciler blended telekinetically levitated local Z=${victimLocalChar.position.z.toFixed(2)}`
+  );
+
+  // Verify RemotePlayerNetReconciler.syncDummyCharacter protects locally controlled dummy from server snap
+  const localCarrier = new Character({ id: clientA.clientId!, x: 5, y: 5, playerId: clientA.clientId! });
+  localCarrier.serverCharId = clientA.clientId!;
+  const dummyObj = new Character({ id: "dummy-1", x: 12.0, y: 12.0, controllerType: "none", role: "dummy" });
+  localCarrier.telekineticTarget = dummyObj;
+  (dummyObj as any).telekinesedBy = localCarrier;
+  const mockDummyLoop: any = {
+    allCharacters: [localCarrier, dummyObj],
+    players: new Map([["keyboard", { id: "keyboard", character: localCarrier }]]),
+    playerManager: { dummyCharacters: [dummyObj], baseCharacter: localCarrier },
+    arena: new Arena(),
+  };
+  RemotePlayerNetReconciler.syncDummyCharacter(mockDummyLoop, {
+    id: "dummy-1",
+    x: 5.0,
+    y: 5.0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    telekinesedBy: null,
+  });
+  assert(
+    Math.hypot(dummyObj.position.x - 12.0, dummyObj.position.y - 12.0) < 0.001,
+    "RemotePlayerNetReconciler preserved locally telekinesed dummy position without server snap"
   );
 
   // Clean shutdown

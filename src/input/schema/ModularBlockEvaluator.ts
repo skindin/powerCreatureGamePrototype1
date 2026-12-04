@@ -1519,8 +1519,22 @@ export class ModularBlockEvaluator {
       return { driveFactor: factor, shouldUpdateFacing: true, isArrived: false };
     };
 
-    // Scan for nearby grabbable objects for pickup and swap
-    const grabTargetObjectId = execCtx.targetInReach ? execCtx.targetInReach.id : null;
+    // Scan for nearby grabbable objects for pickup and swap (canonical network ID for characters)
+    const getNetEntityId = (ent: any): string | null => {
+      if (!ent) return null;
+      if (ent.isCharacter) {
+        return (
+          ent.serverCharId ||
+          (ent.isDummy ? ent.id : "") ||
+          (ent.playerId && ent.playerId !== "keyboard" && !String(ent.playerId).startsWith("gamepad-")
+            ? ent.playerId
+            : "") ||
+          ent.id
+        );
+      }
+      return ent.id ?? null;
+    };
+    const grabTargetObjectId = getNetEntityId(execCtx.targetInReach);
 
     // Helper to query whether a raw input code (keyboard, mouse, gamepad) is physically held down
     const isButtonCodePhysicallyDown = (code: string | undefined | null): boolean => {
@@ -2144,7 +2158,7 @@ export class ModularBlockEvaluator {
             }
           }
           if (b.releaseTrigger?.code && char.telekineticTarget && isSlotActive(b.releaseTrigger, "down", true, b.id, "tk.release")) {
-            releasedTkTargetId = char.telekineticTarget.id;
+            releasedTkTargetId = getNetEntityId(char.telekineticTarget);
             TelekinesisCapability.releaseTarget(char);
             (char as any)._pickupPressCode = null;
             (char as any)._throwRequiresFreshPress = false;
@@ -2174,7 +2188,7 @@ export class ModularBlockEvaluator {
             }
           }
           if (b.releaseTrigger?.code && char.grappledTarget && isSlotActive(b.releaseTrigger, "down", true, b.id, "grapple.release")) {
-            releasedGrappleTargetId = char.grappledTarget.id;
+            releasedGrappleTargetId = getNetEntityId(char.grappledTarget);
             GrappleCapability.releaseGrapple(char);
             (char as any)._pickupPressCode = null;
             (char as any)._throwRequiresFreshPress = false;
@@ -2193,7 +2207,7 @@ export class ModularBlockEvaluator {
                 : Math.atan2(effAim.y - char.position.y, effAim.x - char.position.x);
               if (GrappleCapability.executeShove(char, angle, 1.0)) {
                 (char as any)._lastThrowRecoilTime = performance.now();
-                shoveExecuted = { targetId: target.id, angle, charge: 1.0 };
+                shoveExecuted = { targetId: getNetEntityId(target) || target.id, angle, charge: 1.0 };
               }
               claimSlot(b.shoveTrigger, b.id, "grapple.shove", true);
             }
@@ -3505,7 +3519,7 @@ export class ModularBlockEvaluator {
           ) {
             isGrabHeld = true;
             (char as any)._pendingConsumeAfterGrab = true;
-            (char as any)._pendingConsumeTargetId = targetInReach!.id;
+            (char as any)._pendingConsumeTargetId = getNetEntityId(targetInReach) || targetInReach!.id;
             (char as any)._pickupPressCode = pickupAndConsumeSlot.code;
             (char as any)._throwRequiresFreshPress = true;
             (char as any)._fireRequiresFreshPress = true;
@@ -3515,7 +3529,7 @@ export class ModularBlockEvaluator {
           // Drop
           if ((execCtx.isHoldingItem || char.grappledTarget || char.telekineticTarget) && isSlotActive(b.drop, "down", true, b.id, "pickup.drop")) {
             if (char.telekineticTarget) {
-              releasedTkTargetId = char.telekineticTarget.id;
+              releasedTkTargetId = getNetEntityId(char.telekineticTarget);
               TelekinesisCapability.releaseTarget(char);
               (char as any)._pickupPressCode = null;
               (char as any)._throwRequiresFreshPress = false;
@@ -3524,7 +3538,7 @@ export class ModularBlockEvaluator {
               (char as any)._toggledConsumeItemId = null;
               claimSlot(b.drop, b.id, "pickup.drop", true);
             } else if (char.grappledTarget) {
-              releasedGrappleTargetId = char.grappledTarget.id;
+              releasedGrappleTargetId = getNetEntityId(char.grappledTarget);
               GrappleCapability.releaseGrapple(char);
               (char as any)._pickupPressCode = null;
               (char as any)._throwRequiresFreshPress = false;

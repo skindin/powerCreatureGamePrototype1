@@ -374,6 +374,22 @@ export class OnlineRoomClient {
     return this.clientId ? `${this.clientId}:${localPlayerId}` : localPlayerId;
   }
 
+  private resolveNetTargetId(ent: any): string | null {
+    if (!ent) return null;
+    if (ent.isCharacter) {
+      return (
+        ent.serverCharId ||
+        (ent.isDummy ? ent.id : "") ||
+        (ent.playerId && ent.playerId !== "keyboard" && !String(ent.playerId).startsWith("gamepad-")
+          ? ent.playerId
+          : "") ||
+        ent.id ||
+        null
+      );
+    }
+    return ent.id ?? null;
+  }
+
   public addPlayer(localPlayerId: string, name?: string, spawnPos?: { x: number; y: number; z?: number }, prefabId?: string): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     try {
@@ -503,21 +519,21 @@ export class OnlineRoomClient {
         name: isCustomCharacter
           ? character.name
           : (localPlayerId === "keyboard" && this.hasCustomName ? this.playerName : character.name),
-        x: Number(character.position.x.toFixed(3)),
-        y: Number(character.position.y.toFixed(3)),
-        z: Number(character.position.z.toFixed(3)),
-        vx: Number(character.velocity.x.toFixed(3)),
-        vy: Number(character.velocity.y.toFixed(3)),
-        vz: Number((character.hasVerticalVelocity ? character.verticalVelocity : 0).toFixed(3)),
+        x: Number((character.position?.x ?? 0).toFixed(3)),
+        y: Number((character.position?.y ?? 0).toFixed(3)),
+        z: Number((character.position?.z ?? 0).toFixed(3)),
+        vx: Number((character.velocity?.x ?? 0).toFixed(3)),
+        vy: Number((character.velocity?.y ?? 0).toFixed(3)),
+        vz: Number(((character.hasVerticalVelocity ? character.verticalVelocity : 0) ?? 0).toFixed(3)),
         surfaceZ: Number((character.supportingSurfaceHeight ?? 0).toFixed(3)),
-        isGrounded: character.isRestingOnSurface || character.position.z <= 0.005,
-        radius: Number(character.colliderRadius.toFixed(3)),
+        isGrounded: character.isRestingOnSurface || (character.position?.z ?? 0) <= 0.005,
+        radius: Number((character.colliderRadius ?? 0.44).toFixed(3)),
         visualSpriteRadius: character.visualSpriteRadius !== undefined ? Number(character.visualSpriteRadius.toFixed(3)) : undefined,
-        mass: Number(character.mass.toFixed(3)),
+        mass: Number((character.mass ?? 1.2).toFixed(3)),
         color: character.playerColor || character.color,
-        isClimbing: character.isClimbing,
-        isAboveWalls: character.isAboveWalls,
-        facingAngle: Number(character.facingAngle.toFixed(4)),
+        isClimbing: Boolean(character.isClimbing),
+        isAboveWalls: Boolean(character.isAboveWalls),
+        facingAngle: Number((character.facingAngle ?? 0).toFixed(4)),
         locomotionMode: character.locomotionMode,
         isBraking: Boolean(character.isBraking),
         isDying: Boolean(character.isDying),
@@ -526,10 +542,10 @@ export class OnlineRoomClient {
         angZ: character.rollModule ? Number(character.rollModule.angularVelocity.z.toFixed(3)) : undefined,
         isActivelyFlying: Boolean(character.flightModule?.enabled && character.flightModule?.isActivelyFlying),
         flightEnabled: character.flightModule ? Boolean(character.flightModule.enabled) : undefined,
-        heldObjectId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.heldObject) ? character.heldObject.id : null,
+        heldObjectId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.heldObject) ? this.resolveNetTargetId(character.heldObject) : null,
         isHolding: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn) && Boolean(character.heldObject),
-        grappledTargetId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.grappledTarget) ? character.grappledTarget.id : null,
-        telekineticTargetId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.telekineticTarget) ? character.telekineticTarget.id : null,
+        grappledTargetId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.grappledTarget) ? this.resolveNetTargetId(character.grappledTarget) : null,
+        telekineticTargetId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.telekineticTarget) ? this.resolveNetTargetId(character.telekineticTarget) : null,
         tkIsGroundedHold: character.telekinesisModule ? Boolean(character.telekinesisModule.isGroundedHold) : undefined,
         tkTargetHoldZ: character.telekinesisModule && character.telekinesisModule.targetHoldZ !== null && character.telekinesisModule.targetHoldZ !== undefined
           ? Number(character.telekinesisModule.targetHoldZ.toFixed(3))
@@ -626,7 +642,13 @@ export class OnlineRoomClient {
         ackObjectDeletionEventIds,
         ackDeathRespawnEventIds,
       }));
-    } catch (_) {}
+    } catch (err) {
+      const nowMs = Date.now();
+      if (nowMs - ((this as any)._lastSendErrLogMs ?? 0) > 2000) {
+        (this as any)._lastSendErrLogMs = nowMs;
+        console.warn("[OnlineRoomClient] sendPlayerInput failed:", err);
+      }
+    }
   }
 
   public acknowledgeDeathRespawn(eventId: string): void {

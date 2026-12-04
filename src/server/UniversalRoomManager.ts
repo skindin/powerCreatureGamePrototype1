@@ -279,6 +279,7 @@ export class UniversalRoomManager {
     const savedPos = { ...character.position };
 
     character.releaseAllGrabs(this.simulation.arena);
+    character.resetTransientControlState();
 
     if (prefab && prefab.archetype instanceof Character) {
       const config = serializeCharacter(prefab.archetype);
@@ -291,9 +292,10 @@ export class UniversalRoomManager {
       applyCharacterConfig(character, this.currentWorldConfig.player);
     }
 
-    character.id = savedId;
-    (character as any).serverCharId = savedServerCharId;
-    character.playerId = savedPlayerId;
+    const canonicalId = savedServerCharId || savedPlayerId || savedId;
+    character.id = canonicalId;
+    (character as any).serverCharId = canonicalId;
+    character.playerId = canonicalId;
     character.playerNumber = savedPlayerNum;
     character.color = savedColor;
     character.playerColor = savedColor;
@@ -389,11 +391,14 @@ export class UniversalRoomManager {
 
     if (mode === "none") return;
 
+    const netTargetId = itemToHold instanceof Character
+      ? (itemToHold.playerId || (itemToHold as any).serverCharId || itemToHold.id)
+      : itemToHold.id;
     const resultMsg = {
       type: "grab_result",
       eventId: `grab_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       tick: this.simulation.currentTick,
-      targetObjectId: itemToHold.id,
+      targetObjectId: netTargetId,
       playerId: sChar.playerId || serverCharId,
       grabMode: mode,
     };
@@ -549,6 +554,7 @@ export class UniversalRoomManager {
     const spawnZ = defaultSpawn.z ?? 0;
 
     const character = new Character({
+      id: serverCharId,
       x: spawnX,
       y: spawnY,
       color,
@@ -789,6 +795,15 @@ export class UniversalRoomManager {
             const sChar = this.simulation.characters.get(charEntry.serverCharId);
             if (sChar) {
               this.applyPrefabToServerCharacter(sChar, newPrefabId);
+              for (const [evId, rec] of this.simulation.pendingDeathRespawnEvents.entries()) {
+                if (
+                  rec.event.targetEntityId === charEntry.serverCharId ||
+                  rec.event.targetEntityId === sChar.id ||
+                  rec.event.targetEntityId === sChar.playerId
+                ) {
+                  this.simulation.pendingDeathRespawnEvents.delete(evId);
+                }
+              }
               sChar.velocity.x = 0;
               sChar.velocity.y = 0;
               if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;

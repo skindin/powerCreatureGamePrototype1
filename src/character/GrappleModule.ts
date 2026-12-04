@@ -165,6 +165,7 @@ export class GrappleModule {
 
     (character as any).grappledTarget = target;
     (target as any).grappledBy = character;
+    character.hasDiedAwaitingNewPickup = false;
 
     // Zero out flight states
     target.isInFlight = false;

@@ -57,8 +57,45 @@ export class RemotePlayerNetReconciler {
       dummy.healthModule.maxHpProp.set(c.maxHp, dummy.properties);
     }
 
-    // Sync physical coordinates and velocities
-    if (c.x !== undefined && c.y !== undefined) {
+    const isLocalControllerRef = (ch: any): boolean => {
+      if (!ch) return false;
+      if (gameLoop.players.size === 0 && gameLoop.playerManager.baseCharacter === ch) return true;
+      for (const p of gameLoop.players.values()) {
+        if (p.character === ch) return true;
+      }
+      return false;
+    };
+
+    const isDummyLocallyControlled =
+      Array.from(gameLoop.players.values()).some(
+        (p) =>
+          p.character.heldObject === dummy ||
+          p.character.grappledTarget === dummy ||
+          p.character.telekineticTarget === dummy
+      ) ||
+      Boolean(
+        dummy.isInFlight && dummy.lastThrower && isLocalControllerRef(dummy.lastThrower)
+      ) ||
+      isLocalControllerRef(dummy.heldBy) ||
+      isLocalControllerRef(dummy.grappledBy) ||
+      isLocalControllerRef(dummy.telekinesedBy);
+
+    // Sync held/grappled/telekinetic state on dummy ONLY when server says a remote player controls it (or releasing after remote)
+    const serverRemoteController = c.heldBy || c.grappledBy || c.telekinesedBy;
+    const isServerControlledByLocal = serverRemoteController
+      ? Boolean(
+          Array.from(gameLoop.players.values()).some(
+            (p) =>
+              p.id === serverRemoteController ||
+              p.character.playerId === serverRemoteController ||
+              p.character.serverCharId === serverRemoteController ||
+              p.character.id === serverRemoteController
+          )
+        )
+      : false;
+
+    // Sync physical coordinates and velocities (skip when locally grabbed/levitated/thrown by local player!)
+    if (!isDummyLocallyControlled && c.x !== undefined && c.y !== undefined) {
       const dx = c.x - dummy.position.x;
       const dy = c.y - dummy.position.y;
       const dist = Math.hypot(dx, dy);
@@ -95,7 +132,7 @@ export class RemotePlayerNetReconciler {
       const carrier = gameLoop.allCharacters.find(
         (ch) => ch.playerId === c.heldBy || ch.serverCharId === c.heldBy || ch.id === c.heldBy
       );
-      if (carrier) {
+      if (carrier && !isServerControlledByLocal) {
         dummy.isHeld = true;
         dummy.heldBy = carrier;
         carrier.heldObject = dummy;
@@ -104,14 +141,14 @@ export class RemotePlayerNetReconciler {
         dummy.position.y = relPos.y;
         dummy.position.z = relPos.z;
       }
-    } else if (dummy.isHeld && c.isHeld === false) {
+    } else if (dummy.isHeld && c.isHeld === false && !isDummyLocallyControlled) {
       if (dummy.heldBy instanceof Character && dummy.heldBy.heldObject === dummy) {
         dummy.heldBy.heldObject = null;
       }
       dummy.isHeld = false;
       dummy.heldBy = null;
     }
-    if (c.grappledBy) {
+    if (c.grappledBy && !isServerControlledByLocal) {
       const grappler = gameLoop.allCharacters.find(
         (ch) => ch.playerId === c.grappledBy || ch.serverCharId === c.grappledBy || ch.id === c.grappledBy
       );
@@ -119,13 +156,13 @@ export class RemotePlayerNetReconciler {
         dummy.grappledBy = grappler;
         grappler.grappledTarget = dummy;
       }
-    } else if (dummy.grappledBy && c.grappledBy === null) {
+    } else if (dummy.grappledBy && c.grappledBy === null && !isDummyLocallyControlled) {
       if (dummy.grappledBy.grappledTarget === dummy) {
         dummy.grappledBy.grappledTarget = null;
       }
       dummy.grappledBy = null;
     }
-    if (c.telekinesedBy) {
+    if (c.telekinesedBy && !isServerControlledByLocal) {
       const caster = gameLoop.allCharacters.find(
         (ch) => ch.playerId === c.telekinesedBy || ch.serverCharId === c.telekinesedBy || ch.id === c.telekinesedBy
       );
@@ -133,7 +170,7 @@ export class RemotePlayerNetReconciler {
         dummy.telekinesedBy = caster;
         caster.telekineticTarget = dummy;
       }
-    } else if (dummy.telekinesedBy && c.telekinesedBy === null) {
+    } else if (dummy.telekinesedBy && c.telekinesedBy === null && !isDummyLocallyControlled) {
       if (dummy.telekinesedBy.telekineticTarget === dummy) {
         dummy.telekinesedBy.telekineticTarget = null;
       }

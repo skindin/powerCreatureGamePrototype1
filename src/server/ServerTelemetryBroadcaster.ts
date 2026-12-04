@@ -69,6 +69,14 @@ export class ServerTelemetryBroadcaster {
       return c.playerId || c.serverCharId || c.id || null;
     };
 
+    const resolveEntityNetId = (ent: GameObject | null | undefined): string | null => {
+      if (!ent) return null;
+      if (ent instanceof Character) {
+        return resolveCharRefId(ent);
+      }
+      return ent.id;
+    };
+
     const ghostObjects: GhostEntityState[] = objects.map((obj) => {
       const holder = (obj.heldBy instanceof Character ? obj.heldBy : null) || allCharacters.find((c) => c.heldObject === obj);
       const grappler =
@@ -274,11 +282,12 @@ export class ServerTelemetryBroadcaster {
         isClimbing: c.isClimbing,
         isAboveWalls: c.isAboveWalls,
         facingAngle: Number(c.facingAngle.toFixed(4)),
-        heldObjectId: c.heldObject ? c.heldObject.id : null,
-        grappledTargetId: c.grappledTarget ? c.grappledTarget.id : null,
-        telekineticTargetId: c.telekineticTarget ? c.telekineticTarget.id : null,
+        heldObjectId: resolveEntityNetId(c.heldObject),
+        grappledTargetId: resolveEntityNetId(c.grappledTarget),
+        telekineticTargetId: resolveEntityNetId(c.telekineticTarget),
         isHolding: Boolean(c.heldObject),
         isHeld: Boolean(c.isHeld || charHolder),
+        isInFlight: Boolean(c.isInFlight),
         heldBy: resolveCharRefId(charHolder),
         grappledBy: resolveCharRefId(charGrappler),
         telekinesedBy: resolveCharRefId(charTkHolder),

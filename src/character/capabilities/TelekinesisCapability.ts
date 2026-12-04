@@ -136,6 +136,7 @@ export class TelekinesisCapability {
 
     char.telekineticTarget = target;
     (target as any).telekinesedBy = char;
+    char.hasDiedAwaitingNewPickup = false;
     return true;
   }
 

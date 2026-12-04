@@ -10,6 +10,7 @@
 
 import type { ServerGameSimulation } from "../ServerGameSimulation.js";
 import type { ReliableActionCommand } from "../../engine/physics/StateHistoryBuffer.js";
+import { Character } from "../../character/Character.js";
 import { GameObject } from "../../engine/GameObject.js";
 import { GrabIntentArbiter } from "../../character/capabilities/GrabIntentArbiter.js";
 import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
@@ -128,6 +129,7 @@ export class ServerReliableActionProcessor {
                 } else if (char.grappleModule?.enabled && dist3D <= grappleReach) {
                   char.grappledTarget = itemToHold;
                   (itemToHold as any).grappledBy = char;
+                  char.hasDiedAwaitingNewPickup = false;
                   mode = "grapple";
                 } else if (char.telekinesisModule?.enabled && dist3D <= tkReach) {
                   if (TelekinesisCapability.grabTarget(char, itemToHold)) {
@@ -138,11 +140,14 @@ export class ServerReliableActionProcessor {
             }
 
             if (mode !== "none" && sim.onGrabResult) {
+              const netTargetId = itemToHold instanceof Character
+                ? (itemToHold.playerId || (itemToHold as any).serverCharId || itemToHold.id)
+                : itemToHold.id;
               sim.onGrabResult({
                 type: "grab_result",
                 eventId: `grab_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
                 tick: sim.currentTick,
-                targetObjectId: itemToHold.id,
+                targetObjectId: netTargetId,
                 playerId: char.playerId || char.id,
                 grabMode: mode,
               });

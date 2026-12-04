@@ -65,6 +65,31 @@ export const PLAYER_COLORS = [
  * player character lifecycle, movement input dispatch, and cursor aim tracking.
  */
 export class PlayerManager {
+  public static getNetworkEntityId(ent: GameObject | null | undefined): string | null {
+    if (!ent) return null;
+    if (ent instanceof Character) {
+      return (
+        ent.serverCharId ||
+        (ent.isDummy ? ent.id : "") ||
+        (ent.playerId && ent.playerId !== "keyboard" && !ent.playerId.startsWith("gamepad-") ? ent.playerId : "") ||
+        ent.id
+      );
+    }
+    return ent.id;
+  }
+
+  private matchesEntityId(ent: GameObject, id: string): boolean {
+    if (ent.id === id) return true;
+    if (ent instanceof Character) {
+      return (
+        ent.serverCharId === id ||
+        ent.playerId === id ||
+        PlayerManager.getNetworkEntityId(ent) === id
+      );
+    }
+    return false;
+  }
+
   private arena: Arena;
   private inputManager: InputManager;
 
@@ -267,6 +292,7 @@ export class PlayerManager {
       const pNum = data.playerNumber ?? (this.players.size + this.remotePlayers.size + 1);
       const color = data.color || PLAYER_COLORS[(pNum - 1) % PLAYER_COLORS.length];
       char = new Character({
+        id: data.id,
         x: data.x,
         y: data.y,
         color,
@@ -287,6 +313,8 @@ export class PlayerManager {
         }
         char.prefabId = data.prefabId;
       }
+      char.id = data.id;
+      char.serverCharId = data.id;
       char.controllerType = "remote";
       char.role = "remote_player";
       (char as any).isRemotePlayer = true;
@@ -323,6 +351,8 @@ export class PlayerManager {
           const savedName = data.name || char.name;
           applyCharacterConfig(char, serializeCharacter(pf.archetype));
           char.prefabId = data.prefabId;
+          char.id = data.id;
+          char.serverCharId = data.id;
           char.playerId = data.id;
           char.playerNumber = savedPNum;
           char.color = savedColor;
@@ -1147,7 +1177,7 @@ export class PlayerManager {
           isSprinting: isSprinting || Boolean(kChar.isSprinting),
           isJumpHeld,
           isGrabHeld,
-          grabTargetObjectId: (isGrabHeld || isSwap) && grabTargetObject ? grabTargetObject.id : null,
+          grabTargetObjectId: (isGrabHeld || isSwap) && grabTargetObject ? PlayerManager.getNetworkEntityId(grabTargetObject) : null,
           isDrop,
           isThrow,
           isSwap,
@@ -1362,7 +1392,7 @@ export class PlayerManager {
           isReplay,
           actPlayerId,
           pkt.tick ?? 0,
-          droppedObj.id
+          PlayerManager.getNetworkEntityId(droppedObj) || droppedObj.id
         );
       }
 
@@ -1392,7 +1422,7 @@ export class PlayerManager {
               isReplay,
               actPlayerId,
               pkt.tick ?? 0,
-              flung.id,
+              PlayerManager.getNetworkEntityId(flung) || flung.id,
               throwAimX,
               throwAimY,
               1.0,
@@ -1469,7 +1499,7 @@ export class PlayerManager {
             isReplay,
             actPlayerId,
             pkt.tick ?? 0,
-            thrownObj.id,
+            PlayerManager.getNetworkEntityId(thrownObj) || thrownObj.id,
             throwAimX,
             throwAimY,
             Boolean(pkt.isLockHeld),
@@ -1825,8 +1855,8 @@ export class PlayerManager {
         const currentlyHeld = char.heldObject || char.grappledTarget || char.telekineticTarget;
         const otherEntities = [...this.allCharacters.filter((c) => c !== char), ...objects].filter((e) => e !== currentlyHeld);
         let targetObj: GameObject | null = null;
-        if (pkt.grabTargetObjectId && pkt.grabTargetObjectId !== currentlyHeld?.id) {
-          targetObj = otherEntities.find((e) => e.id === pkt.grabTargetObjectId) || null;
+        if (pkt.grabTargetObjectId && pkt.grabTargetObjectId !== PlayerManager.getNetworkEntityId(currentlyHeld) && pkt.grabTargetObjectId !== currentlyHeld?.id) {
+          targetObj = otherEntities.find((e) => this.matchesEntityId(e, pkt.grabTargetObjectId!)) || null;
         }
         if (!targetObj && aimTarget) {
           targetObj = GrabIntentArbiter.findTarget(
@@ -1876,7 +1906,7 @@ export class PlayerManager {
               isReplay,
               actPlayerId,
               pkt.tick ?? 0,
-              droppedObj.id
+              PlayerManager.getNetworkEntityId(droppedObj) || droppedObj.id
             );
           }
 
@@ -1890,14 +1920,15 @@ export class PlayerManager {
               grabState.bGrabSuppressed = true;
             }
             const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
+            const netTargetId = PlayerManager.getNetworkEntityId(targetObj) || targetObj.id;
             if (this.isOnlineMode) {
-              this.onPriorityGrabRequested?.(playerId, char.id, targetObj.id);
+              this.onPriorityGrabRequested?.(playerId, char.id, netTargetId);
               ClientActionDispatcher.dispatchPickup(
                 this.onReliableActionDispatched,
                 isReplay,
                 actPlayerId,
                 pkt.tick ?? 0,
-                targetObj.id
+                netTargetId
               );
             } else {
               let itemToHold: GameObject = targetObj;
@@ -1919,7 +1950,7 @@ export class PlayerManager {
                   isReplay,
                   actPlayerId,
                   pkt.tick ?? 0,
-                  itemToHold.id
+                  PlayerManager.getNetworkEntityId(itemToHold) || itemToHold.id
                 );
               }
             }
@@ -1948,7 +1979,7 @@ export class PlayerManager {
                 isReplay,
                 actPlayerId,
                 pkt.tick ?? 0,
-                held.id
+                PlayerManager.getNetworkEntityId(held) || held.id
               );
             }
           }
@@ -1959,8 +1990,9 @@ export class PlayerManager {
         if (pkt.grabTargetObjectId !== undefined) {
           if (pkt.grabTargetObjectId !== null) {
             const otherEntities = [...this.allCharacters.filter((c) => c !== char), ...objects];
-            const targetObj = otherEntities.find((e) => e.id === pkt.grabTargetObjectId);
+            const targetObj = otherEntities.find((e) => this.matchesEntityId(e, pkt.grabTargetObjectId!));
             if (targetObj) {
+              const netTargetId = PlayerManager.getNetworkEntityId(targetObj) || targetObj.id;
               if (this.isOnlineMode) {
                 // Online Mode: Do NOT assume pickup was successful! Send priority message to server.
                 const gState = this.getGrabSuppressionState(char.id);
@@ -1973,13 +2005,13 @@ export class PlayerManager {
                   gState.bGrabSuppressed = true;
                 }
                 const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
-                this.onPriorityGrabRequested?.(playerId, char.id, targetObj.id);
+                this.onPriorityGrabRequested?.(playerId, char.id, netTargetId);
                 ClientActionDispatcher.dispatchPickup(
                   this.onReliableActionDispatched,
                   isReplay,
                   actPlayerId,
                   pkt.tick ?? 0,
-                  targetObj.id
+                  netTargetId
                 );
               } else {
                 let itemToHold: GameObject = targetObj;
@@ -2019,7 +2051,7 @@ export class PlayerManager {
                     isReplay,
                     actPlayerId,
                     pkt.tick ?? 0,
-                    itemToHold.id
+                    PlayerManager.getNetworkEntityId(itemToHold) || itemToHold.id
                   );
                 }
               }
@@ -2038,6 +2070,7 @@ export class PlayerManager {
             this.arena.visualAltitudeScale ?? 0.5
           );
           if (target) {
+            const netTargetId = PlayerManager.getNetworkEntityId(target) || target.id;
             if (this.isOnlineMode) {
               const gState = this.getGrabSuppressionState(char.id);
               gState.grabSuppressed = true;
@@ -2049,13 +2082,13 @@ export class PlayerManager {
                 gState.bGrabSuppressed = true;
               }
               const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
-              this.onPriorityGrabRequested?.(playerId, char.id, target.id);
+              this.onPriorityGrabRequested?.(playerId, char.id, netTargetId);
               ClientActionDispatcher.dispatchPickup(
                 this.onReliableActionDispatched,
                 isReplay,
                 actPlayerId,
                 pkt.tick ?? 0,
-                target.id
+                netTargetId
               );
             } else if (target.spawnerModule && target.spawnerModule.enabled) {
               const clone = target.spawnerModule.triggerClone(target, this.arena, objects);
@@ -2091,7 +2124,7 @@ export class PlayerManager {
                   isReplay,
                   actPlayerId,
                   pkt.tick ?? 0,
-                  held.id
+                  PlayerManager.getNetworkEntityId(held) || held.id
                 );
               }
             }

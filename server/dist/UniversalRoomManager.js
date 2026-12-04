@@ -9133,6 +9133,7 @@ class GrappleModule {
     target.wakeUp();
     character.grappledTarget = target;
     target.grappledBy = character;
+    character.hasDiedAwaitingNewPickup = false;
     target.isInFlight = false;
     target.lastThrower = null;
     return true;
@@ -9981,6 +9982,7 @@ class TelekinesisCapability {
     );
     char.telekineticTarget = target;
     target.telekinesedBy = char;
+    char.hasDiedAwaitingNewPickup = false;
     return true;
   }
   static releaseTarget(char) {
@@ -21540,6 +21542,13 @@ class ServerTelemetryBroadcaster {
       if (!c) return null;
       return c.playerId || c.serverCharId || c.id || null;
     };
+    const resolveEntityNetId = (ent) => {
+      if (!ent) return null;
+      if (ent instanceof Character) {
+        return resolveCharRefId(ent);
+      }
+      return ent.id;
+    };
     const ghostObjects = objects2.map((obj) => {
       const holder = (obj.heldBy instanceof Character ? obj.heldBy : null) || allCharacters.find((c) => c.heldObject === obj);
       const grappler = (obj.grappledBy instanceof Character ? obj.grappledBy : null) || allCharacters.find((c) => c.grappledTarget === obj) || null;
@@ -21701,11 +21710,12 @@ class ServerTelemetryBroadcaster {
         isClimbing: c.isClimbing,
         isAboveWalls: c.isAboveWalls,
         facingAngle: Number(c.facingAngle.toFixed(4)),
-        heldObjectId: c.heldObject ? c.heldObject.id : null,
-        grappledTargetId: c.grappledTarget ? c.grappledTarget.id : null,
-        telekineticTargetId: c.telekineticTarget ? c.telekineticTarget.id : null,
+        heldObjectId: resolveEntityNetId(c.heldObject),
+        grappledTargetId: resolveEntityNetId(c.grappledTarget),
+        telekineticTargetId: resolveEntityNetId(c.telekineticTarget),
         isHolding: Boolean(c.heldObject),
         isHeld: Boolean(c.isHeld || charHolder),
+        isInFlight: Boolean(c.isInFlight),
         heldBy: resolveCharRefId(charHolder),
         grappledBy: resolveCharRefId(charGrappler),
         telekinesedBy: resolveCharRefId(charTkHolder),
@@ -22108,10 +22118,90 @@ class ServerEventQueueManager {
    * Keeps active unacknowledged events in pendingContestedEvents until all involved clients acknowledge them.
    */
   static arbitrateContestedGrabs(sim, grabRequests) {
-    var _a, _b;
+    const emptyHandedChars = new Set(
+      grabRequests.filter((r) => !r.char.heldObject && !r.char.grappledTarget && !r.char.telekineticTarget).map((r) => r.char)
+    );
+    const savedTargetState = /* @__PURE__ */ new Map();
+    const savedCharVel = /* @__PURE__ */ new Map();
+    for (const r of grabRequests) {
+      if (!savedTargetState.has(r.target)) {
+        savedTargetState.set(r.target, {
+          x: r.target.position.x,
+          y: r.target.position.y,
+          z: r.target.position.z,
+          vx: r.target.velocity.x,
+          vy: r.target.velocity.y,
+          vz: r.target.hasVerticalVelocity ? r.target.verticalVelocity : 0
+        });
+      }
+      if (!savedCharVel.has(r.char)) {
+        savedCharVel.set(r.char, {
+          vx: r.char.velocity.x,
+          vy: r.char.velocity.y,
+          vz: r.char.hasVerticalVelocity ? r.char.verticalVelocity : 0
+        });
+      }
+    }
+    const resolveNetId = (ent) => ent instanceof Character ? ent.playerId || ent.serverCharId || ent.id : ent.id;
     const results = ContestedGrabArbiter.arbitrate(grabRequests, sim.currentTick, sim.contestedGrabEvents, sim.arena, sim.objects);
+    const contestedWinners = new Set(results.map((r) => r.winnerPlayerId));
+    const reArbitrateGrab = (char, item) => {
+      var _a, _b, _c, _d, _e, _f;
+      char.heldObject = null;
+      item.isHeld = false;
+      item.heldBy = null;
+      const savedT = savedTargetState.get(item);
+      if (savedT) {
+        item.position.x = savedT.x;
+        item.position.y = savedT.y;
+        item.position.z = savedT.z;
+        item.velocity.x = savedT.vx;
+        item.velocity.y = savedT.vy;
+        if (item.hasVerticalVelocity) {
+          item.verticalVelocity = savedT.vz;
+        }
+      }
+      const savedCV = savedCharVel.get(char);
+      if (savedCV) {
+        char.velocity.x = savedCV.vx;
+        char.velocity.y = savedCV.vy;
+        if (char.hasVerticalVelocity) {
+          char.verticalVelocity = savedCV.vz;
+        }
+      }
+      const intentRes = GrabIntentArbiter.executeGrab(char, item, sim.arena.wallHeight);
+      if (intentRes.success && intentRes.mode !== "none") {
+        return intentRes.mode;
+      }
+      const dx = item.position.x - char.position.x;
+      const dy = item.position.y - char.position.y;
+      const dz = (item.position.z ?? 0) - (char.position.z ?? 0);
+      const dist3D = Math.hypot(dx, dy, dz);
+      const pickupR = ((_a = char.pickupModule) == null ? void 0 : _a.enabled) ? char.pickupModule.pickupReachProp.get(char.properties) * 1.45 : 0;
+      const grappleR = ((_b = char.grappleModule) == null ? void 0 : _b.enabled) ? char.grappleModule.getGrappleReach(char.properties) * 1.45 : 0;
+      const tkR = ((_c = char.telekinesisModule) == null ? void 0 : _c.enabled) ? char.telekinesisModule.getTelekinesisReach(char.properties) * 1.45 : 0;
+      if (((_d = char.pickupModule) == null ? void 0 : _d.enabled) && GrabIntentArbiter.canLift(char, item) && dist3D <= pickupR) {
+        char.pickupModule.pickup(char, item);
+        if (char.heldObject === item) {
+          item.isHeld = true;
+          item.heldBy = char;
+          return "pickup";
+        }
+      } else if (((_e = char.grappleModule) == null ? void 0 : _e.enabled) && !char.grappledTarget && dist3D <= grappleR) {
+        char.grappledTarget = item;
+        item.grappledBy = char;
+        char.hasDiedAwaitingNewPickup = false;
+        return "grapple";
+      } else if (((_f = char.telekinesisModule) == null ? void 0 : _f.enabled) && !char.telekineticTarget && dist3D <= tkR) {
+        if (TelekinesisCapability.grabTarget(char, item)) {
+          return "telekinesis";
+        }
+      }
+      return "none";
+    };
     for (const res of results) {
       let resolvedMode = "pickup";
+      let resolvedNetId = res.targetObjectId;
       const winnerReq = grabRequests.find(
         (r) => (r.char.playerId || r.char.id) === res.winnerPlayerId || r.char.serverCharId === res.winnerPlayerId
       );
@@ -22119,27 +22209,11 @@ class ServerEventQueueManager {
         const winnerChar = winnerReq.char;
         const heldItem = winnerChar.heldObject;
         if (heldItem) {
-          winnerChar.heldObject = null;
-          heldItem.isHeld = false;
-          heldItem.heldBy = null;
-          const intentRes = GrabIntentArbiter.executeGrab(winnerChar, heldItem, sim.arena.wallHeight);
-          if (intentRes.success && intentRes.mode !== "none") {
-            resolvedMode = intentRes.mode;
-          } else {
-            if (GrabIntentArbiter.canLift(winnerChar, heldItem)) {
-              winnerChar.heldObject = heldItem;
-              heldItem.isHeld = true;
-              heldItem.heldBy = winnerChar;
-              resolvedMode = "pickup";
-            } else if (((_a = winnerChar.grappleModule) == null ? void 0 : _a.enabled) && !winnerChar.grappledTarget) {
-              winnerChar.grappledTarget = heldItem;
-              heldItem.grappledBy = winnerChar;
-              resolvedMode = "grapple";
-            } else if (((_b = winnerChar.telekinesisModule) == null ? void 0 : _b.enabled) && !winnerChar.telekineticTarget) {
-              TelekinesisCapability.grabTarget(winnerChar, heldItem);
-              resolvedMode = "telekinesis";
-            }
+          const mode = reArbitrateGrab(winnerChar, heldItem);
+          if (mode !== "none") {
+            resolvedMode = mode;
           }
+          resolvedNetId = resolveNetId(heldItem);
         }
       }
       sim.pendingContestedEvents.set(res.eventId, {
@@ -22152,8 +22226,27 @@ class ServerEventQueueManager {
           type: "grab_result",
           eventId: res.eventId,
           tick: res.tick,
-          targetObjectId: res.targetObjectId,
+          targetObjectId: resolvedNetId,
           playerId: res.winnerPlayerId,
+          grabMode: resolvedMode
+        });
+      }
+    }
+    for (const req of grabRequests) {
+      const winnerChar = req.char;
+      const pId = winnerChar.playerId || winnerChar.id;
+      if (contestedWinners.has(pId)) continue;
+      if (!emptyHandedChars.has(winnerChar)) continue;
+      const heldItem = winnerChar.heldObject;
+      if (!heldItem) continue;
+      const resolvedMode = reArbitrateGrab(winnerChar, heldItem);
+      if (resolvedMode !== "none" && sim.onGrabResult) {
+        sim.onGrabResult({
+          type: "grab_result",
+          eventId: `grab_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+          tick: sim.currentTick,
+          targetObjectId: resolveNetId(heldItem),
+          playerId: pId,
           grabMode: resolvedMode
         });
       }
@@ -22383,6 +22476,7 @@ class ServerReliableActionProcessor {
                 } else if (((_h = char.grappleModule) == null ? void 0 : _h.enabled) && dist3D <= grappleReach) {
                   char.grappledTarget = itemToHold;
                   itemToHold.grappledBy = char;
+                  char.hasDiedAwaitingNewPickup = false;
                   mode = "grapple";
                 } else if (((_i = char.telekinesisModule) == null ? void 0 : _i.enabled) && dist3D <= tkReach) {
                   if (TelekinesisCapability.grabTarget(char, itemToHold)) {
@@ -22392,11 +22486,12 @@ class ServerReliableActionProcessor {
               }
             }
             if (mode !== "none" && sim.onGrabResult) {
+              const netTargetId = itemToHold instanceof Character ? itemToHold.playerId || itemToHold.serverCharId || itemToHold.id : itemToHold.id;
               sim.onGrabResult({
                 type: "grab_result",
                 eventId: `grab_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
                 tick: sim.currentTick,
-                targetObjectId: itemToHold.id,
+                targetObjectId: netTargetId,
                 playerId: char.playerId || char.id,
                 grabMode: mode
               });
@@ -22643,7 +22738,7 @@ class ServerCharacterSync {
    * Updates velocity and coordinates directly so the server player ghost stays locked to the client.
    */
   static syncCharacterFromPacket(sim, clientChar) {
-    var _a;
+    var _a, _b;
     if (!clientChar) return;
     const charId = clientChar.id || "keyboard";
     const sChar = sim.characters.get(charId);
@@ -22688,14 +22783,44 @@ class ServerCharacterSync {
     } else if (clientChar.isDying === false) {
       sChar.isDying = false;
     }
+    if (sChar.telekinesisModule) {
+      if (clientChar.tkIsGroundedHold !== void 0) {
+        sChar.telekinesisModule.isGroundedHold = Boolean(clientChar.tkIsGroundedHold);
+      }
+      if (clientChar.tkTargetHoldZ !== void 0 && clientChar.tkTargetHoldZ !== null) {
+        sChar.telekinesisModule.targetHoldZ = clientChar.tkTargetHoldZ;
+      }
+    }
+    if (clientChar.tkAimX !== void 0 && clientChar.tkAimY !== void 0) {
+      sChar.telekineticAimPos = { x: clientChar.tkAimX, y: clientChar.tkAimY };
+    }
     if (sChar.isHeld && sChar.heldBy) {
       if (clientChar.facingAngle !== void 0) {
         sChar.facingAngle = clientChar.facingAngle;
       }
       return;
     }
-    const hasRecentImpact = sChar.isUnderKnockback || sChar.lastCollisionTime > 0 && now - sChar.lastCollisionTime < 400;
+    if (sChar.isInFlight) {
+      if (clientChar.facingAngle !== void 0) {
+        sChar.facingAngle = clientChar.facingAngle;
+      }
+      return;
+    }
     const isClientMoving = Math.hypot(clientChar.vx, clientChar.vy) > 0.1;
+    const serverTkCaster = (sChar.telekinesedBy instanceof Character ? sChar.telekinesedBy : null) || sim.allCharacters.find((other) => other !== sChar && other.telekineticTarget === sChar) || null;
+    if (serverTkCaster) {
+      sChar.isClimbing = false;
+      if (clientChar.facingAngle !== void 0) {
+        sChar.facingAngle = clientChar.facingAngle;
+      }
+      if (isClientMoving) {
+        sChar.velocity.x += (clientChar.vx - sChar.velocity.x) * 0.2;
+        sChar.velocity.y += (clientChar.vy - sChar.velocity.y) * 0.2;
+      }
+      return;
+    }
+    const serverGrappler = (sChar.grappledBy instanceof Character ? sChar.grappledBy : null) || sim.allCharacters.find((other) => other !== sChar && other.grappledTarget === sChar) || null;
+    const hasRecentImpact = sChar.isUnderKnockback || sChar.lastCollisionTime > 0 && now - sChar.lastCollisionTime < 400;
     if (hasRecentImpact) {
       if (isClientMoving) {
         sChar.velocity.x += (clientChar.vx - sChar.velocity.x) * 0.3;
@@ -22720,16 +22845,29 @@ class ServerCharacterSync {
     const dx = clientChar.x - sChar.position.x;
     const dy = clientChar.y - sChar.position.y;
     const dist = Math.hypot(dx, dy);
-    if (dist > 2.5) {
+    if (dist > 2.5 && !serverGrappler) {
       sChar.position.x = clientChar.x;
       sChar.position.y = clientChar.y;
       sChar.position.z = clientChar.z;
-    } else if (hasRecentImpact) {
+    } else if (hasRecentImpact || serverGrappler) {
       if (isClientMoving) {
         sChar.position.x += dx * 0.25;
         sChar.position.y += dy * 0.25;
       }
-      sChar.position.z = clientChar.z;
+      if (serverGrappler && !hasRecentImpact) {
+        const reach = ((_b = serverGrappler.grappleModule) == null ? void 0 : _b.getGrappleReach(serverGrappler.properties)) ?? 1.35;
+        const maxTetherDist = reach * 1.15;
+        const gx = sChar.position.x - serverGrappler.position.x;
+        const gy = sChar.position.y - serverGrappler.position.y;
+        const gDist = Math.hypot(gx, gy);
+        if (gDist > maxTetherDist && gDist > 1e-3) {
+          sChar.position.x = serverGrappler.position.x + gx / gDist * maxTetherDist;
+          sChar.position.y = serverGrappler.position.y + gy / gDist * maxTetherDist;
+        }
+      }
+      if (!hasRecentImpact || clientChar.isGrounded && sChar.position.z <= (clientChar.surfaceZ ?? 0) + 0.15) {
+        sChar.position.z = clientChar.z;
+      }
     } else {
       sChar.position.x = clientChar.x;
       sChar.position.y = clientChar.y;
@@ -33522,6 +33660,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     const savedHasCustom = character.hasCustomName;
     const savedPos = { ...character.position };
     character.releaseAllGrabs(this.simulation.arena);
+    character.resetTransientControlState();
     if (prefab && prefab.archetype instanceof Character) {
       const config = serializeCharacter(prefab.archetype);
       applyCharacterConfig(character, config);
@@ -33532,9 +33671,10 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     } else if (targetPrefabId === "prefab_player" && ((_a = this.currentWorldConfig) == null ? void 0 : _a.player)) {
       applyCharacterConfig(character, this.currentWorldConfig.player);
     }
-    character.id = savedId;
-    character.serverCharId = savedServerCharId;
-    character.playerId = savedPlayerId;
+    const canonicalId = savedServerCharId || savedPlayerId || savedId;
+    character.id = canonicalId;
+    character.serverCharId = canonicalId;
+    character.playerId = canonicalId;
     character.playerNumber = savedPlayerNum;
     character.color = savedColor;
     character.playerColor = savedColor;
@@ -33607,11 +33747,12 @@ const _UniversalRoomManager = class _UniversalRoomManager {
       }
     }
     if (mode === "none") return;
+    const netTargetId = itemToHold instanceof Character ? itemToHold.playerId || itemToHold.serverCharId || itemToHold.id : itemToHold.id;
     const resultMsg = {
       type: "grab_result",
       eventId: `grab_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       tick: this.simulation.currentTick,
-      targetObjectId: itemToHold.id,
+      targetObjectId: netTargetId,
       playerId: sChar.playerId || serverCharId,
       grabMode: mode
     };
@@ -33736,6 +33877,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     const spawnY = defaultSpawn.y;
     const spawnZ = defaultSpawn.z ?? 0;
     const character = new Character({
+      id: serverCharId,
       x: spawnX,
       y: spawnY,
       color,
@@ -33941,6 +34083,11 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             const sChar = this.simulation.characters.get(charEntry.serverCharId);
             if (sChar) {
               this.applyPrefabToServerCharacter(sChar, newPrefabId);
+              for (const [evId, rec] of this.simulation.pendingDeathRespawnEvents.entries()) {
+                if (rec.event.targetEntityId === charEntry.serverCharId || rec.event.targetEntityId === sChar.id || rec.event.targetEntityId === sChar.playerId) {
+                  this.simulation.pendingDeathRespawnEvents.delete(evId);
+                }
+              }
               sChar.velocity.x = 0;
               sChar.velocity.y = 0;
               if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;

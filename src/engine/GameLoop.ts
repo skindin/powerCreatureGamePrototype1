@@ -611,10 +611,52 @@ export class GameLoop {
 
     // Synchronize remote characters from interpolation so local physics & queries reflect real positions
     const nowPhys = performance.now();
+    const isLocalPlayerChar = (c: any): boolean => {
+      if (!c) return false;
+      if (this.players.size === 0 && this.baseCharacter === c) return true;
+      for (const p of this.players.values()) {
+        if (p.character === c) return true;
+      }
+      return false;
+    };
+
     for (const rc of this.playerManager.remotePlayers.values()) {
       rc.isImmovable = false;
+      const isHeldByLocal =
+        (this.players.size === 0 && this.baseCharacter?.heldObject === rc) ||
+        Array.from(this.players.values()).some((p) => p.character.heldObject === rc) ||
+        (rc.isHeld && isLocalPlayerChar(rc.heldBy));
+      const isGrappledByLocal =
+        (this.players.size === 0 && this.baseCharacter?.grappledTarget === rc) ||
+        Array.from(this.players.values()).some((p) => p.character.grappledTarget === rc) ||
+        isLocalPlayerChar((rc as any).grappledBy);
+      const isTkByLocal =
+        (this.players.size === 0 && this.baseCharacter?.telekineticTarget === rc) ||
+        Array.from(this.players.values()).some((p) => p.character.telekineticTarget === rc) ||
+        isLocalPlayerChar((rc as any).telekinesedBy);
+      const isRecentlyLaunchedByLocal = Boolean(
+        (rc.isInFlight || nowPhys < rc.knockbackUntilTime) &&
+          rc.lastThrower &&
+          isLocalPlayerChar(rc.lastThrower)
+      );
+
       const interp = this.interpolator.getInterpolatedState(rc.playerId, nowPhys);
-      if (interp) {
+
+      if (isHeldByLocal) {
+        if (interp && interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
+      } else if (isGrappledByLocal || isTkByLocal || isRecentlyLaunchedByLocal) {
+        rc.updatePosition(dt, this.arena);
+        if (isGrappledByLocal && !isRecentlyLaunchedByLocal && interp) {
+          const dx = interp.x - rc.position.x;
+          const dy = interp.y - rc.position.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 0.05 && dist < 2.0) {
+            rc.position.x += dx * 0.08;
+            rc.position.y += dy * 0.08;
+          }
+        }
+        if (interp && interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
+      } else if (interp) {
         const dx = interp.x - rc.position.x;
         const dy = interp.y - rc.position.y;
         const dist = Math.hypot(dx, dy);
