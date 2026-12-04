@@ -279,6 +279,7 @@ export class ModularBlockEvaluator {
     let isVomitAiming = false;
     let isVomitRequested = false;
     let isAimingTrajectory = false;
+    const stickReleaseThrowAimState: { pos: { x: number; y: number } | null } = { pos: null };
     let isGunAimFiring = false;
     let gunAimFacingAngle: number | null = null;
     let activeRawDragThisFrame = false;
@@ -1037,6 +1038,11 @@ export class ModularBlockEvaluator {
     const effectiveAimMode: ControllerAimInputMode = execCtx.gamepadStates
       ? (activeModeOverride !== "inherit" ? activeModeOverride : (isSteerCursorActive ? "cursor" : manualAimMode))
       : "cursor";
+    const isStickReleaseThrowModeActive = Boolean(
+      execCtx.gamepadStates &&
+      effectiveAimMode === "rawVector" &&
+      throwBlockForPreEval?.rawVectorReleaseTrigger === "stickRelease"
+    );
 
     (char as any).manualAimInputMode = manualAimMode;
     (char as any).effectiveAimInputMode = effectiveAimMode;
@@ -1293,16 +1299,64 @@ export class ModularBlockEvaluator {
       : ((execCtx.gamepadStates as any)?.rightStick ?? (execCtx.gamepadStates ? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick") : null));
     const rawAimProj: RawStickViewportProjection = (execCtx.gamepadStates && effectiveAimMode === "rawVector")
       ? projectStickToViewportEdge(rawOrigin, rawStickSource, activeCursorVp, execCtx.arena, {
-          marginPx: 10,
-          deadzone: 0.001,
-          mappingMode: activeRawVectorPreset?.mappingMode ?? "warpedViewport",
-          maxDistance: (activeRawVectorPreset?.clampMaxDistance || activeRawVectorPreset?.mappingMode === "circle")
-            ? (activeRawVectorPreset?.maxDistance ?? 0)
-            : 0,
-          minDistance: activeRawVectorPreset?.minDistance ?? 0,
-          responseCurve: activeRawVectorPreset?.responseCurve ?? 1.0,
-        })
+        marginPx: 10,
+        deadzone: 0.001,
+        mappingMode: activeRawVectorPreset?.mappingMode ?? "warpedViewport",
+        maxDistance: (activeRawVectorPreset?.clampMaxDistance || activeRawVectorPreset?.mappingMode === "circle")
+          ? (activeRawVectorPreset?.maxDistance ?? 0)
+          : 0,
+        minDistance: activeRawVectorPreset?.minDistance ?? 0,
+        responseCurve: activeRawVectorPreset?.responseCurve ?? 1.0,
+      })
       : { x: targetAimPos.x, y: targetAimPos.y, deflected: false, dirX: 0, dirY: 0, deflection: 0, edgeDist: 0 };
+
+    const clearRawThrowStickState = () => {
+      (char as any)._rawThrowStickDeflected = false;
+      (char as any)._rawThrowAimHistory = [];
+    };
+
+    const recordRawThrowStickSample = () => {
+      const history = ((char as any)._rawThrowAimHistory as Array<{
+        time: number;
+        x: number;
+        y: number;
+        deflection: number;
+      }> | undefined) ?? [];
+      history.push({
+        time: now,
+        x: rawAimProj.x,
+        y: rawAimProj.y,
+        deflection: rawAimProj.deflection,
+      });
+      const cutoff = now - 150;
+      while (history.length > 1 && history[0].time < cutoff) {
+        history.shift();
+      }
+      (char as any)._rawThrowAimHistory = history;
+      (char as any)._rawThrowStickDeflected = true;
+    };
+
+    const resolveRawThrowReleaseAimPos = (): { x: number; y: number } | null => {
+      const history = ((char as any)._rawThrowAimHistory as Array<{
+        time: number;
+        x: number;
+        y: number;
+        deflection: number;
+      }> | undefined) ?? [];
+      if (history.length === 0) return null;
+      const snapWindowStart = now - 110;
+      const recent = history.filter((h) => h.time >= snapWindowStart);
+      const candidates = recent.length > 0 ? recent : [history[history.length - 1]];
+      let best = candidates[candidates.length - 1];
+      for (let i = candidates.length - 2; i >= 0; i--) {
+        if (candidates[i].deflection > best.deflection + 0.025) {
+          best = candidates[i];
+        } else {
+          break;
+        }
+      }
+      return { x: best.x, y: best.y };
+    };
 
     const isHoldingAnyEntity = Boolean(char.heldObject || char.grappledTarget || char.telekineticTarget);
     const isUsingAimControlPreEval = Boolean(
@@ -1372,7 +1426,8 @@ export class ModularBlockEvaluator {
           const hasProxCancel = Boolean(
             throwBlockForPreEval?.enableProximityCancel ||
             vomitBlock?.enableProximityCancel ||
-            isTkGunControlActive
+            isTkGunControlActive ||
+            (!isVomitAiming && isStickReleaseThrowModeActive)
           );
           if (hasProxCancel) {
             return { x: rawOrigin.x, y: rawOrigin.y };
@@ -2517,6 +2572,14 @@ export class ModularBlockEvaluator {
 
         case "throw": {
           const b = block as ThrowControlBlock;
+          const isStickReleaseMode = Boolean(
+            execCtx.gamepadStates &&
+            effectiveAimMode === "rawVector" &&
+            b.rawVectorReleaseTrigger === "stickRelease"
+          );
+          if (!isStickReleaseMode) {
+            clearRawThrowStickState();
+          }
           if (isLaserAiming || isLaserFiring || isVomitAiming || isVomitRequested || (char as any).isChargingVomit) {
             char.isChargingThrow = false;
             char.isChargingShove = false;
@@ -2529,6 +2592,7 @@ export class ModularBlockEvaluator {
               char.activeTrajectory = null;
             }
             (char as any)._throwRequiresFreshPress = true;
+            clearRawThrowStickState();
             break;
           }
           const isTkControlSession = Boolean(
@@ -2539,6 +2603,7 @@ export class ModularBlockEvaluator {
           );
           if (!char.heldObject && !isTkControlSession) {
             if (char.telekineticTarget && !char.grappledTarget && !char.isTelekineticObjectControl) {
+              clearRawThrowStickState();
               // Normal floating mode (Alt not held): direct quick fling on flingTrigger if pressed cleanly
               const pickupCode = (char as any)._pickupPressCode;
               if (pickupCode && !tokens.isDown(pickupCode) && !isButtonCodePhysicallyDown(pickupCode)) {
@@ -2614,6 +2679,7 @@ export class ModularBlockEvaluator {
                 char.shoveChargeProgress = 0;
                 char.isThrowCancelZone = false;
                 (char as any)._throwRequiresFreshPress = true;
+                clearRawThrowStickState();
                 claimSlot(b.cancelTrigger, b.id, "throw.cancelButton", true);
               } else if (!isStillHoldingInitialPickup && !(char as any)._throwRequiresFreshPress && shoveTrigger) {
                 const effAim = getEffectiveAimPos();
@@ -2635,7 +2701,74 @@ export class ModularBlockEvaluator {
                   isSlotActive(shoveTrigger, "down", false, b.id, "throw.shoveCharge") ||
                   getSlotAnalogValue(shoveTrigger) > 0.1;
 
-                if (isHoldingShove) {
+                if (isStickReleaseMode) {
+                  if (isHoldingShove) {
+                    char.isChargingShove = true;
+                    claimSlot(shoveTrigger, b.id, "throw.shoveCharge", false);
+                    if (rawAimProj.deflected) {
+                      if (!char.shoveChargeStartTime) {
+                        char.shoveChargeStartTime = now;
+                      }
+                      char.shoveChargeProgress = Math.min(1.0, Math.max(0.0, (now - char.shoveChargeStartTime) / 700));
+                      char.shoveAimAngle = shoveAngle;
+                      char.isThrowCancelZone = Boolean(b.enableProximityCancel && distToAim < cancelDistance);
+                      if (distToAim > 0.05) {
+                        char.facingAngle = Math.atan2(aimDy, aimDx);
+                      }
+                      recordRawThrowStickSample();
+                    } else if ((char as any)._rawThrowStickDeflected) {
+                      const releasePos = resolveRawThrowReleaseAimPos();
+                      if (releasePos) {
+                        const rAimDx = releasePos.x - char.position.x;
+                        const rAimDy = releasePos.y - char.position.y;
+                        const rDistToAim = Math.hypot(rAimDx, rAimDy);
+                        const rTgtDx = releasePos.x - target.position.x;
+                        const rTgtDy = releasePos.y - target.position.y;
+                        const rTgtDist = Math.hypot(rTgtDx, rTgtDy);
+                        const rShoveAngle = rTgtDist > 0.05
+                          ? Math.atan2(rTgtDy, rTgtDx)
+                          : (rDistToAim > 0.05 ? Math.atan2(rAimDy, rAimDx) : (char.shoveAimAngle ?? char.facingAngle));
+                        if (b.enableProximityCancel && rDistToAim < cancelDistance) {
+                          char.isChargingShove = false;
+                          char.shoveChargeStartTime = null;
+                          char.shoveChargeProgress = 0;
+                          char.shoveAimAngle = undefined;
+                          char.isThrowCancelZone = false;
+                          char.activeTrajectory = null;
+                        } else {
+                          const finalCharge = char.shoveChargeStartTime
+                            ? Math.min(1.0, Math.max(0.0, (now - char.shoveChargeStartTime) / 700))
+                            : char.shoveChargeProgress;
+                          if (rDistToAim > 0.05) {
+                            char.facingAngle = Math.atan2(rAimDy, rAimDx);
+                          }
+                          GrappleCapability.executeShove(char, rShoveAngle, finalCharge);
+                          char.isChargingShove = false;
+                          char.shoveChargeStartTime = null;
+                          char.shoveChargeProgress = 0;
+                          char.shoveAimAngle = undefined;
+                          char.isThrowCancelZone = false;
+                          char.activeTrajectory = null;
+                          (char as any)._throwRequiresFreshPress = true;
+                          (char as any)._isConsumeToggledOn = false;
+                          (char as any)._toggledConsumeItemId = null;
+                        }
+                      }
+                      clearRawThrowStickState();
+                    } else {
+                      char.shoveChargeStartTime = null;
+                      char.shoveChargeProgress = 0;
+                      char.isThrowCancelZone = false;
+                    }
+                  } else {
+                    char.isChargingShove = false;
+                    char.shoveChargeStartTime = null;
+                    char.shoveChargeProgress = 0;
+                    char.shoveAimAngle = undefined;
+                    char.isThrowCancelZone = false;
+                    clearRawThrowStickState();
+                  }
+                } else if (isHoldingShove) {
                   char.isChargingShove = true;
                   char.shoveAimAngle = shoveAngle;
                   if (!char.shoveChargeStartTime) {
@@ -2687,6 +2820,7 @@ export class ModularBlockEvaluator {
               char.shoveChargeStartTime = null;
               char.shoveChargeProgress = 0;
               char.shoveAimAngle = undefined;
+              clearRawThrowStickState();
             }
             char.isChargingThrow = false;
             char.isAimingWallClear = false;
@@ -2807,6 +2941,7 @@ export class ModularBlockEvaluator {
             if (!isVomitAiming && !isVomitRequested && !(char as any).isChargingVomit && !(char as any).isHoldingVomitRelease) {
               char.activeTrajectory = null;
             }
+            clearRawThrowStickState();
             break;
           }
 
@@ -2839,6 +2974,7 @@ export class ModularBlockEvaluator {
             char.activeTrajectory = null;
             char.isThrowCancelZone = false;
             (char as any)._throwRequiresFreshPress = true;
+            clearRawThrowStickState();
             claimSlot(b.cancelTrigger, b.id, "throw.cancelButton", true);
             break;
           }
@@ -2862,6 +2998,71 @@ export class ModularBlockEvaluator {
             }
           }
 
+          const clearAllStagedThrowState = () => {
+            isThrow = false;
+            isAimingTrajectory = false;
+            char.isChargingThrow = false;
+            char.isHoldingThrowRelease = false;
+            char.isAimingWallClear = false;
+            char.isTriggerPullThrowing = false;
+            char.triggerThrowPower = 0;
+            char.throwChargeStartTime = null;
+            char.throwChargeProgress = 0;
+            char.activeTrajectory = null;
+            char.isThrowCancelZone = false;
+            clearRawThrowStickState();
+          };
+
+          const launchAtStickReleasePos = (releasePos: { x: number; y: number } | null) => {
+            if (!releasePos) {
+              clearAllStagedThrowState();
+              return;
+            }
+            const aimDx = releasePos.x - throwOriginObj.position.x;
+            const aimDy = releasePos.y - throwOriginObj.position.y;
+            const distToAim = Math.hypot(aimDx, aimDy);
+            const cancelDistance = isTkControlSession
+              ? Math.max(0.55, (throwOriginObj.colliderRadius ?? 0.25) + 0.3)
+              : (b.cancelRadius ?? Math.max(1.0, (throwOriginObj.colliderRadius ?? 0.35) + 0.65));
+
+            if (b.enableProximityCancel && distToAim < cancelDistance) {
+              clearAllStagedThrowState();
+              return;
+            }
+
+            stickReleaseThrowAimState.pos = { x: releasePos.x, y: releasePos.y };
+            if (distToAim > 0.05) {
+              char.facingAngle = Math.atan2(aimDy, aimDx);
+              char.lastThrowAimAngle = char.facingAngle;
+            }
+            if (execCtx.arena) {
+              const prevTkCtrl = char.isTelekineticObjectControl;
+              if (isTkControlSession) {
+                char.isTelekineticObjectControl = true;
+              }
+              ThrowCapability.updateTrajectoryPreview(
+                char,
+                true,
+                stickReleaseThrowAimState.pos,
+                true,
+                false,
+                execCtx.arena,
+                execCtx.arena.entities
+              );
+              char.isTelekineticObjectControl = prevTkCtrl;
+            }
+            isThrow = true;
+            isAimingTrajectory = false;
+            char.isChargingThrow = false;
+            char.isHoldingThrowRelease = false;
+            char.isAimingWallClear = false;
+            char.isTriggerPullThrowing = false;
+            char.throwChargeStartTime = null;
+            char.isThrowCancelZone = false;
+            (char as any)._throwRequiresFreshPress = true;
+            clearRawThrowStickState();
+          };
+
           switch (b.mode) {
             case "chargeAndRelease": {
               const isChargingTkControl = Boolean(
@@ -2870,7 +3071,30 @@ export class ModularBlockEvaluator {
                 !char.heldObject &&
                 !char.grappledTarget
               );
-              if (isChargingTkControl || isSlotActive(b.chargeTrigger, "hold", false, b.id, "throw.chargeBow")) {
+              const isStageHeld = isChargingTkControl || isSlotActive(b.chargeTrigger, "hold", false, b.id, "throw.chargeBow");
+              if (isStickReleaseMode) {
+                if (isStageHeld) {
+                  isAimingTrajectory = true;
+                  char.isChargingThrow = true;
+                  claimSlot(b.chargeTrigger, b.id, "throw.chargeBow", false);
+                  if (rawAimProj.deflected) {
+                    if (!char.throwChargeStartTime) {
+                      char.throwChargeStartTime = now;
+                    }
+                    recordRawThrowStickSample();
+                  } else if ((char as any)._rawThrowStickDeflected) {
+                    launchAtStickReleasePos(resolveRawThrowReleaseAimPos());
+                  } else {
+                    char.throwChargeStartTime = null;
+                    char.throwChargeProgress = 0;
+                  }
+                } else {
+                  clearAllStagedThrowState();
+                }
+                break;
+              }
+
+              if (isStageHeld) {
                 isAimingTrajectory = true;
                 char.isChargingThrow = true;
                 if (!char.throwChargeStartTime) {
@@ -2922,7 +3146,28 @@ export class ModularBlockEvaluator {
                 !char.heldObject &&
                 !char.grappledTarget
               );
-              if (isHoldingTkControl || isSlotActive(b.chargeTrigger, "hold", false, b.id, "throw.holdAndRelease")) {
+              const isStageHeld = isHoldingTkControl || isSlotActive(b.chargeTrigger, "hold", false, b.id, "throw.holdAndRelease");
+              if (isStickReleaseMode) {
+                if (isStageHeld) {
+                  isAimingTrajectory = true;
+                  char.isHoldingThrowRelease = true;
+                  char.hasUserSetArcRatio = false;
+                  if (char.throwModule) {
+                    char.throwModule.hasUserSetArcRatio = false;
+                  }
+                  claimSlot(b.chargeTrigger, b.id, "throw.holdAndRelease", false);
+                  if (rawAimProj.deflected) {
+                    recordRawThrowStickSample();
+                  } else if ((char as any)._rawThrowStickDeflected) {
+                    launchAtStickReleasePos(resolveRawThrowReleaseAimPos());
+                  }
+                } else {
+                  clearAllStagedThrowState();
+                }
+                break;
+              }
+
+              if (isStageHeld) {
                 isAimingTrajectory = true;
                 char.isHoldingThrowRelease = true;
                 char.hasUserSetArcRatio = false;
@@ -2964,13 +3209,24 @@ export class ModularBlockEvaluator {
             }
 
             case "aimAndFire": {
-              if (isSlotActive(b.aimTrigger, "hold", false, b.id, "throw.aim")) {
+              const isAimHeld = isSlotActive(b.aimTrigger, "hold", false, b.id, "throw.aim");
+              if (isAimHeld) {
                 isAimingTrajectory = true;
                 claimSlot(b.aimTrigger, b.id, "throw.aim", false);
+                if (isStickReleaseMode) {
+                  if (rawAimProj.deflected) {
+                    recordRawThrowStickSample();
+                  } else if ((char as any)._rawThrowStickDeflected) {
+                    launchAtStickReleasePos(resolveRawThrowReleaseAimPos());
+                  }
+                }
+              } else if (isStickReleaseMode) {
+                clearRawThrowStickState();
               }
 
-              if (isSlotActive(b.fireTrigger, "down", true, b.id, "throw.fire")) {
+              if (!isThrow && isSlotActive(b.fireTrigger, "down", true, b.id, "throw.fire")) {
                 isThrow = true;
+                clearRawThrowStickState();
                 claimSlot(b.fireTrigger, b.id, "throw.fire", true);
               }
 
@@ -3044,7 +3300,24 @@ export class ModularBlockEvaluator {
             }
 
             case "aimWallClear": {
-              if (isSlotActive(b.aimTrigger, "hold", false, b.id, "throw.aimWallClear")) {
+              const isStageHeld = isSlotActive(b.aimTrigger, "hold", false, b.id, "throw.aimWallClear");
+              if (isStickReleaseMode) {
+                if (isStageHeld) {
+                  isAimingTrajectory = true;
+                  char.isAimingWallClear = true;
+                  claimSlot(b.aimTrigger, b.id, "throw.aimWallClear", false);
+                  if (rawAimProj.deflected) {
+                    recordRawThrowStickSample();
+                  } else if ((char as any)._rawThrowStickDeflected) {
+                    launchAtStickReleasePos(resolveRawThrowReleaseAimPos());
+                  }
+                } else {
+                  clearAllStagedThrowState();
+                }
+                break;
+              }
+
+              if (isStageHeld) {
                 isAimingTrajectory = true;
                 char.isAimingWallClear = true;
                 claimSlot(b.aimTrigger, b.id, "throw.aimWallClear", false);
@@ -3076,6 +3349,26 @@ export class ModularBlockEvaluator {
               const triggerVal = getSlotAnalogValue(b.chargeTrigger);
               const margin = b.triggerMargin ?? 0.15;
               const isTouchingTrigger = triggerVal > 0.05;
+
+              if (isStickReleaseMode) {
+                if (isTouchingTrigger) {
+                  isAimingTrajectory = true;
+                  char.isTriggerPullThrowing = true;
+                  const forceFraction = triggerVal <= margin
+                    ? 0.0
+                    : Math.min(1.0, (triggerVal - margin) / (1.0 - margin));
+                  char.triggerThrowPower = forceFraction;
+                  claimSlot(b.chargeTrigger, b.id, "throw.triggerPull", false);
+                  if (rawAimProj.deflected) {
+                    recordRawThrowStickSample();
+                  } else if ((char as any)._rawThrowStickDeflected) {
+                    launchAtStickReleasePos(resolveRawThrowReleaseAimPos());
+                  }
+                } else {
+                  clearAllStagedThrowState();
+                }
+                break;
+              }
 
               if (isTouchingTrigger) {
                 isAimingTrajectory = true;
@@ -3896,7 +4189,7 @@ export class ModularBlockEvaluator {
       if (!char.throwChargeStartTime) {
         char.throwChargeStartTime = now;
       }
-    } else if (wasTkObjectControlActive && !isTkObjectControlNow && isTkNonGunTarget && !isThrow) {
+    } else if (wasTkObjectControlActive && !isTkObjectControlNow && isTkNonGunTarget && !isThrow && !isStickReleaseThrowModeActive) {
       const tkObj = char.telekineticTarget!;
       const effAim = getEffectiveAimPos();
       const distToAim = Math.hypot(effAim.x - tkObj.position.x, effAim.y - tkObj.position.y);
@@ -3919,7 +4212,7 @@ export class ModularBlockEvaluator {
       ThrowCapability.updateTrajectoryPreview(
         char,
         true,
-        getEffectiveAimPos(),
+        stickReleaseThrowAimState.pos ?? getEffectiveAimPos(),
         true,
         false,
         execCtx.arena,
@@ -3929,7 +4222,7 @@ export class ModularBlockEvaluator {
     }
 
     const isAiming = !isEditMode && (isLaserAiming || isVomitAiming || isAimingTrajectory || isGunAimFiring || Boolean(char.isChargingShove));
-    const preExitThrowAimPos = isThrow ? { ...getEffectiveAimPos() } : null;
+    const preExitThrowAimPos = isThrow ? (stickReleaseThrowAimState.pos ? { ...stickReleaseThrowAimState.pos } : { ...getEffectiveAimPos() }) : null;
     const kLaunchVel = isThrow && char.activeTrajectory?.launchVel ? char.activeTrajectory.launchVel : undefined;
     const kLaunchPos = isThrow && char.activeTrajectory?.launchPos ? char.activeTrajectory.launchPos : undefined;
 

@@ -2920,6 +2920,20 @@ export class ControlsInspector {
             ${modeSpecificHtml}
             ${cancelSlotHtml}
             ${proximityCancelHtml}
+            ${isGp ? `
+              <div style="display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.18);">
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <span style="font-size: 0.64rem; font-weight: 700; color: #c084fc; text-transform: uppercase;">Controller Raw-Vector Throw Arbiter:</span>
+                  <select class="block-throw-raw-release-trigger dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(168,85,247,0.4); border-radius: 3px;">
+                    <option value="throwButton" ${b.rawVectorReleaseTrigger !== "stickRelease" ? "selected" : ""}>🎮 Throw Button (Release throw button to launch)</option>
+                    <option value="stickRelease" ${b.rawVectorReleaseTrigger === "stickRelease" ? "selected" : ""}>🕹️ Aim Stick Release (Throw button stages aim; push &amp; release stick to launch)</option>
+                  </select>
+                </div>
+                <div style="font-size: 0.58rem; color: #64748b; line-height: 1.3;">
+                  Raw Vector mode only. In Aim Stick Release mode, holding the throw button stages aim, releasing the aim stick throws to where you aimed, and releasing the throw button first cancels.
+                </div>
+              </div>
+            ` : ""}
             ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Throw Aim Mode")}
           </div>
         `;
@@ -5157,6 +5171,19 @@ export class ControlsInspector {
             block.mode = (e.target as HTMLSelectElement).value as any;
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
+          }
+        });
+      });
+
+      root.querySelectorAll(".block-throw-raw-release-trigger").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as ThrowControlBlock | undefined;
+          if (block) {
+            const val = (e.target as HTMLSelectElement).value;
+            block.rawVectorReleaseTrigger = val === "stickRelease" ? "stickRelease" : "throwButton";
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
