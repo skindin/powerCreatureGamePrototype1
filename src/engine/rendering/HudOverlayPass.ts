@@ -32,14 +32,9 @@ export class HudOverlayPass {
     ctx.textBaseline = "middle";
 
     if (char.playerId) {
-      let chosenName: string;
-      const isHardwareOrGeneric = /Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(char.name || "");
-      if (char.hasCustomName && char.name && char.name.trim().length > 0 && !isHardwareOrGeneric && !/^Player(\s+\d+)?$/i.test(char.name.trim())) {
-        chosenName = char.name.trim();
-      } else {
-        chosenName = `Player ${char.playerNumber || 1}`;
-      }
-      const badgeText = isRemote ? `${chosenName} [REMOTE]` : chosenName;
+      const badgeText = char.isDummy
+        ? (char.name && char.name.trim().length > 0 ? char.name.trim() : "Sparring Dummy")
+        : `Player ${char.playerNumber || 1}`;
       ctx.font = isRemote ? "bold 9px monospace" : "bold 11px monospace";
       const textWidth = ctx.measureText(badgeText).width;
       const pillW = textWidth + 10;

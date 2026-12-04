@@ -615,10 +615,18 @@ export class Character extends GameObject {
     this.playerId = options.playerId ?? (determinedRole === "dummy" ? "dummy-1" : "keyboard");
     this.playerNumber = options.playerNumber !== undefined ? options.playerNumber : (determinedRole === "dummy" ? 0 : 1);
     this.playerColor = initialColor;
+    const isArchetypeOrServerName = (raw: string): boolean => {
+      const t = raw.trim();
+      return (
+        /^Player(\s+\d+)?$/i.test(t) ||
+        /^Controller\s+#\d+$/i.test(t) ||
+        /^Server\s+(Character|Player(\s+\d+)?)$/i.test(t) ||
+        /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(t) ||
+        /Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(t)
+      );
+    };
     const isExplicitCustom = options.name
-      ? (!/^Player(\s+\d+)?$/i.test(options.name.trim()) &&
-        !/^Controller\s+#\d+$/i.test(options.name.trim()) &&
-        !/Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(options.name))
+      ? !isArchetypeOrServerName(options.name)
       : false;
     this.hasCustomName = options.hasCustomName ?? isExplicitCustom;
 
@@ -1333,6 +1341,8 @@ export class Character extends GameObject {
         return;
       }
       const persistentColor = this.playerColor || this.color;
+      const persistentName = this.name;
+      const persistentHasCustomName = this.hasCustomName;
       setTimeout(async () => {
         try {
           const { CharacterSelectModal } = await import("../ui/CharacterSelectModal.js");
@@ -1359,6 +1369,8 @@ export class Character extends GameObject {
                 this.color = persistentColor;
                 this.playerColor = persistentColor;
               }
+              this.name = persistentHasCustomName && persistentName ? persistentName : `Player ${this.playerNumber || 1}`;
+              this.hasCustomName = persistentHasCustomName;
               this.isDying = false;
               (this as any).isAwaitingCharacterSelect = false;
               (this as any)._respawnChosenAtMs = performance.now();

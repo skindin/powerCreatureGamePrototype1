@@ -291,6 +291,15 @@ export class PlayerManager {
     if (!char) {
       const pNum = data.playerNumber ?? (this.players.size + this.remotePlayers.size + 1);
       const color = data.color || PLAYER_COLORS[(pNum - 1) % PLAYER_COLORS.length];
+      const isArchetypeOrDefault = (raw?: string): boolean => {
+        if (!raw || !raw.trim()) return true;
+        const t = raw.trim();
+        return (
+          /^Player(\s+\d+)?$/i.test(t) ||
+          /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(t)
+        );
+      };
+      const resolvedName = isArchetypeOrDefault(data.name) ? `Player ${pNum}` : data.name!.trim();
       char = new Character({
         id: data.id,
         x: data.x,
@@ -301,7 +310,8 @@ export class PlayerManager {
         strength: 1.0,
         playerId: data.id,
         playerNumber: pNum,
-        name: data.name || `Player ${pNum}`,
+        name: resolvedName,
+        hasCustomName: !isArchetypeOrDefault(data.name),
         controllerType: "remote",
         role: "remote_player",
       });
@@ -322,7 +332,8 @@ export class PlayerManager {
       char.playerNumber = pNum;
       char.color = color;
       char.playerColor = color;
-      char.name = data.name || `Player ${pNum}`;
+      char.name = resolvedName;
+      char.hasCustomName = !isArchetypeOrDefault(data.name);
       char.position.x = data.x;
       char.position.y = data.y;
       char.position.z = data.z;
@@ -367,8 +378,15 @@ export class PlayerManager {
           (char as any).isRemotePlayer = true;
         }
       }
-      if (data.name && data.name !== char.name) {
-        char.name = data.name;
+      if (data.name) {
+        const isArchOrDefault =
+          /^Player(\s+\d+)?$/i.test(data.name.trim()) ||
+          /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(data.name.trim());
+        const nextName = isArchOrDefault ? `Player ${data.playerNumber ?? char.playerNumber ?? 1}` : data.name.trim();
+        if (char.name !== nextName) {
+          char.name = nextName;
+        }
+        char.hasCustomName = !isArchOrDefault;
       }
       if (data.color && data.color !== char.color) {
         char.color = data.color;
@@ -543,6 +561,23 @@ export class PlayerManager {
       });
     }
 
+    const resolvedNum = preservedServerIdentity?.playerNumber ?? playerNum;
+    const isReservedName = (raw: string): boolean => {
+      const t = raw.trim();
+      return (
+        !t ||
+        /^Player(\s+\d+)?$/i.test(t) ||
+        /^Controller\s+#\d+$/i.test(t) ||
+        /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(t)
+      );
+    };
+    const preservedName = preservedServerIdentity?.hasCustomName
+      ? preservedServerIdentity.name
+      : (!isReservedName(defaultHandle) ? defaultHandle : `Player ${resolvedNum}`);
+    const preservedHasCustom = preservedServerIdentity
+      ? preservedServerIdentity.hasCustomName
+      : !isReservedName(defaultHandle);
+
     char.resetTransientControlState();
     if (targetPrefab && targetPrefab.archetype instanceof Character) {
       const config = serializeCharacter(targetPrefab.archetype);
@@ -567,6 +602,8 @@ export class PlayerManager {
     }
     char.prefabId = prefabId;
     char.playerId = playerId;
+    char.name = preservedName;
+    char.hasCustomName = preservedHasCustom;
 
     const schemaToApply = targetPrefab?.controlSchema || (targetPrefab?.archetype instanceof Character ? targetPrefab.archetype.controlSchema : undefined);
     if (schemaToApply) {

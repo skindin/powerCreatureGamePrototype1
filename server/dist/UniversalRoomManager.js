@@ -10758,7 +10758,11 @@ class Character extends GameObject {
     this.playerId = options.playerId ?? (determinedRole === "dummy" ? "dummy-1" : "keyboard");
     this.playerNumber = options.playerNumber !== void 0 ? options.playerNumber : determinedRole === "dummy" ? 0 : 1;
     this.playerColor = initialColor;
-    const isExplicitCustom = options.name ? !/^Player(\s+\d+)?$/i.test(options.name.trim()) && !/^Controller\s+#\d+$/i.test(options.name.trim()) && !/Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(options.name) : false;
+    const isArchetypeOrServerName = (raw) => {
+      const t = raw.trim();
+      return /^Player(\s+\d+)?$/i.test(t) || /^Controller\s+#\d+$/i.test(t) || /^Server\s+(Character|Player(\s+\d+)?)$/i.test(t) || /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(t) || /Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(t);
+    };
+    const isExplicitCustom = options.name ? !isArchetypeOrServerName(options.name) : false;
     this.hasCustomName = options.hasCustomName ?? isExplicitCustom;
     this.baseMass = options.mass ?? 1.2;
     this.facingAngle = 0;
@@ -11672,6 +11676,8 @@ class Character extends GameObject {
         return;
       }
       const persistentColor = this.playerColor || this.color;
+      const persistentName = this.name;
+      const persistentHasCustomName = this.hasCustomName;
       setTimeout(async () => {
         try {
           const { CharacterSelectModal } = await import("./assets/CharacterSelectModal-4a96fWo4.js");
@@ -11698,6 +11704,8 @@ class Character extends GameObject {
                 this.color = persistentColor;
                 this.playerColor = persistentColor;
               }
+              this.name = persistentHasCustomName && persistentName ? persistentName : `Player ${this.playerNumber || 1}`;
+              this.hasCustomName = persistentHasCustomName;
               this.isDying = false;
               this.isAwaitingCharacterSelect = false;
               this._respawnChosenAtMs = performance.now();
@@ -34482,6 +34490,21 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     this.broadcastMessage(resultMsg);
     this.simulation.syncGrappleTransitions();
   }
+  isReservedOrArchetypeName(rawName) {
+    var _a;
+    if (!rawName) return true;
+    const t = rawName.trim();
+    if (!t) return true;
+    if (/^Player(\s+\d+)?$/i.test(t) || /^Controller\s+#\d+$/i.test(t) || /^Server\s+(Character|Player(\s+\d+)?)$/i.test(t) || /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(t) || /Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(t)) {
+      return true;
+    }
+    const lower = t.toLowerCase();
+    for (const pf of this.simulation.prefabManager.getAll()) {
+      if (pf.name && pf.name.trim().toLowerCase() === lower) return true;
+      if (((_a = pf.archetype) == null ? void 0 : _a.name) && pf.archetype.name.trim().toLowerCase() === lower) return true;
+    }
+    return false;
+  }
   allocatePlayerNumber() {
     var _a;
     const used = /* @__PURE__ */ new Set();
@@ -34592,9 +34615,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     const playerNumber = this.allocatePlayerNumber();
     const color = PLAYER_COLORS[(playerNumber - 1) % PLAYER_COLORS.length];
     const serverCharId = localPlayerId === "keyboard" ? client.id : `${client.id}:${localPlayerId}`;
-    const isExplicitCustom = Boolean(
-      name && name.trim().length > 0 && !/^Player(\s+\d+)?$/i.test(name.trim()) && !/^Controller\s+#\d+$/i.test(name.trim()) && !/Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(name)
-    );
+    const isExplicitCustom = !this.isReservedOrArchetypeName(name);
     const charName = isExplicitCustom ? name.trim() : `Player ${playerNumber}`;
     const defaultSpawn = HealthModule.getRandomSpawnPosition({
       existingEntities: Array.from(this.simulation.characters.values())
@@ -34749,7 +34770,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
               this.registerCharacter(client, "keyboard", data.name, data.spawnPos, data.prefabId);
             } else if (data.name && typeof data.name === "string" && data.name.trim().length > 0) {
               const entry = client.characters.get("keyboard");
-              if (!/^Player(\s+\d+)?$/i.test(data.name.trim()) && !/^Controller\s+#\d+$/i.test(data.name.trim()) && !/Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(data.name)) {
+              if (!this.isReservedOrArchetypeName(data.name)) {
                 entry.name = data.name.trim();
                 const sChar = this.simulation.characters.get(entry.serverCharId);
                 if (sChar) {
@@ -34908,7 +34929,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             sChar = newChar;
           }
           if (sChar && pkt.playerName && pkt.playerName !== sChar.name) {
-            if (!/^Player(\s+\d+)?$/i.test(pkt.playerName.trim()) && !/^Controller\s+#\d+$/i.test(pkt.playerName.trim()) && !/Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(pkt.playerName)) {
+            if (!this.isReservedOrArchetypeName(pkt.playerName)) {
               sChar.name = pkt.playerName.trim();
               sChar.hasCustomName = true;
               charEntry.name = pkt.playerName.trim();

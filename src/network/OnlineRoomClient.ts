@@ -510,13 +510,16 @@ export class OnlineRoomClient {
       const serverCharId = this.getServerCharId(localPlayerId);
       packet.playerId = serverCharId;
 
-      const isCustomCharacter = Boolean(character?.hasCustomName && character?.name);
+      const isArchetypeName = (raw?: string): boolean =>
+        Boolean(raw && /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(raw.trim()));
+      const isCustomCharacter = Boolean(character?.hasCustomName && character?.name && !isArchetypeName(character.name));
+      const fallbackPlayerName = `Player ${character?.playerNumber || this.playerNumber || 1}`;
       if (isCustomCharacter) {
         packet.playerName = character.name;
-      } else if (localPlayerId === "keyboard" && this.hasCustomName && this.playerName) {
+      } else if (localPlayerId === "keyboard" && this.hasCustomName && this.playerName && !isArchetypeName(this.playerName)) {
         packet.playerName = this.playerName;
       } else {
-        packet.playerName = character?.name;
+        packet.playerName = fallbackPlayerName;
       }
 
       const reliableActions = this.unacknowledgedActions.size > 0
@@ -557,7 +560,7 @@ export class OnlineRoomClient {
         prefabId: character.prefabId || "prefab_player",
         name: isCustomCharacter
           ? character.name
-          : (localPlayerId === "keyboard" && this.hasCustomName ? this.playerName : character.name),
+          : (localPlayerId === "keyboard" && this.hasCustomName && !isArchetypeName(this.playerName) ? this.playerName : fallbackPlayerName),
         x: Number((character.position?.x ?? 0).toFixed(3)),
         y: Number((character.position?.y ?? 0).toFixed(3)),
         z: Number((character.position?.z ?? 0).toFixed(3)),

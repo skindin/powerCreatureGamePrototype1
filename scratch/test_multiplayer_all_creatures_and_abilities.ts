@@ -9,6 +9,7 @@ import { OnlineSessionManager } from "../src/network/OnlineSessionManager.js";
 import { CollisionResolver } from "../src/engine/physics/CollisionResolver.js";
 import { DamageSolverModule } from "../src/engine/DamageSolverModule.js";
 import { DamageAuraModule } from "../src/engine/DamageAuraModule.js";
+import { HudOverlayPass } from "../src/engine/rendering/HudOverlayPass.js";
 import { Character } from "../src/character/Character.js";
 import { GameObject } from "../src/engine/GameObject.js";
 import { Arena } from "../src/engine/Arena.js";
@@ -2303,6 +2304,101 @@ async function runTest(): Promise<void> {
         remAOnB.prefabId === "prefab_speed_ball" &&
         Math.hypot(remAOnB.position.x - 22.5, remAOnB.position.y - 7.5) < 0.5,
       `9I-14: Client B remote character for A respawned cleanly at chosen spawn (${remAOnB.position.x.toFixed(2)}, ${remAOnB.position.y.toFixed(2)})`
+    );
+  }
+
+  // 9J. Player Name Tags Never Show Creature Archetype Names (Always "Player 1", "Player 2", etc.)
+  {
+    const arena9j = new Arena(30, 30, 1.0);
+    const mockInput9j: any = {
+      isKeyboardActive: false,
+      hasGameViewFocus: false,
+      isKeyboardSuspended: false,
+      gamepadSlots: new Map(),
+      devPanel: null,
+      canLockAim: null,
+      updateCanvasCursorClass: () => {},
+      pollGamepadSlots: () => {},
+    };
+    const pm9j = new PlayerManager({ arena: arena9j, inputManager: mockInput9j });
+    const spawnedGoat = pm9j.spawnPlayerWithPrefab("keyboard", "prefab_player", 1);
+    assert(
+      spawnedGoat.name === "Player 1" && spawnedGoat.hasCustomName === false,
+      `9J-1: spawnPlayerWithPrefab kept player name as "Player 1" instead of "Laser Goat" (got "${spawnedGoat.name}")`
+    );
+
+    const spawnedFlyer = pm9j.spawnPlayerWithPrefab("gamepad-0", "prefab_flyer_character", 2);
+    assert(
+      spawnedFlyer.name === "Player 2" && spawnedFlyer.hasCustomName === false,
+      `9J-2: Second player spawn with Telepath Hummingbird kept name as "Player 2" (got "${spawnedFlyer.name}")`
+    );
+
+    // Server ignores creature archetype names sent inside player_input packets
+    const initialNameA = sCharA.name;
+    for (const archName of ["Laser Goat", "Speed Ball", "Bulker", "Telepath Hummingbird"]) {
+      clientA.sendPlayerInput(
+        {
+          playerId: clientA.clientId!,
+          playerName: archName,
+          tick: sim.currentTick + 1,
+          moveX: 0,
+          moveY: 0,
+          isSprinting: false,
+          isJumpHeld: false,
+          isAiming: false,
+        },
+        {
+          id: clientA.clientId!,
+          name: archName,
+          position: { x: sCharA.position.x, y: sCharA.position.y, z: sCharA.position.z },
+          velocity: { x: 0, y: 0 },
+        }
+      );
+    }
+    await wait(80);
+    assert(
+      !/Laser Goat|Speed Ball|Bulker|Telepath Hummingbird/i.test(sCharA.name) && sCharA.name === initialNameA,
+      `9J-3: Server ignored creature archetype names in player_input (sCharA.name="${sCharA.name}")`
+    );
+
+    // HudOverlayPass.drawCharacterNameTag always renders "Player 1" / "Player 2" even on remote clients
+    const renderedLabels: string[] = [];
+    const mockCtx: any = {
+      save: () => {},
+      restore: () => {},
+      beginPath: () => {},
+      roundRect: () => {},
+      fill: () => {},
+      stroke: () => {},
+      measureText: (txt: string) => ({ width: txt.length * 7 }),
+      fillText: (txt: string) => renderedLabels.push(txt),
+      font: "",
+      textAlign: "",
+      textBaseline: "",
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+    };
+    const fakeView: any = { verticalVisuals: "hover", visualAltitudeScale: 0.5 };
+    const localProbe = new Character({ id: "p1_probe", playerId: "keyboard", playerNumber: 1, name: "Laser Goat" });
+    localProbe.hasCustomName = true;
+    localProbe.name = "Laser Goat";
+    const remoteProbe = new Character({
+      id: "p2_probe",
+      playerId: "client_remote_2",
+      playerNumber: 2,
+      name: "Telepath Hummingbird",
+      controllerType: "remote",
+      role: "remote_player",
+    });
+    remoteProbe.hasCustomName = true;
+    remoteProbe.name = "Telepath Hummingbird";
+
+    HudOverlayPass.drawCharacterNameTag(mockCtx, localProbe, arena9j, 40, fakeView, () => 1, false);
+    HudOverlayPass.drawCharacterNameTag(mockCtx, remoteProbe, arena9j, 40, fakeView, () => 1, true);
+    assert(
+      renderedLabels[0] === "Player 1" && renderedLabels[1] === "Player 2",
+      `9J-4: HudOverlayPass rendered strictly "Player 1" and "Player 2" on local & remote name tags (got [${renderedLabels.join(", ")}])`
     );
   }
 

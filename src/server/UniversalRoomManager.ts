@@ -438,6 +438,27 @@ export class UniversalRoomManager {
     this.simulation.syncGrappleTransitions();
   }
 
+  private isReservedOrArchetypeName(rawName?: string): boolean {
+    if (!rawName) return true;
+    const t = rawName.trim();
+    if (!t) return true;
+    if (
+      /^Player(\s+\d+)?$/i.test(t) ||
+      /^Controller\s+#\d+$/i.test(t) ||
+      /^Server\s+(Character|Player(\s+\d+)?)$/i.test(t) ||
+      /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(t) ||
+      /Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(t)
+    ) {
+      return true;
+    }
+    const lower = t.toLowerCase();
+    for (const pf of this.simulation.prefabManager.getAll()) {
+      if (pf.name && pf.name.trim().toLowerCase() === lower) return true;
+      if (pf.archetype?.name && pf.archetype.name.trim().toLowerCase() === lower) return true;
+    }
+    return false;
+  }
+
   public allocatePlayerNumber(): number {
     const used = new Set<number>();
     for (const char of this.simulation.characters.values()) {
@@ -569,13 +590,7 @@ export class UniversalRoomManager {
       ? client.id
       : `${client.id}:${localPlayerId}`;
 
-    const isExplicitCustom = Boolean(
-      name &&
-      name.trim().length > 0 &&
-      !/^Player(\s+\d+)?$/i.test(name.trim()) &&
-      !/^Controller\s+#\d+$/i.test(name.trim()) &&
-      !/Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(name)
-    );
+    const isExplicitCustom = !this.isReservedOrArchetypeName(name);
     const charName = isExplicitCustom ? name!.trim() : `Player ${playerNumber}`;
 
     // SERVER-AUTHORITATIVE SPAWN POSITIONS:
@@ -755,7 +770,7 @@ export class UniversalRoomManager {
               this.registerCharacter(client, "keyboard", data.name, data.spawnPos, data.prefabId);
             } else if (data.name && typeof data.name === "string" && data.name.trim().length > 0) {
               const entry = client.characters.get("keyboard")!;
-              if (!/^Player(\s+\d+)?$/i.test(data.name.trim()) && !/^Controller\s+#\d+$/i.test(data.name.trim()) && !/Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(data.name)) {
+              if (!this.isReservedOrArchetypeName(data.name)) {
                 entry.name = data.name.trim();
                 const sChar = this.simulation.characters.get(entry.serverCharId);
                 if (sChar) {
@@ -951,8 +966,8 @@ export class UniversalRoomManager {
           }
 
           if (sChar && pkt.playerName && pkt.playerName !== sChar.name) {
-            // Only adopt explicit custom name from packet, never overwrite with default template name
-            if (!/^Player(\s+\d+)?$/i.test(pkt.playerName.trim()) && !/^Controller\s+#\d+$/i.test(pkt.playerName.trim()) && !/Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(pkt.playerName)) {
+            // Only adopt explicit custom name from packet, never overwrite with default template or creature archetype name
+            if (!this.isReservedOrArchetypeName(pkt.playerName)) {
               sChar.name = pkt.playerName.trim();
               sChar.hasCustomName = true;
               charEntry.name = pkt.playerName.trim();
