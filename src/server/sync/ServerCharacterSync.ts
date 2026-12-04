@@ -144,7 +144,15 @@ export class ServerCharacterSync {
       null;
 
     const impactWindowMs = sChar.locomotionMode === "roll" ? 100 : 400;
-    const hasRecentImpact = sChar.isUnderKnockback || (sChar.lastCollisionTime > 0 && (now - sChar.lastCollisionTime < impactWindowMs));
+    const isActivelyFlyingNow = Boolean(
+      sChar.flightModule?.enabled &&
+      (sChar.flightModule.isActivelyFlying || clientChar.isActivelyFlying)
+    );
+    const hasRecentImpact = sChar.isUnderKnockback || (
+      !isActivelyFlyingNow &&
+      sChar.lastCollisionTime > 0 &&
+      (now - sChar.lastCollisionTime < impactWindowMs)
+    );
 
     // 1. Synchronize Linear and Vertical Velocity
     if (hasRecentImpact) {
@@ -226,7 +234,7 @@ export class ServerCharacterSync {
     if (clientChar.surfaceZ !== undefined) {
       sChar.supportingSurfaceHeight = clientChar.surfaceZ;
     }
-    if (clientChar.isGrounded) {
+    if (clientChar.isGrounded && !(clientChar.isActivelyFlying && clientChar.z > (clientChar.surfaceZ ?? 0) + 0.03)) {
       const surfaceZ = clientChar.surfaceZ ?? 0;
       if (sChar.position.z <= surfaceZ + 0.1) {
         sChar.position.z = surfaceZ;
@@ -249,11 +257,27 @@ export class ServerCharacterSync {
       (sChar as any).isBraking = Boolean(clientChar.isBraking);
     }
     if (sChar.flightModule) {
+      (sChar as any)._hasClientFlightTelemetry = true;
+      sChar.flightModule.appliedWaveOffsetZ = 0;
+      sChar.flightModule.appliedWaveVz = 0;
       if (clientChar.flightEnabled !== undefined) {
         sChar.flightModule.enabled = Boolean(clientChar.flightEnabled);
       }
       if (clientChar.isActivelyFlying !== undefined) {
         sChar.flightModule.isActivelyFlying = Boolean(clientChar.isActivelyFlying);
+      }
+      if (!hasRecentImpact && !serverGrappler) {
+        (sChar as any)._freshClientFlightState = {
+          tick: sim.currentTick,
+          x: clientChar.x,
+          y: clientChar.y,
+          z: clientChar.z,
+          vx: clientChar.vx,
+          vy: clientChar.vy,
+          vz: clientChar.vz ?? 0,
+          surfaceZ: clientChar.surfaceZ,
+          isGrounded: clientChar.isGrounded,
+        };
       }
     }
     if (

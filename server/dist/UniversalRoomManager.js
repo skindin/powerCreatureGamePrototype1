@@ -9921,7 +9921,8 @@ class FlightCapability {
       char.originalThrower = null;
       char.lastThrower = null;
     }
-    if (instability > 1e-3 && isAirborne && canSustainHover) {
+    const isServerClientSynced = Boolean(char.isServerEntity && char._hasClientFlightTelemetry);
+    if (!isServerClientSynced && instability > 1e-3 && isAirborne && canSustainHover) {
       mod.oscillationPhase += safeDt * (1.25 + instability * 1.15);
       const p = mod.oscillationPhase;
       const waveZ = (Math.sin(p * 0.79 + 0.45) * 0.7 + Math.cos(p * 1.47) * 0.3) * instability * 1.5;
@@ -22782,7 +22783,7 @@ class ServerCharacterSync {
    * Updates velocity and coordinates directly so the server player ghost stays locked to the client.
    */
   static syncCharacterFromPacket(sim, clientChar) {
-    var _a;
+    var _a, _b;
     if (!clientChar) return;
     const charId = clientChar.id || "keyboard";
     const sChar = sim.characters.get(charId);
@@ -22865,7 +22866,10 @@ class ServerCharacterSync {
     }
     const serverGrappler = (sChar.grappledBy instanceof Character ? sChar.grappledBy : null) || sim.allCharacters.find((other) => other !== sChar && other.grappledTarget === sChar) || null;
     const impactWindowMs = sChar.locomotionMode === "roll" ? 100 : 400;
-    const hasRecentImpact = sChar.isUnderKnockback || sChar.lastCollisionTime > 0 && now - sChar.lastCollisionTime < impactWindowMs;
+    const isActivelyFlyingNow = Boolean(
+      ((_a = sChar.flightModule) == null ? void 0 : _a.enabled) && (sChar.flightModule.isActivelyFlying || clientChar.isActivelyFlying)
+    );
+    const hasRecentImpact = sChar.isUnderKnockback || !isActivelyFlyingNow && sChar.lastCollisionTime > 0 && now - sChar.lastCollisionTime < impactWindowMs;
     if (hasRecentImpact) {
       if (isClientMoving) {
         sChar.velocity.x += (clientChar.vx - sChar.velocity.x) * 0.3;
@@ -22881,7 +22885,7 @@ class ServerCharacterSync {
     if (sChar.hasVerticalVelocity && clientChar.vz !== void 0) {
       const surfaceZ = sChar.supportingSurfaceHeight ?? 0;
       const isServerGrounded = sChar.isRestingOnSurface || Math.abs(sChar.position.z - surfaceZ) <= 0.08 && Math.abs(sChar.verticalVelocity) <= 0.8;
-      const hasFlight = Boolean(((_a = sChar.flightModule) == null ? void 0 : _a.enabled) || clientChar.flightEnabled || clientChar.isActivelyFlying);
+      const hasFlight = Boolean(((_b = sChar.flightModule) == null ? void 0 : _b.enabled) || clientChar.flightEnabled || clientChar.isActivelyFlying);
       if (isServerGrounded && !sChar.isClimbing && !sChar.isHeld && !hasRecentImpact && !hasFlight && clientChar.vz > 1) {
         const moveInput = isClientMoving ? { x: clientChar.vx, y: clientChar.vy } : void 0;
         sChar.jump(sim.arena, moveInput);
@@ -22919,7 +22923,7 @@ class ServerCharacterSync {
     if (clientChar.surfaceZ !== void 0) {
       sChar.supportingSurfaceHeight = clientChar.surfaceZ;
     }
-    if (clientChar.isGrounded) {
+    if (clientChar.isGrounded && !(clientChar.isActivelyFlying && clientChar.z > (clientChar.surfaceZ ?? 0) + 0.03)) {
       const surfaceZ = clientChar.surfaceZ ?? 0;
       if (sChar.position.z <= surfaceZ + 0.1) {
         sChar.position.z = surfaceZ;
@@ -22942,11 +22946,27 @@ class ServerCharacterSync {
       sChar.isBraking = Boolean(clientChar.isBraking);
     }
     if (sChar.flightModule) {
+      sChar._hasClientFlightTelemetry = true;
+      sChar.flightModule.appliedWaveOffsetZ = 0;
+      sChar.flightModule.appliedWaveVz = 0;
       if (clientChar.flightEnabled !== void 0) {
         sChar.flightModule.enabled = Boolean(clientChar.flightEnabled);
       }
       if (clientChar.isActivelyFlying !== void 0) {
         sChar.flightModule.isActivelyFlying = Boolean(clientChar.isActivelyFlying);
+      }
+      if (!hasRecentImpact && !serverGrappler) {
+        sChar._freshClientFlightState = {
+          tick: sim.currentTick,
+          x: clientChar.x,
+          y: clientChar.y,
+          z: clientChar.z,
+          vx: clientChar.vx,
+          vy: clientChar.vy,
+          vz: clientChar.vz ?? 0,
+          surfaceZ: clientChar.surfaceZ,
+          isGrounded: clientChar.isGrounded
+        };
       }
     }
     if (sChar.rollModule && clientChar.angX !== void 0 && clientChar.angY !== void 0 && clientChar.angZ !== void 0) {
@@ -23474,7 +23494,7 @@ class ServerGameSimulation {
    * Deterministically applies player inputs, freebody updates, and collision resolution.
    */
   step(dt = this.fixedDt) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e, _f, _g, _h;
     this.currentTick++;
     this.arena.entities = [...this.allCharacters, ...this.objects];
     for (const c of this.allCharacters) {
@@ -23540,8 +23560,17 @@ class ServerGameSimulation {
     for (const [pId, char] of this.characters) {
       const { packet: pkt, drainedPackets, isStarved } = this.jitterBuffer.consume(pId, this.currentTick);
       inputDrivenChars.add(char);
+      const hasFreshFlightTelemetryThisStep = Boolean(
+        ((_a = char.flightModule) == null ? void 0 : _a.enabled) && char._freshClientFlightState && (char._freshClientFlightState.tick === this.currentTick || char._freshClientFlightState.tick === this.currentTick - 1)
+      );
       for (const catchupPkt of drainedPackets) {
         applyPacketCapabilities(char, catchupPkt);
+        if (hasFreshFlightTelemetryThisStep) {
+          if (catchupPkt.facingAngle !== void 0) {
+            char.facingAngle = catchupPkt.facingAngle;
+          }
+          continue;
+        }
         char.updateCharacter(
           dt,
           { x: catchupPkt.moveX, y: catchupPkt.moveY },
@@ -23647,7 +23676,7 @@ class ServerGameSimulation {
           }
         }
         const hasAnyGrabCapability = Boolean(
-          ((_a = char.pickupModule) == null ? void 0 : _a.enabled) || ((_b = char.grappleModule) == null ? void 0 : _b.enabled) || ((_c = char.telekinesisModule) == null ? void 0 : _c.enabled)
+          ((_b = char.pickupModule) == null ? void 0 : _b.enabled) || ((_c = char.grappleModule) == null ? void 0 : _c.enabled) || ((_d = char.telekinesisModule) == null ? void 0 : _d.enabled)
         );
         const resolveUnifiedTarget = (others, explicitId) => {
           var _a2, _b2, _c2;
@@ -23720,13 +23749,39 @@ class ServerGameSimulation {
           char.meleeAimDir = pkt.meleeAimDirX !== void 0 && pkt.meleeAimDirY !== void 0 ? { x: pkt.meleeAimDirX, y: pkt.meleeAimDirY } : pkt.meleeAimX !== void 0 ? { x: pkt.meleeAimX - char.position.x, y: pkt.meleeAimY - char.position.y } : null;
           char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
         }
+        let moveX = pkt.moveX;
+        let moveY = pkt.moveY;
+        let jumpHeld = pkt.isJumpHeld;
+        if (!isStarved) {
+          char._lastFlightInput = {
+            moveX: pkt.moveX,
+            moveY: pkt.moveY,
+            isJumpHeld: pkt.isJumpHeld,
+            isFlightAscendHeld: char.isFlightAscendHeld,
+            isFlightDescendHeld: char.isFlightDescendHeld,
+            starvedTicks: 0
+          };
+        } else {
+          const lastFlight = char._lastFlightInput;
+          const isAirborneOrFlying = Boolean(
+            ((_e = char.flightModule) == null ? void 0 : _e.enabled) && (char.flightModule.isActivelyFlying || char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05)
+          );
+          if (isAirborneOrFlying && lastFlight && lastFlight.starvedTicks < 6) {
+            lastFlight.starvedTicks++;
+            char.isFlightAscendHeld = lastFlight.isFlightAscendHeld;
+            char.isFlightDescendHeld = lastFlight.isFlightDescendHeld;
+            moveX = lastFlight.moveX;
+            moveY = lastFlight.moveY;
+            jumpHeld = lastFlight.isJumpHeld;
+          }
+        }
         char.updateCharacter(
           dt,
-          { x: pkt.moveX, y: pkt.moveY },
+          { x: moveX, y: moveY },
           pkt.isAiming,
           aimTarget,
           this.arena,
-          pkt.isJumpHeld,
+          jumpHeld,
           this.arena.entities,
           pkt.isLockHeld,
           pkt.lockedAimPos ?? null
@@ -23767,7 +23822,42 @@ class ServerGameSimulation {
           char.isMeleeRequested = false;
           char.meleeAimDir = null;
         }
-        char.updateCharacter(dt, { x: 0, y: 0 }, false, null, this.arena, false, this.arena.entities, false);
+        const lastFlight = char._lastFlightInput;
+        const isAirborneOrFlying = Boolean(
+          ((_f = char.flightModule) == null ? void 0 : _f.enabled) && (char.flightModule.isActivelyFlying || char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05)
+        );
+        if (isAirborneOrFlying && lastFlight && lastFlight.starvedTicks < 6) {
+          lastFlight.starvedTicks++;
+          char.isFlightAscendHeld = lastFlight.isFlightAscendHeld;
+          char.isFlightDescendHeld = lastFlight.isFlightDescendHeld;
+          char.updateCharacter(
+            dt,
+            { x: lastFlight.moveX, y: lastFlight.moveY },
+            false,
+            null,
+            this.arena,
+            lastFlight.isJumpHeld,
+            this.arena.entities,
+            false
+          );
+        } else {
+          char.updateCharacter(dt, { x: 0, y: 0 }, false, null, this.arena, false, this.arena.entities, false);
+        }
+      }
+      const freshFlight = char._freshClientFlightState;
+      char._freshClientFlightState = null;
+      if (freshFlight && (freshFlight.tick === this.currentTick || freshFlight.tick === this.currentTick - 1) && ((_g = char.flightModule) == null ? void 0 : _g.enabled) && (char.flightModule.isActivelyFlying || freshFlight.z > (freshFlight.surfaceZ ?? 0) + 0.03) && !char.isUnderKnockback && !char.isHeld && !char.isInFlight && !char.grappledBy && !char.telekinesedBy && !char.isDying && !char.isAwaitingRespawn) {
+        char.position.x = freshFlight.x;
+        char.position.y = freshFlight.y;
+        char.position.z = freshFlight.z;
+        char.velocity.x = freshFlight.vx;
+        char.velocity.y = freshFlight.vy;
+        if (char.hasVerticalVelocity) {
+          char.verticalVelocity = freshFlight.vz;
+        }
+        if (freshFlight.surfaceZ !== void 0) {
+          char.supportingSurfaceHeight = freshFlight.surfaceZ;
+        }
       }
     }
     for (const char of this.allCharacters) {
@@ -23786,7 +23876,7 @@ class ServerGameSimulation {
       this.arbitrateContestedGrabs(grabRequests);
     }
     for (const c of this.allCharacters) {
-      (_d = c.gunModule) == null ? void 0 : _d.update(dt, Boolean(c.isUsingItem));
+      (_h = c.gunModule) == null ? void 0 : _h.update(dt, Boolean(c.isUsingItem));
     }
     for (const obj of this.objects) {
       if (obj.isHeld && obj.heldBy && obj.heldBy instanceof Character) {
@@ -33766,7 +33856,10 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     character.position.y = savedPos.y;
     character.position.z = savedPos.z;
     character.isDying = false;
+    character.isAwaitingRespawn = false;
     character.isServerEntity = true;
+    character.lastCollisionTime = 0;
+    character.knockbackUntilTime = 0;
     character.resetDynamicValues();
     this.simulation.ensureDeathRespawnHook(character);
   }

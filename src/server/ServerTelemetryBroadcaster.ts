@@ -102,8 +102,8 @@ export class ServerTelemetryBroadcaster {
         (obj.name === "Apple" || obj.id.startsWith("apple-")
           ? "prefab_apple"
           : obj.gunModule
-          ? "prefab_blaster"
-          : undefined);
+            ? "prefab_blaster"
+            : undefined);
       const prefab = pId ? pm.get(pId) : undefined;
 
       const baseState: GhostEntityState = {

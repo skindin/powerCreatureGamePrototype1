@@ -405,9 +405,21 @@ export class ServerGameSimulation {
       const { packet: pkt, drainedPackets, isStarved } = this.jitterBuffer.consume(pId, this.currentTick);
       inputDrivenChars.add(char);
 
-      // Fast-forward movement / aim from drained burst packets so state stays synchronized with client stream
+      // Fast-forward movement / aim from drained burst packets unless fresh client flight telemetry already supersedes them
+      const hasFreshFlightTelemetryThisStep = Boolean(
+        char.flightModule?.enabled &&
+          (char as any)._freshClientFlightState &&
+          ((char as any)._freshClientFlightState.tick === this.currentTick ||
+            (char as any)._freshClientFlightState.tick === this.currentTick - 1)
+      );
       for (const catchupPkt of drainedPackets) {
         applyPacketCapabilities(char, catchupPkt);
+        if (hasFreshFlightTelemetryThisStep) {
+          if (catchupPkt.facingAngle !== undefined) {
+            char.facingAngle = catchupPkt.facingAngle;
+          }
+          continue;
+        }
         char.updateCharacter(
           dt,
           { x: catchupPkt.moveX, y: catchupPkt.moveY },
@@ -624,14 +636,42 @@ export class ServerGameSimulation {
           char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
         }
 
+        let moveX = pkt.moveX;
+        let moveY = pkt.moveY;
+        let jumpHeld = pkt.isJumpHeld;
+        if (!isStarved) {
+          (char as any)._lastFlightInput = {
+            moveX: pkt.moveX,
+            moveY: pkt.moveY,
+            isJumpHeld: pkt.isJumpHeld,
+            isFlightAscendHeld: char.isFlightAscendHeld,
+            isFlightDescendHeld: char.isFlightDescendHeld,
+            starvedTicks: 0,
+          };
+        } else {
+          const lastFlight = (char as any)._lastFlightInput;
+          const isAirborneOrFlying = Boolean(
+            char.flightModule?.enabled &&
+              (char.flightModule.isActivelyFlying || char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05)
+          );
+          if (isAirborneOrFlying && lastFlight && lastFlight.starvedTicks < 6) {
+            lastFlight.starvedTicks++;
+            char.isFlightAscendHeld = lastFlight.isFlightAscendHeld;
+            char.isFlightDescendHeld = lastFlight.isFlightDescendHeld;
+            moveX = lastFlight.moveX;
+            moveY = lastFlight.moveY;
+            jumpHeld = lastFlight.isJumpHeld;
+          }
+        }
+
         // Integrate character movement & climbing
         char.updateCharacter(
           dt,
-          { x: pkt.moveX, y: pkt.moveY },
+          { x: moveX, y: moveY },
           pkt.isAiming,
           aimTarget,
           this.arena,
-          pkt.isJumpHeld,
+          jumpHeld,
           this.arena.entities,
           pkt.isLockHeld,
           (pkt as any).lockedAimPos ?? null
@@ -675,7 +715,58 @@ export class ServerGameSimulation {
           char.isMeleeRequested = false;
           char.meleeAimDir = null;
         }
-        char.updateCharacter(dt, { x: 0, y: 0 }, false, null, this.arena, false, this.arena.entities, false);
+        const lastFlight = (char as any)._lastFlightInput;
+        const isAirborneOrFlying = Boolean(
+          char.flightModule?.enabled &&
+            (char.flightModule.isActivelyFlying || char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05)
+        );
+        if (isAirborneOrFlying && lastFlight && lastFlight.starvedTicks < 6) {
+          lastFlight.starvedTicks++;
+          char.isFlightAscendHeld = lastFlight.isFlightAscendHeld;
+          char.isFlightDescendHeld = lastFlight.isFlightDescendHeld;
+          char.updateCharacter(
+            dt,
+            { x: lastFlight.moveX, y: lastFlight.moveY },
+            false,
+            null,
+            this.arena,
+            lastFlight.isJumpHeld,
+            this.arena.entities,
+            false
+          );
+        } else {
+          char.updateCharacter(dt, { x: 0, y: 0 }, false, null, this.arena, false, this.arena.entities, false);
+        }
+      }
+
+      // Anchor fresh client flight telemetry after server energy/ability integration so server
+      // never double-steps or introduces sawtooth jitter relative to the flying client's motion
+      const freshFlight = (char as any)._freshClientFlightState;
+      (char as any)._freshClientFlightState = null;
+      if (
+        freshFlight &&
+        (freshFlight.tick === this.currentTick || freshFlight.tick === this.currentTick - 1) &&
+        char.flightModule?.enabled &&
+        (char.flightModule.isActivelyFlying || freshFlight.z > (freshFlight.surfaceZ ?? 0) + 0.03) &&
+        !char.isUnderKnockback &&
+        !char.isHeld &&
+        !char.isInFlight &&
+        !(char as any).grappledBy &&
+        !(char as any).telekinesedBy &&
+        !char.isDying &&
+        !(char as any).isAwaitingRespawn
+      ) {
+        char.position.x = freshFlight.x;
+        char.position.y = freshFlight.y;
+        char.position.z = freshFlight.z;
+        char.velocity.x = freshFlight.vx;
+        char.velocity.y = freshFlight.vy;
+        if (char.hasVerticalVelocity) {
+          char.verticalVelocity = freshFlight.vz;
+        }
+        if (freshFlight.surfaceZ !== undefined) {
+          char.supportingSurfaceHeight = freshFlight.surfaceZ;
+        }
       }
     }
 

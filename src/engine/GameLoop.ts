@@ -665,10 +665,13 @@ export class GameLoop {
         }
         rc.velocity.x = interp.vx;
         rc.velocity.y = interp.vy;
+        if (rc.hasVerticalVelocity) rc.verticalVelocity = interp.vz;
+        rc.supportingSurfaceHeight = interp.surfaceZ;
         if (interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
       } else if (interp) {
         const dx = interp.x - rc.position.x;
         const dy = interp.y - rc.position.y;
+        const dz = interp.z - rc.position.z;
         const dist = Math.hypot(dx, dy);
         const interpSpeed = Math.hypot(interp.vx, interp.vy);
         const snapDist = Math.max(3.5, interpSpeed * 0.25);
@@ -680,23 +683,28 @@ export class GameLoop {
           rc.position.z = interp.z;
           rc.velocity.x = interp.vx;
           rc.velocity.y = interp.vy;
+          if (rc.hasVerticalVelocity) rc.verticalVelocity = interp.vz;
         } else if (nowPhys - rc.lastCollisionTime < 200) {
           // Smoothly converge toward interpolated network state right after collision contact without fighting integrators
           const alpha = Math.min(1.0, dt * 24.0);
           rc.position.x += dx * alpha;
           rc.position.y += dy * alpha;
-          rc.position.z += (interp.z - rc.position.z) * alpha;
+          rc.position.z += dz * alpha;
           rc.velocity.x = interp.vx;
           rc.velocity.y = interp.vy;
+          if (rc.hasVerticalVelocity) rc.verticalVelocity = interp.vz;
         } else {
-          // Normal state: follow interpolated network position smoothly
-          if (dist > 0.02) {
+          // Normal state: follow interpolated network position smoothly in 3D (don't freeze vertical flight bob/ascent!)
+          if (dist > 0.005 || Math.abs(dz) > 0.003) {
             rc.position.x = interp.x;
             rc.position.y = interp.y;
             rc.position.z = interp.z;
             rc.velocity.x = interp.vx;
             rc.velocity.y = interp.vy;
+            if (rc.hasVerticalVelocity) rc.verticalVelocity = interp.vz;
           } else {
+            rc.position.z = interp.z;
+            if (rc.hasVerticalVelocity) rc.verticalVelocity = interp.vz;
             // Deadzone: if player is standing still, zero out velocity to prevent micro-jitter
             if (Math.hypot(interp.vx, interp.vy) < 0.05) {
               rc.velocity.x = 0;
@@ -705,6 +713,7 @@ export class GameLoop {
           }
         }
 
+        rc.supportingSurfaceHeight = interp.surfaceZ;
         if (interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
         if (interp.isClimbing !== undefined) rc.isClimbing = interp.isClimbing;
         if (rc.rollModule && rc.rollModule.enabled) {

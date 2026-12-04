@@ -984,6 +984,111 @@ async function runTest(): Promise<void> {
     "LocalPlayerNetReconciler immediately detached phantom stretched grapple when server reported grappledTargetId=null"
   );
 
+  // 7D. Bird (prefab_flyer_character) Vertical & Horizontal Flight Smoothness
+  clientA.sendSwitchCharacter("keyboard", "prefab_flyer_character", { x: 20.0, y: 20.0, z: 0 });
+  await waitUntil(() => sCharA.prefabId === "prefab_flyer_character", 1500, "switch Client A to prefab_flyer_character");
+  sCharA.knockbackUntilTime = 0;
+  sCharA.lastCollisionTime = performance.now(); // Simulate recent non-knockback graze while flying
+  sCharA.isHeld = false;
+  sCharA.heldBy = null;
+  (sCharA as any).grappledBy = null;
+  (sCharA as any).telekinesedBy = null;
+  sCharA.isInFlight = false;
+  sCharA.flightModule!.enabled = true;
+  sCharA.flightModule!.isActivelyFlying = true;
+  sCharA.position.x = 20.0;
+  sCharA.position.y = 20.0;
+  sCharA.position.z = 2.0;
+  sCharA.velocity.x = 10.0;
+  sCharA.velocity.y = 0;
+  sCharA.verticalVelocity = 0.3;
+
+  // Step 2 ticks with synced client flight telemetry & queued horizontal flight input
+  for (let i = 1; i <= 2; i++) {
+    const clientX = 20.0 + i * (10.0 / 60);
+    const clientZ = 2.0 + i * (0.3 / 60);
+    sim.queueInput({
+      tick: sim.currentTick + 1,
+      playerId: clientA.clientId!,
+      moveX: 1,
+      moveY: 0,
+      isSprinting: false,
+      isJumpHeld: false,
+      isGrabHeld: false,
+      isDrop: false,
+      isThrow: false,
+      isAiming: false,
+      isLockHeld: false,
+      timestamp: Date.now(),
+    });
+    ServerCharacterSync.syncCharacterFromPacket(sim, {
+      id: clientA.clientId!,
+      x: clientX,
+      y: 20.0,
+      z: clientZ,
+      vx: 10.0,
+      vy: 0,
+      vz: 0.3,
+      surfaceZ: 0,
+      isGrounded: false,
+      isAboveWalls: true,
+      flightEnabled: true,
+      isActivelyFlying: true,
+    });
+    sim.step(1 / 60);
+    assert(
+      Math.abs(sCharA.position.x - clientX) < 0.02 && Math.abs(sCharA.position.z - clientZ) < 0.02,
+      `Bird server position stayed anchored to client telemetry without double-step/wave jitter (got x=${sCharA.position.x.toFixed(3)} vs ${clientX.toFixed(3)}, z=${sCharA.position.z.toFixed(3)} vs ${clientZ.toFixed(3)}, vx=${sCharA.velocity.x.toFixed(2)}, vz=${sCharA.verticalVelocity.toFixed(2)}, awaiting=${(sCharA as any).isAwaitingRespawn}, coll=${sCharA.lastCollisionTime}, held=${sCharA.isHeld}, inFlight=${sCharA.isInFlight})`
+    );
+    assert(
+      sCharA.flightModule!.appliedWaveOffsetZ === 0,
+      "Server-synced Bird skipped out-of-phase server stability wave injection"
+    );
+  }
+
+  // Simulate 2 starved ticks on server (no queued input packets) -> must NOT slam 60 u/s^2 horizontal air-brakes!
+  (sCharA as any)._freshClientFlightState = null;
+  sim.step(1 / 60);
+  sim.step(1 / 60);
+  assert(
+    sCharA.velocity.x >= 8.5,
+    `Starved server ticks retained Bird horizontal cruise velocity without air-brake jitter (vx=${sCharA.velocity.x.toFixed(2)})`
+  );
+
+  // Local Bird descending/coasting in LocalPlayerNetReconciler must NOT snap backward to trailing server snapshot
+  const localBird = prefabManager.get("prefab_flyer_character")!.instantiate({ x: 9.8, y: 12.0, z: 1.6 }, hpTestLoop.arena) as Character;
+  localBird.id = clientA.clientId!;
+  localBird.playerId = clientA.clientId!;
+  localBird.serverCharId = clientA.clientId!;
+  localBird.flightModule!.enabled = true;
+  localBird.flightModule!.isActivelyFlying = false; // e.g. descending/coasting
+  localBird.isFlightDescendHeld = true;
+  localBird.verticalVelocity = -2.0;
+  localBird.velocity.x = 6.0;
+  const birdLoop: any = {
+    allCharacters: [localBird],
+    players: new Map([["keyboard", { id: "keyboard", character: localBird }]]),
+    primaryCharacter: localBird,
+    arena: new Arena(),
+  };
+  LocalPlayerNetReconciler.reconcileLocalCharacterPushes(birdLoop, clientA, [
+    {
+      id: clientA.clientId!,
+      x: 9.0,
+      y: 12.0,
+      z: 2.2,
+      vx: 6.0,
+      vy: 0,
+      vz: -1.5,
+      flightEnabled: true,
+      isActivelyFlying: false,
+    },
+  ]);
+  assert(
+    localBird.position.x > 9.75 && localBird.position.z < 1.65,
+    `Local descending Bird did not snap backward in X or Z (x=${localBird.position.x.toFixed(2)}, z=${localBird.position.z.toFixed(2)})`
+  );
+
   // Clean shutdown
   clientA.disconnect();
   clientB.disconnect();

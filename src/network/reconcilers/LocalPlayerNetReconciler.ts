@@ -360,10 +360,19 @@ export class LocalPlayerNetReconciler {
       if (myServerState) {
         const nowMs = performance.now();
         const localSpeed = Math.hypot(localChar.velocity.x, localChar.velocity.y);
+        const isFlyingActiveOrAirborne = Boolean(
+          localChar.flightModule?.enabled &&
+            (localChar.flightModule.isActivelyFlying ||
+              localChar.isFlightAscendHeld ||
+              localChar.isFlightDescendHeld ||
+              localChar.position.z > (localChar.supportingSurfaceHeight ?? 0) + 0.04 ||
+              Math.abs(localChar.verticalVelocity) > 0.1 ||
+              localSpeed > 0.04)
+        );
         const isLocomoting =
           localChar.isActivelyWalking ||
           localChar.isSprinting ||
-          Boolean(localChar.flightModule?.enabled && localChar.flightModule?.isActivelyFlying) ||
+          isFlyingActiveOrAirborne ||
           Boolean(localChar.locomotionMode === "roll" && (localSpeed > 0.04 || Boolean((localChar as any).isBraking))) ||
           Math.hypot(localChar.movementInput?.x ?? 0, localChar.movementInput?.y ?? 0) > 0.01;
         if (isLocomoting) {

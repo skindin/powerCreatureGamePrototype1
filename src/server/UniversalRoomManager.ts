@@ -306,7 +306,10 @@ export class UniversalRoomManager {
     character.position.y = savedPos.y;
     character.position.z = savedPos.z;
     character.isDying = false;
+    (character as any).isAwaitingRespawn = false;
     (character as any).isServerEntity = true;
+    character.lastCollisionTime = 0;
+    character.knockbackUntilTime = 0;
     character.resetDynamicValues();
     this.simulation.ensureDeathRespawnHook(character);
   }

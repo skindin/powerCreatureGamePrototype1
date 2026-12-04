@@ -451,7 +451,8 @@ export class FlightCapability {
       char.originalThrower = null;
       char.lastThrower = null;
     }
-    if (instability > 0.001 && isAirborne && canSustainHover) {
+    const isServerClientSynced = Boolean((char as any).isServerEntity && (char as any)._hasClientFlightTelemetry);
+    if (!isServerClientSynced && instability > 0.001 && isAirborne && canSustainHover) {
       mod.oscillationPhase += safeDt * (1.25 + instability * 1.15);
       const p = mod.oscillationPhase;
       const waveZ = (Math.sin(p * 0.79 + 0.45) * 0.70 + Math.cos(p * 1.47) * 0.30) * instability * 1.5;
