@@ -5,6 +5,7 @@ import type { GunModule } from "../GunModule.js";
 import type { TrajectoryCalculation, TrajectoryPoint } from "../../character/ThrowModule.js";
 import type { ViewSettings } from "../Renderer.js";
 import { ElevationRaycaster } from "../physics/ElevationRaycaster.js";
+import { recordHostileImpulse } from "../KillAttribution.js";
 
 export interface BulletTrailPoint {
   x: number;
@@ -935,8 +936,9 @@ export class BulletManager {
 
         if (!b.isVisualOnly && hitType === "character" && hitTarget) {
           const char = hitTarget as Character;
+          recordHostileImpulse(char, b.shooterId);
           if (char.damageSolverModule && char.damageSolverModule.enabled && char.healthModule && char.healthModule.enabled) {
-            char.damageSolverModule.handlePiercingDamage(b.damage, char, char.healthModule);
+            char.damageSolverModule.handlePiercingDamage(b.damage, char, char.healthModule, b.shooterId);
           } else if (char.healthModule && char.healthModule.enabled) {
             char.healthModule.takeDamage(b.damage, char.properties, {
               id: "piercing_damage",
@@ -945,6 +947,7 @@ export class BulletManager {
               amount: b.damage,
               color: "#f59e0b",
               isHeal: false,
+              attackerId: b.shooterId,
             });
           }
 
@@ -959,6 +962,7 @@ export class BulletManager {
           char.applyKnockbackWindow(350);
         } else if (!b.isVisualOnly && hitType === "object" && hitTarget) {
           const obj = hitTarget as GameObject;
+          recordHostileImpulse(obj, b.shooterId);
           const speed = Math.hypot(b.vx, b.vy) || b.bulletSpeed || 1;
           const knockbackImpulse = b.bulletMass * speed;
           const objMass = obj.mass > 0 ? obj.mass : 1.0;
@@ -972,7 +976,7 @@ export class BulletManager {
           }
 
           if (obj.damageSolverModule && obj.damageSolverModule.enabled && obj.healthModule && obj.healthModule.enabled) {
-            obj.damageSolverModule.handlePiercingDamage(b.damage, obj, obj.healthModule);
+            obj.damageSolverModule.handlePiercingDamage(b.damage, obj, obj.healthModule, b.shooterId);
           } else if (obj.healthModule && obj.healthModule.enabled) {
             obj.healthModule.takeDamage(b.damage, obj.properties, {
               id: "piercing_damage",
@@ -981,6 +985,7 @@ export class BulletManager {
               amount: b.damage,
               color: "#f59e0b",
               isHeal: false,
+              attackerId: b.shooterId,
             });
           }
         }

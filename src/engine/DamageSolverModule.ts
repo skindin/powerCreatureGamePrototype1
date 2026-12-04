@@ -2,6 +2,7 @@ import { DynamicProperty } from "./properties/DynamicProperty.js";
 import type { ObjectPropertiesRegistry } from "./properties/DynamicProperty.js";
 import type { GameObject } from "./GameObject.js";
 import type { HealthModule } from "../character/HealthModule.js";
+import { recordHostileImpulse, resolveImpactAttackerId } from "./KillAttribution.js";
 
 export interface ImpactEvent {
   /**
@@ -88,6 +89,11 @@ export class DamageSolverModule {
     if (options?.enabled !== undefined) this.enabled = options.enabled;
   }
 
+  /** Clears recent-impact cooldown (called on respawn / prefab switch). */
+  public resetCooldown(): void {
+    this.lastImpactTime = 0;
+  }
+
   public get minShockThresholdProp(): DynamicProperty {
     return this.damageThresholdHpProp;
   }
@@ -148,6 +154,10 @@ export class DamageSolverModule {
 
     if (finalDamage > 0.001) {
       this.lastImpactTime = now;
+      const attackerId = resolveImpactAttackerId(entity, event.otherEntity, now);
+      if (attackerId) {
+        recordHostileImpulse(entity, attackerId, now);
+      }
       healthModule.takeDamage(finalDamage, registry, {
         id: "collision_damage",
         name: "💢",
@@ -155,6 +165,7 @@ export class DamageSolverModule {
         amount: finalDamage,
         color: "#f87171",
         isHeal: false,
+        attackerId,
       });
       return finalDamage;
     }
@@ -171,7 +182,8 @@ export class DamageSolverModule {
   public handlePiercingDamage(
     rawDamage: number,
     entity: GameObject,
-    healthModule: HealthModule
+    healthModule: HealthModule,
+    attackerId?: string | null
   ): number {
     if (!this.enabled || !healthModule || !healthModule.enabled || rawDamage <= 0) return 0;
 
@@ -187,6 +199,7 @@ export class DamageSolverModule {
         amount: finalDamage,
         color: "#f59e0b",
         isHeal: false,
+        attackerId,
       });
       return finalDamage;
     }

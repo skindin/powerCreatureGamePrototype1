@@ -1,6 +1,7 @@
 import { Arena, Wall } from "../Arena.js";
 import { GameObject } from "../GameObject.js";
 import { SweptMath } from "./SweptMath.js";
+import { getCanonicalEntityId, recordHostileImpulse, resolveEntityOwnerId } from "../KillAttribution.js";
 
 export type CollisionMode = "dynamic" | "discrete" | "continuous" | "naive";
 
@@ -722,6 +723,19 @@ export class CollisionResolver {
 
     const shockA = Math.abs(effectiveDeltaVa) * 60 * absFracA * hardnessB;
     const shockB = Math.abs(effectiveDeltaVb) * 60 * absFracB * hardnessA;
+
+    if (uB > 0.5 || isThreatB || shockA > 10) {
+      const ownerB = resolveEntityOwnerId(b, getCanonicalEntityId(a), new Set(), now);
+      if (ownerB) {
+        recordHostileImpulse(a, ownerB, now);
+      }
+    }
+    if (uA > 0.5 || isThreatA || shockB > 10) {
+      const ownerA = resolveEntityOwnerId(a, getCanonicalEntityId(b), new Set(), now);
+      if (ownerA) {
+        recordHostileImpulse(b, ownerA, now);
+      }
+    }
 
     if (shockA > 0.01) {
       a.dispatchImpact({

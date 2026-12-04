@@ -1,6 +1,7 @@
 import type { Character } from "../Character.js";
 import type { GameObject, Vector2D } from "../../engine/GameObject.js";
 import type { Arena } from "../../engine/Arena.js";
+import { getCanonicalEntityId, recordHostileImpulse } from "../../engine/KillAttribution.js";
 
 /**
  * Isolated 1-to-1 capability slice for Telekinetic Manipulation (`TelekinesisModule`).
@@ -138,6 +139,7 @@ export class TelekinesisCapability {
     (target as any).telekinesedBy = char;
     (char as any)._tkAttachedAtMs = performance.now();
     char.hasDiedAwaitingNewPickup = false;
+    recordHostileImpulse(target, getCanonicalEntityId(char));
     return true;
   }
 
@@ -171,6 +173,9 @@ export class TelekinesisCapability {
     char.isThrowCancelZone = false;
     if ((target as any).telekinesedBy === char) {
       (target as any).telekinesedBy = null;
+    }
+    if (target.position.z > 0.5 || Math.hypot(target.velocity.x, target.velocity.y) > 2.5) {
+      recordHostileImpulse(target, getCanonicalEntityId(char));
     }
     if (!target.isCharacter && (target as any).facingAngle !== undefined) {
       delete (target as any).facingAngle;
@@ -316,6 +321,7 @@ export class TelekinesisCapability {
     target.isInFlight = true;
     target.lastThrower = char;
     target.originalThrower = char;
+    recordHostileImpulse(target, getCanonicalEntityId(char));
     target.wakeUp();
     target.applyKnockbackWindow(1500);
 

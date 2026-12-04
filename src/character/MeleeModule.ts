@@ -3,6 +3,7 @@ import type { ObjectPropertiesRegistry } from "../engine/properties/DynamicPrope
 import type { Character } from "./Character.js";
 import type { Arena } from "../engine/Arena.js";
 import type { GameObject } from "../engine/GameObject.js";
+import { getCanonicalEntityId, recordHostileImpulse } from "../engine/KillAttribution.js";
 
 export interface MeleeModuleOptions {
   maxForce?: number;
@@ -323,6 +324,8 @@ export class MeleeModule {
         // Mark collision timestamp and contact normal so server & reconciliation preserve impulse
         target.lastCollisionTime = now;
         target.lastContactNormal = { x: -uX, y: -uY };
+        const attackerId = getCanonicalEntityId(attacker);
+        recordHostileImpulse(target, attackerId, now);
 
         // Apply HP damage via target's DamageSolverModule:
         // Use a fixed reference tissue mass (1.2 kg) for blunt strike shock rather than dividing by
@@ -352,6 +355,7 @@ export class MeleeModule {
               amount: fallbackDamage,
               color: "#f87171",
               isHeal: false,
+              attackerId,
             });
           }
         }

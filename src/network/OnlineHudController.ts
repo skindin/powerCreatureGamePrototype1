@@ -2,6 +2,7 @@ import type { OnlineRoomClient, OnlineRoomStats } from "./OnlineRoomClient.js";
 import type { GameLoop } from "../engine/GameLoop.js";
 import { PLAYER_COLORS } from "../engine/PlayerManager.js";
 import type { OnlineSessionDOMElements } from "./OnlineSessionManager.js";
+import type { LeaderboardEntry } from "./RelayClient.js";
 
 /**
  * Isolated DOM HUD Controller for Online Session status badges, ping pills, and player roster chips.
@@ -59,6 +60,17 @@ export class OnlineHudController {
     }
     if (dom.persistentPingHud && gameLoop && gameLoop.activeMode === "online") {
       dom.persistentPingHud.classList.remove("hidden");
+    }
+    if (dom.leaderboardHud) {
+      if (gameLoop?.activeMode === "online" && stats.status === "connected") {
+        dom.leaderboardHud.classList.remove("hidden");
+      } else {
+        dom.leaderboardHud.classList.add("hidden");
+        if (dom.leaderboardBody) {
+          dom.leaderboardBody.innerHTML = "";
+          (dom.leaderboardBody as any)._lastSig = "";
+        }
+      }
     }
 
     if (dom.playersCount) {
@@ -143,6 +155,66 @@ export class OnlineHudController {
       };">${displayName} ${isMe ? "(You)" : ""}</span>
       `;
       dom.rosterList.appendChild(chip);
+    }
+  }
+
+  public static updateLeaderboardUI(
+    dom: OnlineSessionDOMElements,
+    client: OnlineRoomClient,
+    gameLoop: GameLoop | null,
+    entries?: LeaderboardEntry[]
+  ): void {
+    if (!dom.leaderboardHud || !dom.leaderboardBody) return;
+    if (!gameLoop || gameLoop.activeMode !== "online" || client.status !== "connected") {
+      dom.leaderboardHud.classList.add("hidden");
+      return;
+    }
+
+    dom.leaderboardHud.classList.remove("hidden");
+    const top10 = (entries ?? []).slice(0, 10);
+    const sig =
+      top10.map((e) => `${e.rank}:${e.id}:${e.name}:${e.color}:${e.kills}`).join("|") +
+      "|" +
+      (client.clientId || "");
+    if ((dom.leaderboardBody as any)._lastSig === sig) {
+      return;
+    }
+    (dom.leaderboardBody as any)._lastSig = sig;
+    dom.leaderboardBody.innerHTML = "";
+
+    for (const entry of top10) {
+      const isMe =
+        entry.id === client.clientId ||
+        (client.clientId !== null && entry.id.startsWith(`${client.clientId}:`));
+      const tr = document.createElement("tr");
+      if (isMe) tr.classList.add("lb-row-me");
+      if (entry.rank <= 3) tr.classList.add(`lb-rank-${entry.rank}`);
+
+      const tdRank = document.createElement("td");
+      tdRank.className = "lb-col-rank";
+      tdRank.textContent = String(entry.rank);
+
+      const tdName = document.createElement("td");
+      const playerWrap = document.createElement("div");
+      playerWrap.className = "leaderboard-player-cell";
+      const dot = document.createElement("span");
+      dot.className = "leaderboard-player-dot";
+      dot.style.background = entry.color || "#38bdf8";
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "leaderboard-player-name";
+      nameSpan.textContent = entry.name || `Player ${entry.playerNumber || 1}`;
+      playerWrap.appendChild(dot);
+      playerWrap.appendChild(nameSpan);
+      tdName.appendChild(playerWrap);
+
+      const tdKills = document.createElement("td");
+      tdKills.className = "lb-col-kills";
+      tdKills.textContent = String(entry.kills);
+
+      tr.appendChild(tdRank);
+      tr.appendChild(tdName);
+      tr.appendChild(tdKills);
+      dom.leaderboardBody.appendChild(tr);
     }
   }
 }

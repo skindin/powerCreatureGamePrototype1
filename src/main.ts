@@ -597,6 +597,8 @@ async function bootstrap(): Promise<void> {
   const onlineRosterList = document.getElementById("online-roster-list");
   const persistentPingHud = document.getElementById("persistent-ping-hud");
   const persistentPingVal = document.getElementById("persistent-ping-val");
+  const onlineLeaderboardHud = document.getElementById("online-leaderboard-hud");
+  const onlineLeaderboardBody = document.getElementById("online-leaderboard-body");
 
   // Encapsulated Online Session Manager
   const onlineSession = new OnlineSessionManager(onlineClient, {
@@ -613,6 +615,8 @@ async function bootstrap(): Promise<void> {
     rosterList: onlineRosterList,
     persistentPingHud,
     persistentPingVal,
+    leaderboardHud: onlineLeaderboardHud,
+    leaderboardBody: onlineLeaderboardBody,
   });
   onlineSession.setGameLoop(gameLoop, character);
 
@@ -832,6 +836,7 @@ async function bootstrap(): Promise<void> {
 
     if (mode === "local") {
       persistentPingHud?.classList.add("hidden");
+      onlineLeaderboardHud?.classList.add("hidden");
       onlineSession.disconnect();
       onlineHud?.classList.add("hidden");
       onlineStatusPill?.classList.add("hidden");
@@ -847,6 +852,7 @@ async function bootstrap(): Promise<void> {
       }
     } else if (mode === "boomerang") {
       persistentPingHud?.classList.remove("hidden");
+      onlineLeaderboardHud?.classList.add("hidden");
       onlineSession.disconnect();
       onlineHud?.classList.add("hidden");
       onlineStatusPill?.classList.add("hidden");

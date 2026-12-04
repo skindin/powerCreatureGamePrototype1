@@ -12,6 +12,7 @@ export interface HealthModifierSource {
   amount?: number;
   isHeal?: boolean;
   fromServer?: boolean;
+  attackerId?: string | null;
 }
 
 export interface ActiveHealthModifier {
@@ -52,6 +53,12 @@ export class HealthModule {
 
   /** Timestamp (performance.now()) when this entity last took damage locally */
   public lastDamageTime = 0;
+
+  /** Canonical ID of the last non-self attacker and timestamp of last damaging hit */
+  public lastAttackerId: string | null = null;
+  public lastAttackerTimeMs: number = 0;
+  /** Canonical ID of the attacker whose blow reduced HP to <= 0 (null for self/environmental-without-attacker deaths) */
+  public lethalAttackerId: string | null = null;
 
   /** Active health modifiers (continuous DOT/HOT and instant bursts) */
   private _activeModifiers: Map<string, ActiveHealthModifier> = new Map();
@@ -241,6 +248,13 @@ export class HealthModule {
     this.lastDamageTime = performance.now();
     const cur = this.getCurrentHp(registry);
     const updated = Math.max(0, cur - amount);
+    if (source?.attackerId) {
+      this.lastAttackerId = source.attackerId;
+      this.lastAttackerTimeMs = this.lastDamageTime;
+    }
+    if (cur > 0.0001 && updated <= 0.0001) {
+      this.lethalAttackerId = source?.attackerId ?? null;
+    }
     this.currentHpProp.set(updated, registry);
 
     // Register modifier for live HUD feedback
@@ -295,12 +309,22 @@ export class HealthModule {
   }
 
   /**
+   * Clears attacker attribution tracking state (called on reset/respawn).
+   */
+  public clearAttackerState(): void {
+    this.lastAttackerId = null;
+    this.lastAttackerTimeMs = 0;
+    this.lethalAttackerId = null;
+  }
+
+  /**
    * Resets health state back to full health and clears active modifiers.
    */
   public reset(registry?: ObjectPropertiesRegistry): void {
     const max = this.getMaxHp(registry);
     this.currentHpProp.set(max, registry);
     this._activeModifiers.clear();
+    this.clearAttackerState();
   }
 
   /**

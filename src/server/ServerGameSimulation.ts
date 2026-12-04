@@ -5,8 +5,9 @@ import { CollisionResolver } from "../engine/physics/CollisionResolver.js";
 import { IslandManager } from "../engine/physics/IslandManager.js";
 import { SnapshotManager, WorldSnapshot } from "../engine/physics/Snapshot.js";
 import { PlayerInputPacket, ReliableActionCommand } from "../engine/physics/StateHistoryBuffer.js";
-import { GhostSnapshot, GhostEntityState, DeathRespawnEvent, ObjectDeletionEvent, BulletShotEvent, GrappleStateEvent } from "../network/RelayClient.js";
+import { GhostSnapshot, GhostEntityState, DeathRespawnEvent, ObjectDeletionEvent, BulletShotEvent, GrappleStateEvent, LeaderboardEntry } from "../network/RelayClient.js";
 import { BulletManager } from "../engine/bullet/BulletManager.js";
+import { isDummyEntity } from "../engine/KillAttribution.js";
 import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
 import { GrappleCapability } from "../character/capabilities/GrappleCapability.js";
 import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
@@ -102,6 +103,9 @@ export class ServerGameSimulation {
   // Authoritative grab result priority broadcast callback
   public onGrabResult?: (result: any) => void;
   public onGrappleStateEvent?: (event: GrappleStateEvent) => void;
+
+  // Authoritative kills leaderboard keyed by canonical serverCharId
+  public playerKills: Map<string, number> = new Map();
 
   constructor(config?: ServerSimConfig) {
     const width = config?.arenaWidth ?? 20;
@@ -291,10 +295,93 @@ export class ServerGameSimulation {
     return active;
   }
 
+  public registerPlayerForLeaderboard(serverCharId: string): void {
+    if (!serverCharId) return;
+    if (!this.playerKills.has(serverCharId)) {
+      this.playerKills.set(serverCharId, 0);
+    }
+  }
+
+  public removePlayerFromLeaderboard(serverCharId: string): void {
+    if (!serverCharId) return;
+    this.playerKills.delete(serverCharId);
+  }
+
+  public clearLeaderboard(): void {
+    this.playerKills.clear();
+  }
+
+  private findServerCharacterEntry(refId: string | null | undefined): [string, Character] | null {
+    if (!refId) return null;
+    const direct = this.characters.get(refId);
+    if (direct) return [refId, direct];
+    for (const [key, ch] of this.characters.entries()) {
+      if (ch.playerId === refId || (ch as any).serverCharId === refId || ch.id === refId) {
+        return [key, ch];
+      }
+    }
+    return null;
+  }
+
+  public recordCharacterDeath(victim: Character): void {
+    if (!victim || isDummyEntity(victim)) return;
+
+    let victimKey: string | null = null;
+    for (const [key, ch] of this.characters.entries()) {
+      if (ch === victim) {
+        victimKey = key;
+        break;
+      }
+    }
+    if (!victimKey) {
+      victimKey = (victim as any).serverCharId || victim.playerId || victim.id || null;
+    }
+
+    const rawKillerId = victim.healthModule?.lethalAttackerId ?? null;
+    const killerEntry = this.findServerCharacterEntry(rawKillerId);
+    if (killerEntry) {
+      const [killerKey, killerChar] = killerEntry;
+      if (!isDummyEntity(killerChar) && killerKey !== victimKey) {
+        this.playerKills.set(killerKey, (this.playerKills.get(killerKey) ?? 0) + 1);
+      }
+    }
+
+    if (victimKey && this.characters.has(victimKey)) {
+      this.playerKills.set(victimKey, 0);
+    }
+    victim.healthModule?.clearAttackerState();
+  }
+
+  public getLeaderboard(limit: number = 10): LeaderboardEntry[] {
+    const entries: Array<Omit<LeaderboardEntry, "rank">> = [];
+    for (const [key, ch] of this.characters.entries()) {
+      if (isDummyEntity(ch)) continue;
+      const pNum = ch.playerNumber || 1;
+      const displayName = ch.hasCustomName && ch.name ? ch.name : `Player ${pNum}`;
+      entries.push({
+        id: key,
+        playerNumber: pNum,
+        name: displayName,
+        color: ch.playerColor || ch.color || "#38bdf8",
+        kills: this.playerKills.get(key) ?? 0,
+      });
+    }
+    entries.sort((a, b) => (
+      b.kills - a.kills ||
+      a.playerNumber - b.playerNumber ||
+      a.id.localeCompare(b.id)
+    ));
+    return entries.slice(0, Math.max(0, limit)).map((entry, idx) => ({
+      rank: idx + 1,
+      ...entry,
+    }));
+  }
+
   public ensureDeathRespawnHook(char: Character): void {
     (char as any).isServerEntity = true;
     if (char.healthModule && !char.healthModule.onDeathRespawn) {
       char.healthModule.onDeathRespawn = (entity, respawnPos) => {
+        this.recordCharacterDeath(entity as Character);
         const charId = (entity as Character).playerId || (entity as any).serverCharId || entity.id;
         const eventId = `death-${charId}-${this.currentTick}`;
         this.pendingDeathRespawnEvents.set(eventId, {
@@ -908,6 +995,19 @@ export class ServerGameSimulation {
       this.collisionMode
     );
 
+    // 5b. Resolve any lethal damage dealt after updateCharacter (bullets, damage aura, entity/wall impacts) on the exact same tick
+    for (const char of this.allCharacters) {
+      if (
+        !char.isDying &&
+        char.healthModule &&
+        char.healthModule.enabled &&
+        char.healthModule.getCurrentHp(char.properties) <= 0.0001
+      ) {
+        this.ensureDeathRespawnHook(char);
+        char.dieAndRespawn(this.arena);
+      }
+    }
+
     // 6. Update physical islands of influence & sleeping bodies
     this.islandManager.updateIslands(this.allCharacters, this.objects, this.currentTick, this.arena);
 
@@ -943,7 +1043,8 @@ export class ServerGameSimulation {
       this.getActiveObjectDeletionEvents(),
       this.prefabManager,
       this.getActiveBulletShotEvents(),
-      this.getActiveGrappleEvents(forPlayerId)
+      this.getActiveGrappleEvents(forPlayerId),
+      this.getLeaderboard(10)
     );
   }
 }

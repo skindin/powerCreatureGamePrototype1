@@ -1762,10 +1762,11 @@ async function runTest(): Promise<void> {
       clientA.acknowledgeGrappleEvent(ev.eventId);
     }
   };
+  const seqBeforeConnect = sim.nextGrappleEventSeq;
   clientB.onGrappleStateEvents = (events) => {
     for (const ev of events) {
       recvCountsB.set(ev.eventId, (recvCountsB.get(ev.eventId) ?? 0) + 1);
-      if (ev.action === "connect" && !firstConnectEvB) firstConnectEvB = ev;
+      if (ev.action === "connect" && ev.seq > seqBeforeConnect && !firstConnectEvB) firstConnectEvB = ev;
       if (ev.action === "disconnect" && trackDisconnect9F && !firstDisconnectEvB) firstDisconnectEvB = ev;
       if (allowAckB) {
         clientB.acknowledgeGrappleEvent(ev.eventId);
@@ -2399,6 +2400,301 @@ async function runTest(): Promise<void> {
     assert(
       renderedLabels[0] === "Player 1" && renderedLabels[1] === "Player 2",
       `9J-4: HudOverlayPass rendered strictly "Player 1" and "Player 2" on local & remote name tags (got [${renderedLabels.join(", ")}])`
+    );
+  }
+
+  // 9K. Online Kills Leaderboard: Intuitive Kill Attribution (All Sources), Score Reset on Death, Disconnect Removal, Top-10 Cap
+  {
+    const reviveVictim = (victim: Character, x: number, y: number, prefabId = "prefab_player") => {
+      roomManager.applyPrefabToServerCharacter(victim, prefabId);
+      victim.position.x = x;
+      victim.position.y = y;
+      victim.position.z = 0;
+      victim.velocity.x = 0;
+      victim.velocity.y = 0;
+      victim.verticalVelocity = 0;
+      victim.healthModule?.reset(victim.properties);
+    };
+
+    // Reset both players into clean alive state
+    reviveVictim(sCharA, 10.0, 10.0, "prefab_player");
+    reviveVictim(sCharB, 12.0, 10.0, "prefab_player");
+    sim.playerKills.set(sCharA.playerId, 0);
+    sim.playerKills.set(sCharB.playerId, 0);
+
+    // 1. Direct Laser Blast Kill (A kills B -> A: 1, B: 0)
+    assert(sCharB.healthModule !== null, "9K-0: Victim has HealthModule");
+    sCharB.healthModule!.takeDamage(200, sCharB.properties, {
+      id: "laser_blast",
+      name: "🔥",
+      type: "continuous",
+      rate: 100,
+      color: "#06b6d4",
+      attackerId: sCharA.playerId,
+    });
+    sim.step(1 / 60);
+    assert(
+      (sim.playerKills.get(sCharA.playerId) ?? 0) === 1 && (sim.playerKills.get(sCharB.playerId) ?? 0) === 0,
+      `9K-1: Laser kill credited Player 1 (A=${sim.playerKills.get(sCharA.playerId)}, B=${sim.playerKills.get(sCharB.playerId)})`
+    );
+
+    // 2. Direct Bullet Kill via BulletManager (A shoots B -> A: 2, B: 0)
+    reviveVictim(sCharB, 14.0, 10.0);
+    sCharB.healthModule!.currentHpProp.set(10, sCharB.properties);
+    sim.bulletManager.clear();
+    sim.bulletManager.spawnReplicatedBullet(
+      {
+        bulletId: "test_bullet_9k",
+        tick: sim.currentTick,
+        x: 13.0,
+        y: 10.0,
+        z: 0.3,
+        vx: 60,
+        vy: 0,
+        vz: 0,
+        damage: 40,
+        bulletMass: 0.05,
+        bulletSpeed: 60,
+        color: "#f59e0b",
+        shooterId: sCharA.playerId,
+      },
+      false
+    );
+    sim.step(1 / 60);
+    assert(
+      (sim.playerKills.get(sCharA.playerId) ?? 0) === 2 && (sim.playerKills.get(sCharB.playerId) ?? 0) === 0,
+      `9K-2: Bullet kill credited Player 1 (A=${sim.playerKills.get(sCharA.playerId)}, B=${sim.playerKills.get(sCharB.playerId)})`
+    );
+
+    // 3. Direct Melee Punch Kill (A punches B -> A: 3, B: 0)
+    reviveVictim(sCharB, 10.8, 10.0);
+    sCharA.position.x = 10.0;
+    sCharA.position.y = 10.0;
+    sCharA.position.z = 0;
+    sCharA.facingAngle = 0;
+    if (sCharA.energyPool) {
+      sCharA.energyPool.reset(sCharA.properties);
+    }
+    if (sCharA.meleeModule) {
+      sCharA.meleeModule.lastAttackTime = 0;
+      sCharA.meleeModule.maxForceProp.set(600, sCharA.properties);
+    }
+    sCharB.healthModule!.currentHpProp.set(5, sCharB.properties);
+    sCharA.melee(sim.arena, [sCharB], 1, 0);
+    sim.step(1 / 60);
+    assert(
+      (sim.playerKills.get(sCharA.playerId) ?? 0) === 3 && (sim.playerKills.get(sCharB.playerId) ?? 0) === 0,
+      `9K-3: Melee punch kill credited Player 1 (A=${sim.playerKills.get(sCharA.playerId)}, B=${sim.playerKills.get(sCharB.playerId)})`
+    );
+
+    // 4. Held / Thrown Damage Aura Object Kill (A's thrown aura orb kills B -> A: 4, B: 0)
+    reviveVictim(sCharB, 16.0, 16.0);
+    sCharB.healthModule!.currentHpProp.set(5, sCharB.properties);
+    const { DamageAuraModule } = await import("../src/engine/DamageAuraModule.js");
+    const auraOrb = new GameObject({
+      id: "aura_orb_9k",
+      name: "Toxic Orb",
+      position: { x: 15.5, y: 16.0, z: 0.25 },
+      velocity: { x: 6.0, y: 0 },
+      mass: 0.4,
+      colliderRadius: 0.25,
+      damageAuraModule: new DamageAuraModule({ damageRadius: 2.0, damageRate: 600.0 }),
+    });
+    auraOrb.originalThrower = sCharA;
+    auraOrb.lastThrower = sCharA;
+    auraOrb.isInFlight = true;
+    sim.objects.push(auraOrb);
+    sim.step(1 / 60);
+    assert(
+      (sim.playerKills.get(sCharA.playerId) ?? 0) === 4 && (sim.playerKills.get(sCharB.playerId) ?? 0) === 0,
+      `9K-4: Thrown Damage Aura object kill credited thrower Player 1 (A=${sim.playerKills.get(sCharA.playerId)})`
+    );
+    sim.objects = sim.objects.filter((o) => o !== auraOrb);
+
+    // 5. Indirect Wall-Crash Kill from Grapple Shove (A shoves B toward arena west wall -> B crashes wall & dies -> A: 5)
+    reviveVictim(sCharB, 0.8, 12.0);
+    reviveVictim(sCharA, 1.8, 12.0);
+    sCharB.healthModule!.currentHpProp.set(5, sCharB.properties);
+    sCharA.grappledTarget = sCharB;
+    (sCharB as any).grappledBy = sCharA;
+    const { GrappleCapability } = await import("../src/character/capabilities/GrappleCapability.js");
+    const shoved = GrappleCapability.executeShove(sCharA, Math.PI, 1.0);
+    assert(shoved === true, "9K-5a: Grapple shove launched victim toward wall");
+    sCharB.velocity.x = -35;
+    sCharB.velocity.y = 0;
+    for (let t = 0; t < 15 && !sCharB.isDying; t++) {
+      sim.step(1 / 60);
+    }
+    assert(
+      sCharB.isDying && (sim.playerKills.get(sCharA.playerId) ?? 0) === 5,
+      `9K-5b: Shove-into-wall environmental kill credited Player 1 (isDying=${sCharB.isDying}, A=${sim.playerKills.get(sCharA.playerId)})`
+    );
+
+    // 6. Thrown Rock Collision Kill (Rock thrown by A hits B in open clearing -> A: 6)
+    reviveVictim(sCharB, 15.0, 7.0);
+    sCharB.healthModule!.currentHpProp.set(5, sCharB.properties);
+    const deathRock = new GameObject({
+      id: "rock_9k",
+      name: "Heavy Rock",
+      position: { x: 13.8, y: 7.0, z: 0.25 },
+      velocity: { x: 30, y: 0 },
+      mass: 2.0,
+      colliderRadius: 0.3,
+    });
+    deathRock.originalThrower = sCharA;
+    deathRock.lastThrower = sCharA;
+    deathRock.isInFlight = true;
+    sim.objects.push(deathRock);
+    for (let t = 0; t < 10 && !sCharB.isDying; t++) {
+      sim.step(1 / 60);
+    }
+    assert(
+      sCharB.isDying && (sim.playerKills.get(sCharA.playerId) ?? 0) === 6,
+      `9K-6: Thrown rock kill credited Player 1 (isDying=${sCharB.isDying}, A=${sim.playerKills.get(sCharA.playerId)})`
+    );
+    sim.objects = sim.objects.filter((o) => o !== deathRock);
+
+    // 7. Speed Ball High-Speed Ramming Kill (A in Speed Ball slams B -> A: 7)
+    reviveVictim(sCharA, 14.0, 18.0, "prefab_speed_ball");
+    reviveVictim(sCharB, 14.9, 18.0, "prefab_player");
+    sCharB.healthModule!.currentHpProp.set(5, sCharB.properties);
+    if (sCharA.damageSolverModule) sCharA.damageSolverModule.selfImpactWeightProp.set(1.0, sCharA.properties);
+    sCharA.velocity.x = 35;
+    sCharA.velocity.y = 0;
+    sCharA.applyKnockbackWindow(400);
+    for (let t = 0; t < 8 && !sCharB.isDying; t++) {
+      sim.step(1 / 60);
+    }
+    assert(
+      sCharB.isDying && (sim.playerKills.get(sCharA.playerId) ?? 0) === 7,
+      `9K-7: High-speed ramming kill credited Player 1 (isDying=${sCharB.isDying}, A=${sim.playerKills.get(sCharA.playerId)})`
+    );
+
+    // 8. Victim kills Killer -> Killer's score resets to 0! Victim gets +1!
+    reviveVictim(sCharB, 20.0, 20.0, "prefab_player");
+    reviveVictim(sCharA, 22.0, 20.0, "prefab_player");
+    sCharA.healthModule!.currentHpProp.set(5, sCharA.properties);
+    sCharA.healthModule!.takeDamage(50, sCharA.properties, {
+      id: "laser_blast",
+      name: "🔥",
+      type: "continuous",
+      rate: 50,
+      color: "#06b6d4",
+      attackerId: sCharB.playerId,
+    });
+    sim.step(1 / 60);
+    assert(
+      sCharA.isDying &&
+        (sim.playerKills.get(sCharA.playerId) ?? -1) === 0 &&
+        (sim.playerKills.get(sCharB.playerId) ?? -1) === 1,
+      `9K-8: Score reset on death & killer credited (A=${sim.playerKills.get(sCharA.playerId)}, B=${sim.playerKills.get(sCharB.playerId)})`
+    );
+
+    // 9. Self-kill resets victim's score to 0 and awards NO kill to anyone
+    reviveVictim(sCharA, 20.0, 20.0, "prefab_player");
+    reviveVictim(sCharB, 0.8, 15.0, "prefab_player");
+    sCharB.healthModule!.currentHpProp.set(5, sCharB.properties);
+    if (sCharB.damageSolverModule) sCharB.damageSolverModule.selfImpactWeightProp.set(1.0, sCharB.properties);
+    sCharB.velocity.x = -30;
+    for (let t = 0; t < 15 && !sCharB.isDying; t++) {
+      sim.step(1 / 60);
+    }
+    assert(
+      sCharB.isDying &&
+        (sim.playerKills.get(sCharB.playerId) ?? -1) === 0 &&
+        (sim.playerKills.get(sCharA.playerId) ?? -1) === 0,
+      `9K-9: Self-crash reset B to 0 without crediting A (A=${sim.playerKills.get(sCharA.playerId)}, B=${sim.playerKills.get(sCharB.playerId)})`
+    );
+
+    // 10. Disconnect Removal & Live WebSocket Leaderboard Snapshot Sync
+    reviveVictim(sCharB, 14.0, 14.0, "prefab_player");
+    sCharB.healthModule!.takeDamage(500, sCharB.properties, {
+      id: "laser_blast",
+      name: "🔥",
+      type: "continuous",
+      rate: 100,
+      attackerId: sCharA.playerId,
+    });
+    sim.step(1 / 60);
+
+    const clientC = new OnlineRoomClient("Player C Handle");
+    await new Promise<void>((resolve, reject) => {
+      const to = setTimeout(() => reject(new Error("9K-10: clientC join timeout")), 3000);
+      clientC.onJoined = () => {
+        clearTimeout(to);
+        resolve();
+      };
+      clientC.connect(wsUrl);
+    });
+    await wait(80);
+    await waitUntil(
+      () => {
+        const lb = latestSnapA?.leaderboard;
+        return Boolean(
+          lb &&
+            lb.some((e) => e.id === clientA.clientId && e.kills === 1 && e.rank === 1) &&
+            lb.some((e) => e.id === clientC.clientId) &&
+            !lb.some((e) => e.id === "dummy-1")
+        );
+      },
+      1500,
+      "9K-10: Client A received authoritative leaderboard with rank 1 (1 kill), Player C present, and dummy excluded"
+    );
+
+    const clientCId = clientC.clientId!;
+    clientC.disconnect();
+    await waitUntil(
+      () => Boolean(latestSnapA?.leaderboard && !latestSnapA.leaderboard.some((e) => e.id === clientCId)),
+      2000,
+      "9K-11: Disconnecting clientC immediately removed Player C from broadcast leaderboard"
+    );
+
+    // 11. Top-10 Cap & Deterministic Sorting on >10 Players
+    const { ServerGameSimulation } = await import("../src/server/ServerGameSimulation.js");
+    const capSim = new ServerGameSimulation({ arenaWidth: 30, arenaHeight: 30, wallHeight: 1.0 });
+    for (let i = 1; i <= 12; i++) {
+      const id = `c_top_${i}`;
+      const ch = new Character({
+        id,
+        playerId: id,
+        playerNumber: i,
+        name: "Laser Goat",
+        x: 5 + (i % 6),
+        y: 5 + Math.floor(i / 6),
+      });
+      // Ensure prototype player names are never leaked as creature archetype names even if mutated
+      ch.hasCustomName = false;
+      capSim.characters.set(id, ch);
+      capSim.registerPlayerForLeaderboard(id);
+      // Player 12 has 12 kills, Player 11 has 11 kills, ..., Player 1 has 1 kill
+      capSim.playerKills.set(id, i);
+    }
+    const dummyCap = new Character({
+      id: "dummy-1",
+      playerId: "dummy-1",
+      role: "dummy",
+      controllerType: "none",
+      x: 10,
+      y: 10,
+    });
+    capSim.characters.set("dummy-1", dummyCap);
+
+    const top10 = capSim.getLeaderboard(10);
+    const topSnap = capSim.getGhostSnapshot(0);
+    assert(
+      top10.length === 10 && topSnap.leaderboard?.length === 10,
+      `9K-12: Leaderboard strictly capped at top 10 entries (got ${top10.length} / snap=${topSnap.leaderboard?.length})`
+    );
+    assert(
+      top10[0].id === "c_top_12" &&
+        top10[0].kills === 12 &&
+        top10[0].rank === 1 &&
+        top10[0].name === "Player 12" &&
+        top10[9].id === "c_top_3" &&
+        top10[9].kills === 3 &&
+        top10[9].rank === 10 &&
+        top10.every((e) => e.id !== "dummy-1" && /^Player \d+$/.test(e.name)),
+      `9K-13: Leaderboard sorted descending with rank 1..10, excludes dummy, and uses Player N names (first=${JSON.stringify(top10[0])}, last=${JSON.stringify(top10[9])})`
     );
   }
 

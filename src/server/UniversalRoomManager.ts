@@ -527,6 +527,7 @@ export class UniversalRoomManager {
     this.simulation.jitterBuffer.clear();
     this.simulation.pendingGrappleEvents.clear();
     this.simulation.lastSyncedGrappleByChar.clear();
+    this.simulation.clearLeaderboard();
     this.simulation.arena.entities = [];
     this.accumulator = 0;
     this.needsMapReload = true;
@@ -658,6 +659,7 @@ export class UniversalRoomManager {
     }
 
     this.simulation.characters.set(serverCharId, character);
+    this.simulation.registerPlayerForLeaderboard(serverCharId);
     this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
 
     const entry: ClientCharacterEntry = {
@@ -692,6 +694,7 @@ export class UniversalRoomManager {
     this.simulation.jitterBuffer.clear(entry.serverCharId);
     this.simulation.latestClockSync.delete(entry.serverCharId);
     this.simulation.clientAckedTicks.delete(entry.serverCharId);
+    this.simulation.removePlayerFromLeaderboard(entry.serverCharId);
     console.log(`🌐 [UniversalRoom] Character removed: ${entry.serverCharId} from client ${client.id}`);
 
     // Broadcast removal to remaining clients immediately
@@ -961,6 +964,7 @@ export class UniversalRoomManager {
             newChar.position.z = spawnZ;
             this.applyPrefabToServerCharacter(newChar, charEntry.prefabId);
             this.simulation.characters.set(serverCharId, newChar);
+            this.simulation.registerPlayerForLeaderboard(serverCharId);
             this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
             sChar = newChar;
           }
@@ -1184,6 +1188,7 @@ export class UniversalRoomManager {
       this.simulation.jitterBuffer.clear(entry.serverCharId);
       this.simulation.latestClockSync.delete(entry.serverCharId);
       this.simulation.clientAckedTicks.delete(entry.serverCharId);
+      this.simulation.removePlayerFromLeaderboard(entry.serverCharId);
     }
     this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
     this.clients.delete(clientId);

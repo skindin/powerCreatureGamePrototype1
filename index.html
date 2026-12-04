@@ -943,6 +943,22 @@
               <span class="ping-signal-icon">📶</span>
               <span id="persistent-ping-val">-- ms</span>
             </div>
+            <!-- Online Leaderboard HUD (Top-Left, strictly visible in Online Mode, top 10 players) -->
+            <div id="online-leaderboard-hud" class="online-leaderboard-hud hidden" aria-label="Online Kills Leaderboard">
+              <div class="leaderboard-header">
+                <span class="leaderboard-title">🏆 Leaderboard</span>
+              </div>
+              <table class="leaderboard-table">
+                <thead>
+                  <tr>
+                    <th class="lb-col-rank">#</th>
+                    <th class="lb-col-name">Player</th>
+                    <th class="lb-col-kills">Kills</th>
+                  </tr>
+                </thead>
+                <tbody id="online-leaderboard-body"></tbody>
+              </table>
+            </div>
             <canvas id="game-canvas"></canvas>
           </main>
 

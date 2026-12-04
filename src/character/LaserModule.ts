@@ -4,6 +4,7 @@ import type { Character } from "./Character.js";
 import type { Arena, Wall } from "../engine/Arena.js";
 import type { GameObject } from "../engine/GameObject.js";
 import { ElevationRaycaster } from "../engine/physics/ElevationRaycaster.js";
+import { getCanonicalEntityId } from "../engine/KillAttribution.js";
 
 export interface LaserModuleOptions {
   damageRate?: number;
@@ -372,6 +373,7 @@ export class LaserModule {
 
       // 3. Apply continuous damage to pierced entities
       const damageTick = effectiveDamageRate * dt;
+      const shooterId = getCanonicalEntityId(character);
       for (const ent of this.hitEntities) {
         if (ent.isCharacter) {
           const targetChar = ent as Character;
@@ -382,6 +384,7 @@ export class LaserModule {
               type: "continuous",
               rate: effectiveDamageRate,
               color: "#06b6d4",
+              attackerId: targetChar === character ? null : shooterId,
             });
           }
         }

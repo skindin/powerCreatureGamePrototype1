@@ -137,6 +137,15 @@ export interface GrappleStateEvent {
   tick: number;
 }
 
+export interface LeaderboardEntry {
+  rank: number;
+  id: string;
+  playerNumber: number;
+  name: string;
+  color: string;
+  kills: number;
+}
+
 import { ClockSyncPacket } from "../server/ServerJitterBuffer.js";
 import {
   AuthoritativeWorldSnapshot,
@@ -159,6 +168,7 @@ export interface GhostSnapshot {
   objectDeletionEvents?: ObjectDeletionEvent[];
   bulletShotEvents?: BulletShotEvent[];
   grappleStateEvents?: GrappleStateEvent[];
+  leaderboard?: LeaderboardEntry[];
   clockSync?: ClockSyncPacket;
   worldSnapshot?: AuthoritativeWorldSnapshot;
 }

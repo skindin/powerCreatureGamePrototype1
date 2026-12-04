@@ -27,6 +27,8 @@ export interface OnlineSessionDOMElements {
   rosterList: HTMLElement | null;
   persistentPingHud?: HTMLElement | null;
   persistentPingVal?: HTMLElement | null;
+  leaderboardHud?: HTMLElement | null;
+  leaderboardBody?: HTMLElement | null;
 }
 
 /**
@@ -157,6 +159,13 @@ export class OnlineSessionManager {
       }
     }
     this.client.disconnect();
+    if (this.dom.leaderboardHud) {
+      this.dom.leaderboardHud.classList.add("hidden");
+    }
+    if (this.dom.leaderboardBody) {
+      this.dom.leaderboardBody.innerHTML = "";
+      (this.dom.leaderboardBody as any)._lastSig = "";
+    }
   }
 
   public toggleConnect(): void {
@@ -518,9 +527,9 @@ export class OnlineSessionManager {
       // Attach to remote winning character if found
       const remWinner = this.gameLoop.allCharacters.find(
         (c) => c.playerId === winnerId ||
-               c.serverCharId === winnerId ||
-               c.id === winnerId ||
-               (winnerId.includes(":") && c.playerId === winnerId.split(":")[1])
+          c.serverCharId === winnerId ||
+          c.id === winnerId ||
+          (winnerId.includes(":") && c.playerId === winnerId.split(":")[1])
       );
       if (remWinner && !remWinner.isDying && !(remWinner as any).isAwaitingRespawn) {
         applyGrabMode(remWinner, targetObj);
@@ -808,6 +817,8 @@ export class OnlineSessionManager {
       // Update Roster chips UI
       this.updateRosterUI(snapshot.characters);
     }
+
+    OnlineHudController.updateLeaderboardUI(this.dom, this.client, this.gameLoop, snapshot.leaderboard);
 
     // 2. Push snapshot samples to RemoteEntityInterpolator
     const ghostChars = (snapshot.characters && snapshot.characters.length > 0)

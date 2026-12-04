@@ -58,6 +58,8 @@ export class GameObject {
   public lastThrower: GameObject | null = null;
   public originalThrower: GameObject | null = null;
   public isInFlight: boolean = false;
+  public lastHostileAttackerId: string | null = null;
+  public lastHostileImpulseTimeMs: number = 0;
   public isCharacter = false;
   public isClimbing = false;
   public visualShape: "circle" | "box" = "circle";

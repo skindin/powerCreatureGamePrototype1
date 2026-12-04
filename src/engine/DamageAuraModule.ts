@@ -2,6 +2,7 @@ import { DynamicProperty } from "./properties/DynamicProperty.js";
 import type { ObjectPropertiesRegistry } from "./properties/DynamicProperty.js";
 import type { GameObject } from "./GameObject.js";
 import type { Arena } from "./Arena.js";
+import { getCanonicalEntityId, resolveEntityOwnerId } from "./KillAttribution.js";
 
 export interface DamageAuraModuleOptions {
   damageRadius?: number;
@@ -89,6 +90,7 @@ export class DamageAuraModule {
       const distSq = dx * dx + dy * dy + dz * dz;
 
       if (distSq <= radiusSq) {
+        const attackerId = resolveEntityOwnerId(sourceEntity, getCanonicalEntityId(target));
         healthMod.takeDamage(damageThisFrame, target.properties, {
           id: "damage_aura",
           name: "☠️",
@@ -96,6 +98,7 @@ export class DamageAuraModule {
           rate: rate,
           color: "#a855f7",
           isHeal: false,
+          attackerId,
         });
       }
     }

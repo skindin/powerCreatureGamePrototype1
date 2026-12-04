@@ -3,6 +3,7 @@ import type { GameObject } from "../../engine/GameObject.js";
 import type { Arena } from "../../engine/Arena.js";
 import type { TrajectoryCalculation, TrajectoryPoint } from "../ThrowModule.js";
 import type { ThrowControlBlock } from "../../input/schema/ControlSchemaTypes.js";
+import { getCanonicalEntityId, recordHostileImpulse } from "../../engine/KillAttribution.js";
 
 export interface ShoveKinematics {
   shoveSpeed: number;
@@ -424,6 +425,8 @@ export class GrappleCapability {
     // Accelerate target forward
     target.velocity.x += dirX * effShoveSpeed;
     target.velocity.y += dirY * effShoveSpeed;
+    target.originalThrower = character;
+    recordHostileImpulse(target, getCanonicalEntityId(character));
     target.wakeUp();
     target.applyKnockbackWindow(800);
 

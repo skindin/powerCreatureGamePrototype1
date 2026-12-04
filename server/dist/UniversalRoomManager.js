@@ -963,6 +963,8 @@ const _GameObject = class _GameObject {
     __publicField(this, "lastThrower", null);
     __publicField(this, "originalThrower", null);
     __publicField(this, "isInFlight", false);
+    __publicField(this, "lastHostileAttackerId", null);
+    __publicField(this, "lastHostileImpulseTimeMs", 0);
     __publicField(this, "isCharacter", false);
     __publicField(this, "isClimbing", false);
     __publicField(this, "visualShape", "circle");
@@ -3732,6 +3734,11 @@ const _HealthModule = class _HealthModule {
     __publicField(this, "isServerAuthoritativeOnly", false);
     /** Timestamp (performance.now()) when this entity last took damage locally */
     __publicField(this, "lastDamageTime", 0);
+    /** Canonical ID of the last non-self attacker and timestamp of last damaging hit */
+    __publicField(this, "lastAttackerId", null);
+    __publicField(this, "lastAttackerTimeMs", 0);
+    /** Canonical ID of the attacker whose blow reduced HP to <= 0 (null for self/environmental-without-attacker deaths) */
+    __publicField(this, "lethalAttackerId", null);
     /** Active health modifiers (continuous DOT/HOT and instant bursts) */
     __publicField(this, "_activeModifiers", /* @__PURE__ */ new Map());
     __publicField(this, "_nextModifierOrder", 1);
@@ -3884,6 +3891,13 @@ const _HealthModule = class _HealthModule {
     this.lastDamageTime = performance.now();
     const cur = this.getCurrentHp(registry);
     const updated = Math.max(0, cur - amount);
+    if (source == null ? void 0 : source.attackerId) {
+      this.lastAttackerId = source.attackerId;
+      this.lastAttackerTimeMs = this.lastDamageTime;
+    }
+    if (cur > 1e-4 && updated <= 1e-4) {
+      this.lethalAttackerId = (source == null ? void 0 : source.attackerId) ?? null;
+    }
     this.currentHpProp.set(updated, registry);
     if (source && source.type === "continuous") {
       this.registerContinuousModifier({
@@ -3931,12 +3945,21 @@ const _HealthModule = class _HealthModule {
     }
   }
   /**
+   * Clears attacker attribution tracking state (called on reset/respawn).
+   */
+  clearAttackerState() {
+    this.lastAttackerId = null;
+    this.lastAttackerTimeMs = 0;
+    this.lethalAttackerId = null;
+  }
+  /**
    * Resets health state back to full health and clears active modifiers.
    */
   reset(registry) {
     const max = this.getMaxHp(registry);
     this.currentHpProp.set(max, registry);
     this._activeModifiers.clear();
+    this.clearAttackerState();
   }
   /**
    * Continuous per-frame health tick:
@@ -4106,6 +4129,118 @@ __publicField(_HealthModule, "RESPAWN_SPAWNS", [
   // Slot 8 (East midfield clearing)
 ]);
 let HealthModule = _HealthModule;
+const HOSTILE_IMPULSE_WINDOW_MS = 4500;
+const RECENT_UNCONTESTED_HOSTILE_MS = 2500;
+const PROJECTILE_OWNER_WINDOW_MS = 6e3;
+function isDummyEntity(ent) {
+  var _a;
+  if (!ent) return false;
+  return Boolean(
+    ent.isDummy || ((_a = ent.characterModule) == null ? void 0 : _a.role) === "dummy" || ent.role === "dummy" || ent.controllerType === "none" || ent.id === "dummy-1"
+  );
+}
+function getCanonicalEntityId(ent) {
+  if (!ent) return null;
+  if (ent.isCharacter) {
+    return ent.playerId || ent.serverCharId || ent.id || null;
+  }
+  return ent.id || null;
+}
+function recordHostileImpulse(target, attackerId, nowMs = performance.now()) {
+  if (!target || !attackerId) return;
+  const targetId = getCanonicalEntityId(target);
+  if (targetId && targetId === attackerId) return;
+  target.lastHostileAttackerId = attackerId;
+  target.lastHostileImpulseTimeMs = nowMs;
+}
+function clearHostileImpulse(target) {
+  if (!target) return;
+  target.lastHostileAttackerId = null;
+  target.lastHostileImpulseTimeMs = 0;
+}
+function resolveEntityOwnerId(entity, excludeEntityId, visited = /* @__PURE__ */ new Set(), nowMs = performance.now()) {
+  if (!entity || visited.has(entity)) return null;
+  visited.add(entity);
+  if (entity.isCharacter) {
+    if (entity.isInFlight || entity.isUnderKnockback) {
+      for (const carrier of [entity.originalThrower, entity.lastThrower]) {
+        if (carrier) {
+          const cid = resolveEntityOwnerId(carrier, excludeEntityId, visited, nowMs);
+          if (cid) return cid;
+        }
+      }
+    }
+    if (!isDummyEntity(entity)) {
+      const charId = getCanonicalEntityId(entity);
+      if (charId && charId !== excludeEntityId) {
+        return charId;
+      }
+    }
+    for (const ref of [
+      entity.heldBy,
+      entity.telekinesedBy,
+      entity.grappledBy,
+      entity.originalThrower,
+      entity.lastThrower
+    ]) {
+      if (ref) {
+        const cid = resolveEntityOwnerId(ref, excludeEntityId, visited, nowMs);
+        if (cid) return cid;
+      }
+    }
+    if (entity.lastHostileAttackerId && entity.lastHostileAttackerId !== excludeEntityId && nowMs - (entity.lastHostileImpulseTimeMs ?? 0) <= PROJECTILE_OWNER_WINDOW_MS) {
+      return entity.lastHostileAttackerId;
+    }
+    return null;
+  }
+  for (const ref of [
+    entity.heldBy,
+    entity.telekinesedBy,
+    entity.grappledBy,
+    entity.originalThrower,
+    entity.lastThrower
+  ]) {
+    if (ref) {
+      const cid = resolveEntityOwnerId(ref, excludeEntityId, visited, nowMs);
+      if (cid) return cid;
+    }
+  }
+  if (entity.lastHostileAttackerId && entity.lastHostileAttackerId !== excludeEntityId && nowMs - (entity.lastHostileImpulseTimeMs ?? 0) <= PROJECTILE_OWNER_WINDOW_MS) {
+    return entity.lastHostileAttackerId;
+  }
+  return null;
+}
+function resolveImpactAttackerId(victim, otherEntity, nowMs = performance.now()) {
+  if (!victim) return null;
+  const victimId = getCanonicalEntityId(victim);
+  if (otherEntity) {
+    return resolveEntityOwnerId(otherEntity, victimId, /* @__PURE__ */ new Set(), nowMs);
+  }
+  for (const ref of [
+    victim.originalThrower,
+    victim.lastThrower,
+    victim.telekinesedBy,
+    victim.grappledBy,
+    victim.heldBy
+  ]) {
+    if (ref) {
+      const cid = resolveEntityOwnerId(ref, victimId, /* @__PURE__ */ new Set(), nowMs);
+      if (cid) return cid;
+    }
+  }
+  if (victim.lastHolder && nowMs - (victim.lastDroppedTime ?? 0) <= RECENT_UNCONTESTED_HOSTILE_MS && (victim.position.z > 0.3 || Math.abs(victim.verticalVelocity ?? 0) > 2)) {
+    const dropperId = resolveEntityOwnerId(victim.lastHolder, victimId, /* @__PURE__ */ new Set(), nowMs);
+    if (dropperId) return dropperId;
+  }
+  const attackerId = victim.lastHostileAttackerId;
+  const ageMs = nowMs - (victim.lastHostileImpulseTimeMs ?? 0);
+  if (attackerId && attackerId !== victimId && ageMs <= HOSTILE_IMPULSE_WINDOW_MS) {
+    if (victim.isUnderKnockback || victim.isInFlight || ageMs <= RECENT_UNCONTESTED_HOSTILE_MS) {
+      return attackerId;
+    }
+  }
+  return null;
+}
 class DamageSolverModule {
   // 60ms ~ 3-4 frames
   constructor(options) {
@@ -4143,6 +4278,10 @@ class DamageSolverModule {
     this.damageThresholdHpProp = new DynamicProperty(initialThresh);
     this.selfImpactWeightProp = new DynamicProperty((options == null ? void 0 : options.selfImpactWeight) ?? 0);
     if ((options == null ? void 0 : options.enabled) !== void 0) this.enabled = options.enabled;
+  }
+  /** Clears recent-impact cooldown (called on respawn / prefab switch). */
+  resetCooldown() {
+    this.lastImpactTime = 0;
   }
   get minShockThresholdProp() {
     return this.damageThresholdHpProp;
@@ -4186,13 +4325,18 @@ class DamageSolverModule {
     const finalDamage = Math.max(0, baseDamage - thresholdHp);
     if (finalDamage > 1e-3) {
       this.lastImpactTime = now;
+      const attackerId = resolveImpactAttackerId(entity, event.otherEntity, now);
+      if (attackerId) {
+        recordHostileImpulse(entity, attackerId, now);
+      }
       healthModule.takeDamage(finalDamage, registry, {
         id: "collision_damage",
         name: "💢",
         type: "instant",
         amount: finalDamage,
         color: "#f87171",
-        isHeal: false
+        isHeal: false,
+        attackerId
       });
       return finalDamage;
     }
@@ -4204,7 +4348,7 @@ class DamageSolverModule {
    * Formula:
    *   finalDamage = rawDamage * piercingMultiplier
    */
-  handlePiercingDamage(rawDamage, entity, healthModule) {
+  handlePiercingDamage(rawDamage, entity, healthModule, attackerId) {
     if (!this.enabled || !healthModule || !healthModule.enabled || rawDamage <= 0) return 0;
     const registry = entity.properties;
     const multiplier = Math.max(0, this.getPiercingMultiplier(registry));
@@ -4216,7 +4360,8 @@ class DamageSolverModule {
         type: "instant",
         amount: finalDamage,
         color: "#f59e0b",
-        isHeal: false
+        isHeal: false,
+        attackerId
       });
       return finalDamage;
     }
@@ -5411,6 +5556,7 @@ class LaserModule {
       const list = candidateEntities ?? arena2.entities ?? [];
       this.hitEntities = this.findIntersectingEntities(this.startPoint, this.currentEndpoint, thickness, list, character);
       const damageTick = effectiveDamageRate * dt;
+      const shooterId = getCanonicalEntityId(character);
       for (const ent of this.hitEntities) {
         if (ent.isCharacter) {
           const targetChar = ent;
@@ -5420,7 +5566,8 @@ class LaserModule {
               name: "🔥",
               type: "continuous",
               rate: effectiveDamageRate,
-              color: "#06b6d4"
+              color: "#06b6d4",
+              attackerId: targetChar === character ? null : shooterId
             });
           }
         }
@@ -5646,6 +5793,8 @@ class MeleeModule {
         }
         target.lastCollisionTime = now;
         target.lastContactNormal = { x: -uX, y: -uY };
+        const attackerId = getCanonicalEntityId(attacker);
+        recordHostileImpulse(target, attackerId, now);
         const targetBounce = target.hasBounce && target.bounceMod !== null ? target.bounceMod : target.isCharacter ? 0.2 : 0;
         const absFrac = Math.max(0.1, 1 - Math.min(1, targetBounce * targetBounce));
         const damageRefMass = target.isCharacter ? 1.2 : Math.min(1.5, targetMass);
@@ -5667,7 +5816,8 @@ class MeleeModule {
               type: "instant",
               amount: fallbackDamage,
               color: "#f87171",
-              isHeal: false
+              isHeal: false,
+              attackerId
             });
           }
         }
@@ -9550,6 +9700,8 @@ class GrappleCapability {
     }
     target.velocity.x += dirX * effShoveSpeed;
     target.velocity.y += dirY * effShoveSpeed;
+    target.originalThrower = character;
+    recordHostileImpulse(target, getCanonicalEntityId(character));
     target.wakeUp();
     target.applyKnockbackWindow(800);
     character.velocity.x -= dirX * effRecoilSpeed;
@@ -10090,6 +10242,7 @@ class TelekinesisCapability {
     target.telekinesedBy = char;
     char._tkAttachedAtMs = performance.now();
     char.hasDiedAwaitingNewPickup = false;
+    recordHostileImpulse(target, getCanonicalEntityId(char));
     return true;
   }
   static releaseTarget(char) {
@@ -10120,6 +10273,9 @@ class TelekinesisCapability {
     char.isThrowCancelZone = false;
     if (target.telekinesedBy === char) {
       target.telekinesedBy = null;
+    }
+    if (target.position.z > 0.5 || Math.hypot(target.velocity.x, target.velocity.y) > 2.5) {
+      recordHostileImpulse(target, getCanonicalEntityId(char));
     }
     if (!target.isCharacter && target.facingAngle !== void 0) {
       delete target.facingAngle;
@@ -10229,6 +10385,7 @@ class TelekinesisCapability {
     target.isInFlight = true;
     target.lastThrower = char;
     target.originalThrower = char;
+    recordHostileImpulse(target, getCanonicalEntityId(char));
     target.wakeUp();
     target.applyKnockbackWindow(1500);
     TelekinesisCapability.applyReactionImpulse(char, impX, impY, impZ, arena2);
@@ -11271,6 +11428,7 @@ class Character extends GameObject {
     this.lastThrower = null;
     this.originalThrower = null;
     this.knockbackUntilTime = 0;
+    clearHostileImpulse(this);
     this.setSprinting(false);
     this.isFlightAscendHeld = false;
     this.isFlightDescendHeld = false;
@@ -11557,6 +11715,9 @@ class Character extends GameObject {
     if (this.healthModule) {
       this.healthModule.reset(this.properties);
     }
+    if (this.damageSolverModule) {
+      this.damageSolverModule.resetCooldown();
+    }
     if (this.energyPool) {
       this.energyPool.reset(this.properties);
     }
@@ -11582,6 +11743,9 @@ class Character extends GameObject {
       held.wakeUp();
       held.isHeld = false;
       held.heldBy = null;
+      if (held.isCharacter && held.position.z > 0.5) {
+        recordHostileImpulse(held, getCanonicalEntityId(this));
+      }
       this.heldObject = null;
     }
     if (this.grappledTarget) {
@@ -11637,6 +11801,7 @@ class Character extends GameObject {
     this.lastThrower = null;
     this.originalThrower = null;
     this.knockbackUntilTime = 0;
+    clearHostileImpulse(this);
     const isDummyChar = this.isDummy || this.controllerType === "none";
     const isServerChar = Boolean(this.isServerEntity);
     const isRemoteChar = !isDummyChar && (this.role === "remote_player" || Boolean(this.isRemotePlayer) || this.controllerType === "remote");
@@ -11756,6 +11921,7 @@ class Character extends GameObject {
     this.lastThrower = null;
     this.originalThrower = null;
     this.knockbackUntilTime = 0;
+    clearHostileImpulse(this);
     const picked = explicitPos ?? HealthModule.getRandomSpawnPosition({
       excludeNearPos: { x: this.position.x, y: this.position.y },
       existingEntities: _arena ? (_arena.entities || []).filter((e) => e !== this && !e.isDying) : void 0
@@ -12365,6 +12531,18 @@ class CollisionResolver {
     const effectiveDeltaVb = deltaVb * threatRatioB;
     const shockA = Math.abs(effectiveDeltaVa) * 60 * absFracA * hardnessB;
     const shockB = Math.abs(effectiveDeltaVb) * 60 * absFracB * hardnessA;
+    if (uB > 0.5 || isThreatB || shockA > 10) {
+      const ownerB = resolveEntityOwnerId(b, getCanonicalEntityId(a), /* @__PURE__ */ new Set(), now);
+      if (ownerB) {
+        recordHostileImpulse(a, ownerB, now);
+      }
+    }
+    if (uA > 0.5 || isThreatA || shockB > 10) {
+      const ownerA = resolveEntityOwnerId(a, getCanonicalEntityId(b), /* @__PURE__ */ new Set(), now);
+      if (ownerA) {
+        recordHostileImpulse(b, ownerA, now);
+      }
+    }
     if (shockA > 0.01) {
       a.dispatchImpact({
         absorbedShock: shockA,
@@ -13525,8 +13703,9 @@ const _BulletManager = class _BulletManager {
         });
         if (!b.isVisualOnly && hitType === "character" && hitTarget) {
           const char = hitTarget;
+          recordHostileImpulse(char, b.shooterId);
           if (char.damageSolverModule && char.damageSolverModule.enabled && char.healthModule && char.healthModule.enabled) {
-            char.damageSolverModule.handlePiercingDamage(b.damage, char, char.healthModule);
+            char.damageSolverModule.handlePiercingDamage(b.damage, char, char.healthModule, b.shooterId);
           } else if (char.healthModule && char.healthModule.enabled) {
             char.healthModule.takeDamage(b.damage, char.properties, {
               id: "piercing_damage",
@@ -13534,7 +13713,8 @@ const _BulletManager = class _BulletManager {
               type: "instant",
               amount: b.damage,
               color: "#f59e0b",
-              isHeal: false
+              isHeal: false,
+              attackerId: b.shooterId
             });
           }
           const speed = Math.hypot(b.vx, b.vy) || b.bulletSpeed || 1;
@@ -13547,6 +13727,7 @@ const _BulletManager = class _BulletManager {
           char.applyKnockbackWindow(350);
         } else if (!b.isVisualOnly && hitType === "object" && hitTarget) {
           const obj = hitTarget;
+          recordHostileImpulse(obj, b.shooterId);
           const speed = Math.hypot(b.vx, b.vy) || b.bulletSpeed || 1;
           const knockbackImpulse = b.bulletMass * speed;
           const objMass = obj.mass > 0 ? obj.mass : 1;
@@ -13558,7 +13739,7 @@ const _BulletManager = class _BulletManager {
             obj.wakeUp();
           }
           if (obj.damageSolverModule && obj.damageSolverModule.enabled && obj.healthModule && obj.healthModule.enabled) {
-            obj.damageSolverModule.handlePiercingDamage(b.damage, obj, obj.healthModule);
+            obj.damageSolverModule.handlePiercingDamage(b.damage, obj, obj.healthModule, b.shooterId);
           } else if (obj.healthModule && obj.healthModule.enabled) {
             obj.healthModule.takeDamage(b.damage, obj.properties, {
               id: "piercing_damage",
@@ -13566,7 +13747,8 @@ const _BulletManager = class _BulletManager {
               type: "instant",
               amount: b.damage,
               color: "#f59e0b",
-              isHeal: false
+              isHeal: false,
+              attackerId: b.shooterId
             });
           }
         }
@@ -14635,13 +14817,15 @@ class DamageAuraModule {
       const dz = targetZ - srcZ;
       const distSq = dx * dx + dy * dy + dz * dz;
       if (distSq <= radiusSq) {
+        const attackerId = resolveEntityOwnerId(sourceEntity, getCanonicalEntityId(target));
         healthMod.takeDamage(damageThisFrame, target.properties, {
           id: "damage_aura",
           name: "☠️",
           type: "continuous",
           rate,
           color: "#a855f7",
-          isHeal: false
+          isHeal: false,
+          attackerId
         });
       }
     }
@@ -21688,7 +21872,7 @@ class ServerTelemetryBroadcaster {
   /**
    * Builds an uncompressed GhostSnapshot suitable for canvas rendering or client interpolation.
    */
-  static createGhostSnapshot(currentTick, allCharacters, charactersMap, objects2, arena2, latestClockSync, recentAckedActionIds, contestedGrabEvents, rttMs = 0, forPlayerId, deathRespawnEvents, objectDeletionEvents, prefabManagerInstance, bulletShotEvents, grappleStateEvents) {
+  static createGhostSnapshot(currentTick, allCharacters, charactersMap, objects2, arena2, latestClockSync, recentAckedActionIds, contestedGrabEvents, rttMs = 0, forPlayerId, deathRespawnEvents, objectDeletionEvents, prefabManagerInstance, bulletShotEvents, grappleStateEvents, leaderboard) {
     var _a, _b;
     const primaryChar = charactersMap.get("keyboard") || allCharacters[0];
     const targetPId = forPlayerId || (primaryChar ? primaryChar.playerId : "keyboard");
@@ -21937,6 +22121,7 @@ class ServerTelemetryBroadcaster {
       objectDeletionEvents: objectDeletionEvents && objectDeletionEvents.length > 0 ? [...objectDeletionEvents] : void 0,
       bulletShotEvents: bulletShotEvents && bulletShotEvents.length > 0 ? [...bulletShotEvents] : void 0,
       grappleStateEvents: grappleStateEvents && grappleStateEvents.length > 0 ? [...grappleStateEvents] : void 0,
+      leaderboard: leaderboard !== void 0 ? [...leaderboard] : void 0,
       clockSync
     };
   }
@@ -23777,6 +23962,8 @@ class ServerGameSimulation {
     // Authoritative grab result priority broadcast callback
     __publicField(this, "onGrabResult");
     __publicField(this, "onGrappleStateEvent");
+    // Authoritative kills leaderboard keyed by canonical serverCharId
+    __publicField(this, "playerKills", /* @__PURE__ */ new Map());
     const width = (config == null ? void 0 : config.arenaWidth) ?? 20;
     const height = (config == null ? void 0 : config.arenaHeight) ?? 14;
     const wallH = (config == null ? void 0 : config.wallHeight) ?? 1;
@@ -23927,10 +24114,81 @@ class ServerGameSimulation {
     this.recentBulletShotEvents = remaining;
     return active;
   }
+  registerPlayerForLeaderboard(serverCharId) {
+    if (!serverCharId) return;
+    if (!this.playerKills.has(serverCharId)) {
+      this.playerKills.set(serverCharId, 0);
+    }
+  }
+  removePlayerFromLeaderboard(serverCharId) {
+    if (!serverCharId) return;
+    this.playerKills.delete(serverCharId);
+  }
+  clearLeaderboard() {
+    this.playerKills.clear();
+  }
+  findServerCharacterEntry(refId) {
+    if (!refId) return null;
+    const direct = this.characters.get(refId);
+    if (direct) return [refId, direct];
+    for (const [key, ch] of this.characters.entries()) {
+      if (ch.playerId === refId || ch.serverCharId === refId || ch.id === refId) {
+        return [key, ch];
+      }
+    }
+    return null;
+  }
+  recordCharacterDeath(victim) {
+    var _a, _b;
+    if (!victim || isDummyEntity(victim)) return;
+    let victimKey = null;
+    for (const [key, ch] of this.characters.entries()) {
+      if (ch === victim) {
+        victimKey = key;
+        break;
+      }
+    }
+    if (!victimKey) {
+      victimKey = victim.serverCharId || victim.playerId || victim.id || null;
+    }
+    const rawKillerId = ((_a = victim.healthModule) == null ? void 0 : _a.lethalAttackerId) ?? null;
+    const killerEntry = this.findServerCharacterEntry(rawKillerId);
+    if (killerEntry) {
+      const [killerKey, killerChar] = killerEntry;
+      if (!isDummyEntity(killerChar) && killerKey !== victimKey) {
+        this.playerKills.set(killerKey, (this.playerKills.get(killerKey) ?? 0) + 1);
+      }
+    }
+    if (victimKey && this.characters.has(victimKey)) {
+      this.playerKills.set(victimKey, 0);
+    }
+    (_b = victim.healthModule) == null ? void 0 : _b.clearAttackerState();
+  }
+  getLeaderboard(limit = 10) {
+    const entries = [];
+    for (const [key, ch] of this.characters.entries()) {
+      if (isDummyEntity(ch)) continue;
+      const pNum = ch.playerNumber || 1;
+      const displayName = ch.hasCustomName && ch.name ? ch.name : `Player ${pNum}`;
+      entries.push({
+        id: key,
+        playerNumber: pNum,
+        name: displayName,
+        color: ch.playerColor || ch.color || "#38bdf8",
+        kills: this.playerKills.get(key) ?? 0
+      });
+    }
+    entries.sort((a, b) => b.kills - a.kills || a.playerNumber - b.playerNumber || a.id.localeCompare(b.id));
+    return entries.slice(0, Math.max(0, limit)).map((entry, idx) => ({
+      rank: idx + 1,
+      ...entry
+    }));
+  }
   ensureDeathRespawnHook(char) {
     char.isServerEntity = true;
     if (char.healthModule && !char.healthModule.onDeathRespawn) {
       char.healthModule.onDeathRespawn = (entity, respawnPos) => {
+        this.recordCharacterDeath(entity);
         const charId = entity.playerId || entity.serverCharId || entity.id;
         const eventId = `death-${charId}-${this.currentTick}`;
         this.pendingDeathRespawnEvents.set(eventId, {
@@ -24443,6 +24701,12 @@ class ServerGameSimulation {
       null,
       this.collisionMode
     );
+    for (const char of this.allCharacters) {
+      if (!char.isDying && char.healthModule && char.healthModule.enabled && char.healthModule.getCurrentHp(char.properties) <= 1e-4) {
+        this.ensureDeathRespawnHook(char);
+        char.dieAndRespawn(this.arena);
+      }
+    }
     this.islandManager.updateIslands(this.allCharacters, this.objects, this.currentTick, this.arena);
     this.syncGrappleTransitions();
     if (this.currentTick % this.clockSyncCheckInterval === 0) {
@@ -24469,7 +24733,8 @@ class ServerGameSimulation {
       this.getActiveObjectDeletionEvents(),
       this.prefabManager,
       this.getActiveBulletShotEvents(),
-      this.getActiveGrappleEvents(forPlayerId)
+      this.getActiveGrappleEvents(forPlayerId),
+      this.getLeaderboard(10)
     );
   }
 }
@@ -34565,6 +34830,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     this.simulation.jitterBuffer.clear();
     this.simulation.pendingGrappleEvents.clear();
     this.simulation.lastSyncedGrappleByChar.clear();
+    this.simulation.clearLeaderboard();
     this.simulation.arena.entities = [];
     this.accumulator = 0;
     this.needsMapReload = true;
@@ -34673,6 +34939,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
       }
     }
     this.simulation.characters.set(serverCharId, character);
+    this.simulation.registerPlayerForLeaderboard(serverCharId);
     this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
     const entry = {
       localPlayerId,
@@ -34703,6 +34970,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     this.simulation.jitterBuffer.clear(entry.serverCharId);
     this.simulation.latestClockSync.delete(entry.serverCharId);
     this.simulation.clientAckedTicks.delete(entry.serverCharId);
+    this.simulation.removePlayerFromLeaderboard(entry.serverCharId);
     console.log(`🌐 [UniversalRoom] Character removed: ${entry.serverCharId} from client ${client.id}`);
     const leftPayload = JSON.stringify({
       type: "player_left",
@@ -34925,6 +35193,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             newChar.position.z = spawnZ;
             this.applyPrefabToServerCharacter(newChar, charEntry.prefabId);
             this.simulation.characters.set(serverCharId, newChar);
+            this.simulation.registerPlayerForLeaderboard(serverCharId);
             this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
             sChar = newChar;
           }
@@ -35112,6 +35381,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
       this.simulation.jitterBuffer.clear(entry.serverCharId);
       this.simulation.latestClockSync.delete(entry.serverCharId);
       this.simulation.clientAckedTicks.delete(entry.serverCharId);
+      this.simulation.removePlayerFromLeaderboard(entry.serverCharId);
     }
     this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
     this.clients.delete(clientId);

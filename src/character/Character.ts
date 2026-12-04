@@ -38,6 +38,7 @@ import { TelekinesisCapability } from "./capabilities/TelekinesisCapability.js";
 import { ZeroEnergyDeathModule } from "./ZeroEnergyDeathModule.js";
 import { ZeroEnergyDeathCapability } from "./capabilities/ZeroEnergyDeathCapability.js";
 import type { ControlSchema } from "../input/schema/ControlSchemaTypes.js";
+import { clearHostileImpulse, getCanonicalEntityId, recordHostileImpulse } from "../engine/KillAttribution.js";
 
 export type CharacterControllerType = "local" | "ai" | "remote" | "none";
 export type { CharacterRole };
@@ -824,6 +825,7 @@ export class Character extends GameObject {
     this.lastThrower = null;
     this.originalThrower = null;
     this.knockbackUntilTime = 0;
+    clearHostileImpulse(this);
     this.setSprinting(false);
     this.isFlightAscendHeld = false;
     this.isFlightDescendHeld = false;
@@ -1201,6 +1203,9 @@ export class Character extends GameObject {
     if (this.healthModule) {
       this.healthModule.reset(this.properties);
     }
+    if (this.damageSolverModule) {
+      this.damageSolverModule.resetCooldown();
+    }
 
     if (this.energyPool) {
       this.energyPool.reset(this.properties);
@@ -1231,6 +1236,9 @@ export class Character extends GameObject {
       held.wakeUp();
       held.isHeld = false;
       held.heldBy = null;
+      if (held.isCharacter && held.position.z > 0.5) {
+        recordHostileImpulse(held, getCanonicalEntityId(this));
+      }
       this.heldObject = null;
     }
     if (this.grappledTarget) {
@@ -1287,6 +1295,7 @@ export class Character extends GameObject {
     this.lastThrower = null;
     this.originalThrower = null;
     this.knockbackUntilTime = 0;
+    clearHostileImpulse(this);
 
     const isDummyChar = this.isDummy || this.controllerType === "none";
     const isServerChar = Boolean((this as any).isServerEntity);
@@ -1423,6 +1432,7 @@ export class Character extends GameObject {
     this.lastThrower = null;
     this.originalThrower = null;
     this.knockbackUntilTime = 0;
+    clearHostileImpulse(this);
 
     const picked = explicitPos ?? HealthModule.getRandomSpawnPosition({
       excludeNearPos: { x: this.position.x, y: this.position.y },
