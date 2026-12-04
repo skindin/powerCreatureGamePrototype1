@@ -2105,6 +2105,7 @@ export class PlayerManager {
             playerNumber: char.playerNumber,
             character: char,
             isGamepad: true,
+            aimMode: "cursor",
             boostVisual: slot.cursorBoostVisual?.active
               ? {
                 stickX: slot.cursorBoostVisual.stickX,
@@ -2125,6 +2126,7 @@ export class PlayerManager {
             playerNumber: char.playerNumber,
             character: char,
             isGamepad: true,
+            aimMode: "rawVector",
             boostVisual: null,
           });
         } else {

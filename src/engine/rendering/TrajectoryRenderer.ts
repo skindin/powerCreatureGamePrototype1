@@ -674,7 +674,23 @@ export class TrajectoryRenderer {
 
       // ALWAYS draw the player's aim reticle at the exact cursor position!
       const reticleColor = (isLocked && isSnapped) ? "#22c55e" : playerHex;
-      this.drawAimReticle(cursorX, cursorY, reticleColor, isLocked);
+      const isRawMode = Boolean(character && (character as any).effectiveAimInputMode === "rawVector");
+      if (isRawMode && character) {
+        const originEnt = (
+          character.telekineticTarget &&
+          character.isTelekineticObjectControl &&
+          !character.heldObject &&
+          !character.grappledTarget
+        ) ? character.telekineticTarget : character;
+        const hoverScale = (viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both")
+          ? viewSettings.visualAltitudeScale : 0;
+        const originScreenX = originEnt.position.x * ppu;
+        const originScreenY = (originEnt.position.y - (originEnt.position.z ?? 0) * hoverScale) * ppu;
+        const originPad = Math.max(14, (originEnt.colliderRadius || 0.35) * ppu + 6);
+        this.drawAimReticle(cursorX, cursorY, reticleColor, isLocked, "rawVector", originScreenX, originScreenY, originPad);
+      } else {
+        this.drawAimReticle(cursorX, cursorY, reticleColor, isLocked, "cursor");
+      }
     }
 
     ctx.restore();
@@ -683,9 +699,130 @@ export class TrajectoryRenderer {
   /**
    * Draws a precision aim reticle / crosshair at the cursor position
    */
-  public drawAimReticle(screenX: number, screenY: number, color = "#ffffff", isLocked = false): void {
+  public drawAimReticle(
+    screenX: number,
+    screenY: number,
+    color = "#ffffff",
+    isLocked = false,
+    aimMode: "cursor" | "rawVector" = "cursor",
+    originScreenX?: number,
+    originScreenY?: number,
+    originPaddingPx: number = 18
+  ): void {
     const ctx = this.ctx;
     ctx.save();
+
+    if (aimMode === "rawVector") {
+      const hasOrigin = originScreenX !== undefined && originScreenY !== undefined;
+      const dx = hasOrigin ? (screenX - originScreenX!) : 1;
+      const dy = hasOrigin ? (screenY - originScreenY!) : 0;
+      const dist = hasOrigin ? Math.hypot(dx, dy) : 0;
+      const angle = dist > 1 ? Math.atan2(dy, dx) : 0;
+
+      // Faint dotted tether from character / telekinetic origin to cursor
+      if (hasOrigin && dist > originPaddingPx + 14) {
+        const ux = dx / dist;
+        const uy = dy / dist;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(originScreenX! + ux * originPaddingPx, originScreenY! + uy * originPaddingPx);
+        ctx.lineTo(screenX - ux * 12, screenY - uy * 12);
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.32;
+        ctx.lineWidth = 1.6;
+        ctx.lineCap = "round";
+        ctx.setLineDash([2, 5]);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
+      ctx.shadowBlur = 4;
+
+      if (color === "#ef4444") {
+        // Cancel deadzone diamond with red X
+        const r = 8;
+        ctx.beginPath();
+        ctx.moveTo(screenX, screenY - r);
+        ctx.lineTo(screenX + r, screenY);
+        ctx.lineTo(screenX, screenY + r);
+        ctx.lineTo(screenX - r, screenY);
+        ctx.closePath();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(screenX - 4.5, screenY - 4.5);
+        ctx.lineTo(screenX + 4.5, screenY + 4.5);
+        ctx.moveTo(screenX + 4.5, screenY - 4.5);
+        ctx.lineTo(screenX - 4.5, screenY + 4.5);
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+      } else {
+        // Directional rotated diamond + outward vector chevron
+        ctx.save();
+        ctx.translate(screenX, screenY);
+        ctx.rotate(angle);
+
+        const r = isLocked ? 7.5 : 6;
+        ctx.beginPath();
+        ctx.moveTo(r, 0);
+        ctx.lineTo(0, r);
+        ctx.lineTo(-r, 0);
+        ctx.lineTo(0, -r);
+        ctx.closePath();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = isLocked ? 2.2 : 1.7;
+        ctx.stroke();
+
+        // Outward directional chevron arrowhead
+        const chevBack = isLocked ? 5 : 4.5;
+        const chevTip = isLocked ? 12 : 10.5;
+        const chevSpread = isLocked ? 5 : 4.5;
+        ctx.beginPath();
+        ctx.moveTo(chevBack, -chevSpread);
+        ctx.lineTo(chevTip, 0);
+        ctx.lineTo(chevBack, chevSpread);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = isLocked ? 2.4 : 1.9;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.stroke();
+
+        // Center pip
+        ctx.beginPath();
+        ctx.arc(0, 0, isLocked ? 2.3 : 1.9, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      if (isLocked) {
+        const bsz = 14;
+        const blen = 5;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(screenX - bsz + blen, screenY - bsz);
+        ctx.lineTo(screenX - bsz, screenY - bsz);
+        ctx.lineTo(screenX - bsz, screenY - bsz + blen);
+        ctx.moveTo(screenX + bsz - blen, screenY - bsz);
+        ctx.lineTo(screenX + bsz, screenY - bsz);
+        ctx.lineTo(screenX + bsz, screenY - bsz + blen);
+        ctx.moveTo(screenX - bsz + blen, screenY + bsz);
+        ctx.lineTo(screenX - bsz, screenY + bsz);
+        ctx.lineTo(screenX - bsz, screenY + bsz - blen);
+        ctx.moveTo(screenX + bsz - blen, screenY + bsz);
+        ctx.lineTo(screenX + bsz, screenY + bsz);
+        ctx.lineTo(screenX + bsz, screenY + bsz - blen);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+      return;
+    }
+
     ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
     ctx.shadowBlur = 4;
 

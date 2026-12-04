@@ -26,6 +26,7 @@ export interface ActiveAimCursor {
   playerNumber: number;
   character: Character;
   isGamepad: boolean;
+  aimMode?: "cursor" | "rawVector";
   boostVisual?: {
     stickX: number;
     stickY: number;
@@ -1079,7 +1080,23 @@ export class Renderer {
           if (!cChar.activeTrajectory || (isCursorHoldingGun && !isCursorThrowOverride)) {
             const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
             const reticleColor = isCancelZone ? "#ef4444" : cursor.color;
-            this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor);
+            const cursorAimMode = cursor.aimMode ?? ((cChar as any).effectiveAimInputMode === "rawVector" && cursor.isGamepad ? "rawVector" : "cursor");
+            if (cursorAimMode === "rawVector") {
+              const originEnt = (
+                cChar.telekineticTarget &&
+                cChar.isTelekineticObjectControl &&
+                !cChar.heldObject &&
+                !cChar.grappledTarget
+              ) ? cChar.telekineticTarget : cChar;
+              const hoverScale = (this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both")
+                ? this.viewSettings.visualAltitudeScale : 0;
+              const originScreenX = originEnt.position.x * ppu;
+              const originScreenY = (originEnt.position.y - (originEnt.position.z ?? 0) * hoverScale) * ppu;
+              const originPad = Math.max(14, (originEnt.colliderRadius || 0.35) * ppu + 6);
+              this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "rawVector", originScreenX, originScreenY, originPad);
+            } else {
+              this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "cursor");
+            }
           }
 
           if (cursor.boostVisual) {
