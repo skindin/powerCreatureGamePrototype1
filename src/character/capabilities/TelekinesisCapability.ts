@@ -609,8 +609,12 @@ export class TelekinesisCapability {
     const meanPosZ = Math.max(0, target.position.z - mod.appliedWaveOffsetZ);
 
     // Desired 2D cursor goal clamped within telekinesisReach around the character (without stability wave so power cost stays constant)
-    let goalX = aimTargetPos ? aimTargetPos.x : char.position.x + Math.cos(char.facingAngle) * Math.min(2.2, reach * 0.6);
-    let goalY = aimTargetPos ? aimTargetPos.y : char.position.y + Math.sin(char.facingAngle) * Math.min(2.2, reach * 0.6);
+    const effectiveHoldGoal =
+      (char.isTelekineticObjectControl || char.isTelekineticElevationControl) && char.telekineticFrozenPos
+        ? char.telekineticFrozenPos
+        : aimTargetPos;
+    let goalX = effectiveHoldGoal ? effectiveHoldGoal.x : char.position.x + Math.cos(char.facingAngle) * Math.min(2.2, reach * 0.6);
+    let goalY = effectiveHoldGoal ? effectiveHoldGoal.y : char.position.y + Math.sin(char.facingAngle) * Math.min(2.2, reach * 0.6);
 
     const gDx = goalX - char.position.x;
     const gDy = goalY - char.position.y;

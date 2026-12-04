@@ -394,8 +394,18 @@ export class ServerGameSimulation {
       }
       if (p.tkFrozenX !== undefined && p.tkFrozenY !== undefined) {
         char.telekineticFrozenPos = { x: p.tkFrozenX, y: p.tkFrozenY };
+      } else if (!char.isTelekineticObjectControl && !char.isTelekineticElevationControl) {
+        char.telekineticFrozenPos = null;
+      } else if (!char.telekineticFrozenPos && char.telekineticTarget) {
+        const tkMod = char.telekinesisModule;
+        char.telekineticFrozenPos = {
+          x: char.telekineticTarget.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
+          y: char.telekineticTarget.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
+        };
       }
-      if (!isStarvedPkt && p.aimX !== undefined && p.aimY !== undefined) {
+      if ((char.isTelekineticObjectControl || char.isTelekineticElevationControl) && char.telekineticFrozenPos) {
+        char.telekineticAimPos = { x: char.telekineticFrozenPos.x, y: char.telekineticFrozenPos.y };
+      } else if (!isStarvedPkt && p.aimX !== undefined && p.aimY !== undefined) {
         char.telekineticAimPos = { x: p.aimX, y: p.aimY };
       }
     };

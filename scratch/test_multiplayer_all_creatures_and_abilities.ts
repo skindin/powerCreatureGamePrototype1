@@ -1,6 +1,9 @@
+import fs from "node:fs";
 import http from "node:http";
 import WebSocket from "ws";
 import { UniversalRoomManager } from "../src/server/UniversalRoomManager.js";
+import { ServerGameSimulation } from "../src/server/ServerGameSimulation.js";
+import { ServerObjectSync } from "../src/server/sync/ServerObjectSync.js";
 import { OnlineRoomClient } from "../src/network/OnlineRoomClient.js";
 import { Character } from "../src/character/Character.js";
 import { GameObject } from "../src/engine/GameObject.js";
@@ -1178,8 +1181,8 @@ async function runTest(): Promise<void> {
   );
 
   // 8C. Seamless Consolidated Movement for Tethered Players (Grapple & Telekinesis)
-  clientA.sendSwitchCharacter("keyboard", "prefab_player", { x: 18.0, y: 20.0, z: 0 });
-  clientB.sendSwitchCharacter("keyboard", "prefab_grower_character", { x: 19.0, y: 20.0, z: 0 });
+  clientA.sendSwitchCharacter("keyboard", "prefab_player", { x: 5.0, y: 20.5, z: 0 });
+  clientB.sendSwitchCharacter("keyboard", "prefab_grower_character", { x: 6.0, y: 20.5, z: 0 });
   await waitUntil(
     () => sCharA.prefabId === "prefab_player" && sCharB.prefabId === "prefab_grower_character",
     1500,
@@ -1187,18 +1190,18 @@ async function runTest(): Promise<void> {
   );
   sCharA.releaseAllGrabs(sim.arena);
   sCharB.releaseAllGrabs(sim.arena);
-  sCharA.position.x = 18.0;
-  sCharA.position.y = 20.0;
+  sCharA.position.x = 5.0;
+  sCharA.position.y = 20.5;
   sCharA.position.z = 0;
-  sCharB.position.x = 19.0;
-  sCharB.position.y = 20.0;
+  sCharB.position.x = 6.0;
+  sCharB.position.y = 20.5;
   sCharB.position.z = 0;
   sCharA.grappleModule!.grapple(sCharA, sCharB);
 
   const startBx = sCharB.position.x;
   for (let t = 1; t <= 35; t++) {
     // Player A runs left (-X), tensioning the grapple tether to pull Player B left;
-    // Client B sends stale idle (x=19.0, vx=0) telemetry every tick!
+    // Client B sends stale idle (x=6.0, vx=0) telemetry every tick!
     sim.queueInput({
       tick: sim.currentTick + 1,
       playerId: clientA.clientId!,
@@ -1229,8 +1232,8 @@ async function runTest(): Promise<void> {
     });
     ServerCharacterSync.syncCharacterFromPacket(sim, {
       id: clientB.clientId!,
-      x: 19.0,
-      y: 20.0,
+      x: 6.0,
+      y: 20.5,
       z: 0,
       vx: 0,
       vy: 0,
@@ -1247,25 +1250,25 @@ async function runTest(): Promise<void> {
   sCharA.releaseAllGrabs(sim.arena);
 
   // Telekinesis drag of a remote Bird player fighting with ground telemetry & active FlightModule
-  clientA.sendSwitchCharacter("keyboard", "prefab_flyer_character", { x: 18.0, y: 20.0, z: 0 });
-  clientB.sendSwitchCharacter("keyboard", "prefab_flyer_character", { x: 20.0, y: 20.0, z: 0 });
+  clientA.sendSwitchCharacter("keyboard", "prefab_flyer_character", { x: 5.0, y: 20.5, z: 0 });
+  clientB.sendSwitchCharacter("keyboard", "prefab_flyer_character", { x: 7.0, y: 20.5, z: 0 });
   await waitUntil(
     () => sCharA.prefabId === "prefab_flyer_character" && sCharB.prefabId === "prefab_flyer_character",
     1500,
     "setup Bird A & Bird B for TK player movement test"
   );
-  sCharA.position.x = 18.0;
-  sCharA.position.y = 20.0;
+  sCharA.position.x = 5.0;
+  sCharA.position.y = 20.5;
   sCharA.position.z = 0;
-  sCharB.position.x = 20.0;
-  sCharB.position.y = 20.0;
+  sCharB.position.x = 7.0;
+  sCharB.position.y = 20.5;
   sCharB.position.z = 0;
   assert(TelekinesisCapability.grabTarget(sCharA, sCharB), "Bird A telekinetically grabbed Bird B");
   sCharA.telekinesisModule!.targetHoldZ = 2.0;
 
   const tkStartBx = sCharB.position.x;
   for (let t = 1; t <= 35; t++) {
-    // Bird A holds aim +3.5u right while Bird B sends stale ground telemetry (x=20.0, z=0, vx=0, flightEnabled=true)
+    // Bird A holds aim +3.5u right while Bird B sends stale ground telemetry (x=7.0, z=0, vx=0, flightEnabled=true)
     sim.queueInput({
       tick: sim.currentTick + 1,
       playerId: clientA.clientId!,
@@ -1277,8 +1280,8 @@ async function runTest(): Promise<void> {
       isDrop: false,
       isThrow: false,
       isAiming: true,
-      aimX: 23.5,
-      aimY: 20.0,
+      aimX: 10.5,
+      aimY: 20.5,
       isLockHeld: false,
       timestamp: Date.now(),
     });
@@ -1298,8 +1301,8 @@ async function runTest(): Promise<void> {
     });
     ServerCharacterSync.syncCharacterFromPacket(sim, {
       id: clientB.clientId!,
-      x: 20.0,
-      y: 20.0,
+      x: 7.0,
+      y: 20.5,
       z: 0,
       vx: 0,
       vy: 0,
@@ -1314,6 +1317,289 @@ async function runTest(): Promise<void> {
   assert(
     sCharA.telekineticTarget === sCharB && sCharB.position.z > 0.5 && tkDraggedDeltaX > 1.2,
     `Telekinesis lifted (z=${sCharB.position.z.toFixed(2)}) and dragged Flight-enabled Player B +${tkDraggedDeltaX.toFixed(2)}u seamlessly`
+  );
+  TelekinesisCapability.releaseTarget(sCharA);
+
+  // =========================================================================
+  // 9. Server/Client 30x30 Wall Parity, High-Speed Object Wall Stop & TK/Grapple Wall Clamping
+  // =========================================================================
+
+  // 9A. Server 30x30 Arena cols/rows Sync & room_joined Arena Delivery
+  const worldCfg = JSON.parse(fs.readFileSync("src/config/worldConfig.json", "utf8"));
+  const paritySim = new ServerGameSimulation();
+  paritySim.initializeFromConfig(worldCfg);
+  const expectedWallCount = (worldCfg.arena.tileGrid as number[][]).reduce(
+    (sum, row) => sum + row.reduce((rSum, cell) => rSum + (cell === 1 ? 1 : 0), 0),
+    0
+  );
+  assert(
+    paritySim.arena.width === 30 &&
+      paritySim.arena.height === 30 &&
+      paritySim.arena.cols === 30 &&
+      paritySim.arena.rows === 30,
+    `ServerGameSimulation updated cols=${paritySim.arena.cols} and rows=${paritySim.arena.rows} to match 30x30 worldConfig`
+  );
+  assert(
+    paritySim.arena.walls.length === expectedWallCount,
+    `Server rebuilt all ${paritySim.arena.walls.length}/${expectedWallCount} walls from 30x30 tileGrid (no 20x14 truncation)`
+  );
+  const outerQuadrantWalls = paritySim.arena.walls.filter((w) => w.x >= 20 && w.y >= 14);
+  assert(
+    outerQuadrantWalls.length > 0,
+    `Server arena includes ${outerQuadrantWalls.length} walls in outer quadrant (x >= 20, y >= 14)`
+  );
+
+  // Verify OnlineRoomClient forwards authoritative server arena in room_joined
+  const parityPort = (server.address() as any).port;
+  let joinedArenaPayload: any = null;
+  const parityClient = new OnlineRoomClient("Parity Tester");
+  parityClient.onJoined = (info) => {
+    joinedArenaPayload = info.arena ?? null;
+  };
+  parityClient.connect(`ws://127.0.0.1:${parityPort}/ws`);
+  await waitUntil(() => joinedArenaPayload !== null, 1500, "client receives room_joined arena payload");
+  assert(
+    joinedArenaPayload.width === sim.arena.width &&
+      joinedArenaPayload.height === sim.arena.height &&
+      Array.isArray(joinedArenaPayload.tileGrid) &&
+      joinedArenaPayload.tileGrid.length === sim.arena.rows,
+    `OnlineRoomClient forwarded server arena (${joinedArenaPayload.tileGrid?.[0]?.length}x${joinedArenaPayload.tileGrid?.length}) via onJoined`
+  );
+  parityClient.disconnect();
+
+  // 9B. High-Speed Freebody Object Wall Stop (Zero Tunneling Through 1-Unit Walls)
+  const testWallArena = new Arena(30, 30, 1.0);
+  testWallArena.tileGrid[18][24] = 1; // 1x1 wall at x=[24,25], y=[18,19], wallHeight=1.0
+  testWallArena.rebuildWalls();
+  const quadWall = testWallArena.walls.find((w) => w.x === 24 && w.y === 18);
+  assert(Boolean(quadWall), "Built 1x1 wall at (24,18) in 30x30 arena");
+
+  const fastRock = new GameObject({
+    id: "fast_rock_wall_test",
+    name: "Fast Rock",
+    position: { x: 23.4, y: 18.5, z: 0 },
+    velocity: { x: 45.0, y: 0 }, // 45 u/s = 0.75 u/tick, would cross wall midpoint (24.5) in 2 ticks without swept wall CCD
+    mass: 1.0,
+    colliderRadius: 0.22,
+    bounceMod: 0.2,
+  });
+  let maxRockX = fastRock.position.x;
+  for (let t = 0; t < 10; t++) {
+    fastRock.updatePosition(1 / 60, testWallArena);
+    if (fastRock.position.x > maxRockX) maxRockX = fastRock.position.x;
+    assert(
+      fastRock.position.x <= 24.0 - fastRock.colliderRadius + 0.02,
+      `Tick ${t + 1}: high-speed rock did not phase through wall (x=${fastRock.position.x.toFixed(3)})`
+    );
+  }
+  assert(
+    maxRockX <= 24.0 - fastRock.colliderRadius + 0.02,
+    `High-speed rock max X (${maxRockX.toFixed(3)}) stayed cleanly on entry side of wall`
+  );
+
+  // Also ensure an object dropping onto wall top from z > wallHeight still lands cleanly on wall top
+  const topDropRock = new GameObject({
+    id: "top_drop_rock_test",
+    name: "Top Drop Rock",
+    position: { x: 24.5, y: 18.5, z: 1.02 },
+    velocity: { x: 0, y: 0 },
+    verticalVelocity: -3.0,
+    mass: 1.0,
+    colliderRadius: 0.22,
+    hasGravity: true,
+    hasVerticalPosition: true,
+  });
+  topDropRock.updatePosition(1 / 60, testWallArena);
+  assert(
+    topDropRock.standingWall?.id === quadWall!.id && topDropRock.position.z >= 0.99,
+    `Object dropping onto wall top landed cleanly on wall top (z=${topDropRock.position.z.toFixed(3)}, standing=${topDropRock.standingWall?.id})`
+  );
+
+  // 9C. Server TK & Grapple Wall Clamping
+  const clampSim = new ServerGameSimulation({ arenaWidth: 30, arenaHeight: 30, wallHeight: 1.0 });
+  clampSim.arena.tileGrid[18][24] = 1;
+  clampSim.arena.rebuildWalls();
+
+  const clampCaster = prefabManager.get("prefab_flyer_character")!.instantiate(
+    { x: 22.8, y: 18.5, z: 0 },
+    clampSim.arena
+  ) as Character;
+  clampCaster.id = "clamp_caster";
+  clampCaster.playerId = "clamp_caster";
+  clampSim.characters.set("clamp_caster", clampCaster);
+
+  const wallClampTkRock = new GameObject({
+    id: "tk_wall_rock",
+    name: "TK Rock",
+    position: { x: 23.5, y: 18.5, z: 0.2 },
+    colliderRadius: 0.25,
+    mass: 1.0,
+  });
+  clampSim.objects.push(wallClampTkRock);
+  assert(TelekinesisCapability.grabTarget(clampCaster, wallClampTkRock), "Clamp caster grabbed TK rock");
+
+  // Send malicious/cursor-across-wall client telemetry trying to push TK rock directly to far side (x = 25.5)
+  ServerObjectSync.syncObjectsFromPacket(
+    clampSim,
+    [
+      {
+        id: "tk_wall_rock",
+        x: 25.5,
+        y: 18.5,
+        z: 0.2,
+        vx: 20,
+        vy: 0,
+        vz: 0,
+        telekinesedBy: "clamp_caster",
+      } as any,
+    ],
+    "clamp_caster"
+  );
+  assert(
+    wallClampTkRock.position.x <= 24.0 - wallClampTkRock.colliderRadius + 0.02,
+    `ServerObjectSync prevented TK rock from phasing across wall (x=${wallClampTkRock.position.x.toFixed(3)})`
+  );
+  TelekinesisCapability.releaseTarget(clampCaster);
+
+  const clampGrappler = new Character({
+    id: "clamp_grappler",
+    playerId: "clamp_grappler",
+    x: 23.9,
+    y: 18.5,
+  });
+  clampSim.characters.set("clamp_grappler", clampGrappler);
+
+  const wallClampGrappleRock = new GameObject({
+    id: "grapple_wall_rock",
+    name: "Grapple Rock",
+    position: { x: 23.5, y: 18.5, z: 0.2 },
+    colliderRadius: 0.25,
+    mass: 20.0,
+  });
+  clampSim.objects.push(wallClampGrappleRock);
+  clampGrappler.grappleModule!.grappleReachProp.set(4.0, clampGrappler.properties);
+  assert(clampGrappler.grappleModule!.grapple(clampGrappler, wallClampGrappleRock), "Clamp grappler grappled heavy rock");
+
+  ServerObjectSync.syncObjectsFromPacket(
+    clampSim,
+    [
+      {
+        id: "grapple_wall_rock",
+        x: 25.5,
+        y: 18.5,
+        z: 0.2,
+        vx: 15,
+        vy: 0,
+        vz: 0,
+        grappledBy: "clamp_grappler",
+      } as any,
+    ],
+    "clamp_grappler"
+  );
+  assert(
+    wallClampGrappleRock.position.x <= 24.0 - wallClampGrappleRock.colliderRadius + 0.02,
+    `ServerObjectSync prevented grappled rock from phasing across wall (x=${wallClampGrappleRock.position.x.toFixed(3)})`
+  );
+  clampGrappler.releaseAllGrabs(clampSim.arena);
+
+  // 9D. Telekinetic Throw-Aim Holds Held Player Frozen in Place (Zero Horizontal Pull Toward Throw Reticle)
+  sCharA.releaseAllGrabs(sim.arena);
+  sCharB.releaseAllGrabs(sim.arena);
+  sCharA.position.x = 5.0;
+  sCharA.position.y = 20.5;
+  sCharA.position.z = 0;
+  sCharA.velocity.x = 0;
+  sCharA.velocity.y = 0;
+  sCharA.verticalVelocity = 0;
+  sCharB.position.x = 7.0;
+  sCharB.position.y = 20.5;
+  sCharB.position.z = 1.5;
+  sCharB.velocity.x = 0;
+  sCharB.velocity.y = 0;
+  sCharB.verticalVelocity = 0;
+  assert(TelekinesisCapability.grabTarget(sCharA, sCharB), "9D: Bird A telekinetically grabbed Bird B");
+  sCharA.telekinesisModule!.targetHoldZ = 1.5;
+
+  for (let t = 1; t <= 20; t++) {
+    sim.queueInput({
+      tick: sim.currentTick + 1,
+      playerId: clientA.clientId!,
+      moveX: 0,
+      moveY: 0,
+      isSprinting: false,
+      isJumpHeld: false,
+      isGrabHeld: true,
+      isDrop: false,
+      isThrow: false,
+      isAiming: true,
+      aimX: 12.0,
+      aimY: 25.0,
+      isLockHeld: false,
+      isTelekineticObjectControl: true,
+      tkFrozenX: 7.0,
+      tkFrozenY: 20.5,
+      timestamp: Date.now(),
+    } as any);
+    sim.queueInput({
+      tick: sim.currentTick + 1,
+      playerId: clientB.clientId!,
+      moveX: 0,
+      moveY: 0,
+      isSprinting: false,
+      isJumpHeld: false,
+      isGrabHeld: false,
+      isDrop: false,
+      isThrow: false,
+      isAiming: false,
+      isLockHeld: false,
+      timestamp: Date.now(),
+    });
+    sim.step(1 / 60);
+  }
+  const frozenDrift = Math.hypot(sCharB.position.x - 7.0, sCharB.position.y - 20.5);
+  assert(
+    frozenDrift < 0.35,
+    `9D: Held TK player stayed frozen near (7.0, 20.5) while aiming throw toward (12.0, 25.0) (pos=(${sCharB.position.x.toFixed(2)}, ${sCharB.position.y.toFixed(2)}), drift=${frozenDrift.toFixed(3)})`
+  );
+
+  for (let t = 1; t <= 20; t++) {
+    sim.queueInput({
+      tick: sim.currentTick + 1,
+      playerId: clientA.clientId!,
+      moveX: 0,
+      moveY: 0,
+      isSprinting: false,
+      isJumpHeld: false,
+      isGrabHeld: true,
+      isDrop: false,
+      isThrow: false,
+      isAiming: true,
+      aimX: 9.5,
+      aimY: 20.5,
+      isLockHeld: false,
+      isTelekineticObjectControl: false,
+      isTelekineticElevationControl: false,
+      timestamp: Date.now(),
+    } as any);
+    sim.queueInput({
+      tick: sim.currentTick + 1,
+      playerId: clientB.clientId!,
+      moveX: 0,
+      moveY: 0,
+      isSprinting: false,
+      isJumpHeld: false,
+      isGrabHeld: false,
+      isDrop: false,
+      isThrow: false,
+      isAiming: false,
+      isLockHeld: false,
+      timestamp: Date.now(),
+    });
+    sim.step(1 / 60);
+  }
+  assert(
+    sCharA.telekineticFrozenPos === null && sCharB.position.x > 8.0,
+    `9D: Releasing throw-aim cleared telekineticFrozenPos and resumed dragging held player toward cursor (x=${sCharB.position.x.toFixed(2)})`
   );
   TelekinesisCapability.releaseTarget(sCharA);
 

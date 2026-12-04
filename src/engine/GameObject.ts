@@ -232,44 +232,44 @@ export class GameObject {
     this.rigidbodyModule = options.rigidbodyModule !== undefined
       ? options.rigidbodyModule
       : (options.hasRigidbody === false
-          ? null
-          : new RigidbodyModule({
-              mass: options.mass ?? 1.0,
-              velocity: options.velocity ? { x: options.velocity.x ?? 0, y: options.velocity.y ?? 0 } : undefined,
-              hasVerticalVelocity: options.hasVerticalVelocity !== false,
-              verticalVelocity: options.verticalVelocity ?? 0,
-              collisionMode: options.collisionMode ?? "dynamic",
-            }));
+        ? null
+        : new RigidbodyModule({
+          mass: options.mass ?? 1.0,
+          velocity: options.velocity ? { x: options.velocity.x ?? 0, y: options.velocity.y ?? 0 } : undefined,
+          hasVerticalVelocity: options.hasVerticalVelocity !== false,
+          verticalVelocity: options.verticalVelocity ?? 0,
+          collisionMode: options.collisionMode ?? "dynamic",
+        }));
 
     // Initialize modules
     this.colliderModule = options.colliderModule !== undefined
       ? options.colliderModule
       : (options.colliderRadius !== undefined
-          ? new ColliderModule({ radius: options.colliderRadius })
-          : new ColliderModule({ radius: 0.35 }));
+        ? new ColliderModule({ radius: options.colliderRadius })
+        : new ColliderModule({ radius: 0.35 }));
 
     this.frictionModule = options.frictionModule !== undefined
       ? options.frictionModule
       : new FrictionModule({
-          staticFrictionMod: options.staticGroundFrictionMod ?? 1.0,
-          dynamicFrictionMod: options.dynamicGroundFrictionMod ?? 1.0,
-        });
+        staticFrictionMod: options.staticGroundFrictionMod ?? 1.0,
+        dynamicFrictionMod: options.dynamicGroundFrictionMod ?? 1.0,
+      });
 
     this.bounceModule = options.bounceModule !== undefined
       ? options.bounceModule
       : (options.bounceMod !== undefined && options.bounceMod !== null
-          ? new BounceModule({ bounceMod: options.bounceMod })
-          : new BounceModule({ bounceMod: 0.4 }));
+        ? new BounceModule({ bounceMod: options.bounceMod })
+        : new BounceModule({ bounceMod: 0.4 }));
 
     this.verticalPositionModule = options.verticalPositionModule !== undefined
       ? options.verticalPositionModule
       : (options.hasVerticalPosition === false
-          ? null
-          : new VerticalPositionModule({
-              z: this.position.z,
-              hasVerticalVelocity: options.hasVerticalVelocity !== false,
-              verticalVelocity: options.verticalVelocity ?? 0,
-            }));
+        ? null
+        : new VerticalPositionModule({
+          z: this.position.z,
+          hasVerticalVelocity: options.hasVerticalVelocity !== false,
+          verticalVelocity: options.verticalVelocity ?? 0,
+        }));
 
     if (!this.hasVerticalPosition) {
       this.position.z = 0;
@@ -776,7 +776,7 @@ export class GameObject {
           let centerInsideWall = false;
           for (const w of platformWalls) {
             if (this.position.x >= w.x && this.position.x <= w.x + w.width &&
-                this.position.y >= w.y && this.position.y <= w.y + w.height) {
+              this.position.y >= w.y && this.position.y <= w.y + w.height) {
               centerInsideWall = true;
               break;
             }
@@ -903,16 +903,22 @@ export class GameObject {
         }
       } else {
         // Sub-step interpolation approach (continuous collision detection):
-        // Step by at most 1 cm per sub-step to catch any gaps or wall transitions between current point and next point
-        const stepSize = 0.01;
-        const numSteps = Math.min(2000, Math.max(1, Math.ceil(moveDist / stepSize)));
-        const stepDx = deltaX / numSteps;
-        const stepDy = deltaY / numSteps;
+        // Step by at most 1 cm per sub-step for platform dismounts, or swept radius-fractions for ground-level wall CCD
+        let currentWall = this.standingWall ?? (isStandingOnWallTop ? arena.getSupportingWall(this.position.x, this.position.y, supportRadius) : null);
+        const isDismountFallingStart = Boolean(this.isDismountFreefall || char?.climbingModule?.isDismountFreefall);
+        const needsFineEdgeSweep = Boolean(currentWall || isDismountFallingStart);
+        const shouldSweepWalls = !this.isClimbing && this.hasCollider && arena.walls.length > 0 && this.position.z < arena.wallHeight - 0.05 && prevZ < arena.wallHeight - 0.05;
+        const stepSize = needsFineEdgeSweep
+          ? 0.01
+          : (shouldSweepWalls ? Math.max(0.05, Math.min(0.15, this.colliderRadius * 0.45)) : moveDist);
+        const maxSteps = needsFineEdgeSweep ? 2000 : (shouldSweepWalls ? 200 : 1);
+        const numSteps = Math.min(maxSteps, Math.max(1, Math.ceil(moveDist / Math.max(0.0001, stepSize))));
+        let stepDx = deltaX / numSteps;
+        let stepDy = deltaY / numSteps;
         // Standard movement / dismount / airborne:
         // Interpolate continuously. If at any point between current point and next point the collider
         // wouldn't be touching a wall and they have just dismounted a wall, they should collide with
         // the wall they're heading towards and fall.
-        let currentWall = this.standingWall ?? (isStandingOnWallTop ? arena.getSupportingWall(this.position.x, this.position.y, supportRadius) : null);
         let hasDismountedIntoGap = false;
         const canDismount = !edgeMod || !edgeMod.preventWalkOff || edgeMod.hasMovedOntoWall || !char?.climbingModule;
 
@@ -971,6 +977,47 @@ export class GameObject {
                 }
                 this.resolveWallCollision(wall);
               }
+            }
+          } else if (shouldSweepWalls && !currentWall && this.hasCollider) {
+            const r = this.colliderRadius;
+            let impacted = false;
+            for (const wall of arena.walls) {
+              if (this.position.z < wall.wallHeight - 0.05 && prevZ < wall.wallHeight - 0.05) {
+                if (
+                  this.position.x + r > wall.x &&
+                  this.position.x - r < wall.x + wall.width &&
+                  this.position.y + r > wall.y &&
+                  this.position.y - r < wall.y + wall.height
+                ) {
+                  if (this.lastDismountedWall && (this.lastDismountedWall.id === wall.id || arena.areWallsContiguous(this.lastDismountedWall, wall))) {
+                    const cx = Math.max(wall.x, Math.min(this.position.x, wall.x + wall.width));
+                    const cy = Math.max(wall.y, Math.min(this.position.y, wall.y + wall.height));
+                    const wdx = this.position.x - cx;
+                    const wdy = this.position.y - cy;
+                    const wDist = Math.hypot(wdx, wdy);
+                    if (wDist > 0.0001) {
+                      const nx = wdx / wDist;
+                      const ny = wdy / wDist;
+                      const outwardVel = this.velocity.x * nx + this.velocity.y * ny;
+                      if (outwardVel >= -0.01 || this.position.z > 0.05) {
+                        continue;
+                      }
+                    } else if (this.position.z > 0.05) {
+                      continue;
+                    }
+                  }
+                  const preX = this.position.x;
+                  const preY = this.position.y;
+                  this.resolveWallCollision(wall);
+                  if (this.position.x !== preX || this.position.y !== preY) {
+                    impacted = true;
+                  }
+                }
+              }
+            }
+            if (impacted) {
+              stepDx = (this.velocity.x * dt) / numSteps;
+              stepDy = (this.velocity.y * dt) / numSteps;
             }
           }
         }

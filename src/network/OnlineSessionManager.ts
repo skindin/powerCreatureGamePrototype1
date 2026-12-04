@@ -517,8 +517,34 @@ export class OnlineSessionManager {
     OnlineHudController.updateStatsUI(this.dom, this.client, this.gameLoop, stats);
   }
 
-  private handleJoined(info: { clientId: string; playerNumber: number; name: string; color: string }): void {
+  private handleJoined(info: {
+    clientId: string;
+    playerNumber: number;
+    name: string;
+    color: string;
+    arena?: { width: number; height: number; wallHeight: number; tileGrid: number[][] };
+  }): void {
     console.log(`🌐 [OnlineSession] Joined universal room as ${info.name} (P${info.playerNumber}) with color ${info.color}`);
+    if (info.arena && this.gameLoop?.arena) {
+      const arena = this.gameLoop.arena;
+      if (typeof info.arena.width === "number" && info.arena.width > 0) arena.width = info.arena.width;
+      if (typeof info.arena.height === "number" && info.arena.height > 0) arena.height = info.arena.height;
+      if (typeof info.arena.wallHeight === "number") arena.wallHeight = info.arena.wallHeight;
+      if (Array.isArray(info.arena.tileGrid) && info.arena.tileGrid.length > 0) {
+        arena.tileGrid = info.arena.tileGrid.map((row) => [...row]);
+        arena.rows = arena.tileGrid.length;
+        arena.cols = arena.tileGrid[0]?.length ?? Math.floor(arena.width / arena.tileSize);
+        arena.rebuildWalls();
+      } else {
+        arena.cols = Math.floor(arena.width / arena.tileSize);
+        arena.rows = Math.floor(arena.height / arena.tileSize);
+        arena.tileGrid = Array.from({ length: arena.rows }, (_, r) =>
+          Array.from({ length: arena.cols }, (_, c) => arena.tileGrid[r]?.[c] ?? 0)
+        );
+        arena.rebuildWalls();
+      }
+      arena.syncEntitiesWithWalls([...this.gameLoop.allCharacters, ...this.gameLoop.objects]);
+    }
     if (this.gameLoop?.allCharacters) {
       for (const char of this.gameLoop.allCharacters) {
         this.wireCharacterOnlineHooks(char, char.playerId || "keyboard");

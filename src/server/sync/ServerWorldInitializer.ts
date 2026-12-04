@@ -32,8 +32,10 @@ export class ServerWorldInitializer {
     sim.arena.width = clientArena.width;
     sim.arena.height = clientArena.height;
     sim.arena.tileSize = clientArena.tileSize;
-    sim.arena.setStandardWallHeight(clientArena.wallHeight);
+    sim.arena.wallHeight = clientArena.wallHeight;
     sim.arena.tileGrid = clientArena.tileGrid.map((row) => [...row]);
+    sim.arena.rows = sim.arena.tileGrid.length || Math.floor(sim.arena.height / sim.arena.tileSize);
+    sim.arena.cols = sim.arena.tileGrid[0]?.length || Math.floor(sim.arena.width / sim.arena.tileSize);
     sim.arena.rebuildWalls();
 
     // 2. Replicate Characters
@@ -172,15 +174,24 @@ export class ServerWorldInitializer {
       if (config.arena.width && config.arena.height) {
         sim.arena.width = config.arena.width;
         sim.arena.height = config.arena.height;
+        sim.arena.cols = Math.floor(sim.arena.width / sim.arena.tileSize);
+        sim.arena.rows = Math.floor(sim.arena.height / sim.arena.tileSize);
       }
       if (config.arena.wallHeight !== undefined) {
-        sim.arena.setStandardWallHeight(config.arena.wallHeight);
+        sim.arena.wallHeight = config.arena.wallHeight;
       }
       if (config.arena.tileGrid) {
         sim.arena.tileGrid = config.arena.tileGrid.map((row) => [...row]);
+        sim.arena.rows = sim.arena.tileGrid.length;
+        sim.arena.cols = sim.arena.tileGrid[0]?.length ?? Math.floor(sim.arena.width / sim.arena.tileSize);
         sim.arena.rebuildWalls();
       } else if (config.arena.presetId) {
         sim.arena.loadWallPreset(config.arena.presetId);
+      } else {
+        sim.arena.tileGrid = Array.from({ length: sim.arena.rows }, (_, r) =>
+          Array.from({ length: sim.arena.cols }, (_, c) => sim.arena.tileGrid[r]?.[c] ?? 0)
+        );
+        sim.arena.rebuildWalls();
       }
     }
 

@@ -379,6 +379,11 @@ export class ObjectBallisticsReconciler {
       // 5. Ballistic In-Flight & Landing Prediction for Dynamic Freebody Objects:
       const horizDist = Math.hypot(sObj.x - localObj.position.x, sObj.y - localObj.position.y);
       const localSpeed = Math.hypot(localObj.velocity.x, localObj.velocity.y);
+      const serverSpeed = Math.hypot(sObj.vx, sObj.vy);
+      const velDot = localObj.velocity.x * sObj.vx + localObj.velocity.y * sObj.vy;
+      const serverWallStopOrReverse =
+        horizDist > 0.15 &&
+        ((serverSpeed < 0.25 && localSpeed > 2.0) || (localSpeed > 1.5 && serverSpeed > 1.0 && velDot < -1.0));
 
       if (sObj.isGrounded) {
         localObj.isInFlight = false;
@@ -402,7 +407,7 @@ export class ObjectBallisticsReconciler {
       }
 
       // 5b. In-Flight State: Object is in ballistic flight on client or server
-      if ((localObj.isInFlight || isLocalAirborne) && !sObj.isSleeping) {
+      if ((localObj.isInFlight || isLocalAirborne) && !sObj.isSleeping && !serverWallStopOrReverse) {
         if (!isLocalAirborne && isServerAirborne && (wasHeldByMe || localObj.isInFlight)) {
           localObj.position.z = groundZ;
           localObj.verticalVelocity = Math.min(0, localObj.verticalVelocity);
@@ -425,7 +430,7 @@ export class ObjectBallisticsReconciler {
       }
 
       // 5d. Ground Rollout: Both have landed and local object is rolling out under friction
-      if (!isLocalAirborne && !isServerAirborne && !sObj.isSleeping && localSpeed > 0.1) {
+      if (!isLocalAirborne && !isServerAirborne && !sObj.isSleeping && localSpeed > 0.1 && !serverWallStopOrReverse) {
         if (horizDist < 2.5) {
           continue;
         }

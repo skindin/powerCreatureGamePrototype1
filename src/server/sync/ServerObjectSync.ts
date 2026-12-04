@@ -9,6 +9,7 @@
 
 import type { ServerGameSimulation } from "../ServerGameSimulation.js";
 import type { GhostEntityState } from "../../network/RelayClient.js";
+import type { Arena } from "../../engine/Arena.js";
 import { GameObject } from "../../engine/GameObject.js";
 import { Character } from "../../character/Character.js";
 import { ConsumableModule } from "../../engine/ConsumableModule.js";
@@ -150,19 +151,23 @@ export class ServerObjectSync {
           const dx = cObj.x - serverTkCaster.position.x;
           const dy = cObj.y - serverTkCaster.position.y;
           const dist2D = Math.hypot(dx, dy);
+          let targetX = sObj.position.x;
+          let targetY = sObj.position.y;
           if (dist2D <= maxReach) {
-            sObj.position.x = cObj.x;
-            sObj.position.y = cObj.y;
+            targetX = cObj.x;
+            targetY = cObj.y;
           } else if (dist2D > 0.001) {
-            sObj.position.x = serverTkCaster.position.x + (dx / dist2D) * maxReach;
-            sObj.position.y = serverTkCaster.position.y + (dy / dist2D) * maxReach;
+            targetX = serverTkCaster.position.x + (dx / dist2D) * maxReach;
+            targetY = serverTkCaster.position.y + (dy / dist2D) * maxReach;
           }
-          sObj.position.z = Math.max(0, Math.min(8.0, cObj.z));
+          const targetZ = Math.max(0, Math.min(8.0, cObj.z));
           sObj.velocity.x = cObj.vx;
           sObj.velocity.y = cObj.vy;
           if (sObj.hasVerticalVelocity && cObj.vz !== undefined) {
             sObj.verticalVelocity = cObj.vz;
           }
+          ServerObjectSync.applyBoundedPositionWithWallSweep(sObj, targetX, targetY, targetZ, sim.arena);
+          sObj.position.z = targetZ;
           sObj.wakeUp();
           continue;
         }
@@ -186,20 +191,24 @@ export class ServerObjectSync {
           const gdx = cObj.x - serverGrappler.position.x;
           const gdy = cObj.y - serverGrappler.position.y;
           const gDist2D = Math.hypot(gdx, gdy);
+          let targetX = sObj.position.x;
+          let targetY = sObj.position.y;
           if (gDist2D <= maxGrappleReach) {
-            sObj.position.x = cObj.x;
-            sObj.position.y = cObj.y;
+            targetX = cObj.x;
+            targetY = cObj.y;
           } else if (gDist2D > 0.001) {
-            sObj.position.x = serverGrappler.position.x + (gdx / gDist2D) * maxGrappleReach;
-            sObj.position.y = serverGrappler.position.y + (gdy / gDist2D) * maxGrappleReach;
+            targetX = serverGrappler.position.x + (gdx / gDist2D) * maxGrappleReach;
+            targetY = serverGrappler.position.y + (gdy / gDist2D) * maxGrappleReach;
           }
-          if (cObj.z !== undefined) {
-            sObj.position.z = Math.max(0, Math.min(8.0, cObj.z));
-          }
+          const targetZ = cObj.z !== undefined ? Math.max(0, Math.min(8.0, cObj.z)) : sObj.position.z;
           sObj.velocity.x = cObj.vx;
           sObj.velocity.y = cObj.vy;
           if (sObj.hasVerticalVelocity && cObj.vz !== undefined) {
             sObj.verticalVelocity = cObj.vz;
+          }
+          ServerObjectSync.applyBoundedPositionWithWallSweep(sObj, targetX, targetY, targetZ, sim.arena);
+          if (cObj.z !== undefined) {
+            sObj.position.z = targetZ;
           }
           sObj.wakeUp();
           continue;
@@ -326,5 +335,99 @@ export class ServerObjectSync {
       }
     }
     sim.triggerObjectDeletion(objectId);
+  }
+
+  /**
+   * Sweeps client-driven dragged object positions (telekinesis / grapple) against arena bounds
+   * and walls so dragged objects cannot phase through solid walls on the server.
+   */
+  private static applyBoundedPositionWithWallSweep(
+    sObj: GameObject,
+    targetX: number,
+    targetY: number,
+    targetZ: number,
+    arena: Arena
+  ): void {
+    const r = sObj.hasCollider ? sObj.colliderRadius : 0;
+    const clampedTargetX = Math.max(r, Math.min(arena.width - r, targetX));
+    const clampedTargetY = Math.max(r, Math.min(arena.height - r, targetY));
+
+    if (
+      !sObj.hasCollider ||
+      arena.walls.length === 0 ||
+      targetZ >= arena.wallHeight - 0.05 ||
+      sObj.position.z >= arena.wallHeight - 0.05
+    ) {
+      sObj.position.x = clampedTargetX;
+      sObj.position.y = clampedTargetY;
+      return;
+    }
+
+    const startX = sObj.position.x;
+    const startY = sObj.position.y;
+    const dx = clampedTargetX - startX;
+    const dy = clampedTargetY - startY;
+    const dist = Math.hypot(dx, dy);
+
+    const stepSize = Math.max(0.05, Math.min(0.12, r * 0.45));
+    const numSteps = dist > 0.0001 ? Math.min(120, Math.max(1, Math.ceil(dist / stepSize))) : 1;
+    const stepX = dx / numSteps;
+    const stepY = dy / numSteps;
+
+    let curX = startX;
+    let curY = startY;
+
+    for (let s = 1; s <= numSteps; s++) {
+      curX += stepX;
+      curY += stepY;
+
+      for (const wall of arena.walls) {
+        if (targetZ >= wall.wallHeight - 0.05) continue;
+        if (
+          curX + r <= wall.x ||
+          curX - r >= wall.x + wall.width ||
+          curY + r <= wall.y ||
+          curY - r >= wall.y + wall.height
+        ) {
+          continue;
+        }
+        const closestX = Math.max(wall.x, Math.min(curX, wall.x + wall.width));
+        const closestY = Math.max(wall.y, Math.min(curY, wall.y + wall.height));
+        const wdx = curX - closestX;
+        const wdy = curY - closestY;
+        const wDistSq = wdx * wdx + wdy * wdy;
+        if (wDistSq < r * r) {
+          const wDist = Math.sqrt(wDistSq);
+          let nx = 0;
+          let ny = 0;
+          let overlap = 0;
+          if (wDist === 0) {
+            const leftDist = Math.abs(curX - wall.x);
+            const rightDist = Math.abs(wall.x + wall.width - curX);
+            const topDist = Math.abs(curY - wall.y);
+            const bottomDist = Math.abs(wall.y + wall.height - curY);
+            const minDist = Math.min(leftDist, rightDist, topDist, bottomDist);
+            if (minDist === leftDist) { nx = -1; overlap = leftDist + r; }
+            else if (minDist === rightDist) { nx = 1; overlap = rightDist + r; }
+            else if (minDist === topDist) { ny = -1; overlap = topDist + r; }
+            else { ny = 1; overlap = bottomDist + r; }
+          } else {
+            overlap = r - wDist;
+            nx = wdx / wDist;
+            ny = wdy / wDist;
+          }
+          curX += nx * overlap;
+          curY += ny * overlap;
+          const vDotN = sObj.velocity.x * nx + sObj.velocity.y * ny;
+          if (vDotN < 0) {
+            sObj.velocity.x -= vDotN * nx;
+            sObj.velocity.y -= vDotN * ny;
+          }
+        }
+      }
+    }
+
+    sObj.position.x = Math.max(r, Math.min(arena.width - r, curX));
+    sObj.position.y = Math.max(r, Math.min(arena.height - r, curY));
   }
 }

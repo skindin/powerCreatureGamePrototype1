@@ -1392,7 +1392,7 @@ const _GameObject = class _GameObject {
   }
   /** Update physics, gravity, friction, and ground/wall collision */
   updatePosition(dt, arena2) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e;
     if (this.isHeld) {
       return;
     }
@@ -1599,11 +1599,15 @@ const _GameObject = class _GameObject {
           }
         }
       } else {
-        const stepSize = 0.01;
-        const numSteps = Math.min(2e3, Math.max(1, Math.ceil(moveDist / stepSize)));
-        const stepDx = deltaX / numSteps;
-        const stepDy = deltaY / numSteps;
         let currentWall = this.standingWall ?? (isStandingOnWallTop ? arena2.getSupportingWall(this.position.x, this.position.y, supportRadius) : null);
+        const isDismountFallingStart = Boolean(this.isDismountFreefall || ((_b = char == null ? void 0 : char.climbingModule) == null ? void 0 : _b.isDismountFreefall));
+        const needsFineEdgeSweep = Boolean(currentWall || isDismountFallingStart);
+        const shouldSweepWalls = !this.isClimbing && this.hasCollider && arena2.walls.length > 0 && this.position.z < arena2.wallHeight - 0.05 && prevZ < arena2.wallHeight - 0.05;
+        const stepSize = needsFineEdgeSweep ? 0.01 : shouldSweepWalls ? Math.max(0.05, Math.min(0.15, this.colliderRadius * 0.45)) : moveDist;
+        const maxSteps = needsFineEdgeSweep ? 2e3 : shouldSweepWalls ? 200 : 1;
+        const numSteps = Math.min(maxSteps, Math.max(1, Math.ceil(moveDist / Math.max(1e-4, stepSize))));
+        let stepDx = deltaX / numSteps;
+        let stepDy = deltaY / numSteps;
         let hasDismountedIntoGap = false;
         const canDismount = !edgeMod || !edgeMod.preventWalkOff || edgeMod.hasMovedOntoWall || !(char == null ? void 0 : char.climbingModule);
         for (let s = 1; s <= numSteps; s++) {
@@ -1641,7 +1645,7 @@ const _GameObject = class _GameObject {
           }
           this.position.x = candX;
           this.position.y = candY;
-          const isFallingInGap = !this.isClimbing && (hasDismountedIntoGap || !this.standingWall && Boolean(this.isDismountFreefall || ((_b = char == null ? void 0 : char.climbingModule) == null ? void 0 : _b.isDismountFreefall)));
+          const isFallingInGap = !this.isClimbing && (hasDismountedIntoGap || !this.standingWall && Boolean(this.isDismountFreefall || ((_c = char == null ? void 0 : char.climbingModule) == null ? void 0 : _c.isDismountFreefall)));
           if (isFallingInGap && this.hasCollider) {
             for (const wall of arena2.walls) {
               if (this.position.z <= wall.wallHeight) {
@@ -1651,12 +1655,48 @@ const _GameObject = class _GameObject {
                 this.resolveWallCollision(wall);
               }
             }
+          } else if (shouldSweepWalls && !currentWall && this.hasCollider) {
+            const r = this.colliderRadius;
+            let impacted = false;
+            for (const wall of arena2.walls) {
+              if (this.position.z < wall.wallHeight - 0.05 && prevZ < wall.wallHeight - 0.05) {
+                if (this.position.x + r > wall.x && this.position.x - r < wall.x + wall.width && this.position.y + r > wall.y && this.position.y - r < wall.y + wall.height) {
+                  if (this.lastDismountedWall && (this.lastDismountedWall.id === wall.id || arena2.areWallsContiguous(this.lastDismountedWall, wall))) {
+                    const cx = Math.max(wall.x, Math.min(this.position.x, wall.x + wall.width));
+                    const cy = Math.max(wall.y, Math.min(this.position.y, wall.y + wall.height));
+                    const wdx = this.position.x - cx;
+                    const wdy = this.position.y - cy;
+                    const wDist = Math.hypot(wdx, wdy);
+                    if (wDist > 1e-4) {
+                      const nx = wdx / wDist;
+                      const ny = wdy / wDist;
+                      const outwardVel = this.velocity.x * nx + this.velocity.y * ny;
+                      if (outwardVel >= -0.01 || this.position.z > 0.05) {
+                        continue;
+                      }
+                    } else if (this.position.z > 0.05) {
+                      continue;
+                    }
+                  }
+                  const preX = this.position.x;
+                  const preY = this.position.y;
+                  this.resolveWallCollision(wall);
+                  if (this.position.x !== preX || this.position.y !== preY) {
+                    impacted = true;
+                  }
+                }
+              }
+            }
+            if (impacted) {
+              stepDx = this.velocity.x * dt / numSteps;
+              stepDy = this.velocity.y * dt / numSteps;
+            }
           }
         }
       }
     }
     if (this.hasCollider) {
-      const isDismountFallingNow = Boolean(this.isDismountFreefall || ((_c = char == null ? void 0 : char.climbingModule) == null ? void 0 : _c.isDismountFreefall));
+      const isDismountFallingNow = Boolean(this.isDismountFreefall || ((_d = char == null ? void 0 : char.climbingModule) == null ? void 0 : _d.isDismountFreefall));
       if (!this.isClimbing && !isDismountFallingNow && this.standingWall === null && this.hasVerticalPosition && this.verticalVelocity <= 0.5 && (prevZ >= arena2.wallHeight - 0.05 || this.position.z >= arena2.wallHeight - 0.05)) {
         const landedWall = arena2.getSupportingWall(this.position.x, this.position.y, supportRadius);
         if (landedWall && (prevZ >= landedWall.wallHeight - 0.05 || this.position.z >= landedWall.wallHeight - 0.05)) {
@@ -1708,7 +1748,7 @@ const _GameObject = class _GameObject {
       for (const wall of arena2.walls) {
         if (this.position.z <= wall.wallHeight) {
           const isAtWallTop = this.position.z >= wall.wallHeight - 0.05 && !isDismountFallingNow;
-          if (isAtWallTop && (((_d = this.standingWall) == null ? void 0 : _d.id) === wall.id || arena2.testWallOverlap(this.position.x, this.position.y, supportRadius, wall))) {
+          if (isAtWallTop && (((_e = this.standingWall) == null ? void 0 : _e.id) === wall.id || arena2.testWallOverlap(this.position.x, this.position.y, supportRadius, wall))) {
             continue;
           }
           if (this.position.z < wall.wallHeight - 0.05 || isDismountFallingNow || this.standingWall === null) {
@@ -10384,8 +10424,9 @@ class TelekinesisCapability {
     const meanPosX = target.position.x - mod.appliedWaveOffsetX;
     const meanPosY = target.position.y - mod.appliedWaveOffsetY;
     const meanPosZ = Math.max(0, target.position.z - mod.appliedWaveOffsetZ);
-    let goalX = aimTargetPos ? aimTargetPos.x : char.position.x + Math.cos(char.facingAngle) * Math.min(2.2, reach * 0.6);
-    let goalY = aimTargetPos ? aimTargetPos.y : char.position.y + Math.sin(char.facingAngle) * Math.min(2.2, reach * 0.6);
+    const effectiveHoldGoal = (char.isTelekineticObjectControl || char.isTelekineticElevationControl) && char.telekineticFrozenPos ? char.telekineticFrozenPos : aimTargetPos;
+    let goalX = effectiveHoldGoal ? effectiveHoldGoal.x : char.position.x + Math.cos(char.facingAngle) * Math.min(2.2, reach * 0.6);
+    let goalY = effectiveHoldGoal ? effectiveHoldGoal.y : char.position.y + Math.sin(char.facingAngle) * Math.min(2.2, reach * 0.6);
     const gDx = goalX - char.position.x;
     const gDy = goalY - char.position.y;
     const gDist = Math.hypot(gDx, gDy);
@@ -21847,11 +21888,14 @@ class ServerWorldInitializer {
    * Initializes or syncs the server simulation world from the client arena and entities.
    */
   static initializeFromWorld(sim, clientArena, clientCharacters, clientObjects) {
+    var _a;
     sim.arena.width = clientArena.width;
     sim.arena.height = clientArena.height;
     sim.arena.tileSize = clientArena.tileSize;
-    sim.arena.setStandardWallHeight(clientArena.wallHeight);
+    sim.arena.wallHeight = clientArena.wallHeight;
     sim.arena.tileGrid = clientArena.tileGrid.map((row) => [...row]);
+    sim.arena.rows = sim.arena.tileGrid.length || Math.floor(sim.arena.height / sim.arena.tileSize);
+    sim.arena.cols = ((_a = sim.arena.tileGrid[0]) == null ? void 0 : _a.length) || Math.floor(sim.arena.width / sim.arena.tileSize);
     sim.arena.rebuildWalls();
     sim.characters.clear();
     for (const c of clientCharacters) {
@@ -21965,20 +22009,33 @@ class ServerWorldInitializer {
    * Initializes or hot-reloads the authoritative server simulation world from a persistent WorldConfig.
    */
   static initializeFromConfig(sim, config) {
-    var _a;
+    var _a, _b;
     if (config.arena) {
       if (config.arena.width && config.arena.height) {
         sim.arena.width = config.arena.width;
         sim.arena.height = config.arena.height;
+        sim.arena.cols = Math.floor(sim.arena.width / sim.arena.tileSize);
+        sim.arena.rows = Math.floor(sim.arena.height / sim.arena.tileSize);
       }
       if (config.arena.wallHeight !== void 0) {
-        sim.arena.setStandardWallHeight(config.arena.wallHeight);
+        sim.arena.wallHeight = config.arena.wallHeight;
       }
       if (config.arena.tileGrid) {
         sim.arena.tileGrid = config.arena.tileGrid.map((row) => [...row]);
+        sim.arena.rows = sim.arena.tileGrid.length;
+        sim.arena.cols = ((_a = sim.arena.tileGrid[0]) == null ? void 0 : _a.length) ?? Math.floor(sim.arena.width / sim.arena.tileSize);
         sim.arena.rebuildWalls();
       } else if (config.arena.presetId) {
         sim.arena.loadWallPreset(config.arena.presetId);
+      } else {
+        sim.arena.tileGrid = Array.from(
+          { length: sim.arena.rows },
+          (_, r) => Array.from({ length: sim.arena.cols }, (_2, c) => {
+            var _a2;
+            return ((_a2 = sim.arena.tileGrid[r]) == null ? void 0 : _a2[c]) ?? 0;
+          })
+        );
+        sim.arena.rebuildWalls();
       }
     }
     if (config.globalPhysics) {
@@ -22029,7 +22086,7 @@ class ServerWorldInitializer {
       sim.characters.set(dummy.id, dummy);
     } else if (config.player) {
       for (const char of sim.characters.values()) {
-        if (((_a = char.characterModule) == null ? void 0 : _a.role) === "dummy" || char.controllerType === "none") continue;
+        if (((_b = char.characterModule) == null ? void 0 : _b.role) === "dummy" || char.controllerType === "none") continue;
         if (char.prefabId && char.prefabId !== "prefab_player") continue;
         const savedPlayerId = char.playerId;
         const savedPlayerNum = char.playerNumber;
@@ -23165,19 +23222,23 @@ class ServerObjectSync {
           const dx = cObj.x - serverTkCaster.position.x;
           const dy = cObj.y - serverTkCaster.position.y;
           const dist2D = Math.hypot(dx, dy);
+          let targetX = sObj.position.x;
+          let targetY = sObj.position.y;
           if (dist2D <= maxReach) {
-            sObj.position.x = cObj.x;
-            sObj.position.y = cObj.y;
+            targetX = cObj.x;
+            targetY = cObj.y;
           } else if (dist2D > 1e-3) {
-            sObj.position.x = serverTkCaster.position.x + dx / dist2D * maxReach;
-            sObj.position.y = serverTkCaster.position.y + dy / dist2D * maxReach;
+            targetX = serverTkCaster.position.x + dx / dist2D * maxReach;
+            targetY = serverTkCaster.position.y + dy / dist2D * maxReach;
           }
-          sObj.position.z = Math.max(0, Math.min(8, cObj.z));
+          const targetZ = Math.max(0, Math.min(8, cObj.z));
           sObj.velocity.x = cObj.vx;
           sObj.velocity.y = cObj.vy;
           if (sObj.hasVerticalVelocity && cObj.vz !== void 0) {
             sObj.verticalVelocity = cObj.vz;
           }
+          ServerObjectSync.applyBoundedPositionWithWallSweep(sObj, targetX, targetY, targetZ, sim.arena);
+          sObj.position.z = targetZ;
           sObj.wakeUp();
           continue;
         }
@@ -23195,20 +23256,24 @@ class ServerObjectSync {
           const gdx = cObj.x - serverGrappler.position.x;
           const gdy = cObj.y - serverGrappler.position.y;
           const gDist2D = Math.hypot(gdx, gdy);
+          let targetX = sObj.position.x;
+          let targetY = sObj.position.y;
           if (gDist2D <= maxGrappleReach) {
-            sObj.position.x = cObj.x;
-            sObj.position.y = cObj.y;
+            targetX = cObj.x;
+            targetY = cObj.y;
           } else if (gDist2D > 1e-3) {
-            sObj.position.x = serverGrappler.position.x + gdx / gDist2D * maxGrappleReach;
-            sObj.position.y = serverGrappler.position.y + gdy / gDist2D * maxGrappleReach;
+            targetX = serverGrappler.position.x + gdx / gDist2D * maxGrappleReach;
+            targetY = serverGrappler.position.y + gdy / gDist2D * maxGrappleReach;
           }
-          if (cObj.z !== void 0) {
-            sObj.position.z = Math.max(0, Math.min(8, cObj.z));
-          }
+          const targetZ = cObj.z !== void 0 ? Math.max(0, Math.min(8, cObj.z)) : sObj.position.z;
           sObj.velocity.x = cObj.vx;
           sObj.velocity.y = cObj.vy;
           if (sObj.hasVerticalVelocity && cObj.vz !== void 0) {
             sObj.verticalVelocity = cObj.vz;
+          }
+          ServerObjectSync.applyBoundedPositionWithWallSweep(sObj, targetX, targetY, targetZ, sim.arena);
+          if (cObj.z !== void 0) {
+            sObj.position.z = targetZ;
           }
           sObj.wakeUp();
           continue;
@@ -23297,6 +23362,85 @@ class ServerObjectSync {
       }
     }
     sim.triggerObjectDeletion(objectId);
+  }
+  /**
+   * Sweeps client-driven dragged object positions (telekinesis / grapple) against arena bounds
+   * and walls so dragged objects cannot phase through solid walls on the server.
+   */
+  static applyBoundedPositionWithWallSweep(sObj, targetX, targetY, targetZ, arena2) {
+    const r = sObj.hasCollider ? sObj.colliderRadius : 0;
+    const clampedTargetX = Math.max(r, Math.min(arena2.width - r, targetX));
+    const clampedTargetY = Math.max(r, Math.min(arena2.height - r, targetY));
+    if (!sObj.hasCollider || arena2.walls.length === 0 || targetZ >= arena2.wallHeight - 0.05 || sObj.position.z >= arena2.wallHeight - 0.05) {
+      sObj.position.x = clampedTargetX;
+      sObj.position.y = clampedTargetY;
+      return;
+    }
+    const startX = sObj.position.x;
+    const startY = sObj.position.y;
+    const dx = clampedTargetX - startX;
+    const dy = clampedTargetY - startY;
+    const dist = Math.hypot(dx, dy);
+    const stepSize = Math.max(0.05, Math.min(0.12, r * 0.45));
+    const numSteps = dist > 1e-4 ? Math.min(120, Math.max(1, Math.ceil(dist / stepSize))) : 1;
+    const stepX = dx / numSteps;
+    const stepY = dy / numSteps;
+    let curX = startX;
+    let curY = startY;
+    for (let s = 1; s <= numSteps; s++) {
+      curX += stepX;
+      curY += stepY;
+      for (const wall of arena2.walls) {
+        if (targetZ >= wall.wallHeight - 0.05) continue;
+        if (curX + r <= wall.x || curX - r >= wall.x + wall.width || curY + r <= wall.y || curY - r >= wall.y + wall.height) {
+          continue;
+        }
+        const closestX = Math.max(wall.x, Math.min(curX, wall.x + wall.width));
+        const closestY = Math.max(wall.y, Math.min(curY, wall.y + wall.height));
+        const wdx = curX - closestX;
+        const wdy = curY - closestY;
+        const wDistSq = wdx * wdx + wdy * wdy;
+        if (wDistSq < r * r) {
+          const wDist = Math.sqrt(wDistSq);
+          let nx = 0;
+          let ny = 0;
+          let overlap = 0;
+          if (wDist === 0) {
+            const leftDist = Math.abs(curX - wall.x);
+            const rightDist = Math.abs(wall.x + wall.width - curX);
+            const topDist = Math.abs(curY - wall.y);
+            const bottomDist = Math.abs(wall.y + wall.height - curY);
+            const minDist = Math.min(leftDist, rightDist, topDist, bottomDist);
+            if (minDist === leftDist) {
+              nx = -1;
+              overlap = leftDist + r;
+            } else if (minDist === rightDist) {
+              nx = 1;
+              overlap = rightDist + r;
+            } else if (minDist === topDist) {
+              ny = -1;
+              overlap = topDist + r;
+            } else {
+              ny = 1;
+              overlap = bottomDist + r;
+            }
+          } else {
+            overlap = r - wDist;
+            nx = wdx / wDist;
+            ny = wdy / wDist;
+          }
+          curX += nx * overlap;
+          curY += ny * overlap;
+          const vDotN = sObj.velocity.x * nx + sObj.velocity.y * ny;
+          if (vDotN < 0) {
+            sObj.velocity.x -= vDotN * nx;
+            sObj.velocity.y -= vDotN * ny;
+          }
+        }
+      }
+    }
+    sObj.position.x = Math.max(r, Math.min(arena2.width - r, curX));
+    sObj.position.y = Math.max(r, Math.min(arena2.height - r, curY));
   }
 }
 class ServerGameSimulation {
@@ -23597,8 +23741,18 @@ class ServerGameSimulation {
       }
       if (p.tkFrozenX !== void 0 && p.tkFrozenY !== void 0) {
         char.telekineticFrozenPos = { x: p.tkFrozenX, y: p.tkFrozenY };
+      } else if (!char.isTelekineticObjectControl && !char.isTelekineticElevationControl) {
+        char.telekineticFrozenPos = null;
+      } else if (!char.telekineticFrozenPos && char.telekineticTarget) {
+        const tkMod = char.telekinesisModule;
+        char.telekineticFrozenPos = {
+          x: char.telekineticTarget.position.x - ((tkMod == null ? void 0 : tkMod.appliedWaveOffsetX) ?? 0),
+          y: char.telekineticTarget.position.y - ((tkMod == null ? void 0 : tkMod.appliedWaveOffsetY) ?? 0)
+        };
       }
-      if (!isStarvedPkt && p.aimX !== void 0 && p.aimY !== void 0) {
+      if ((char.isTelekineticObjectControl || char.isTelekineticElevationControl) && char.telekineticFrozenPos) {
+        char.telekineticAimPos = { x: char.telekineticFrozenPos.x, y: char.telekineticFrozenPos.y };
+      } else if (!isStarvedPkt && p.aimX !== void 0 && p.aimY !== void 0) {
         char.telekineticAimPos = { x: p.aimX, y: p.aimY };
       }
     };
