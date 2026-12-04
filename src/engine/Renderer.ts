@@ -1076,6 +1076,37 @@ export class Renderer {
             (cChar as any).isHoldingVomitRelease
           );
 
+          const isCursorLaserMode = Boolean(
+            cChar.isLaserAiming ||
+            cChar.isLaserFiring ||
+            (cChar.laserModule && (cChar.laserModule.isAiming || cChar.laserModule.isFiring))
+          );
+
+          // Draw gun ballistic bullet arc from hypothetical facing muzzle to predicted ground/wall/entity hit
+          if (isCursorHoldingGun && !isCursorThrowOverride && !isCursorLaserMode) {
+            const activeGunObj =
+              (cChar.heldObject?.gunModule && cChar.heldObject.gunModule.enabled ? cChar.heldObject : null) ||
+              (cChar.telekineticTarget?.gunModule && cChar.telekineticTarget.gunModule.enabled && cChar.isTelekineticObjectControl
+                ? cChar.telekineticTarget
+                : null);
+            const isCancelZoneNow = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
+            if (activeGunObj?.gunModule && !(activeGunObj === cChar.telekineticTarget && isCancelZoneNow)) {
+              const gunTraj = BulletManager.getInstance().calculateBulletTrajectory(
+                cChar,
+                activeGunObj.gunModule,
+                { x: cursor.x, y: cursor.y },
+                arena,
+                activeGunObj
+              );
+              this.trajectoryRenderer.drawGunTrajectory(
+                gunTraj,
+                ppu,
+                this.viewSettings,
+                activeGunObj.gunModule.bulletColor || cursor.color
+              );
+            }
+          }
+
           // Draw precision aim reticle if character is not throwing an object (when holding gun, show clean reticle)
           if (!cChar.activeTrajectory || (isCursorHoldingGun && !isCursorThrowOverride)) {
             const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);

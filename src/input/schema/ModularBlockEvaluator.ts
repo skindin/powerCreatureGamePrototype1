@@ -1369,7 +1369,6 @@ export class ModularBlockEvaluator {
       return { x: best.x, y: best.y };
     };
 
-    const isHoldingAnyEntity = Boolean(char.heldObject || char.grappledTarget || char.telekineticTarget);
     const isUsingAimControlPreEval = Boolean(
       isLaserAiming ||
       isLaserFiring ||
@@ -1381,8 +1380,6 @@ export class ModularBlockEvaluator {
       Boolean((char as any).isTriggerPullVomiting) ||
       isThrowOrShoveActivePreEval ||
       isFireWeaponDownPreEval ||
-      isTkGunControlPreEval ||
-      isTkObjectControlNow ||
       (isMeleePreEval && !meleeBlockForMode?.punchInMovementDirection)
     );
 
@@ -1390,7 +1387,7 @@ export class ModularBlockEvaluator {
       execCtx.gamepadStates &&
       effectiveAimMode === "rawVector" &&
       rawAimProj.deflected &&
-      (isHoldingAnyEntity || isUsingAimControlPreEval) &&
+      isUsingAimControlPreEval &&
       !(isTkHoldingObjNow && (tkControlBlock?.faceHeldObject ?? true) && !isTkObjectControlNow && !isTkGunControlPreEval)
     ) {
       if (!(char.telekineticTarget && (isTkObjectControlNow || isTkGunControlPreEval))) {
@@ -3864,10 +3861,8 @@ export class ModularBlockEvaluator {
               ? { mode: rollControlBlock.mode || (execCtx.gamepadStates ? "analogStick" : "wasd"), faceDir: rollControlBlock.faceRollDirection !== false }
               : null;
           if (execCtx.gamepadStates) {
-            const isHoldingAnyForFacing = Boolean(char.heldObject || char.grappledTarget || char.telekineticTarget);
             const meleeBlkFacing = blocks.find((blk) => blk.enabled && blk.type === "melee") as MeleeControlBlock | undefined;
             const canFaceAimOnGamepad = Boolean(
-              isHoldingAnyForFacing ||
               isLaserAiming ||
               isLaserFiring ||
               isVomitAiming ||
@@ -3875,8 +3870,6 @@ export class ModularBlockEvaluator {
               isThrowOrShoveActivePreEval ||
               isGunAimFiring ||
               isFireWeaponDownPreEval ||
-              isTkGunControlPreEval ||
-              isTkObjectControlNow ||
               char.isChargingShove ||
               ((isMeleeRequested || isMeleePreEval) && !meleeBlkFacing?.punchInMovementDirection)
             );
@@ -4046,7 +4039,6 @@ export class ModularBlockEvaluator {
     const meleePunchInMovementDir = Boolean(activeMeleeBlock?.punchInMovementDirection);
     const canFaceAimPost = Boolean(
       !execCtx.gamepadStates ||
-      isHoldingAnyEntity ||
       isLaserAiming ||
       isLaserFiring ||
       isVomitAiming ||

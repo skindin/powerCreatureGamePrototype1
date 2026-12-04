@@ -476,38 +476,71 @@ export class BulletManager {
     char: Character,
     gun: GunModule,
     aimPos: { x: number; y: number },
-    arena: Arena
+    arena: Arena,
+    gunEntity?: GameObject
   ): TrajectoryCalculation {
-    const launchPos = char.calculateHeldObjectPosition(arena);
-    launchPos.z = Math.max(char.position.z + 0.45, launchPos.z);
-    const speed = char.heldObject ? gun.getBulletSpeed(char.heldObject.properties) : gun.bulletSpeed;
-
-    // Incorporate character's rigidbody velocity into preview trajectory
-    const charVx = char.velocity ? char.velocity.x : 0;
-    const charVy = char.velocity ? char.velocity.y : 0;
-    const charVz = char.verticalVelocity || 0;
+    const isRemoteGun = Boolean(gunEntity && gunEntity !== char.heldObject);
+    const emitter = isRemoteGun && gunEntity ? gunEntity : char;
+    const emitVx = emitter.velocity ? emitter.velocity.x : 0;
+    const emitVy = emitter.velocity ? emitter.velocity.y : 0;
+    const emitVz = emitter.verticalVelocity || 0;
+    const speedSource = gunEntity ?? char.heldObject;
+    const speed = speedSource ? gun.getBulletSpeed(speedSource.properties) : gun.bulletSpeed;
 
     const hoverScale = arena.visualAltitudeScale ?? 0.5;
     const planeTargetX = aimPos.x;
-    const planeTargetY = aimPos.y + (char.position.z ?? 0) * hoverScale;
+    const planeTargetY = aimPos.y + (emitter.position.z ?? 0) * hoverScale;
 
-    const aimDistFromChar = Math.hypot(planeTargetX - char.position.x, planeTargetY - char.position.y);
-    const muzzleDistFromChar = Math.hypot(launchPos.x - char.position.x, launchPos.y - char.position.y);
-    const useCharOrigin = aimDistFromChar < muzzleDistFromChar + 0.25;
-    const aimOriginX = useCharOrigin ? char.position.x : launchPos.x;
-    const aimOriginY = useCharOrigin ? char.position.y : launchPos.y;
+    let launchPos: { x: number; y: number; z: number };
+    let hypAngle = char.facingAngle ?? 0;
+    if (isRemoteGun && gunEntity) {
+      launchPos = {
+        x: gunEntity.position.x,
+        y: gunEntity.position.y,
+        z: Math.max(gunEntity.position.z + 0.12, 0.35),
+      };
+    } else {
+      const aimDxChar = planeTargetX - char.position.x;
+      const aimDyChar = planeTargetY - char.position.y;
+      if (Math.hypot(aimDxChar, aimDyChar) > 0.05) {
+        hypAngle = BulletManager.calculateCompensatedAimDirection(
+          char.position.x,
+          char.position.y,
+          planeTargetX,
+          planeTargetY,
+          emitVx,
+          emitVy,
+          speed,
+          char.facingAngle ?? 0
+        ).angle;
+      }
+      const savedFacing = char.facingAngle;
+      try {
+        char.facingAngle = hypAngle;
+        launchPos = char.calculateHeldObjectPosition(arena);
+      } finally {
+        char.facingAngle = savedFacing;
+      }
+      launchPos.z = Math.max(char.position.z + 0.45, launchPos.z);
+    }
+
+    const aimDistFromEmitter = Math.hypot(planeTargetX - emitter.position.x, planeTargetY - emitter.position.y);
+    const muzzleDistFromEmitter = Math.hypot(launchPos.x - emitter.position.x, launchPos.y - emitter.position.y);
+    const useEmitterOrigin = !isRemoteGun && aimDistFromEmitter < muzzleDistFromEmitter + 0.25;
+    const aimOriginX = useEmitterOrigin ? emitter.position.x : launchPos.x;
+    const aimOriginY = useEmitterOrigin ? emitter.position.y : launchPos.y;
 
     const { vx, vy, vz } = BulletManager.computeSamePlaneBulletLaunch(
       aimOriginX,
       aimOriginY,
       planeTargetX,
       planeTargetY,
-      charVx,
-      charVy,
-      charVz,
+      emitVx,
+      emitVy,
+      emitVz,
       speed,
       arena.gravity || 30,
-      char.facingAngle
+      hypAngle
     );
 
     const g = arena.gravity || 30;
@@ -600,7 +633,7 @@ export class BulletManager {
       const testEntities = arena.entities || [];
       let hitEntity = false;
       for (const ent of testEntities) {
-        if (ent === char || ent.isHeld) continue;
+        if (ent === char || ent === gunEntity || ent.isHeld) continue;
         const entR = ent.colliderRadius > 0 ? ent.colliderRadius : (ent.isCharacter ? 0.44 : 0.26);
         const tEnt = sweptCircleHit(
           prevX, prevY, prevZ,

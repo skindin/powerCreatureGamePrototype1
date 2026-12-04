@@ -954,4 +954,110 @@ export class TrajectoryRenderer {
 
     ctx.restore();
   }
+
+  /**
+   * Draws a ballistic bullet trajectory preview arc from the gun's hypothetical firing position
+   * to its predicted ground, wall, or entity impact point.
+   */
+  public drawGunTrajectory(
+    traj: TrajectoryCalculation,
+    ppu: number,
+    viewSettings: ViewSettings,
+    color = "#f59e0b"
+  ): void {
+    if (!traj.points || traj.points.length < 2) return;
+
+    const ctx = this.ctx;
+    const hoverScale =
+      viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both"
+        ? viewSettings.visualAltitudeScale
+        : 0;
+
+    const pts = traj.points;
+    const p0 = pts[0];
+    const endPt = pts[pts.length - 1];
+    const impactColor = traj.isBlockedByWall ? "#ef4444" : color;
+
+    ctx.save();
+
+    // 1. Subtle ground-plane shadow line under the bullet arc
+    if (hoverScale > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(p0.x * ppu, p0.y * ppu);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x * ppu, pts[i].y * ppu);
+      }
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.7)";
+      ctx.globalAlpha = 0.25;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([3, 4]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Main elevated 3D bullet trajectory arc
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(p0.x * ppu, (p0.y - p0.z * hoverScale) * ppu);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i].x * ppu, (pts[i].y - pts[i].z * hoverScale) * ppu);
+    }
+    ctx.shadowColor = "rgba(0, 0, 0, 0.7)";
+    ctx.shadowBlur = 3;
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.65;
+    ctx.lineWidth = 1.9;
+    ctx.lineCap = "round";
+    ctx.setLineDash([6, 4]);
+    ctx.stroke();
+    ctx.restore();
+
+    // 3. Hypothetical muzzle origin ring
+    const startX = p0.x * ppu;
+    const startY = (p0.y - p0.z * hoverScale) * ppu;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(startX, startY, 3.2, 0, Math.PI * 2);
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.75;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+
+    // 4. Vertical drop line if impact occurs above ground (e.g., wall face/roof or entity)
+    const endX = endPt.x * ppu;
+    const endGroundY = endPt.y * ppu;
+    const endScreenY = (endPt.y - endPt.z * hoverScale) * ppu;
+    if (hoverScale > 0 && endPt.z > 0.05) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(endX, endScreenY);
+      ctx.lineTo(endX, endGroundY);
+      ctx.strokeStyle = impactColor;
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([2, 2]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 5. Predicted impact marker
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(endX, endScreenY, 4.5, 0, Math.PI * 2);
+    ctx.strokeStyle = impactColor;
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(endX, endScreenY, 2.0, 0, Math.PI * 2);
+    ctx.fillStyle = impactColor;
+    ctx.globalAlpha = 0.9;
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
+  }
 }
