@@ -78,14 +78,32 @@ export class ServerObjectSync {
         sim.arena.entities = [...sim.allCharacters, ...sim.objects];
       }
 
-      // Synchronize consumable remaining energy from client stream (adopt client's consumed energy progression)
+      // Synchronize gun facing angle if held or telekinesed by sender
+      if (cObj.gunFacingAngle !== undefined && sObj.gunModule) {
+        const controller =
+          (sObj.heldBy instanceof Character ? sObj.heldBy : null) ||
+          ((sObj as any).telekinesedBy instanceof Character ? (sObj as any).telekinesedBy : null);
+        const controllerId = controller ? (controller.playerId || (controller as any).serverCharId || controller.id) : null;
+        if (!senderClientId || !controllerId || controllerId === senderClientId || controllerId.startsWith(`${senderClientId}:`)) {
+          (sObj as any).facingAngle = cObj.gunFacingAngle;
+        }
+      }
+
+      // Synchronize consumable remaining energy from client stream (adopt client's consumed energy progression
+      // whether held overhead, grappled, or telekinetically controlled)
+      const isActivelyControlledOnServer = Boolean(
+        sObj.isHeld || (sObj as any).grappledBy || (sObj as any).telekinesedBy
+      );
       if (sObj.consumableModule && cObj.remainingEnergyJoules !== undefined && !sObj.consumableModule.unlimited) {
         const curServerRemaining = sObj.consumableModule.getRemainingEnergy(sObj.properties);
         const clientRemaining = cObj.remainingEnergyJoules;
-        if (sObj.isHeld) {
+        if (isActivelyControlledOnServer) {
           if (clientRemaining < curServerRemaining) {
             const energyEaten = curServerRemaining - clientRemaining;
-            const holder = (sObj.heldBy instanceof Character) ? sObj.heldBy : null;
+            const holder =
+              (sObj.heldBy instanceof Character ? sObj.heldBy : null) ||
+              ((sObj as any).grappledBy instanceof Character ? ((sObj as any).grappledBy as Character) : null) ||
+              ((sObj as any).telekinesedBy instanceof Character ? ((sObj as any).telekinesedBy as Character) : null);
             if (holder && holder.energyPool && holder.energyPool.enabled) {
               const curPool = holder.energyPool.getCurrentEnergy(holder.properties);
               const maxPool = holder.energyPool.getMaxEnergy(holder.properties);
@@ -114,6 +132,39 @@ export class ServerObjectSync {
           }
         } else {
           sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
+        }
+      }
+
+      // 0. Synchronize bounded Telekinetic levitation position/velocity from caster
+      const serverTkCaster = (sObj as any).telekinesedBy instanceof Character
+        ? ((sObj as any).telekinesedBy as Character)
+        : null;
+      if (serverTkCaster && cObj.telekinesedBy) {
+        const casterId = serverTkCaster.playerId || (serverTkCaster as any).serverCharId || serverTkCaster.id;
+        const matchesSender = !senderClientId || casterId === senderClientId || casterId.startsWith(`${senderClientId}:`);
+        const hasPendingThrow =
+          (((serverTkCaster as any)._pendingThrowUntilMs ?? 0) > now) ||
+          (now - ((serverTkCaster as any)._lastServerThrowTime ?? 0) < 250);
+        if (matchesSender && !hasPendingThrow) {
+          const maxReach = (serverTkCaster.telekinesisModule?.getTelekinesisReach(serverTkCaster.properties) ?? 6.5) * 1.4;
+          const dx = cObj.x - serverTkCaster.position.x;
+          const dy = cObj.y - serverTkCaster.position.y;
+          const dist2D = Math.hypot(dx, dy);
+          if (dist2D <= maxReach) {
+            sObj.position.x = cObj.x;
+            sObj.position.y = cObj.y;
+          } else if (dist2D > 0.001) {
+            sObj.position.x = serverTkCaster.position.x + (dx / dist2D) * maxReach;
+            sObj.position.y = serverTkCaster.position.y + (dy / dist2D) * maxReach;
+          }
+          sObj.position.z = Math.max(0, Math.min(8.0, cObj.z));
+          sObj.velocity.x = cObj.vx;
+          sObj.velocity.y = cObj.vy;
+          if (sObj.hasVerticalVelocity && cObj.vz !== undefined) {
+            sObj.verticalVelocity = cObj.vz;
+          }
+          sObj.wakeUp();
+          continue;
         }
       }
 
@@ -194,8 +245,16 @@ export class ServerObjectSync {
     objectId: string
   ): void {
     const sChar = sim.characters.get(serverCharId);
-    const obj = sim.objects.find((o) => o.id === objectId) || (sChar?.heldObject?.id === objectId ? sChar.heldObject : null);
-    const holder = (obj && obj.heldBy instanceof Character) ? obj.heldBy : sChar;
+    const obj =
+      sim.objects.find((o) => o.id === objectId) ||
+      (sChar?.heldObject?.id === objectId ? (sChar.heldObject as GameObject) : null) ||
+      (sChar?.grappledTarget?.id === objectId ? (sChar.grappledTarget as GameObject) : null) ||
+      (sChar?.telekineticTarget?.id === objectId ? (sChar.telekineticTarget as GameObject) : null);
+    const holder =
+      (obj && obj.heldBy instanceof Character ? obj.heldBy : null) ||
+      (obj && (obj as any).grappledBy instanceof Character ? ((obj as any).grappledBy as Character) : null) ||
+      (obj && (obj as any).telekinesedBy instanceof Character ? ((obj as any).telekinesedBy as Character) : null) ||
+      sChar;
     const isHolder = Boolean(holder && (
       holder === sChar ||
       holder.id === serverCharId ||

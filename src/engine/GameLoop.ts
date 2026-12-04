@@ -659,6 +659,19 @@ export class GameLoop {
 
         if (interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
         if (interp.isClimbing !== undefined) rc.isClimbing = interp.isClimbing;
+        if (rc.rollModule && rc.rollModule.enabled) {
+          if (interp.angX !== undefined) rc.rollModule.angularVelocity.x = interp.angX;
+          if (interp.angY !== undefined) rc.rollModule.angularVelocity.y = interp.angY;
+          if (interp.angZ !== undefined) rc.rollModule.angularVelocity.z = interp.angZ;
+          const wMag = Math.hypot(
+            rc.rollModule.angularVelocity.x,
+            rc.rollModule.angularVelocity.y,
+            rc.rollModule.angularVelocity.z
+          );
+          if (wMag > 0.02) {
+            rc.rollModule.visualPhase = (rc.rollModule.visualPhase + wMag * dt) % (Math.PI * 2);
+          }
+        }
       }
       // If remote character is holding an object, update the held object's transform to match hands!
       if (rc.heldObject) {

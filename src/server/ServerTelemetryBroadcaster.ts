@@ -32,7 +32,8 @@ export class ServerTelemetryBroadcaster {
     forPlayerId?: string,
     deathRespawnEvents?: import("../network/RelayClient.js").DeathRespawnEvent[],
     objectDeletionEvents?: import("../network/RelayClient.js").ObjectDeletionEvent[],
-    prefabManagerInstance?: PrefabManager
+    prefabManagerInstance?: PrefabManager,
+    bulletShotEvents?: import("../network/RelayClient.js").BulletShotEvent[]
   ): GhostSnapshot {
     const primaryChar = charactersMap.get("keyboard") || allCharacters[0];
     const targetPId = forPlayerId || (primaryChar ? primaryChar.playerId : "keyboard");
@@ -56,10 +57,28 @@ export class ServerTelemetryBroadcaster {
       isClimbing: primaryChar ? primaryChar.isClimbing : false,
       isAboveWalls: primaryChar ? primaryChar.isAboveWalls : false,
       facingAngle: primaryChar ? Number(primaryChar.facingAngle.toFixed(4)) : 0,
+      prefabId: primaryChar?.prefabId ?? undefined,
+      isDying: primaryChar ? Boolean(primaryChar.isDying) : false,
+      locomotionMode: primaryChar ? primaryChar.locomotionMode : undefined,
+      isActivelyFlying: primaryChar ? Boolean(primaryChar.flightModule?.isActivelyFlying) : false,
+      flightEnabled: primaryChar ? Boolean(primaryChar.flightModule?.enabled) : false,
+    };
+
+    const resolveCharRefId = (c: Character | null | undefined): string | null => {
+      if (!c) return null;
+      return c.playerId || c.serverCharId || c.id || null;
     };
 
     const ghostObjects: GhostEntityState[] = objects.map((obj) => {
       const holder = (obj.heldBy instanceof Character ? obj.heldBy : null) || allCharacters.find((c) => c.heldObject === obj);
+      const grappler =
+        ((obj as any).grappledBy instanceof Character ? ((obj as any).grappledBy as Character) : null) ||
+        allCharacters.find((c) => c.grappledTarget === obj) ||
+        null;
+      const tkHolder =
+        ((obj as any).telekinesedBy instanceof Character ? ((obj as any).telekinesedBy as Character) : null) ||
+        allCharacters.find((c) => c.telekineticTarget === obj) ||
+        null;
       let posX = obj.position.x;
       let posY = obj.position.y;
       let posZ = obj.position.z;
@@ -70,7 +89,13 @@ export class ServerTelemetryBroadcaster {
         posZ = relPos.z;
       }
 
-      const pId = obj.prefabId || (obj.name === "Apple" || obj.id.startsWith("apple-") ? "prefab_apple" : undefined);
+      const pId =
+        obj.prefabId ||
+        (obj.name === "Apple" || obj.id.startsWith("apple-")
+          ? "prefab_apple"
+          : obj.gunModule
+          ? "prefab_blaster"
+          : undefined);
       const prefab = pId ? pm.get(pId) : undefined;
 
       const baseState: GhostEntityState = {
@@ -85,6 +110,8 @@ export class ServerTelemetryBroadcaster {
         isGrounded: obj.isRestingOnSurface || obj.position.z <= 0.005,
         isHeld: obj.isHeld || Boolean(holder),
         heldBy: holder ? (holder.playerId || (holder === primaryChar ? "player" : holder.id)) : (obj.heldBy ? ((obj.heldBy as Character).playerId || obj.heldBy.id) : null),
+        grappledBy: resolveCharRefId(grappler),
+        telekinesedBy: resolveCharRefId(tkHolder),
         isInFlight: Boolean(obj.isInFlight),
         isAboveWalls: obj.isAboveWalls,
         angX: obj.rollModule ? Number(obj.rollModule.angularVelocity.x.toFixed(3)) : undefined,
@@ -92,6 +119,12 @@ export class ServerTelemetryBroadcaster {
         angZ: obj.rollModule ? Number(obj.rollModule.angularVelocity.z.toFixed(3)) : undefined,
         isSleeping: obj.isSleeping,
       };
+      if (obj.gunModule && obj.gunModule.enabled) {
+        baseState.hasGunModule = true;
+        baseState.gunHeat = Number(obj.gunModule.heat.toFixed(3));
+        baseState.gunOverheated = Boolean(obj.gunModule.isOverheated);
+        baseState.gunFacingAngle = Number((((obj as any).facingAngle as number) ?? 0).toFixed(4));
+      }
 
       if (prefab && prefab.archetype) {
         const arch = prefab.archetype;
@@ -184,6 +217,13 @@ export class ServerTelemetryBroadcaster {
         baseState.totalEnergyJoules = obj.consumableModule && obj.consumableModule.enabled ? Number(obj.consumableModule.getTotalEnergy(obj.properties).toFixed(1)) : undefined;
         baseState.damageAuraRadius = obj.damageAuraModule && obj.damageAuraModule.enabled ? Number(obj.damageAuraModule.getDamageRadius(obj.properties).toFixed(2)) : undefined;
         baseState.damageAuraRate = obj.damageAuraModule && obj.damageAuraModule.enabled ? Number(obj.damageAuraModule.getDamageRate(obj.properties).toFixed(2)) : undefined;
+        if (obj.gunModule && obj.gunModule.enabled) {
+          baseState.gunFireRate = obj.gunModule.fireRate;
+          baseState.gunDamage = obj.gunModule.damagePerBullet;
+          baseState.gunBulletSpeed = obj.gunModule.bulletSpeed;
+          baseState.gunBulletMass = obj.gunModule.bulletMass;
+          baseState.gunBulletColor = obj.gunModule.bulletColor;
+        }
       }
 
       return baseState;
@@ -200,9 +240,23 @@ export class ServerTelemetryBroadcaster {
         (targetPId === "keyboard" && (c === primaryChar || charId === "player" || charId === "keyboard"))
       );
 
+      const charHolder =
+        (c.heldBy instanceof Character ? c.heldBy : null) ||
+        allCharacters.find((other) => other.heldObject === c) ||
+        null;
+      const charGrappler =
+        ((c as any).grappledBy instanceof Character ? ((c as any).grappledBy as Character) : null) ||
+        allCharacters.find((other) => other.grappledTarget === c) ||
+        null;
+      const charTkHolder =
+        ((c as any).telekinesedBy instanceof Character ? ((c as any).telekinesedBy as Character) : null) ||
+        allCharacters.find((other) => other.telekineticTarget === c) ||
+        null;
+
       return {
         id: charId,
         name: c.name,
+        prefabId: c.prefabId ?? undefined,
         x: Number(c.position.x.toFixed(3)),
         y: Number(c.position.y.toFixed(3)),
         z: Number(c.position.z.toFixed(3)),
@@ -211,7 +265,9 @@ export class ServerTelemetryBroadcaster {
         vz: Number((c.hasVerticalVelocity ? c.verticalVelocity : 0).toFixed(3)),
         surfaceZ: Number((c.supportingSurfaceHeight ?? 0).toFixed(3)),
         isGrounded: c.isRestingOnSurface || c.position.z <= 0.005,
-        radius: c.colliderRadius,
+        radius: Number(c.colliderRadius.toFixed(3)),
+        visualSpriteRadius: Number((c.visualSpriteRadius ?? c.colliderRadius).toFixed(3)),
+        mass: Number(c.mass.toFixed(3)),
         color: c.playerColor || c.color,
         playerColor: c.playerColor || c.color,
         playerNumber: c.playerNumber,
@@ -219,8 +275,22 @@ export class ServerTelemetryBroadcaster {
         isAboveWalls: c.isAboveWalls,
         facingAngle: Number(c.facingAngle.toFixed(4)),
         heldObjectId: c.heldObject ? c.heldObject.id : null,
+        grappledTargetId: c.grappledTarget ? c.grappledTarget.id : null,
+        telekineticTargetId: c.telekineticTarget ? c.telekineticTarget.id : null,
         isHolding: Boolean(c.heldObject),
+        isHeld: Boolean(c.isHeld || charHolder),
+        heldBy: resolveCharRefId(charHolder),
+        grappledBy: resolveCharRefId(charGrappler),
+        telekinesedBy: resolveCharRefId(charTkHolder),
         isUsingItem: Boolean(c.isUsingItem),
+        locomotionMode: c.locomotionMode,
+        isBraking: Boolean((c as any).isBraking),
+        isDying: Boolean(c.isDying),
+        isActivelyFlying: Boolean(c.flightModule?.isActivelyFlying),
+        flightEnabled: Boolean(c.flightModule?.enabled),
+        angX: c.rollModule ? Number(c.rollModule.angularVelocity.x.toFixed(3)) : undefined,
+        angY: c.rollModule ? Number(c.rollModule.angularVelocity.y.toFixed(3)) : undefined,
+        angZ: c.rollModule ? Number(c.rollModule.angularVelocity.z.toFixed(3)) : undefined,
         isDummy: c.characterModule?.role === "dummy" || c.controllerType === "none" || c.id === "dummy-1",
         role: c.characterModule?.role ?? (c.controllerType === "none" ? "dummy" : "remote_player"),
         controllerType: c.controllerType,
@@ -256,6 +326,7 @@ export class ServerTelemetryBroadcaster {
       contestedGrabEvents: contestedGrabEvents && contestedGrabEvents.length > 0 ? [...contestedGrabEvents] : undefined,
       deathRespawnEvents: deathRespawnEvents && deathRespawnEvents.length > 0 ? [...deathRespawnEvents] : undefined,
       objectDeletionEvents: objectDeletionEvents && objectDeletionEvents.length > 0 ? [...objectDeletionEvents] : undefined,
+      bulletShotEvents: bulletShotEvents && bulletShotEvents.length > 0 ? [...bulletShotEvents] : undefined,
       clockSync,
     };
   }

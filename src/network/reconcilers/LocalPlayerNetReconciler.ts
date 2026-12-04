@@ -12,7 +12,7 @@
 import type { GameLoop } from "../../engine/GameLoop.js";
 import type { OnlineRoomClient } from "../OnlineRoomClient.js";
 import type { GhostEntityState, DeathRespawnEvent } from "../RelayClient.js";
-import type { Character } from "../../character/Character.js";
+import { Character } from "../../character/Character.js";
 
 export class LocalPlayerNetReconciler {
   /**
@@ -53,7 +53,13 @@ export class LocalPlayerNetReconciler {
           p.character.playerId === ev.targetEntityId
       )?.character;
 
-      if (!targetChar && gameLoop.primaryCharacter) {
+      const isLocalClientTarget =
+        !client.clientId ||
+        ev.targetEntityId === client.clientId ||
+        ev.targetEntityId.startsWith(`${client.clientId}:`) ||
+        ev.targetEntityId === "keyboard" ||
+        ev.targetEntityId === "player-1";
+      if (!targetChar && gameLoop.primaryCharacter && isLocalClientTarget) {
         targetChar = gameLoop.primaryCharacter;
       }
 
@@ -65,6 +71,8 @@ export class LocalPlayerNetReconciler {
           y: ev.respawnY,
           z: ev.respawnZ
         });
+        // Clear awaitingRespawn flag so client can stream isDying/telemetry cleanly after modal closes
+        (targetChar as any).isAwaitingRespawn = false;
         if (savedColor) {
           targetChar.playerColor = savedColor;
           targetChar.color = savedColor;
@@ -106,6 +114,37 @@ export class LocalPlayerNetReconciler {
     const p = gameLoop.players.get(localPlayerId);
     const localChar = p?.character || (localPlayerId === "keyboard" ? (gameLoop.players.get("keyboard")?.character || gameLoop.playerManager.baseCharacter) : null);
     if (!localChar) return;
+    if (localChar.isDying) return;
+
+    // Sync carrier hold / release if another player picked up or threw this local character
+    if (c.isHeld && c.heldBy) {
+      const remCarrier = gameLoop.allCharacters.find(
+        (ch) => ch !== localChar && (ch.playerId === c.heldBy || ch.serverCharId === c.heldBy || ch.id === c.heldBy)
+      );
+      if (remCarrier) {
+        localChar.isHeld = true;
+        localChar.heldBy = remCarrier;
+        remCarrier.heldObject = localChar;
+        const relPos = remCarrier.calculateHeldObjectPosition(gameLoop.arena);
+        localChar.position.x = relPos.x;
+        localChar.position.y = relPos.y;
+        localChar.position.z = relPos.z;
+      }
+    } else if (localChar.isHeld && c.isHeld === false) {
+      if (localChar.heldBy instanceof Character && localChar.heldBy.heldObject === localChar) {
+        localChar.heldBy.heldObject = null;
+      }
+      localChar.isHeld = false;
+      localChar.heldBy = null;
+      if (c.vx !== undefined && c.vy !== undefined) {
+        localChar.velocity.x = c.vx;
+        localChar.velocity.y = c.vy;
+        if (c.vz !== undefined && localChar.hasVerticalVelocity) {
+          localChar.verticalVelocity = c.vz;
+        }
+        localChar.applyKnockbackWindow(1200);
+      }
+    }
 
     // Local client trusts its own predicted health, energy, and stamina, but softly reconciles if server diverges or applies damage
     if (c.currentHp !== undefined && localChar.healthModule) {
@@ -222,18 +261,30 @@ export class LocalPlayerNetReconciler {
     }
 
     for (const { char: localChar, serverId: localServerId } of allLocalChars) {
+      if (localChar.isDying) continue;
+      if (localChar.isHeld && localChar.heldBy instanceof Character) {
+        const relPos = localChar.heldBy.calculateHeldObjectPosition(gameLoop.arena);
+        localChar.position.x = relPos.x;
+        localChar.position.y = relPos.y;
+        localChar.position.z = relPos.z;
+        localChar.velocity.x = localChar.heldBy.velocity.x;
+        localChar.velocity.y = localChar.heldBy.velocity.y;
+        continue;
+      }
       const myServerState = ghostChars.find((gc) => gc.id === localServerId);
       if (myServerState) {
         const nowMs = performance.now();
+        const localSpeed = Math.hypot(localChar.velocity.x, localChar.velocity.y);
         const isLocomoting =
           localChar.isActivelyWalking ||
           localChar.isSprinting ||
+          Boolean(localChar.flightModule?.enabled && localChar.flightModule?.isActivelyFlying) ||
+          Boolean(localChar.locomotionMode === "roll" && localSpeed > 0.15) ||
           Math.hypot(localChar.movementInput?.x ?? 0, localChar.movementInput?.y ?? 0) > 0.01;
         if (isLocomoting) {
           (localChar as any)._lastVoluntaryMoveTime = nowMs;
         }
         const timeSinceThrow = nowMs - ((localChar as any)._lastThrowRecoilTime ?? 0);
-        const localSpeed = Math.hypot(localChar.velocity.x, localChar.velocity.y);
         const isRecoilingFromThrow =
           timeSinceThrow < 750 || (timeSinceThrow < 1500 && localSpeed > 0.15);
         const isRecentlyLocomoting =

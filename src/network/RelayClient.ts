@@ -67,6 +67,47 @@ export interface GhostEntityState {
   laserAimX?: number;
   laserAimY?: number;
   laserPowerFraction?: number;
+  // Extended creature archetype, growth, roll, flight, grapple, telekinesis & gun sync fields
+  visualSpriteRadius?: number;
+  locomotionMode?: "walk" | "roll" | "fly";
+  isBraking?: boolean;
+  isDying?: boolean;
+  isActivelyFlying?: boolean;
+  flightEnabled?: boolean;
+  grappledTargetId?: string | null;
+  grappledBy?: string | null;
+  telekineticTargetId?: string | null;
+  telekinesedBy?: string | null;
+  tkIsGroundedHold?: boolean;
+  tkTargetHoldZ?: number | null;
+  tkAimX?: number;
+  tkAimY?: number;
+  hasGunModule?: boolean;
+  gunHeat?: number;
+  gunOverheated?: boolean;
+  gunFacingAngle?: number;
+  gunFireRate?: number;
+  gunDamage?: number;
+  gunBulletSpeed?: number;
+  gunBulletMass?: number;
+  gunBulletColor?: string;
+}
+
+export interface BulletShotEvent {
+  bulletId: string;
+  tick: number;
+  shooterId: string;
+  shooterGunId?: string;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  damage: number;
+  bulletMass: number;
+  bulletSpeed: number;
+  color: string;
 }
 
 export interface ObjectDeletionEvent {
@@ -105,6 +146,7 @@ export interface GhostSnapshot {
   contestedGrabEvents?: import("../server/ContestedGrabArbiter.js").ContestedGrabResult[];
   deathRespawnEvents?: DeathRespawnEvent[];
   objectDeletionEvents?: ObjectDeletionEvent[];
+  bulletShotEvents?: BulletShotEvent[];
   clockSync?: ClockSyncPacket;
   worldSnapshot?: AuthoritativeWorldSnapshot;
 }

@@ -35,6 +35,7 @@ export interface Bullet {
   lifeTime: number;
   maxLifeTime: number;
   trail: BulletTrailPoint[];
+  isVisualOnly?: boolean;
 }
 
 /**
@@ -155,6 +156,36 @@ export class BulletManager {
   public clear(): void {
     this.bullets = [];
     this.lingeringTrails = [];
+  }
+
+  public spawnReplicatedBullet(
+    ev: import("../../network/RelayClient.js").BulletShotEvent,
+    isVisualOnly = true
+  ): Bullet {
+    const existing = this.bullets.find((b) => b.id === ev.bulletId);
+    if (existing) return existing;
+
+    const bullet: Bullet = {
+      id: ev.bulletId,
+      x: ev.x,
+      y: ev.y,
+      z: ev.z,
+      vx: ev.vx,
+      vy: ev.vy,
+      vz: ev.vz,
+      damage: ev.damage,
+      bulletMass: ev.bulletMass,
+      bulletSpeed: ev.bulletSpeed,
+      color: ev.color || "#f59e0b",
+      shooterId: ev.shooterId,
+      shooterGunId: ev.shooterGunId,
+      lifeTime: 0,
+      maxLifeTime: 4.0,
+      trail: [{ x: ev.x, y: ev.y, z: ev.z, alpha: 1.0 }],
+      isVisualOnly,
+    };
+    this.bullets.push(bullet);
+    return bullet;
   }
 
   /**
@@ -377,7 +408,8 @@ export class BulletManager {
     gun: GunModule,
     aimPos: { x: number; y: number },
     arena: Arena,
-    gunEntity?: GameObject
+    gunEntity?: GameObject,
+    overrideShot?: { bulletId?: string; x?: number; y?: number; z?: number; vx?: number; vy?: number; vz?: number }
   ): Bullet | null {
     if (!gun.canFire()) return null;
 
@@ -443,24 +475,31 @@ export class BulletManager {
       emitter.verticalVelocity = (emitter.verticalVelocity || 0) - (dirZ * recoilImpulse) / recoilMass;
     }
 
+    const bx = overrideShot?.x ?? launchPos.x;
+    const by = overrideShot?.y ?? launchPos.y;
+    const bz = overrideShot?.z ?? launchPos.z;
+    const bvx = overrideShot?.vx ?? vx;
+    const bvy = overrideShot?.vy ?? vy;
+    const bvz = overrideShot?.vz ?? vz;
+
     const bullet: Bullet = {
-      id: `bullet-${this.nextBulletId++}-${performance.now().toFixed(0)}`,
-      x: launchPos.x,
-      y: launchPos.y,
-      z: launchPos.z,
-      vx,
-      vy,
-      vz,
+      id: overrideShot?.bulletId || `bullet-${this.nextBulletId++}-${performance.now().toFixed(0)}`,
+      x: bx,
+      y: by,
+      z: bz,
+      vx: bvx,
+      vy: bvy,
+      vz: bvz,
       damage: gun.damagePerBullet,
       bulletMass,
-      bulletSpeed: Math.hypot(vx, vy) || speed,
+      bulletSpeed: Math.hypot(bvx, bvy) || speed,
       color: gun.bulletColor || "#f59e0b",
-      shooterId: char.id,
+      shooterId: (char as any).serverCharId || char.playerId || char.id,
       shooterGunId: gunEntity?.id,
       lifeTime: 0,
       maxLifeTime: 4.0,
       trail: [
-        { x: launchPos.x, y: launchPos.y, z: launchPos.z, alpha: 1.0 },
+        { x: bx, y: by, z: bz, alpha: 1.0 },
       ],
     };
 
@@ -831,7 +870,7 @@ export class BulletManager {
 
       // 3. Continuous collision with characters
       for (const char of characters) {
-        if (char.id === b.shooterId) continue;
+        if (char.id === b.shooterId || char.playerId === b.shooterId || (char as any).serverCharId === b.shooterId) continue;
         if (char.isHeld) continue;
 
         const charR = char.colliderRadius > 0 ? char.colliderRadius : 0.44;
@@ -856,7 +895,7 @@ export class BulletManager {
       for (const obj of objects) {
         if (obj.isHeld) continue;
         if (b.shooterGunId && obj.id === b.shooterGunId) continue;
-        if (characters.some((c) => c.heldObject === obj || (c.id === b.shooterId && c.telekineticTarget === obj))) continue;
+        if (characters.some((c) => c.heldObject === obj || ((c.id === b.shooterId || c.playerId === b.shooterId || (c as any).serverCharId === b.shooterId) && c.telekineticTarget === obj))) continue;
 
         const objR = obj.colliderRadius > 0 ? obj.colliderRadius : 0.26;
         const tObj = sweptCircleHit(
@@ -893,7 +932,7 @@ export class BulletManager {
           points: finalTrailPoints,
         });
 
-        if (hitType === "character" && hitTarget) {
+        if (!b.isVisualOnly && hitType === "character" && hitTarget) {
           const char = hitTarget as Character;
           if (char.damageSolverModule && char.damageSolverModule.enabled && char.healthModule && char.healthModule.enabled) {
             char.damageSolverModule.handlePiercingDamage(b.damage, char, char.healthModule);
@@ -917,7 +956,7 @@ export class BulletManager {
           char.velocity.x += (dirX * knockbackImpulse) / targetMass;
           char.velocity.y += (dirY * knockbackImpulse) / targetMass;
           char.applyKnockbackWindow(350);
-        } else if (hitType === "object" && hitTarget) {
+        } else if (!b.isVisualOnly && hitType === "object" && hitTarget) {
           const obj = hitTarget as GameObject;
           const speed = Math.hypot(b.vx, b.vy) || b.bulletSpeed || 1;
           const knockbackImpulse = b.bulletMass * speed;

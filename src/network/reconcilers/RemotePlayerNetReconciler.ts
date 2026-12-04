@@ -12,6 +12,19 @@
 import type { GameLoop } from "../../engine/GameLoop.js";
 import type { OnlineRoomClient } from "../OnlineRoomClient.js";
 import type { GhostEntityState, GhostSnapshot } from "../RelayClient.js";
+import { Character } from "../../character/Character.js";
+import type { GameObject } from "../../engine/GameObject.js";
+import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
+import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
+
+function findEntity(gameLoop: GameLoop, id: string | null | undefined): GameObject | null {
+  if (!id) return null;
+  const obj = gameLoop.objects.find((o) => o.id === id);
+  if (obj) return obj;
+  return gameLoop.allCharacters.find(
+    (ch) => ch.id === id || ch.playerId === id || ch.serverCharId === id
+  ) || null;
+}
 
 export class RemotePlayerNetReconciler {
   /**
@@ -76,6 +89,56 @@ export class RemotePlayerNetReconciler {
         dummy.facingAngle = c.facingAngle;
       }
     }
+
+    // Sync held/grappled/telekinetic state on dummy so players can grab/drag/throw the dummy
+    if (c.isHeld && c.heldBy) {
+      const carrier = gameLoop.allCharacters.find(
+        (ch) => ch.playerId === c.heldBy || ch.serverCharId === c.heldBy || ch.id === c.heldBy
+      );
+      if (carrier) {
+        dummy.isHeld = true;
+        dummy.heldBy = carrier;
+        carrier.heldObject = dummy;
+        const relPos = carrier.calculateHeldObjectPosition(gameLoop.arena);
+        dummy.position.x = relPos.x;
+        dummy.position.y = relPos.y;
+        dummy.position.z = relPos.z;
+      }
+    } else if (dummy.isHeld && c.isHeld === false) {
+      if (dummy.heldBy instanceof Character && dummy.heldBy.heldObject === dummy) {
+        dummy.heldBy.heldObject = null;
+      }
+      dummy.isHeld = false;
+      dummy.heldBy = null;
+    }
+    if (c.grappledBy) {
+      const grappler = gameLoop.allCharacters.find(
+        (ch) => ch.playerId === c.grappledBy || ch.serverCharId === c.grappledBy || ch.id === c.grappledBy
+      );
+      if (grappler) {
+        dummy.grappledBy = grappler;
+        grappler.grappledTarget = dummy;
+      }
+    } else if (dummy.grappledBy && c.grappledBy === null) {
+      if (dummy.grappledBy.grappledTarget === dummy) {
+        dummy.grappledBy.grappledTarget = null;
+      }
+      dummy.grappledBy = null;
+    }
+    if (c.telekinesedBy) {
+      const caster = gameLoop.allCharacters.find(
+        (ch) => ch.playerId === c.telekinesedBy || ch.serverCharId === c.telekinesedBy || ch.id === c.telekinesedBy
+      );
+      if (caster) {
+        dummy.telekinesedBy = caster;
+        caster.telekineticTarget = dummy;
+      }
+    } else if (dummy.telekinesedBy && c.telekinesedBy === null) {
+      if (dummy.telekinesedBy.telekineticTarget === dummy) {
+        dummy.telekinesedBy.telekineticTarget = null;
+      }
+      dummy.telekinesedBy = null;
+    }
   }
 
   /**
@@ -94,6 +157,28 @@ export class RemotePlayerNetReconciler {
     }
     if (c.isUsingItem !== undefined) {
       remChar.isUsingItem = Boolean(c.isUsingItem);
+    }
+    if (c.isDying !== undefined) {
+      remChar.isDying = Boolean(c.isDying);
+    }
+    if (c.locomotionMode) {
+      remChar.locomotionMode = c.locomotionMode;
+    }
+    if (c.isBraking !== undefined) {
+      remChar.isBraking = Boolean(c.isBraking);
+    }
+    if (remChar.rollModule && c.angX !== undefined && c.angY !== undefined && c.angZ !== undefined) {
+      remChar.rollModule.angularVelocity.x = c.angX;
+      remChar.rollModule.angularVelocity.y = c.angY;
+      remChar.rollModule.angularVelocity.z = c.angZ;
+    }
+    if (remChar.flightModule) {
+      if (c.flightEnabled !== undefined) {
+        remChar.flightModule.enabled = Boolean(c.flightEnabled);
+      }
+      if (c.isActivelyFlying !== undefined) {
+        remChar.flightModule.isActivelyFlying = Boolean(c.isActivelyFlying);
+      }
     }
     if (c.currentHp !== undefined && remChar.healthModule) {
       remChar.healthModule.isServerAuthoritativeOnly = true;
@@ -153,9 +238,9 @@ export class RemotePlayerNetReconciler {
     }
     // Remote character energy, stamina, and wattage are private to that client and not updated on remote entities
     if (c.heldObjectId) {
-      const targetObj = gameLoop.objects.find((o) => o.id === c.heldObjectId);
-      if (targetObj) {
-        // If local character was mistakenly holding this object, release it immediately!
+      const targetObj = findEntity(gameLoop, c.heldObjectId);
+      if (targetObj && targetObj !== remChar) {
+        // If local character was mistakenly holding this entity, release it immediately!
         for (const p of gameLoop.players.values()) {
           if (p.character.heldObject === targetObj) {
             p.character.heldObject = null;
@@ -168,8 +253,36 @@ export class RemotePlayerNetReconciler {
         targetObj.isHeld = true;
         targetObj.heldBy = remChar;
       }
+    } else if (remChar.heldObject && remChar.heldObject instanceof Character) {
+      // Release carried character when server says it is no longer held
+      const carried = remChar.heldObject;
+      remChar.heldObject = null;
+      carried.isHeld = false;
+      carried.heldBy = null;
     }
-    // Note: If c.heldObjectId is absent, do NOT prematurely null remChar.heldObject here!
+
+    // Sync Grapple tether target on remote character
+    if (c.grappledTargetId) {
+      const gTarget = findEntity(gameLoop, c.grappledTargetId);
+      if (gTarget && gTarget !== remChar) {
+        remChar.grappledTarget = gTarget;
+        (gTarget as any).grappledBy = remChar;
+      }
+    } else if (remChar.grappledTarget && c.grappledTargetId === null) {
+      GrappleCapability.releaseGrapple(remChar);
+    }
+
+    // Sync Telekinetic levitation target on remote character
+    if (c.telekineticTargetId) {
+      const tkTarget = findEntity(gameLoop, c.telekineticTargetId);
+      if (tkTarget && tkTarget !== remChar) {
+        remChar.telekineticTarget = tkTarget;
+        (tkTarget as any).telekinesedBy = remChar;
+      }
+    } else if (remChar.telekineticTarget && c.telekineticTargetId === null) {
+      TelekinesisCapability.releaseTarget(remChar);
+    }
+    // Note: If c.heldObjectId is absent for non-character objects, do NOT prematurely null remChar.heldObject here!
     // GameLoop.syncAuthoritativeObjects() needs to detect that remChar was holding it so
     // it can execute the instantaneous throw hand-off and apply ballistic launch physics.
   }
@@ -221,6 +334,9 @@ export class RemotePlayerNetReconciler {
         heldBy: gc.heldBy,
         color: gc.color,
         radius: gc.radius,
+        angX: gc.angX,
+        angY: gc.angY,
+        angZ: gc.angZ,
       });
     }
 

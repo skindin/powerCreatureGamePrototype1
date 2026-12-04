@@ -41,13 +41,13 @@ export class OnlineRoomClient {
   public unacknowledgedConsumedObjectIds = new Set<string>();
   public unacknowledgedDeathRespawnAcks = new Set<string>();
   public latestGhostSnapshot: GhostSnapshot | null = null;
-  public localPlayers = new Map<string, { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; spawnPos?: { x: number; y: number; z?: number } }>();
+  public localPlayers = new Map<string, { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number } }>();
   public lastServerMessageTime: number = 0;
   public lastSentLaserFiringByPlayer = new Map<string, boolean>();
 
   public onStatsChange?: (stats: OnlineRoomStats) => void;
   public onJoined?: (info: { clientId: string; playerNumber: number; name: string; color: string }) => void;
-  public onPlayerRegistered?: (info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; spawnPos?: { x: number; y: number; z?: number } }) => void;
+  public onPlayerRegistered?: (info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number } }) => void;
   public onPlayerRemoved?: (localPlayerId: string) => void;
   public onPlayerLeft?: (charId: string) => void;
   public onSnapshotReceived?: (snapshot: GhostSnapshot) => void;
@@ -62,10 +62,11 @@ export class OnlineRoomClient {
     loserPlayerId?: string;
     loserPlayerIds?: string[];
     success?: boolean;
+    grabMode?: "pickup" | "grapple" | "telekinesis";
   }) => void;
   public onWorldSnapshotReceived?: (worldSnapshot: any) => void;
   public onClockSync?: (sync: any) => void;
-  public getLocalPlayers?: () => Array<{ localPlayerId: string; name?: string; spawnPos?: { x: number; y: number; z?: number } }>;
+  public getLocalPlayers?: () => Array<{ localPlayerId: string; name?: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number } }>;
 
   constructor(initialName?: string) {
     if (initialName) {
@@ -166,12 +167,13 @@ export class OnlineRoomClient {
         this.notifyStats();
 
         // Send join room request with all local players currently active on this client
-        let activeLocalPlayers: Array<{ localPlayerId: string; name?: string; spawnPos?: { x: number; y: number; z?: number } }> = [];
+        let activeLocalPlayers: Array<{ localPlayerId: string; name?: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number } }> = [];
         if (this.getLocalPlayers) {
           activeLocalPlayers = this.getLocalPlayers();
         } else {
           activeLocalPlayers = Array.from(this.localPlayers.values()).map(p => ({
             localPlayerId: p.localPlayerId,
+            prefabId: p.prefabId,
             name: (p.name && !/^Player(\s+\d+)?$/i.test(p.name.trim()) && !/^Controller\s+#\d+$/i.test(p.name.trim()))
               ? p.name
               : (p.localPlayerId === "keyboard" && this.hasCustomName ? this.playerName : undefined),
@@ -181,8 +183,9 @@ export class OnlineRoomClient {
         this.ws?.send(JSON.stringify({
           type: "join_room",
           name: this.hasCustomName ? this.playerName : undefined,
+          prefabId: activeLocalPlayers[0]?.prefabId,
           localPlayers: activeLocalPlayers.length > 0
-            ? activeLocalPlayers.map(p => ({ localPlayerId: p.localPlayerId, name: p.name }))
+            ? activeLocalPlayers.map(p => ({ localPlayerId: p.localPlayerId, name: p.name, prefabId: p.prefabId }))
             : [{ localPlayerId: "keyboard", name: this.hasCustomName ? this.playerName : undefined }],
         }));
 
@@ -194,7 +197,13 @@ export class OnlineRoomClient {
           const raw = typeof event.data === "string" ? event.data : event.data.toString();
           const msg = JSON.parse(raw);
 
-          if (msg.type === "room_welcome" || msg.type === "room_joined") {
+          if (msg.type === "room_welcome") {
+            this.clientId = msg.clientId;
+            this.notifyStats();
+            return;
+          }
+
+          if (msg.type === "room_joined") {
             this.clientId = msg.clientId;
             this.playerNumber = msg.playerNumber || 1;
             if (msg.color) this.assignedColor = msg.color;
@@ -358,11 +367,14 @@ export class OnlineRoomClient {
   public getServerCharId(localPlayerId: string = "keyboard"): string {
     const reg = this.localPlayers.get(localPlayerId);
     if (reg) return reg.serverCharId;
+    if (this.clientId && (localPlayerId === this.clientId || localPlayerId.startsWith(`${this.clientId}:`))) {
+      return localPlayerId;
+    }
     if (localPlayerId === "keyboard" || !localPlayerId) return this.clientId || "keyboard";
     return this.clientId ? `${this.clientId}:${localPlayerId}` : localPlayerId;
   }
 
-  public addPlayer(localPlayerId: string, name?: string, spawnPos?: { x: number; y: number; z?: number }): void {
+  public addPlayer(localPlayerId: string, name?: string, spawnPos?: { x: number; y: number; z?: number }, prefabId?: string): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     try {
       const isCustom = Boolean(
@@ -376,6 +388,27 @@ export class OnlineRoomClient {
         localPlayerId,
         name: isCustom ? name!.trim() : undefined,
         spawnPos,
+        prefabId,
+      }));
+    } catch (_) {}
+  }
+
+  public sendSwitchCharacter(localPlayerId: string, prefabId: string, respawnPos?: { x: number; y: number; z?: number }): void {
+    const entry = this.localPlayers.get(localPlayerId);
+    if (entry) {
+      entry.prefabId = prefabId;
+      if (respawnPos) {
+        entry.spawnPos = { ...respawnPos };
+      }
+    }
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    try {
+      this.ws.send(JSON.stringify({
+        type: "switch_character",
+        localPlayerId,
+        serverCharId: this.getServerCharId(localPlayerId),
+        prefabId,
+        respawnPos,
       }));
     } catch (_) {}
   }
@@ -466,6 +499,7 @@ export class OnlineRoomClient {
 
       const charTelemetry = (character && isSpawnAligned && !isAwaitingRespawn) ? {
         id: serverCharId,
+        prefabId: character.prefabId || "prefab_player",
         name: isCustomCharacter
           ? character.name
           : (localPlayerId === "keyboard" && this.hasCustomName ? this.playerName : character.name),
@@ -477,13 +511,31 @@ export class OnlineRoomClient {
         vz: Number((character.hasVerticalVelocity ? character.verticalVelocity : 0).toFixed(3)),
         surfaceZ: Number((character.supportingSurfaceHeight ?? 0).toFixed(3)),
         isGrounded: character.isRestingOnSurface || character.position.z <= 0.005,
-        radius: character.colliderRadius,
+        radius: Number(character.colliderRadius.toFixed(3)),
+        visualSpriteRadius: character.visualSpriteRadius !== undefined ? Number(character.visualSpriteRadius.toFixed(3)) : undefined,
+        mass: Number(character.mass.toFixed(3)),
         color: character.playerColor || character.color,
         isClimbing: character.isClimbing,
         isAboveWalls: character.isAboveWalls,
         facingAngle: Number(character.facingAngle.toFixed(4)),
+        locomotionMode: character.locomotionMode,
+        isBraking: Boolean(character.isBraking),
+        isDying: Boolean(character.isDying),
+        angX: character.rollModule ? Number(character.rollModule.angularVelocity.x.toFixed(3)) : undefined,
+        angY: character.rollModule ? Number(character.rollModule.angularVelocity.y.toFixed(3)) : undefined,
+        angZ: character.rollModule ? Number(character.rollModule.angularVelocity.z.toFixed(3)) : undefined,
+        isActivelyFlying: Boolean(character.flightModule?.enabled && character.flightModule?.isActivelyFlying),
+        flightEnabled: character.flightModule ? Boolean(character.flightModule.enabled) : undefined,
         heldObjectId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.heldObject) ? character.heldObject.id : null,
         isHolding: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn) && Boolean(character.heldObject),
+        grappledTargetId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.grappledTarget) ? character.grappledTarget.id : null,
+        telekineticTargetId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.telekineticTarget) ? character.telekineticTarget.id : null,
+        tkIsGroundedHold: character.telekinesisModule ? Boolean(character.telekinesisModule.isGroundedHold) : undefined,
+        tkTargetHoldZ: character.telekinesisModule && character.telekinesisModule.targetHoldZ !== null && character.telekinesisModule.targetHoldZ !== undefined
+          ? Number(character.telekinesisModule.targetHoldZ.toFixed(3))
+          : null,
+        tkAimX: character.telekineticAimPos ? Number(character.telekineticAimPos.x.toFixed(3)) : undefined,
+        tkAimY: character.telekineticAimPos ? Number(character.telekineticAimPos.y.toFixed(3)) : undefined,
         isUsingItem: Boolean(character.isUsingItem),
         isLaserAiming: Boolean(character.isLaserAiming),
         isLaserFiring: isLaserFiringNow,
@@ -495,38 +547,55 @@ export class OnlineRoomClient {
         visualPunchDirY: character.meleeModule ? Number(character.meleeModule.lastVisualPunchDir.y.toFixed(3)) : undefined,
       } : undefined;
 
-      // Only stream telemetry for objects that this specific local character has authority over (held in hands)
+      // Only stream telemetry for objects that this specific local character has authority over
+      // (held in hands, telekinetically controlled, or grappled consumables).
       // Never stream objects that are consumed or depleted, or if character has died and not picked up a new item!
       const canStreamHeld = isSpawnAligned && !character?.hasDiedAwaitingNewPickup && !(character as any)?.isAwaitingRespawn;
       const myHeldObjects = (canStreamHeld && Array.isArray(actualObjects) && actualObjects.length > 0)
-        ? actualObjects.filter((obj) => obj.isHeld && (obj.heldBy === character || character?.heldObject === obj) && !(obj.consumableModule && obj.consumableModule.isConsumed))
+        ? actualObjects.filter((obj) => {
+            if (obj.consumableModule && obj.consumableModule.isConsumed) return false;
+            const isHandHeld = Boolean(obj.isHeld && (obj.heldBy === character || character?.heldObject === obj));
+            const isTkControlled = Boolean(character?.telekineticTarget === obj);
+            const isGrappledConsumable = Boolean(character?.grappledTarget === obj && obj.consumableModule);
+            return isHandHeld || isTkControlled || isGrappledConsumable;
+          })
         : [];
 
-      const objTelemetry = myHeldObjects.length > 0 ? myHeldObjects.map((obj) => ({
-        id: obj.id,
-        name: obj.name,
-        x: Number(obj.position.x.toFixed(3)),
-        y: Number(obj.position.y.toFixed(3)),
-        z: Number(obj.position.z.toFixed(3)),
-        vx: Number(obj.velocity.x.toFixed(3)),
-        vy: Number(obj.velocity.y.toFixed(3)),
-        vz: Number((obj.hasVerticalVelocity ? obj.verticalVelocity : 0).toFixed(3)),
-        surfaceZ: Number((obj.supportingSurfaceHeight ?? 0).toFixed(3)),
-        isGrounded: obj.isRestingOnSurface || obj.position.z <= 0.005,
-        radius: obj.colliderRadius,
-        color: obj.color,
-        shape: obj.visualShape,
-        isHeld: true,
-        heldBy: serverCharId,
-        isAboveWalls: obj.isAboveWalls,
-        angX: obj.rollModule ? Number(obj.rollModule.angularVelocity.x.toFixed(3)) : undefined,
-        angY: obj.rollModule ? Number(obj.rollModule.angularVelocity.y.toFixed(3)) : undefined,
-        angZ: obj.rollModule ? Number(obj.rollModule.angularVelocity.z.toFixed(3)) : undefined,
-        isSleeping: obj.isSleeping,
-        consumableTag: obj.consumableModule?.tag,
-        remainingEnergyJoules: obj.consumableModule ? Number(obj.consumableModule.getRemainingEnergy(obj.properties).toFixed(1)) : undefined,
-        totalEnergyJoules: obj.consumableModule ? Number(obj.consumableModule.getTotalEnergy(obj.properties).toFixed(1)) : undefined,
-      })) : undefined;
+      const objTelemetry = myHeldObjects.length > 0 ? myHeldObjects.map((obj) => {
+        const isHandHeld = Boolean(obj.isHeld && (obj.heldBy === character || character?.heldObject === obj));
+        const isTkControlled = Boolean(character?.telekineticTarget === obj);
+        const isGrappled = Boolean(character?.grappledTarget === obj);
+        return {
+          id: obj.id,
+          name: obj.name,
+          x: Number(obj.position.x.toFixed(3)),
+          y: Number(obj.position.y.toFixed(3)),
+          z: Number(obj.position.z.toFixed(3)),
+          vx: Number(obj.velocity.x.toFixed(3)),
+          vy: Number(obj.velocity.y.toFixed(3)),
+          vz: Number((obj.hasVerticalVelocity ? obj.verticalVelocity : 0).toFixed(3)),
+          surfaceZ: Number((obj.supportingSurfaceHeight ?? 0).toFixed(3)),
+          isGrounded: obj.isRestingOnSurface || obj.position.z <= 0.005,
+          radius: obj.colliderRadius,
+          color: obj.color,
+          shape: obj.visualShape,
+          isHeld: isHandHeld,
+          heldBy: isHandHeld ? serverCharId : null,
+          grappledBy: isGrappled ? serverCharId : null,
+          telekinesedBy: isTkControlled ? serverCharId : null,
+          gunFacingAngle: (obj.gunModule && (obj as any).facingAngle !== undefined)
+            ? Number(((obj as any).facingAngle).toFixed(4))
+            : undefined,
+          isAboveWalls: obj.isAboveWalls,
+          angX: obj.rollModule ? Number(obj.rollModule.angularVelocity.x.toFixed(3)) : undefined,
+          angY: obj.rollModule ? Number(obj.rollModule.angularVelocity.y.toFixed(3)) : undefined,
+          angZ: obj.rollModule ? Number(obj.rollModule.angularVelocity.z.toFixed(3)) : undefined,
+          isSleeping: obj.isSleeping,
+          consumableTag: obj.consumableModule?.tag,
+          remainingEnergyJoules: obj.consumableModule ? Number(obj.consumableModule.getRemainingEnergy(obj.properties).toFixed(1)) : undefined,
+          totalEnergyJoules: obj.consumableModule ? Number(obj.consumableModule.getTotalEnergy(obj.properties).toFixed(1)) : undefined,
+        };
+      }) : undefined;
 
       const consumedObjectIds = this.unacknowledgedConsumedObjectIds.size > 0
         ? Array.from(this.unacknowledgedConsumedObjectIds.values())

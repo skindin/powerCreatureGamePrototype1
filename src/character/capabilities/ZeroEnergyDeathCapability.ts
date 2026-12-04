@@ -17,16 +17,13 @@ export class ZeroEnergyDeathCapability {
     if (!char.energyPool || !char.energyPool.enabled || char.energyPool.infiniteEnergy) {
       return false;
     }
-    if (char.healthModule?.isServerAuthoritativeOnly) {
-      return false;
-    }
 
     const curEnergy = char.energyPool.getCurrentEnergy(char.properties);
     if (curEnergy > 0.0001) {
       return false;
     }
 
-    if (char.healthModule && char.healthModule.enabled) {
+    if (char.healthModule && char.healthModule.enabled && !char.healthModule.isServerAuthoritativeOnly) {
       const curHp = Math.max(0, char.healthModule.getCurrentHp(char.properties));
       char.healthModule.takeDamage(Math.max(1, curHp + 1), char.properties, {
         id: "zero_energy_death",
@@ -40,24 +37,10 @@ export class ZeroEnergyDeathCapability {
 
     const isOnline = (char as any)._isInOnlineMode === true;
     if (isOnline) {
-      if (char.heldObject) {
-        const dropPos = arena ? char.calculateHeldObjectPosition(arena) : { ...char.position };
-        char.heldObject.position.x = dropPos.x;
-        char.heldObject.position.y = dropPos.y;
-        char.heldObject.position.z = dropPos.z;
-        char.heldObject.velocity.x = 0;
-        char.heldObject.velocity.y = 0;
-        char.heldObject.verticalVelocity = 0;
-        char.heldObject.isHeld = false;
-        char.heldObject.heldBy = null;
-        char.heldObject = null;
-      }
-      if (char.telekineticTarget) {
-        char.telekinesisModule?.release(char);
-        char.telekineticTarget = null;
-      }
+      char.releaseAllGrabs(arena);
       (char as any).isAwaitingRespawn = true;
       char.hasDiedAwaitingNewPickup = true;
+      char.onZeroEnergyDeath?.();
     } else {
       char.dieAndRespawn(arena);
     }

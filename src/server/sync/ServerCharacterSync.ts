@@ -10,6 +10,7 @@
 
 import type { ServerGameSimulation } from "../ServerGameSimulation.js";
 import type { GhostEntityState } from "../../network/RelayClient.js";
+import { Character } from "../../character/Character.js";
 
 export class ServerCharacterSync {
   /**
@@ -78,6 +79,25 @@ export class ServerCharacterSync {
     }
 
     const now = performance.now();
+
+    if (clientChar.isDying) {
+      sChar.isDying = true;
+      sChar.velocity.x = 0;
+      sChar.velocity.y = 0;
+      if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
+      return;
+    } else if (clientChar.isDying === false) {
+      sChar.isDying = false;
+    }
+
+    // If carried overhead by another character on the server, the carrier dictates position & velocity
+    if (sChar.isHeld && sChar.heldBy) {
+      if (clientChar.facingAngle !== undefined) {
+        sChar.facingAngle = clientChar.facingAngle;
+      }
+      return;
+    }
+
     const hasRecentImpact = sChar.isUnderKnockback || (sChar.lastCollisionTime > 0 && (now - sChar.lastCollisionTime < 400));
 
     const isClientMoving = Math.hypot(clientChar.vx, clientChar.vy) > 0.1;
@@ -102,11 +122,14 @@ export class ServerCharacterSync {
 
       // If client took off jumping while server character was grounded, authoritatively execute jump
       // so energy and stamina are deducted and synchronized on the authoritative server
+      // Guard: flying characters adjust verticalVelocity via FlightCapability rather than discrete jump()
+      const hasFlight = Boolean(sChar.flightModule?.enabled || clientChar.flightEnabled || clientChar.isActivelyFlying);
       if (
         isServerGrounded &&
         !sChar.isClimbing &&
         !sChar.isHeld &&
         !hasRecentImpact &&
+        !hasFlight &&
         clientChar.vz > 1.0
       ) {
         const moveInput = isClientMoving ? { x: clientChar.vx, y: clientChar.vy } : undefined;
@@ -163,8 +186,32 @@ export class ServerCharacterSync {
     if (clientChar.isUsingItem !== undefined) {
       sChar.isUsingItem = Boolean(clientChar.isUsingItem);
     }
+    if (clientChar.locomotionMode !== undefined) {
+      sChar.locomotionMode = clientChar.locomotionMode;
+    }
+    if (clientChar.isBraking !== undefined) {
+      (sChar as any).isBraking = Boolean(clientChar.isBraking);
+    }
+    if (sChar.flightModule) {
+      if (clientChar.flightEnabled !== undefined) {
+        sChar.flightModule.enabled = Boolean(clientChar.flightEnabled);
+      }
+      if (clientChar.isActivelyFlying !== undefined) {
+        sChar.flightModule.isActivelyFlying = Boolean(clientChar.isActivelyFlying);
+      }
+    }
+    if (
+      sChar.rollModule &&
+      clientChar.angX !== undefined &&
+      clientChar.angY !== undefined &&
+      clientChar.angZ !== undefined
+    ) {
+      sChar.rollModule.angularVelocity.x = clientChar.angX;
+      sChar.rollModule.angularVelocity.y = clientChar.angY;
+      sChar.rollModule.angularVelocity.z = clientChar.angZ;
+    }
 
-    // 4. Synchronize Held Object state
+    // 4. Synchronize Held / Grappled / Telekinetic Object or Character state
     // Authoritative Server Protection: A client cannot simply claim an object upon joining or telemetry.
     // An object is only kept held if the server's authoritative state already has it held by this character,
     // or if the client explicitly releases/drops an object it was holding.
@@ -172,7 +219,15 @@ export class ServerCharacterSync {
       if (sChar.hasDiedAwaitingNewPickup) {
         // Character died and has not yet picked up a new item; ignore stale heldObjectId packet
       } else {
-        const sObj = sim.objects.find((o) => o.id === clientChar.heldObjectId);
+        const sObj =
+          sim.objects.find((o) => o.id === clientChar.heldObjectId) ||
+          sim.allCharacters.find(
+            (c) =>
+              c !== sChar &&
+              (c.id === clientChar.heldObjectId ||
+                c.playerId === clientChar.heldObjectId ||
+                (c as any).serverCharId === clientChar.heldObjectId)
+          );
         if (sObj && sObj.heldBy === sChar && sChar.heldObject === sObj) {
           // Keep synced with hands
           const relPos = sChar.calculateHeldObjectPosition(sim.arena);
@@ -181,7 +236,7 @@ export class ServerCharacterSync {
           sObj.position.z = relPos.z;
           sObj.velocity.x = sChar.velocity.x;
           sObj.velocity.y = sChar.velocity.y;
-          sObj.verticalVelocity = 0;
+          if ((sObj as any).hasVerticalVelocity) sObj.verticalVelocity = 0;
         }
       }
     } else if (sChar.heldObject && clientChar.isHolding === false) {
@@ -196,7 +251,7 @@ export class ServerCharacterSync {
       }
 
       const sObj = sChar.heldObject;
-      if (sObj.consumableModule && (sObj.consumableModule.isConsumed || sObj.consumableModule.getRemainingEnergy(sObj.properties) <= 0.05)) {
+      if (!(sObj instanceof Character) && sObj.consumableModule && (sObj.consumableModule.isConsumed || sObj.consumableModule.getRemainingEnergy(sObj.properties) <= 0.05)) {
         sim.triggerObjectDeletion(sObj.id);
       } else {
         sObj.isHeld = false;

@@ -113,4 +113,190 @@ export class ClientActionDispatcher {
     };
     onDispatch(action);
   }
+
+  public static dispatchGrappleRelease(
+    onDispatch: ((action: ReliableActionCommand) => void) | undefined,
+    isReplay: boolean,
+    actPlayerId: string,
+    tick: number,
+    targetObjectId?: string | null
+  ): void {
+    if (isReplay || !onDispatch) return;
+    const action: ReliableActionCommand = {
+      actionId: `act-${actPlayerId}-grapple_release-${this.nextSeq()}-${Date.now()}`,
+      type: "grapple_release" as any,
+      tick,
+      timestamp: performance.now(),
+      playerId: actPlayerId,
+      targetObjectId: targetObjectId ?? null,
+    };
+    onDispatch(action);
+  }
+
+  public static dispatchShove(
+    onDispatch: ((action: ReliableActionCommand) => void) | undefined,
+    isReplay: boolean,
+    actPlayerId: string,
+    tick: number,
+    targetObjectId: string,
+    shoveAngle: number,
+    chargeProgress: number
+  ): void {
+    if (isReplay || !onDispatch) return;
+    const action: ReliableActionCommand = {
+      actionId: `act-${actPlayerId}-shove-${this.nextSeq()}-${Date.now()}`,
+      type: "shove" as any,
+      tick,
+      timestamp: performance.now(),
+      playerId: actPlayerId,
+      targetObjectId,
+      shoveAngle,
+      chargeProgress,
+    } as any;
+    onDispatch(action);
+  }
+
+  public static dispatchTkRelease(
+    onDispatch: ((action: ReliableActionCommand) => void) | undefined,
+    isReplay: boolean,
+    actPlayerId: string,
+    tick: number,
+    targetObjectId?: string | null
+  ): void {
+    if (isReplay || !onDispatch) return;
+    const action: ReliableActionCommand = {
+      actionId: `act-${actPlayerId}-tk_release-${this.nextSeq()}-${Date.now()}`,
+      type: "tk_release" as any,
+      tick,
+      timestamp: performance.now(),
+      playerId: actPlayerId,
+      targetObjectId: targetObjectId ?? null,
+    };
+    onDispatch(action);
+  }
+
+  public static dispatchTkFling(
+    onDispatch: ((action: ReliableActionCommand) => void) | undefined,
+    isReplay: boolean,
+    actPlayerId: string,
+    tick: number,
+    targetObjectId: string,
+    aimX: number,
+    aimY: number,
+    powerScale: number,
+    launchVel?: { vx: number; vy: number; vz: number }
+  ): void {
+    if (isReplay || !onDispatch) return;
+    const action: ReliableActionCommand = {
+      actionId: `act-${actPlayerId}-tk_fling-${this.nextSeq()}-${Date.now()}`,
+      type: "tk_fling" as any,
+      tick,
+      timestamp: performance.now(),
+      playerId: actPlayerId,
+      targetObjectId,
+      aimX,
+      aimY,
+      powerScale,
+      ...(launchVel
+        ? {
+            launchVx: launchVel.vx,
+            launchVy: launchVel.vy,
+            launchVz: launchVel.vz,
+          }
+        : {}),
+    } as any;
+    onDispatch(action);
+  }
+
+  public static dispatchVomit(
+    onDispatch: ((action: ReliableActionCommand) => void) | undefined,
+    isReplay: boolean,
+    actPlayerId: string,
+    tick: number,
+    globData: {
+      globId: string;
+      spawnX: number;
+      spawnY: number;
+      spawnZ: number;
+      vx: number;
+      vy: number;
+      vz: number;
+      expelledEnergy: number;
+      globRadius: number;
+      globMass: number;
+      color: string;
+      tag: string;
+      consumeRateWatts: number;
+    }
+  ): void {
+    if (isReplay || !onDispatch) return;
+    const action: ReliableActionCommand = {
+      actionId: `act-${actPlayerId}-vomit-${this.nextSeq()}-${Date.now()}`,
+      type: "vomit" as any,
+      tick,
+      timestamp: performance.now(),
+      playerId: actPlayerId,
+      ...globData,
+    } as any;
+    onDispatch(action);
+  }
+
+  public static dispatchFireBullet(
+    onDispatch: ((action: ReliableActionCommand) => void) | undefined,
+    isReplay: boolean,
+    actPlayerId: string,
+    tick: number,
+    shotData: {
+      bulletId: string;
+      gunObjectId: string;
+      aimX: number;
+      aimY: number;
+      x: number;
+      y: number;
+      z: number;
+      vx: number;
+      vy: number;
+      vz: number;
+      gunFacingAngle?: number;
+    }
+  ): void {
+    if (isReplay || !onDispatch) return;
+    const action: ReliableActionCommand = {
+      actionId: `act-${actPlayerId}-fire_bullet-${this.nextSeq()}-${Date.now()}`,
+      type: "fire_bullet" as any,
+      tick,
+      timestamp: performance.now(),
+      playerId: actPlayerId,
+      targetObjectId: shotData.gunObjectId,
+      aimX: shotData.aimX,
+      aimY: shotData.aimY,
+      bulletId: shotData.bulletId,
+      gunObjectId: shotData.gunObjectId,
+      x: shotData.x,
+      y: shotData.y,
+      z: shotData.z,
+      vx: shotData.vx,
+      vy: shotData.vy,
+      vz: shotData.vz,
+      gunFacingAngle: shotData.gunFacingAngle,
+    } as any;
+    onDispatch(action);
+  }
+
+  public static dispatchZeroEnergyDeath(
+    onDispatch: ((action: ReliableActionCommand) => void) | undefined,
+    isReplay: boolean,
+    actPlayerId: string,
+    tick: number
+  ): void {
+    if (isReplay || !onDispatch) return;
+    const action: ReliableActionCommand = {
+      actionId: `act-${actPlayerId}-zero_energy_death-${this.nextSeq()}-${Date.now()}`,
+      type: "zero_energy_death" as any,
+      tick,
+      timestamp: performance.now(),
+      playerId: actPlayerId,
+    };
+    onDispatch(action);
+  }
 }

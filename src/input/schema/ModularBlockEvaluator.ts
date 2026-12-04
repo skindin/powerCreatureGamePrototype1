@@ -284,6 +284,22 @@ export class ModularBlockEvaluator {
     let gunAimFacingAngle: number | null = null;
     let activeRawDragThisFrame = false;
     let isSteerCursorActive = false;
+    let releasedTkTargetId: string | null = null;
+    let releasedGrappleTargetId: string | null = null;
+    let shoveExecuted: { targetId: string; angle: number; charge: number } | null = null;
+    let firedBullet: {
+      bulletId: string;
+      gunObjectId: string;
+      aimX: number;
+      aimY: number;
+      x: number;
+      y: number;
+      z: number;
+      vx: number;
+      vy: number;
+      vz: number;
+      gunFacingAngle?: number;
+    } | null = null;
     char.isFlightAscendHeld = false;
     char.isFlightDescendHeld = false;
     char.flightAltitudeMode = "manual";
@@ -2128,6 +2144,7 @@ export class ModularBlockEvaluator {
             }
           }
           if (b.releaseTrigger?.code && char.telekineticTarget && isSlotActive(b.releaseTrigger, "down", true, b.id, "tk.release")) {
+            releasedTkTargetId = char.telekineticTarget.id;
             TelekinesisCapability.releaseTarget(char);
             (char as any)._pickupPressCode = null;
             (char as any)._throwRequiresFreshPress = false;
@@ -2157,6 +2174,7 @@ export class ModularBlockEvaluator {
             }
           }
           if (b.releaseTrigger?.code && char.grappledTarget && isSlotActive(b.releaseTrigger, "down", true, b.id, "grapple.release")) {
+            releasedGrappleTargetId = char.grappledTarget.id;
             GrappleCapability.releaseGrapple(char);
             (char as any)._pickupPressCode = null;
             (char as any)._throwRequiresFreshPress = false;
@@ -2173,7 +2191,10 @@ export class ModularBlockEvaluator {
               const angle = Math.hypot(tDx, tDy) > 0.05
                 ? Math.atan2(tDy, tDx)
                 : Math.atan2(effAim.y - char.position.y, effAim.x - char.position.x);
-              GrappleCapability.executeShove(char, angle, 1.0);
+              if (GrappleCapability.executeShove(char, angle, 1.0)) {
+                (char as any)._lastThrowRecoilTime = performance.now();
+                shoveExecuted = { targetId: target.id, angle, charge: 1.0 };
+              }
               claimSlot(b.shoveTrigger, b.id, "grapple.shove", true);
             }
           }
@@ -2750,7 +2771,10 @@ export class ModularBlockEvaluator {
                           if (rDistToAim > 0.05) {
                             char.facingAngle = Math.atan2(rAimDy, rAimDx);
                           }
-                          GrappleCapability.executeShove(char, rShoveAngle, finalCharge);
+                          if (GrappleCapability.executeShove(char, rShoveAngle, finalCharge)) {
+                            (char as any)._lastThrowRecoilTime = performance.now();
+                            shoveExecuted = { targetId: target.id, angle: rShoveAngle, charge: finalCharge };
+                          }
                           char.isChargingShove = false;
                           char.shoveChargeStartTime = null;
                           char.shoveChargeProgress = 0;
@@ -2805,7 +2829,10 @@ export class ModularBlockEvaluator {
                     const finalCharge = char.shoveChargeStartTime
                       ? Math.min(1.0, Math.max(0.0, (now - char.shoveChargeStartTime) / 700))
                       : char.shoveChargeProgress;
-                    GrappleCapability.executeShove(char, shoveAngle, finalCharge);
+                    if (GrappleCapability.executeShove(char, shoveAngle, finalCharge)) {
+                      (char as any)._lastThrowRecoilTime = performance.now();
+                      shoveExecuted = { targetId: target.id, angle: shoveAngle, charge: finalCharge };
+                    }
                     char.isChargingShove = false;
                     char.shoveChargeStartTime = null;
                     char.shoveChargeProgress = 0;
@@ -3488,6 +3515,7 @@ export class ModularBlockEvaluator {
           // Drop
           if ((execCtx.isHoldingItem || char.grappledTarget || char.telekineticTarget) && isSlotActive(b.drop, "down", true, b.id, "pickup.drop")) {
             if (char.telekineticTarget) {
+              releasedTkTargetId = char.telekineticTarget.id;
               TelekinesisCapability.releaseTarget(char);
               (char as any)._pickupPressCode = null;
               (char as any)._throwRequiresFreshPress = false;
@@ -3496,6 +3524,7 @@ export class ModularBlockEvaluator {
               (char as any)._toggledConsumeItemId = null;
               claimSlot(b.drop, b.id, "pickup.drop", true);
             } else if (char.grappledTarget) {
+              releasedGrappleTargetId = char.grappledTarget.id;
               GrappleCapability.releaseGrapple(char);
               (char as any)._pickupPressCode = null;
               (char as any)._throwRequiresFreshPress = false;
@@ -3804,7 +3833,23 @@ export class ModularBlockEvaluator {
 
             isUsingItem = true;
             (char as any).isFiringWeapon = true;
-            BulletManager.getInstance().fireBullet(char, gun, effAim, execCtx.arena, activeGunObj);
+            const shot = BulletManager.getInstance().fireBullet(char, gun, effAim, execCtx.arena, activeGunObj);
+            if (shot) {
+              (char as any)._lastThrowRecoilTime = performance.now();
+              firedBullet = {
+                bulletId: shot.id,
+                gunObjectId: activeGunObj.id,
+                aimX: effAim.x,
+                aimY: effAim.y,
+                x: shot.x,
+                y: shot.y,
+                z: shot.z,
+                vx: shot.vx,
+                vy: shot.vy,
+                vz: shot.vz,
+                gunFacingAngle: (activeGunObj as any).facingAngle ?? char.facingAngle,
+              };
+            }
             if (canFireDirectSlot && b.fireWeapon) {
               claimSlot(b.fireWeapon, b.id, "gun.fire", false);
             } else if (tkObjCtrlSlot) {
@@ -4417,6 +4462,26 @@ export class ModularBlockEvaluator {
       lockedAimPos: null,
       aimLockDelta: 0,
       facingAngle: char.facingAngle ?? 0,
+      locomotionMode: char.locomotionMode,
+      isBraking: Boolean(char.isBraking),
+      flightEnabled: char.flightModule ? Boolean(char.flightModule.enabled) : undefined,
+      isFlightAscendHeld: Boolean(char.isFlightAscendHeld),
+      isFlightDescendHeld: Boolean(char.isFlightDescendHeld),
+      hasFlightControlBlock: Boolean(char.hasFlightControlBlock),
+      flightAltitudeMode: char.flightAltitudeMode,
+      flightCoastHeight: char.flightCoastHeight,
+      tkElevationMode: char.tkElevationMode,
+      tkFloatHeight: char.tkFloatHeight,
+      tkIsGroundedHold: char.telekinesisModule ? Boolean(char.telekinesisModule.isGroundedHold) : undefined,
+      tkTargetHoldZ: char.telekinesisModule ? char.telekinesisModule.targetHoldZ : undefined,
+      isTelekineticObjectControl: Boolean(isTkObjectControlNow || wasTkObjectControlActive),
+      isTelekineticElevationControl: Boolean(isTkElevationControlNow || wasTkElevationControlActive),
+      tkFrozenX: char.telekineticFrozenPos?.x,
+      tkFrozenY: char.telekineticFrozenPos?.y,
+      releasedTkTargetId,
+      releasedGrappleTargetId,
+      shoveExecuted,
+      firedBullet,
       ...(kLaunchVel
         ? {
           launchVx: kLaunchVel.vx,

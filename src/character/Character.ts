@@ -305,6 +305,9 @@ export class Character extends GameObject {
   }
   public visualSpriteRadius?: number = 0.4;
   public onSpawnWorldObject?: (obj: GameObject) => void;
+  public onVomitExecuted?: (glob: GameObject, expelledEnergy: number) => void;
+  public onZeroEnergyDeath?: () => void;
+  public onRespawnPrefabSelected?: (prefabId: string, respawnPos: { x: number; y: number; z: number }) => void;
 
   /**
    * Currently active modal or stage state set by custom control schemes (defaults to immutable "none").
@@ -742,6 +745,8 @@ export class Character extends GameObject {
     const glob = VomitCapability.executeVomit(this, objects, arena, aimAngleOverride);
     if (glob) {
       EnergyGrowthCapability.tick(this);
+      const expelledEnergy = glob.consumableModule ? glob.consumableModule.getTotalEnergy(glob.properties) : 0;
+      this.onVomitExecuted?.(glob, expelledEnergy);
     }
     return glob;
   }
@@ -1257,7 +1262,13 @@ export class Character extends GameObject {
     this.knockbackUntilTime = 0;
 
     // For active local players, delay 1.2s and open the Character Selection Window
-    if (!this.isDummy && this.controllerType !== "none" && typeof window !== "undefined") {
+    const isLocalControlled =
+      !this.isDummy &&
+      this.controllerType === "local" &&
+      this.role !== "remote_player" &&
+      !(this as any).isRemotePlayer &&
+      !(this as any).isServerEntity;
+    if (isLocalControlled && typeof window !== "undefined") {
       this.isDying = true;
       const persistentColor = this.playerColor || this.color;
       setTimeout(async () => {
@@ -1277,8 +1288,9 @@ export class Character extends GameObject {
                 const config = serializeCharacter(prefab.archetype);
                 applyCharacterConfig(this, config);
                 this.prefabId = chosenPrefabId;
-                if (prefab.controlSchema) {
-                  this.controlSchema = JSON.parse(JSON.stringify(prefab.controlSchema));
+                const schemaToApply = prefab.controlSchema || prefab.archetype.controlSchema;
+                if (schemaToApply) {
+                  this.controlSchema = JSON.parse(JSON.stringify(schemaToApply));
                 }
               }
               if (persistentColor) {
@@ -1287,6 +1299,11 @@ export class Character extends GameObject {
               }
               this.isDying = false;
               this.performRespawn(_arena, explicitPos);
+              this.onRespawnPrefabSelected?.(chosenPrefabId, {
+                x: this.position.x,
+                y: this.position.y,
+                z: this.position.z,
+              });
             },
           });
         } catch {

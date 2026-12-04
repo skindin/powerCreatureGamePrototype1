@@ -735,9 +735,12 @@ class MotionIntegrator {
             entity.rollModule.lastContactRadius = 0;
           }
           const impactVz = Math.abs(entity.verticalVelocity);
-          const isThreat = Boolean((entity.isUnderKnockback || entity.isInFlight) && !entity.grappledBy);
+          const fullSpeed = Math.hypot(entity.velocity.x, entity.velocity.y, impactVz);
+          const isThreat = Boolean(
+            (entity.isUnderKnockback || entity.isInFlight) && !entity.grappledBy && (!entity.isCharacter || impactVz > 1 && fullSpeed > 2.5)
+          );
           const kSelf = isThreat ? 1 : entity.damageSolverModule ? Math.max(0, Math.min(1, entity.damageSolverModule.getSelfImpactWeight(entity.properties))) : 0;
-          const impactSpeed = isThreat ? Math.hypot(entity.velocity.x, entity.velocity.y, impactVz) : impactVz;
+          const impactSpeed = isThreat ? fullSpeed : impactVz;
           const effectiveSpeed = impactSpeed * kSelf;
           if (effectiveSpeed > 0.01) {
             const bMod = entity.hasBounce && entity.bounceMod !== null ? entity.bounceMod : entity.isCharacter ? 0.2 : 0;
@@ -754,8 +757,9 @@ class MotionIntegrator {
             }
           }
           const landingHorizSpeed = Math.hypot(entity.velocity.x, entity.velocity.y);
-          if (entity.isInFlight && landingHorizSpeed < 0.25) {
+          if ((entity.isInFlight || entity.originalThrower) && landingHorizSpeed < 0.25) {
             entity.isInFlight = false;
+            entity.originalThrower = null;
           }
           const bounceThreshold = Math.max(0.25, 1.25 * arena2.gravity * dt);
           if ((!entity.isCharacter || entity.rollMovementModule) && entity.hasVerticalBounce && entity.bounceMod !== null && entity.bounceMod > 0 && Math.abs(entity.verticalVelocity) > bounceThreshold) {
@@ -1146,10 +1150,10 @@ const _GameObject = class _GameObject {
     return 0;
   }
   /**
-   * Returns whether this object has a primary item ability when held by a creature.
-   * Any consumable object has a primary item ability.
+   * Returns whether this object ITSELF has a primary item ability when held by a creature
+   * (never delegates to objects carried by a Character subclass).
    */
-  hasPrimaryItemAbility() {
+  hasOwnPrimaryItemAbility() {
     if (this.gunModule && this.gunModule.enabled) {
       return true;
     }
@@ -1157,6 +1161,13 @@ const _GameObject = class _GameObject {
       return true;
     }
     return false;
+  }
+  /**
+   * Returns whether this object has a primary item ability when held by a creature.
+   * Any consumable object has a primary item ability.
+   */
+  hasPrimaryItemAbility() {
+    return this.hasOwnPrimaryItemAbility();
   }
   /**
    * Returns the primary item ability type of this object.
@@ -1419,7 +1430,7 @@ const _GameObject = class _GameObject {
       }
     }
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.y);
-    if (this.isInFlight && (this.isRestingOnSurface && horizSpeed < 0.25 || this.isHeld)) {
+    if ((this.isInFlight || this.originalThrower) && (this.isRestingOnSurface && horizSpeed < 0.25 || this.isHeld)) {
       this.isInFlight = false;
       this.originalThrower = null;
     }
@@ -1589,7 +1600,7 @@ const _GameObject = class _GameObject {
         }
       } else {
         const stepSize = 0.01;
-        const numSteps = Math.max(1, Math.ceil(moveDist / stepSize));
+        const numSteps = Math.min(2e3, Math.max(1, Math.ceil(moveDist / stepSize)));
         const stepDx = deltaX / numSteps;
         const stepDy = deltaY / numSteps;
         let currentWall = this.standingWall ?? (isStandingOnWallTop ? arena2.getSupportingWall(this.position.x, this.position.y, supportRadius) : null);
@@ -1806,7 +1817,9 @@ const _GameObject = class _GameObject {
     }
     const bMod = this.hasBounce && this.bounceMod !== null ? this.bounceMod : this.isCharacter ? 0.2 : 0;
     const absorbedFraction = Math.max(0, 1 - Math.min(1, bMod * bMod));
-    const isThreat = Boolean(this.isUnderKnockback || this.isInFlight || this.originalThrower || this.lastThrower);
+    const isThreat = Boolean(
+      (this.isUnderKnockback || this.isInFlight) && !this.grappledBy && (!this.isCharacter || impactSpeed > 2.5)
+    );
     const kSelf = isThreat ? 1 : this.damageSolverModule ? Math.max(0, Math.min(1, this.damageSolverModule.getSelfImpactWeight(this.properties))) : 0;
     const effectiveSpeed = impactSpeed * kSelf;
     const shockDeceleration = effectiveSpeed * 60 * absorbedFraction;
@@ -2407,7 +2420,7 @@ class PickupModule {
    * to be within a single pickup range.
    */
   isObjectInReach(character, obj, wallHeight = 1) {
-    if (!this.enabled || obj === character || obj.isHeld) return false;
+    if (!this.enabled || obj === character || obj.isHeld || character.wouldCreateHoldCycle(obj)) return false;
     if (obj.lastThrower === character) return false;
     if (obj.isCharacter) {
       const targetMass = obj.hasMass ? obj.mass : 0.5;
@@ -2459,6 +2472,7 @@ class PickupModule {
   pickup(character, target) {
     if (!this.enabled) return false;
     if (character.heldObject) return false;
+    if (target === character || target.isHeld || character.wouldCreateHoldCycle(target)) return false;
     if (this.consumesEnergy) {
       const pool = character.energyPool;
       if (pool) {
@@ -2488,6 +2502,7 @@ class PickupModule {
       character.verticalVelocity += target.verticalVelocity * momentumRatio;
     }
     character.heldObject = target;
+    if (character.heldObject !== target) return false;
     target.wakeUp();
     target.isHeld = true;
     target.heldBy = character;
@@ -3963,18 +3978,7 @@ const _HealthModule = class _HealthModule {
     this._currentTick++;
     if (this.getCurrentHp(registry) <= 1e-4) {
       if (isOnline) {
-        if (character.heldObject) {
-          const dropPos = arena2 ? character.calculateHeldObjectPosition(arena2) : { ...character.position };
-          character.heldObject.position.x = dropPos.x;
-          character.heldObject.position.y = dropPos.y;
-          character.heldObject.position.z = dropPos.z;
-          character.heldObject.velocity.x = 0;
-          character.heldObject.velocity.y = 0;
-          character.heldObject.verticalVelocity = 0;
-          character.heldObject.isHeld = false;
-          character.heldObject.heldBy = null;
-          character.heldObject = null;
-        }
+        character.releaseAllGrabs(arena2);
         character.isAwaitingRespawn = true;
         character.hasDiedAwaitingNewPickup = true;
       } else {
@@ -6534,17 +6538,23 @@ class ThrowCapability {
     return null;
   }
   static syncHeldObjectTransform(char, arena2) {
-    if (char.heldObject) {
-      if (char.heldObject.facingAngle !== void 0) {
-        delete char.heldObject.facingAngle;
+    const visited = /* @__PURE__ */ new Set([char]);
+    let carrier = char;
+    while (carrier && carrier.heldObject) {
+      const held = carrier.heldObject;
+      if (visited.has(held)) break;
+      visited.add(held);
+      if (!held.isCharacter && held.facingAngle !== void 0) {
+        delete held.facingAngle;
       }
-      const heldPos = ThrowCapability.calculateHeldObjectPosition(char, arena2);
-      char.heldObject.position.x = heldPos.x;
-      char.heldObject.position.y = heldPos.y;
-      char.heldObject.position.z = heldPos.z;
-      char.heldObject.velocity.x = char.velocity.x;
-      char.heldObject.velocity.y = char.velocity.y;
-      char.heldObject.verticalVelocity = 0;
+      const heldPos = ThrowCapability.calculateHeldObjectPosition(carrier, arena2);
+      held.position.x = heldPos.x;
+      held.position.y = heldPos.y;
+      held.position.z = heldPos.z;
+      held.velocity.x = carrier.velocity.x;
+      held.velocity.y = carrier.velocity.y;
+      held.verticalVelocity = 0;
+      carrier = held.isCharacter ? held : null;
     }
   }
   static updateTrajectoryPreview(char, isAimingInput, aimTargetPos, canAimThrow, isLaserModeActive, arena2, entities, autoLock = false, lockedAimPos = null, aimLockDelta = 0) {
@@ -8853,6 +8863,7 @@ const _VomitCapability = class _VomitCapability {
       color: mod.globColor || "#84cc16"
     });
     glob.isRuntimeSpawned = true;
+    glob._localCreatedAtMs = Date.now();
     if (glob.bounceModule) {
       glob.bounceModule.verticalBounce = true;
     }
@@ -8917,6 +8928,94 @@ const _VomitCapability = class _VomitCapability {
         char.walkingModule.wasMovingLastTick = false;
       }
       char._lastThrowRecoilTime = performance.now();
+    }
+    return glob;
+  }
+  static spawnAuthoritativeGlob(char, params, objects2, arena2) {
+    var _a;
+    const mod = char.vomitModule;
+    if (char.energyPool && char.energyPool.enabled) {
+      const curEnergy = char.energyPool.getCurrentEnergy(char.properties);
+      const newEnergy = Math.max(0, curEnergy - params.expelledEnergy);
+      char.energyPool.currentEnergyProp.set(newEnergy, char.properties);
+      char.energyPool.recordInstantConsumption("vomit", params.expelledEnergy);
+    }
+    const glob = new GameObject({
+      id: params.globId,
+      name: `Vomit Glob (${Math.round(params.expelledEnergy)}J)`,
+      position: { x: params.spawnX, y: params.spawnY, z: params.spawnZ },
+      velocity: { x: params.vx, y: params.vy },
+      verticalVelocity: params.vz,
+      hasVerticalVelocity: true,
+      mass: params.globMass,
+      staticGroundFrictionMod: 0.42,
+      dynamicGroundFrictionMod: 0.42,
+      bounceMod: 0.25,
+      rollModule: new RollModule({ rollResistance: 0.25, enabled: true }),
+      hasGravity: true,
+      hasVerticalPosition: true,
+      colliderRadius: params.globRadius,
+      color: params.color || (mod == null ? void 0 : mod.globColor) || "#84cc16"
+    });
+    glob.isRuntimeSpawned = true;
+    glob._localCreatedAtMs = Date.now();
+    if (glob.bounceModule) {
+      glob.bounceModule.verticalBounce = true;
+    }
+    glob.consumableModule = new ConsumableModule({
+      tag: params.tag || (mod == null ? void 0 : mod.consumableTag) || "food",
+      totalEnergyJoules: params.expelledEnergy,
+      remainingEnergyJoules: params.expelledEnergy,
+      consumeRateWatts: params.consumeRateWatts || (mod == null ? void 0 : mod.consumeRateWatts) || 1e3,
+      minScaleFloor: 0.4,
+      minRadiusFloor: 0.12,
+      enabled: true
+    });
+    glob.consumableModule.initialColliderRadius = params.globRadius;
+    glob.lastThrower = char;
+    glob.originalThrower = char;
+    glob.isInFlight = true;
+    glob.wakeUp();
+    glob.thrownByCharacter = char;
+    glob.throwGraceTimer = 0.18;
+    if (glob.hasFriction && glob.rollModule && glob.rollModule.enabled) {
+      const R = params.globRadius > 0 ? params.globRadius : 0.22;
+      glob.rollModule.angularVelocity.y = params.vx / R;
+      glob.rollModule.angularVelocity.x = -params.vy / R;
+    }
+    if (Array.isArray(objects2) && !objects2.includes(glob)) {
+      objects2.push(glob);
+    }
+    const arenaEntities = arena2 == null ? void 0 : arena2.entities;
+    if (Array.isArray(arenaEntities) && !arenaEntities.includes(glob)) {
+      arenaEntities.push(glob);
+    }
+    (_a = char.onSpawnWorldObject) == null ? void 0 : _a.call(char, glob);
+    if (mod) {
+      const recoilMult = mod.getRecoilMultiplier(char.properties);
+      if (recoilMult > 0) {
+        const horizSpeed = Math.hypot(params.vx, params.vy);
+        const dirX = horizSpeed > 1e-3 ? params.vx / horizSpeed : Math.cos(char.facingAngle ?? 0);
+        const dirY = horizSpeed > 1e-3 ? params.vy / horizSpeed : Math.sin(char.facingAngle ?? 0);
+        const charMass = Math.max(0.25, char.mass);
+        const effectiveGlobMass = Math.max(params.globMass, params.expelledEnergy / 1e3 * 0.45);
+        const actual3DSpeed = Math.hypot(params.vx, params.vy, params.vz);
+        const effectiveJetSpeed = Math.max(actual3DSpeed, mod.getLaunchSpeed(char.properties) * 0.8);
+        const recoilDeltaV = effectiveGlobMass * effectiveJetSpeed * recoilMult / charMass;
+        const fwdDot = char.velocity.x * dirX + char.velocity.y * dirY;
+        if (fwdDot > 0) {
+          char.velocity.x -= dirX * fwdDot * 0.75;
+          char.velocity.y -= dirY * fwdDot * 0.75;
+        }
+        char.velocity.x -= dirX * recoilDeltaV;
+        char.velocity.y -= dirY * recoilDeltaV;
+        if (char.isAboveGround) {
+          const recoilRatio = effectiveGlobMass * recoilMult / charMass;
+          const deltaVz = params.vz - char.verticalVelocity;
+          char.verticalVelocity -= deltaVz * recoilRatio * 0.5;
+        }
+        char._lastThrowRecoilTime = performance.now();
+      }
     }
     return glob;
   }
@@ -9354,7 +9453,18 @@ class GrappleCapability {
     const effShoveSpeed = shoveSpeed * speedScale;
     const effRecoilSpeed = recoilSpeed * speedScale;
     character.activeTrajectory = null;
+    const wasHeldByTarget = Boolean(character.isHeld && character.heldBy === target);
     GrappleCapability.releaseGrapple(character);
+    if (wasHeldByTarget) {
+      const holder = target;
+      if (typeof holder.unhold === "function") {
+        holder.unhold();
+      } else {
+        holder.heldObject = null;
+        character.isHeld = false;
+        character.heldBy = null;
+      }
+    }
     target.velocity.x += dirX * effShoveSpeed;
     target.velocity.y += dirY * effShoveSpeed;
     target.wakeUp();
@@ -9373,6 +9483,10 @@ class GrappleCapability {
     target.knockbackUntilTime = 0;
     target.lastThrower = null;
     target.originalThrower = null;
+    if (target === character) {
+      GrappleCapability.releaseGrapple(character);
+      return;
+    }
     if (target.isHeld && target.heldBy !== character) {
       GrappleCapability.releaseGrapple(character);
       return;
@@ -9380,6 +9494,9 @@ class GrappleCapability {
     if (target.isDying) {
       GrappleCapability.releaseGrapple(character);
       return;
+    }
+    if (!target.grappledBy) {
+      target.grappledBy = character;
     }
     const reach = character.grappleModule ? character.grappleModule.grappleReachProp.get(character.properties) : 1.3;
     const breakoutRatio = character.grappleModule ? character.grappleModule.breakoutDistanceRatioProp.get(character.properties) : 1.4;
@@ -9392,8 +9509,21 @@ class GrappleCapability {
       GrappleCapability.releaseGrapple(character);
       return;
     }
-    if (dist > reach && dist > 1e-3) {
-      const overExtension = dist - reach;
+    if (character.isHeld && character.heldBy === target) {
+      return;
+    }
+    const isMutualGrapple = target.grappledTarget === character;
+    let effectiveReach = reach;
+    if (isMutualGrapple) {
+      const otherReach = target.grappleModule ? target.grappleModule.grappleReachProp.get(target.properties) : 1.3;
+      effectiveReach = Math.min(reach, otherReach);
+      const isPrimaryLeashOwner = reach < otherReach - 1e-6 || Math.abs(reach - otherReach) <= 1e-6 && character.id < target.id;
+      if (!isPrimaryLeashOwner) {
+        return;
+      }
+    }
+    if (dist > effectiveReach && dist > 1e-3) {
+      const overExtension = dist - effectiveReach;
       const nx = dx / dist;
       const ny = dy / dist;
       const charMass = Math.max(0.2, character.hasMass ? character.mass : 1.2);
@@ -9412,11 +9542,11 @@ class GrappleCapability {
       const separatingSpeed = relVx * nx + relVy * ny;
       if (separatingSpeed > 0) {
         const restitution = 0;
-        const impulse = (1 + restitution) * separatingSpeed / invSum;
-        character.velocity.x += nx * impulse * fractionChar;
-        character.velocity.y += ny * impulse * fractionChar;
-        target.velocity.x -= nx * impulse * fractionTarget;
-        target.velocity.y -= ny * impulse * fractionTarget;
+        const deltaV = (1 + restitution) * separatingSpeed;
+        character.velocity.x += nx * deltaV * fractionChar;
+        character.velocity.y += ny * deltaV * fractionChar;
+        target.velocity.x -= nx * deltaV * fractionTarget;
+        target.velocity.y -= ny * deltaV * fractionTarget;
       }
     }
   }
@@ -9737,6 +9867,11 @@ class FlightCapability {
     const canSustainHover = isAnchoredNow && actualAz > 0.01 && (!checksEnergy || hoverScale > 1e-4 || extraScale > 1e-4);
     const hasFlightPower = !checksEnergy || hoverScale > 1e-4 || extraScale > 1e-4 || plan.rawDemandedWatts <= 0.01;
     mod.isActivelyFlying = Boolean(isAnchoredNow && hasFlightPower && (isAirborne || plan.isFlyingActive && actualAz > 0.01));
+    if (mod.isActivelyFlying && !char.isUnderKnockback) {
+      char.isInFlight = false;
+      char.originalThrower = null;
+      char.lastThrower = null;
+    }
     if (instability > 1e-3 && isAirborne && canSustainHover) {
       mod.oscillationPhase += safeDt * (1.25 + instability * 1.15);
       const p = mod.oscillationPhase;
@@ -10321,7 +10456,7 @@ class TelekinesisCapability {
 }
 class ZeroEnergyDeathCapability {
   static tick(char, arena2) {
-    var _a, _b;
+    var _a;
     if (!char.zeroEnergyDeathModule || !char.zeroEnergyDeathModule.enabled) {
       return false;
     }
@@ -10331,14 +10466,11 @@ class ZeroEnergyDeathCapability {
     if (!char.energyPool || !char.energyPool.enabled || char.energyPool.infiniteEnergy) {
       return false;
     }
-    if ((_a = char.healthModule) == null ? void 0 : _a.isServerAuthoritativeOnly) {
-      return false;
-    }
     const curEnergy = char.energyPool.getCurrentEnergy(char.properties);
     if (curEnergy > 1e-4) {
       return false;
     }
-    if (char.healthModule && char.healthModule.enabled) {
+    if (char.healthModule && char.healthModule.enabled && !char.healthModule.isServerAuthoritativeOnly) {
       const curHp = Math.max(0, char.healthModule.getCurrentHp(char.properties));
       char.healthModule.takeDamage(Math.max(1, curHp + 1), char.properties, {
         id: "zero_energy_death",
@@ -10351,24 +10483,10 @@ class ZeroEnergyDeathCapability {
     }
     const isOnline = char._isInOnlineMode === true;
     if (isOnline) {
-      if (char.heldObject) {
-        const dropPos = arena2 ? char.calculateHeldObjectPosition(arena2) : { ...char.position };
-        char.heldObject.position.x = dropPos.x;
-        char.heldObject.position.y = dropPos.y;
-        char.heldObject.position.z = dropPos.z;
-        char.heldObject.velocity.x = 0;
-        char.heldObject.velocity.y = 0;
-        char.heldObject.verticalVelocity = 0;
-        char.heldObject.isHeld = false;
-        char.heldObject.heldBy = null;
-        char.heldObject = null;
-      }
-      if (char.telekineticTarget) {
-        (_b = char.telekinesisModule) == null ? void 0 : _b.release(char);
-        char.telekineticTarget = null;
-      }
+      char.releaseAllGrabs(arena2);
       char.isAwaitingRespawn = true;
       char.hasDiedAwaitingNewPickup = true;
+      (_a = char.onZeroEnergyDeath) == null ? void 0 : _a.call(char);
     } else {
       char.dieAndRespawn(arena2);
     }
@@ -10507,6 +10625,9 @@ class Character extends GameObject {
     __publicField(this, "flightCoastHeight", 1.5);
     __publicField(this, "visualSpriteRadius", 0.4);
     __publicField(this, "onSpawnWorldObject");
+    __publicField(this, "onVomitExecuted");
+    __publicField(this, "onZeroEnergyDeath");
+    __publicField(this, "onRespawnPrefabSelected");
     /**
      * Currently active modal or stage state set by custom control schemes (defaults to immutable "none").
      */
@@ -10611,6 +10732,9 @@ class Character extends GameObject {
     return this._heldObject;
   }
   set heldObject(obj) {
+    if (obj && (obj === this || this.wouldCreateHoldCycle(obj))) {
+      return;
+    }
     if (this._heldObject && this._heldObject !== obj) {
       this._heldObject.isHeld = false;
       if (this._heldObject.heldBy === this) {
@@ -10624,6 +10748,19 @@ class Character extends GameObject {
       this.hasDiedAwaitingNewPickup = false;
     }
   }
+  /**
+   * Returns true if holding `target` would create a self-hold or circular `heldObject` chain.
+   */
+  wouldCreateHoldCycle(target) {
+    if (target === this) return true;
+    const visited = /* @__PURE__ */ new Set([this]);
+    let cursor = target;
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor);
+      cursor = cursor instanceof Character ? cursor.heldObject : null;
+    }
+    return cursor === this;
+  }
   setSprinting(sprint) {
     var _a;
     if (this.isSprinting !== sprint) {
@@ -10636,8 +10773,7 @@ class Character extends GameObject {
    */
   get mass() {
     const base = this.hasMass && this.rigidbodyModule ? this.rigidbodyModule.massProp.get(this.properties) : 0;
-    const carried = this.heldObject && this.heldObject.hasMass ? this.heldObject.mass : 0;
-    return base + carried;
+    return base + this.carriedMass;
   }
   set mass(val) {
     this.baseMass = Math.max(0.1, val);
@@ -10646,7 +10782,21 @@ class Character extends GameObject {
     }
   }
   get carriedMass() {
-    return this.heldObject && this.heldObject.hasMass ? this.heldObject.mass : 0;
+    const visited = /* @__PURE__ */ new Set([this]);
+    let total = 0;
+    let cursor = this._heldObject;
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor);
+      if (cursor.hasMass) {
+        if (cursor instanceof Character) {
+          total += cursor.rigidbodyModule ? cursor.rigidbodyModule.massProp.get(cursor.properties) : 0;
+        } else {
+          total += cursor.mass;
+        }
+      }
+      cursor = cursor instanceof Character ? cursor.heldObject : null;
+    }
+    return total;
   }
   get hangDistance() {
     return this.wallEdgeAssistModule ? this.wallEdgeAssistModule.hangDistanceProp.get(this.properties) : 0.1;
@@ -10786,7 +10936,7 @@ class Character extends GameObject {
     var _a, _b;
     const target = this.heldObject || this.grappledTarget || this.telekineticTarget;
     if (!target) return false;
-    if ((_a = target.hasPrimaryItemAbility) == null ? void 0 : _a.call(target)) {
+    if ((_a = target.hasOwnPrimaryItemAbility) == null ? void 0 : _a.call(target)) {
       const type = (_b = target.getPrimaryItemAbilityType) == null ? void 0 : _b.call(target);
       if (type === "consume") {
         return this.canConsumeHeldObject();
@@ -10802,7 +10952,7 @@ class Character extends GameObject {
     var _a, _b;
     const target = this.heldObject || this.grappledTarget || this.telekineticTarget;
     if (!target) return false;
-    if ((_a = target.hasPrimaryItemAbility) == null ? void 0 : _a.call(target)) {
+    if ((_a = target.hasOwnPrimaryItemAbility) == null ? void 0 : _a.call(target)) {
       const type = (_b = target.getPrimaryItemAbilityType) == null ? void 0 : _b.call(target);
       if (type === "consume") {
         return this.consumeModule ? !this.consumeModule.involvesDirection : true;
@@ -10827,7 +10977,7 @@ class Character extends GameObject {
     var _a;
     const target = this.heldObject || this.grappledTarget || this.telekineticTarget;
     if (!target) return false;
-    if ((_a = target.hasPrimaryItemAbility) == null ? void 0 : _a.call(target)) {
+    if ((_a = target.hasOwnPrimaryItemAbility) == null ? void 0 : _a.call(target)) {
       const res = target.usePrimaryItemAbility(dt, this, objects2, arena2);
       if (res.success && res.watts !== void 0) {
         this.eatRateWatts = res.watts;
@@ -10887,8 +11037,12 @@ class Character extends GameObject {
     if (!this.grappledTarget || this.heldObject) return;
     if (!this.pickupModule || !this.pickupModule.enabled) return;
     const obj = this.grappledTarget;
+    if (obj === this || obj.isHeld || this.wouldCreateHoldCycle(obj)) {
+      return;
+    }
     GrappleCapability.releaseGrapple(this);
     this.heldObject = obj;
+    if (this.heldObject !== obj) return;
     obj.isHeld = true;
     obj.heldBy = this;
     obj.velocity.x = 0;
@@ -10935,9 +11089,12 @@ class Character extends GameObject {
    * Attempts to execute a projectile vomit burst in the specified or current facing direction.
    */
   vomit(objects2, arena2, aimAngleOverride) {
+    var _a;
     const glob = VomitCapability.executeVomit(this, objects2, arena2, aimAngleOverride);
     if (glob) {
       EnergyGrowthCapability.tick(this);
+      const expelledEnergy = glob.consumableModule ? glob.consumableModule.getTotalEnergy(glob.properties) : 0;
+      (_a = this.onVomitExecuted) == null ? void 0 : _a.call(this, glob, expelledEnergy);
     }
     return glob;
   }
@@ -10995,6 +11152,10 @@ class Character extends GameObject {
     this.isActivelyWalking = false;
     this.isClimbing = false;
     this.isClimbInputHeld = false;
+    this.isInFlight = false;
+    this.lastThrower = null;
+    this.originalThrower = null;
+    this.knockbackUntilTime = 0;
     this.setSprinting(false);
     this.isFlightAscendHeld = false;
     this.isFlightDescendHeld = false;
@@ -11018,6 +11179,7 @@ class Character extends GameObject {
     this.activeTrajectory = null;
     this._prevSteerCursorActive = false;
     this._throwRequiresFreshPress = false;
+    this.releaseAllGrabs();
     if (this.walkingModule) {
       this.walkingModule.isBrakingPlanned = false;
       this.walkingModule.wasMovingLastTick = false;
@@ -11113,11 +11275,19 @@ class Character extends GameObject {
       if (this.energyPool && this.energyPool.enabled) {
         this.energyPool.beginTick();
       }
+      const tkAim2 = this.telekineticAimPos ?? aimTargetPos;
+      TelekinesisCapability.registerDemand(this, tkAim2, dt, arena2);
+      TelekinesisCapability.actuate(this, tkAim2, dt, arena2);
       LaserCapability.actuate(this, dt, arena2);
       MeleeCapability.actuate(this, arena2);
+      GrappleCapability.updateGrapple(this, dt, arena2);
+      if (this.isChargingShove && this.grappledTarget) {
+        GrappleCapability.updateShoveTrajectoryPreview(this, arena2, aimTargetPos);
+      }
       if (this.energyPool && this.energyPool.enabled) {
         this.energyPool.update(dt, this.properties);
       }
+      ThrowCapability.syncHeldObjectTransform(this, arena2);
       if (!this.isHeld) {
         this.updatePosition(dt, arena2);
       }
@@ -11217,7 +11387,7 @@ class Character extends GameObject {
     EnergyGrowthCapability.tick(this);
     if (this.heldObject && !GrappleCapability.canHold(this, this.heldObject)) {
       this.transitionHeldToGrapple(arena2);
-    } else if (this.grappledTarget && !this.heldObject && GrappleCapability.canLift(this, this.grappledTarget)) {
+    } else if (this.grappledTarget && !this.heldObject && !this.grappledTarget.isHeld && !this.wouldCreateHoldCycle(this.grappledTarget) && GrappleCapability.canLift(this, this.grappledTarget)) {
       this.transitionGrappleToHeld(arena2);
     }
     const canAimThrow = Boolean(isAimingInput || this.isAimingTrajectory);
@@ -11272,35 +11442,68 @@ class Character extends GameObject {
     }
   }
   /**
-   * Primary entry point for dying and respawning.
+   * Releases all outgoing and incoming grabs (heldObject, grappledTarget, telekineticTarget,
+   * heldBy, grappledBy, telekinesedBy) and clears item-use state. Used on death, prefab switch, and respawn.
    */
-  dieAndRespawn(_arena, explicitPos) {
-    if (this.isDying) return;
+  releaseAllGrabs(arena2) {
     if (this.heldObject) {
-      if (_arena) {
-        const dropPos = this.calculateHeldObjectPosition(_arena);
-        this.heldObject.position.x = dropPos.x;
-        this.heldObject.position.y = dropPos.y;
-        this.heldObject.position.z = dropPos.z;
-      } else {
-        this.heldObject.position.x = this.position.x;
-        this.heldObject.position.y = this.position.y;
-        this.heldObject.position.z = this.position.z;
-      }
-      this.heldObject.velocity.x = 0;
-      this.heldObject.velocity.y = 0;
-      this.heldObject.verticalVelocity = 0;
-      this.heldObject.isHeld = false;
-      this.heldObject.heldBy = null;
+      const held = this.heldObject;
+      const dropPos = arena2 ? this.calculateHeldObjectPosition(arena2) : { x: this.position.x, y: this.position.y, z: this.position.z };
+      held.position.x = dropPos.x;
+      held.position.y = dropPos.y;
+      held.position.z = dropPos.z;
+      held.velocity.x = 0;
+      held.velocity.y = 0;
+      held.verticalVelocity = 0;
+      held.wakeUp();
+      held.isHeld = false;
+      held.heldBy = null;
       this.heldObject = null;
+    }
+    if (this.grappledTarget) {
+      GrappleCapability.releaseGrapple(this);
     }
     if (this.telekineticTarget) {
       TelekinesisCapability.releaseTarget(this);
     }
+    if (this.isHeld || this.heldBy) {
+      if (this.heldBy instanceof Character && this.heldBy.heldObject === this) {
+        this.heldBy.heldObject = null;
+      }
+      this.isHeld = false;
+      this.heldBy = null;
+    }
+    if (this.grappledBy) {
+      GrappleCapability.releaseGrapple(this.grappledBy);
+      this.grappledBy = null;
+    }
+    if (this.telekinesedBy) {
+      TelekinesisCapability.releaseTarget(this.telekinesedBy);
+      this.telekinesedBy = null;
+    }
+    this.isUsingItem = false;
+    this.eatRateWatts = 0;
+    this.activeTrajectory = null;
+    this._pendingConsumeAfterGrab = false;
+    this._pendingConsumeTargetId = null;
+    this._isConsumeToggledOn = false;
+    this._toggledConsumeItemId = null;
+  }
+  /**
+   * Primary entry point for dying and respawning.
+   */
+  dieAndRespawn(_arena, explicitPos) {
+    if (this.isDying) return;
+    this.releaseAllGrabs(_arena);
     this.hasDiedAwaitingNewPickup = true;
     this.velocity = { x: 0, y: 0 };
     this.verticalVelocity = 0;
-    if (!this.isDummy && this.controllerType !== "none" && typeof window !== "undefined") {
+    this.isInFlight = false;
+    this.lastThrower = null;
+    this.originalThrower = null;
+    this.knockbackUntilTime = 0;
+    const isLocalControlled = !this.isDummy && this.controllerType === "local" && this.role !== "remote_player" && !this.isRemotePlayer && !this.isServerEntity;
+    if (isLocalControlled && typeof window !== "undefined") {
       this.isDying = true;
       const persistentColor = this.playerColor || this.color;
       setTimeout(async () => {
@@ -11313,14 +11516,16 @@ class Character extends GameObject {
             playerId: this.playerId,
             initialPrefabId: this.prefabId ?? void 0,
             onSelect: (chosenPrefabId) => {
+              var _a;
               this.resetTransientControlState();
               const prefab = prefabManager2.get(chosenPrefabId);
               if (prefab && prefab.archetype instanceof Character) {
                 const config = serializeCharacter2(prefab.archetype);
                 applyCharacterConfig2(this, config);
                 this.prefabId = chosenPrefabId;
-                if (prefab.controlSchema) {
-                  this.controlSchema = JSON.parse(JSON.stringify(prefab.controlSchema));
+                const schemaToApply = prefab.controlSchema || prefab.archetype.controlSchema;
+                if (schemaToApply) {
+                  this.controlSchema = JSON.parse(JSON.stringify(schemaToApply));
                 }
               }
               if (persistentColor) {
@@ -11329,6 +11534,11 @@ class Character extends GameObject {
               }
               this.isDying = false;
               this.performRespawn(_arena, explicitPos);
+              (_a = this.onRespawnPrefabSelected) == null ? void 0 : _a.call(this, chosenPrefabId, {
+                x: this.position.x,
+                y: this.position.y,
+                z: this.position.z
+              });
             }
           });
         } catch {
@@ -11346,6 +11556,9 @@ class Character extends GameObject {
   }
   performRespawn(_arena, explicitPos) {
     var _a;
+    this.releaseAllGrabs(_arena);
+    this.hasDiedAwaitingNewPickup = true;
+    this._justRespawnedSuppressGrab = true;
     if (this.playerColor) {
       this.color = this.playerColor;
     } else if (this.color) {
@@ -11359,6 +11572,10 @@ class Character extends GameObject {
     }
     this.velocity = { x: 0, y: 0 };
     this.verticalVelocity = 0;
+    this.isInFlight = false;
+    this.lastThrower = null;
+    this.originalThrower = null;
+    this.knockbackUntilTime = 0;
     const picked = explicitPos ?? HealthModule.getRandomSpawnPosition({
       excludeNearPos: { x: this.position.x, y: this.position.y },
       existingEntities: _arena ? _arena.entities : void 0
@@ -12389,6 +12606,1016 @@ class SnapshotManager {
       maxDeltaPos,
       maxDeltaVel
     };
+  }
+}
+function sweptCircleHit(x0, y0, z0, dx, dy, dz, cx, cy, cz, targetRadius, bulletRadius = 0.14, targetHeight = 0.8, wallHeight = 1) {
+  const R = targetRadius + bulletRadius;
+  const fx = x0 - cx;
+  const fy = y0 - cy;
+  const a = dx * dx + dy * dy;
+  if (a < 1e-9) {
+    const dSq = fx * fx + fy * fy;
+    if (dSq <= R * R) {
+      const zMin2 = cz;
+      const zMax2 = cz + targetHeight;
+      if (z0 >= zMin2 - 0.25 && z0 <= zMax2 + 0.35) return 0;
+    }
+    return null;
+  }
+  const c1 = -fx * dx - fy * dy;
+  const tClosest = Math.max(0, Math.min(1, c1 / a));
+  const closeX = x0 + tClosest * dx;
+  const closeY = y0 + tClosest * dy;
+  const distSq = (closeX - cx) ** 2 + (closeY - cy) ** 2;
+  if (distSq > R * R) {
+    return null;
+  }
+  let tEnter = 0;
+  const cCoeff = fx * fx + fy * fy - R * R;
+  if (cCoeff > 0) {
+    const bCoeff = 2 * (fx * dx + fy * dy);
+    const disc = bCoeff * bCoeff - 4 * a * cCoeff;
+    if (disc < 0) return null;
+    tEnter = (-bCoeff - Math.sqrt(disc)) / (2 * a);
+    if (tEnter < 0 || tEnter > 1) {
+      tEnter = tClosest;
+    }
+  }
+  const hitZ = z0 + tEnter * dz;
+  const isTargetElevated = cz >= wallHeight - 0.05;
+  const isBulletElevated = hitZ >= wallHeight - 0.05;
+  if (isTargetElevated !== isBulletElevated && Math.abs(hitZ - cz) > targetHeight + 0.3) {
+    return null;
+  }
+  const zMin = Math.max(0, cz);
+  const zMax = zMin + targetHeight;
+  if (hitZ >= zMin - 0.25 && hitZ <= zMax + 0.35) {
+    return Math.max(0, Math.min(1, tEnter));
+  }
+  return null;
+}
+function parseBulletRgb(colorStr) {
+  if (colorStr.startsWith("#")) {
+    let hex = colorStr.slice(1);
+    if (hex.length === 3) {
+      hex = hex.split("").map((c) => c + c).join("");
+    }
+    const val = parseInt(hex, 16);
+    if (!isNaN(val)) {
+      return { r: val >> 16 & 255, g: val >> 8 & 255, b: val & 255 };
+    }
+  } else if (colorStr.startsWith("rgb")) {
+    const match = colorStr.match(/\d+/g);
+    if (match && match.length >= 3) {
+      return { r: parseInt(match[0], 10), g: parseInt(match[1], 10), b: parseInt(match[2], 10) };
+    }
+  }
+  return { r: 251, g: 191, b: 36 };
+}
+const _BulletManager = class _BulletManager {
+  constructor() {
+    __publicField(this, "bullets", []);
+    __publicField(this, "lingeringTrails", []);
+    __publicField(this, "nextBulletId", 1);
+  }
+  static getInstance() {
+    if (!_BulletManager.instance) {
+      _BulletManager.instance = new _BulletManager();
+    }
+    return _BulletManager.instance;
+  }
+  clear() {
+    this.bullets = [];
+    this.lingeringTrails = [];
+  }
+  spawnReplicatedBullet(ev, isVisualOnly = true) {
+    const existing = this.bullets.find((b) => b.id === ev.bulletId);
+    if (existing) return existing;
+    const bullet = {
+      id: ev.bulletId,
+      x: ev.x,
+      y: ev.y,
+      z: ev.z,
+      vx: ev.vx,
+      vy: ev.vy,
+      vz: ev.vz,
+      damage: ev.damage,
+      bulletMass: ev.bulletMass,
+      bulletSpeed: ev.bulletSpeed,
+      color: ev.color || "#f59e0b",
+      shooterId: ev.shooterId,
+      shooterGunId: ev.shooterGunId,
+      lifeTime: 0,
+      maxLifeTime: 4,
+      trail: [{ x: ev.x, y: ev.y, z: ev.z, alpha: 1 }],
+      isVisualOnly
+    };
+    this.bullets.push(bullet);
+    return bullet;
+  }
+  /**
+   * Computes a unit launch direction (dirX, dirY, angle) that compensates for emitter 2D velocity
+   * inheritance (v_bullet = dir * bulletSpeed + emitVel) so bullets travel straight toward aimPos.
+   */
+  static calculateCompensatedAimDirection(originX, originY, aimX, aimY, emitVx, emitVy, bulletSpeed, fallbackAngle = 0) {
+    const dx = aimX - originX;
+    const dy = aimY - originY;
+    const dist = Math.hypot(dx, dy);
+    const ux = dist > 1e-3 ? dx / dist : Math.cos(fallbackAngle);
+    const uy = dist > 1e-3 ? dy / dist : Math.sin(fallbackAngle);
+    const s = Math.max(0.01, bulletSpeed);
+    const vParallel = emitVx * ux + emitVy * uy;
+    const vPerpX = emitVx - vParallel * ux;
+    const vPerpY = emitVy - vParallel * uy;
+    const vPerpSq = vPerpX * vPerpX + vPerpY * vPerpY;
+    let dirX;
+    let dirY;
+    const maxPerpSq = s * s * 0.98;
+    const radialMarginSq = Math.max(0, s * s - vPerpSq);
+    if (vPerpSq < maxPerpSq && vParallel + Math.sqrt(radialMarginSq) > 0.05) {
+      const forwardMuzzle = Math.sqrt(radialMarginSq);
+      dirX = (forwardMuzzle * ux - vPerpX) / s;
+      dirY = (forwardMuzzle * uy - vPerpY) / s;
+    } else if (vPerpSq > 1e-8) {
+      const vPerpMag = Math.sqrt(vPerpSq);
+      const sinTheta = 0.92;
+      const cosTheta = Math.sqrt(1 - sinTheta * sinTheta);
+      dirX = cosTheta * ux - sinTheta * (vPerpX / vPerpMag);
+      dirY = cosTheta * uy - sinTheta * (vPerpY / vPerpMag);
+    } else {
+      dirX = ux;
+      dirY = uy;
+    }
+    const len = Math.hypot(dirX, dirY) || 1;
+    dirX /= len;
+    dirY /= len;
+    return { dirX, dirY, angle: Math.atan2(dirY, dirX) };
+  }
+  /**
+   * Computes a 3D unit launch direction (dirX, dirY, dirZ) and world bullet velocity (vx, vy, vz)
+   * that aims onto the shooter's / gun's own elevation plane (dz = 0), compensating for gravity
+   * and emitter velocity so bullets reach (targetX, targetY) at launch elevation and only drop
+   * afterward (or earlier if the cursor is beyond the gun's maximum ballistic range).
+   */
+  static computeSamePlaneBulletLaunch(originX, originY, targetX, targetY, emitVx, emitVy, emitVz, bulletSpeed, gravity, fallbackAngle = 0) {
+    const s = Math.max(0.01, bulletSpeed);
+    const g = Math.max(0, gravity);
+    const rawDx = targetX - originX;
+    const rawDy = targetY - originY;
+    const rawDist = Math.hypot(rawDx, rawDy);
+    if (rawDist < 0.05) {
+      const dirX2 = Math.cos(fallbackAngle);
+      const dirY2 = Math.sin(fallbackAngle);
+      return {
+        dirX: dirX2,
+        dirY: dirY2,
+        dirZ: 0,
+        vx: dirX2 * s + emitVx,
+        vy: dirY2 * s + emitVy,
+        vz: emitVz,
+        angle: fallbackAngle
+      };
+    }
+    const dtFixed = 1 / 60;
+    const evalMuzzleVel = (t, dx, dy) => {
+      const mvx = dx / t - emitVx;
+      const mvy = dy / t - emitVy;
+      const mvz = 0.5 * g * (t + dtFixed) - emitVz;
+      const mag = Math.hypot(mvx, mvy, mvz);
+      return { mvx, mvy, mvz, mag };
+    };
+    const solveForHorizontal = (dx, dy) => {
+      const dist = Math.hypot(dx, dy);
+      if (dist < 0.01) return null;
+      if (g <= 0.01) {
+        const mvx = dx / dist * s - emitVx;
+        const mvy = dy / dist * s - emitVy;
+        const mvz = -emitVz;
+        return { mvx, mvy, mvz };
+      }
+      const candidates = [];
+      const tMinScan = Math.max(5e-3, dist / (s * 4 + Math.hypot(emitVx, emitVy, emitVz) + 1));
+      const tMaxScan = Math.max(1.2, (2 * s + Math.abs(emitVz)) / g + 0.5);
+      let tPow = tMinScan;
+      while (tPow < tMaxScan) {
+        candidates.push(tPow);
+        tPow *= 1.18;
+      }
+      candidates.push(tMaxScan);
+      const aCoeff = 0.25 * g * g;
+      const bCoeff = -(s * s);
+      const cCoeff = dist * dist;
+      const disc = bCoeff * bCoeff - 4 * aCoeff * cCoeff;
+      if (disc >= 0) {
+        const sqrtDisc = Math.sqrt(disc);
+        const uLow = (-bCoeff - sqrtDisc) / (2 * aCoeff);
+        const uMid = -bCoeff / (2 * aCoeff);
+        if (uLow > 0) candidates.push(Math.sqrt(uLow));
+        if (uMid > 0) candidates.push(Math.sqrt(uMid));
+      } else {
+        candidates.push(Math.sqrt(-bCoeff / (2 * aCoeff)));
+      }
+      candidates.sort((a, b) => a - b);
+      let prevT = candidates[0];
+      const prevEval = evalMuzzleVel(prevT, dx, dy);
+      if (prevEval.mag <= s) {
+        return { mvx: prevEval.mvx, mvy: prevEval.mvy, mvz: prevEval.mvz };
+      }
+      for (let i = 1; i < candidates.length; i++) {
+        const curT = candidates[i];
+        if (curT - prevT < 1e-6) continue;
+        const curEval = evalMuzzleVel(curT, dx, dy);
+        if (curEval.mag <= s) {
+          let lo = prevT;
+          let hi = curT;
+          let bestEval = curEval;
+          for (let iter = 0; iter < 18; iter++) {
+            const mid = 0.5 * (lo + hi);
+            const midEval = evalMuzzleVel(mid, dx, dy);
+            if (midEval.mag <= s) {
+              hi = mid;
+              bestEval = midEval;
+            } else {
+              lo = mid;
+            }
+          }
+          return { mvx: bestEval.mvx, mvy: bestEval.mvy, mvz: bestEval.mvz };
+        }
+        prevT = curT;
+      }
+      return null;
+    };
+    let solved = solveForHorizontal(rawDx, rawDy);
+    if (!solved && g > 0.01) {
+      const maxReach = s * s / g;
+      if (maxReach > 0.2) {
+        const capDist = Math.min(rawDist, maxReach);
+        for (const factor of [0.97, 0.92, 0.85, 0.72, 0.55]) {
+          const clampedDx = rawDx / rawDist * capDist * factor;
+          const clampedDy = rawDy / rawDist * capDist * factor;
+          solved = solveForHorizontal(clampedDx, clampedDy);
+          if (solved) break;
+        }
+      }
+      if (!solved) {
+        const tPeak = Math.min(2.5, Math.sqrt(2 * rawDist / g));
+        const peakEval = evalMuzzleVel(tPeak, rawDx, rawDy);
+        if (peakEval.mag > 1e-6) {
+          solved = { mvx: peakEval.mvx, mvy: peakEval.mvy, mvz: peakEval.mvz };
+        }
+      }
+    }
+    let dirX;
+    let dirY;
+    let dirZ;
+    if (solved && Math.hypot(solved.mvx, solved.mvy, solved.mvz) > 1e-6) {
+      const len = Math.hypot(solved.mvx, solved.mvy, solved.mvz);
+      dirX = solved.mvx / len;
+      dirY = solved.mvy / len;
+      dirZ = solved.mvz / len;
+    } else {
+      dirX = rawDx / rawDist;
+      dirY = rawDy / rawDist;
+      dirZ = 0;
+    }
+    const vx = dirX * s + emitVx;
+    const vy = dirY * s + emitVy;
+    const vz = dirZ * s + emitVz;
+    const horizLen = Math.hypot(dirX, dirY);
+    const angle = horizLen > 1e-4 ? Math.atan2(dirY, dirX) : Math.atan2(rawDy, rawDx);
+    return { dirX, dirY, dirZ, vx, vy, vz, angle };
+  }
+  /**
+   * Fires a bullet from a character wielding a gun towards aimPos, OR from a remotely
+   * held telekinetic gunEntity directly at aimPos (applying recoil to the floating gun).
+   */
+  fireBullet(char, gun, aimPos, arena2, gunEntity, overrideShot) {
+    if (!gun.canFire()) return null;
+    gun.recordShot();
+    const isRemoteGun = Boolean(gunEntity && gunEntity !== char.heldObject);
+    const launchPos = isRemoteGun && gunEntity ? { x: gunEntity.position.x, y: gunEntity.position.y, z: Math.max(gunEntity.position.z + 0.12, 0.35) } : char.calculateHeldObjectPosition(arena2);
+    if (!isRemoteGun) {
+      launchPos.z = Math.max(char.position.z + 0.45, launchPos.z);
+    }
+    const speed = gunEntity ? gun.getBulletSpeed(gunEntity.properties) : gun.bulletSpeed;
+    const emitter = isRemoteGun && gunEntity ? gunEntity : char;
+    const emitVx = emitter.velocity ? emitter.velocity.x : 0;
+    const emitVy = emitter.velocity ? emitter.velocity.y : 0;
+    const emitVz = emitter.verticalVelocity || 0;
+    const hoverScale = arena2.visualAltitudeScale ?? 0.5;
+    const emitterZ = emitter.position.z ?? 0;
+    const planeTargetX = aimPos.x;
+    const planeTargetY = aimPos.y + emitterZ * hoverScale;
+    let aimOriginX = launchPos.x;
+    let aimOriginY = launchPos.y;
+    if (!isRemoteGun) {
+      const aimDistFromChar = Math.hypot(planeTargetX - char.position.x, planeTargetY - char.position.y);
+      const muzzleDistFromChar = Math.hypot(launchPos.x - char.position.x, launchPos.y - char.position.y);
+      if (aimDistFromChar < muzzleDistFromChar + 0.25) {
+        aimOriginX = char.position.x;
+        aimOriginY = char.position.y;
+      }
+    }
+    const { dirX, dirY, dirZ, vx, vy, vz, angle } = _BulletManager.computeSamePlaneBulletLaunch(
+      aimOriginX,
+      aimOriginY,
+      planeTargetX,
+      planeTargetY,
+      emitVx,
+      emitVy,
+      emitVz,
+      speed,
+      arena2.gravity || 30,
+      char.facingAngle
+    );
+    if (isRemoteGun && gunEntity) {
+      gunEntity.facingAngle = angle;
+    }
+    const bulletMass = gun.bulletMass;
+    const recoilImpulse = bulletMass * speed;
+    const recoilMass = emitter.hasMass && emitter.mass > 0 ? emitter.mass : 1;
+    emitter.velocity.x -= dirX * recoilImpulse / recoilMass;
+    emitter.velocity.y -= dirY * recoilImpulse / recoilMass;
+    if (emitter.hasVerticalVelocity && ((emitter.position.z ?? 0) > (emitter.supportingSurfaceHeight ?? 0) + 0.02 || dirZ < 0)) {
+      emitter.verticalVelocity = (emitter.verticalVelocity || 0) - dirZ * recoilImpulse / recoilMass;
+    }
+    const bx = (overrideShot == null ? void 0 : overrideShot.x) ?? launchPos.x;
+    const by = (overrideShot == null ? void 0 : overrideShot.y) ?? launchPos.y;
+    const bz = (overrideShot == null ? void 0 : overrideShot.z) ?? launchPos.z;
+    const bvx = (overrideShot == null ? void 0 : overrideShot.vx) ?? vx;
+    const bvy = (overrideShot == null ? void 0 : overrideShot.vy) ?? vy;
+    const bvz = (overrideShot == null ? void 0 : overrideShot.vz) ?? vz;
+    const bullet = {
+      id: (overrideShot == null ? void 0 : overrideShot.bulletId) || `bullet-${this.nextBulletId++}-${performance.now().toFixed(0)}`,
+      x: bx,
+      y: by,
+      z: bz,
+      vx: bvx,
+      vy: bvy,
+      vz: bvz,
+      damage: gun.damagePerBullet,
+      bulletMass,
+      bulletSpeed: Math.hypot(bvx, bvy) || speed,
+      color: gun.bulletColor || "#f59e0b",
+      shooterId: char.serverCharId || char.playerId || char.id,
+      shooterGunId: gunEntity == null ? void 0 : gunEntity.id,
+      lifeTime: 0,
+      maxLifeTime: 4,
+      trail: [
+        { x: bx, y: by, z: bz, alpha: 1 }
+      ]
+    };
+    this.bullets.push(bullet);
+    return bullet;
+  }
+  /**
+   * Calculates the ballistic trajectory preview arc for an aiming character wielding a gun.
+   * Matches the high-speed physics arc followed by actual fired bullets.
+   */
+  calculateBulletTrajectory(char, gun, aimPos, arena2, gunEntity) {
+    const isRemoteGun = Boolean(gunEntity && gunEntity !== char.heldObject);
+    const emitter = isRemoteGun && gunEntity ? gunEntity : char;
+    const emitVx = emitter.velocity ? emitter.velocity.x : 0;
+    const emitVy = emitter.velocity ? emitter.velocity.y : 0;
+    const emitVz = emitter.verticalVelocity || 0;
+    const speedSource = gunEntity ?? char.heldObject;
+    const speed = speedSource ? gun.getBulletSpeed(speedSource.properties) : gun.bulletSpeed;
+    const hoverScale = arena2.visualAltitudeScale ?? 0.5;
+    const planeTargetX = aimPos.x;
+    const planeTargetY = aimPos.y + (emitter.position.z ?? 0) * hoverScale;
+    let launchPos;
+    let hypAngle = char.facingAngle ?? 0;
+    if (isRemoteGun && gunEntity) {
+      launchPos = {
+        x: gunEntity.position.x,
+        y: gunEntity.position.y,
+        z: Math.max(gunEntity.position.z + 0.12, 0.35)
+      };
+    } else {
+      const aimDxChar = planeTargetX - char.position.x;
+      const aimDyChar = planeTargetY - char.position.y;
+      if (Math.hypot(aimDxChar, aimDyChar) > 0.05) {
+        hypAngle = _BulletManager.calculateCompensatedAimDirection(
+          char.position.x,
+          char.position.y,
+          planeTargetX,
+          planeTargetY,
+          emitVx,
+          emitVy,
+          speed,
+          char.facingAngle ?? 0
+        ).angle;
+      }
+      const savedFacing = char.facingAngle;
+      try {
+        char.facingAngle = hypAngle;
+        launchPos = char.calculateHeldObjectPosition(arena2);
+      } finally {
+        char.facingAngle = savedFacing;
+      }
+      launchPos.z = Math.max(char.position.z + 0.45, launchPos.z);
+    }
+    const aimDistFromEmitter = Math.hypot(planeTargetX - emitter.position.x, planeTargetY - emitter.position.y);
+    const muzzleDistFromEmitter = Math.hypot(launchPos.x - emitter.position.x, launchPos.y - emitter.position.y);
+    const useEmitterOrigin = !isRemoteGun && aimDistFromEmitter < muzzleDistFromEmitter + 0.25;
+    const aimOriginX = useEmitterOrigin ? emitter.position.x : launchPos.x;
+    const aimOriginY = useEmitterOrigin ? emitter.position.y : launchPos.y;
+    const { vx, vy, vz } = _BulletManager.computeSamePlaneBulletLaunch(
+      aimOriginX,
+      aimOriginY,
+      planeTargetX,
+      planeTargetY,
+      emitVx,
+      emitVy,
+      emitVz,
+      speed,
+      arena2.gravity || 30,
+      hypAngle
+    );
+    const g = arena2.gravity || 30;
+    const dt = 1 / 60;
+    const maxSteps = 240;
+    const points = [];
+    let curX = launchPos.x;
+    let curY = launchPos.y;
+    let curZ = launchPos.z;
+    let curVz = vz;
+    let isBlocked = false;
+    let landPoint = { x: curX, y: curY, z: curZ };
+    points.push({
+      x: curX,
+      y: curY,
+      z: curZ,
+      t: 0,
+      couldClearWall: curZ >= arena2.wallHeight,
+      isOverWall: arena2.hasWall(Math.floor(curX), Math.floor(curY)),
+      collidesWall: false
+    });
+    for (let i = 1; i <= maxSteps; i++) {
+      const prevX = curX;
+      const prevY = curY;
+      const prevZ = curZ;
+      const t = i * dt;
+      curX += vx * dt;
+      curY += vy * dt;
+      curVz -= g * dt;
+      curZ += curVz * dt;
+      const stepDx = curX - prevX;
+      const stepDy = curY - prevY;
+      const stepDz = curZ - prevZ;
+      let hitWall = false;
+      let hitWallPos = null;
+      for (const w of arena2.walls) {
+        const wallHit = ElevationRaycaster.getRayWallEnterDistance(prevX, prevY, stepDx, stepDy, w);
+        if (wallHit && wallHit.enterDist <= 1) {
+          const tEnter = Math.max(0, wallHit.enterDist);
+          const zAtEnter = prevZ + tEnter * stepDz;
+          if (zAtEnter < w.wallHeight) {
+            hitWall = true;
+            hitWallPos = {
+              x: prevX + tEnter * stepDx,
+              y: prevY + tEnter * stepDy,
+              z: Math.max(0, zAtEnter)
+            };
+            break;
+          } else if (stepDz < -1e-9) {
+            const tWallTop = (w.wallHeight - prevZ) / stepDz;
+            if (tWallTop >= wallHit.enterDist && tWallTop <= wallHit.exitDist && tWallTop >= 0 && tWallTop <= 1) {
+              hitWall = true;
+              hitWallPos = {
+                x: prevX + tWallTop * stepDx,
+                y: prevY + tWallTop * stepDy,
+                z: w.wallHeight
+              };
+              break;
+            }
+          }
+        }
+      }
+      const wall = arena2.getWallAt(curX, curY);
+      if (hitWall || wall && curZ < wall.wallHeight) {
+        const wPt = hitWallPos ?? { x: curX, y: curY, z: Math.max(0, curZ) };
+        points.push({
+          x: wPt.x,
+          y: wPt.y,
+          z: wPt.z,
+          t,
+          couldClearWall: false,
+          isOverWall: true,
+          collidesWall: true
+        });
+        isBlocked = true;
+        landPoint = wPt;
+        break;
+      }
+      const testEntities = arena2.entities || [];
+      let hitEntity = false;
+      for (const ent of testEntities) {
+        if (ent === char || ent === gunEntity || ent.isHeld) continue;
+        const entR = ent.colliderRadius > 0 ? ent.colliderRadius : ent.isCharacter ? 0.44 : 0.26;
+        const tEnt = sweptCircleHit(
+          prevX,
+          prevY,
+          prevZ,
+          stepDx,
+          stepDy,
+          stepDz,
+          ent.position.x,
+          ent.position.y,
+          ent.position.z,
+          entR,
+          0.14,
+          ent.isCharacter ? 1 : 0.7,
+          arena2.wallHeight
+        );
+        if (tEnt !== null) {
+          const hitX = prevX + tEnt * stepDx;
+          const hitY = prevY + tEnt * stepDy;
+          const hitZ = prevZ + tEnt * stepDz;
+          points.push({
+            x: hitX,
+            y: hitY,
+            z: hitZ,
+            t: t + tEnt * dt,
+            couldClearWall: hitZ >= arena2.wallHeight,
+            isOverWall: false,
+            collidesWall: false
+          });
+          landPoint = { x: hitX, y: hitY, z: hitZ };
+          hitEntity = true;
+          break;
+        }
+      }
+      if (hitEntity) break;
+      if (curZ <= 0) {
+        const tGround = Math.abs(stepDz) > 1e-9 ? Math.max(0, Math.min(1, prevZ / (prevZ - curZ))) : 1;
+        const hitX = prevX + tGround * stepDx;
+        const hitY = prevY + tGround * stepDy;
+        points.push({
+          x: hitX,
+          y: hitY,
+          z: 0,
+          t: (i - 1) * dt + tGround * dt,
+          couldClearWall: false,
+          isOverWall: false,
+          collidesWall: false
+        });
+        landPoint = { x: hitX, y: hitY, z: 0 };
+        break;
+      }
+      points.push({
+        x: curX,
+        y: curY,
+        z: curZ,
+        t,
+        couldClearWall: curZ >= arena2.wallHeight,
+        isOverWall: Boolean(wall),
+        collidesWall: false
+      });
+      landPoint = { x: curX, y: curY, z: curZ };
+    }
+    return {
+      points,
+      landPoint,
+      isBlockedByWall: isBlocked,
+      peakHeight: launchPos.z + (vz > 0 ? vz * vz / (2 * g) : 0),
+      launchVel: { vx, vy, vz },
+      launchPos
+    };
+  }
+  /**
+   * Advances bullet physics, trails, and collision detection.
+   * Also updates cooling for all gun modules in the world.
+   */
+  update(dt, arena2, characters, objects2) {
+    for (const obj of objects2) {
+      if (obj.gunModule && obj.gunModule.enabled) {
+        const isFiringNow = characters.some(
+          (c) => (c.heldObject === obj || c.telekineticTarget === obj) && Boolean(c.isFiringWeapon)
+        );
+        obj.gunModule.update(dt, isFiringNow);
+      }
+    }
+    const remainingLingering = [];
+    for (const lt of this.lingeringTrails) {
+      let anyVisible = false;
+      for (const p of lt.points) {
+        p.alpha = Math.max(0, p.alpha - dt * 3);
+        if (p.alpha > 0.02) {
+          anyVisible = true;
+        }
+      }
+      if (anyVisible && lt.points.length >= 2) {
+        remainingLingering.push(lt);
+      }
+    }
+    this.lingeringTrails = remainingLingering;
+    const g = arena2.gravity || 30;
+    const remainingBullets = [];
+    for (const b of this.bullets) {
+      b.lifeTime += dt;
+      if (b.lifeTime >= b.maxLifeTime) {
+        this.lingeringTrails.push({
+          color: b.color || "#f59e0b",
+          points: [...b.trail, { x: b.x, y: b.y, z: b.z, alpha: 1 }]
+        });
+        continue;
+      }
+      b.trail.push({ x: b.x, y: b.y, z: b.z, alpha: 1 });
+      if (b.trail.length > 20) {
+        b.trail.shift();
+      }
+      for (const p of b.trail) {
+        p.alpha = Math.max(0, p.alpha - dt * 3);
+      }
+      b.vz -= g * dt;
+      const dx = b.vx * dt;
+      const dy = b.vy * dt;
+      const dz = b.vz * dt;
+      const nextX = b.x + dx;
+      const nextY = b.y + dy;
+      const nextZ = b.z + dz;
+      let earliestHitToi = Infinity;
+      let hitType = null;
+      let hitTarget = null;
+      if (b.z <= 0) {
+        earliestHitToi = 0;
+        hitType = "ground";
+      } else if (nextZ <= 0 && Math.abs(dz) > 1e-9) {
+        const tGround = Math.max(0, Math.min(1, b.z / (b.z - nextZ)));
+        if (tGround < earliestHitToi) {
+          earliestHitToi = tGround;
+          hitType = "ground";
+        }
+      }
+      for (const wall of arena2.walls) {
+        if (b.x >= wall.x && b.x <= wall.x + wall.width && b.y >= wall.y && b.y <= wall.y + wall.height && b.z < wall.wallHeight) {
+          if (0 < earliestHitToi) {
+            earliestHitToi = 0;
+            hitType = "wall";
+            hitTarget = null;
+          }
+          continue;
+        }
+        const wallHit = ElevationRaycaster.getRayWallEnterDistance(b.x, b.y, dx, dy, wall);
+        if (wallHit && wallHit.enterDist <= 1) {
+          const tEnter = Math.max(0, wallHit.enterDist);
+          const zAtEnter = b.z + tEnter * dz;
+          if (zAtEnter < wall.wallHeight) {
+            if (tEnter < earliestHitToi) {
+              earliestHitToi = tEnter;
+              hitType = "wall";
+              hitTarget = null;
+            }
+          } else if (dz < -1e-9) {
+            const tWallTop = (wall.wallHeight - b.z) / dz;
+            if (tWallTop >= wallHit.enterDist && tWallTop <= wallHit.exitDist && tWallTop >= 0 && tWallTop <= 1) {
+              if (tWallTop < earliestHitToi) {
+                earliestHitToi = tWallTop;
+                hitType = "wall";
+                hitTarget = null;
+              }
+            }
+          }
+        }
+      }
+      for (const char of characters) {
+        if (char.id === b.shooterId || char.playerId === b.shooterId || char.serverCharId === b.shooterId) continue;
+        if (char.isHeld) continue;
+        const charR = char.colliderRadius > 0 ? char.colliderRadius : 0.44;
+        const tChar = sweptCircleHit(
+          b.x,
+          b.y,
+          b.z,
+          dx,
+          dy,
+          dz,
+          char.position.x,
+          char.position.y,
+          char.position.z,
+          charR,
+          0.14,
+          1,
+          arena2.wallHeight
+        );
+        if (tChar !== null && tChar < earliestHitToi) {
+          earliestHitToi = tChar;
+          hitType = "character";
+          hitTarget = char;
+        }
+      }
+      for (const obj of objects2) {
+        if (obj.isHeld) continue;
+        if (b.shooterGunId && obj.id === b.shooterGunId) continue;
+        if (characters.some((c) => c.heldObject === obj || (c.id === b.shooterId || c.playerId === b.shooterId || c.serverCharId === b.shooterId) && c.telekineticTarget === obj)) continue;
+        const objR = obj.colliderRadius > 0 ? obj.colliderRadius : 0.26;
+        const tObj = sweptCircleHit(
+          b.x,
+          b.y,
+          b.z,
+          dx,
+          dy,
+          dz,
+          obj.position.x,
+          obj.position.y,
+          obj.position.z,
+          objR,
+          0.14,
+          0.7,
+          arena2.wallHeight
+        );
+        if (tObj !== null && tObj < earliestHitToi) {
+          earliestHitToi = tObj;
+          hitType = "object";
+          hitTarget = obj;
+        }
+      }
+      if (hitType !== null) {
+        const hitX = b.x + earliestHitToi * dx;
+        const hitY = b.y + earliestHitToi * dy;
+        const hitZ = Math.max(0, b.z + earliestHitToi * dz);
+        const finalTrailPoints = [
+          ...b.trail,
+          { x: hitX, y: hitY, z: hitZ, alpha: 1 }
+        ];
+        this.lingeringTrails.push({
+          color: b.color || "#f59e0b",
+          points: finalTrailPoints
+        });
+        if (!b.isVisualOnly && hitType === "character" && hitTarget) {
+          const char = hitTarget;
+          if (char.damageSolverModule && char.damageSolverModule.enabled && char.healthModule && char.healthModule.enabled) {
+            char.damageSolverModule.handlePiercingDamage(b.damage, char, char.healthModule);
+          } else if (char.healthModule && char.healthModule.enabled) {
+            char.healthModule.takeDamage(b.damage, char.properties, {
+              id: "piercing_damage",
+              name: "📌",
+              type: "instant",
+              amount: b.damage,
+              color: "#f59e0b",
+              isHeal: false
+            });
+          }
+          const speed = Math.hypot(b.vx, b.vy) || b.bulletSpeed || 1;
+          const knockbackImpulse = b.bulletMass * speed;
+          const targetMass = char.mass > 0 ? char.mass : 1.2;
+          const dirX = b.vx / speed;
+          const dirY = b.vy / speed;
+          char.velocity.x += dirX * knockbackImpulse / targetMass;
+          char.velocity.y += dirY * knockbackImpulse / targetMass;
+          char.applyKnockbackWindow(350);
+        } else if (!b.isVisualOnly && hitType === "object" && hitTarget) {
+          const obj = hitTarget;
+          const speed = Math.hypot(b.vx, b.vy) || b.bulletSpeed || 1;
+          const knockbackImpulse = b.bulletMass * speed;
+          const objMass = obj.mass > 0 ? obj.mass : 1;
+          const dirX = b.vx / speed;
+          const dirY = b.vy / speed;
+          if (obj.hasRigidbody && obj.velocity) {
+            obj.velocity.x += dirX * knockbackImpulse / objMass;
+            obj.velocity.y += dirY * knockbackImpulse / objMass;
+            obj.wakeUp();
+          }
+          if (obj.damageSolverModule && obj.damageSolverModule.enabled && obj.healthModule && obj.healthModule.enabled) {
+            obj.damageSolverModule.handlePiercingDamage(b.damage, obj, obj.healthModule);
+          } else if (obj.healthModule && obj.healthModule.enabled) {
+            obj.healthModule.takeDamage(b.damage, obj.properties, {
+              id: "piercing_damage",
+              name: "📌",
+              type: "instant",
+              amount: b.damage,
+              color: "#f59e0b",
+              isHeal: false
+            });
+          }
+        }
+        continue;
+      }
+      b.x = nextX;
+      b.y = nextY;
+      b.z = nextZ;
+      remainingBullets.push(b);
+    }
+    this.bullets = remainingBullets;
+  }
+  /**
+   * Renders flying bullet streaks and fading vapor trails all the way to impact/deletion point.
+   */
+  render(ctx, ppu, _arena, viewSettings) {
+    if (this.bullets.length === 0 && this.lingeringTrails.length === 0) return;
+    const useHover = viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both";
+    const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;
+    const toScreen = (bx, by, bz) => ({
+      x: bx * ppu,
+      y: (by - bz * hoverScale) * ppu
+    });
+    ctx.save();
+    const drawStreak = (points, colorStr) => {
+      if (points.length < 2) return;
+      const { r, g, b: colB } = parseBulletRgb(colorStr || "#fbbf24");
+      ctx.shadowColor = `rgba(${r}, ${g}, ${colB}, 0.6)`;
+      ctx.shadowBlur = 4;
+      ctx.lineCap = "round";
+      for (let i = 0; i < points.length - 1; i++) {
+        const p1 = points[i];
+        const p2 = points[i + 1];
+        const s1 = toScreen(p1.x, p1.y, p1.z);
+        const s2 = toScreen(p2.x, p2.y, p2.z);
+        const trailAlpha = Math.max(0.01, Math.min(1, (p1.alpha + p2.alpha) * 0.5));
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${colB}, ${trailAlpha.toFixed(2)})`;
+        ctx.lineWidth = Math.max(1.2, 2.5 * trailAlpha);
+        ctx.beginPath();
+        ctx.moveTo(s1.x, s1.y);
+        ctx.lineTo(s2.x, s2.y);
+        ctx.stroke();
+      }
+    };
+    for (const lt of this.lingeringTrails) {
+      drawStreak(lt.points, lt.color);
+    }
+    for (const b of this.bullets) {
+      const points = [...b.trail, { x: b.x, y: b.y, z: b.z, alpha: 1 }];
+      drawStreak(points, b.color);
+    }
+    ctx.restore();
+  }
+};
+__publicField(_BulletManager, "instance", null);
+let BulletManager = _BulletManager;
+class GrabIntentArbiter {
+  /**
+   * Calculates whether a carrier is strong and heavy enough to lift target overhead.
+   * Target must be <= 50% of (carrierMass * carrierStrength) to be lifted (ratio 2.0).
+   * Also requires an active PickupModule.
+   */
+  static canLift(carrier, target) {
+    if (!carrier.pickupModule || !carrier.pickupModule.enabled) return false;
+    if (carrier.wouldCreateHoldCycle(target)) return false;
+    const targetMass = Math.max(0.1, target.hasMass ? target.mass : 0.5);
+    const carrierMass = Math.max(0.1, carrier.hasMass ? carrier.baseMass ?? carrier.mass : 1.2);
+    const carrierStrength = carrier.hasStrength ? carrier.strength : 1;
+    const liftRatio = 2;
+    return carrierMass * carrierStrength >= targetMass * liftRatio;
+  }
+  /**
+   * Returns true if target is within the character's applicable 3D reach:
+   * - Liftable targets can be reached via PickupModule (`pickupReach`) or GrappleModule (`grappleReach`).
+   * - Non-liftable targets (only strong enough to drag) can ONLY be reached via GrappleModule (`grappleReach`).
+   */
+  static isTargetInReach(character, obj, wallHeight = 1) {
+    var _a, _b, _c, _d, _e, _f;
+    if (!((_a = character.pickupModule) == null ? void 0 : _a.enabled) && !((_b = character.grappleModule) == null ? void 0 : _b.enabled) && !((_c = character.telekinesisModule) == null ? void 0 : _c.enabled)) {
+      return false;
+    }
+    if (character.isDying || character.isAwaitingRespawn || obj.isDying || obj.isAwaitingRespawn || obj === character || obj === character.heldObject || obj === character.grappledTarget || obj === character.telekineticTarget || obj.isHeld) {
+      return false;
+    }
+    if (obj.lastThrower === character) {
+      return false;
+    }
+    const isLiftable = GrabIntentArbiter.canLift(character, obj);
+    const pickupReach = isLiftable && ((_d = character.pickupModule) == null ? void 0 : _d.enabled) ? character.pickupModule.pickupReachProp.get(character.properties) : 0;
+    const grappleReach = ((_e = character.grappleModule) == null ? void 0 : _e.enabled) ? character.grappleModule.grappleReachProp.get(character.properties) : 0;
+    const tkReach = ((_f = character.telekinesisModule) == null ? void 0 : _f.enabled) && !obj.isImmovable ? character.telekinesisModule.getTelekinesisReach(character.properties) : 0;
+    const allowedReach = Math.max(pickupReach, grappleReach, tkReach);
+    if (allowedReach <= 0) {
+      return false;
+    }
+    const charZ = Math.max(
+      character.position.z,
+      character.supportingSurfaceHeight ?? 0,
+      character.standingWall ? wallHeight : 0
+    );
+    const objZ = Math.max(
+      obj.position.z,
+      obj.supportingSurfaceHeight ?? 0,
+      obj.standingWall ? wallHeight : 0
+    );
+    const dx = obj.position.x - character.position.x;
+    const dy = obj.position.y - character.position.y;
+    const dz = objZ - charZ;
+    const dist3D = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    return dist3D <= allowedReach;
+  }
+  /**
+   * Finds the best reachable object or character based on active pickup/grapple/telekinesis capabilities
+   */
+  static findTarget(character, targetX, targetY, candidates, wallHeight = 1, maxSelectDistance = Infinity, visualAltitudeScale = 0) {
+    var _a, _b, _c;
+    if (!((_a = character.pickupModule) == null ? void 0 : _a.enabled) && !((_b = character.grappleModule) == null ? void 0 : _b.enabled) && !((_c = character.telekinesisModule) == null ? void 0 : _c.enabled)) {
+      return null;
+    }
+    let bestCandidate = null;
+    let shortestDist = Infinity;
+    for (const obj of candidates) {
+      if (!GrabIntentArbiter.isTargetInReach(character, obj, wallHeight)) {
+        continue;
+      }
+      const visualObjY = obj.position.y - (obj.position.z ?? 0) * visualAltitudeScale;
+      const aimDx = obj.position.x - targetX;
+      const aimDy = visualObjY - targetY;
+      const distToAim = Math.sqrt(aimDx * aimDx + aimDy * aimDy);
+      if (distToAim <= maxSelectDistance && distToAim < shortestDist) {
+        shortestDist = distToAim;
+        bestCandidate = obj;
+      }
+    }
+    return bestCandidate;
+  }
+  /**
+   * Finds the best reachable object or character using a directional input vector
+   * (either explicit right-stick aim vector or fallback movement/facing vector).
+   */
+  static findTargetByDirection(character, dirX, dirY, isExplicitAimStick, candidates, wallHeight = 1) {
+    var _a, _b, _c;
+    if (!((_a = character.pickupModule) == null ? void 0 : _a.enabled) && !((_b = character.grappleModule) == null ? void 0 : _b.enabled) && !((_c = character.telekinesisModule) == null ? void 0 : _c.enabled)) {
+      return null;
+    }
+    const dirLen = Math.hypot(dirX, dirY);
+    const ux = dirLen > 1e-4 ? dirX / dirLen : Math.cos(character.facingAngle ?? 0);
+    const uy = dirLen > 1e-4 ? dirY / dirLen : Math.sin(character.facingAngle ?? 0);
+    let bestForward = null;
+    let bestForwardScore = Infinity;
+    let bestFallback = null;
+    let bestFallbackScore = Infinity;
+    for (const obj of candidates) {
+      if (!GrabIntentArbiter.isTargetInReach(character, obj, wallHeight)) {
+        continue;
+      }
+      const dx = obj.position.x - character.position.x;
+      const dy = obj.position.y - character.position.y;
+      const dist = Math.hypot(dx, dy);
+      const dot = dist < 0.05 ? 1 : (dx * ux + dy * uy) / dist;
+      if (isExplicitAimStick) {
+        if (dot > 0.25) {
+          const score = (1 - dot) * 2.5 + dist * 0.35;
+          if (score < bestForwardScore) {
+            bestForwardScore = score;
+            bestForward = obj;
+          }
+        } else {
+          const score = (1 - dot) * 2.5 + dist * 0.5;
+          if (score < bestFallbackScore) {
+            bestFallbackScore = score;
+            bestFallback = obj;
+          }
+        }
+      } else {
+        const score = dist * 0.7 + (1 - dot) * 0.9;
+        if (score < bestFallbackScore) {
+          bestFallbackScore = score;
+          bestFallback = obj;
+        }
+      }
+    }
+    return bestForward ?? bestFallback;
+  }
+  /**
+   * Executes grab on target: arbitrates whether to lift overhead into heldObject,
+   * tether with grappledTarget, or levitate remotely with telekineticTarget.
+   */
+  static executeGrab(character, target, wallHeight = 1) {
+    var _a, _b;
+    if (character.isDying || character.isAwaitingRespawn || target.isDying || target.isAwaitingRespawn || character.heldObject || character.grappledTarget || character.telekineticTarget) {
+      return { success: false, mode: "none" };
+    }
+    const charZ = Math.max(
+      character.position.z,
+      character.supportingSurfaceHeight ?? 0,
+      character.standingWall ? wallHeight : 0
+    );
+    const objZ = Math.max(
+      target.position.z,
+      target.supportingSurfaceHeight ?? 0,
+      target.standingWall ? wallHeight : 0
+    );
+    const dist3D = Math.hypot(
+      target.position.x - character.position.x,
+      target.position.y - character.position.y,
+      objZ - charZ
+    );
+    const isLiftable = GrabIntentArbiter.canLift(character, target);
+    const pickupReach = ((_a = character.pickupModule) == null ? void 0 : _a.enabled) ? character.pickupModule.pickupReachProp.get(character.properties) : 0;
+    const grappleReach = ((_b = character.grappleModule) == null ? void 0 : _b.enabled) ? character.grappleModule.grappleReachProp.get(character.properties) : 0;
+    if (isLiftable && character.pickupModule && character.pickupModule.enabled && dist3D <= pickupReach + 0.05) {
+      const pickedUp = character.pickupModule.pickup(character, target);
+      if (pickedUp) {
+        return { success: true, mode: "pickup" };
+      }
+    }
+    if (character.grappleModule && character.grappleModule.enabled && dist3D <= grappleReach + 0.05) {
+      const grappled = character.grappleModule.grapple(character, target);
+      if (grappled) {
+        return { success: true, mode: "grapple" };
+      }
+    }
+    if (character.telekinesisModule && character.telekinesisModule.enabled) {
+      const grabbed = character.telekinesisModule.grab(character, target);
+      if (grabbed) {
+        return { success: true, mode: "telekinesis" };
+      }
+    }
+    return { success: false, mode: "none" };
   }
 }
 class SceneSpawner {
@@ -17317,6 +18544,53 @@ class Prefab {
     }
   }
 }
+const DEFAULT_STICK_CURSOR_PRESETS = [
+  {
+    id: "cursor_default",
+    name: "Default Stick Cursor",
+    controlMode: "freeCursor",
+    maxDistance: 0,
+    followCharacter: false,
+    speedBoostEnabled: true,
+    speedBoostThreshold: 0.8,
+    speedBoostMultiplier: 2,
+    minCursorSpeed: 0,
+    showBoostCircle: true
+  },
+  {
+    id: "cursor_precision",
+    name: "Precision Aim (Slow)",
+    controlMode: "freeCursor",
+    cursorSpeed: 12,
+    maxDistance: 0,
+    followCharacter: false,
+    speedBoostEnabled: true,
+    speedBoostThreshold: 0,
+    speedBoostMultiplier: 0.6,
+    minCursorSpeed: 5,
+    showBoostCircle: false
+  }
+];
+const DEFAULT_RAW_VECTOR_PRESETS = [
+  {
+    id: "raw_full_view",
+    name: "Full Screen Warped",
+    mappingMode: "warpedViewport",
+    clampMaxDistance: false,
+    maxDistance: 0,
+    minDistance: 0,
+    responseCurve: 1
+  },
+  {
+    id: "raw_clamped_close",
+    name: "Clamped Range (6u)",
+    mappingMode: "warpedViewport",
+    clampMaxDistance: true,
+    maxDistance: 6,
+    minDistance: 0,
+    responseCurve: 1
+  }
+];
 const DefaultControlBlocks = [
   {
     type: "walkSprint",
@@ -17456,6 +18730,8 @@ const DefaultGamepadControlBlocks = [
     stick: "rightStick",
     controlMode: "freeCursor",
     activationMode: "always",
+    defaultAimMode: "rawVector",
+    modeToggleTrigger: { code: "GamepadRS", requireCleanPress: true },
     activationTrigger: { code: null, requireCleanPress: false },
     recenterTrigger: { code: null, requireCleanPress: true },
     cursorSpeed: 17,
@@ -17465,7 +18741,11 @@ const DefaultGamepadControlBlocks = [
     speedBoostEnabled: true,
     speedBoostThreshold: 0.8,
     speedBoostMultiplier: 2,
-    showBoostCircle: true
+    showBoostCircle: true,
+    requireStickRecenterOnCursorSwitch: true,
+    stickRecenterThreshold: 0.15,
+    cursorPresets: DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p })),
+    rawVectorPresets: DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p }))
   },
   {
     type: "jump",
@@ -18291,6 +19571,8 @@ const SpeedBallGamepadControlBlocks = [
     stick: "rightStick",
     controlMode: "freeCursor",
     activationMode: "always",
+    defaultAimMode: "rawVector",
+    modeToggleTrigger: { code: "GamepadRS", requireCleanPress: true },
     activationTrigger: { code: null, requireCleanPress: false },
     recenterTrigger: { code: null, requireCleanPress: true },
     cursorSpeed: 17,
@@ -18300,7 +19582,11 @@ const SpeedBallGamepadControlBlocks = [
     speedBoostEnabled: true,
     speedBoostThreshold: 0.8,
     speedBoostMultiplier: 2,
-    showBoostCircle: true
+    showBoostCircle: true,
+    requireStickRecenterOnCursorSwitch: true,
+    stickRecenterThreshold: 0.15,
+    cursorPresets: DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p })),
+    rawVectorPresets: DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p }))
   },
   {
     type: "locomotionStance",
@@ -18593,6 +19879,8 @@ const SkyKestrelGamepadControlBlocks = [
     stick: "rightStick",
     controlMode: "freeCursor",
     activationMode: "always",
+    defaultAimMode: "rawVector",
+    modeToggleTrigger: { code: "GamepadRS", requireCleanPress: true },
     activationTrigger: { code: null, requireCleanPress: false },
     recenterTrigger: { code: null, requireCleanPress: true },
     cursorSpeed: 17,
@@ -18602,7 +19890,11 @@ const SkyKestrelGamepadControlBlocks = [
     speedBoostEnabled: true,
     speedBoostThreshold: 0.8,
     speedBoostMultiplier: 2,
-    showBoostCircle: true
+    showBoostCircle: true,
+    requireStickRecenterOnCursorSwitch: true,
+    stickRecenterThreshold: 0.15,
+    cursorPresets: DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p })),
+    rawVectorPresets: DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p }))
   },
   {
     type: "telekinesis",
@@ -20215,7 +21507,8 @@ class ServerTelemetryBroadcaster {
   /**
    * Builds an uncompressed GhostSnapshot suitable for canvas rendering or client interpolation.
    */
-  static createGhostSnapshot(currentTick, allCharacters, charactersMap, objects2, arena2, latestClockSync, recentAckedActionIds, contestedGrabEvents, rttMs = 0, forPlayerId, deathRespawnEvents, objectDeletionEvents, prefabManagerInstance) {
+  static createGhostSnapshot(currentTick, allCharacters, charactersMap, objects2, arena2, latestClockSync, recentAckedActionIds, contestedGrabEvents, rttMs = 0, forPlayerId, deathRespawnEvents, objectDeletionEvents, prefabManagerInstance, bulletShotEvents) {
+    var _a, _b;
     const primaryChar = charactersMap.get("keyboard") || allCharacters[0];
     const targetPId = forPlayerId || (primaryChar ? primaryChar.playerId : "keyboard");
     const clockSync = latestClockSync.get(targetPId) || latestClockSync.get("keyboard");
@@ -20236,10 +21529,21 @@ class ServerTelemetryBroadcaster {
       playerNumber: primaryChar ? primaryChar.playerNumber : 1,
       isClimbing: primaryChar ? primaryChar.isClimbing : false,
       isAboveWalls: primaryChar ? primaryChar.isAboveWalls : false,
-      facingAngle: primaryChar ? Number(primaryChar.facingAngle.toFixed(4)) : 0
+      facingAngle: primaryChar ? Number(primaryChar.facingAngle.toFixed(4)) : 0,
+      prefabId: (primaryChar == null ? void 0 : primaryChar.prefabId) ?? void 0,
+      isDying: primaryChar ? Boolean(primaryChar.isDying) : false,
+      locomotionMode: primaryChar ? primaryChar.locomotionMode : void 0,
+      isActivelyFlying: primaryChar ? Boolean((_a = primaryChar.flightModule) == null ? void 0 : _a.isActivelyFlying) : false,
+      flightEnabled: primaryChar ? Boolean((_b = primaryChar.flightModule) == null ? void 0 : _b.enabled) : false
+    };
+    const resolveCharRefId = (c) => {
+      if (!c) return null;
+      return c.playerId || c.serverCharId || c.id || null;
     };
     const ghostObjects = objects2.map((obj) => {
       const holder = (obj.heldBy instanceof Character ? obj.heldBy : null) || allCharacters.find((c) => c.heldObject === obj);
+      const grappler = (obj.grappledBy instanceof Character ? obj.grappledBy : null) || allCharacters.find((c) => c.grappledTarget === obj) || null;
+      const tkHolder = (obj.telekinesedBy instanceof Character ? obj.telekinesedBy : null) || allCharacters.find((c) => c.telekineticTarget === obj) || null;
       let posX = obj.position.x;
       let posY = obj.position.y;
       let posZ = obj.position.z;
@@ -20249,7 +21553,7 @@ class ServerTelemetryBroadcaster {
         posY = relPos.y;
         posZ = relPos.z;
       }
-      const pId = obj.prefabId || (obj.name === "Apple" || obj.id.startsWith("apple-") ? "prefab_apple" : void 0);
+      const pId = obj.prefabId || (obj.name === "Apple" || obj.id.startsWith("apple-") ? "prefab_apple" : obj.gunModule ? "prefab_blaster" : void 0);
       const prefab = pId ? pm.get(pId) : void 0;
       const baseState = {
         id: obj.id,
@@ -20263,6 +21567,8 @@ class ServerTelemetryBroadcaster {
         isGrounded: obj.isRestingOnSurface || obj.position.z <= 5e-3,
         isHeld: obj.isHeld || Boolean(holder),
         heldBy: holder ? holder.playerId || (holder === primaryChar ? "player" : holder.id) : obj.heldBy ? obj.heldBy.playerId || obj.heldBy.id : null,
+        grappledBy: resolveCharRefId(grappler),
+        telekinesedBy: resolveCharRefId(tkHolder),
         isInFlight: Boolean(obj.isInFlight),
         isAboveWalls: obj.isAboveWalls,
         angX: obj.rollModule ? Number(obj.rollModule.angularVelocity.x.toFixed(3)) : void 0,
@@ -20270,6 +21576,12 @@ class ServerTelemetryBroadcaster {
         angZ: obj.rollModule ? Number(obj.rollModule.angularVelocity.z.toFixed(3)) : void 0,
         isSleeping: obj.isSleeping
       };
+      if (obj.gunModule && obj.gunModule.enabled) {
+        baseState.hasGunModule = true;
+        baseState.gunHeat = Number(obj.gunModule.heat.toFixed(3));
+        baseState.gunOverheated = Boolean(obj.gunModule.isOverheated);
+        baseState.gunFacingAngle = Number((obj.facingAngle ?? 0).toFixed(4));
+      }
       if (prefab && prefab.archetype) {
         const arch = prefab.archetype;
         baseState.prefabId = pId;
@@ -20350,17 +21662,28 @@ class ServerTelemetryBroadcaster {
         baseState.totalEnergyJoules = obj.consumableModule && obj.consumableModule.enabled ? Number(obj.consumableModule.getTotalEnergy(obj.properties).toFixed(1)) : void 0;
         baseState.damageAuraRadius = obj.damageAuraModule && obj.damageAuraModule.enabled ? Number(obj.damageAuraModule.getDamageRadius(obj.properties).toFixed(2)) : void 0;
         baseState.damageAuraRate = obj.damageAuraModule && obj.damageAuraModule.enabled ? Number(obj.damageAuraModule.getDamageRate(obj.properties).toFixed(2)) : void 0;
+        if (obj.gunModule && obj.gunModule.enabled) {
+          baseState.gunFireRate = obj.gunModule.fireRate;
+          baseState.gunDamage = obj.gunModule.damagePerBullet;
+          baseState.gunBulletSpeed = obj.gunModule.bulletSpeed;
+          baseState.gunBulletMass = obj.gunModule.bulletMass;
+          baseState.gunBulletColor = obj.gunModule.bulletColor;
+        }
       }
       return baseState;
     });
     const ghostCharacters = allCharacters.map((c) => {
-      var _a, _b;
+      var _a2, _b2, _c, _d;
       const mainBus = c.getEnergyBus("bus_main") || c.energyBusses.values().next().value;
       const charId = c.playerId || c.id || "player";
       const isOwnedByRecipient = !targetPId || (charId === targetPId || charId.startsWith(`${targetPId}:`) || targetPId === "keyboard" && (c === primaryChar || charId === "player" || charId === "keyboard"));
+      const charHolder = (c.heldBy instanceof Character ? c.heldBy : null) || allCharacters.find((other) => other.heldObject === c) || null;
+      const charGrappler = (c.grappledBy instanceof Character ? c.grappledBy : null) || allCharacters.find((other) => other.grappledTarget === c) || null;
+      const charTkHolder = (c.telekinesedBy instanceof Character ? c.telekinesedBy : null) || allCharacters.find((other) => other.telekineticTarget === c) || null;
       return {
         id: charId,
         name: c.name,
+        prefabId: c.prefabId ?? void 0,
         x: Number(c.position.x.toFixed(3)),
         y: Number(c.position.y.toFixed(3)),
         z: Number(c.position.z.toFixed(3)),
@@ -20369,7 +21692,9 @@ class ServerTelemetryBroadcaster {
         vz: Number((c.hasVerticalVelocity ? c.verticalVelocity : 0).toFixed(3)),
         surfaceZ: Number((c.supportingSurfaceHeight ?? 0).toFixed(3)),
         isGrounded: c.isRestingOnSurface || c.position.z <= 5e-3,
-        radius: c.colliderRadius,
+        radius: Number(c.colliderRadius.toFixed(3)),
+        visualSpriteRadius: Number((c.visualSpriteRadius ?? c.colliderRadius).toFixed(3)),
+        mass: Number(c.mass.toFixed(3)),
         color: c.playerColor || c.color,
         playerColor: c.playerColor || c.color,
         playerNumber: c.playerNumber,
@@ -20377,10 +21702,24 @@ class ServerTelemetryBroadcaster {
         isAboveWalls: c.isAboveWalls,
         facingAngle: Number(c.facingAngle.toFixed(4)),
         heldObjectId: c.heldObject ? c.heldObject.id : null,
+        grappledTargetId: c.grappledTarget ? c.grappledTarget.id : null,
+        telekineticTargetId: c.telekineticTarget ? c.telekineticTarget.id : null,
         isHolding: Boolean(c.heldObject),
+        isHeld: Boolean(c.isHeld || charHolder),
+        heldBy: resolveCharRefId(charHolder),
+        grappledBy: resolveCharRefId(charGrappler),
+        telekinesedBy: resolveCharRefId(charTkHolder),
         isUsingItem: Boolean(c.isUsingItem),
-        isDummy: ((_a = c.characterModule) == null ? void 0 : _a.role) === "dummy" || c.controllerType === "none" || c.id === "dummy-1",
-        role: ((_b = c.characterModule) == null ? void 0 : _b.role) ?? (c.controllerType === "none" ? "dummy" : "remote_player"),
+        locomotionMode: c.locomotionMode,
+        isBraking: Boolean(c.isBraking),
+        isDying: Boolean(c.isDying),
+        isActivelyFlying: Boolean((_a2 = c.flightModule) == null ? void 0 : _a2.isActivelyFlying),
+        flightEnabled: Boolean((_b2 = c.flightModule) == null ? void 0 : _b2.enabled),
+        angX: c.rollModule ? Number(c.rollModule.angularVelocity.x.toFixed(3)) : void 0,
+        angY: c.rollModule ? Number(c.rollModule.angularVelocity.y.toFixed(3)) : void 0,
+        angZ: c.rollModule ? Number(c.rollModule.angularVelocity.z.toFixed(3)) : void 0,
+        isDummy: ((_c = c.characterModule) == null ? void 0 : _c.role) === "dummy" || c.controllerType === "none" || c.id === "dummy-1",
+        role: ((_d = c.characterModule) == null ? void 0 : _d.role) ?? (c.controllerType === "none" ? "dummy" : "remote_player"),
         controllerType: c.controllerType,
         currentHp: c.healthModule && c.healthModule.enabled ? Number(c.healthModule.getCurrentHp(c.properties).toFixed(1)) : void 0,
         maxHp: c.healthModule && c.healthModule.enabled ? Number(c.healthModule.getMaxHp(c.properties).toFixed(1)) : void 0,
@@ -20413,6 +21752,7 @@ class ServerTelemetryBroadcaster {
       contestedGrabEvents: contestedGrabEvents && contestedGrabEvents.length > 0 ? [...contestedGrabEvents] : void 0,
       deathRespawnEvents: deathRespawnEvents && deathRespawnEvents.length > 0 ? [...deathRespawnEvents] : void 0,
       objectDeletionEvents: objectDeletionEvents && objectDeletionEvents.length > 0 ? [...objectDeletionEvents] : void 0,
+      bulletShotEvents: bulletShotEvents && bulletShotEvents.length > 0 ? [...bulletShotEvents] : void 0,
       clockSync
     };
   }
@@ -20472,6 +21812,7 @@ class ServerWorldInitializer {
       serverChar.facingAngle = c.facingAngle;
       serverChar.isClimbing = c.isClimbing;
       serverChar.isSprinting = c.isSprinting;
+      serverChar.isServerEntity = true;
       sim.characters.set(serverChar.playerId, serverChar);
     }
     sim.objects = clientObjects.map((o) => {
@@ -20609,6 +21950,7 @@ class ServerWorldInitializer {
         player1.playerId = "player-1";
         player1.playerNumber = 1;
       }
+      player1.isServerEntity = true;
       sim.characters.set(player1.playerId, player1);
       const dummy = new Character({
         id: "dummy-1",
@@ -20622,10 +21964,12 @@ class ServerWorldInitializer {
         controllerType: "none",
         role: "dummy"
       });
+      dummy.isServerEntity = true;
       sim.characters.set(dummy.id, dummy);
     } else if (config.player) {
       for (const char of sim.characters.values()) {
         if (((_a = char.characterModule) == null ? void 0 : _a.role) === "dummy" || char.controllerType === "none") continue;
+        if (char.prefabId && char.prefabId !== "prefab_player") continue;
         const savedPlayerId = char.playerId;
         const savedPlayerNum = char.playerNumber;
         const savedColor = char.color;
@@ -20764,8 +22108,40 @@ class ServerEventQueueManager {
    * Keeps active unacknowledged events in pendingContestedEvents until all involved clients acknowledge them.
    */
   static arbitrateContestedGrabs(sim, grabRequests) {
+    var _a, _b;
     const results = ContestedGrabArbiter.arbitrate(grabRequests, sim.currentTick, sim.contestedGrabEvents, sim.arena, sim.objects);
     for (const res of results) {
+      let resolvedMode = "pickup";
+      const winnerReq = grabRequests.find(
+        (r) => (r.char.playerId || r.char.id) === res.winnerPlayerId || r.char.serverCharId === res.winnerPlayerId
+      );
+      if (winnerReq) {
+        const winnerChar = winnerReq.char;
+        const heldItem = winnerChar.heldObject;
+        if (heldItem) {
+          winnerChar.heldObject = null;
+          heldItem.isHeld = false;
+          heldItem.heldBy = null;
+          const intentRes = GrabIntentArbiter.executeGrab(winnerChar, heldItem, sim.arena.wallHeight);
+          if (intentRes.success && intentRes.mode !== "none") {
+            resolvedMode = intentRes.mode;
+          } else {
+            if (GrabIntentArbiter.canLift(winnerChar, heldItem)) {
+              winnerChar.heldObject = heldItem;
+              heldItem.isHeld = true;
+              heldItem.heldBy = winnerChar;
+              resolvedMode = "pickup";
+            } else if (((_a = winnerChar.grappleModule) == null ? void 0 : _a.enabled) && !winnerChar.grappledTarget) {
+              winnerChar.grappledTarget = heldItem;
+              heldItem.grappledBy = winnerChar;
+              resolvedMode = "grapple";
+            } else if (((_b = winnerChar.telekinesisModule) == null ? void 0 : _b.enabled) && !winnerChar.telekineticTarget) {
+              TelekinesisCapability.grabTarget(winnerChar, heldItem);
+              resolvedMode = "telekinesis";
+            }
+          }
+        }
+      }
       sim.pendingContestedEvents.set(res.eventId, {
         event: res,
         createdTick: sim.currentTick,
@@ -20777,7 +22153,8 @@ class ServerEventQueueManager {
           eventId: res.eventId,
           tick: res.tick,
           targetObjectId: res.targetObjectId,
-          playerId: res.winnerPlayerId
+          playerId: res.winnerPlayerId,
+          grabMode: resolvedMode
         });
       }
     }
@@ -20869,8 +22246,15 @@ class ServerEventQueueManager {
       if (obj.heldBy && obj.heldBy.heldObject === obj) {
         obj.heldBy.heldObject = null;
       }
+      for (const c of sim.allCharacters) {
+        if (c.heldObject === obj) c.heldObject = null;
+        if (c.grappledTarget === obj) c.grappledTarget = null;
+        if (c.telekineticTarget === obj) TelekinesisCapability.releaseTarget(c);
+      }
       obj.isHeld = false;
       obj.heldBy = null;
+      obj.grappledBy = null;
+      obj.telekinesedBy = null;
       sim.objects.splice(idx, 1);
     }
     if (Array.isArray(sim.arena.entities)) {
@@ -20929,6 +22313,7 @@ class ServerReliableActionProcessor {
    * Authoritatively processes high-priority reliable action commands (pickup, drop, throw, punch).
    */
   static processReliableActions(sim, actions, processedActionIds, recentAckedActionIds) {
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
     const newlyAcked = [];
     for (const act of actions) {
       newlyAcked.push(act.actionId);
@@ -20949,43 +22334,95 @@ class ServerReliableActionProcessor {
       let char = sim.characters.get(act.playerId || "keyboard");
       if (!char && act.playerId) {
         char = sim.allCharacters.find(
-          (c) => c.playerId === act.playerId || c.playerId.endsWith(`:${act.playerId}`) || c.id === act.playerId
+          (c) => c.playerId === act.playerId || c.playerId.endsWith(`:${act.playerId}`) || c.serverCharId === act.playerId || c.id === act.playerId
         );
       }
       if (!char) {
         char = sim.allCharacters[0];
       }
       if (!char) continue;
-      if (act.type === "pickup") {
-        if (!char.heldObject && char.pickupModule && act.targetObjectId) {
-          const target = sim.objects.find((o) => o.id === act.targetObjectId);
-          if (target && (!target.isHeld || target.heldBy === char)) {
+      const findTargetById = (id) => {
+        if (!id) return void 0;
+        return sim.objects.find((o) => o.id === id) || sim.allCharacters.find(
+          (c) => c !== char && (c.id === id || c.playerId === id || c.serverCharId === id)
+        );
+      };
+      const actType = act.type;
+      if (actType === "pickup") {
+        if (!char.heldObject && !char.grappledTarget && !char.telekineticTarget && act.targetObjectId) {
+          const target = findTargetById(act.targetObjectId);
+          if (target && (!target.isHeld || target.heldBy === char) && (!target.grappledBy || target.grappledBy === char) && (!target.telekinesedBy || target.telekinesedBy === char)) {
             let itemToHold = target;
             if (target.spawnerModule && target.spawnerModule.enabled) {
               const clone = target.spawnerModule.triggerClone(target, sim.arena, sim.objects);
               if (clone) itemToHold = clone;
             }
-            char.pickupModule.pickup(char, itemToHold);
-            itemToHold.isHeld = true;
-            itemToHold.heldBy = char;
-            char.heldObject = itemToHold;
-            if (sim.onGrabResult) {
+            const grabRes = GrabIntentArbiter.executeGrab(char, itemToHold, sim.arena.wallHeight);
+            let mode = grabRes.mode;
+            if (!grabRes.success) {
+              const dx = itemToHold.position.x - char.position.x;
+              const dy = itemToHold.position.y - char.position.y;
+              const dz = (itemToHold.position.z ?? 0) - (char.position.z ?? 0);
+              const dist3D = Math.hypot(dx, dy, dz);
+              const maxToleranceReach = Math.max(
+                ((_a = char.pickupModule) == null ? void 0 : _a.enabled) ? char.pickupModule.pickupReachProp.get(char.properties) : 0,
+                ((_b = char.grappleModule) == null ? void 0 : _b.enabled) ? char.grappleModule.getGrappleReach(char.properties) : 0,
+                ((_c = char.telekinesisModule) == null ? void 0 : _c.enabled) ? char.telekinesisModule.getTelekinesisReach(char.properties) : 0
+              ) * 1.45;
+              if (dist3D <= maxToleranceReach && !itemToHold.isImmovable) {
+                const tkReach = ((_d = char.telekinesisModule) == null ? void 0 : _d.enabled) ? char.telekinesisModule.getTelekinesisReach(char.properties) * 1.45 : 0;
+                const pickupReach = ((_e = char.pickupModule) == null ? void 0 : _e.enabled) ? char.pickupModule.pickupReachProp.get(char.properties) * 1.45 : 0;
+                const grappleReach = ((_f = char.grappleModule) == null ? void 0 : _f.enabled) ? char.grappleModule.getGrappleReach(char.properties) * 1.45 : 0;
+                if (((_g = char.pickupModule) == null ? void 0 : _g.enabled) && GrabIntentArbiter.canLift(char, itemToHold) && dist3D <= pickupReach) {
+                  char.pickupModule.pickup(char, itemToHold);
+                  if (char.heldObject === itemToHold) {
+                    itemToHold.isHeld = true;
+                    itemToHold.heldBy = char;
+                    mode = "pickup";
+                  }
+                } else if (((_h = char.grappleModule) == null ? void 0 : _h.enabled) && dist3D <= grappleReach) {
+                  char.grappledTarget = itemToHold;
+                  itemToHold.grappledBy = char;
+                  mode = "grapple";
+                } else if (((_i = char.telekinesisModule) == null ? void 0 : _i.enabled) && dist3D <= tkReach) {
+                  if (TelekinesisCapability.grabTarget(char, itemToHold)) {
+                    mode = "telekinesis";
+                  }
+                }
+              }
+            }
+            if (mode !== "none" && sim.onGrabResult) {
               sim.onGrabResult({
                 type: "grab_result",
                 eventId: `grab_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
                 tick: sim.currentTick,
                 targetObjectId: itemToHold.id,
-                playerId: char.playerId || char.id
+                playerId: char.playerId || char.id,
+                grabMode: mode
               });
             }
           }
         }
-      } else if (act.type === "drop") {
+      } else if (actType === "drop") {
         if (char.heldObject && char.pickupModule) {
+          const held = char.heldObject;
           char.pickupModule.drop(char);
+          if (held) {
+            held.isHeld = false;
+            held.heldBy = null;
+          }
         }
-      } else if (act.type === "throw") {
-        const throwTarget = char.heldObject || (act.targetObjectId ? sim.objects.find((o) => o.id === act.targetObjectId && (!o.isHeld || o.heldBy === char)) : null);
+        if (char.grappledTarget) {
+          GrappleCapability.releaseGrapple(char);
+        }
+        if (char.telekineticTarget) {
+          TelekinesisCapability.releaseTarget(char);
+        }
+      } else if (actType === "throw") {
+        const throwTarget = char.heldObject || (act.targetObjectId ? (() => {
+          const t = findTargetById(act.targetObjectId);
+          return t && (!t.isHeld || t.heldBy === char) ? t : null;
+        })() : null);
         if (throwTarget && char.throwModule) {
           if (!char.heldObject) {
             char.heldObject = throwTarget;
@@ -21034,11 +22471,13 @@ class ServerReliableActionProcessor {
             launchPos
           );
           if (thrown) {
+            throwTarget.isHeld = false;
+            throwTarget.heldBy = null;
             char._lastServerThrowTime = performance.now();
             char._pendingThrowUntilMs = 0;
           }
         }
-      } else if (act.type === "punch") {
+      } else if (actType === "punch") {
         if (char.meleeModule && char.meleeModule.enabled) {
           const aimX = act.aimX !== void 0 ? act.aimX : char.position.x + Math.cos(char.facingAngle) * 3;
           const aimY = act.aimY !== void 0 ? act.aimY : char.position.y + Math.sin(char.facingAngle) * 3;
@@ -21051,6 +22490,139 @@ class ServerReliableActionProcessor {
           const candidates = [...sim.allCharacters.filter((c) => c !== char), ...sim.objects];
           char.melee(sim.arena, candidates, normDirX, normDirY);
         }
+      } else if (actType === "grapple_release") {
+        GrappleCapability.releaseGrapple(char);
+      } else if (actType === "shove") {
+        if (!char.grappledTarget && act.targetObjectId) {
+          const t = findTargetById(act.targetObjectId);
+          if (t && (!t.grappledBy || t.grappledBy === char)) {
+            char.grappledTarget = t;
+            t.grappledBy = char;
+          }
+        }
+        if (char.grappledTarget) {
+          const shoveAngle = act.shoveAngle ?? act.aimX ?? char.facingAngle;
+          const shoveCharge = act.shoveCharge ?? 1;
+          if (char.energyPool) {
+            char.energyPool.isExhausted = false;
+            const curStam = char.energyPool.getCurrentStamina(char.properties);
+            const maxStam = char.energyPool.getMaxStamina(char.properties);
+            if (curStam < maxStam * 0.25) {
+              char.energyPool.currentStaminaProp.set(maxStam, char.properties);
+            }
+          }
+          GrappleCapability.executeShove(char, shoveAngle, shoveCharge);
+          char._lastServerThrowTime = performance.now();
+        }
+      } else if (actType === "tk_release") {
+        TelekinesisCapability.releaseTarget(char);
+      } else if (actType === "tk_fling") {
+        if (!char.telekineticTarget && act.targetObjectId) {
+          const t = findTargetById(act.targetObjectId);
+          if (t && (!t.telekinesedBy || t.telekinesedBy === char)) {
+            TelekinesisCapability.grabTarget(char, t);
+          }
+        }
+        if (char.telekineticTarget) {
+          const aimX = act.aimX ?? char.position.x + Math.cos(char.facingAngle) * 5;
+          const aimY = act.aimY ?? char.position.y + Math.sin(char.facingAngle) * 5;
+          const explicitVel = act.launchVx !== void 0 ? {
+            vx: act.launchVx,
+            vy: act.launchVy,
+            vz: act.launchVz ?? 0
+          } : void 0;
+          const flung = TelekinesisCapability.flingTarget(
+            char,
+            { x: aimX, y: aimY },
+            sim.arena,
+            act.tkPowerScale ?? 1,
+            explicitVel
+          );
+          if (flung) {
+            char._lastServerThrowTime = performance.now();
+            char._pendingThrowUntilMs = 0;
+          }
+        }
+      } else if (actType === "vomit") {
+        const aAny = act;
+        if (aAny.globId && !sim.objects.some((o) => o.id === aAny.globId)) {
+          VomitCapability.spawnAuthoritativeGlob(
+            char,
+            {
+              globId: aAny.globId,
+              spawnX: aAny.spawnX ?? char.position.x,
+              spawnY: aAny.spawnY ?? char.position.y,
+              spawnZ: aAny.spawnZ ?? char.position.z,
+              vx: aAny.vx ?? 0,
+              vy: aAny.vy ?? 0,
+              vz: aAny.vz ?? 0,
+              expelledEnergy: aAny.expelledEnergy ?? 500,
+              globRadius: aAny.globRadius ?? 0.22,
+              globMass: aAny.globMass ?? 0.5,
+              color: aAny.color,
+              tag: aAny.tag,
+              consumeRateWatts: aAny.consumeRateWatts
+            },
+            sim.objects,
+            sim.arena
+          );
+          sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+        }
+      } else if (actType === "fire_bullet") {
+        const aAny = act;
+        const gunEntity = aAny.gunId ? findTargetById(aAny.gunId) : ((_j = char.heldObject) == null ? void 0 : _j.gunModule) && char.heldObject || ((_k = char.grappledTarget) == null ? void 0 : _k.gunModule) && char.grappledTarget || ((_l = char.telekineticTarget) == null ? void 0 : _l.gunModule) && char.telekineticTarget || void 0;
+        const gunMod = (gunEntity == null ? void 0 : gunEntity.gunModule) || char.gunModule;
+        if (gunMod && gunMod.enabled) {
+          if (!gunMod.canFire()) {
+            gunMod.timeSinceLastShot = Math.max(gunMod.timeSinceLastShot, 1 / Math.max(0.01, gunMod.fireRate));
+            gunMod.isOverheated = false;
+          }
+          const aimX = act.aimX ?? char.position.x + Math.cos(char.facingAngle) * 5;
+          const aimY = act.aimY ?? char.position.y + Math.sin(char.facingAngle) * 5;
+          const bullet = sim.bulletManager.fireBullet(
+            char,
+            gunMod,
+            { x: aimX, y: aimY },
+            sim.arena,
+            gunEntity,
+            {
+              bulletId: aAny.bulletId,
+              x: aAny.x,
+              y: aAny.y,
+              z: aAny.z,
+              vx: aAny.vx,
+              vy: aAny.vy,
+              vz: aAny.vz
+            }
+          );
+          if (bullet) {
+            sim.recordBulletShot({
+              bulletId: bullet.id,
+              x: bullet.x,
+              y: bullet.y,
+              z: bullet.z,
+              vx: bullet.vx,
+              vy: bullet.vy,
+              vz: bullet.vz,
+              damage: bullet.damage,
+              bulletMass: bullet.bulletMass,
+              bulletSpeed: bullet.bulletSpeed,
+              color: bullet.color,
+              shooterId: bullet.shooterId,
+              shooterGunId: bullet.shooterGunId,
+              tick: sim.currentTick
+            });
+          }
+        }
+      } else if (actType === "zero_energy_death") {
+        sim.ensureDeathRespawnHook(char);
+        char.isDying = false;
+        char.releaseAllGrabs(sim.arena);
+        if (char.energyPool) {
+          char.energyPool.currentEnergyProp.set(0, char.properties);
+          char.energyPool.currentStaminaProp.set(0, char.properties);
+        }
+        char.dieAndRespawn(sim.arena);
       }
     }
     return newlyAcked;
@@ -21071,6 +22643,7 @@ class ServerCharacterSync {
    * Updates velocity and coordinates directly so the server player ghost stays locked to the client.
    */
   static syncCharacterFromPacket(sim, clientChar) {
+    var _a;
     if (!clientChar) return;
     const charId = clientChar.id || "keyboard";
     const sChar = sim.characters.get(charId);
@@ -21106,6 +22679,21 @@ class ServerCharacterSync {
       }
     }
     const now = performance.now();
+    if (clientChar.isDying) {
+      sChar.isDying = true;
+      sChar.velocity.x = 0;
+      sChar.velocity.y = 0;
+      if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
+      return;
+    } else if (clientChar.isDying === false) {
+      sChar.isDying = false;
+    }
+    if (sChar.isHeld && sChar.heldBy) {
+      if (clientChar.facingAngle !== void 0) {
+        sChar.facingAngle = clientChar.facingAngle;
+      }
+      return;
+    }
     const hasRecentImpact = sChar.isUnderKnockback || sChar.lastCollisionTime > 0 && now - sChar.lastCollisionTime < 400;
     const isClientMoving = Math.hypot(clientChar.vx, clientChar.vy) > 0.1;
     if (hasRecentImpact) {
@@ -21120,7 +22708,8 @@ class ServerCharacterSync {
     if (sChar.hasVerticalVelocity && clientChar.vz !== void 0) {
       const surfaceZ = sChar.supportingSurfaceHeight ?? 0;
       const isServerGrounded = sChar.isRestingOnSurface || Math.abs(sChar.position.z - surfaceZ) <= 0.08 && Math.abs(sChar.verticalVelocity) <= 0.8;
-      if (isServerGrounded && !sChar.isClimbing && !sChar.isHeld && !hasRecentImpact && clientChar.vz > 1) {
+      const hasFlight = Boolean(((_a = sChar.flightModule) == null ? void 0 : _a.enabled) || clientChar.flightEnabled || clientChar.isActivelyFlying);
+      if (isServerGrounded && !sChar.isClimbing && !sChar.isHeld && !hasRecentImpact && !hasFlight && clientChar.vz > 1) {
         const moveInput = isClientMoving ? { x: clientChar.vx, y: clientChar.vy } : void 0;
         sChar.jump(sim.arena, moveInput);
       }
@@ -21165,10 +22754,31 @@ class ServerCharacterSync {
     if (clientChar.isUsingItem !== void 0) {
       sChar.isUsingItem = Boolean(clientChar.isUsingItem);
     }
+    if (clientChar.locomotionMode !== void 0) {
+      sChar.locomotionMode = clientChar.locomotionMode;
+    }
+    if (clientChar.isBraking !== void 0) {
+      sChar.isBraking = Boolean(clientChar.isBraking);
+    }
+    if (sChar.flightModule) {
+      if (clientChar.flightEnabled !== void 0) {
+        sChar.flightModule.enabled = Boolean(clientChar.flightEnabled);
+      }
+      if (clientChar.isActivelyFlying !== void 0) {
+        sChar.flightModule.isActivelyFlying = Boolean(clientChar.isActivelyFlying);
+      }
+    }
+    if (sChar.rollModule && clientChar.angX !== void 0 && clientChar.angY !== void 0 && clientChar.angZ !== void 0) {
+      sChar.rollModule.angularVelocity.x = clientChar.angX;
+      sChar.rollModule.angularVelocity.y = clientChar.angY;
+      sChar.rollModule.angularVelocity.z = clientChar.angZ;
+    }
     if (clientChar.heldObjectId) {
       if (sChar.hasDiedAwaitingNewPickup) ;
       else {
-        const sObj = sim.objects.find((o) => o.id === clientChar.heldObjectId);
+        const sObj = sim.objects.find((o) => o.id === clientChar.heldObjectId) || sim.allCharacters.find(
+          (c) => c !== sChar && (c.id === clientChar.heldObjectId || c.playerId === clientChar.heldObjectId || c.serverCharId === clientChar.heldObjectId)
+        );
         if (sObj && sObj.heldBy === sChar && sChar.heldObject === sObj) {
           const relPos = sChar.calculateHeldObjectPosition(sim.arena);
           sObj.position.x = relPos.x;
@@ -21176,7 +22786,7 @@ class ServerCharacterSync {
           sObj.position.z = relPos.z;
           sObj.velocity.x = sChar.velocity.x;
           sObj.velocity.y = sChar.velocity.y;
-          sObj.verticalVelocity = 0;
+          if (sObj.hasVerticalVelocity) sObj.verticalVelocity = 0;
         }
       }
     } else if (sChar.heldObject && clientChar.isHolding === false) {
@@ -21185,7 +22795,7 @@ class ServerCharacterSync {
         return;
       }
       const sObj = sChar.heldObject;
-      if (sObj.consumableModule && (sObj.consumableModule.isConsumed || sObj.consumableModule.getRemainingEnergy(sObj.properties) <= 0.05)) {
+      if (!(sObj instanceof Character) && sObj.consumableModule && (sObj.consumableModule.isConsumed || sObj.consumableModule.getRemainingEnergy(sObj.properties) <= 0.05)) {
         sim.triggerObjectDeletion(sObj.id);
       } else {
         sObj.isHeld = false;
@@ -21200,6 +22810,7 @@ class ServerObjectSync {
    * Synchronizes server simulation objects from incoming client telemetry packets.
    */
   static syncObjectsFromPacket(sim, clientObjects, senderClientId) {
+    var _a;
     if (!clientObjects || clientObjects.length === 0) return;
     const now = performance.now();
     for (const cObj of clientObjects) {
@@ -21251,13 +22862,23 @@ class ServerObjectSync {
         sim.objects.push(sObj);
         sim.arena.entities = [...sim.allCharacters, ...sim.objects];
       }
+      if (cObj.gunFacingAngle !== void 0 && sObj.gunModule) {
+        const controller = (sObj.heldBy instanceof Character ? sObj.heldBy : null) || (sObj.telekinesedBy instanceof Character ? sObj.telekinesedBy : null);
+        const controllerId = controller ? controller.playerId || controller.serverCharId || controller.id : null;
+        if (!senderClientId || !controllerId || controllerId === senderClientId || controllerId.startsWith(`${senderClientId}:`)) {
+          sObj.facingAngle = cObj.gunFacingAngle;
+        }
+      }
+      const isActivelyControlledOnServer = Boolean(
+        sObj.isHeld || sObj.grappledBy || sObj.telekinesedBy
+      );
       if (sObj.consumableModule && cObj.remainingEnergyJoules !== void 0 && !sObj.consumableModule.unlimited) {
         const curServerRemaining = sObj.consumableModule.getRemainingEnergy(sObj.properties);
         const clientRemaining = cObj.remainingEnergyJoules;
-        if (sObj.isHeld) {
+        if (isActivelyControlledOnServer) {
           if (clientRemaining < curServerRemaining) {
             const energyEaten = curServerRemaining - clientRemaining;
-            const holder = sObj.heldBy instanceof Character ? sObj.heldBy : null;
+            const holder = (sObj.heldBy instanceof Character ? sObj.heldBy : null) || (sObj.grappledBy instanceof Character ? sObj.grappledBy : null) || (sObj.telekinesedBy instanceof Character ? sObj.telekinesedBy : null);
             if (holder && holder.energyPool && holder.energyPool.enabled) {
               const curPool = holder.energyPool.getCurrentEnergy(holder.properties);
               const maxPool = holder.energyPool.getMaxEnergy(holder.properties);
@@ -21286,6 +22907,33 @@ class ServerObjectSync {
           }
         } else {
           sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
+        }
+      }
+      const serverTkCaster = sObj.telekinesedBy instanceof Character ? sObj.telekinesedBy : null;
+      if (serverTkCaster && cObj.telekinesedBy) {
+        const casterId = serverTkCaster.playerId || serverTkCaster.serverCharId || serverTkCaster.id;
+        const matchesSender = !senderClientId || casterId === senderClientId || casterId.startsWith(`${senderClientId}:`);
+        const hasPendingThrow = (serverTkCaster._pendingThrowUntilMs ?? 0) > now || now - (serverTkCaster._lastServerThrowTime ?? 0) < 250;
+        if (matchesSender && !hasPendingThrow) {
+          const maxReach = (((_a = serverTkCaster.telekinesisModule) == null ? void 0 : _a.getTelekinesisReach(serverTkCaster.properties)) ?? 6.5) * 1.4;
+          const dx = cObj.x - serverTkCaster.position.x;
+          const dy = cObj.y - serverTkCaster.position.y;
+          const dist2D = Math.hypot(dx, dy);
+          if (dist2D <= maxReach) {
+            sObj.position.x = cObj.x;
+            sObj.position.y = cObj.y;
+          } else if (dist2D > 1e-3) {
+            sObj.position.x = serverTkCaster.position.x + dx / dist2D * maxReach;
+            sObj.position.y = serverTkCaster.position.y + dy / dist2D * maxReach;
+          }
+          sObj.position.z = Math.max(0, Math.min(8, cObj.z));
+          sObj.velocity.x = cObj.vx;
+          sObj.velocity.y = cObj.vy;
+          if (sObj.hasVerticalVelocity && cObj.vz !== void 0) {
+            sObj.verticalVelocity = cObj.vz;
+          }
+          sObj.wakeUp();
+          continue;
         }
       }
       if (cObj.isHeld) {
@@ -21339,10 +22987,10 @@ class ServerObjectSync {
    * Settles a consumable the client reports as fully eaten.
    */
   static settleClientConsumedObject(sim, serverCharId, objectId) {
-    var _a;
+    var _a, _b, _c;
     const sChar = sim.characters.get(serverCharId);
-    const obj = sim.objects.find((o) => o.id === objectId) || (((_a = sChar == null ? void 0 : sChar.heldObject) == null ? void 0 : _a.id) === objectId ? sChar.heldObject : null);
-    const holder = obj && obj.heldBy instanceof Character ? obj.heldBy : sChar;
+    const obj = sim.objects.find((o) => o.id === objectId) || (((_a = sChar == null ? void 0 : sChar.heldObject) == null ? void 0 : _a.id) === objectId ? sChar.heldObject : null) || (((_b = sChar == null ? void 0 : sChar.grappledTarget) == null ? void 0 : _b.id) === objectId ? sChar.grappledTarget : null) || (((_c = sChar == null ? void 0 : sChar.telekineticTarget) == null ? void 0 : _c.id) === objectId ? sChar.telekineticTarget : null);
+    const holder = (obj && obj.heldBy instanceof Character ? obj.heldBy : null) || (obj && obj.grappledBy instanceof Character ? obj.grappledBy : null) || (obj && obj.telekinesedBy instanceof Character ? obj.telekinesedBy : null) || sChar;
     const isHolder = Boolean(holder && (holder === sChar || holder.id === serverCharId || holder.playerId === serverCharId || holder.serverCharId === serverCharId));
     if (obj && holder && isHolder && obj.consumableModule) {
       if (obj.consumableModule.unlimited) return;
@@ -21407,6 +23055,9 @@ class ServerGameSimulation {
     __publicField(this, "recentAckedActionIds", []);
     // Track deleted object IDs so client telemetry packets cannot resurrect deleted items (e.g. eaten food)
     __publicField(this, "deletedObjectIds", /* @__PURE__ */ new Set());
+    // Authoritative projectile simulation & replicated bullet shot stream
+    __publicField(this, "bulletManager", new BulletManager());
+    __publicField(this, "recentBulletShotEvents", []);
     // Authoritative grab result priority broadcast callback
     __publicField(this, "onGrabResult");
     const width = (config == null ? void 0 : config.arenaWidth) ?? 20;
@@ -21528,19 +23179,64 @@ class ServerGameSimulation {
   getActiveObjectDeletionEvents() {
     return ServerEventQueueManager.getActiveObjectDeletionEvents(this);
   }
+  recordBulletShot(event) {
+    if (!this.recentBulletShotEvents.some((r) => r.event.bulletId === event.bulletId)) {
+      this.recentBulletShotEvents.push({ event, createdTick: this.currentTick });
+      if (this.recentBulletShotEvents.length > 64) {
+        this.recentBulletShotEvents.shift();
+      }
+    }
+  }
+  getActiveBulletShotEvents() {
+    const active = [];
+    const remaining = [];
+    for (const r of this.recentBulletShotEvents) {
+      if (this.currentTick - r.createdTick <= 18) {
+        remaining.push(r);
+        active.push(r.event);
+      }
+    }
+    this.recentBulletShotEvents = remaining;
+    return active;
+  }
+  ensureDeathRespawnHook(char) {
+    char.isServerEntity = true;
+    if (char.healthModule && !char.healthModule.onDeathRespawn) {
+      char.healthModule.onDeathRespawn = (entity, respawnPos) => {
+        const charId = entity.playerId || entity.serverCharId || entity.id;
+        const eventId = `death-${charId}-${this.currentTick}`;
+        this.pendingDeathRespawnEvents.set(eventId, {
+          event: {
+            eventId,
+            targetEntityId: charId,
+            tick: this.currentTick,
+            respawnX: respawnPos.x,
+            respawnY: respawnPos.y,
+            respawnZ: respawnPos.z,
+            maxHp: entity.healthModule ? entity.healthModule.getMaxHp(entity.properties) : 100
+          },
+          createdTick: this.currentTick,
+          acks: /* @__PURE__ */ new Set()
+        });
+      };
+    }
+  }
   /**
    * Applies exactly one tick of held-item primary ability use (e.g. eating for consumables) for a character.
    */
   applyItemUse(char, isUsing, dt) {
     var _a, _b, _c;
-    if (!isUsing || !char.heldObject && !char.grappledTarget) return;
-    const heldObj = char.heldObject || char.grappledTarget;
+    if (!isUsing || !char.heldObject && !char.grappledTarget && !char.telekineticTarget) return;
+    const heldObj = char.heldObject || char.grappledTarget || char.telekineticTarget;
     if (!heldObj) return;
-    if ((_a = heldObj.hasPrimaryItemAbility) == null ? void 0 : _a.call(heldObj)) {
+    if ((_a = heldObj.hasOwnPrimaryItemAbility) == null ? void 0 : _a.call(heldObj)) {
       const res = heldObj.usePrimaryItemAbility(dt, char, this.objects, this.arena);
       if (res.isDepleted && !((_b = heldObj.consumableModule) == null ? void 0 : _b.unlimited)) {
         if (char.grappledTarget === heldObj) {
           char.releaseGrapple();
+        }
+        if (char.telekineticTarget === heldObj) {
+          TelekinesisCapability.releaseTarget(char);
         }
         this.triggerObjectDeletion(heldObj.id);
       }
@@ -21549,6 +23245,9 @@ class ServerGameSimulation {
       if (result.isDepleted && !((_c = heldObj.consumableModule) == null ? void 0 : _c.unlimited)) {
         if (char.grappledTarget === heldObj) {
           char.releaseGrapple();
+        }
+        if (char.telekineticTarget === heldObj) {
+          TelekinesisCapability.releaseTarget(char);
         }
         this.triggerObjectDeletion(heldObj.id);
       }
@@ -21562,14 +23261,68 @@ class ServerGameSimulation {
    * Deterministically applies player inputs, freebody updates, and collision resolution.
    */
   step(dt = this.fixedDt) {
+    var _a, _b, _c, _d;
     this.currentTick++;
     this.arena.entities = [...this.allCharacters, ...this.objects];
     const grabRequests = [];
     const inputDrivenChars = /* @__PURE__ */ new Set();
+    const applyPacketCapabilities = (char, p) => {
+      if (p.locomotionMode !== void 0) {
+        char.locomotionMode = p.locomotionMode;
+      }
+      if (p.isBraking !== void 0) {
+        char.isBraking = Boolean(p.isBraking);
+      }
+      if (char.flightModule && p.flightEnabled !== void 0) {
+        char.flightModule.enabled = Boolean(p.flightEnabled);
+      }
+      if (p.isFlightAscendHeld !== void 0) {
+        char.isFlightAscendHeld = Boolean(p.isFlightAscendHeld);
+      }
+      if (p.isFlightDescendHeld !== void 0) {
+        char.isFlightDescendHeld = Boolean(p.isFlightDescendHeld);
+      }
+      if (p.hasFlightControlBlock !== void 0) {
+        char.hasFlightControlBlock = Boolean(p.hasFlightControlBlock);
+      }
+      if (p.flightAltitudeMode !== void 0) {
+        char.flightAltitudeMode = p.flightAltitudeMode;
+      }
+      if (p.flightCoastHeight !== void 0) {
+        char.flightCoastHeight = p.flightCoastHeight;
+      }
+      if (p.tkElevationMode !== void 0) {
+        char.tkElevationMode = p.tkElevationMode;
+      }
+      if (p.tkFloatHeight !== void 0) {
+        char.tkFloatHeight = p.tkFloatHeight;
+      }
+      if (p.isTelekineticObjectControl !== void 0) {
+        char.isTelekineticObjectControl = Boolean(p.isTelekineticObjectControl);
+      }
+      if (p.isTelekineticElevationControl !== void 0) {
+        char.isTelekineticElevationControl = Boolean(p.isTelekineticElevationControl);
+      }
+      if (char.telekinesisModule) {
+        if (p.tkIsGroundedHold !== void 0) {
+          char.telekinesisModule.isGroundedHold = Boolean(p.tkIsGroundedHold);
+        }
+        if (p.tkTargetHoldZ !== void 0) {
+          char.telekinesisModule.targetHoldZ = p.tkTargetHoldZ;
+        }
+      }
+      if (p.tkFrozenX !== void 0 && p.tkFrozenY !== void 0) {
+        char.telekineticFrozenPos = { x: p.tkFrozenX, y: p.tkFrozenY };
+      }
+      if (p.aimX !== void 0 && p.aimY !== void 0) {
+        char.telekineticAimPos = { x: p.aimX, y: p.aimY };
+      }
+    };
     for (const [pId, char] of this.characters) {
       const { packet: pkt, drainedPackets, isStarved } = this.jitterBuffer.consume(pId, this.currentTick);
       inputDrivenChars.add(char);
       for (const catchupPkt of drainedPackets) {
+        applyPacketCapabilities(char, catchupPkt);
         char.updateCharacter(
           dt,
           { x: catchupPkt.moveX, y: catchupPkt.moveY },
@@ -21592,19 +23345,39 @@ class ServerGameSimulation {
         this.applyItemUse(char, Boolean(catchupPkt.isUsingItem), dt);
       }
       if (pkt) {
+        applyPacketCapabilities(char, pkt);
         if (pkt.isUsingItem !== void 0) {
           char.isUsingItem = Boolean(pkt.isUsingItem);
-        } else if (!char.heldObject && !char.grappledTarget || !char.canConsumeHeldObject()) {
+        } else if (!char.heldObject && !char.grappledTarget && !char.telekineticTarget || !char.canConsumeHeldObject()) {
           char.isUsingItem = false;
         }
         if (char.isSprinting !== pkt.isSprinting) {
           char.setSprinting(pkt.isSprinting);
         }
         const aimTarget = pkt.aimX !== void 0 && pkt.aimY !== void 0 ? { x: pkt.aimX, y: pkt.aimY } : null;
-        if (pkt.isDrop && char.heldObject && char.pickupModule) {
-          char.pickupModule.drop(char);
+        if (pkt.isDrop) {
+          if (char.heldObject && char.pickupModule) {
+            char.pickupModule.drop(char);
+          } else if (char.grappledTarget) {
+            GrappleCapability.releaseGrapple(char);
+          } else if (char.telekineticTarget) {
+            TelekinesisCapability.releaseTarget(char);
+          }
         }
-        if (pkt.isThrow && char.heldObject && char.throwModule) {
+        if (pkt.isThrow && !char.heldObject && char.telekineticTarget) {
+          const aimX = aimTarget ? aimTarget.x : char.position.x + Math.cos(char.facingAngle) * 5;
+          const aimY = aimTarget ? aimTarget.y : char.position.y + Math.sin(char.facingAngle) * 5;
+          const launchVel = pkt.launchVx !== void 0 ? {
+            vx: pkt.launchVx,
+            vy: pkt.launchVy,
+            vz: pkt.launchVz ?? 0
+          } : void 0;
+          const flung = TelekinesisCapability.flingTarget(char, { x: aimX, y: aimY }, this.arena, 1, launchVel);
+          if (flung) {
+            char._lastServerThrowTime = performance.now();
+            char._pendingThrowUntilMs = 0;
+          }
+        } else if (pkt.isThrow && char.heldObject && char.throwModule) {
           const aimX = aimTarget ? aimTarget.x : pkt.aimX !== void 0 ? pkt.aimX : char.position.x + Math.cos(char.facingAngle) * 3;
           const aimY = aimTarget ? aimTarget.y : pkt.aimY !== void 0 ? pkt.aimY : char.position.y + Math.sin(char.facingAngle) * 3;
           const launchVel = pkt.launchVx !== void 0 ? {
@@ -21654,46 +23427,20 @@ class ServerGameSimulation {
             char._pendingThrowUntilMs = 0;
           }
         }
-        if (pkt.isGrabHeld && !char.heldObject && char.pickupModule) {
-          const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
-          let target = null;
-          if (pkt.grabTargetObjectId !== void 0) {
-            if (pkt.grabTargetObjectId !== null) {
-              const explicitTarget = others.find((o) => o.id === pkt.grabTargetObjectId);
-              if (explicitTarget && (!explicitTarget.isHeld || explicitTarget.heldBy === char)) {
-                const maxReach = char.pickupModule.pickupReach * 1.35;
-                const charZ = Math.max(char.position.z, char.supportingSurfaceHeight ?? 0);
-                const targetZ = Math.max(explicitTarget.position.z, explicitTarget.supportingSurfaceHeight ?? 0);
-                const dist3D = Math.hypot(
-                  explicitTarget.position.x - char.position.x,
-                  explicitTarget.position.y - char.position.y,
-                  targetZ - charZ
-                );
-                if (dist3D <= maxReach) {
-                  target = explicitTarget;
-                }
-              }
-            }
-          } else {
-            const grabAimX = aimTarget ? aimTarget.x : char.position.x;
-            const grabAimY = aimTarget ? aimTarget.y : char.position.y;
-            target = char.pickupModule.findTargetObject(char, grabAimX, grabAimY, others, this.arena.wallHeight);
-          }
-          if (target && (!target.isHeld || target.heldBy === char)) {
-            grabRequests.push({ char, target, pkt });
-          }
-        }
-        if (pkt.isSwap && char.pickupModule) {
-          const dropped = char.heldObject;
-          if (dropped) {
-            char.pickupModule.drop(char);
-          }
-          const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects].filter((o) => o !== dropped);
-          let target = null;
-          if (pkt.grabTargetObjectId && pkt.grabTargetObjectId !== (dropped == null ? void 0 : dropped.id)) {
-            const explicitTarget = others.find((o) => o.id === pkt.grabTargetObjectId);
-            if (explicitTarget && (!explicitTarget.isHeld || explicitTarget.heldBy === char)) {
-              const maxReach = char.pickupModule.pickupReach * 1.35;
+        const hasAnyGrabCapability = Boolean(
+          ((_a = char.pickupModule) == null ? void 0 : _a.enabled) || ((_b = char.grappleModule) == null ? void 0 : _b.enabled) || ((_c = char.telekinesisModule) == null ? void 0 : _c.enabled)
+        );
+        const resolveUnifiedTarget = (others, explicitId) => {
+          var _a2, _b2, _c2;
+          if (explicitId) {
+            const explicitTarget = others.find(
+              (o) => o.id === explicitId || o instanceof Character && (o.playerId === explicitId || o.serverCharId === explicitId)
+            );
+            if (explicitTarget && (!explicitTarget.isHeld || explicitTarget.heldBy === char) && (!explicitTarget.grappledBy || explicitTarget.grappledBy === char) && (!explicitTarget.telekinesedBy || explicitTarget.telekinesedBy === char)) {
+              const pickupR = ((_a2 = char.pickupModule) == null ? void 0 : _a2.enabled) ? char.pickupModule.pickupReachProp.get(char.properties) : 0;
+              const grappleR = ((_b2 = char.grappleModule) == null ? void 0 : _b2.enabled) ? char.grappleModule.getGrappleReach(char.properties) : 0;
+              const tkR = ((_c2 = char.telekinesisModule) == null ? void 0 : _c2.enabled) ? char.telekinesisModule.getTelekinesisReach(char.properties) : 0;
+              const maxReach = Math.max(pickupR, grappleR, tkR) * 1.4;
               const charZ = Math.max(char.position.z, char.supportingSurfaceHeight ?? 0);
               const targetZ = Math.max(explicitTarget.position.z, explicitTarget.supportingSurfaceHeight ?? 0);
               const dist3D = Math.hypot(
@@ -21702,14 +23449,39 @@ class ServerGameSimulation {
                 targetZ - charZ
               );
               if (dist3D <= maxReach) {
-                target = explicitTarget;
+                return explicitTarget;
               }
             }
-          } else {
-            const grabAimX = aimTarget ? aimTarget.x : char.position.x;
-            const grabAimY = aimTarget ? aimTarget.y : char.position.y;
-            target = char.pickupModule.findTargetObject(char, grabAimX, grabAimY, others, this.arena.wallHeight);
+            return null;
           }
+          const grabAimX = aimTarget ? aimTarget.x : char.position.x + Math.cos(char.facingAngle);
+          const grabAimY = aimTarget ? aimTarget.y : char.position.y + Math.sin(char.facingAngle);
+          return GrabIntentArbiter.findTarget(
+            char,
+            grabAimX,
+            grabAimY,
+            others,
+            this.arena.wallHeight
+          );
+        };
+        if (pkt.isGrabHeld && !char.heldObject && !char.grappledTarget && !char.telekineticTarget && hasAnyGrabCapability) {
+          const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
+          const target = pkt.grabTargetObjectId === null ? null : resolveUnifiedTarget(others, pkt.grabTargetObjectId);
+          if (target && (!target.isHeld || target.heldBy === char)) {
+            grabRequests.push({ char, target, pkt });
+          }
+        }
+        if (pkt.isSwap && hasAnyGrabCapability) {
+          const dropped = char.heldObject || char.grappledTarget || char.telekineticTarget;
+          if (char.heldObject && char.pickupModule) {
+            char.pickupModule.drop(char);
+          } else if (char.grappledTarget) {
+            GrappleCapability.releaseGrapple(char);
+          } else if (char.telekineticTarget) {
+            TelekinesisCapability.releaseTarget(char);
+          }
+          const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects].filter((o) => o !== dropped);
+          const target = pkt.grabTargetObjectId && pkt.grabTargetObjectId === (dropped == null ? void 0 : dropped.id) ? null : resolveUnifiedTarget(others, pkt.grabTargetObjectId);
           if (target && (!target.isHeld || target.heldBy === char)) {
             grabRequests.push({ char, target, pkt });
           }
@@ -21760,7 +23532,7 @@ class ServerGameSimulation {
           this.applyItemUse(char, char.isUsingItem, dt);
         }
       } else {
-        if (!char.heldObject && !char.grappledTarget || !char.canConsumeHeldObject()) {
+        if (!char.heldObject && !char.grappledTarget && !char.telekineticTarget || !char.canConsumeHeldObject()) {
           char.isUsingItem = false;
         }
         if (char.laserModule) {
@@ -21779,8 +23551,23 @@ class ServerGameSimulation {
         char.updateCharacter(dt, { x: 0, y: 0 }, false, null, this.arena, false, this.arena.entities, false);
       }
     }
+    for (const char of this.allCharacters) {
+      this.ensureDeathRespawnHook(char);
+      if (char.heldObject && char.heldObject instanceof Character) {
+        const relPos = char.calculateHeldObjectPosition(this.arena);
+        char.heldObject.position.x = relPos.x;
+        char.heldObject.position.y = relPos.y;
+        char.heldObject.position.z = relPos.z;
+        char.heldObject.velocity.x = char.velocity.x;
+        char.heldObject.velocity.y = char.velocity.y;
+        if (char.heldObject.hasVerticalVelocity) char.heldObject.verticalVelocity = 0;
+      }
+    }
     if (grabRequests.length > 0) {
       this.arbitrateContestedGrabs(grabRequests);
+    }
+    for (const c of this.allCharacters) {
+      (_d = c.gunModule) == null ? void 0 : _d.update(dt, Boolean(c.isUsingItem));
     }
     for (const obj of this.objects) {
       if (obj.isHeld && obj.heldBy && obj.heldBy instanceof Character) {
@@ -21798,6 +23585,7 @@ class ServerGameSimulation {
         obj.healthModule.update(dt, obj, this.arena);
       }
     }
+    this.bulletManager.update(dt, this.arena, this.allCharacters, this.objects);
     for (const char of this.allCharacters) {
       if (!inputDrivenChars.has(char)) {
         this.applyItemUse(char, char.isUsingItem, dt);
@@ -21811,25 +23599,7 @@ class ServerGameSimulation {
     }
     this.sceneSpawnerManager.update(dt, this.arena, this.objects);
     for (const char of this.allCharacters) {
-      if (char.healthModule && !char.healthModule.onDeathRespawn) {
-        char.healthModule.onDeathRespawn = (entity, respawnPos) => {
-          const charId = entity.playerId || entity.serverCharId || entity.id;
-          const eventId = `death-${charId}-${this.currentTick}`;
-          this.pendingDeathRespawnEvents.set(eventId, {
-            event: {
-              eventId,
-              targetEntityId: charId,
-              tick: this.currentTick,
-              respawnX: respawnPos.x,
-              respawnY: respawnPos.y,
-              respawnZ: respawnPos.z,
-              maxHp: entity.healthModule ? entity.healthModule.getMaxHp(entity.properties) : 100
-            },
-            createdTick: this.currentTick,
-            acks: /* @__PURE__ */ new Set()
-          });
-        };
-      }
+      this.ensureDeathRespawnHook(char);
     }
     CollisionResolver.resolveEntityCollisions(
       [...this.allCharacters, ...this.objects],
@@ -21861,134 +23631,9 @@ class ServerGameSimulation {
       forPlayerId,
       this.getActiveDeathRespawnEvents(),
       this.getActiveObjectDeletionEvents(),
-      this.prefabManager
+      this.prefabManager,
+      this.getActiveBulletShotEvents()
     );
-  }
-}
-class GrabIntentArbiter {
-  /**
-   * Calculates whether a carrier is strong and heavy enough to lift target overhead.
-   * Target must be <= 50% of (carrierMass * carrierStrength) to be lifted (ratio 2.0).
-   * Also requires an active PickupModule.
-   */
-  static canLift(carrier, target) {
-    if (!carrier.pickupModule || !carrier.pickupModule.enabled) return false;
-    const targetMass = Math.max(0.1, target.hasMass ? target.mass : 0.5);
-    const carrierMass = Math.max(0.1, carrier.hasMass ? carrier.baseMass ?? carrier.mass : 1.2);
-    const carrierStrength = carrier.hasStrength ? carrier.strength : 1;
-    const liftRatio = 2;
-    return carrierMass * carrierStrength >= targetMass * liftRatio;
-  }
-  /**
-   * Returns true if target is within the character's applicable 3D reach:
-   * - Liftable targets can be reached via PickupModule (`pickupReach`) or GrappleModule (`grappleReach`).
-   * - Non-liftable targets (only strong enough to drag) can ONLY be reached via GrappleModule (`grappleReach`).
-   */
-  static isTargetInReach(character, obj, wallHeight = 1) {
-    var _a, _b, _c, _d, _e, _f;
-    if (!((_a = character.pickupModule) == null ? void 0 : _a.enabled) && !((_b = character.grappleModule) == null ? void 0 : _b.enabled) && !((_c = character.telekinesisModule) == null ? void 0 : _c.enabled)) {
-      return false;
-    }
-    if (obj === character || obj === character.heldObject || obj === character.grappledTarget || obj === character.telekineticTarget || obj.isHeld) {
-      return false;
-    }
-    if (obj.lastThrower === character) {
-      return false;
-    }
-    const isLiftable = GrabIntentArbiter.canLift(character, obj);
-    const pickupReach = isLiftable && ((_d = character.pickupModule) == null ? void 0 : _d.enabled) ? character.pickupModule.pickupReachProp.get(character.properties) : 0;
-    const grappleReach = ((_e = character.grappleModule) == null ? void 0 : _e.enabled) ? character.grappleModule.grappleReachProp.get(character.properties) : 0;
-    const tkReach = ((_f = character.telekinesisModule) == null ? void 0 : _f.enabled) && !obj.isImmovable ? character.telekinesisModule.getTelekinesisReach(character.properties) : 0;
-    const allowedReach = Math.max(pickupReach, grappleReach, tkReach);
-    if (allowedReach <= 0) {
-      return false;
-    }
-    const charZ = Math.max(
-      character.position.z,
-      character.supportingSurfaceHeight ?? 0,
-      character.standingWall ? wallHeight : 0
-    );
-    const objZ = Math.max(
-      obj.position.z,
-      obj.supportingSurfaceHeight ?? 0,
-      obj.standingWall ? wallHeight : 0
-    );
-    const dx = obj.position.x - character.position.x;
-    const dy = obj.position.y - character.position.y;
-    const dz = objZ - charZ;
-    const dist3D = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    return dist3D <= allowedReach;
-  }
-  /**
-   * Finds the best reachable object or character based on active pickup/grapple/telekinesis capabilities
-   */
-  static findTarget(character, targetX, targetY, candidates, wallHeight = 1, maxSelectDistance = Infinity) {
-    var _a, _b, _c;
-    if (!((_a = character.pickupModule) == null ? void 0 : _a.enabled) && !((_b = character.grappleModule) == null ? void 0 : _b.enabled) && !((_c = character.telekinesisModule) == null ? void 0 : _c.enabled)) {
-      return null;
-    }
-    let bestCandidate = null;
-    let shortestDist = Infinity;
-    for (const obj of candidates) {
-      if (!GrabIntentArbiter.isTargetInReach(character, obj, wallHeight)) {
-        continue;
-      }
-      const aimDx = obj.position.x - targetX;
-      const aimDy = obj.position.y - targetY;
-      const distToAim = Math.sqrt(aimDx * aimDx + aimDy * aimDy);
-      if (distToAim <= maxSelectDistance && distToAim < shortestDist) {
-        shortestDist = distToAim;
-        bestCandidate = obj;
-      }
-    }
-    return bestCandidate;
-  }
-  /**
-   * Executes grab on target: arbitrates whether to lift overhead into heldObject,
-   * tether with grappledTarget, or levitate remotely with telekineticTarget.
-   */
-  static executeGrab(character, target, wallHeight = 1) {
-    var _a, _b;
-    if (character.heldObject || character.grappledTarget || character.telekineticTarget) {
-      return { success: false, mode: "none" };
-    }
-    const charZ = Math.max(
-      character.position.z,
-      character.supportingSurfaceHeight ?? 0,
-      character.standingWall ? wallHeight : 0
-    );
-    const objZ = Math.max(
-      target.position.z,
-      target.supportingSurfaceHeight ?? 0,
-      target.standingWall ? wallHeight : 0
-    );
-    const dist3D = Math.hypot(
-      target.position.x - character.position.x,
-      target.position.y - character.position.y,
-      objZ - charZ
-    );
-    const isLiftable = GrabIntentArbiter.canLift(character, target);
-    const pickupReach = ((_a = character.pickupModule) == null ? void 0 : _a.enabled) ? character.pickupModule.pickupReachProp.get(character.properties) : 0;
-    const grappleReach = ((_b = character.grappleModule) == null ? void 0 : _b.enabled) ? character.grappleModule.grappleReachProp.get(character.properties) : 0;
-    if (isLiftable && character.pickupModule && character.pickupModule.enabled && dist3D <= pickupReach + 0.05) {
-      const pickedUp = character.pickupModule.pickup(character, target);
-      if (pickedUp) {
-        return { success: true, mode: "pickup" };
-      }
-    }
-    if (character.grappleModule && character.grappleModule.enabled && dist3D <= grappleReach + 0.05) {
-      const grappled = character.grappleModule.grapple(character, target);
-      if (grappled) {
-        return { success: true, mode: "grapple" };
-      }
-    }
-    if (character.telekinesisModule && character.telekinesisModule.enabled) {
-      const grabbed = character.telekinesisModule.grab(character, target);
-      if (grabbed) {
-        return { success: true, mode: "telekinesis" };
-      }
-    }
-    return { success: false, mode: "none" };
   }
 }
 class ControlActionCatalog {
@@ -23840,779 +25485,6 @@ class ControlBlockInheritance {
     });
   }
 }
-function sweptCircleHit(x0, y0, z0, dx, dy, dz, cx, cy, cz, targetRadius, bulletRadius = 0.14, targetHeight = 0.8, wallHeight = 1) {
-  const R = targetRadius + bulletRadius;
-  const fx = x0 - cx;
-  const fy = y0 - cy;
-  const a = dx * dx + dy * dy;
-  if (a < 1e-9) {
-    const dSq = fx * fx + fy * fy;
-    if (dSq <= R * R) {
-      const zMin2 = cz;
-      const zMax2 = cz + targetHeight;
-      if (z0 >= zMin2 - 0.25 && z0 <= zMax2 + 0.35) return 0;
-    }
-    return null;
-  }
-  const c1 = -fx * dx - fy * dy;
-  const tClosest = Math.max(0, Math.min(1, c1 / a));
-  const closeX = x0 + tClosest * dx;
-  const closeY = y0 + tClosest * dy;
-  const distSq = (closeX - cx) ** 2 + (closeY - cy) ** 2;
-  if (distSq > R * R) {
-    return null;
-  }
-  let tEnter = 0;
-  const cCoeff = fx * fx + fy * fy - R * R;
-  if (cCoeff > 0) {
-    const bCoeff = 2 * (fx * dx + fy * dy);
-    const disc = bCoeff * bCoeff - 4 * a * cCoeff;
-    if (disc < 0) return null;
-    tEnter = (-bCoeff - Math.sqrt(disc)) / (2 * a);
-    if (tEnter < 0 || tEnter > 1) {
-      tEnter = tClosest;
-    }
-  }
-  const hitZ = z0 + tEnter * dz;
-  const isTargetElevated = cz >= wallHeight - 0.05;
-  const isBulletElevated = hitZ >= wallHeight - 0.05;
-  if (isTargetElevated !== isBulletElevated && Math.abs(hitZ - cz) > targetHeight + 0.3) {
-    return null;
-  }
-  const zMin = Math.max(0, cz);
-  const zMax = zMin + targetHeight;
-  if (hitZ >= zMin - 0.25 && hitZ <= zMax + 0.35) {
-    return Math.max(0, Math.min(1, tEnter));
-  }
-  return null;
-}
-function parseBulletRgb(colorStr) {
-  if (colorStr.startsWith("#")) {
-    let hex = colorStr.slice(1);
-    if (hex.length === 3) {
-      hex = hex.split("").map((c) => c + c).join("");
-    }
-    const val = parseInt(hex, 16);
-    if (!isNaN(val)) {
-      return { r: val >> 16 & 255, g: val >> 8 & 255, b: val & 255 };
-    }
-  } else if (colorStr.startsWith("rgb")) {
-    const match = colorStr.match(/\d+/g);
-    if (match && match.length >= 3) {
-      return { r: parseInt(match[0], 10), g: parseInt(match[1], 10), b: parseInt(match[2], 10) };
-    }
-  }
-  return { r: 251, g: 191, b: 36 };
-}
-const _BulletManager = class _BulletManager {
-  constructor() {
-    __publicField(this, "bullets", []);
-    __publicField(this, "lingeringTrails", []);
-    __publicField(this, "nextBulletId", 1);
-  }
-  static getInstance() {
-    if (!_BulletManager.instance) {
-      _BulletManager.instance = new _BulletManager();
-    }
-    return _BulletManager.instance;
-  }
-  clear() {
-    this.bullets = [];
-    this.lingeringTrails = [];
-  }
-  /**
-   * Computes a unit launch direction (dirX, dirY, angle) that compensates for emitter 2D velocity
-   * inheritance (v_bullet = dir * bulletSpeed + emitVel) so bullets travel straight toward aimPos.
-   */
-  static calculateCompensatedAimDirection(originX, originY, aimX, aimY, emitVx, emitVy, bulletSpeed, fallbackAngle = 0) {
-    const dx = aimX - originX;
-    const dy = aimY - originY;
-    const dist = Math.hypot(dx, dy);
-    const ux = dist > 1e-3 ? dx / dist : Math.cos(fallbackAngle);
-    const uy = dist > 1e-3 ? dy / dist : Math.sin(fallbackAngle);
-    const s = Math.max(0.01, bulletSpeed);
-    const vParallel = emitVx * ux + emitVy * uy;
-    const vPerpX = emitVx - vParallel * ux;
-    const vPerpY = emitVy - vParallel * uy;
-    const vPerpSq = vPerpX * vPerpX + vPerpY * vPerpY;
-    let dirX;
-    let dirY;
-    const maxPerpSq = s * s * 0.98;
-    const radialMarginSq = Math.max(0, s * s - vPerpSq);
-    if (vPerpSq < maxPerpSq && vParallel + Math.sqrt(radialMarginSq) > 0.05) {
-      const forwardMuzzle = Math.sqrt(radialMarginSq);
-      dirX = (forwardMuzzle * ux - vPerpX) / s;
-      dirY = (forwardMuzzle * uy - vPerpY) / s;
-    } else if (vPerpSq > 1e-8) {
-      const vPerpMag = Math.sqrt(vPerpSq);
-      const sinTheta = 0.92;
-      const cosTheta = Math.sqrt(1 - sinTheta * sinTheta);
-      dirX = cosTheta * ux - sinTheta * (vPerpX / vPerpMag);
-      dirY = cosTheta * uy - sinTheta * (vPerpY / vPerpMag);
-    } else {
-      dirX = ux;
-      dirY = uy;
-    }
-    const len = Math.hypot(dirX, dirY) || 1;
-    dirX /= len;
-    dirY /= len;
-    return { dirX, dirY, angle: Math.atan2(dirY, dirX) };
-  }
-  /**
-   * Computes a 3D unit launch direction (dirX, dirY, dirZ) and world bullet velocity (vx, vy, vz)
-   * that aims onto the shooter's / gun's own elevation plane (dz = 0), compensating for gravity
-   * and emitter velocity so bullets reach (targetX, targetY) at launch elevation and only drop
-   * afterward (or earlier if the cursor is beyond the gun's maximum ballistic range).
-   */
-  static computeSamePlaneBulletLaunch(originX, originY, targetX, targetY, emitVx, emitVy, emitVz, bulletSpeed, gravity, fallbackAngle = 0) {
-    const s = Math.max(0.01, bulletSpeed);
-    const g = Math.max(0, gravity);
-    const rawDx = targetX - originX;
-    const rawDy = targetY - originY;
-    const rawDist = Math.hypot(rawDx, rawDy);
-    if (rawDist < 0.05) {
-      const dirX2 = Math.cos(fallbackAngle);
-      const dirY2 = Math.sin(fallbackAngle);
-      return {
-        dirX: dirX2,
-        dirY: dirY2,
-        dirZ: 0,
-        vx: dirX2 * s + emitVx,
-        vy: dirY2 * s + emitVy,
-        vz: emitVz,
-        angle: fallbackAngle
-      };
-    }
-    const dtFixed = 1 / 60;
-    const evalMuzzleVel = (t, dx, dy) => {
-      const mvx = dx / t - emitVx;
-      const mvy = dy / t - emitVy;
-      const mvz = 0.5 * g * (t + dtFixed) - emitVz;
-      const mag = Math.hypot(mvx, mvy, mvz);
-      return { mvx, mvy, mvz, mag };
-    };
-    const solveForHorizontal = (dx, dy) => {
-      const dist = Math.hypot(dx, dy);
-      if (dist < 0.01) return null;
-      if (g <= 0.01) {
-        const mvx = dx / dist * s - emitVx;
-        const mvy = dy / dist * s - emitVy;
-        const mvz = -emitVz;
-        return { mvx, mvy, mvz };
-      }
-      const candidates = [];
-      const tMinScan = Math.max(5e-3, dist / (s * 4 + Math.hypot(emitVx, emitVy, emitVz) + 1));
-      const tMaxScan = Math.max(1.2, (2 * s + Math.abs(emitVz)) / g + 0.5);
-      let tPow = tMinScan;
-      while (tPow < tMaxScan) {
-        candidates.push(tPow);
-        tPow *= 1.18;
-      }
-      candidates.push(tMaxScan);
-      const aCoeff = 0.25 * g * g;
-      const bCoeff = -(s * s);
-      const cCoeff = dist * dist;
-      const disc = bCoeff * bCoeff - 4 * aCoeff * cCoeff;
-      if (disc >= 0) {
-        const sqrtDisc = Math.sqrt(disc);
-        const uLow = (-bCoeff - sqrtDisc) / (2 * aCoeff);
-        const uMid = -bCoeff / (2 * aCoeff);
-        if (uLow > 0) candidates.push(Math.sqrt(uLow));
-        if (uMid > 0) candidates.push(Math.sqrt(uMid));
-      } else {
-        candidates.push(Math.sqrt(-bCoeff / (2 * aCoeff)));
-      }
-      candidates.sort((a, b) => a - b);
-      let prevT = candidates[0];
-      const prevEval = evalMuzzleVel(prevT, dx, dy);
-      if (prevEval.mag <= s) {
-        return { mvx: prevEval.mvx, mvy: prevEval.mvy, mvz: prevEval.mvz };
-      }
-      for (let i = 1; i < candidates.length; i++) {
-        const curT = candidates[i];
-        if (curT - prevT < 1e-6) continue;
-        const curEval = evalMuzzleVel(curT, dx, dy);
-        if (curEval.mag <= s) {
-          let lo = prevT;
-          let hi = curT;
-          let bestEval = curEval;
-          for (let iter = 0; iter < 18; iter++) {
-            const mid = 0.5 * (lo + hi);
-            const midEval = evalMuzzleVel(mid, dx, dy);
-            if (midEval.mag <= s) {
-              hi = mid;
-              bestEval = midEval;
-            } else {
-              lo = mid;
-            }
-          }
-          return { mvx: bestEval.mvx, mvy: bestEval.mvy, mvz: bestEval.mvz };
-        }
-        prevT = curT;
-      }
-      return null;
-    };
-    let solved = solveForHorizontal(rawDx, rawDy);
-    if (!solved && g > 0.01) {
-      const maxReach = s * s / g;
-      if (maxReach > 0.2) {
-        const capDist = Math.min(rawDist, maxReach);
-        for (const factor of [0.97, 0.92, 0.85, 0.72, 0.55]) {
-          const clampedDx = rawDx / rawDist * capDist * factor;
-          const clampedDy = rawDy / rawDist * capDist * factor;
-          solved = solveForHorizontal(clampedDx, clampedDy);
-          if (solved) break;
-        }
-      }
-      if (!solved) {
-        const tPeak = Math.min(2.5, Math.sqrt(2 * rawDist / g));
-        const peakEval = evalMuzzleVel(tPeak, rawDx, rawDy);
-        if (peakEval.mag > 1e-6) {
-          solved = { mvx: peakEval.mvx, mvy: peakEval.mvy, mvz: peakEval.mvz };
-        }
-      }
-    }
-    let dirX;
-    let dirY;
-    let dirZ;
-    if (solved && Math.hypot(solved.mvx, solved.mvy, solved.mvz) > 1e-6) {
-      const len = Math.hypot(solved.mvx, solved.mvy, solved.mvz);
-      dirX = solved.mvx / len;
-      dirY = solved.mvy / len;
-      dirZ = solved.mvz / len;
-    } else {
-      dirX = rawDx / rawDist;
-      dirY = rawDy / rawDist;
-      dirZ = 0;
-    }
-    const vx = dirX * s + emitVx;
-    const vy = dirY * s + emitVy;
-    const vz = dirZ * s + emitVz;
-    const horizLen = Math.hypot(dirX, dirY);
-    const angle = horizLen > 1e-4 ? Math.atan2(dirY, dirX) : Math.atan2(rawDy, rawDx);
-    return { dirX, dirY, dirZ, vx, vy, vz, angle };
-  }
-  /**
-   * Fires a bullet from a character wielding a gun towards aimPos, OR from a remotely
-   * held telekinetic gunEntity directly at aimPos (applying recoil to the floating gun).
-   */
-  fireBullet(char, gun, aimPos, arena2, gunEntity) {
-    if (!gun.canFire()) return null;
-    gun.recordShot();
-    const isRemoteGun = Boolean(gunEntity && gunEntity !== char.heldObject);
-    const launchPos = isRemoteGun && gunEntity ? { x: gunEntity.position.x, y: gunEntity.position.y, z: Math.max(gunEntity.position.z + 0.12, 0.35) } : char.calculateHeldObjectPosition(arena2);
-    if (!isRemoteGun) {
-      launchPos.z = Math.max(char.position.z + 0.45, launchPos.z);
-    }
-    const speed = gunEntity ? gun.getBulletSpeed(gunEntity.properties) : gun.bulletSpeed;
-    const emitter = isRemoteGun && gunEntity ? gunEntity : char;
-    const emitVx = emitter.velocity ? emitter.velocity.x : 0;
-    const emitVy = emitter.velocity ? emitter.velocity.y : 0;
-    const emitVz = emitter.verticalVelocity || 0;
-    const hoverScale = arena2.visualAltitudeScale ?? 0.5;
-    const emitterZ = emitter.position.z ?? 0;
-    const planeTargetX = aimPos.x;
-    const planeTargetY = aimPos.y + emitterZ * hoverScale;
-    let aimOriginX = launchPos.x;
-    let aimOriginY = launchPos.y;
-    if (!isRemoteGun) {
-      const aimDistFromChar = Math.hypot(planeTargetX - char.position.x, planeTargetY - char.position.y);
-      const muzzleDistFromChar = Math.hypot(launchPos.x - char.position.x, launchPos.y - char.position.y);
-      if (aimDistFromChar < muzzleDistFromChar + 0.25) {
-        aimOriginX = char.position.x;
-        aimOriginY = char.position.y;
-      }
-    }
-    const { dirX, dirY, dirZ, vx, vy, vz, angle } = _BulletManager.computeSamePlaneBulletLaunch(
-      aimOriginX,
-      aimOriginY,
-      planeTargetX,
-      planeTargetY,
-      emitVx,
-      emitVy,
-      emitVz,
-      speed,
-      arena2.gravity || 30,
-      char.facingAngle
-    );
-    if (isRemoteGun && gunEntity) {
-      gunEntity.facingAngle = angle;
-    }
-    const bulletMass = gun.bulletMass;
-    const recoilImpulse = bulletMass * speed;
-    const recoilMass = emitter.hasMass && emitter.mass > 0 ? emitter.mass : 1;
-    emitter.velocity.x -= dirX * recoilImpulse / recoilMass;
-    emitter.velocity.y -= dirY * recoilImpulse / recoilMass;
-    if (emitter.hasVerticalVelocity && ((emitter.position.z ?? 0) > (emitter.supportingSurfaceHeight ?? 0) + 0.02 || dirZ < 0)) {
-      emitter.verticalVelocity = (emitter.verticalVelocity || 0) - dirZ * recoilImpulse / recoilMass;
-    }
-    if (!isRemoteGun && recoilImpulse / recoilMass > 0.8) {
-      char.applyKnockbackWindow(180);
-    }
-    const bullet = {
-      id: `bullet-${this.nextBulletId++}-${performance.now().toFixed(0)}`,
-      x: launchPos.x,
-      y: launchPos.y,
-      z: launchPos.z,
-      vx,
-      vy,
-      vz,
-      damage: gun.damagePerBullet,
-      bulletMass,
-      bulletSpeed: Math.hypot(vx, vy) || speed,
-      color: gun.bulletColor || "#f59e0b",
-      shooterId: char.id,
-      shooterGunId: gunEntity == null ? void 0 : gunEntity.id,
-      lifeTime: 0,
-      maxLifeTime: 4,
-      trail: [
-        { x: launchPos.x, y: launchPos.y, z: launchPos.z, alpha: 1 }
-      ]
-    };
-    this.bullets.push(bullet);
-    return bullet;
-  }
-  /**
-   * Calculates the ballistic trajectory preview arc for an aiming character wielding a gun.
-   * Matches the high-speed physics arc followed by actual fired bullets.
-   */
-  calculateBulletTrajectory(char, gun, aimPos, arena2) {
-    const launchPos = char.calculateHeldObjectPosition(arena2);
-    launchPos.z = Math.max(char.position.z + 0.45, launchPos.z);
-    const speed = char.heldObject ? gun.getBulletSpeed(char.heldObject.properties) : gun.bulletSpeed;
-    const charVx = char.velocity ? char.velocity.x : 0;
-    const charVy = char.velocity ? char.velocity.y : 0;
-    const charVz = char.verticalVelocity || 0;
-    const hoverScale = arena2.visualAltitudeScale ?? 0.5;
-    const planeTargetX = aimPos.x;
-    const planeTargetY = aimPos.y + (char.position.z ?? 0) * hoverScale;
-    const aimDistFromChar = Math.hypot(planeTargetX - char.position.x, planeTargetY - char.position.y);
-    const muzzleDistFromChar = Math.hypot(launchPos.x - char.position.x, launchPos.y - char.position.y);
-    const useCharOrigin = aimDistFromChar < muzzleDistFromChar + 0.25;
-    const aimOriginX = useCharOrigin ? char.position.x : launchPos.x;
-    const aimOriginY = useCharOrigin ? char.position.y : launchPos.y;
-    const { vx, vy, vz } = _BulletManager.computeSamePlaneBulletLaunch(
-      aimOriginX,
-      aimOriginY,
-      planeTargetX,
-      planeTargetY,
-      charVx,
-      charVy,
-      charVz,
-      speed,
-      arena2.gravity || 30,
-      char.facingAngle
-    );
-    const g = arena2.gravity || 30;
-    const dt = 1 / 60;
-    const maxSteps = 240;
-    const points = [];
-    let curX = launchPos.x;
-    let curY = launchPos.y;
-    let curZ = launchPos.z;
-    let curVz = vz;
-    let isBlocked = false;
-    let landPoint = { x: curX, y: curY, z: curZ };
-    points.push({
-      x: curX,
-      y: curY,
-      z: curZ,
-      t: 0,
-      couldClearWall: curZ >= arena2.wallHeight,
-      isOverWall: arena2.hasWall(Math.floor(curX), Math.floor(curY)),
-      collidesWall: false
-    });
-    for (let i = 1; i <= maxSteps; i++) {
-      const prevX = curX;
-      const prevY = curY;
-      const prevZ = curZ;
-      const t = i * dt;
-      curX += vx * dt;
-      curY += vy * dt;
-      curVz -= g * dt;
-      curZ += curVz * dt;
-      const stepDx = curX - prevX;
-      const stepDy = curY - prevY;
-      const stepDz = curZ - prevZ;
-      let hitWall = false;
-      let hitWallPos = null;
-      for (const w of arena2.walls) {
-        const wallHit = ElevationRaycaster.getRayWallEnterDistance(prevX, prevY, stepDx, stepDy, w);
-        if (wallHit && wallHit.enterDist <= 1) {
-          const tEnter = Math.max(0, wallHit.enterDist);
-          const zAtEnter = prevZ + tEnter * stepDz;
-          if (zAtEnter < w.wallHeight) {
-            hitWall = true;
-            hitWallPos = {
-              x: prevX + tEnter * stepDx,
-              y: prevY + tEnter * stepDy,
-              z: Math.max(0, zAtEnter)
-            };
-            break;
-          } else if (stepDz < -1e-9) {
-            const tWallTop = (w.wallHeight - prevZ) / stepDz;
-            if (tWallTop >= wallHit.enterDist && tWallTop <= wallHit.exitDist && tWallTop >= 0 && tWallTop <= 1) {
-              hitWall = true;
-              hitWallPos = {
-                x: prevX + tWallTop * stepDx,
-                y: prevY + tWallTop * stepDy,
-                z: w.wallHeight
-              };
-              break;
-            }
-          }
-        }
-      }
-      const wall = arena2.getWallAt(curX, curY);
-      if (hitWall || wall && curZ < wall.wallHeight) {
-        const wPt = hitWallPos ?? { x: curX, y: curY, z: Math.max(0, curZ) };
-        points.push({
-          x: wPt.x,
-          y: wPt.y,
-          z: wPt.z,
-          t,
-          couldClearWall: false,
-          isOverWall: true,
-          collidesWall: true
-        });
-        isBlocked = true;
-        landPoint = wPt;
-        break;
-      }
-      const testEntities = arena2.entities || [];
-      let hitEntity = false;
-      for (const ent of testEntities) {
-        if (ent === char || ent.isHeld) continue;
-        const entR = ent.colliderRadius > 0 ? ent.colliderRadius : ent.isCharacter ? 0.44 : 0.26;
-        const tEnt = sweptCircleHit(
-          prevX,
-          prevY,
-          prevZ,
-          stepDx,
-          stepDy,
-          stepDz,
-          ent.position.x,
-          ent.position.y,
-          ent.position.z,
-          entR,
-          0.14,
-          ent.isCharacter ? 1 : 0.7,
-          arena2.wallHeight
-        );
-        if (tEnt !== null) {
-          const hitX = prevX + tEnt * stepDx;
-          const hitY = prevY + tEnt * stepDy;
-          const hitZ = prevZ + tEnt * stepDz;
-          points.push({
-            x: hitX,
-            y: hitY,
-            z: hitZ,
-            t: t + tEnt * dt,
-            couldClearWall: hitZ >= arena2.wallHeight,
-            isOverWall: false,
-            collidesWall: false
-          });
-          landPoint = { x: hitX, y: hitY, z: hitZ };
-          hitEntity = true;
-          break;
-        }
-      }
-      if (hitEntity) break;
-      if (curZ <= 0) {
-        const tGround = Math.abs(stepDz) > 1e-9 ? Math.max(0, Math.min(1, prevZ / (prevZ - curZ))) : 1;
-        const hitX = prevX + tGround * stepDx;
-        const hitY = prevY + tGround * stepDy;
-        points.push({
-          x: hitX,
-          y: hitY,
-          z: 0,
-          t: (i - 1) * dt + tGround * dt,
-          couldClearWall: false,
-          isOverWall: false,
-          collidesWall: false
-        });
-        landPoint = { x: hitX, y: hitY, z: 0 };
-        break;
-      }
-      points.push({
-        x: curX,
-        y: curY,
-        z: curZ,
-        t,
-        couldClearWall: curZ >= arena2.wallHeight,
-        isOverWall: Boolean(wall),
-        collidesWall: false
-      });
-      landPoint = { x: curX, y: curY, z: curZ };
-    }
-    return {
-      points,
-      landPoint,
-      isBlockedByWall: isBlocked,
-      peakHeight: launchPos.z + (vz > 0 ? vz * vz / (2 * g) : 0),
-      launchVel: { vx, vy, vz },
-      launchPos
-    };
-  }
-  /**
-   * Advances bullet physics, trails, and collision detection.
-   * Also updates cooling for all gun modules in the world.
-   */
-  update(dt, arena2, characters, objects2) {
-    for (const obj of objects2) {
-      if (obj.gunModule && obj.gunModule.enabled) {
-        const isFiringNow = characters.some(
-          (c) => (c.heldObject === obj || c.telekineticTarget === obj) && Boolean(c.isFiringWeapon)
-        );
-        obj.gunModule.update(dt, isFiringNow);
-      }
-    }
-    const remainingLingering = [];
-    for (const lt of this.lingeringTrails) {
-      let anyVisible = false;
-      for (const p of lt.points) {
-        p.alpha = Math.max(0, p.alpha - dt * 3);
-        if (p.alpha > 0.02) {
-          anyVisible = true;
-        }
-      }
-      if (anyVisible && lt.points.length >= 2) {
-        remainingLingering.push(lt);
-      }
-    }
-    this.lingeringTrails = remainingLingering;
-    const g = arena2.gravity || 30;
-    const remainingBullets = [];
-    for (const b of this.bullets) {
-      b.lifeTime += dt;
-      if (b.lifeTime >= b.maxLifeTime) {
-        this.lingeringTrails.push({
-          color: b.color || "#f59e0b",
-          points: [...b.trail, { x: b.x, y: b.y, z: b.z, alpha: 1 }]
-        });
-        continue;
-      }
-      b.trail.push({ x: b.x, y: b.y, z: b.z, alpha: 1 });
-      if (b.trail.length > 20) {
-        b.trail.shift();
-      }
-      for (const p of b.trail) {
-        p.alpha = Math.max(0, p.alpha - dt * 3);
-      }
-      b.vz -= g * dt;
-      const dx = b.vx * dt;
-      const dy = b.vy * dt;
-      const dz = b.vz * dt;
-      const nextX = b.x + dx;
-      const nextY = b.y + dy;
-      const nextZ = b.z + dz;
-      let earliestHitToi = Infinity;
-      let hitType = null;
-      let hitTarget = null;
-      if (b.z <= 0) {
-        earliestHitToi = 0;
-        hitType = "ground";
-      } else if (nextZ <= 0 && Math.abs(dz) > 1e-9) {
-        const tGround = Math.max(0, Math.min(1, b.z / (b.z - nextZ)));
-        if (tGround < earliestHitToi) {
-          earliestHitToi = tGround;
-          hitType = "ground";
-        }
-      }
-      for (const wall of arena2.walls) {
-        if (b.x >= wall.x && b.x <= wall.x + wall.width && b.y >= wall.y && b.y <= wall.y + wall.height && b.z < wall.wallHeight) {
-          if (0 < earliestHitToi) {
-            earliestHitToi = 0;
-            hitType = "wall";
-            hitTarget = null;
-          }
-          continue;
-        }
-        const wallHit = ElevationRaycaster.getRayWallEnterDistance(b.x, b.y, dx, dy, wall);
-        if (wallHit && wallHit.enterDist <= 1) {
-          const tEnter = Math.max(0, wallHit.enterDist);
-          const zAtEnter = b.z + tEnter * dz;
-          if (zAtEnter < wall.wallHeight) {
-            if (tEnter < earliestHitToi) {
-              earliestHitToi = tEnter;
-              hitType = "wall";
-              hitTarget = null;
-            }
-          } else if (dz < -1e-9) {
-            const tWallTop = (wall.wallHeight - b.z) / dz;
-            if (tWallTop >= wallHit.enterDist && tWallTop <= wallHit.exitDist && tWallTop >= 0 && tWallTop <= 1) {
-              if (tWallTop < earliestHitToi) {
-                earliestHitToi = tWallTop;
-                hitType = "wall";
-                hitTarget = null;
-              }
-            }
-          }
-        }
-      }
-      for (const char of characters) {
-        if (char.id === b.shooterId) continue;
-        if (char.isHeld) continue;
-        const charR = char.colliderRadius > 0 ? char.colliderRadius : 0.44;
-        const tChar = sweptCircleHit(
-          b.x,
-          b.y,
-          b.z,
-          dx,
-          dy,
-          dz,
-          char.position.x,
-          char.position.y,
-          char.position.z,
-          charR,
-          0.14,
-          1,
-          arena2.wallHeight
-        );
-        if (tChar !== null && tChar < earliestHitToi) {
-          earliestHitToi = tChar;
-          hitType = "character";
-          hitTarget = char;
-        }
-      }
-      for (const obj of objects2) {
-        if (obj.isHeld) continue;
-        if (b.shooterGunId && obj.id === b.shooterGunId) continue;
-        if (characters.some((c) => c.heldObject === obj || c.id === b.shooterId && c.telekineticTarget === obj)) continue;
-        const objR = obj.colliderRadius > 0 ? obj.colliderRadius : 0.26;
-        const tObj = sweptCircleHit(
-          b.x,
-          b.y,
-          b.z,
-          dx,
-          dy,
-          dz,
-          obj.position.x,
-          obj.position.y,
-          obj.position.z,
-          objR,
-          0.14,
-          0.7,
-          arena2.wallHeight
-        );
-        if (tObj !== null && tObj < earliestHitToi) {
-          earliestHitToi = tObj;
-          hitType = "object";
-          hitTarget = obj;
-        }
-      }
-      if (hitType !== null) {
-        const hitX = b.x + earliestHitToi * dx;
-        const hitY = b.y + earliestHitToi * dy;
-        const hitZ = Math.max(0, b.z + earliestHitToi * dz);
-        const finalTrailPoints = [
-          ...b.trail,
-          { x: hitX, y: hitY, z: hitZ, alpha: 1 }
-        ];
-        this.lingeringTrails.push({
-          color: b.color || "#f59e0b",
-          points: finalTrailPoints
-        });
-        if (hitType === "character" && hitTarget) {
-          const char = hitTarget;
-          if (char.damageSolverModule && char.damageSolverModule.enabled && char.healthModule && char.healthModule.enabled) {
-            char.damageSolverModule.handlePiercingDamage(b.damage, char, char.healthModule);
-          } else if (char.healthModule && char.healthModule.enabled) {
-            char.healthModule.takeDamage(b.damage, char.properties, {
-              id: "piercing_damage",
-              name: "📌",
-              type: "instant",
-              amount: b.damage,
-              color: "#f59e0b",
-              isHeal: false
-            });
-          }
-          const speed = Math.hypot(b.vx, b.vy) || b.bulletSpeed || 1;
-          const knockbackImpulse = b.bulletMass * speed;
-          const targetMass = char.mass > 0 ? char.mass : 1.2;
-          const dirX = b.vx / speed;
-          const dirY = b.vy / speed;
-          char.velocity.x += dirX * knockbackImpulse / targetMass;
-          char.velocity.y += dirY * knockbackImpulse / targetMass;
-          char.applyKnockbackWindow(350);
-        } else if (hitType === "object" && hitTarget) {
-          const obj = hitTarget;
-          const speed = Math.hypot(b.vx, b.vy) || b.bulletSpeed || 1;
-          const knockbackImpulse = b.bulletMass * speed;
-          const objMass = obj.mass > 0 ? obj.mass : 1;
-          const dirX = b.vx / speed;
-          const dirY = b.vy / speed;
-          if (obj.hasRigidbody && obj.velocity) {
-            obj.velocity.x += dirX * knockbackImpulse / objMass;
-            obj.velocity.y += dirY * knockbackImpulse / objMass;
-            obj.wakeUp();
-          }
-          if (obj.damageSolverModule && obj.damageSolverModule.enabled && obj.healthModule && obj.healthModule.enabled) {
-            obj.damageSolverModule.handlePiercingDamage(b.damage, obj, obj.healthModule);
-          } else if (obj.healthModule && obj.healthModule.enabled) {
-            obj.healthModule.takeDamage(b.damage, obj.properties, {
-              id: "piercing_damage",
-              name: "📌",
-              type: "instant",
-              amount: b.damage,
-              color: "#f59e0b",
-              isHeal: false
-            });
-          }
-        }
-        continue;
-      }
-      b.x = nextX;
-      b.y = nextY;
-      b.z = nextZ;
-      remainingBullets.push(b);
-    }
-    this.bullets = remainingBullets;
-  }
-  /**
-   * Renders flying bullet streaks and fading vapor trails all the way to impact/deletion point.
-   */
-  render(ctx, ppu, _arena, viewSettings) {
-    if (this.bullets.length === 0 && this.lingeringTrails.length === 0) return;
-    const useHover = viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both";
-    const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;
-    const toScreen = (bx, by, bz) => ({
-      x: bx * ppu,
-      y: (by - bz * hoverScale) * ppu
-    });
-    ctx.save();
-    const drawStreak = (points, colorStr) => {
-      if (points.length < 2) return;
-      const { r, g, b: colB } = parseBulletRgb(colorStr || "#fbbf24");
-      ctx.shadowColor = `rgba(${r}, ${g}, ${colB}, 0.6)`;
-      ctx.shadowBlur = 4;
-      ctx.lineCap = "round";
-      for (let i = 0; i < points.length - 1; i++) {
-        const p1 = points[i];
-        const p2 = points[i + 1];
-        const s1 = toScreen(p1.x, p1.y, p1.z);
-        const s2 = toScreen(p2.x, p2.y, p2.z);
-        const trailAlpha = Math.max(0.01, Math.min(1, (p1.alpha + p2.alpha) * 0.5));
-        ctx.strokeStyle = `rgba(${r}, ${g}, ${colB}, ${trailAlpha.toFixed(2)})`;
-        ctx.lineWidth = Math.max(1.2, 2.5 * trailAlpha);
-        ctx.beginPath();
-        ctx.moveTo(s1.x, s1.y);
-        ctx.lineTo(s2.x, s2.y);
-        ctx.stroke();
-      }
-    };
-    for (const lt of this.lingeringTrails) {
-      drawStreak(lt.points, lt.color);
-    }
-    for (const b of this.bullets) {
-      const points = [...b.trail, { x: b.x, y: b.y, z: b.z, alpha: 1 }];
-      drawStreak(points, b.color);
-    }
-    ctx.restore();
-  }
-};
-__publicField(_BulletManager, "instance", null);
-let BulletManager = _BulletManager;
 class StateHistoryBuffer {
   // Hard clamp to prevent frame stutters
   constructor(capacity = 60, maxRollbackTicks = 30) {
@@ -25890,6 +26762,10 @@ const _ControlsInspector = class _ControlsInspector {
           if (!blk.stick) blk.stick = "rightStick";
           if (!blk.controlMode) blk.controlMode = "freeCursor";
           if (!blk.activationMode) blk.activationMode = "always";
+          if (blk.defaultAimMode === void 0) blk.defaultAimMode = "rawVector";
+          if (blk.modeToggleTrigger === void 0) {
+            blk.modeToggleTrigger = { code: "GamepadRS", requireCleanPress: true };
+          }
           if (blk.activationTrigger === void 0) {
             blk.activationTrigger = { code: null, requireCleanPress: false };
           }
@@ -25903,6 +26779,18 @@ const _ControlsInspector = class _ControlsInspector {
           if (blk.speedBoostThreshold === void 0) blk.speedBoostThreshold = 0.8;
           if (blk.speedBoostMultiplier === void 0) blk.speedBoostMultiplier = 2;
           if (blk.showBoostCircle === void 0) blk.showBoostCircle = true;
+          if (blk.requireStickRecenterOnCursorSwitch === void 0) blk.requireStickRecenterOnCursorSwitch = true;
+          if (blk.stickRecenterThreshold === void 0) blk.stickRecenterThreshold = 0.15;
+          if (blk.cursorPresets === void 0) {
+            blk.cursorPresets = DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p }));
+          }
+          if (blk.rawVectorPresets === void 0) {
+            blk.rawVectorPresets = DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p }));
+          }
+        } else if (blk.type === "telekinesis") {
+          const tkBlk = blk;
+          if (tkBlk.aimInputModeOverride === void 0) tkBlk.aimInputModeOverride = "cursor";
+          if (tkBlk.objectAimModeOverride === void 0) tkBlk.objectAimModeOverride = "inherit";
         } else if ((blk.type === "walkSprint" || blk.type === "locomotion") && blk.mode === "analogStick") {
           blk.cursorSteerMode = "never";
           blk.cursorSteerTrigger = { code: null };
@@ -25924,6 +26812,8 @@ const _ControlsInspector = class _ControlsInspector {
             stick: "rightStick",
             controlMode: "freeCursor",
             activationMode: "always",
+            defaultAimMode: "rawVector",
+            modeToggleTrigger: { code: "GamepadRS", requireCleanPress: true },
             activationTrigger: { code: null, requireCleanPress: false },
             recenterTrigger: { code: null, requireCleanPress: true },
             cursorSpeed: 17,
@@ -25933,7 +26823,11 @@ const _ControlsInspector = class _ControlsInspector {
             speedBoostEnabled: true,
             speedBoostThreshold: 0.8,
             speedBoostMultiplier: 2,
-            showBoostCircle: true
+            showBoostCircle: true,
+            requireStickRecenterOnCursorSwitch: true,
+            stickRecenterThreshold: 0.15,
+            cursorPresets: DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p })),
+            rawVectorPresets: DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p }))
           });
         }
         schema.gamepad.hasCursorBlockMigrated = true;
@@ -27887,6 +28781,30 @@ const _ControlsInspector = class _ControlsInspector {
                 <span>Auto-Face Floating Object While Telekinesis Is Active</span>
               </label>
             </div>
+            ${isGp ? `
+              <div style="display: flex; flex-direction: column; gap: 8px;">
+                ${this.renderControllerAimSettings(
+          b.id,
+          "aimInputModeOverride",
+          b.aimInputModeOverride ?? "cursor",
+          "cursorPresetId",
+          b.cursorPresetId,
+          "rawVectorPresetId",
+          b.rawVectorPresetId,
+          "Moving Object Input Mode"
+        )}
+                ${this.renderControllerAimSettings(
+          b.id,
+          "objectAimModeOverride",
+          b.objectAimModeOverride ?? "inherit",
+          "objectCursorPresetId",
+          b.objectCursorPresetId,
+          "objectRawVectorPresetId",
+          b.objectRawVectorPresetId,
+          "Aiming Floating Object Mode"
+        )}
+              </div>
+            ` : ""}
           </div>
         `;
       }
@@ -27917,6 +28835,7 @@ const _ControlsInspector = class _ControlsInspector {
                 </div>
               </div>
             </div>
+            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Shove Aim Mode")}
           </div>
         `;
       }
@@ -27938,6 +28857,7 @@ const _ControlsInspector = class _ControlsInspector {
               <input type="checkbox" class="melee-punch-in-move-dir" data-block-id="${b.id}" ${punchInMoveDir ? "checked" : ""} />
               <span>Punch in latest movement direction (instead of cursor)</span>
             </label>
+            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Punch Aim Mode")}
           </div>
         `;
       }
@@ -28079,6 +28999,7 @@ const _ControlsInspector = class _ControlsInspector {
             ${modeSpecificHtml}
             ${cancelSlotHtml}
             ${proximityCancelHtml}
+            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Throw Up Aim Mode")}
           </div>
         `;
       }
@@ -28088,40 +29009,43 @@ const _ControlsInspector = class _ControlsInspector {
         b.fireTrigger = b.fireTrigger || { code: "MouseLeft" };
         b.powerLevel = b.powerLevel || { source: "mouseWheel", sensitivity: 1 };
         return `
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start;">
-            <div>
-              ${this.renderInputSlot(b.id, "aimTrigger", b.aimTrigger, "Aim Feature Trigger")}
-              <div style="margin-top: 4px; display: flex; flex-direction: column; gap: 2px;">
-                <span style="font-size: 0.62rem; color: #94a3b8;">Aim Method (2D Input):</span>
-                <select class="block-laser-aim-mode dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
-                  <option value="mouseWorldPos" ${b.aimMode !== "rawDirection" && b.aimMode !== "mouseScreenPos" ? "selected" : ""}>🌐 Game Cursor (Mouse World Pos)</option>
-                  <option value="mouseScreenPos" ${b.aimMode === "mouseScreenPos" ? "selected" : ""}>🖥️ Screen Coordinates</option>
-                  <option value="rawDirection" ${b.aimMode === "rawDirection" ? "selected" : ""}>🧭 Raw Direction Heading</option>
-                </select>
+          <div style="display: flex; flex-direction: column; gap: 10px;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start;">
+              <div>
+                ${this.renderInputSlot(b.id, "aimTrigger", b.aimTrigger, "Aim Feature Trigger")}
+                <div style="margin-top: 4px; display: flex; flex-direction: column; gap: 2px;">
+                  <span style="font-size: 0.62rem; color: #94a3b8;">Aim Method (2D Input):</span>
+                  <select class="block-laser-aim-mode dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
+                    <option value="mouseWorldPos" ${b.aimMode !== "rawDirection" && b.aimMode !== "mouseScreenPos" ? "selected" : ""}>🌐 Game Cursor (Mouse World Pos)</option>
+                    <option value="mouseScreenPos" ${b.aimMode === "mouseScreenPos" ? "selected" : ""}>🖥️ Screen Coordinates</option>
+                    <option value="rawDirection" ${b.aimMode === "rawDirection" ? "selected" : ""}>🧭 Raw Direction Heading</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                ${this.renderInputSlot(b.id, "fireTrigger", b.fireTrigger, "Fire Laser Trigger")}
+                <div style="margin-top: 4px;">
+                  <label style="display: flex; align-items: center; gap: 4px; font-size: 0.64rem; color: #94a3b8; cursor: pointer;">
+                    <input type="checkbox" class="block-laser-autofire" data-block-id="${b.id}" ${b.fireTrigger.autoFireWhenAiming ? "checked" : ""} />
+                    <span>Auto-fire continuously while aiming</span>
+                  </label>
+                </div>
+              </div>
+              <div>
+                <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Power Level (1D Input)</span>
+                <div style="margin-top: 4px; display: flex; align-items: center; gap: 6px;">
+                  <select class="block-laser-power-source dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
+                    <option value="mouseWheel" ${b.powerLevel.source === "mouseWheel" ? "selected" : ""}>🎡 Mouse Scroll Wheel</option>
+                    <option value="mouseDeltaY" ${b.powerLevel.source === "mouseDeltaY" ? "selected" : ""}>🖱️ Mouse Delta Y (Vertical Drag)</option>
+                    <option value="none" ${b.powerLevel.source === "none" ? "selected" : ""}>🚫 None / Fixed Power</option>
+                  </select>
+                  ${b.powerLevel.source !== "none" ? `
+                    <button class="btn-block-laser-power-clear" data-block-id="${b.id}" type="button" style="font-size: 0.62rem; color: #ef4444; background: transparent; border: none; cursor: pointer; padding: 0 3px;" title="Disable power level modulation">✕</button>
+                  ` : ""}
+                </div>
               </div>
             </div>
-            <div>
-              ${this.renderInputSlot(b.id, "fireTrigger", b.fireTrigger, "Fire Laser Trigger")}
-              <div style="margin-top: 4px;">
-                <label style="display: flex; align-items: center; gap: 4px; font-size: 0.64rem; color: #94a3b8; cursor: pointer;">
-                  <input type="checkbox" class="block-laser-autofire" data-block-id="${b.id}" ${b.fireTrigger.autoFireWhenAiming ? "checked" : ""} />
-                  <span>Auto-fire continuously while aiming</span>
-                </label>
-              </div>
-            </div>
-            <div>
-              <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Power Level (1D Input)</span>
-              <div style="margin-top: 4px; display: flex; align-items: center; gap: 6px;">
-                <select class="block-laser-power-source dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
-                  <option value="mouseWheel" ${b.powerLevel.source === "mouseWheel" ? "selected" : ""}>🎡 Mouse Scroll Wheel</option>
-                  <option value="mouseDeltaY" ${b.powerLevel.source === "mouseDeltaY" ? "selected" : ""}>🖱️ Mouse Delta Y (Vertical Drag)</option>
-                  <option value="none" ${b.powerLevel.source === "none" ? "selected" : ""}>🚫 None / Fixed Power</option>
-                </select>
-                ${b.powerLevel.source !== "none" ? `
-                  <button class="btn-block-laser-power-clear" data-block-id="${b.id}" type="button" style="font-size: 0.62rem; color: #ef4444; background: transparent; border: none; cursor: pointer; padding: 0 3px;" title="Disable power level modulation">✕</button>
-                ` : ""}
-              </div>
-            </div>
+            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Laser Aim Mode")}
           </div>
         `;
       }
@@ -28270,6 +29194,21 @@ const _ControlsInspector = class _ControlsInspector {
             ${modeSpecificHtml}
             ${cancelSlotHtml}
             ${proximityCancelHtml}
+            ${isGp ? `
+              <div style="display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.18);">
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <span style="font-size: 0.64rem; font-weight: 700; color: #c084fc; text-transform: uppercase;">Controller Raw-Vector Throw Arbiter:</span>
+                  <select class="block-throw-raw-release-trigger dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(168,85,247,0.4); border-radius: 3px;">
+                    <option value="throwButton" ${b.rawVectorReleaseTrigger !== "stickRelease" ? "selected" : ""}>🎮 Throw Button (Release throw button to launch)</option>
+                    <option value="stickRelease" ${b.rawVectorReleaseTrigger === "stickRelease" ? "selected" : ""}>🕹️ Aim Stick Release (Throw button stages aim; push &amp; release stick to launch)</option>
+                  </select>
+                </div>
+                <div style="font-size: 0.58rem; color: #64748b; line-height: 1.3;">
+                  Raw Vector mode only. In Aim Stick Release mode, holding the throw button stages aim, releasing the aim stick throws to where you aimed, and releasing the throw button first cancels.
+                </div>
+              </div>
+            ` : ""}
+            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Throw Aim Mode")}
           </div>
         `;
       }
@@ -28349,6 +29288,26 @@ const _ControlsInspector = class _ControlsInspector {
                 </div>
               </div>
             </div>
+            ${this.renderControllerAimSettings(
+          b.id,
+          "aimInputModeOverride",
+          b.aimInputModeOverride,
+          "cursorPresetId",
+          b.cursorPresetId,
+          "rawVectorPresetId",
+          b.rawVectorPresetId,
+          "Item Selection Input Mode"
+        )}
+            ${this.renderControllerAimSettings(
+          b.id,
+          "gunAimInputModeOverride",
+          b.gunAimInputModeOverride,
+          "gunCursorPresetId",
+          b.gunCursorPresetId,
+          "gunRawVectorPresetId",
+          b.gunRawVectorPresetId,
+          "Gun / Weapon Aiming Mode"
+        )}
           </div>
         `;
       }
@@ -28368,6 +29327,7 @@ const _ControlsInspector = class _ControlsInspector {
               <div style="font-size: 0.60rem; color: #64748b; line-height: 1.3;">
                 When a Game Cursor block is active: "Face Mouse Cursor / Reticle" aims the character toward the cursor continuously, while "Face Movement Vector Direction" faces movement during walking and aims at the cursor when using abilities.
               </div>
+              ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Idle Look Mode")}
             ` : ""}
           </div>
         `;
@@ -28377,6 +29337,8 @@ const _ControlsInspector = class _ControlsInspector {
         b.stick = b.stick || "rightStick";
         b.controlMode = b.controlMode || "freeCursor";
         b.activationMode = b.activationMode || "always";
+        b.defaultAimMode = b.defaultAimMode || "rawVector";
+        b.modeToggleTrigger = b.modeToggleTrigger !== void 0 ? b.modeToggleTrigger : { code: "GamepadRS", requireCleanPress: true };
         b.activationTrigger = b.activationTrigger || { code: null, requireCleanPress: false };
         b.recenterTrigger = b.recenterTrigger || { code: null, requireCleanPress: true };
         if (b.cursorSpeed === void 0) b.cursorSpeed = 17;
@@ -28386,11 +29348,28 @@ const _ControlsInspector = class _ControlsInspector {
         b.speedBoostThreshold = b.speedBoostThreshold ?? 0.8;
         b.speedBoostMultiplier = b.speedBoostMultiplier ?? 2;
         b.showBoostCircle = b.showBoostCircle !== false;
+        b.requireStickRecenterOnCursorSwitch = b.requireStickRecenterOnCursorSwitch !== false;
+        b.stickRecenterThreshold = b.stickRecenterThreshold ?? 0.15;
+        const cursorPresets = b.cursorPresets && b.cursorPresets.length > 0 ? b.cursorPresets : DEFAULT_STICK_CURSOR_PRESETS;
+        const rawVectorPresets = b.rawVectorPresets && b.rawVectorPresets.length > 0 ? b.rawVectorPresets : DEFAULT_RAW_VECTOR_PRESETS;
         const showTriggerSlot = b.activationMode === "whenHoldingButton" || b.activationMode === "toggleButton";
         const isAroundMode = b.controlMode === "aroundCharacter";
         return `
           <div style="display: flex; flex-direction: column; gap: 10px;">
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; align-items: start;">
+              <div>
+                <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Default Aim Input Mode</span>
+                <select class="block-cursor-default-aim-mode dev-select" data-block-id="${b.id}" style="margin-top: 4px; font-size: 0.70rem; padding: 3px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px; width: 100%;">
+                  <option value="rawVector" ${b.defaultAimMode !== "cursor" ? "selected" : ""}>🕹️ Raw Vector Input (Screen-Warped Stick)</option>
+                  <option value="cursor" ${b.defaultAimMode === "cursor" ? "selected" : ""}>🖱️ Cursor Mode (Free Reticle)</option>
+                </select>
+              </div>
+              <div>
+                ${this.renderInputSlot(b.id, "modeToggleTrigger", b.modeToggleTrigger, "Switch Cursor / Raw Vector Mode")}
+                <div style="font-size: 0.58rem; color: #64748b; margin-top: 2px;">
+                  Toggles manual controller input between Raw Vector and Cursor modes.
+                </div>
+              </div>
               <div>
                 <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Control Stick</span>
                 <select class="block-cursor-stick dev-select" data-block-id="${b.id}" style="margin-top: 4px; font-size: 0.70rem; padding: 3px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px; width: 100%;">
@@ -28477,11 +29456,168 @@ const _ControlsInspector = class _ControlsInspector {
                   </label>
                 </div>
               `}
+              <div style="display: flex; flex-direction: column; gap: 6px;">
+                <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;" title="When switching from Raw Vector to Cursor mode while the stick is still deflected, ignore cursor movement until the stick drops back near center.">
+                  <input type="checkbox" class="block-cursor-require-recenter" data-block-id="${b.id}" ${b.requireStickRecenterOnCursorSwitch ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                  <span style="font-size: 0.64rem; font-weight: 600; color: #e2e8f0;">Require Stick Recenter on Raw → Cursor Switch</span>
+                </label>
+                ${b.requireStickRecenterOnCursorSwitch ? `
+                  <div style="display: flex; align-items: center; gap: 6px; padding-left: 18px;">
+                    <span style="font-size: 0.62rem; color: #94a3b8; font-weight: 600;">Max Stick Value:</span>
+                    <input type="number" step="0.05" min="0" max="0.6" class="block-cursor-recenter-threshold dev-input" data-block-id="${b.id}" value="${b.stickRecenterThreshold ?? 0.15}" style="width: 55px; font-size: 0.68rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px;" />
+                    <span style="font-size: 0.56rem; color: #64748b;">(unlock threshold)</span>
+                  </div>
+                ` : ""}
+              </div>
               <div>
                 ${this.renderInputSlot(b.id, "recenterTrigger", b.recenterTrigger, "Recenter Cursor Button (Optional, e.g. RS Click)")}
                 <div style="font-size: 0.58rem; color: #64748b; margin-top: 2px;">
                   Snaps the game cursor back in front of the character.
                 </div>
+              </div>
+            </div>
+
+            <!-- Stick Cursor Presets -->
+            <div style="display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px dashed rgba(56, 189, 248, 0.25);">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                <div>
+                  <span style="font-size: 0.66rem; font-weight: 700; color: #38bdf8; text-transform: uppercase;">🖱️ Stick Cursor Presets</span>
+                  <div style="font-size: 0.58rem; color: #64748b;">Selectable in each ability's Stick Cursor Preset dropdown when using Cursor Mode.</div>
+                </div>
+                <button type="button" class="btn-add-cursor-preset dev-btn" data-block-id="${b.id}" style="font-size: 0.64rem; font-weight: 700; padding: 3px 8px; background: rgba(56,189,248,0.16); color: #38bdf8; border: 1px solid rgba(56,189,248,0.45); border-radius: 4px; cursor: pointer;">+ Add Cursor Preset</button>
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 6px;">
+                ${cursorPresets.map((p, idx) => {
+          const pAround = p.controlMode === "aroundCharacter";
+          const pBoost = Boolean(p.speedBoostEnabled);
+          return `
+                    <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(56, 189, 248, 0.22); border-radius: 5px;">
+                      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                        <div style="display: flex; align-items: center; gap: 6px; flex: 1;">
+                          <span style="font-size: 0.62rem; color: #94a3b8; font-weight: 700;">Name:</span>
+                          <input type="text" class="cursor-preset-name dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${this.escHtml(p.name)}" style="flex: 1; min-width: 120px; max-width: 240px; font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #f8fafc; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;" />
+                        </div>
+                        <button type="button" class="btn-del-cursor-preset" data-block-id="${b.id}" data-preset-idx="${idx}" title="Delete preset" style="font-size: 0.66rem; color: #f87171; background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.3); border-radius: 3px; padding: 1px 6px; cursor: pointer;">✕</button>
+                      </div>
+                      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px;">
+                        <div style="display: flex; align-items: center; gap: 5px;">
+                          <span style="font-size: 0.60rem; color: #94a3b8;">Style:</span>
+                          <select class="cursor-preset-control-mode dev-select" data-block-id="${b.id}" data-preset-idx="${idx}" style="font-size: 0.65rem; padding: 2px 5px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
+                            <option value="freeCursor" ${!pAround ? "selected" : ""}>Free Cursor</option>
+                            <option value="aroundCharacter" ${pAround ? "selected" : ""}>Around Character</option>
+                          </select>
+                        </div>
+                        ${!pAround ? `
+                          <div style="display: flex; align-items: center; gap: 5px;" title="0 = inherit Cursor Module base speed">
+                            <span style="font-size: 0.60rem; color: #94a3b8;">Base Speed:</span>
+                            <input type="number" step="1" min="0" max="60" class="cursor-preset-speed dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.cursorSpeed ?? 0}" style="width: 52px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;" />
+                            <span style="font-size: 0.56rem; color: #64748b;">(0=base)</span>
+                          </div>
+                        ` : ""}
+                        <div style="display: flex; align-items: center; gap: 5px;" title="0 = full viewport/arena">
+                          <span style="font-size: 0.60rem; color: #94a3b8;">Max Dist:</span>
+                          <input type="number" step="0.5" min="0" max="40" class="cursor-preset-max-dist dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.maxDistance ?? (pAround ? 6 : 0)}" style="width: 52px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;" />
+                          <span style="font-size: 0.56rem; color: #64748b;">u</span>
+                        </div>
+                        ${!pAround ? `
+                          <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.60rem; color: #cbd5e1;">
+                            <input type="checkbox" class="cursor-preset-follow-char" data-block-id="${b.id}" data-preset-idx="${idx}" ${p.followCharacter ? "checked" : ""} style="cursor: pointer; accent-color: #38bdf8;" />
+                            <span>Follow Char</span>
+                          </label>
+                        ` : `
+                          <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.60rem; color: #cbd5e1;">
+                            <input type="checkbox" class="cursor-preset-lock-max" data-block-id="${b.id}" data-preset-idx="${idx}" ${p.lockDistanceToMax ? "checked" : ""} style="cursor: pointer; accent-color: #38bdf8;" />
+                            <span>Lock Max Dist</span>
+                          </label>
+                        `}
+                      </div>
+                      ${!pAround ? `
+                        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 4px; border-top: 1px dashed rgba(148,163,184,0.14);">
+                          <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.60rem; color: #e2e8f0;">
+                            <input type="checkbox" class="cursor-preset-boost-enabled" data-block-id="${b.id}" data-preset-idx="${idx}" ${pBoost ? "checked" : ""} style="cursor: pointer; accent-color: #38bdf8;" />
+                            <span>Enable Speed Multiplier</span>
+                          </label>
+                          ${pBoost ? `
+                            <div style="display: flex; align-items: center; gap: 4px;">
+                              <span style="font-size: 0.60rem; color: #94a3b8;">Mult:</span>
+                              <input type="number" step="0.05" min="0.1" max="5" class="cursor-preset-boost-mult dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.speedBoostMultiplier ?? 1}" style="width: 52px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;" />
+                              <span style="font-size: 0.56rem; color: #64748b;">x</span>
+                            </div>
+                            <div style="display: flex; align-items: center; gap: 4px;" title="Stick deflection threshold (0 = always multiply speed)">
+                              <span style="font-size: 0.60rem; color: #94a3b8;">Min Stick:</span>
+                              <input type="number" step="0.05" min="0" max="0.98" class="cursor-preset-boost-threshold dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.speedBoostThreshold ?? 0}" style="width: 52px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;" />
+                            </div>
+                            <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.60rem; color: #cbd5e1;">
+                              <input type="checkbox" class="cursor-preset-show-boost-circle" data-block-id="${b.id}" data-preset-idx="${idx}" ${p.showBoostCircle !== false ? "checked" : ""} style="cursor: pointer; accent-color: #38bdf8;" />
+                              <span>Boost Circle</span>
+                            </label>
+                          ` : ""}
+                          <div style="display: flex; align-items: center; gap: 4px;" title="Minimum effective cursor speed floor (units/s)">
+                            <span style="font-size: 0.60rem; color: #94a3b8;">Min Speed:</span>
+                            <input type="number" step="0.5" min="0" max="40" class="cursor-preset-min-speed dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.minCursorSpeed ?? 0}" style="width: 52px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;" />
+                            <span style="font-size: 0.56rem; color: #64748b;">u/s</span>
+                          </div>
+                        </div>
+                      ` : ""}
+                    </div>
+                  `;
+        }).join("")}
+              </div>
+            </div>
+
+            <!-- Raw Vector Presets -->
+            <div style="display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px dashed rgba(168, 85, 247, 0.25);">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                <div>
+                  <span style="font-size: 0.66rem; font-weight: 700; color: #c084fc; text-transform: uppercase;">🕹️ Raw Vector Presets</span>
+                  <div style="font-size: 0.58rem; color: #64748b;">Selectable in each ability's Raw Vector Preset dropdown (clamp reach, shape, or stick response curve).</div>
+                </div>
+                <button type="button" class="btn-add-raw-preset dev-btn" data-block-id="${b.id}" style="font-size: 0.64rem; font-weight: 700; padding: 3px 8px; background: rgba(168,85,247,0.16); color: #c084fc; border: 1px solid rgba(168,85,247,0.45); border-radius: 4px; cursor: pointer;">+ Add Raw Preset</button>
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 6px;">
+                ${rawVectorPresets.map((p, idx) => {
+          const showMaxDist = Boolean(p.clampMaxDistance || p.mappingMode === "circle");
+          return `
+                    <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(168, 85, 247, 0.22); border-radius: 5px;">
+                      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                        <div style="display: flex; align-items: center; gap: 6px; flex: 1;">
+                          <span style="font-size: 0.62rem; color: #94a3b8; font-weight: 700;">Name:</span>
+                          <input type="text" class="raw-preset-name dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${this.escHtml(p.name)}" style="flex: 1; min-width: 120px; max-width: 240px; font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #f8fafc; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;" />
+                        </div>
+                        <button type="button" class="btn-del-raw-preset" data-block-id="${b.id}" data-preset-idx="${idx}" title="Delete preset" style="font-size: 0.66rem; color: #f87171; background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.3); border-radius: 3px; padding: 1px 6px; cursor: pointer;">✕</button>
+                      </div>
+                      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px;">
+                        <div style="display: flex; align-items: center; gap: 5px;">
+                          <span style="font-size: 0.60rem; color: #94a3b8;">Shape:</span>
+                          <select class="raw-preset-mapping-mode dev-select" data-block-id="${b.id}" data-preset-idx="${idx}" style="font-size: 0.65rem; padding: 2px 5px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
+                            <option value="warpedViewport" ${p.mappingMode !== "circle" ? "selected" : ""}>Screen-Warped Rectangle</option>
+                            <option value="circle" ${p.mappingMode === "circle" ? "selected" : ""}>Uniform Circle</option>
+                          </select>
+                        </div>
+                        <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.60rem; color: #e2e8f0;">
+                          <input type="checkbox" class="raw-preset-clamp-max" data-block-id="${b.id}" data-preset-idx="${idx}" ${p.clampMaxDistance ? "checked" : ""} style="cursor: pointer; accent-color: #c084fc;" />
+                          <span>Clamp Max Distance</span>
+                        </label>
+                        ${showMaxDist ? `
+                          <div style="display: flex; align-items: center; gap: 4px;">
+                            <span style="font-size: 0.60rem; color: #94a3b8;">Max Dist:</span>
+                            <input type="number" step="0.5" min="0.5" max="40" class="raw-preset-max-dist dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.maxDistance && p.maxDistance > 0 ? p.maxDistance : 6}" style="width: 52px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #c084fc; border: 1px solid rgba(168,85,247,0.35); border-radius: 3px;" />
+                            <span style="font-size: 0.56rem; color: #64748b;">u</span>
+                          </div>
+                        ` : ""}
+                        <div style="display: flex; align-items: center; gap: 4px;">
+                          <span style="font-size: 0.60rem; color: #94a3b8;">Min Dist:</span>
+                          <input type="number" step="0.25" min="0" max="15" class="raw-preset-min-dist dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.minDistance ?? 0}" style="width: 50px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #c084fc; border: 1px solid rgba(168,85,247,0.35); border-radius: 3px;" />
+                          <span style="font-size: 0.56rem; color: #64748b;">u</span>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 4px;" title="Stick curve exponent (1.0 = linear, >1 = finer low-range control)">
+                          <span style="font-size: 0.60rem; color: #94a3b8;">Curve:</span>
+                          <input type="number" step="0.05" min="0.25" max="3.0" class="raw-preset-curve dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.responseCurve ?? 1}" style="width: 50px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #c084fc; border: 1px solid rgba(168,85,247,0.35); border-radius: 3px;" />
+                        </div>
+                      </div>
+                    </div>
+                  `;
+        }).join("")}
               </div>
             </div>
           </div>
@@ -28524,6 +29660,51 @@ const _ControlsInspector = class _ControlsInspector {
       }
     }
     return "";
+  }
+  static escHtml(str) {
+    return (str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  static getActiveCursorPresets(schema) {
+    var _a;
+    const gpBlocks = ((_a = schema == null ? void 0 : schema.gamepad) == null ? void 0 : _a.blocks) || [];
+    const rawCursor = gpBlocks.find((b) => b && b.type === "cursor");
+    const ownerPrefabId = this.getTargetPrefabId(this.modalChar);
+    const resolvedCursor = rawCursor ? ControlBlockInheritance.resolveBlock(rawCursor, "gamepad", ownerPrefabId) : void 0;
+    const cursorPresets = (resolvedCursor == null ? void 0 : resolvedCursor.cursorPresets) && resolvedCursor.cursorPresets.length > 0 ? resolvedCursor.cursorPresets : DEFAULT_STICK_CURSOR_PRESETS;
+    const rawVectorPresets = (resolvedCursor == null ? void 0 : resolvedCursor.rawVectorPresets) && resolvedCursor.rawVectorPresets.length > 0 ? resolvedCursor.rawVectorPresets : DEFAULT_RAW_VECTOR_PRESETS;
+    return { cursorPresets, rawVectorPresets };
+  }
+  static renderControllerAimSettings(blockId, overrideField, overrideValue, cursorPresetField, cursorPresetId, rawPresetField, rawPresetId, label) {
+    if (this.activeTab !== "gamepad") return "";
+    const curOverride = overrideValue || "inherit";
+    const schema = this.workingSchema || (this.modalChar ? this.getActiveSchema(this.modalChar) : null);
+    const { cursorPresets, rawVectorPresets } = this.getActiveCursorPresets(schema);
+    return `
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.18);">
+        <div style="display: flex; flex-direction: column; gap: 3px;">
+          <span style="font-size: 0.60rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">${label}</span>
+          <select class="block-aim-mode-override dev-select" data-block-id="${blockId}" data-field="${overrideField}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;">
+            <option value="inherit" ${curOverride === "inherit" ? "selected" : ""}>🔄 Inherit Manual Mode</option>
+            <option value="rawVector" ${curOverride === "rawVector" ? "selected" : ""}>🕹️ Auto Raw Vector Mode</option>
+            <option value="cursor" ${curOverride === "cursor" ? "selected" : ""}>🖱️ Auto Cursor Mode</option>
+          </select>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 3px;">
+          <span style="font-size: 0.60rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Stick Cursor Preset</span>
+          <select class="block-aim-preset-select dev-select" data-block-id="${blockId}" data-field="${cursorPresetField}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;">
+            <option value="" ${!cursorPresetId ? "selected" : ""}>Default (Cursor Module)</option>
+            ${cursorPresets.map((p) => `<option value="${this.escHtml(p.id)}" ${cursorPresetId === p.id ? "selected" : ""}>🖱️ ${this.escHtml(p.name)}</option>`).join("")}
+          </select>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 3px;">
+          <span style="font-size: 0.60rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Raw Vector Preset</span>
+          <select class="block-aim-preset-select dev-select" data-block-id="${blockId}" data-field="${rawPresetField}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(168,85,247,0.35); border-radius: 3px;">
+            <option value="" ${!rawPresetId ? "selected" : ""}>Default (Full Screen Warped)</option>
+            ${rawVectorPresets.map((p) => `<option value="${this.escHtml(p.id)}" ${rawPresetId === p.id ? "selected" : ""}>🕹️ ${this.escHtml(p.name)}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+    `;
   }
   static renderBlocksHtml(schema) {
     const blocks = this.getActiveBlocks(schema);
@@ -29580,6 +30761,8 @@ const _ControlsInspector = class _ControlsInspector {
               stick: isGamepad ? "rightStick" : "none",
               controlMode: "freeCursor",
               activationMode: "always",
+              defaultAimMode: "rawVector",
+              modeToggleTrigger: { code: "GamepadRS", requireCleanPress: true },
               activationTrigger: { code: null, requireCleanPress: false },
               recenterTrigger: { code: null, requireCleanPress: true },
               cursorSpeed: 17,
@@ -29589,7 +30772,11 @@ const _ControlsInspector = class _ControlsInspector {
               speedBoostEnabled: true,
               speedBoostThreshold: 0.8,
               speedBoostMultiplier: 2,
-              showBoostCircle: true
+              showBoostCircle: true,
+              requireStickRecenterOnCursorSwitch: true,
+              stickRecenterThreshold: 0.15,
+              cursorPresets: DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p })),
+              rawVectorPresets: DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p }))
             });
           }
           _ControlsInspector.syncLiveWorkingSchema();
@@ -30059,6 +31246,18 @@ const _ControlsInspector = class _ControlsInspector {
           }
         });
       });
+      root.querySelectorAll(".block-throw-raw-release-trigger").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = sel.dataset.blockId;
+          const block = blocks.find((b) => b.id === bId);
+          if (block) {
+            const val = e.target.value;
+            block.rawVectorReleaseTrigger = val === "stickRelease" ? "stickRelease" : "throwButton";
+            _ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
       root.querySelectorAll(".block-throw-arc-source").forEach((sel) => {
         sel.addEventListener("change", (e) => {
           const bId = sel.dataset.blockId;
@@ -30399,6 +31598,404 @@ const _ControlsInspector = class _ControlsInspector {
             refreshInheritanceUi(bId);
           }
         });
+      });
+      root.querySelectorAll(".block-cursor-default-aim-mode").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = sel.dataset.blockId;
+          const block = blocks.find((b) => b.id === bId);
+          if (block) {
+            block.defaultAimMode = e.target.value;
+            _ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+      root.querySelectorAll(".block-cursor-require-recenter").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = chk.dataset.blockId;
+          const block = blocks.find((b) => b.id === bId);
+          if (block) {
+            block.requireStickRecenterOnCursorSwitch = e.target.checked;
+            _ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+      root.querySelectorAll(".block-cursor-recenter-threshold").forEach((inp) => {
+        const updateThresh = (e) => {
+          const bId = inp.dataset.blockId;
+          const block = blocks.find((b) => b.id === bId);
+          if (block) {
+            const val = parseFloat(e.target.value);
+            if (!isNaN(val)) {
+              block.stickRecenterThreshold = Math.max(0, Math.min(0.6, val));
+              _ControlsInspector.syncLiveWorkingSchema();
+              if (e.type === "change") refreshInheritanceUi(bId);
+            }
+          }
+        };
+        inp.addEventListener("input", updateThresh);
+        inp.addEventListener("change", updateThresh);
+      });
+      root.querySelectorAll(".block-aim-mode-override").forEach((sel) => {
+        sel.addEventListener("change", () => {
+          const el = sel;
+          const bId = el.dataset.blockId;
+          const field = el.dataset.field;
+          const block = blocks.find((b) => b.id === bId);
+          if (block && field) {
+            block[field] = el.value;
+            _ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+      root.querySelectorAll(".block-aim-preset-select").forEach((sel) => {
+        sel.addEventListener("change", () => {
+          const el = sel;
+          const bId = el.dataset.blockId;
+          const field = el.dataset.field;
+          const block = blocks.find((b) => b.id === bId);
+          if (block && field) {
+            block[field] = el.value;
+            _ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+      const mutateCursorPreset = (bId, idx, fn, reRender) => {
+        if (!bId || isNaN(idx)) return;
+        const block = blocks.find((b) => b.id === bId);
+        if (!block) return;
+        const baseList = block.cursorPresets && block.cursorPresets.length > 0 ? block.cursorPresets : DEFAULT_STICK_CURSOR_PRESETS;
+        const list = JSON.parse(JSON.stringify(baseList));
+        if (!list[idx]) return;
+        fn(list[idx], list);
+        block.cursorPresets = list;
+        _ControlsInspector.syncLiveWorkingSchema();
+        if (reRender) {
+          this.renderActiveView();
+        } else {
+          refreshInheritanceUi(bId);
+        }
+      };
+      const mutateRawPreset = (bId, idx, fn, reRender) => {
+        if (!bId || isNaN(idx)) return;
+        const block = blocks.find((b) => b.id === bId);
+        if (!block) return;
+        const baseList = block.rawVectorPresets && block.rawVectorPresets.length > 0 ? block.rawVectorPresets : DEFAULT_RAW_VECTOR_PRESETS;
+        const list = JSON.parse(JSON.stringify(baseList));
+        if (!list[idx]) return;
+        fn(list[idx], list);
+        block.rawVectorPresets = list;
+        _ControlsInspector.syncLiveWorkingSchema();
+        if (reRender) {
+          this.renderActiveView();
+        } else {
+          refreshInheritanceUi(bId);
+        }
+      };
+      root.querySelectorAll(".btn-add-cursor-preset").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const bId = btn.dataset.blockId;
+          const block = blocks.find((b) => b.id === bId);
+          if (!block) return;
+          const baseList = block.cursorPresets && block.cursorPresets.length > 0 ? block.cursorPresets : DEFAULT_STICK_CURSOR_PRESETS;
+          const list = JSON.parse(JSON.stringify(baseList));
+          const newIdx = list.length + 1;
+          list.push({
+            id: `cursor_preset_${Date.now()}_${newIdx}`,
+            name: `Cursor Preset ${newIdx}`,
+            controlMode: "freeCursor",
+            cursorSpeed: 0,
+            maxDistance: 0,
+            followCharacter: false,
+            speedBoostEnabled: true,
+            speedBoostThreshold: 0,
+            speedBoostMultiplier: 1,
+            minCursorSpeed: 0,
+            showBoostCircle: false
+          });
+          block.cursorPresets = list;
+          _ControlsInspector.syncLiveWorkingSchema();
+          this.renderActiveView();
+        });
+      });
+      root.querySelectorAll(".btn-del-cursor-preset").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const el = btn;
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateCursorPreset(bId, idx, (_p2, list) => {
+            list.splice(idx, 1);
+          }, true);
+        });
+      });
+      root.querySelectorAll(".cursor-preset-name").forEach((inp) => {
+        const el = inp;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        el.addEventListener("input", () => {
+          mutateCursorPreset(bId, idx, (p) => {
+            p.name = el.value;
+          }, false);
+        });
+        el.addEventListener("change", () => {
+          mutateCursorPreset(bId, idx, (p) => {
+            p.name = el.value.trim() || `Cursor Preset ${idx + 1}`;
+          }, true);
+        });
+      });
+      root.querySelectorAll(".cursor-preset-control-mode").forEach((sel) => {
+        const el = sel;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateCursorPreset(bId, idx, (p) => {
+            p.controlMode = el.value;
+            if (p.controlMode === "aroundCharacter" && (!p.maxDistance || p.maxDistance <= 0)) {
+              p.maxDistance = 6;
+            }
+          }, true);
+        });
+      });
+      root.querySelectorAll(".cursor-preset-speed").forEach((inp) => {
+        const el = inp;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateCursorPreset(bId, idx, (p) => {
+              p.cursorSpeed = Math.max(0, val);
+            }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
+      });
+      root.querySelectorAll(".cursor-preset-max-dist").forEach((inp) => {
+        const el = inp;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateCursorPreset(bId, idx, (p) => {
+              p.maxDistance = Math.max(0, val);
+            }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
+      });
+      root.querySelectorAll(".cursor-preset-follow-char").forEach((chk) => {
+        const el = chk;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateCursorPreset(bId, idx, (p) => {
+            p.followCharacter = el.checked;
+          }, false);
+        });
+      });
+      root.querySelectorAll(".cursor-preset-lock-max").forEach((chk) => {
+        const el = chk;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateCursorPreset(bId, idx, (p) => {
+            p.lockDistanceToMax = el.checked;
+          }, false);
+        });
+      });
+      root.querySelectorAll(".cursor-preset-boost-enabled").forEach((chk) => {
+        const el = chk;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateCursorPreset(bId, idx, (p) => {
+            p.speedBoostEnabled = el.checked;
+          }, true);
+        });
+      });
+      root.querySelectorAll(".cursor-preset-boost-mult").forEach((inp) => {
+        const el = inp;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateCursorPreset(bId, idx, (p) => {
+              p.speedBoostMultiplier = Math.max(0.1, Math.min(5, val));
+            }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
+      });
+      root.querySelectorAll(".cursor-preset-boost-threshold").forEach((inp) => {
+        const el = inp;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateCursorPreset(bId, idx, (p) => {
+              p.speedBoostThreshold = Math.max(0, Math.min(0.98, val));
+            }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
+      });
+      root.querySelectorAll(".cursor-preset-min-speed").forEach((inp) => {
+        const el = inp;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateCursorPreset(bId, idx, (p) => {
+              p.minCursorSpeed = Math.max(0, val);
+            }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
+      });
+      root.querySelectorAll(".cursor-preset-show-boost-circle").forEach((chk) => {
+        const el = chk;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateCursorPreset(bId, idx, (p) => {
+            p.showBoostCircle = el.checked;
+          }, false);
+        });
+      });
+      root.querySelectorAll(".btn-add-raw-preset").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const bId = btn.dataset.blockId;
+          const block = blocks.find((b) => b.id === bId);
+          if (!block) return;
+          const baseList = block.rawVectorPresets && block.rawVectorPresets.length > 0 ? block.rawVectorPresets : DEFAULT_RAW_VECTOR_PRESETS;
+          const list = JSON.parse(JSON.stringify(baseList));
+          const newIdx = list.length + 1;
+          list.push({
+            id: `raw_preset_${Date.now()}_${newIdx}`,
+            name: `Raw Preset ${newIdx}`,
+            mappingMode: "warpedViewport",
+            clampMaxDistance: true,
+            maxDistance: 6,
+            minDistance: 0,
+            responseCurve: 1
+          });
+          block.rawVectorPresets = list;
+          _ControlsInspector.syncLiveWorkingSchema();
+          this.renderActiveView();
+        });
+      });
+      root.querySelectorAll(".btn-del-raw-preset").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const el = btn;
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateRawPreset(bId, idx, (_p2, list) => {
+            list.splice(idx, 1);
+          }, true);
+        });
+      });
+      root.querySelectorAll(".raw-preset-name").forEach((inp) => {
+        const el = inp;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        el.addEventListener("input", () => {
+          mutateRawPreset(bId, idx, (p) => {
+            p.name = el.value;
+          }, false);
+        });
+        el.addEventListener("change", () => {
+          mutateRawPreset(bId, idx, (p) => {
+            p.name = el.value.trim() || `Raw Preset ${idx + 1}`;
+          }, true);
+        });
+      });
+      root.querySelectorAll(".raw-preset-mapping-mode").forEach((sel) => {
+        const el = sel;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateRawPreset(bId, idx, (p) => {
+            p.mappingMode = el.value;
+          }, true);
+        });
+      });
+      root.querySelectorAll(".raw-preset-clamp-max").forEach((chk) => {
+        const el = chk;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateRawPreset(bId, idx, (p) => {
+            p.clampMaxDistance = el.checked;
+            if (p.clampMaxDistance && (!p.maxDistance || p.maxDistance <= 0)) {
+              p.maxDistance = 6;
+            }
+          }, true);
+        });
+      });
+      root.querySelectorAll(".raw-preset-max-dist").forEach((inp) => {
+        const el = inp;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateRawPreset(bId, idx, (p) => {
+              p.maxDistance = Math.max(0.5, val);
+            }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
+      });
+      root.querySelectorAll(".raw-preset-min-dist").forEach((inp) => {
+        const el = inp;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateRawPreset(bId, idx, (p) => {
+              p.minDistance = Math.max(0, val);
+            }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
+      });
+      root.querySelectorAll(".raw-preset-curve").forEach((inp) => {
+        const el = inp;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            mutateRawPreset(bId, idx, (p) => {
+              p.responseCurve = Math.max(0.25, Math.min(3, val));
+            }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
       });
     }
     const selectLoco = root.querySelector("#select-loco-mode");
@@ -31702,13 +33299,13 @@ const PLAYER_COLORS = [
   "#3b82f6"
   // P6: Blue
 ];
-const version = 508;
-const lastSaved = "2026-12-03T08:57:28.395Z";
+const version = 531;
+const lastSaved = "2026-12-04T00:55:50.071Z";
 const arena = { "width": 30, "height": 30, "wallHeight": 1, "presetId": "standard", "tileGrid": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]] };
 const globalPhysics = { "gravity": 30, "collisionDamageScale": 0.1, "collisionMode": "dynamic" };
-const player = /* @__PURE__ */ JSON.parse('{"name":"Laser Goat","prefabId":"prefab_player","color":"#f59e0b","mass":1.35,"colliderRadius":0.42,"hasWalking":true,"walkingModule":{"walkInAir":true,"canSprint":true,"maxWalkForce":40,"maxWalkSpeed":5.8,"sprintSpeed":9.2,"walkPowerCapacity":320,"sprintPowerCapacity":650,"airFriction":1,"walkConsumesEnergy":false,"walkAllowPartialPower":false,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"maxWalkPower":320,"maxSprintPower":650,"enabled":true},"hasJump":true,"jumpModule":{"jumpImpulse":21,"maxInitialSpeed":10.5,"jumpPowerCapacity":1100,"jumpConsumesEnergy":true,"jumpAllowPartialPower":false,"enabled":true,"jumpRequireNonPositiveVelocity":true},"hasThrow":true,"throwModule":{"enabled":true,"throwForce":28,"throwPowerCapacity":750,"maxPower":750,"maxThrowSpeed":28,"maxThrowHeight":5,"consumesEnergy":true},"hasHealth":true,"healthModule":{"enabled":true,"maxHp":115,"currentHp":115,"naturalHealRate":2.5,"joulesPerHp":70,"hpPerJoule":70,"maxPower":400,"consumesEnergy":true,"allowPartialPower":true},"hasEnergyPool":true,"energyPool":{"enabled":true,"staminaCapacity":9000,"currentStamina":9000,"staminaRegenRate":1200,"regenStaminaWhileUsingEnergy":true,"energyPoolCapacity":22000,"currentEnergy":22000,"muscleEfficiency":0.25,"infiniteEnergy":false,"debugAutoRefillOnEmpty":false},"hasMelee":true,"meleeModule":{"enabled":true,"impactForce":95,"maxPower":450,"punchFrequency":2.2,"reach":1.1,"width":0.75,"allowPartialPower":true},"hasLaser":true,"laserModule":{"enabled":true,"maxRange":15,"damageRate":45,"thickness":0.42,"maxPower":2500,"allowPartialPower":true},"damageSolverModule":{"enabled":true,"impactSusceptibility":0.9,"piercingMultiplier":0.95,"minShockThreshold":4,"selfImpactWeight":0},"id":"obj-a0git3s","controlSchema":{"id":"default","name":"Default (Action Context)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"moveForwardKey":"KeyW","strafeLeftKey":"KeyA","reverseKey":"KeyS","strafeRightKey":"KeyD"},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"walkSprint","id":"block-walk","name":"Walk & Sprint","enabled":true,"moveKeys":{"upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD"},"sprint":{"code":"ShiftLeft","mode":"toggle","requireCleanPress":true},"mode":"wasd","forwardTrigger":{"code":"MouseLeft"},"reverseKey":null,"strafeLeftKey":null,"strafeRightKey":null,"cursorSteerTrigger":{"code":"GamepadLB"},"cursorSteerMode":"whenHoldingButton"},{"type":"jump","id":"block-jump","name":"Jump","enabled":true,"jump":{"code":"Space","requireCleanPress":false},"requireCleanPress":false,"descendTrigger":{"code":null,"requireCleanPress":false},"flightToggleTrigger":{"code":null,"requireCleanPress":true}},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"pickup":{"code":null},"drop":{"code":"KeyQ"},"swap":{"code":"KeyF"},"consume":{"code":"KeyE","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"additionalPickup":{"code":"MouseLeft","gateButtons":[]},"fireWeapon":{"code":"MouseLeft","requireCleanPress":true},"consumeMode":"toggle","pickupAndConsume":{"code":"KeyE","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"MouseLeft","requireCleanPress":false},"aimTrigger":{"code":"MouseRight","requireCleanPress":false},"fireTrigger":{"code":"MouseLeft","requireCleanPress":true},"quickTrigger":{"code":"MouseRight"},"cancelTrigger":{"code":"KeyX","requireCleanPress":true},"arcModulation":{"source":"mouseDeltaY","autoCursorLock":true,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"triggerMargin":0.15,"throwOverrideTrigger":{"code":"KeyR","requireCleanPress":false}},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"punch":{"code":"MouseRight"},"punchInMovementDirection":false},{"type":"laser","id":"block-laser","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"AltLeft","gateButtons":[]},"aimMode":"mouseWorldPos","fireTrigger":{"code":"MouseLeft","autoFireWhenAiming":false},"powerLevel":{"source":"mouseWheel","sensitivity":1}},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"mode":"analogStick","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"toggle","requireCleanPress":true},"forwardTrigger":{"code":"GamepadLT"},"cursorSteerTrigger":{"code":null},"cursorSteerMode":"never","reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","rawDirectionWhileWalking":false,"stickCursorInFront":false,"cursorMaxDistance":4,"lockCursorDistanceToMax":true},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"stick":"rightStick","controlMode":"freeCursor","activationMode":"always","activationTrigger":{"code":null,"requireCleanPress":false},"recenterTrigger":{"code":null,"requireCleanPress":true},"cursorSpeed":17,"maxDistance":0,"lockDistanceToMax":false,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"showBoostCircle":true},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"jump":{"code":"GamepadA","requireCleanPress":false},"requireCleanPress":false,"descendTrigger":{"code":null,"requireCleanPress":false},"flightToggleTrigger":{"code":null,"requireCleanPress":true}},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"pickup":{"code":null,"requireCleanPress":true},"drop":{"code":"GamepadY","requireCleanPress":true},"swap":{"code":"GamepadB","requireCleanPress":true},"consume":{"code":"GamepadRB","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"additionalPickup":{"code":"GamepadRT"},"pickupAndConsume":{"code":"GamepadRB","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true,"consumeMode":"toggle","fireWeapon":{"code":"GamepadRT"}},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","requireCleanPress":true},"cancelTrigger":{"code":"GamepadRS","requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"throwOverrideTrigger":{"code":"GamepadLT","requireCleanPress":false}},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"punch":{"code":"GamepadX","requireCleanPress":true},"punchInMovementDirection":true},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"GamepadLB","requireCleanPress":false},"aimMode":"mouseWorldPos","fireTrigger":{"code":"GamepadRT","autoFireWhenAiming":false,"requireCleanPress":false},"powerLevel":{"source":"none","sensitivity":1}},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]},"strength":1,"hasPickup":true,"pickupModule":{"pickupReach":1.3,"maxPower":250,"consumesEnergy":false,"allowPartialPower":false,"enabled":true},"hasClimbing":true,"wallEdgeAssistModule":{"hangDistance":0.1,"preventWalkOff":false,"enabled":true},"hasDamageSolverModule":true,"consumeModule":{"consumptionSpeedMultiplier":2,"enabled":true,"acceptedTags":["food"]},"hasConsume":true,"hasBounce":true,"bounceMod":0.15,"verticalBounce":false,"hasRollModule":false,"rollModule":{"enabled":true,"rollResistance":0.08,"bumpyRollEnabled":false,"bumpiness":0,"seed":91781},"hasRollMovement":false,"rollMovementModule":{"enabled":true,"baseAcceleration":22,"sprintAcceleration":45,"maxRollSpeed":18,"maxSprintSpeed":32,"brakeDeceleration":55,"rollPowerCapacity":800,"sprintPowerCapacity":1800,"brakePowerCapacity":400,"consumesEnergy":true,"allowPartialPower":true,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"brakeConsumesEnergy":true,"brakeAllowPartialPower":true,"enforceMaxRollSpeed":false,"enforceMaxSprintSpeed":false},"climbingModule":{"enabled":true,"climbSpeed":4.8,"maxAdhesion":28,"maxPower":750,"horizontalClimb":true,"consumesEnergy":true,"allowPartialPower":true},"hasWallEdgeAssist":true,"hasDamageAuraModule":false,"bounceModule":{"enabled":true,"bounceMod":0.15,"verticalBounce":false},"hasRigidbody":true,"rigidbodyModule":{"enabled":true,"mass":1.35,"collisionMode":"dynamic","hasVerticalVelocity":true},"hasCollider":true,"colliderModule":{"enabled":true,"radius":0.42},"hasFriction":true,"frictionModule":{"enabled":true,"staticFrictionMod":2,"dynamicFrictionMod":2},"hasVerticalPosition":true,"verticalPositionModule":{"enabled":true,"z":0},"hasGravity":true,"gravityModule":{"enabled":true},"hasLocomotionStance":false,"hasEnergyGrowth":false,"hasVomit":false,"hasGrapple":true,"grappleModule":{"enabled":true,"grappleReach":1.25,"shoveImpulse":14,"breakoutDistanceRatio":1.4,"maxPower":700,"consumesEnergy":true,"allowPartialPower":false},"hasFlight":false,"hasTelekinesis":false,"hasZeroEnergyDeath":false}');
+const player = /* @__PURE__ */ JSON.parse('{"name":"Laser Goat","prefabId":"prefab_player","color":"#f59e0b","mass":1.35,"colliderRadius":0.42,"hasWalking":true,"walkingModule":{"walkInAir":true,"canSprint":true,"maxWalkForce":40,"maxWalkSpeed":5.8,"sprintSpeed":9.2,"walkPowerCapacity":320,"sprintPowerCapacity":650,"airFriction":1,"walkConsumesEnergy":false,"walkAllowPartialPower":false,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"maxWalkPower":320,"maxSprintPower":650,"enabled":true},"hasJump":true,"jumpModule":{"jumpImpulse":21,"maxInitialSpeed":10.5,"jumpPowerCapacity":1100,"jumpConsumesEnergy":true,"jumpAllowPartialPower":false,"enabled":true,"jumpRequireNonPositiveVelocity":true},"hasThrow":true,"throwModule":{"enabled":true,"throwForce":28,"throwPowerCapacity":750,"maxPower":750,"maxThrowSpeed":28,"maxThrowHeight":5,"consumesEnergy":true},"hasHealth":true,"healthModule":{"enabled":true,"maxHp":115,"currentHp":115,"naturalHealRate":2.5,"joulesPerHp":70,"hpPerJoule":70,"maxPower":400,"consumesEnergy":true,"allowPartialPower":true},"hasEnergyPool":true,"energyPool":{"enabled":true,"staminaCapacity":9000,"currentStamina":9000,"staminaRegenRate":1200,"regenStaminaWhileUsingEnergy":true,"energyPoolCapacity":22000,"currentEnergy":22000,"muscleEfficiency":0.25,"infiniteEnergy":false,"debugAutoRefillOnEmpty":false},"hasMelee":true,"meleeModule":{"enabled":true,"impactForce":95,"maxPower":450,"punchFrequency":2.2,"reach":1.1,"width":0.75,"allowPartialPower":true},"hasLaser":true,"laserModule":{"enabled":true,"maxRange":15,"damageRate":45,"thickness":0.42,"maxPower":2500,"allowPartialPower":true},"damageSolverModule":{"enabled":true,"impactSusceptibility":0.9,"piercingMultiplier":0.95,"minShockThreshold":4,"selfImpactWeight":0},"id":"obj-a0git3s","controlSchema":{"id":"default","name":"Default (Action Context)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"moveForwardKey":"KeyW","strafeLeftKey":"KeyA","reverseKey":"KeyS","strafeRightKey":"KeyD"},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"walkSprint","id":"block-walk","name":"Walk & Sprint","enabled":true,"moveKeys":{"upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD"},"sprint":{"code":"ShiftLeft","mode":"toggle","requireCleanPress":true},"mode":"wasd","forwardTrigger":{"code":"MouseLeft"},"reverseKey":null,"strafeLeftKey":null,"strafeRightKey":null,"cursorSteerTrigger":{"code":"GamepadLB"},"cursorSteerMode":"whenHoldingButton"},{"type":"jump","id":"block-jump","name":"Jump","enabled":true,"jump":{"code":"Space","requireCleanPress":false},"requireCleanPress":false,"descendTrigger":{"code":null,"requireCleanPress":false},"flightToggleTrigger":{"code":null,"requireCleanPress":true}},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"pickup":{"code":null},"drop":{"code":"KeyQ"},"swap":{"code":"KeyF"},"consume":{"code":"KeyE","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"additionalPickup":{"code":"MouseLeft","gateButtons":[]},"fireWeapon":{"code":"MouseLeft","requireCleanPress":true},"consumeMode":"toggle","pickupAndConsume":{"code":"KeyE","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"MouseLeft","requireCleanPress":false},"aimTrigger":{"code":"MouseRight","requireCleanPress":false},"fireTrigger":{"code":"MouseLeft","requireCleanPress":true},"quickTrigger":{"code":"MouseRight"},"cancelTrigger":{"code":"KeyX","requireCleanPress":true},"arcModulation":{"source":"mouseDeltaY","autoCursorLock":true,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"triggerMargin":0.15,"throwOverrideTrigger":{"code":"KeyR","requireCleanPress":false}},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"punch":{"code":"MouseRight"},"punchInMovementDirection":false},{"type":"laser","id":"block-laser","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"AltLeft","gateButtons":[]},"aimMode":"mouseWorldPos","fireTrigger":{"code":"MouseLeft","autoFireWhenAiming":false},"powerLevel":{"source":"mouseWheel","sensitivity":1}},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"mode":"analogStick","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"toggle","requireCleanPress":true},"forwardTrigger":{"code":"GamepadLT"},"cursorSteerTrigger":{"code":null},"cursorSteerMode":"never","reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","rawDirectionWhileWalking":false,"stickCursorInFront":false,"cursorMaxDistance":4,"lockCursorDistanceToMax":true},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"stick":"rightStick","controlMode":"freeCursor","activationMode":"always","activationTrigger":{"code":null,"requireCleanPress":false},"recenterTrigger":{"code":null,"requireCleanPress":true},"cursorSpeed":17,"maxDistance":0,"lockDistanceToMax":false,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"showBoostCircle":true,"defaultAimMode":"rawVector","modeToggleTrigger":{"code":"GamepadRS","requireCleanPress":true},"cursorPresets":[{"id":"cursor_default","name":"Default Stick Cursor","controlMode":"freeCursor","maxDistance":0,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"minCursorSpeed":0,"showBoostCircle":true},{"id":"cursor_precision","name":"Precision Aim (Slow)","controlMode":"freeCursor","cursorSpeed":25,"maxDistance":0,"followCharacter":false,"speedBoostEnabled":false,"speedBoostThreshold":0,"speedBoostMultiplier":0.6,"minCursorSpeed":10,"showBoostCircle":false}],"rawVectorPresets":[{"id":"raw_full_view","name":"Full Screen Warped","mappingMode":"warpedViewport","clampMaxDistance":false,"maxDistance":0,"minDistance":0,"responseCurve":1},{"id":"raw_clamped_close","name":"Clamped Range (6u)","mappingMode":"warpedViewport","clampMaxDistance":true,"maxDistance":4,"minDistance":0,"responseCurve":1}],"requireStickRecenterOnCursorSwitch":true,"stickRecenterThreshold":0.15},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"jump":{"code":"GamepadA","requireCleanPress":false},"requireCleanPress":false,"descendTrigger":{"code":null,"requireCleanPress":false},"flightToggleTrigger":{"code":null,"requireCleanPress":true}},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"pickup":{"code":null,"requireCleanPress":true},"drop":{"code":"GamepadY","requireCleanPress":true},"swap":{"code":"GamepadB","requireCleanPress":true},"consume":{"code":"GamepadRB","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"additionalPickup":{"code":"GamepadRT"},"pickupAndConsume":{"code":"GamepadRB","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true,"consumeMode":"toggle","fireWeapon":{"code":"GamepadRT"},"rawVectorPresetId":"raw_clamped_close","gunRawVectorPresetId":"raw_full_view"},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","requireCleanPress":true},"cancelTrigger":{"code":"GamepadRS","requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"throwOverrideTrigger":{"code":"GamepadLT","requireCleanPress":false},"aimInputModeOverride":"cursor","cursorPresetId":"cursor_precision","rawVectorPresetId":"raw_full_view","rawVectorReleaseTrigger":"throwButton"},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"punch":{"code":"GamepadX","requireCleanPress":true},"punchInMovementDirection":true},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"GamepadLB","requireCleanPress":false},"aimMode":"mouseWorldPos","fireTrigger":{"code":"GamepadRT","autoFireWhenAiming":false,"requireCleanPress":false},"powerLevel":{"source":"none","sensitivity":1},"rawVectorPresetId":"raw_clamped_close"},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]},"strength":1,"hasPickup":true,"pickupModule":{"pickupReach":1.3,"maxPower":250,"consumesEnergy":false,"allowPartialPower":false,"enabled":true},"hasClimbing":true,"wallEdgeAssistModule":{"hangDistance":0.1,"preventWalkOff":false,"enabled":true},"hasDamageSolverModule":true,"consumeModule":{"consumptionSpeedMultiplier":2,"enabled":true,"acceptedTags":["food"]},"hasConsume":true,"hasBounce":true,"bounceMod":0.15,"verticalBounce":false,"hasRollModule":false,"rollModule":{"enabled":true,"rollResistance":0.08,"bumpyRollEnabled":false,"bumpiness":0,"seed":91781},"hasRollMovement":false,"rollMovementModule":{"enabled":true,"baseAcceleration":22,"sprintAcceleration":45,"maxRollSpeed":18,"maxSprintSpeed":32,"brakeDeceleration":55,"rollPowerCapacity":800,"sprintPowerCapacity":1800,"brakePowerCapacity":400,"consumesEnergy":true,"allowPartialPower":true,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"brakeConsumesEnergy":true,"brakeAllowPartialPower":true,"enforceMaxRollSpeed":false,"enforceMaxSprintSpeed":false},"climbingModule":{"enabled":true,"climbSpeed":4.8,"maxAdhesion":28,"maxPower":750,"horizontalClimb":true,"consumesEnergy":true,"allowPartialPower":true},"hasWallEdgeAssist":true,"hasDamageAuraModule":false,"bounceModule":{"enabled":true,"bounceMod":0.15,"verticalBounce":false},"hasRigidbody":true,"rigidbodyModule":{"enabled":true,"mass":1.35,"collisionMode":"dynamic","hasVerticalVelocity":true},"hasCollider":true,"colliderModule":{"enabled":true,"radius":0.42},"hasFriction":true,"frictionModule":{"enabled":true,"staticFrictionMod":2,"dynamicFrictionMod":2},"hasVerticalPosition":true,"verticalPositionModule":{"enabled":true,"z":0},"hasGravity":true,"gravityModule":{"enabled":true},"hasLocomotionStance":false,"hasEnergyGrowth":false,"hasVomit":false,"hasGrapple":true,"grappleModule":{"enabled":true,"grappleReach":1.25,"shoveImpulse":14,"breakoutDistanceRatio":1.4,"maxPower":700,"consumesEnergy":true,"allowPartialPower":false},"hasFlight":false,"hasTelekinesis":false,"hasZeroEnergyDeath":false}');
 const objects = [{ "id": "stone-ground-1", "name": "Small Throwing Stone", "prefabId": "prefab_stone", "position": { "x": 4.2, "y": 5.8, "z": 1 }, "color": "#a8a29e", "visualShape": "circle", "isSleeping": true, "hasRigidbody": true, "hasCollider": true, "hasFriction": true, "hasBounce": true, "hasVerticalPosition": true, "hasGravity": true, "hasRollModule": true, "hasConsumableModule": false, "hasGunModule": false, "hasHealthModule": false, "hasDamageAuraModule": false, "hasDamageSolverModule": false, "mass": 0.65, "colliderRadius": 0.18, "bounceMod": 0.15, "verticalBounce": true, "staticGroundFrictionMod": 1, "dynamicGroundFrictionMod": 1, "rigidbodyModule": { "enabled": true, "mass": 0.65, "collisionMode": "dynamic", "hasVerticalVelocity": true }, "colliderModule": { "enabled": true, "radius": 0.18 }, "frictionModule": { "enabled": true, "staticFrictionMod": 1, "dynamicFrictionMod": 1 }, "bounceModule": { "enabled": true, "bounceMod": 0.15, "verticalBounce": true }, "verticalPositionModule": { "enabled": true, "z": 1 }, "gravityModule": { "enabled": true }, "rollModule": { "enabled": true, "rollResistance": 0.45, "bumpyRollEnabled": true, "bumpiness": 0.28, "seed": 101 } }, { "id": "stone-ground-2", "name": "Throwing Stone", "prefabId": "prefab_stone", "position": { "x": 4.8, "y": 8.5, "z": 0 }, "color": "#78716c", "visualShape": "circle", "isSleeping": true, "hasRigidbody": true, "hasCollider": true, "hasFriction": true, "hasBounce": true, "hasVerticalPosition": true, "hasGravity": true, "hasRollModule": true, "hasConsumableModule": false, "hasGunModule": false, "hasHealthModule": false, "hasDamageAuraModule": false, "hasDamageSolverModule": false, "mass": 0.85, "colliderRadius": 0.22, "bounceMod": 0.15, "verticalBounce": true, "staticGroundFrictionMod": 1, "dynamicGroundFrictionMod": 1, "rigidbodyModule": { "enabled": true, "mass": 0.85, "collisionMode": "dynamic", "hasVerticalVelocity": true }, "colliderModule": { "enabled": true, "radius": 0.22 }, "frictionModule": { "enabled": true, "staticFrictionMod": 1, "dynamicFrictionMod": 1 }, "bounceModule": { "enabled": true, "bounceMod": 0.15, "verticalBounce": true }, "verticalPositionModule": { "enabled": true, "z": 0 }, "gravityModule": { "enabled": true }, "rollModule": { "enabled": true, "rollResistance": 0.45, "bumpyRollEnabled": true, "bumpiness": 0.28, "seed": 102 } }, { "id": "stone-ground-3", "name": "Heavy Stone", "prefabId": "prefab_stone", "position": { "x": 8.2, "y": 4.5, "z": 0 }, "color": "#57534e", "visualShape": "circle", "isSleeping": true, "hasRigidbody": true, "hasCollider": true, "hasFriction": true, "hasBounce": true, "hasVerticalPosition": true, "hasGravity": true, "hasRollModule": true, "hasConsumableModule": false, "hasGunModule": false, "hasHealthModule": false, "hasDamageAuraModule": false, "hasDamageSolverModule": false, "mass": 1.25, "colliderRadius": 0.28, "bounceMod": 0.1, "verticalBounce": true, "staticGroundFrictionMod": 1, "dynamicGroundFrictionMod": 1, "rigidbodyModule": { "enabled": true, "mass": 1.25, "collisionMode": "dynamic", "hasVerticalVelocity": true }, "colliderModule": { "enabled": true, "radius": 0.28 }, "frictionModule": { "enabled": true, "staticFrictionMod": 1, "dynamicFrictionMod": 1 }, "bounceModule": { "enabled": true, "bounceMod": 0.1, "verticalBounce": true }, "verticalPositionModule": { "enabled": true, "z": 0 }, "gravityModule": { "enabled": true }, "rollModule": { "enabled": true, "rollResistance": 0.5, "bumpyRollEnabled": true, "bumpiness": 0.28, "seed": 103 } }, { "id": "stone-ground-4", "name": "Throwing Stone", "prefabId": "prefab_stone", "position": { "x": 11.8, "y": 9.5, "z": 0 }, "color": "#78716c", "visualShape": "circle", "isSleeping": true, "hasRigidbody": true, "hasCollider": true, "hasFriction": true, "hasBounce": true, "hasVerticalPosition": true, "hasGravity": true, "hasRollModule": true, "hasConsumableModule": false, "hasGunModule": false, "hasHealthModule": false, "hasDamageAuraModule": false, "hasDamageSolverModule": false, "mass": 0.85, "colliderRadius": 0.22, "bounceMod": 0.15, "verticalBounce": true, "staticGroundFrictionMod": 1, "dynamicGroundFrictionMod": 1, "rigidbodyModule": { "enabled": true, "mass": 0.85, "collisionMode": "dynamic", "hasVerticalVelocity": true }, "colliderModule": { "enabled": true, "radius": 0.22 }, "frictionModule": { "enabled": true, "staticFrictionMod": 1, "dynamicFrictionMod": 1 }, "bounceModule": { "enabled": true, "bounceMod": 0.15, "verticalBounce": true }, "verticalPositionModule": { "enabled": true, "z": 0 }, "gravityModule": { "enabled": true }, "rollModule": { "enabled": true, "rollResistance": 0.45, "bumpyRollEnabled": true, "bumpiness": 0.28, "seed": 104 } }, { "id": "stone-ground-5", "name": "Small Throwing Stone", "prefabId": "prefab_stone", "position": { "x": 15.2, "y": 5.8, "z": 0 }, "color": "#a8a29e", "visualShape": "circle", "isSleeping": true, "hasRigidbody": true, "hasCollider": true, "hasFriction": true, "hasBounce": true, "hasVerticalPosition": true, "hasGravity": true, "hasRollModule": true, "hasConsumableModule": false, "hasGunModule": false, "hasHealthModule": false, "hasDamageAuraModule": false, "hasDamageSolverModule": false, "mass": 0.65, "colliderRadius": 0.18, "bounceMod": 0.15, "verticalBounce": true, "staticGroundFrictionMod": 1, "dynamicGroundFrictionMod": 1, "rigidbodyModule": { "enabled": true, "mass": 0.65, "collisionMode": "dynamic", "hasVerticalVelocity": true }, "colliderModule": { "enabled": true, "radius": 0.18 }, "frictionModule": { "enabled": true, "staticFrictionMod": 1, "dynamicFrictionMod": 1 }, "bounceModule": { "enabled": true, "bounceMod": 0.15, "verticalBounce": true }, "verticalPositionModule": { "enabled": true, "z": 0 }, "gravityModule": { "enabled": true }, "rollModule": { "enabled": true, "rollResistance": 0.45, "bumpyRollEnabled": true, "bumpiness": 0.28, "seed": 105 } }, { "id": "stone-elevated-1", "name": "Rampart Stone", "prefabId": "prefab_stone", "position": { "x": 6.5, "y": 2.5, "z": 1 }, "color": "#78716c", "visualShape": "circle", "isSleeping": true, "hasRigidbody": true, "hasCollider": true, "hasFriction": true, "hasBounce": true, "hasVerticalPosition": true, "hasGravity": true, "hasRollModule": true, "hasConsumableModule": false, "hasGunModule": false, "hasHealthModule": false, "hasDamageAuraModule": false, "hasDamageSolverModule": false, "mass": 0.9, "colliderRadius": 0.23, "bounceMod": 0.15, "verticalBounce": true, "staticGroundFrictionMod": 1, "dynamicGroundFrictionMod": 1, "rigidbodyModule": { "enabled": true, "mass": 0.9, "collisionMode": "dynamic", "hasVerticalVelocity": true }, "colliderModule": { "enabled": true, "radius": 0.23 }, "frictionModule": { "enabled": true, "staticFrictionMod": 1, "dynamicFrictionMod": 1 }, "bounceModule": { "enabled": true, "bounceMod": 0.15, "verticalBounce": true }, "verticalPositionModule": { "enabled": true, "z": 1 }, "gravityModule": { "enabled": true }, "rollModule": { "enabled": true, "rollResistance": 0.45, "bumpyRollEnabled": true, "bumpiness": 0.28, "seed": 107 } }, { "id": "stone-elevated-2", "name": "Rampart Stone", "prefabId": "prefab_stone", "position": { "x": 13.5, "y": 11.5, "z": 1 }, "color": "#78716c", "visualShape": "circle", "isSleeping": true, "hasRigidbody": true, "hasCollider": true, "hasFriction": true, "hasBounce": true, "hasVerticalPosition": true, "hasGravity": true, "hasRollModule": true, "hasConsumableModule": false, "hasGunModule": false, "hasHealthModule": false, "hasDamageAuraModule": false, "hasDamageSolverModule": false, "mass": 0.9, "colliderRadius": 0.23, "bounceMod": 0.15, "verticalBounce": true, "staticGroundFrictionMod": 1, "dynamicGroundFrictionMod": 1, "rigidbodyModule": { "enabled": true, "mass": 0.9, "collisionMode": "dynamic", "hasVerticalVelocity": true }, "colliderModule": { "enabled": true, "radius": 0.23 }, "frictionModule": { "enabled": true, "staticFrictionMod": 1, "dynamicFrictionMod": 1 }, "bounceModule": { "enabled": true, "bounceMod": 0.15, "verticalBounce": true }, "verticalPositionModule": { "enabled": true, "z": 1 }, "gravityModule": { "enabled": true }, "rollModule": { "enabled": true, "rollResistance": 0.45, "bumpyRollEnabled": true, "bumpiness": 0.28, "seed": 108 } }, { "id": "super-apple-center", "name": "Super Apple", "prefabId": "prefab_super_apple", "position": { "x": 15, "y": 15, "z": 0 }, "color": "#ff1493", "visualShape": "circle", "isSleeping": true, "hasRigidbody": true, "hasCollider": true, "hasFriction": true, "hasBounce": true, "hasVerticalPosition": true, "hasGravity": true, "hasRollModule": false, "hasConsumableModule": true, "hasGunModule": false, "hasHealthModule": false, "hasDamageAuraModule": false, "hasDamageSolverModule": false, "mass": 0.45, "colliderRadius": 0.3, "bounceMod": 0.2, "verticalBounce": true, "staticGroundFrictionMod": 1, "dynamicGroundFrictionMod": 1, "rigidbodyModule": { "enabled": true, "mass": 0.45, "collisionMode": "dynamic", "hasVerticalVelocity": true }, "colliderModule": { "enabled": true, "radius": 0.3 }, "frictionModule": { "enabled": true, "staticFrictionMod": 1, "dynamicFrictionMod": 1 }, "bounceModule": { "enabled": true, "bounceMod": 0.2, "verticalBounce": true }, "verticalPositionModule": { "enabled": true, "z": 0 }, "gravityModule": { "enabled": true }, "consumableModule": { "enabled": true, "tag": "food", "totalEnergyJoules": 1e4, "remainingEnergyJoules": 1e4, "consumeRateWatts": 2e3, "healRate": 0, "minScaleFloor": 1, "minRadiusFloor": 0.3, "unlimited": true } }];
-const prefabs = /* @__PURE__ */ JSON.parse('[{"id":"prefab_apple","name":"Apple","icon":"🍏","archetype":{"id":"archetype_apple","name":"Apple","position":{"x":0,"y":0,"z":0},"color":"#22c55e","visualShape":"circle","isSleeping":false,"hasRigidbody":true,"hasCollider":true,"hasFriction":true,"hasBounce":true,"hasVerticalPosition":true,"hasGravity":true,"hasRollModule":false,"hasConsumableModule":true,"hasGunModule":false,"hasHealthModule":false,"hasDamageAuraModule":false,"hasDamageSolverModule":false,"mass":0.35,"colliderRadius":0.25,"bounceMod":0.2,"verticalBounce":true,"staticGroundFrictionMod":1,"dynamicGroundFrictionMod":1,"rigidbodyModule":{"enabled":true,"mass":0.35,"collisionMode":"dynamic","hasVerticalVelocity":true},"colliderModule":{"enabled":true,"radius":0.25},"frictionModule":{"enabled":true,"staticFrictionMod":1,"dynamicFrictionMod":1},"bounceModule":{"enabled":true,"bounceMod":0.2,"verticalBounce":true},"verticalPositionModule":{"enabled":true,"z":0},"gravityModule":{"enabled":true},"consumableModule":{"enabled":true,"tag":"food","totalEnergyJoules":20000,"remainingEnergyJoules":4000,"consumeRateWatts":5000,"healRate":0,"minScaleFloor":0.35,"minRadiusFloor":0.12,"unlimited":false}}},{"id":"prefab_super_apple","name":"Super Apple","icon":"💖","archetype":{"id":"archetype_super_apple","name":"Super Apple","position":{"x":0,"y":0,"z":0},"color":"#ff1493","visualShape":"circle","isSleeping":false,"hasRigidbody":true,"hasCollider":true,"hasFriction":true,"hasBounce":true,"hasVerticalPosition":true,"hasGravity":true,"hasRollModule":false,"hasConsumableModule":true,"hasGunModule":false,"hasHealthModule":false,"hasDamageAuraModule":false,"hasDamageSolverModule":false,"mass":0.45,"colliderRadius":0.3,"bounceMod":0.2,"verticalBounce":true,"staticGroundFrictionMod":1,"dynamicGroundFrictionMod":1,"rigidbodyModule":{"enabled":true,"mass":0.45,"collisionMode":"dynamic","hasVerticalVelocity":true},"colliderModule":{"enabled":true,"radius":0.3},"frictionModule":{"enabled":true,"staticFrictionMod":1,"dynamicFrictionMod":1},"bounceModule":{"enabled":true,"bounceMod":0.2,"verticalBounce":true},"verticalPositionModule":{"enabled":true,"z":0},"gravityModule":{"enabled":true},"consumableModule":{"enabled":true,"tag":"food","totalEnergyJoules":10000,"remainingEnergyJoules":10000,"consumeRateWatts":2000,"healRate":0,"minScaleFloor":1,"minRadiusFloor":0.3,"unlimited":true}}},{"id":"prefab_stone","name":"Stone","icon":"🪨","archetype":{"id":"archetype_stone","name":"Stone","position":{"x":0,"y":0,"z":0},"color":"#78716c","visualShape":"circle","isSleeping":false,"hasRigidbody":true,"hasCollider":true,"hasFriction":true,"hasBounce":true,"hasVerticalPosition":true,"hasGravity":true,"hasRollModule":true,"hasConsumableModule":false,"hasGunModule":false,"hasHealthModule":false,"hasDamageAuraModule":false,"hasDamageSolverModule":false,"mass":0.85,"colliderRadius":0.22,"bounceMod":0.15,"verticalBounce":true,"staticGroundFrictionMod":1,"dynamicGroundFrictionMod":1,"rigidbodyModule":{"enabled":true,"mass":0.85,"collisionMode":"dynamic","hasVerticalVelocity":true},"colliderModule":{"enabled":true,"radius":0.22},"frictionModule":{"enabled":true,"staticFrictionMod":1,"dynamicFrictionMod":1},"bounceModule":{"enabled":true,"bounceMod":0.15,"verticalBounce":true},"verticalPositionModule":{"enabled":true,"z":0},"gravityModule":{"enabled":true},"rollModule":{"enabled":true,"rollResistance":0.45,"bumpyRollEnabled":true,"bumpiness":0.28,"seed":100}}},{"id":"prefab_blaster","name":"Rapid Blaster","icon":"⚡","archetype":{"id":"archetype_blaster","name":"Rapid Blaster","position":{"x":0,"y":0,"z":0},"color":"#0284c7","visualShape":"box","isSleeping":false,"hasRigidbody":true,"hasCollider":true,"hasFriction":true,"hasBounce":true,"hasVerticalPosition":true,"hasGravity":true,"hasRollModule":false,"hasConsumableModule":false,"hasGunModule":true,"hasHealthModule":false,"hasDamageAuraModule":false,"hasDamageSolverModule":false,"mass":0.55,"colliderRadius":0.22,"bounceMod":0.15,"verticalBounce":true,"staticGroundFrictionMod":1,"dynamicGroundFrictionMod":1,"rigidbodyModule":{"enabled":true,"mass":0.55,"collisionMode":"dynamic","hasVerticalVelocity":true},"colliderModule":{"enabled":true,"radius":0.22},"frictionModule":{"enabled":true,"staticFrictionMod":1,"dynamicFrictionMod":1},"bounceModule":{"enabled":true,"bounceMod":0.15,"verticalBounce":true},"verticalPositionModule":{"enabled":true,"z":0},"gravityModule":{"enabled":true},"gunModule":{"enabled":true,"fireRate":10,"damagePerBullet":12,"bulletSpeed":28,"firingSeconds":3,"cooldownTime":1.8,"cooldownDelay":0.4,"bulletMass":0.04,"turnSpeed":22,"aimTolerance":0.15,"gunLength":0.6,"gunWidth":0.24,"bulletColor":"#38bdf8"}}},{"id":"prefab_player","name":"Laser Goat","icon":"🐐","archetype":{"id":"obj-a0git3s","name":"Laser Goat","prefabId":"prefab_player","color":"#f59e0b","mass":1.35,"colliderRadius":0.42,"controlSchema":{"id":"default","name":"Default (Action Context)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"walkSprint","id":"block-walk","name":"Walk & Sprint","enabled":true,"moveKeys":{"upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD"},"sprint":{"code":"ShiftLeft","mode":"toggle","requireCleanPress":true},"mode":"wasd","forwardTrigger":{"code":"MouseLeft"},"reverseKey":null,"strafeLeftKey":null,"strafeRightKey":null,"cursorSteerTrigger":{"code":"GamepadLB"},"cursorSteerMode":"whenHoldingButton"},{"type":"jump","id":"block-jump","name":"Jump","enabled":true,"jump":{"code":"Space","requireCleanPress":false},"requireCleanPress":false,"descendTrigger":{"code":null,"requireCleanPress":false},"flightToggleTrigger":{"code":null,"requireCleanPress":true}},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"pickup":{"code":null},"drop":{"code":"KeyQ"},"swap":{"code":"KeyF"},"consume":{"code":"KeyE","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"additionalPickup":{"code":"MouseLeft","gateButtons":[]},"fireWeapon":{"code":"MouseLeft","requireCleanPress":true},"consumeMode":"toggle","pickupAndConsume":{"code":"KeyE","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"MouseLeft","requireCleanPress":false},"aimTrigger":{"code":"MouseRight","requireCleanPress":false},"fireTrigger":{"code":"MouseLeft","requireCleanPress":true},"quickTrigger":{"code":"MouseRight"},"cancelTrigger":{"code":"KeyX","requireCleanPress":true},"arcModulation":{"source":"mouseDeltaY","autoCursorLock":true,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"triggerMargin":0.15,"throwOverrideTrigger":{"code":"KeyR","requireCleanPress":false}},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"punch":{"code":"MouseRight"},"punchInMovementDirection":false},{"type":"laser","id":"block-laser","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"AltLeft","gateButtons":[]},"aimMode":"mouseWorldPos","fireTrigger":{"code":"MouseLeft","autoFireWhenAiming":false},"powerLevel":{"source":"mouseWheel","sensitivity":1}},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"mode":"analogStick","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"toggle","requireCleanPress":true},"forwardTrigger":{"code":"GamepadLT"},"cursorSteerTrigger":{"code":null},"cursorSteerMode":"never","reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","rawDirectionWhileWalking":false,"stickCursorInFront":false,"cursorMaxDistance":4,"lockCursorDistanceToMax":true},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"stick":"rightStick","controlMode":"freeCursor","activationMode":"always","activationTrigger":{"code":null,"requireCleanPress":false},"recenterTrigger":{"code":null,"requireCleanPress":true},"cursorSpeed":17,"maxDistance":0,"lockDistanceToMax":false,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"showBoostCircle":true},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"jump":{"code":"GamepadA","requireCleanPress":false},"requireCleanPress":false,"descendTrigger":{"code":null,"requireCleanPress":false},"flightToggleTrigger":{"code":null,"requireCleanPress":true}},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"pickup":{"code":null,"requireCleanPress":true},"drop":{"code":"GamepadY","requireCleanPress":true},"swap":{"code":"GamepadB","requireCleanPress":true},"consume":{"code":"GamepadRB","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"additionalPickup":{"code":"GamepadRT"},"pickupAndConsume":{"code":"GamepadRB","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true,"consumeMode":"toggle","fireWeapon":{"code":"GamepadRT"}},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","requireCleanPress":true},"cancelTrigger":{"code":"GamepadRS","requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"throwOverrideTrigger":{"code":"GamepadLT","requireCleanPress":false}},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"punch":{"code":"GamepadX","requireCleanPress":true},"punchInMovementDirection":true},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"GamepadLB","requireCleanPress":false},"aimMode":"mouseWorldPos","fireTrigger":{"code":"GamepadRT","autoFireWhenAiming":false,"requireCleanPress":false},"powerLevel":{"source":"none","sensitivity":1}},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]},"hasWalking":true,"walkingModule":{"enabled":true,"maxWalkForce":40,"maxWalkSpeed":5.8,"sprintSpeed":9.2,"canSprint":true,"walkInAir":true,"walkConsumesEnergy":false,"walkAllowPartialPower":false,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"maxWalkPower":320,"maxSprintPower":650,"airFriction":1},"hasJump":true,"jumpModule":{"enabled":true,"jumpImpulse":21,"maxInitialSpeed":10.5,"jumpPowerCapacity":1100,"jumpConsumesEnergy":true,"jumpAllowPartialPower":false,"jumpRequireNonPositiveVelocity":true},"hasThrow":true,"throwModule":{"enabled":true,"throwForce":28,"throwPowerCapacity":750,"maxPower":750,"maxThrowSpeed":28,"maxThrowHeight":5,"consumesEnergy":true},"hasPickup":true,"pickupModule":{"enabled":true,"pickupReach":1.3,"maxPower":250,"consumesEnergy":false,"allowPartialPower":false},"hasGrapple":true,"grappleModule":{"enabled":true,"grappleReach":1.25,"shoveImpulse":14,"breakoutDistanceRatio":1.4,"maxPower":700,"consumesEnergy":true,"allowPartialPower":false},"hasClimbing":true,"climbingModule":{"enabled":true,"climbSpeed":4.8,"maxAdhesion":28,"maxPower":750,"horizontalClimb":true,"consumesEnergy":true,"allowPartialPower":true},"hasHealth":true,"healthModule":{"enabled":true,"maxHp":115,"currentHp":115,"naturalHealRate":2.5,"joulesPerHp":70,"hpPerJoule":70,"maxPower":400,"consumesEnergy":true,"allowPartialPower":true},"hasConsume":true,"consumeModule":{"enabled":true,"consumptionSpeedMultiplier":2,"acceptedTags":["food"]},"hasLaser":true,"laserModule":{"enabled":true,"maxRange":15,"damageRate":45,"thickness":0.42,"maxPower":2500,"allowPartialPower":true},"hasMelee":true,"meleeModule":{"enabled":true,"impactForce":95,"maxPower":450,"punchFrequency":2.2,"reach":1.1,"width":0.75,"allowPartialPower":true},"hasEnergyPool":true,"energyPool":{"enabled":true,"staminaCapacity":9000,"staminaRegenRate":1200,"regenStaminaWhileUsingEnergy":true,"energyPoolCapacity":22000,"currentStamina":9000,"currentEnergy":22000,"muscleEfficiency":0.25,"infiniteEnergy":false,"debugAutoRefillOnEmpty":false},"hasWallEdgeAssist":true,"wallEdgeAssistModule":{"enabled":true,"hangDistance":0.1,"preventWalkOff":false},"hasDamageAuraModule":false,"hasDamageSolverModule":true,"damageSolverModule":{"enabled":true,"impactSusceptibility":0.9,"piercingMultiplier":0.95,"minShockThreshold":4,"selfImpactWeight":0},"hasBounce":true,"bounceMod":0.15,"verticalBounce":false,"bounceModule":{"enabled":true,"bounceMod":0.15,"verticalBounce":false},"hasRigidbody":true,"rigidbodyModule":{"enabled":true,"mass":1.35,"collisionMode":"dynamic","hasVerticalVelocity":true},"hasCollider":true,"colliderModule":{"enabled":true,"radius":0.42},"hasFriction":true,"frictionModule":{"enabled":true,"staticFrictionMod":2,"dynamicFrictionMod":2},"hasVerticalPosition":true,"verticalPositionModule":{"enabled":true,"z":0},"hasGravity":true,"gravityModule":{"enabled":true},"hasRollModule":false,"hasRollMovement":false,"hasLocomotionStance":false,"hasEnergyGrowth":false,"hasVomit":false,"hasZeroEnergyDeath":false,"hasFlight":false,"hasTelekinesis":false},"controlSchema":{"id":"default","name":"Default (Action Context)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"walkSprint","id":"block-walk","name":"Walk & Sprint","enabled":true,"moveKeys":{"upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD"},"sprint":{"code":"ShiftLeft","mode":"toggle","requireCleanPress":true},"mode":"wasd","forwardTrigger":{"code":"MouseLeft"},"reverseKey":null,"strafeLeftKey":null,"strafeRightKey":null,"cursorSteerTrigger":{"code":"GamepadLB"},"cursorSteerMode":"whenHoldingButton"},{"type":"jump","id":"block-jump","name":"Jump","enabled":true,"jump":{"code":"Space","requireCleanPress":false},"requireCleanPress":false,"descendTrigger":{"code":null,"requireCleanPress":false},"flightToggleTrigger":{"code":null,"requireCleanPress":true}},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"pickup":{"code":null},"drop":{"code":"KeyQ"},"swap":{"code":"KeyF"},"consume":{"code":"KeyE","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"additionalPickup":{"code":"MouseLeft","gateButtons":[]},"fireWeapon":{"code":"MouseLeft","requireCleanPress":true},"consumeMode":"toggle","pickupAndConsume":{"code":"KeyE","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"MouseLeft","requireCleanPress":false},"aimTrigger":{"code":"MouseRight","requireCleanPress":false},"fireTrigger":{"code":"MouseLeft","requireCleanPress":true},"quickTrigger":{"code":"MouseRight"},"cancelTrigger":{"code":"KeyX","requireCleanPress":true},"arcModulation":{"source":"mouseDeltaY","autoCursorLock":true,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"triggerMargin":0.15,"throwOverrideTrigger":{"code":"KeyR","requireCleanPress":false}},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"punch":{"code":"MouseRight"},"punchInMovementDirection":false},{"type":"laser","id":"block-laser","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"AltLeft","gateButtons":[]},"aimMode":"mouseWorldPos","fireTrigger":{"code":"MouseLeft","autoFireWhenAiming":false},"powerLevel":{"source":"mouseWheel","sensitivity":1}},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"mode":"analogStick","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"toggle","requireCleanPress":true},"forwardTrigger":{"code":"GamepadLT"},"cursorSteerTrigger":{"code":null},"cursorSteerMode":"never","reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","rawDirectionWhileWalking":false,"stickCursorInFront":false,"cursorMaxDistance":4,"lockCursorDistanceToMax":true},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"stick":"rightStick","controlMode":"freeCursor","activationMode":"always","activationTrigger":{"code":null,"requireCleanPress":false},"recenterTrigger":{"code":null,"requireCleanPress":true},"cursorSpeed":17,"maxDistance":0,"lockDistanceToMax":false,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"showBoostCircle":true},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"jump":{"code":"GamepadA","requireCleanPress":false},"requireCleanPress":false,"descendTrigger":{"code":null,"requireCleanPress":false},"flightToggleTrigger":{"code":null,"requireCleanPress":true}},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"pickup":{"code":null,"requireCleanPress":true},"drop":{"code":"GamepadY","requireCleanPress":true},"swap":{"code":"GamepadB","requireCleanPress":true},"consume":{"code":"GamepadRB","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"additionalPickup":{"code":"GamepadRT"},"pickupAndConsume":{"code":"GamepadRB","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true,"consumeMode":"toggle","fireWeapon":{"code":"GamepadRT"}},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","requireCleanPress":true},"cancelTrigger":{"code":"GamepadRS","requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"throwOverrideTrigger":{"code":"GamepadLT","requireCleanPress":false}},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"punch":{"code":"GamepadX","requireCleanPress":true},"punchInMovementDirection":true},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"GamepadLB","requireCleanPress":false},"aimMode":"mouseWorldPos","fireTrigger":{"code":"GamepadRT","autoFireWhenAiming":false,"requireCleanPress":false},"powerLevel":{"source":"none","sensitivity":1}},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]}},{"id":"prefab_speed_ball","name":"Speed Ball","icon":"⚡","archetype":{"id":"archetype_speed_ball","name":"Speed Ball","prefabId":"prefab_speed_ball","color":"#38bdf8","mass":2.2,"colliderRadius":0.44,"controlSchema":{"id":"default","name":"Default (Action Context)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"walkSprint","id":"block-walk","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"rollMovement","id":"block-rollMovement-mwrryhrs","name":"Roll Movement & Brake","enabled":true,"mode":"wasd","moveKeys":{"upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD","requireCleanPress":false},"forwardTrigger":{"code":"MouseRight","requireCleanPress":false},"reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","sprint":{"code":"ShiftLeft","mode":"hold","requireCleanPress":false},"brake":{"code":"AltLeft","requireCleanPress":false},"faceRollDirection":true},{"type":"locomotionStance","id":"block-locomotionStance-mwrs0jo6","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"KeyC","requireCleanPress":true},"walkTrigger":{"code":null},"rollTrigger":{"code":null},"flyTrigger":{"code":null}}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"rollMovement","id":"block-rollMovement-mwrrzcth","name":"Roll Movement & Brake","enabled":true,"mode":"analogStick","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"forwardTrigger":{"code":"GamepadRT","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"hold","requireCleanPress":false},"brake":{"code":"GamepadLB","requireCleanPress":false},"faceRollDirection":true,"cursorSteerMode":"never","cursorSteerTrigger":{"code":null},"stickCursorInFront":false,"rawDirectionWhileWalking":false},{"type":"locomotionStance","id":"block-locomotionStance-mwrrzv1h","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"GamepadDpadDown","requireCleanPress":true},"walkTrigger":{"code":null},"rollTrigger":{"code":null},"flyTrigger":{"code":null}}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]},"hasWalking":true,"walkingModule":{"enabled":true,"maxWalkForce":30,"maxWalkSpeed":3,"sprintSpeed":8.06,"canSprint":false,"walkInAir":true,"walkConsumesEnergy":false,"walkAllowPartialPower":false,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"maxWalkPower":300,"maxSprintPower":500,"airFriction":1},"hasJump":true,"jumpModule":{"enabled":true,"jumpImpulse":22,"maxInitialSpeed":11,"jumpPowerCapacity":1100,"jumpConsumesEnergy":true,"jumpAllowPartialPower":false,"jumpRequireNonPositiveVelocity":true},"hasThrow":true,"throwModule":{"enabled":true,"throwForce":24,"throwPowerCapacity":650,"maxPower":650,"maxThrowSpeed":24,"maxThrowHeight":5,"consumesEnergy":true},"hasPickup":true,"pickupModule":{"enabled":true,"pickupReach":1.3,"maxPower":250,"consumesEnergy":false,"allowPartialPower":false},"hasGrapple":true,"grappleModule":{"enabled":true,"grappleReach":1.2,"shoveImpulse":14,"breakoutDistanceRatio":1.4,"maxPower":650,"consumesEnergy":true,"allowPartialPower":false},"hasClimbing":false,"hasHealth":true,"healthModule":{"enabled":true,"maxHp":120,"currentHp":120,"naturalHealRate":2,"joulesPerHp":75,"hpPerJoule":75,"maxPower":400,"consumesEnergy":true,"allowPartialPower":true},"hasConsume":true,"consumeModule":{"enabled":true,"consumptionSpeedMultiplier":2,"acceptedTags":["food"]},"hasLaser":false,"hasMelee":true,"meleeModule":{"enabled":false,"impactForce":75,"maxPower":350,"punchFrequency":2,"reach":1,"width":0.7,"allowPartialPower":true},"hasEnergyPool":true,"energyPool":{"enabled":true,"staminaCapacity":14000,"staminaRegenRate":1350,"regenStaminaWhileUsingEnergy":true,"energyPoolCapacity":24000,"currentStamina":14000,"currentEnergy":24000,"muscleEfficiency":0.25,"infiniteEnergy":false,"debugAutoRefillOnEmpty":false},"hasWallEdgeAssist":true,"wallEdgeAssistModule":{"enabled":true,"hangDistance":0.1,"preventWalkOff":false},"hasDamageAuraModule":false,"hasDamageSolverModule":true,"damageSolverModule":{"enabled":true,"impactSusceptibility":0.75,"piercingMultiplier":1.15,"minShockThreshold":7,"selfImpactWeight":0.85},"hasBounce":true,"bounceMod":0.85,"verticalBounce":true,"bounceModule":{"enabled":true,"bounceMod":0.85,"verticalBounce":true},"hasRigidbody":true,"rigidbodyModule":{"enabled":true,"mass":2.2,"collisionMode":"dynamic","hasVerticalVelocity":true},"hasCollider":true,"colliderModule":{"enabled":true,"radius":0.44},"hasFriction":true,"frictionModule":{"enabled":true,"staticFrictionMod":2,"dynamicFrictionMod":2},"hasVerticalPosition":true,"verticalPositionModule":{"enabled":true,"z":0},"hasGravity":true,"gravityModule":{"enabled":true},"hasRollModule":true,"rollModule":{"enabled":true,"rollResistance":0.06,"bumpyRollEnabled":false,"bumpiness":0,"seed":91781},"hasRollMovement":true,"rollMovementModule":{"enabled":true,"baseAcceleration":24,"sprintAcceleration":48,"maxRollSpeed":18,"maxSprintSpeed":28,"brakeDeceleration":60,"freeRollResistance":0.06,"brakeRollResistance":10,"antiDriftResistance":11,"rollPowerCapacity":700,"sprintPowerCapacity":1700,"brakePowerCapacity":400,"consumesEnergy":true,"allowPartialPower":true,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"brakeConsumesEnergy":false,"brakeAllowPartialPower":true,"enforceMaxRollSpeed":false,"enforceMaxSprintSpeed":false},"hasLocomotionStance":true,"locomotionStanceModule":{"enabled":true,"activeMode":"roll","supportedModes":["roll","walk"],"canWalkWhileRolling":false},"hasEnergyGrowth":false,"hasVomit":false,"hasZeroEnergyDeath":false,"hasFlight":false,"hasTelekinesis":false},"controlSchema":{"id":"default","name":"Default (Action Context)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"walkSprint","id":"block-walk","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"rollMovement","id":"block-rollMovement-mwrryhrs","name":"Roll Movement & Brake","enabled":true,"mode":"wasd","moveKeys":{"upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD","requireCleanPress":false},"forwardTrigger":{"code":"MouseRight","requireCleanPress":false},"reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","sprint":{"code":"ShiftLeft","mode":"hold","requireCleanPress":false},"brake":{"code":"AltLeft","requireCleanPress":false},"faceRollDirection":true},{"type":"locomotionStance","id":"block-locomotionStance-mwrs0jo6","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"KeyC","requireCleanPress":true},"walkTrigger":{"code":null},"rollTrigger":{"code":null},"flyTrigger":{"code":null}}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"rollMovement","id":"block-rollMovement-mwrrzcth","name":"Roll Movement & Brake","enabled":true,"mode":"analogStick","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"forwardTrigger":{"code":"GamepadRT","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"hold","requireCleanPress":false},"brake":{"code":"GamepadLB","requireCleanPress":false},"faceRollDirection":true,"cursorSteerMode":"never","cursorSteerTrigger":{"code":null},"stickCursorInFront":false,"rawDirectionWhileWalking":false},{"type":"locomotionStance","id":"block-locomotionStance-mwrrzv1h","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"GamepadDpadDown","requireCleanPress":true},"walkTrigger":{"code":null},"rollTrigger":{"code":null},"flyTrigger":{"code":null}}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]}},{"id":"prefab_hunter","name":"Hunter","icon":"🏹","archetype":{"id":"archetype_hunter","name":"Hunter","prefabId":"prefab_hunter","color":"#06b6d4","mass":1.1,"colliderRadius":0.44,"controlSchema":{"id":"hunter-mouse-drive","name":"Hunter (Mouse-Facing Forward Drive)","description":"Character faces the mouse. Right-click drives forward. Left hand stages abilities, left-click executes.","activeDevice":"keyboardMouse","stages":["none","laser","throw","melee"],"stageGroups":[{"name":"default","stages":["none","laser","throw","melee"]}],"keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},"rules":[{"id":"hunter-stage-laser","name":"Stage Laser (Q)","enabled":true,"priority":100,"trigger":{"device":"keyboard","code":"KeyQ","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser"}}},{"id":"hunter-stage-throw","name":"Stage Throw (E)","enabled":true,"priority":100,"trigger":{"device":"keyboard","code":"KeyE","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw"}}},{"id":"hunter-stage-melee","name":"Stage Melee Punch (F)","enabled":true,"priority":100,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"melee"}}},{"id":"hunter-item-primary","name":"Primary Item Ability (C)","enabled":true,"priority":95,"trigger":{"device":"keyboard","code":"KeyC","mode":"hold"},"condition":{"type":"holdingItemWithPrimaryAbility"},"action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"id":"hunter-jump","name":"Jump (Space)","enabled":true,"priority":90,"trigger":{"device":"keyboard","code":"Space","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"hunter-sprint","name":"Sprint (Shift)","enabled":true,"priority":85,"trigger":{"device":"keyboard","code":"ShiftLeft","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"holdSprint"}},{"id":"hunter-exec-laser","name":"Fire Laser (Staged)","enabled":true,"priority":80,"trigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"condition":{"type":"stagedActionIs","param":"laser"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"hunter-exec-melee","name":"Punch (Staged)","enabled":true,"priority":75,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"condition":{"type":"stagedActionIs","param":"melee"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"hunter-exec-throw","name":"Throw Held Object","enabled":true,"priority":70,"trigger":{"device":"mouse","code":"MouseLeft","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"hunter-exec-pickup","name":"Pick Up Object","enabled":true,"priority":60,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}}]},"gamepad":{"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"mode":"stickDirectionDriveButton","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"hold","requireCleanPress":false},"forwardTrigger":{"code":"GamepadRT"},"cursorSteerTrigger":{"code":"GamepadLB"},"cursorSteerMode":"toggleButton","rawDirectionWhileWalking":true},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"stick":"rightStick","controlMode":"freeCursor","activationMode":"always","activationTrigger":{"code":null,"requireCleanPress":false},"recenterTrigger":{"code":null,"requireCleanPress":true},"cursorSpeed":17,"maxDistance":0,"lockDistanceToMax":false,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"showBoostCircle":true},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"jump":{"code":"GamepadA","requireCleanPress":false},"requireCleanPress":false},{"type":"locomotionStance","id":"block-stance-gp","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"GamepadLB","requireCleanPress":true}},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"pickup":{"code":"GamepadX","requireCleanPress":true},"drop":{"code":"GamepadY","requireCleanPress":true},"swap":{"code":"GamepadB","requireCleanPress":true},"consume":{"code":"GamepadRB","requireCleanPress":false,"mode":"toggle"},"consumeMode":"toggle","fireWeapon":{"code":"GamepadRT","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"pickupAndConsume":{"code":"GamepadRB","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"mode":"chargeAndRelease","chargeTrigger":{"code":"GamepadRT","requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"throwOverrideTrigger":{"code":null,"requireCleanPress":false},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"punch":{"code":"GamepadB","requireCleanPress":true},"punchInMovementDirection":true},{"type":"vomit","id":"block-vomit-gp","name":"Throw Up","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"aimMode":"mouseWorldPos","fireTrigger":{"code":"GamepadRT","autoFireWhenAiming":false,"requireCleanPress":false},"powerLevel":{"source":"none","sensitivity":1}},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}],"hasCursorBlockMigrated":true,"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"}},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"aimThrow"}},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"}},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"pickup","intent":"dropItem"}}]},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[]}},"hasWalking":true,"walkingModule":{"enabled":true,"maxWalkForce":35,"maxWalkSpeed":5.2,"sprintSpeed":8.06,"canSprint":true,"walkInAir":true,"walkConsumesEnergy":false,"walkAllowPartialPower":false,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"maxWalkPower":300,"maxSprintPower":500,"airFriction":1},"hasJump":true,"jumpModule":{"enabled":true,"jumpImpulse":18.5,"maxInitialSpeed":9.67,"jumpPowerCapacity":1200,"jumpConsumesEnergy":true,"jumpAllowPartialPower":true,"jumpRequireNonPositiveVelocity":true},"hasThrow":true,"throwModule":{"enabled":true,"throwForce":100,"throwPowerCapacity":1000,"maxPower":1000,"maxThrowSpeed":100,"maxThrowHeight":5,"consumesEnergy":true},"hasPickup":true,"pickupModule":{"enabled":true,"pickupReach":1.3,"maxPower":250,"consumesEnergy":false,"allowPartialPower":false},"hasGrapple":true,"grappleModule":{"enabled":true,"grappleReach":1.3,"shoveImpulse":16,"breakoutDistanceRatio":1.4,"maxPower":1000,"consumesEnergy":true,"allowPartialPower":false},"hasClimbing":false,"hasHealth":true,"healthModule":{"enabled":true,"maxHp":100,"currentHp":100,"naturalHealRate":5,"joulesPerHp":25,"hpPerJoule":25,"maxPower":300,"consumesEnergy":true,"allowPartialPower":true},"hasConsume":true,"consumeModule":{"enabled":true,"consumptionSpeedMultiplier":1,"acceptedTags":["food"]},"hasLaser":true,"laserModule":{"enabled":true,"maxRange":15,"damageRate":50,"thickness":0.35,"maxPower":2000,"allowPartialPower":true},"hasMelee":true,"meleeModule":{"enabled":true,"impactForce":350,"maxPower":2000,"punchFrequency":4,"reach":1.2,"width":0.8,"allowPartialPower":true},"hasEnergyPool":true,"energyPool":{"enabled":true,"staminaCapacity":5000,"staminaRegenRate":500,"regenStaminaWhileUsingEnergy":true,"energyPoolCapacity":10000,"currentStamina":5000,"currentEnergy":10000,"muscleEfficiency":0.25,"infiniteEnergy":false,"debugAutoRefillOnEmpty":false},"hasWallEdgeAssist":true,"wallEdgeAssistModule":{"enabled":true,"hangDistance":0.1,"preventWalkOff":false},"hasDamageAuraModule":false,"hasDamageSolverModule":true,"damageSolverModule":{"enabled":true,"impactSusceptibility":1,"piercingMultiplier":1,"minShockThreshold":5,"selfImpactWeight":0},"hasBounce":true,"bounceMod":0.1,"verticalBounce":true,"bounceModule":{"enabled":true,"bounceMod":0.1,"verticalBounce":true},"hasRigidbody":true,"rigidbodyModule":{"enabled":true,"mass":1.1,"collisionMode":"dynamic","hasVerticalVelocity":true},"hasCollider":true,"colliderModule":{"enabled":true,"radius":0.44},"hasFriction":true,"frictionModule":{"enabled":true,"staticFrictionMod":2,"dynamicFrictionMod":2},"hasVerticalPosition":true,"verticalPositionModule":{"enabled":true,"z":0},"hasGravity":true,"gravityModule":{"enabled":true},"hasRollModule":false,"hasRollMovement":false,"hasLocomotionStance":false,"hasEnergyGrowth":false,"hasVomit":false,"hasZeroEnergyDeath":false,"hasFlight":false,"hasTelekinesis":false},"controlSchema":{"id":"hunter-mouse-drive","name":"Hunter (Mouse-Facing Forward Drive)","description":"Character faces the mouse. Right-click drives forward. Left hand stages abilities, left-click executes.","activeDevice":"keyboardMouse","stages":["none","laser","throw","melee"],"stageGroups":[{"name":"default","stages":["none","laser","throw","melee"]}],"keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},"rules":[{"id":"hunter-stage-laser","name":"Stage Laser (Q)","enabled":true,"priority":100,"trigger":{"device":"keyboard","code":"KeyQ","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser"}}},{"id":"hunter-stage-throw","name":"Stage Throw (E)","enabled":true,"priority":100,"trigger":{"device":"keyboard","code":"KeyE","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw"}}},{"id":"hunter-stage-melee","name":"Stage Melee Punch (F)","enabled":true,"priority":100,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"melee"}}},{"id":"hunter-item-primary","name":"Primary Item Ability (C)","enabled":true,"priority":95,"trigger":{"device":"keyboard","code":"KeyC","mode":"hold"},"condition":{"type":"holdingItemWithPrimaryAbility"},"action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"id":"hunter-jump","name":"Jump (Space)","enabled":true,"priority":90,"trigger":{"device":"keyboard","code":"Space","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"hunter-sprint","name":"Sprint (Shift)","enabled":true,"priority":85,"trigger":{"device":"keyboard","code":"ShiftLeft","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"holdSprint"}},{"id":"hunter-exec-laser","name":"Fire Laser (Staged)","enabled":true,"priority":80,"trigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"condition":{"type":"stagedActionIs","param":"laser"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"hunter-exec-melee","name":"Punch (Staged)","enabled":true,"priority":75,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"condition":{"type":"stagedActionIs","param":"melee"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"hunter-exec-throw","name":"Throw Held Object","enabled":true,"priority":70,"trigger":{"device":"mouse","code":"MouseLeft","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"hunter-exec-pickup","name":"Pick Up Object","enabled":true,"priority":60,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}}]},"gamepad":{"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"mode":"stickDirectionDriveButton","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"hold","requireCleanPress":false},"forwardTrigger":{"code":"GamepadRT"},"cursorSteerTrigger":{"code":"GamepadLB"},"cursorSteerMode":"toggleButton","rawDirectionWhileWalking":true},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"stick":"rightStick","controlMode":"freeCursor","activationMode":"always","activationTrigger":{"code":null,"requireCleanPress":false},"recenterTrigger":{"code":null,"requireCleanPress":true},"cursorSpeed":17,"maxDistance":0,"lockDistanceToMax":false,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"showBoostCircle":true},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"jump":{"code":"GamepadA","requireCleanPress":false},"requireCleanPress":false},{"type":"locomotionStance","id":"block-stance-gp","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"GamepadLB","requireCleanPress":true}},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"pickup":{"code":"GamepadX","requireCleanPress":true},"drop":{"code":"GamepadY","requireCleanPress":true},"swap":{"code":"GamepadB","requireCleanPress":true},"consume":{"code":"GamepadRB","requireCleanPress":false,"mode":"toggle"},"consumeMode":"toggle","fireWeapon":{"code":"GamepadRT","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"pickupAndConsume":{"code":"GamepadRB","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"mode":"chargeAndRelease","chargeTrigger":{"code":"GamepadRT","requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"throwOverrideTrigger":{"code":null,"requireCleanPress":false},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"punch":{"code":"GamepadB","requireCleanPress":true},"punchInMovementDirection":true},{"type":"vomit","id":"block-vomit-gp","name":"Throw Up","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"aimMode":"mouseWorldPos","fireTrigger":{"code":"GamepadRT","autoFireWhenAiming":false,"requireCleanPress":false},"powerLevel":{"source":"none","sensitivity":1}},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}],"hasCursorBlockMigrated":true,"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"}},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"aimThrow"}},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"}},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"pickup","intent":"dropItem"}}]},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[]}}},{"id":"prefab_fighter","name":"Fighter","icon":"🥊","archetype":{"id":"archetype_fighter","name":"Fighter","prefabId":"prefab_fighter","color":"#f43f5e","mass":1.4,"colliderRadius":0.48,"controlSchema":{"id":"gamepad-hybrid-cursor","name":"Gamepad Hybrid (Left-Stick Cursor Steer)","description":"Left stick walks normally. Holding LT (or aiming) dynamically switches left stick to steer an aiming reticle.","activeDevice":"gamepad","keyboardMouse":{"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"composite_4key","upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD"},"processor":{"type":"2d_vector","mode":"direct"},"target":"locomotion.moveVector"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":false,"claimOnFire":false},"target":"locomotion.jump"},{"id":"pipe-throw-aim","name":"Throw Aim Arc","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold"},"target":"throw.aim"},{"id":"pipe-throw-arc","name":"Throw Arc Height Modulation","enabled":true,"condition":"holdingItem","source":{"type":"1d_scalar","source":"mouseDeltaY"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"gateButton":{"device":"mouse","code":"MouseLeft","mode":"hold"},"autoCursorLock":true},"target":"throw.arcHeight"},{"id":"pipe-throw-fire","name":"Throw Fire Release","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"up","requireCleanPress":false,"claimOnFire":true},"target":"throw.fire"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["AltLeft"]},"processor":{"type":"button","triggerMode":"hold"},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.05,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false},"target":"laser.power"}],"channels":{"locomotion":{"mode":"directVector","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"directVector","moveForwardKey":"KeyW","strafeLeftKey":"KeyA","reverseKey":"KeyS","strafeRightKey":"KeyD"},"rules":[{"id":"kbm-laser-aim-alt","name":"Aim Laser (Alt + RMB)","enabled":true,"priority":110,"trigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"}},{"id":"kbm-laser-fire-alt","name":"Fire Laser (Alt + LMB)","enabled":true,"priority":105,"trigger":{"device":"mouse","code":"MouseLeft","chordModifiers":["AltLeft"],"mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"kbm-laser-fire","name":"Fire Laser (Staged)","enabled":true,"priority":100,"trigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"condition":{"type":"stagedActionIs","param":"laser"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"kbm-throw-aim-rmb","name":"Aim Throw Trajectory (RMB)","enabled":true,"priority":95,"trigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"aimThrow"}},{"id":"kbm-throw-release","name":"Throw Held Item (Release LMB)","enabled":true,"priority":90,"trigger":{"device":"mouse","code":"MouseLeft","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"kbm-melee-punch-alt","name":"Melee Punch (Alt + F)","enabled":true,"priority":88,"trigger":{"device":"keyboard","code":"KeyF","chordModifiers":["AltLeft"],"mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"kbm-melee-punch","name":"Melee Punch (F Key)","enabled":true,"priority":85,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"kbm-pickup-key-e","name":"Pick Up Object (E Key)","enabled":true,"priority":82,"trigger":{"device":"keyboard","code":"KeyE","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"kbm-pickup-click","name":"Pick Up Object (LMB Click)","enabled":true,"priority":80,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"kbm-item-primary","name":"Primary Item Ability (C Key)","enabled":true,"priority":70,"trigger":{"device":"keyboard","code":"KeyC","mode":"hold"},"condition":{"type":"holdingItemWithPrimaryAbility"},"action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"id":"kbm-jump","name":"Jump (Space)","enabled":true,"priority":60,"trigger":{"device":"keyboard","code":"Space","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"kbm-sprint","name":"Hold Sprint (Shift)","enabled":true,"priority":50,"trigger":{"device":"keyboard","code":"ShiftLeft","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"holdSprint"}},{"id":"kbm-drop","name":"Drop Item (Q Key)","enabled":true,"priority":40,"trigger":{"device":"keyboard","code":"KeyQ","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"pickup","intent":"dropItem"}}]},"gamepad":{"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"mode":"stickDirectionDriveButton","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"hold","requireCleanPress":false},"forwardTrigger":{"code":"GamepadRT"},"cursorSteerTrigger":{"code":"GamepadLB"},"cursorSteerMode":"toggleButton","rawDirectionWhileWalking":true},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"stick":"rightStick","controlMode":"freeCursor","activationMode":"always","activationTrigger":{"code":null,"requireCleanPress":false},"recenterTrigger":{"code":null,"requireCleanPress":true},"cursorSpeed":17,"maxDistance":0,"lockDistanceToMax":false,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"showBoostCircle":true},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"jump":{"code":"GamepadA","requireCleanPress":false},"requireCleanPress":false},{"type":"locomotionStance","id":"block-stance-gp","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"GamepadLB","requireCleanPress":true}},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"pickup":{"code":"GamepadX","requireCleanPress":true},"drop":{"code":"GamepadY","requireCleanPress":true},"swap":{"code":"GamepadB","requireCleanPress":true},"consume":{"code":"GamepadRB","requireCleanPress":false,"mode":"toggle"},"consumeMode":"toggle","fireWeapon":{"code":"GamepadRT","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"pickupAndConsume":{"code":"GamepadRB","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"mode":"chargeAndRelease","chargeTrigger":{"code":"GamepadRT","requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"throwOverrideTrigger":{"code":null,"requireCleanPress":false},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"punch":{"code":"GamepadB","requireCleanPress":true},"punchInMovementDirection":true},{"type":"vomit","id":"block-vomit-gp","name":"Throw Up","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"aimMode":"mouseWorldPos","fireTrigger":{"code":"GamepadRT","autoFireWhenAiming":false,"requireCleanPress":false},"powerLevel":{"source":"none","sensitivity":1}},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}],"hasCursorBlockMigrated":true,"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"}},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"aimThrow"}},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"}},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"pickup","intent":"dropItem"}}]},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[]}},"hasWalking":true,"walkingModule":{"enabled":true,"maxWalkForce":35,"maxWalkSpeed":5.2,"sprintSpeed":8.06,"canSprint":true,"walkInAir":true,"walkConsumesEnergy":false,"walkAllowPartialPower":false,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"maxWalkPower":300,"maxSprintPower":500,"airFriction":1},"hasJump":true,"jumpModule":{"enabled":true,"jumpImpulse":18.5,"maxInitialSpeed":9.67,"jumpPowerCapacity":1200,"jumpConsumesEnergy":true,"jumpAllowPartialPower":true,"jumpRequireNonPositiveVelocity":true},"hasThrow":true,"throwModule":{"enabled":true,"throwForce":100,"throwPowerCapacity":1000,"maxPower":1000,"maxThrowSpeed":100,"maxThrowHeight":5,"consumesEnergy":true},"hasPickup":true,"pickupModule":{"enabled":true,"pickupReach":1.3,"maxPower":250,"consumesEnergy":false,"allowPartialPower":false},"hasGrapple":true,"grappleModule":{"enabled":true,"grappleReach":1.3,"shoveImpulse":16,"breakoutDistanceRatio":1.4,"maxPower":1000,"consumesEnergy":true,"allowPartialPower":false},"hasClimbing":false,"hasHealth":true,"healthModule":{"enabled":true,"maxHp":100,"currentHp":100,"naturalHealRate":5,"joulesPerHp":25,"hpPerJoule":25,"maxPower":300,"consumesEnergy":true,"allowPartialPower":true},"hasConsume":true,"consumeModule":{"enabled":true,"consumptionSpeedMultiplier":1,"acceptedTags":["food"]},"hasLaser":true,"laserModule":{"enabled":true,"maxRange":15,"damageRate":50,"thickness":0.35,"maxPower":2000,"allowPartialPower":true},"hasMelee":true,"meleeModule":{"enabled":true,"impactForce":350,"maxPower":2000,"punchFrequency":4,"reach":1.2,"width":0.8,"allowPartialPower":true},"hasEnergyPool":true,"energyPool":{"enabled":true,"staminaCapacity":5000,"staminaRegenRate":500,"regenStaminaWhileUsingEnergy":true,"energyPoolCapacity":10000,"currentStamina":5000,"currentEnergy":10000,"muscleEfficiency":0.25,"infiniteEnergy":false,"debugAutoRefillOnEmpty":false},"hasWallEdgeAssist":true,"wallEdgeAssistModule":{"enabled":true,"hangDistance":0.1,"preventWalkOff":false},"hasDamageAuraModule":false,"hasDamageSolverModule":true,"damageSolverModule":{"enabled":true,"impactSusceptibility":1,"piercingMultiplier":1,"minShockThreshold":5,"selfImpactWeight":0},"hasBounce":true,"bounceMod":0.1,"verticalBounce":true,"bounceModule":{"enabled":true,"bounceMod":0.1,"verticalBounce":true},"hasRigidbody":true,"rigidbodyModule":{"enabled":true,"mass":1.4,"collisionMode":"dynamic","hasVerticalVelocity":true},"hasCollider":true,"colliderModule":{"enabled":true,"radius":0.48},"hasFriction":true,"frictionModule":{"enabled":true,"staticFrictionMod":2,"dynamicFrictionMod":2},"hasVerticalPosition":true,"verticalPositionModule":{"enabled":true,"z":0},"hasGravity":true,"gravityModule":{"enabled":true},"hasRollModule":false,"hasRollMovement":false,"hasLocomotionStance":false,"hasEnergyGrowth":false,"hasVomit":false,"hasZeroEnergyDeath":false,"hasFlight":false,"hasTelekinesis":false},"controlSchema":{"id":"gamepad-hybrid-cursor","name":"Gamepad Hybrid (Left-Stick Cursor Steer)","description":"Left stick walks normally. Holding LT (or aiming) dynamically switches left stick to steer an aiming reticle.","activeDevice":"gamepad","keyboardMouse":{"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"composite_4key","upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD"},"processor":{"type":"2d_vector","mode":"direct"},"target":"locomotion.moveVector"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":false,"claimOnFire":false},"target":"locomotion.jump"},{"id":"pipe-throw-aim","name":"Throw Aim Arc","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold"},"target":"throw.aim"},{"id":"pipe-throw-arc","name":"Throw Arc Height Modulation","enabled":true,"condition":"holdingItem","source":{"type":"1d_scalar","source":"mouseDeltaY"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"gateButton":{"device":"mouse","code":"MouseLeft","mode":"hold"},"autoCursorLock":true},"target":"throw.arcHeight"},{"id":"pipe-throw-fire","name":"Throw Fire Release","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"up","requireCleanPress":false,"claimOnFire":true},"target":"throw.fire"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["AltLeft"]},"processor":{"type":"button","triggerMode":"hold"},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.05,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false},"target":"laser.power"}],"channels":{"locomotion":{"mode":"directVector","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"directVector","moveForwardKey":"KeyW","strafeLeftKey":"KeyA","reverseKey":"KeyS","strafeRightKey":"KeyD"},"rules":[{"id":"kbm-laser-aim-alt","name":"Aim Laser (Alt + RMB)","enabled":true,"priority":110,"trigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"}},{"id":"kbm-laser-fire-alt","name":"Fire Laser (Alt + LMB)","enabled":true,"priority":105,"trigger":{"device":"mouse","code":"MouseLeft","chordModifiers":["AltLeft"],"mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"kbm-laser-fire","name":"Fire Laser (Staged)","enabled":true,"priority":100,"trigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"condition":{"type":"stagedActionIs","param":"laser"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"kbm-throw-aim-rmb","name":"Aim Throw Trajectory (RMB)","enabled":true,"priority":95,"trigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"aimThrow"}},{"id":"kbm-throw-release","name":"Throw Held Item (Release LMB)","enabled":true,"priority":90,"trigger":{"device":"mouse","code":"MouseLeft","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"kbm-melee-punch-alt","name":"Melee Punch (Alt + F)","enabled":true,"priority":88,"trigger":{"device":"keyboard","code":"KeyF","chordModifiers":["AltLeft"],"mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"kbm-melee-punch","name":"Melee Punch (F Key)","enabled":true,"priority":85,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"kbm-pickup-key-e","name":"Pick Up Object (E Key)","enabled":true,"priority":82,"trigger":{"device":"keyboard","code":"KeyE","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"kbm-pickup-click","name":"Pick Up Object (LMB Click)","enabled":true,"priority":80,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"kbm-item-primary","name":"Primary Item Ability (C Key)","enabled":true,"priority":70,"trigger":{"device":"keyboard","code":"KeyC","mode":"hold"},"condition":{"type":"holdingItemWithPrimaryAbility"},"action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"id":"kbm-jump","name":"Jump (Space)","enabled":true,"priority":60,"trigger":{"device":"keyboard","code":"Space","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"kbm-sprint","name":"Hold Sprint (Shift)","enabled":true,"priority":50,"trigger":{"device":"keyboard","code":"ShiftLeft","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"holdSprint"}},{"id":"kbm-drop","name":"Drop Item (Q Key)","enabled":true,"priority":40,"trigger":{"device":"keyboard","code":"KeyQ","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"pickup","intent":"dropItem"}}]},"gamepad":{"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"mode":"stickDirectionDriveButton","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"hold","requireCleanPress":false},"forwardTrigger":{"code":"GamepadRT"},"cursorSteerTrigger":{"code":"GamepadLB"},"cursorSteerMode":"toggleButton","rawDirectionWhileWalking":true},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"stick":"rightStick","controlMode":"freeCursor","activationMode":"always","activationTrigger":{"code":null,"requireCleanPress":false},"recenterTrigger":{"code":null,"requireCleanPress":true},"cursorSpeed":17,"maxDistance":0,"lockDistanceToMax":false,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"showBoostCircle":true},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"jump":{"code":"GamepadA","requireCleanPress":false},"requireCleanPress":false},{"type":"locomotionStance","id":"block-stance-gp","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"GamepadLB","requireCleanPress":true}},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"pickup":{"code":"GamepadX","requireCleanPress":true},"drop":{"code":"GamepadY","requireCleanPress":true},"swap":{"code":"GamepadB","requireCleanPress":true},"consume":{"code":"GamepadRB","requireCleanPress":false,"mode":"toggle"},"consumeMode":"toggle","fireWeapon":{"code":"GamepadRT","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"pickupAndConsume":{"code":"GamepadRB","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"mode":"chargeAndRelease","chargeTrigger":{"code":"GamepadRT","requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"throwOverrideTrigger":{"code":null,"requireCleanPress":false},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"punch":{"code":"GamepadB","requireCleanPress":true},"punchInMovementDirection":true},{"type":"vomit","id":"block-vomit-gp","name":"Throw Up","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"aimMode":"mouseWorldPos","fireTrigger":{"code":"GamepadRT","autoFireWhenAiming":false,"requireCleanPress":false},"powerLevel":{"source":"none","sensitivity":1}},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}],"hasCursorBlockMigrated":true,"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"}},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"aimThrow"}},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"}},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"pickup","intent":"dropItem"}}]},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[]}}},{"id":"prefab_grower_character","name":"Bulker","icon":"🦖","archetype":{"id":"grower_archetype","name":"Bulker","prefabId":"prefab_grower_character","color":"#10b981","mass":1.4,"colliderRadius":0.44,"controlSchema":{"id":"grower-controls","name":"Bulker (Cloned Goat + Throw Up)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"walkSprint","id":"block-walk","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"vomit","id":"block-vomit","name":"Throw Up / Vomit","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"MouseLeft","gateButtons":["AltLeft"],"requireCleanPress":true},"aimTrigger":{"code":"AltLeft","requireCleanPress":false},"fireTrigger":{"code":"MouseLeft","requireCleanPress":true},"quickTrigger":{"code":"MouseLeft","gateButtons":["AltLeft"],"requireCleanPress":true},"cancelTrigger":{"code":"KeyX","requireCleanPress":true},"arcModulation":{"source":"mouseDeltaY","autoCursorLock":true,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"triggerMargin":0.15}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"vomit","id":"block-vomit-gp","name":"Throw Up / Vomit","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","gateButtons":["GamepadLB"],"requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]},"hasWalking":true,"walkingModule":{"enabled":true,"maxWalkForce":42,"maxWalkSpeed":5,"sprintSpeed":7.8,"canSprint":true,"walkInAir":true,"walkConsumesEnergy":false,"walkAllowPartialPower":false,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"maxWalkPower":350,"maxSprintPower":650,"airFriction":1},"hasJump":true,"jumpModule":{"enabled":true,"jumpImpulse":22,"maxInitialSpeed":9.8,"jumpPowerCapacity":1200,"jumpConsumesEnergy":true,"jumpAllowPartialPower":false,"jumpRequireNonPositiveVelocity":true},"hasThrow":true,"throwModule":{"enabled":true,"throwForce":36,"throwPowerCapacity":1100,"maxPower":1100,"maxThrowSpeed":36,"maxThrowHeight":5,"consumesEnergy":true},"hasPickup":true,"pickupModule":{"enabled":true,"pickupReach":1.35,"maxPower":300,"consumesEnergy":false,"allowPartialPower":false},"hasGrapple":true,"grappleModule":{"enabled":true,"grappleReach":1.35,"shoveImpulse":20,"breakoutDistanceRatio":1.45,"maxPower":1100,"consumesEnergy":true,"allowPartialPower":false},"hasClimbing":false,"hasHealth":true,"healthModule":{"enabled":true,"maxHp":115,"currentHp":115,"naturalHealRate":3,"joulesPerHp":60,"hpPerJoule":60,"maxPower":500,"consumesEnergy":true,"allowPartialPower":true},"hasConsume":true,"consumeModule":{"enabled":true,"consumptionSpeedMultiplier":3,"acceptedTags":["food"]},"hasLaser":false,"hasMelee":true,"meleeModule":{"enabled":true,"impactForce":135,"maxPower":750,"punchFrequency":2.4,"reach":1.25,"width":0.9,"allowPartialPower":true},"hasEnergyPool":true,"energyPool":{"enabled":true,"staminaCapacity":11000,"staminaRegenRate":1100,"regenStaminaWhileUsingEnergy":true,"energyPoolCapacity":42000,"currentStamina":11000,"currentEnergy":12133,"muscleEfficiency":0.25,"infiniteEnergy":false,"debugAutoRefillOnEmpty":false},"hasWallEdgeAssist":true,"wallEdgeAssistModule":{"enabled":true,"hangDistance":0.1,"preventWalkOff":false},"hasDamageAuraModule":false,"hasDamageSolverModule":true,"damageSolverModule":{"enabled":true,"impactSusceptibility":0.85,"piercingMultiplier":0.9,"minShockThreshold":5,"selfImpactWeight":0},"hasBounce":true,"bounceMod":0.2,"verticalBounce":false,"bounceModule":{"enabled":true,"bounceMod":0.2,"verticalBounce":false},"hasRigidbody":true,"rigidbodyModule":{"enabled":true,"mass":1.4,"collisionMode":"dynamic","hasVerticalVelocity":true},"hasCollider":true,"colliderModule":{"enabled":true,"radius":0.44},"hasFriction":true,"frictionModule":{"enabled":true,"staticFrictionMod":2,"dynamicFrictionMod":2},"hasVerticalPosition":true,"verticalPositionModule":{"enabled":true,"z":0},"hasGravity":true,"gravityModule":{"enabled":true},"hasRollModule":false,"hasRollMovement":false,"hasLocomotionStance":false,"hasEnergyGrowth":true,"energyGrowthModule":{"enabled":true,"minScaleMultiplier":0.5,"maxScaleMultiplier":2.75,"startingScaleMultiplier":1.15,"scaleMass":true,"scaleCollider":true,"scaleSprite":true,"autoScaleReachWithCollider":true,"baseValues":{"mass":1.4,"colliderRadius":0.44,"pickupReach":1.35,"grappleReach":1.35,"grapple.shoveImpulse":20,"walk.maxWalkForce":42,"walk.maxWalkSpeed":5,"walk.maxSprintSpeed":7.8,"walk.maxWalkPower":350,"walk.maxSprintPower":650,"jump.jumpStrength":22,"jump.maxPower":1200,"throw.maxPower":1100,"throw.maxThrowSpeed":36,"melee.maxForce":135,"melee.maxPower":750,"melee.reach":1.25,"melee.width":0.9,"health.maxHealth":115,"stamina.maxStamina":11000,"stamina.regenRate":1100,"vomit.energyPerGlob":2200,"vomit.launchSpeed":15,"consume.speedMult":3},"scaledProperties":[{"propertyKey":"walk.maxWalkForce","key":"walk.maxWalkForce","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"walk.maxWalkPower","key":"walk.maxWalkPower","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"walk.maxSprintPower","key":"walk.maxSprintPower","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"jump.jumpStrength","key":"jump.jumpStrength","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"jump.maxPower","key":"jump.maxPower","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"throw.maxPower","key":"throw.maxPower","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"grapple.shoveImpulse","key":"grapple.shoveImpulse","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"melee.maxForce","key":"melee.maxForce","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"melee.maxPower","key":"melee.maxPower","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"melee.reach","key":"melee.reach","enabled":true,"curveMode":"cbrt","curve":"cbrt","rateMultiplier":1,"customExponent":1},{"propertyKey":"melee.width","key":"melee.width","enabled":true,"curveMode":"cbrt","curve":"cbrt","rateMultiplier":1,"customExponent":1},{"propertyKey":"health.maxHealth","key":"health.maxHealth","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"stamina.maxStamina","key":"stamina.maxStamina","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"stamina.regenRate","key":"stamina.regenRate","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"vomit.energyPerGlob","key":"vomit.energyPerGlob","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"consume.speedMult","key":"consume.speedMult","enabled":true,"curveMode":"cbrt","curve":"cbrt","rateMultiplier":1,"customExponent":1}]},"hasVomit":true,"vomitModule":{"enabled":true,"energyPerGlob":2200,"minRemainingEnergyFloor":500,"launchSpeed":15,"launchVerticalSpeed":5,"cooldownSeconds":0.3,"recoilMultiplier":1.35,"globColor":"#84cc16","consumableTag":"food","consumeRateWatts":1800},"hasZeroEnergyDeath":false,"hasFlight":false,"hasTelekinesis":false},"controlSchema":{"id":"grower-controls","name":"Bulker (Cloned Goat + Throw Up)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"walkSprint","id":"block-walk","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"vomit","id":"block-vomit","name":"Throw Up / Vomit","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"MouseLeft","gateButtons":["AltLeft"],"requireCleanPress":true},"aimTrigger":{"code":"AltLeft","requireCleanPress":false},"fireTrigger":{"code":"MouseLeft","requireCleanPress":true},"quickTrigger":{"code":"MouseLeft","gateButtons":["AltLeft"],"requireCleanPress":true},"cancelTrigger":{"code":"KeyX","requireCleanPress":true},"arcModulation":{"source":"mouseDeltaY","autoCursorLock":true,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"triggerMargin":0.15}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"vomit","id":"block-vomit-gp","name":"Throw Up / Vomit","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","gateButtons":["GamepadLB"],"requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]}},{"id":"prefab_flyer_character","name":"Telepath Hummingbird","icon":"🦅","archetype":{"id":"archetype_flyer_character","name":"Telepath Hummingbird","prefabId":"prefab_flyer_character","color":"#a855f7","mass":0.65,"colliderRadius":0.36,"controlSchema":{"id":"default","name":"Default (Action Context)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"flight","id":"block-flight-mwoxacm7","name":"Flight & Glide","enabled":true,"mode":"wasd","moveKeys":{"upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD","requireCleanPress":false},"forwardTrigger":{"code":"MouseRight","requireCleanPress":false},"reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","ascendTrigger":{"code":"Space","requireCleanPress":false},"descendTrigger":{"code":"ShiftLeft","requireCleanPress":false},"flightToggleTrigger":{"code":"Space","requireCleanPress":true},"requireCleanAscendPress":false,"faceFlightDirection":true,"altitudeMode":"fixedSurfaceOffset","coastHeight":1.5},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"telekinesis","id":"block-telekinesis-mx625fxm","name":"Telekinesis & Object Control","enabled":true,"objectControlTrigger":{"code":null,"requireCleanPress":false},"elevationControlTrigger":{"code":"MouseRight","requireCleanPress":false},"grabTrigger":{"code":null,"requireCleanPress":true},"releaseTrigger":{"code":null,"requireCleanPress":true},"flingTrigger":{"code":null,"requireCleanPress":true},"faceHeldObject":true,"elevationMode":"fixedSurfaceOffset","floatHeight":1.5,"floatActivationMode":"hold"}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"flight","id":"block-flight-mwoxcgu7","name":"Flight & Glide","enabled":true,"mode":"analogStick","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"forwardTrigger":{"code":"GamepadLT","requireCleanPress":false},"ascendTrigger":{"code":"GamepadA","requireCleanPress":false},"descendTrigger":{"code":"GamepadX","requireCleanPress":false},"flightToggleTrigger":{"code":"GamepadA","requireCleanPress":true},"requireCleanAscendPress":false,"faceFlightDirection":true,"reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","altitudeMode":"fixedSurfaceOffset","coastHeight":1.5},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"telekinesis","id":"block-telekinesis-mwoxiqyc","name":"Telekinesis & Object Control","enabled":true,"objectControlTrigger":{"code":null,"requireCleanPress":false},"elevationControlTrigger":{"code":"GamepadLB","requireCleanPress":false},"grabTrigger":{"code":null,"requireCleanPress":true},"releaseTrigger":{"code":null,"requireCleanPress":true},"flingTrigger":{"code":null,"requireCleanPress":true},"faceHeldObject":true,"elevationMode":"fixedSurfaceOffset","floatHeight":1.5,"floatActivationMode":"hold"}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]},"hasWalking":true,"walkingModule":{"enabled":false,"maxWalkForce":35,"maxWalkSpeed":4.5,"sprintSpeed":8.06,"canSprint":true,"walkInAir":false,"walkConsumesEnergy":true,"walkAllowPartialPower":false,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"maxWalkPower":300,"maxSprintPower":500,"airFriction":1},"hasJump":false,"hasThrow":true,"throwModule":{"enabled":true,"throwForce":38,"throwPowerCapacity":1100,"maxPower":1100,"maxThrowSpeed":38,"maxThrowHeight":5,"consumesEnergy":true},"hasPickup":false,"hasGrapple":false,"hasClimbing":false,"hasHealth":true,"healthModule":{"enabled":true,"maxHp":85,"currentHp":85,"naturalHealRate":2,"joulesPerHp":75,"hpPerJoule":75,"maxPower":350,"consumesEnergy":true,"allowPartialPower":true},"hasConsume":true,"consumeModule":{"enabled":true,"consumptionSpeedMultiplier":1.5,"acceptedTags":["food"]},"hasLaser":false,"hasMelee":true,"meleeModule":{"enabled":false,"impactForce":350,"maxPower":2000,"punchFrequency":4,"reach":1.2,"width":0.8,"allowPartialPower":true},"hasEnergyPool":true,"energyPool":{"enabled":true,"staminaCapacity":18000,"staminaRegenRate":3000,"regenStaminaWhileUsingEnergy":true,"energyPoolCapacity":48000,"currentStamina":18000,"currentEnergy":48000,"muscleEfficiency":0.25,"infiniteEnergy":false,"debugAutoRefillOnEmpty":false},"hasWallEdgeAssist":true,"wallEdgeAssistModule":{"enabled":true,"hangDistance":0.1,"preventWalkOff":false},"hasDamageAuraModule":false,"hasDamageSolverModule":true,"damageSolverModule":{"enabled":true,"impactSusceptibility":1.05,"piercingMultiplier":1.05,"minShockThreshold":3,"selfImpactWeight":0},"hasBounce":true,"bounceMod":0.15,"verticalBounce":true,"bounceModule":{"enabled":true,"bounceMod":0.15,"verticalBounce":true},"hasRigidbody":true,"rigidbodyModule":{"enabled":true,"mass":0.65,"collisionMode":"dynamic","hasVerticalVelocity":true},"hasCollider":true,"colliderModule":{"enabled":true,"radius":0.36},"hasFriction":true,"frictionModule":{"enabled":true,"staticFrictionMod":2,"dynamicFrictionMod":2},"hasVerticalPosition":true,"verticalPositionModule":{"enabled":true,"z":0},"hasGravity":true,"gravityModule":{"enabled":true},"hasRollModule":false,"hasRollMovement":false,"hasLocomotionStance":false,"hasEnergyGrowth":false,"hasVomit":false,"hasZeroEnergyDeath":true,"zeroEnergyDeathModule":{"enabled":true},"hasFlight":true,"flightModule":{"enabled":true,"maxPower":2800,"maxHorizontalSpeed":9.5,"maxAscentSpeed":6.2,"maxSinkSpeed":6.5,"maxFlightAltitude":5.5,"groundAnchorRange":5.5,"stability":0.92,"consumesEnergy":true,"allowPartialPower":true},"hasTelekinesis":true,"telekinesisModule":{"enabled":true,"maxPower":2800,"telekinesisReach":7.5,"maxMoveSpeed":13.5,"holdHoverHeight":0.65,"groundAnchorRange":5.5,"stability":0.9,"consumesEnergy":true,"allowPartialPower":true}},"controlSchema":{"id":"default","name":"Default (Action Context)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"flight","id":"block-flight-mwoxacm7","name":"Flight & Glide","enabled":true,"mode":"wasd","moveKeys":{"upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD","requireCleanPress":false},"forwardTrigger":{"code":"MouseRight","requireCleanPress":false},"reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","ascendTrigger":{"code":"Space","requireCleanPress":false},"descendTrigger":{"code":"ShiftLeft","requireCleanPress":false},"flightToggleTrigger":{"code":"Space","requireCleanPress":true},"requireCleanAscendPress":false,"faceFlightDirection":true,"altitudeMode":"fixedSurfaceOffset","coastHeight":1.5},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"telekinesis","id":"block-telekinesis-mx625fxm","name":"Telekinesis & Object Control","enabled":true,"objectControlTrigger":{"code":null,"requireCleanPress":false},"elevationControlTrigger":{"code":"MouseRight","requireCleanPress":false},"grabTrigger":{"code":null,"requireCleanPress":true},"releaseTrigger":{"code":null,"requireCleanPress":true},"flingTrigger":{"code":null,"requireCleanPress":true},"faceHeldObject":true,"elevationMode":"fixedSurfaceOffset","floatHeight":1.5,"floatActivationMode":"hold"}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"flight","id":"block-flight-mwoxcgu7","name":"Flight & Glide","enabled":true,"mode":"analogStick","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"forwardTrigger":{"code":"GamepadLT","requireCleanPress":false},"ascendTrigger":{"code":"GamepadA","requireCleanPress":false},"descendTrigger":{"code":"GamepadX","requireCleanPress":false},"flightToggleTrigger":{"code":"GamepadA","requireCleanPress":true},"requireCleanAscendPress":false,"faceFlightDirection":true,"reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","altitudeMode":"fixedSurfaceOffset","coastHeight":1.5},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"telekinesis","id":"block-telekinesis-mwoxiqyc","name":"Telekinesis & Object Control","enabled":true,"objectControlTrigger":{"code":null,"requireCleanPress":false},"elevationControlTrigger":{"code":"GamepadLB","requireCleanPress":false},"grabTrigger":{"code":null,"requireCleanPress":true},"releaseTrigger":{"code":null,"requireCleanPress":true},"flingTrigger":{"code":null,"requireCleanPress":true},"faceHeldObject":true,"elevationMode":"fixedSurfaceOffset","floatHeight":1.5,"floatActivationMode":"hold"}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]}}]');
+const prefabs = /* @__PURE__ */ JSON.parse('[{"id":"prefab_apple","name":"Apple","icon":"🍏","archetype":{"id":"archetype_apple","name":"Apple","position":{"x":0,"y":0,"z":0},"color":"#22c55e","visualShape":"circle","isSleeping":false,"hasRigidbody":true,"hasCollider":true,"hasFriction":true,"hasBounce":true,"hasVerticalPosition":true,"hasGravity":true,"hasRollModule":false,"hasConsumableModule":true,"hasGunModule":false,"hasHealthModule":false,"hasDamageAuraModule":false,"hasDamageSolverModule":false,"mass":0.35,"colliderRadius":0.25,"bounceMod":0.2,"verticalBounce":true,"staticGroundFrictionMod":1,"dynamicGroundFrictionMod":1,"rigidbodyModule":{"enabled":true,"mass":0.35,"collisionMode":"dynamic","hasVerticalVelocity":true},"colliderModule":{"enabled":true,"radius":0.25},"frictionModule":{"enabled":true,"staticFrictionMod":1,"dynamicFrictionMod":1},"bounceModule":{"enabled":true,"bounceMod":0.2,"verticalBounce":true},"verticalPositionModule":{"enabled":true,"z":0},"gravityModule":{"enabled":true},"consumableModule":{"enabled":true,"tag":"food","totalEnergyJoules":20000,"remainingEnergyJoules":4000,"consumeRateWatts":5000,"healRate":0,"minScaleFloor":0.35,"minRadiusFloor":0.12,"unlimited":false}}},{"id":"prefab_super_apple","name":"Super Apple","icon":"💖","archetype":{"id":"archetype_super_apple","name":"Super Apple","position":{"x":0,"y":0,"z":0},"color":"#ff1493","visualShape":"circle","isSleeping":false,"hasRigidbody":true,"hasCollider":true,"hasFriction":true,"hasBounce":true,"hasVerticalPosition":true,"hasGravity":true,"hasRollModule":false,"hasConsumableModule":true,"hasGunModule":false,"hasHealthModule":false,"hasDamageAuraModule":false,"hasDamageSolverModule":false,"mass":0.45,"colliderRadius":0.3,"bounceMod":0.2,"verticalBounce":true,"staticGroundFrictionMod":1,"dynamicGroundFrictionMod":1,"rigidbodyModule":{"enabled":true,"mass":0.45,"collisionMode":"dynamic","hasVerticalVelocity":true},"colliderModule":{"enabled":true,"radius":0.3},"frictionModule":{"enabled":true,"staticFrictionMod":1,"dynamicFrictionMod":1},"bounceModule":{"enabled":true,"bounceMod":0.2,"verticalBounce":true},"verticalPositionModule":{"enabled":true,"z":0},"gravityModule":{"enabled":true},"consumableModule":{"enabled":true,"tag":"food","totalEnergyJoules":10000,"remainingEnergyJoules":10000,"consumeRateWatts":2000,"healRate":0,"minScaleFloor":1,"minRadiusFloor":0.3,"unlimited":true}}},{"id":"prefab_stone","name":"Stone","icon":"🪨","archetype":{"id":"archetype_stone","name":"Stone","position":{"x":0,"y":0,"z":0},"color":"#78716c","visualShape":"circle","isSleeping":false,"hasRigidbody":true,"hasCollider":true,"hasFriction":true,"hasBounce":true,"hasVerticalPosition":true,"hasGravity":true,"hasRollModule":true,"hasConsumableModule":false,"hasGunModule":false,"hasHealthModule":false,"hasDamageAuraModule":false,"hasDamageSolverModule":false,"mass":0.85,"colliderRadius":0.22,"bounceMod":0.15,"verticalBounce":true,"staticGroundFrictionMod":1,"dynamicGroundFrictionMod":1,"rigidbodyModule":{"enabled":true,"mass":0.85,"collisionMode":"dynamic","hasVerticalVelocity":true},"colliderModule":{"enabled":true,"radius":0.22},"frictionModule":{"enabled":true,"staticFrictionMod":1,"dynamicFrictionMod":1},"bounceModule":{"enabled":true,"bounceMod":0.15,"verticalBounce":true},"verticalPositionModule":{"enabled":true,"z":0},"gravityModule":{"enabled":true},"rollModule":{"enabled":true,"rollResistance":0.45,"bumpyRollEnabled":true,"bumpiness":0.28,"seed":100}}},{"id":"prefab_blaster","name":"Rapid Blaster","icon":"⚡","archetype":{"id":"archetype_blaster","name":"Rapid Blaster","position":{"x":0,"y":0,"z":0},"color":"#0284c7","visualShape":"box","isSleeping":false,"hasRigidbody":true,"hasCollider":true,"hasFriction":true,"hasBounce":true,"hasVerticalPosition":true,"hasGravity":true,"hasRollModule":false,"hasConsumableModule":false,"hasGunModule":true,"hasHealthModule":false,"hasDamageAuraModule":false,"hasDamageSolverModule":false,"mass":0.55,"colliderRadius":0.22,"bounceMod":0.15,"verticalBounce":true,"staticGroundFrictionMod":1,"dynamicGroundFrictionMod":1,"rigidbodyModule":{"enabled":true,"mass":0.55,"collisionMode":"dynamic","hasVerticalVelocity":true},"colliderModule":{"enabled":true,"radius":0.22},"frictionModule":{"enabled":true,"staticFrictionMod":1,"dynamicFrictionMod":1},"bounceModule":{"enabled":true,"bounceMod":0.15,"verticalBounce":true},"verticalPositionModule":{"enabled":true,"z":0},"gravityModule":{"enabled":true},"gunModule":{"enabled":true,"fireRate":10,"damagePerBullet":12,"bulletSpeed":28,"firingSeconds":3,"cooldownTime":1.8,"cooldownDelay":0.4,"bulletMass":0.04,"turnSpeed":22,"aimTolerance":0.15,"gunLength":0.6,"gunWidth":0.24,"bulletColor":"#38bdf8"}}},{"id":"prefab_player","name":"Laser Goat","icon":"🐐","archetype":{"id":"obj-a0git3s","name":"Laser Goat","prefabId":"prefab_player","color":"#f59e0b","mass":1.35,"colliderRadius":0.42,"controlSchema":{"id":"default","name":"Default (Action Context)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"walkSprint","id":"block-walk","name":"Walk & Sprint","enabled":true,"moveKeys":{"upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD"},"sprint":{"code":"ShiftLeft","mode":"toggle","requireCleanPress":true},"mode":"wasd","forwardTrigger":{"code":"MouseLeft"},"reverseKey":null,"strafeLeftKey":null,"strafeRightKey":null,"cursorSteerTrigger":{"code":"GamepadLB"},"cursorSteerMode":"whenHoldingButton"},{"type":"jump","id":"block-jump","name":"Jump","enabled":true,"jump":{"code":"Space","requireCleanPress":false},"requireCleanPress":false,"descendTrigger":{"code":null,"requireCleanPress":false},"flightToggleTrigger":{"code":null,"requireCleanPress":true}},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"pickup":{"code":null},"drop":{"code":"KeyQ"},"swap":{"code":"KeyF"},"consume":{"code":"KeyE","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"additionalPickup":{"code":"MouseLeft","gateButtons":[]},"fireWeapon":{"code":"MouseLeft","requireCleanPress":true},"consumeMode":"toggle","pickupAndConsume":{"code":"KeyE","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"MouseLeft","requireCleanPress":false},"aimTrigger":{"code":"MouseRight","requireCleanPress":false},"fireTrigger":{"code":"MouseLeft","requireCleanPress":true},"quickTrigger":{"code":"MouseRight"},"cancelTrigger":{"code":"KeyX","requireCleanPress":true},"arcModulation":{"source":"mouseDeltaY","autoCursorLock":true,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"triggerMargin":0.15,"throwOverrideTrigger":{"code":"KeyR","requireCleanPress":false}},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"punch":{"code":"MouseRight"},"punchInMovementDirection":false},{"type":"laser","id":"block-laser","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"AltLeft","gateButtons":[]},"aimMode":"mouseWorldPos","fireTrigger":{"code":"MouseLeft","autoFireWhenAiming":false},"powerLevel":{"source":"mouseWheel","sensitivity":1}},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"mode":"analogStick","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"toggle","requireCleanPress":true},"forwardTrigger":{"code":"GamepadLT"},"cursorSteerTrigger":{"code":null},"cursorSteerMode":"never","reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","rawDirectionWhileWalking":false,"stickCursorInFront":false,"cursorMaxDistance":4,"lockCursorDistanceToMax":true},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"stick":"rightStick","controlMode":"freeCursor","activationMode":"always","activationTrigger":{"code":null,"requireCleanPress":false},"recenterTrigger":{"code":null,"requireCleanPress":true},"cursorSpeed":17,"maxDistance":0,"lockDistanceToMax":false,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"showBoostCircle":true,"defaultAimMode":"rawVector","modeToggleTrigger":{"code":"GamepadRS","requireCleanPress":true},"cursorPresets":[{"id":"cursor_default","name":"Default Stick Cursor","controlMode":"freeCursor","maxDistance":0,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"minCursorSpeed":0,"showBoostCircle":true},{"id":"cursor_precision","name":"Precision Aim (Slow)","controlMode":"freeCursor","cursorSpeed":25,"maxDistance":0,"followCharacter":false,"speedBoostEnabled":false,"speedBoostThreshold":0,"speedBoostMultiplier":0.6,"minCursorSpeed":10,"showBoostCircle":false}],"rawVectorPresets":[{"id":"raw_full_view","name":"Full Screen Warped","mappingMode":"warpedViewport","clampMaxDistance":false,"maxDistance":0,"minDistance":0,"responseCurve":1},{"id":"raw_clamped_close","name":"Clamped Range (6u)","mappingMode":"warpedViewport","clampMaxDistance":true,"maxDistance":4,"minDistance":0,"responseCurve":1}],"requireStickRecenterOnCursorSwitch":true,"stickRecenterThreshold":0.15},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"jump":{"code":"GamepadA","requireCleanPress":false},"requireCleanPress":false,"descendTrigger":{"code":null,"requireCleanPress":false},"flightToggleTrigger":{"code":null,"requireCleanPress":true}},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"pickup":{"code":null,"requireCleanPress":true},"drop":{"code":"GamepadY","requireCleanPress":true},"swap":{"code":"GamepadB","requireCleanPress":true},"consume":{"code":"GamepadRB","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"additionalPickup":{"code":"GamepadRT"},"pickupAndConsume":{"code":"GamepadRB","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true,"consumeMode":"toggle","fireWeapon":{"code":"GamepadRT"},"rawVectorPresetId":"raw_clamped_close","gunRawVectorPresetId":"raw_full_view"},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","requireCleanPress":true},"cancelTrigger":{"code":"GamepadRS","requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"throwOverrideTrigger":{"code":"GamepadLT","requireCleanPress":false},"aimInputModeOverride":"cursor","cursorPresetId":"cursor_precision","rawVectorPresetId":"raw_full_view","rawVectorReleaseTrigger":"throwButton"},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"punch":{"code":"GamepadX","requireCleanPress":true},"punchInMovementDirection":true},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"GamepadLB","requireCleanPress":false},"aimMode":"mouseWorldPos","fireTrigger":{"code":"GamepadRT","autoFireWhenAiming":false,"requireCleanPress":false},"powerLevel":{"source":"none","sensitivity":1},"rawVectorPresetId":"raw_clamped_close"},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]},"hasWalking":true,"walkingModule":{"enabled":true,"maxWalkForce":40,"maxWalkSpeed":5.8,"sprintSpeed":9.2,"canSprint":true,"walkInAir":true,"walkConsumesEnergy":false,"walkAllowPartialPower":false,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"maxWalkPower":320,"maxSprintPower":650,"airFriction":1},"hasJump":true,"jumpModule":{"enabled":true,"jumpImpulse":21,"maxInitialSpeed":10.5,"jumpPowerCapacity":1100,"jumpConsumesEnergy":true,"jumpAllowPartialPower":false,"jumpRequireNonPositiveVelocity":true},"hasThrow":true,"throwModule":{"enabled":true,"throwForce":28,"throwPowerCapacity":750,"maxPower":750,"maxThrowSpeed":28,"maxThrowHeight":5,"consumesEnergy":true},"hasPickup":true,"pickupModule":{"enabled":true,"pickupReach":1.3,"maxPower":250,"consumesEnergy":false,"allowPartialPower":false},"hasGrapple":true,"grappleModule":{"enabled":true,"grappleReach":1.25,"shoveImpulse":14,"breakoutDistanceRatio":1.4,"maxPower":700,"consumesEnergy":true,"allowPartialPower":false},"hasClimbing":true,"climbingModule":{"enabled":true,"climbSpeed":4.8,"maxAdhesion":28,"maxPower":750,"horizontalClimb":true,"consumesEnergy":true,"allowPartialPower":true},"hasHealth":true,"healthModule":{"enabled":true,"maxHp":115,"currentHp":115,"naturalHealRate":2.5,"joulesPerHp":70,"hpPerJoule":70,"maxPower":400,"consumesEnergy":true,"allowPartialPower":true},"hasConsume":true,"consumeModule":{"enabled":true,"consumptionSpeedMultiplier":2,"acceptedTags":["food"]},"hasLaser":true,"laserModule":{"enabled":true,"maxRange":15,"damageRate":45,"thickness":0.42,"maxPower":2500,"allowPartialPower":true},"hasMelee":true,"meleeModule":{"enabled":true,"impactForce":95,"maxPower":450,"punchFrequency":2.2,"reach":1.1,"width":0.75,"allowPartialPower":true},"hasEnergyPool":true,"energyPool":{"enabled":true,"staminaCapacity":9000,"staminaRegenRate":1200,"regenStaminaWhileUsingEnergy":true,"energyPoolCapacity":22000,"currentStamina":9000,"currentEnergy":22000,"muscleEfficiency":0.25,"infiniteEnergy":false,"debugAutoRefillOnEmpty":false},"hasWallEdgeAssist":true,"wallEdgeAssistModule":{"enabled":true,"hangDistance":0.1,"preventWalkOff":false},"hasDamageAuraModule":false,"hasDamageSolverModule":true,"damageSolverModule":{"enabled":true,"impactSusceptibility":0.9,"piercingMultiplier":0.95,"minShockThreshold":4,"selfImpactWeight":0},"hasBounce":true,"bounceMod":0.15,"verticalBounce":false,"bounceModule":{"enabled":true,"bounceMod":0.15,"verticalBounce":false},"hasRigidbody":true,"rigidbodyModule":{"enabled":true,"mass":1.35,"collisionMode":"dynamic","hasVerticalVelocity":true},"hasCollider":true,"colliderModule":{"enabled":true,"radius":0.42},"hasFriction":true,"frictionModule":{"enabled":true,"staticFrictionMod":2,"dynamicFrictionMod":2},"hasVerticalPosition":true,"verticalPositionModule":{"enabled":true,"z":0},"hasGravity":true,"gravityModule":{"enabled":true},"hasRollModule":false,"hasRollMovement":false,"hasLocomotionStance":false,"hasEnergyGrowth":false,"hasVomit":false,"hasZeroEnergyDeath":false,"hasFlight":false,"hasTelekinesis":false},"controlSchema":{"id":"default","name":"Default (Action Context)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"walkSprint","id":"block-walk","name":"Walk & Sprint","enabled":true,"moveKeys":{"upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD"},"sprint":{"code":"ShiftLeft","mode":"toggle","requireCleanPress":true},"mode":"wasd","forwardTrigger":{"code":"MouseLeft"},"reverseKey":null,"strafeLeftKey":null,"strafeRightKey":null,"cursorSteerTrigger":{"code":"GamepadLB"},"cursorSteerMode":"whenHoldingButton"},{"type":"jump","id":"block-jump","name":"Jump","enabled":true,"jump":{"code":"Space","requireCleanPress":false},"requireCleanPress":false,"descendTrigger":{"code":null,"requireCleanPress":false},"flightToggleTrigger":{"code":null,"requireCleanPress":true}},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"pickup":{"code":null},"drop":{"code":"KeyQ"},"swap":{"code":"KeyF"},"consume":{"code":"KeyE","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"additionalPickup":{"code":"MouseLeft","gateButtons":[]},"fireWeapon":{"code":"MouseLeft","requireCleanPress":true},"consumeMode":"toggle","pickupAndConsume":{"code":"KeyE","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"MouseLeft","requireCleanPress":false},"aimTrigger":{"code":"MouseRight","requireCleanPress":false},"fireTrigger":{"code":"MouseLeft","requireCleanPress":true},"quickTrigger":{"code":"MouseRight"},"cancelTrigger":{"code":"KeyX","requireCleanPress":true},"arcModulation":{"source":"mouseDeltaY","autoCursorLock":true,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"triggerMargin":0.15,"throwOverrideTrigger":{"code":"KeyR","requireCleanPress":false}},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"punch":{"code":"MouseRight"},"punchInMovementDirection":false},{"type":"laser","id":"block-laser","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"AltLeft","gateButtons":[]},"aimMode":"mouseWorldPos","fireTrigger":{"code":"MouseLeft","autoFireWhenAiming":false},"powerLevel":{"source":"mouseWheel","sensitivity":1}},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"mode":"analogStick","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"toggle","requireCleanPress":true},"forwardTrigger":{"code":"GamepadLT"},"cursorSteerTrigger":{"code":null},"cursorSteerMode":"never","reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","rawDirectionWhileWalking":false,"stickCursorInFront":false,"cursorMaxDistance":4,"lockCursorDistanceToMax":true},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"stick":"rightStick","controlMode":"freeCursor","activationMode":"always","activationTrigger":{"code":null,"requireCleanPress":false},"recenterTrigger":{"code":null,"requireCleanPress":true},"cursorSpeed":17,"maxDistance":0,"lockDistanceToMax":false,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"showBoostCircle":true,"defaultAimMode":"rawVector","modeToggleTrigger":{"code":"GamepadRS","requireCleanPress":true},"cursorPresets":[{"id":"cursor_default","name":"Default Stick Cursor","controlMode":"freeCursor","maxDistance":0,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"minCursorSpeed":0,"showBoostCircle":true},{"id":"cursor_precision","name":"Precision Aim (Slow)","controlMode":"freeCursor","cursorSpeed":25,"maxDistance":0,"followCharacter":false,"speedBoostEnabled":false,"speedBoostThreshold":0,"speedBoostMultiplier":0.6,"minCursorSpeed":10,"showBoostCircle":false}],"rawVectorPresets":[{"id":"raw_full_view","name":"Full Screen Warped","mappingMode":"warpedViewport","clampMaxDistance":false,"maxDistance":0,"minDistance":0,"responseCurve":1},{"id":"raw_clamped_close","name":"Clamped Range (6u)","mappingMode":"warpedViewport","clampMaxDistance":true,"maxDistance":4,"minDistance":0,"responseCurve":1}],"requireStickRecenterOnCursorSwitch":true,"stickRecenterThreshold":0.15},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"jump":{"code":"GamepadA","requireCleanPress":false},"requireCleanPress":false,"descendTrigger":{"code":null,"requireCleanPress":false},"flightToggleTrigger":{"code":null,"requireCleanPress":true}},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"pickup":{"code":null,"requireCleanPress":true},"drop":{"code":"GamepadY","requireCleanPress":true},"swap":{"code":"GamepadB","requireCleanPress":true},"consume":{"code":"GamepadRB","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"additionalPickup":{"code":"GamepadRT"},"pickupAndConsume":{"code":"GamepadRB","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true,"consumeMode":"toggle","fireWeapon":{"code":"GamepadRT"},"rawVectorPresetId":"raw_clamped_close","gunRawVectorPresetId":"raw_full_view"},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","requireCleanPress":true},"cancelTrigger":{"code":"GamepadRS","requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"throwOverrideTrigger":{"code":"GamepadLT","requireCleanPress":false},"aimInputModeOverride":"cursor","cursorPresetId":"cursor_precision","rawVectorPresetId":"raw_full_view","rawVectorReleaseTrigger":"throwButton"},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"punch":{"code":"GamepadX","requireCleanPress":true},"punchInMovementDirection":true},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"GamepadLB","requireCleanPress":false},"aimMode":"mouseWorldPos","fireTrigger":{"code":"GamepadRT","autoFireWhenAiming":false,"requireCleanPress":false},"powerLevel":{"source":"none","sensitivity":1},"rawVectorPresetId":"raw_clamped_close"},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]}},{"id":"prefab_speed_ball","name":"Speed Ball","icon":"⚡","archetype":{"id":"archetype_speed_ball","name":"Speed Ball","prefabId":"prefab_speed_ball","color":"#38bdf8","mass":2.2,"colliderRadius":0.44,"controlSchema":{"id":"default","name":"Default (Action Context)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"walkSprint","id":"block-walk","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"rollMovement","id":"block-rollMovement-mwrryhrs","name":"Roll Movement & Brake","enabled":true,"mode":"wasd","moveKeys":{"upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD","requireCleanPress":false},"forwardTrigger":{"code":"MouseRight","requireCleanPress":false},"reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","sprint":{"code":"ShiftLeft","mode":"hold","requireCleanPress":false},"brake":{"code":"AltLeft","requireCleanPress":false},"faceRollDirection":true},{"type":"locomotionStance","id":"block-locomotionStance-mwrs0jo6","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"KeyC","requireCleanPress":true},"walkTrigger":{"code":null},"rollTrigger":{"code":null},"flyTrigger":{"code":null}}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"rollMovement","id":"block-rollMovement-mwrrzcth","name":"Roll Movement & Brake","enabled":true,"mode":"analogStick","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"forwardTrigger":{"code":"GamepadRT","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"hold","requireCleanPress":false},"brake":{"code":"GamepadLB","requireCleanPress":false},"faceRollDirection":true,"cursorSteerMode":"never","cursorSteerTrigger":{"code":null},"stickCursorInFront":false,"rawDirectionWhileWalking":false},{"type":"locomotionStance","id":"block-locomotionStance-mwrrzv1h","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"GamepadDpadDown","requireCleanPress":true},"walkTrigger":{"code":null},"rollTrigger":{"code":null},"flyTrigger":{"code":null}}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]},"hasWalking":true,"walkingModule":{"enabled":true,"maxWalkForce":30,"maxWalkSpeed":3,"sprintSpeed":8.06,"canSprint":false,"walkInAir":true,"walkConsumesEnergy":false,"walkAllowPartialPower":false,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"maxWalkPower":300,"maxSprintPower":500,"airFriction":1},"hasJump":true,"jumpModule":{"enabled":true,"jumpImpulse":22,"maxInitialSpeed":11,"jumpPowerCapacity":1100,"jumpConsumesEnergy":true,"jumpAllowPartialPower":false,"jumpRequireNonPositiveVelocity":true},"hasThrow":true,"throwModule":{"enabled":true,"throwForce":24,"throwPowerCapacity":650,"maxPower":650,"maxThrowSpeed":24,"maxThrowHeight":5,"consumesEnergy":true},"hasPickup":true,"pickupModule":{"enabled":true,"pickupReach":1.3,"maxPower":250,"consumesEnergy":false,"allowPartialPower":false},"hasGrapple":true,"grappleModule":{"enabled":true,"grappleReach":1.2,"shoveImpulse":14,"breakoutDistanceRatio":1.4,"maxPower":650,"consumesEnergy":true,"allowPartialPower":false},"hasClimbing":false,"hasHealth":true,"healthModule":{"enabled":true,"maxHp":120,"currentHp":120,"naturalHealRate":2,"joulesPerHp":75,"hpPerJoule":75,"maxPower":400,"consumesEnergy":true,"allowPartialPower":true},"hasConsume":true,"consumeModule":{"enabled":true,"consumptionSpeedMultiplier":2,"acceptedTags":["food"]},"hasLaser":false,"hasMelee":true,"meleeModule":{"enabled":false,"impactForce":75,"maxPower":350,"punchFrequency":2,"reach":1,"width":0.7,"allowPartialPower":true},"hasEnergyPool":true,"energyPool":{"enabled":true,"staminaCapacity":14000,"staminaRegenRate":1350,"regenStaminaWhileUsingEnergy":true,"energyPoolCapacity":24000,"currentStamina":14000,"currentEnergy":24000,"muscleEfficiency":0.25,"infiniteEnergy":false,"debugAutoRefillOnEmpty":false},"hasWallEdgeAssist":true,"wallEdgeAssistModule":{"enabled":true,"hangDistance":0.1,"preventWalkOff":false},"hasDamageAuraModule":false,"hasDamageSolverModule":true,"damageSolverModule":{"enabled":true,"impactSusceptibility":0.75,"piercingMultiplier":1.15,"minShockThreshold":7,"selfImpactWeight":0.85},"hasBounce":true,"bounceMod":0.85,"verticalBounce":true,"bounceModule":{"enabled":true,"bounceMod":0.85,"verticalBounce":true},"hasRigidbody":true,"rigidbodyModule":{"enabled":true,"mass":2.2,"collisionMode":"dynamic","hasVerticalVelocity":true},"hasCollider":true,"colliderModule":{"enabled":true,"radius":0.44},"hasFriction":true,"frictionModule":{"enabled":true,"staticFrictionMod":2,"dynamicFrictionMod":2},"hasVerticalPosition":true,"verticalPositionModule":{"enabled":true,"z":0},"hasGravity":true,"gravityModule":{"enabled":true},"hasRollModule":true,"rollModule":{"enabled":true,"rollResistance":0.06,"bumpyRollEnabled":false,"bumpiness":0,"seed":91781},"hasRollMovement":true,"rollMovementModule":{"enabled":true,"baseAcceleration":24,"sprintAcceleration":48,"maxRollSpeed":18,"maxSprintSpeed":28,"brakeDeceleration":60,"freeRollResistance":0.06,"brakeRollResistance":10,"antiDriftResistance":11,"rollPowerCapacity":700,"sprintPowerCapacity":1700,"brakePowerCapacity":400,"consumesEnergy":true,"allowPartialPower":true,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"brakeConsumesEnergy":false,"brakeAllowPartialPower":true,"enforceMaxRollSpeed":false,"enforceMaxSprintSpeed":false},"hasLocomotionStance":true,"locomotionStanceModule":{"enabled":true,"activeMode":"roll","supportedModes":["roll","walk"],"canWalkWhileRolling":false},"hasEnergyGrowth":false,"hasVomit":false,"hasZeroEnergyDeath":false,"hasFlight":false,"hasTelekinesis":false},"controlSchema":{"id":"default","name":"Default (Action Context)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"walkSprint","id":"block-walk","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"rollMovement","id":"block-rollMovement-mwrryhrs","name":"Roll Movement & Brake","enabled":true,"mode":"wasd","moveKeys":{"upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD","requireCleanPress":false},"forwardTrigger":{"code":"MouseRight","requireCleanPress":false},"reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","sprint":{"code":"ShiftLeft","mode":"hold","requireCleanPress":false},"brake":{"code":"AltLeft","requireCleanPress":false},"faceRollDirection":true},{"type":"locomotionStance","id":"block-locomotionStance-mwrs0jo6","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"KeyC","requireCleanPress":true},"walkTrigger":{"code":null},"rollTrigger":{"code":null},"flyTrigger":{"code":null}}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"rollMovement","id":"block-rollMovement-mwrrzcth","name":"Roll Movement & Brake","enabled":true,"mode":"analogStick","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"forwardTrigger":{"code":"GamepadRT","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"hold","requireCleanPress":false},"brake":{"code":"GamepadLB","requireCleanPress":false},"faceRollDirection":true,"cursorSteerMode":"never","cursorSteerTrigger":{"code":null},"stickCursorInFront":false,"rawDirectionWhileWalking":false},{"type":"locomotionStance","id":"block-locomotionStance-mwrrzv1h","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"GamepadDpadDown","requireCleanPress":true},"walkTrigger":{"code":null},"rollTrigger":{"code":null},"flyTrigger":{"code":null}}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]}},{"id":"prefab_hunter","name":"Hunter","icon":"🏹","archetype":{"id":"archetype_hunter","name":"Hunter","prefabId":"prefab_hunter","color":"#06b6d4","mass":1.1,"colliderRadius":0.44,"controlSchema":{"id":"hunter-mouse-drive","name":"Hunter (Mouse-Facing Forward Drive)","description":"Character faces the mouse. Right-click drives forward. Left hand stages abilities, left-click executes.","activeDevice":"keyboardMouse","stages":["none","laser","throw","melee"],"stageGroups":[{"name":"default","stages":["none","laser","throw","melee"]}],"keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},"rules":[{"id":"hunter-stage-laser","name":"Stage Laser (Q)","enabled":true,"priority":100,"trigger":{"device":"keyboard","code":"KeyQ","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser"}}},{"id":"hunter-stage-throw","name":"Stage Throw (E)","enabled":true,"priority":100,"trigger":{"device":"keyboard","code":"KeyE","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw"}}},{"id":"hunter-stage-melee","name":"Stage Melee Punch (F)","enabled":true,"priority":100,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"melee"}}},{"id":"hunter-item-primary","name":"Primary Item Ability (C)","enabled":true,"priority":95,"trigger":{"device":"keyboard","code":"KeyC","mode":"hold"},"condition":{"type":"holdingItemWithPrimaryAbility"},"action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"id":"hunter-jump","name":"Jump (Space)","enabled":true,"priority":90,"trigger":{"device":"keyboard","code":"Space","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"hunter-sprint","name":"Sprint (Shift)","enabled":true,"priority":85,"trigger":{"device":"keyboard","code":"ShiftLeft","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"holdSprint"}},{"id":"hunter-exec-laser","name":"Fire Laser (Staged)","enabled":true,"priority":80,"trigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"condition":{"type":"stagedActionIs","param":"laser"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"hunter-exec-melee","name":"Punch (Staged)","enabled":true,"priority":75,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"condition":{"type":"stagedActionIs","param":"melee"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"hunter-exec-throw","name":"Throw Held Object","enabled":true,"priority":70,"trigger":{"device":"mouse","code":"MouseLeft","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"hunter-exec-pickup","name":"Pick Up Object","enabled":true,"priority":60,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}}]},"gamepad":{"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"mode":"stickDirectionDriveButton","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"hold","requireCleanPress":false},"forwardTrigger":{"code":"GamepadRT"},"cursorSteerTrigger":{"code":"GamepadLB"},"cursorSteerMode":"toggleButton","rawDirectionWhileWalking":true},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"stick":"rightStick","controlMode":"freeCursor","activationMode":"always","activationTrigger":{"code":null,"requireCleanPress":false},"recenterTrigger":{"code":null,"requireCleanPress":true},"cursorSpeed":17,"maxDistance":0,"lockDistanceToMax":false,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"showBoostCircle":true},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"jump":{"code":"GamepadA","requireCleanPress":false},"requireCleanPress":false},{"type":"locomotionStance","id":"block-stance-gp","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"GamepadLB","requireCleanPress":true}},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"pickup":{"code":"GamepadX","requireCleanPress":true},"drop":{"code":"GamepadY","requireCleanPress":true},"swap":{"code":"GamepadB","requireCleanPress":true},"consume":{"code":"GamepadRB","requireCleanPress":false,"mode":"toggle"},"consumeMode":"toggle","fireWeapon":{"code":"GamepadRT","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"pickupAndConsume":{"code":"GamepadRB","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"mode":"chargeAndRelease","chargeTrigger":{"code":"GamepadRT","requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"throwOverrideTrigger":{"code":null,"requireCleanPress":false},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"punch":{"code":"GamepadB","requireCleanPress":true},"punchInMovementDirection":true},{"type":"vomit","id":"block-vomit-gp","name":"Throw Up","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"aimMode":"mouseWorldPos","fireTrigger":{"code":"GamepadRT","autoFireWhenAiming":false,"requireCleanPress":false},"powerLevel":{"source":"none","sensitivity":1}},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}],"hasCursorBlockMigrated":true,"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"}},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"aimThrow"}},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"}},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"pickup","intent":"dropItem"}}]},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[]}},"hasWalking":true,"walkingModule":{"enabled":true,"maxWalkForce":35,"maxWalkSpeed":5.2,"sprintSpeed":8.06,"canSprint":true,"walkInAir":true,"walkConsumesEnergy":false,"walkAllowPartialPower":false,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"maxWalkPower":300,"maxSprintPower":500,"airFriction":1},"hasJump":true,"jumpModule":{"enabled":true,"jumpImpulse":18.5,"maxInitialSpeed":9.67,"jumpPowerCapacity":1200,"jumpConsumesEnergy":true,"jumpAllowPartialPower":true,"jumpRequireNonPositiveVelocity":true},"hasThrow":true,"throwModule":{"enabled":true,"throwForce":100,"throwPowerCapacity":1000,"maxPower":1000,"maxThrowSpeed":100,"maxThrowHeight":5,"consumesEnergy":true},"hasPickup":true,"pickupModule":{"enabled":true,"pickupReach":1.3,"maxPower":250,"consumesEnergy":false,"allowPartialPower":false},"hasGrapple":true,"grappleModule":{"enabled":true,"grappleReach":1.3,"shoveImpulse":16,"breakoutDistanceRatio":1.4,"maxPower":1000,"consumesEnergy":true,"allowPartialPower":false},"hasClimbing":false,"hasHealth":true,"healthModule":{"enabled":true,"maxHp":100,"currentHp":100,"naturalHealRate":5,"joulesPerHp":25,"hpPerJoule":25,"maxPower":300,"consumesEnergy":true,"allowPartialPower":true},"hasConsume":true,"consumeModule":{"enabled":true,"consumptionSpeedMultiplier":1,"acceptedTags":["food"]},"hasLaser":true,"laserModule":{"enabled":true,"maxRange":15,"damageRate":50,"thickness":0.35,"maxPower":2000,"allowPartialPower":true},"hasMelee":true,"meleeModule":{"enabled":true,"impactForce":350,"maxPower":2000,"punchFrequency":4,"reach":1.2,"width":0.8,"allowPartialPower":true},"hasEnergyPool":true,"energyPool":{"enabled":true,"staminaCapacity":5000,"staminaRegenRate":500,"regenStaminaWhileUsingEnergy":true,"energyPoolCapacity":10000,"currentStamina":5000,"currentEnergy":10000,"muscleEfficiency":0.25,"infiniteEnergy":false,"debugAutoRefillOnEmpty":false},"hasWallEdgeAssist":true,"wallEdgeAssistModule":{"enabled":true,"hangDistance":0.1,"preventWalkOff":false},"hasDamageAuraModule":false,"hasDamageSolverModule":true,"damageSolverModule":{"enabled":true,"impactSusceptibility":1,"piercingMultiplier":1,"minShockThreshold":5,"selfImpactWeight":0},"hasBounce":true,"bounceMod":0.1,"verticalBounce":true,"bounceModule":{"enabled":true,"bounceMod":0.1,"verticalBounce":true},"hasRigidbody":true,"rigidbodyModule":{"enabled":true,"mass":1.1,"collisionMode":"dynamic","hasVerticalVelocity":true},"hasCollider":true,"colliderModule":{"enabled":true,"radius":0.44},"hasFriction":true,"frictionModule":{"enabled":true,"staticFrictionMod":2,"dynamicFrictionMod":2},"hasVerticalPosition":true,"verticalPositionModule":{"enabled":true,"z":0},"hasGravity":true,"gravityModule":{"enabled":true},"hasRollModule":false,"hasRollMovement":false,"hasLocomotionStance":false,"hasEnergyGrowth":false,"hasVomit":false,"hasZeroEnergyDeath":false,"hasFlight":false,"hasTelekinesis":false},"controlSchema":{"id":"hunter-mouse-drive","name":"Hunter (Mouse-Facing Forward Drive)","description":"Character faces the mouse. Right-click drives forward. Left hand stages abilities, left-click executes.","activeDevice":"keyboardMouse","stages":["none","laser","throw","melee"],"stageGroups":[{"name":"default","stages":["none","laser","throw","melee"]}],"keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},"rules":[{"id":"hunter-stage-laser","name":"Stage Laser (Q)","enabled":true,"priority":100,"trigger":{"device":"keyboard","code":"KeyQ","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser"}}},{"id":"hunter-stage-throw","name":"Stage Throw (E)","enabled":true,"priority":100,"trigger":{"device":"keyboard","code":"KeyE","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw"}}},{"id":"hunter-stage-melee","name":"Stage Melee Punch (F)","enabled":true,"priority":100,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"melee"}}},{"id":"hunter-item-primary","name":"Primary Item Ability (C)","enabled":true,"priority":95,"trigger":{"device":"keyboard","code":"KeyC","mode":"hold"},"condition":{"type":"holdingItemWithPrimaryAbility"},"action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"id":"hunter-jump","name":"Jump (Space)","enabled":true,"priority":90,"trigger":{"device":"keyboard","code":"Space","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"hunter-sprint","name":"Sprint (Shift)","enabled":true,"priority":85,"trigger":{"device":"keyboard","code":"ShiftLeft","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"holdSprint"}},{"id":"hunter-exec-laser","name":"Fire Laser (Staged)","enabled":true,"priority":80,"trigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"condition":{"type":"stagedActionIs","param":"laser"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"hunter-exec-melee","name":"Punch (Staged)","enabled":true,"priority":75,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"condition":{"type":"stagedActionIs","param":"melee"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"hunter-exec-throw","name":"Throw Held Object","enabled":true,"priority":70,"trigger":{"device":"mouse","code":"MouseLeft","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"hunter-exec-pickup","name":"Pick Up Object","enabled":true,"priority":60,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}}]},"gamepad":{"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"mode":"stickDirectionDriveButton","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"hold","requireCleanPress":false},"forwardTrigger":{"code":"GamepadRT"},"cursorSteerTrigger":{"code":"GamepadLB"},"cursorSteerMode":"toggleButton","rawDirectionWhileWalking":true},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"stick":"rightStick","controlMode":"freeCursor","activationMode":"always","activationTrigger":{"code":null,"requireCleanPress":false},"recenterTrigger":{"code":null,"requireCleanPress":true},"cursorSpeed":17,"maxDistance":0,"lockDistanceToMax":false,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"showBoostCircle":true,"defaultAimMode":"rawVector","modeToggleTrigger":{"code":"GamepadRS","requireCleanPress":true}},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"jump":{"code":"GamepadA","requireCleanPress":false},"requireCleanPress":false},{"type":"locomotionStance","id":"block-stance-gp","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"GamepadLB","requireCleanPress":true}},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"pickup":{"code":"GamepadX","requireCleanPress":true},"drop":{"code":"GamepadY","requireCleanPress":true},"swap":{"code":"GamepadB","requireCleanPress":true},"consume":{"code":"GamepadRB","requireCleanPress":false,"mode":"toggle"},"consumeMode":"toggle","fireWeapon":{"code":"GamepadRT","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"pickupAndConsume":{"code":"GamepadRB","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"mode":"chargeAndRelease","chargeTrigger":{"code":"GamepadRT","requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"throwOverrideTrigger":{"code":null,"requireCleanPress":false},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"punch":{"code":"GamepadB","requireCleanPress":true},"punchInMovementDirection":true},{"type":"vomit","id":"block-vomit-gp","name":"Throw Up","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"aimMode":"mouseWorldPos","fireTrigger":{"code":"GamepadRT","autoFireWhenAiming":false,"requireCleanPress":false},"powerLevel":{"source":"none","sensitivity":1}},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}],"hasCursorBlockMigrated":true,"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"}},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"aimThrow"}},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"}},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"pickup","intent":"dropItem"}}]},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[]}}},{"id":"prefab_fighter","name":"Fighter","icon":"🥊","archetype":{"id":"archetype_fighter","name":"Fighter","prefabId":"prefab_fighter","color":"#f43f5e","mass":1.4,"colliderRadius":0.48,"controlSchema":{"id":"gamepad-hybrid-cursor","name":"Gamepad Hybrid (Left-Stick Cursor Steer)","description":"Left stick walks normally. Holding LT (or aiming) dynamically switches left stick to steer an aiming reticle.","activeDevice":"gamepad","keyboardMouse":{"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"composite_4key","upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD"},"processor":{"type":"2d_vector","mode":"direct"},"target":"locomotion.moveVector"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":false,"claimOnFire":false},"target":"locomotion.jump"},{"id":"pipe-throw-aim","name":"Throw Aim Arc","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold"},"target":"throw.aim"},{"id":"pipe-throw-arc","name":"Throw Arc Height Modulation","enabled":true,"condition":"holdingItem","source":{"type":"1d_scalar","source":"mouseDeltaY"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"gateButton":{"device":"mouse","code":"MouseLeft","mode":"hold"},"autoCursorLock":true},"target":"throw.arcHeight"},{"id":"pipe-throw-fire","name":"Throw Fire Release","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"up","requireCleanPress":false,"claimOnFire":true},"target":"throw.fire"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["AltLeft"]},"processor":{"type":"button","triggerMode":"hold"},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.05,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false},"target":"laser.power"}],"channels":{"locomotion":{"mode":"directVector","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"directVector","moveForwardKey":"KeyW","strafeLeftKey":"KeyA","reverseKey":"KeyS","strafeRightKey":"KeyD"},"rules":[{"id":"kbm-laser-aim-alt","name":"Aim Laser (Alt + RMB)","enabled":true,"priority":110,"trigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"}},{"id":"kbm-laser-fire-alt","name":"Fire Laser (Alt + LMB)","enabled":true,"priority":105,"trigger":{"device":"mouse","code":"MouseLeft","chordModifiers":["AltLeft"],"mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"kbm-laser-fire","name":"Fire Laser (Staged)","enabled":true,"priority":100,"trigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"condition":{"type":"stagedActionIs","param":"laser"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"kbm-throw-aim-rmb","name":"Aim Throw Trajectory (RMB)","enabled":true,"priority":95,"trigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"aimThrow"}},{"id":"kbm-throw-release","name":"Throw Held Item (Release LMB)","enabled":true,"priority":90,"trigger":{"device":"mouse","code":"MouseLeft","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"kbm-melee-punch-alt","name":"Melee Punch (Alt + F)","enabled":true,"priority":88,"trigger":{"device":"keyboard","code":"KeyF","chordModifiers":["AltLeft"],"mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"kbm-melee-punch","name":"Melee Punch (F Key)","enabled":true,"priority":85,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"kbm-pickup-key-e","name":"Pick Up Object (E Key)","enabled":true,"priority":82,"trigger":{"device":"keyboard","code":"KeyE","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"kbm-pickup-click","name":"Pick Up Object (LMB Click)","enabled":true,"priority":80,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"kbm-item-primary","name":"Primary Item Ability (C Key)","enabled":true,"priority":70,"trigger":{"device":"keyboard","code":"KeyC","mode":"hold"},"condition":{"type":"holdingItemWithPrimaryAbility"},"action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"id":"kbm-jump","name":"Jump (Space)","enabled":true,"priority":60,"trigger":{"device":"keyboard","code":"Space","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"kbm-sprint","name":"Hold Sprint (Shift)","enabled":true,"priority":50,"trigger":{"device":"keyboard","code":"ShiftLeft","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"holdSprint"}},{"id":"kbm-drop","name":"Drop Item (Q Key)","enabled":true,"priority":40,"trigger":{"device":"keyboard","code":"KeyQ","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"pickup","intent":"dropItem"}}]},"gamepad":{"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"mode":"stickDirectionDriveButton","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"hold","requireCleanPress":false},"forwardTrigger":{"code":"GamepadRT"},"cursorSteerTrigger":{"code":"GamepadLB"},"cursorSteerMode":"toggleButton","rawDirectionWhileWalking":true},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"stick":"rightStick","controlMode":"freeCursor","activationMode":"always","activationTrigger":{"code":null,"requireCleanPress":false},"recenterTrigger":{"code":null,"requireCleanPress":true},"cursorSpeed":17,"maxDistance":0,"lockDistanceToMax":false,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"showBoostCircle":true},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"jump":{"code":"GamepadA","requireCleanPress":false},"requireCleanPress":false},{"type":"locomotionStance","id":"block-stance-gp","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"GamepadLB","requireCleanPress":true}},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"pickup":{"code":"GamepadX","requireCleanPress":true},"drop":{"code":"GamepadY","requireCleanPress":true},"swap":{"code":"GamepadB","requireCleanPress":true},"consume":{"code":"GamepadRB","requireCleanPress":false,"mode":"toggle"},"consumeMode":"toggle","fireWeapon":{"code":"GamepadRT","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"pickupAndConsume":{"code":"GamepadRB","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"mode":"chargeAndRelease","chargeTrigger":{"code":"GamepadRT","requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"throwOverrideTrigger":{"code":null,"requireCleanPress":false},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"punch":{"code":"GamepadB","requireCleanPress":true},"punchInMovementDirection":true},{"type":"vomit","id":"block-vomit-gp","name":"Throw Up","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"aimMode":"mouseWorldPos","fireTrigger":{"code":"GamepadRT","autoFireWhenAiming":false,"requireCleanPress":false},"powerLevel":{"source":"none","sensitivity":1}},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}],"hasCursorBlockMigrated":true,"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"}},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"aimThrow"}},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"}},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"pickup","intent":"dropItem"}}]},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[]}},"hasWalking":true,"walkingModule":{"enabled":true,"maxWalkForce":35,"maxWalkSpeed":5.2,"sprintSpeed":8.06,"canSprint":true,"walkInAir":true,"walkConsumesEnergy":false,"walkAllowPartialPower":false,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"maxWalkPower":300,"maxSprintPower":500,"airFriction":1},"hasJump":true,"jumpModule":{"enabled":true,"jumpImpulse":18.5,"maxInitialSpeed":9.67,"jumpPowerCapacity":1200,"jumpConsumesEnergy":true,"jumpAllowPartialPower":true,"jumpRequireNonPositiveVelocity":true},"hasThrow":true,"throwModule":{"enabled":true,"throwForce":100,"throwPowerCapacity":1000,"maxPower":1000,"maxThrowSpeed":100,"maxThrowHeight":5,"consumesEnergy":true},"hasPickup":true,"pickupModule":{"enabled":true,"pickupReach":1.3,"maxPower":250,"consumesEnergy":false,"allowPartialPower":false},"hasGrapple":true,"grappleModule":{"enabled":true,"grappleReach":1.3,"shoveImpulse":16,"breakoutDistanceRatio":1.4,"maxPower":1000,"consumesEnergy":true,"allowPartialPower":false},"hasClimbing":false,"hasHealth":true,"healthModule":{"enabled":true,"maxHp":100,"currentHp":100,"naturalHealRate":5,"joulesPerHp":25,"hpPerJoule":25,"maxPower":300,"consumesEnergy":true,"allowPartialPower":true},"hasConsume":true,"consumeModule":{"enabled":true,"consumptionSpeedMultiplier":1,"acceptedTags":["food"]},"hasLaser":true,"laserModule":{"enabled":true,"maxRange":15,"damageRate":50,"thickness":0.35,"maxPower":2000,"allowPartialPower":true},"hasMelee":true,"meleeModule":{"enabled":true,"impactForce":350,"maxPower":2000,"punchFrequency":4,"reach":1.2,"width":0.8,"allowPartialPower":true},"hasEnergyPool":true,"energyPool":{"enabled":true,"staminaCapacity":5000,"staminaRegenRate":500,"regenStaminaWhileUsingEnergy":true,"energyPoolCapacity":10000,"currentStamina":5000,"currentEnergy":10000,"muscleEfficiency":0.25,"infiniteEnergy":false,"debugAutoRefillOnEmpty":false},"hasWallEdgeAssist":true,"wallEdgeAssistModule":{"enabled":true,"hangDistance":0.1,"preventWalkOff":false},"hasDamageAuraModule":false,"hasDamageSolverModule":true,"damageSolverModule":{"enabled":true,"impactSusceptibility":1,"piercingMultiplier":1,"minShockThreshold":5,"selfImpactWeight":0},"hasBounce":true,"bounceMod":0.1,"verticalBounce":true,"bounceModule":{"enabled":true,"bounceMod":0.1,"verticalBounce":true},"hasRigidbody":true,"rigidbodyModule":{"enabled":true,"mass":1.4,"collisionMode":"dynamic","hasVerticalVelocity":true},"hasCollider":true,"colliderModule":{"enabled":true,"radius":0.48},"hasFriction":true,"frictionModule":{"enabled":true,"staticFrictionMod":2,"dynamicFrictionMod":2},"hasVerticalPosition":true,"verticalPositionModule":{"enabled":true,"z":0},"hasGravity":true,"gravityModule":{"enabled":true},"hasRollModule":false,"hasRollMovement":false,"hasLocomotionStance":false,"hasEnergyGrowth":false,"hasVomit":false,"hasZeroEnergyDeath":false,"hasFlight":false,"hasTelekinesis":false},"controlSchema":{"id":"gamepad-hybrid-cursor","name":"Gamepad Hybrid (Left-Stick Cursor Steer)","description":"Left stick walks normally. Holding LT (or aiming) dynamically switches left stick to steer an aiming reticle.","activeDevice":"gamepad","keyboardMouse":{"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"composite_4key","upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD"},"processor":{"type":"2d_vector","mode":"direct"},"target":"locomotion.moveVector"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":false,"claimOnFire":false},"target":"locomotion.jump"},{"id":"pipe-throw-aim","name":"Throw Aim Arc","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold"},"target":"throw.aim"},{"id":"pipe-throw-arc","name":"Throw Arc Height Modulation","enabled":true,"condition":"holdingItem","source":{"type":"1d_scalar","source":"mouseDeltaY"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"gateButton":{"device":"mouse","code":"MouseLeft","mode":"hold"},"autoCursorLock":true},"target":"throw.arcHeight"},{"id":"pipe-throw-fire","name":"Throw Fire Release","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"up","requireCleanPress":false,"claimOnFire":true},"target":"throw.fire"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["AltLeft"]},"processor":{"type":"button","triggerMode":"hold"},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.05,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false},"target":"laser.power"}],"channels":{"locomotion":{"mode":"directVector","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"directVector","moveForwardKey":"KeyW","strafeLeftKey":"KeyA","reverseKey":"KeyS","strafeRightKey":"KeyD"},"rules":[{"id":"kbm-laser-aim-alt","name":"Aim Laser (Alt + RMB)","enabled":true,"priority":110,"trigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"}},{"id":"kbm-laser-fire-alt","name":"Fire Laser (Alt + LMB)","enabled":true,"priority":105,"trigger":{"device":"mouse","code":"MouseLeft","chordModifiers":["AltLeft"],"mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"kbm-laser-fire","name":"Fire Laser (Staged)","enabled":true,"priority":100,"trigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"condition":{"type":"stagedActionIs","param":"laser"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"kbm-throw-aim-rmb","name":"Aim Throw Trajectory (RMB)","enabled":true,"priority":95,"trigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"aimThrow"}},{"id":"kbm-throw-release","name":"Throw Held Item (Release LMB)","enabled":true,"priority":90,"trigger":{"device":"mouse","code":"MouseLeft","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"kbm-melee-punch-alt","name":"Melee Punch (Alt + F)","enabled":true,"priority":88,"trigger":{"device":"keyboard","code":"KeyF","chordModifiers":["AltLeft"],"mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"kbm-melee-punch","name":"Melee Punch (F Key)","enabled":true,"priority":85,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"kbm-pickup-key-e","name":"Pick Up Object (E Key)","enabled":true,"priority":82,"trigger":{"device":"keyboard","code":"KeyE","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"kbm-pickup-click","name":"Pick Up Object (LMB Click)","enabled":true,"priority":80,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"kbm-item-primary","name":"Primary Item Ability (C Key)","enabled":true,"priority":70,"trigger":{"device":"keyboard","code":"KeyC","mode":"hold"},"condition":{"type":"holdingItemWithPrimaryAbility"},"action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"id":"kbm-jump","name":"Jump (Space)","enabled":true,"priority":60,"trigger":{"device":"keyboard","code":"Space","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"kbm-sprint","name":"Hold Sprint (Shift)","enabled":true,"priority":50,"trigger":{"device":"keyboard","code":"ShiftLeft","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"holdSprint"}},{"id":"kbm-drop","name":"Drop Item (Q Key)","enabled":true,"priority":40,"trigger":{"device":"keyboard","code":"KeyQ","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"pickup","intent":"dropItem"}}]},"gamepad":{"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"mode":"stickDirectionDriveButton","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"sprint":{"code":"GamepadLS","mode":"hold","requireCleanPress":false},"forwardTrigger":{"code":"GamepadRT"},"cursorSteerTrigger":{"code":"GamepadLB"},"cursorSteerMode":"toggleButton","rawDirectionWhileWalking":true},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"stick":"rightStick","controlMode":"freeCursor","activationMode":"always","activationTrigger":{"code":null,"requireCleanPress":false},"recenterTrigger":{"code":null,"requireCleanPress":true},"cursorSpeed":17,"maxDistance":0,"lockDistanceToMax":false,"followCharacter":false,"speedBoostEnabled":true,"speedBoostThreshold":0.8,"speedBoostMultiplier":2,"showBoostCircle":true,"defaultAimMode":"rawVector","modeToggleTrigger":{"code":"GamepadRS","requireCleanPress":true}},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"jump":{"code":"GamepadA","requireCleanPress":false},"requireCleanPress":false},{"type":"locomotionStance","id":"block-stance-gp","name":"Locomotion Stance Switcher","enabled":true,"cycleTrigger":{"code":"GamepadLB","requireCleanPress":true}},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"pickup":{"code":"GamepadX","requireCleanPress":true},"drop":{"code":"GamepadY","requireCleanPress":true},"swap":{"code":"GamepadB","requireCleanPress":true},"consume":{"code":"GamepadRB","requireCleanPress":false,"mode":"toggle"},"consumeMode":"toggle","fireWeapon":{"code":"GamepadRT","requireCleanPress":false},"swapRequiresHolding":false,"triggerPickupWhenEmptyHanded":true,"pickupAndConsume":{"code":"GamepadRB","requireCleanPress":true},"pickupAndConsumeWhenEmpty":true},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"mode":"chargeAndRelease","chargeTrigger":{"code":"GamepadRT","requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"throwOverrideTrigger":{"code":null,"requireCleanPress":false},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"punch":{"code":"GamepadB","requireCleanPress":true},"punchInMovementDirection":true},{"type":"vomit","id":"block-vomit-gp","name":"Throw Up","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"aimMode":"mouseWorldPos","fireTrigger":{"code":"GamepadRT","autoFireWhenAiming":false,"requireCleanPress":false},"powerLevel":{"source":"none","sensitivity":1}},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"mode":"fromMovement"}],"hasCursorBlockMigrated":true,"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"}},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"}},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"aimThrow"}},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throw","intent":"releaseThrow"}},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"pickup","intent":"pickupReach"}},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"}},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"}},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"}},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"pickup","intent":"dropItem"}}]},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[]}}},{"id":"prefab_grower_character","name":"Bulker","icon":"🦖","archetype":{"id":"grower_archetype","name":"Bulker","prefabId":"prefab_grower_character","color":"#10b981","mass":1.4,"colliderRadius":0.44,"controlSchema":{"id":"grower-controls","name":"Bulker (Cloned Goat + Throw Up)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"walkSprint","id":"block-walk","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"vomit","id":"block-vomit","name":"Throw Up / Vomit","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"MouseLeft","gateButtons":["AltLeft"],"requireCleanPress":true},"aimTrigger":{"code":"AltLeft","requireCleanPress":false},"fireTrigger":{"code":"MouseLeft","requireCleanPress":true},"quickTrigger":{"code":"MouseLeft","gateButtons":["AltLeft"],"requireCleanPress":true},"cancelTrigger":{"code":"KeyX","requireCleanPress":true},"arcModulation":{"source":"mouseDeltaY","autoCursorLock":true,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"triggerMargin":0.15}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"vomit","id":"block-vomit-gp","name":"Throw Up / Vomit","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","gateButtons":["GamepadLB"],"requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"aimInputModeOverride":"cursor","cursorPresetId":"cursor_precision"}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]},"hasWalking":true,"walkingModule":{"enabled":true,"maxWalkForce":42,"maxWalkSpeed":5,"sprintSpeed":7.8,"canSprint":true,"walkInAir":true,"walkConsumesEnergy":false,"walkAllowPartialPower":false,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"maxWalkPower":350,"maxSprintPower":650,"airFriction":1},"hasJump":true,"jumpModule":{"enabled":true,"jumpImpulse":22,"maxInitialSpeed":9.8,"jumpPowerCapacity":1200,"jumpConsumesEnergy":true,"jumpAllowPartialPower":false,"jumpRequireNonPositiveVelocity":true},"hasThrow":true,"throwModule":{"enabled":true,"throwForce":36,"throwPowerCapacity":1100,"maxPower":1100,"maxThrowSpeed":36,"maxThrowHeight":5,"consumesEnergy":true},"hasPickup":true,"pickupModule":{"enabled":true,"pickupReach":1.35,"maxPower":300,"consumesEnergy":false,"allowPartialPower":false},"hasGrapple":true,"grappleModule":{"enabled":true,"grappleReach":1.35,"shoveImpulse":20,"breakoutDistanceRatio":1.45,"maxPower":1100,"consumesEnergy":true,"allowPartialPower":false},"hasClimbing":false,"hasHealth":true,"healthModule":{"enabled":true,"maxHp":115,"currentHp":115,"naturalHealRate":3,"joulesPerHp":60,"hpPerJoule":60,"maxPower":500,"consumesEnergy":true,"allowPartialPower":true},"hasConsume":true,"consumeModule":{"enabled":true,"consumptionSpeedMultiplier":3,"acceptedTags":["food"]},"hasLaser":false,"hasMelee":true,"meleeModule":{"enabled":true,"impactForce":135,"maxPower":750,"punchFrequency":2.4,"reach":1.25,"width":0.9,"allowPartialPower":true},"hasEnergyPool":true,"energyPool":{"enabled":true,"staminaCapacity":11000,"staminaRegenRate":1100,"regenStaminaWhileUsingEnergy":true,"energyPoolCapacity":42000,"currentStamina":11000,"currentEnergy":12133,"muscleEfficiency":0.25,"infiniteEnergy":false,"debugAutoRefillOnEmpty":false},"hasWallEdgeAssist":true,"wallEdgeAssistModule":{"enabled":true,"hangDistance":0.1,"preventWalkOff":false},"hasDamageAuraModule":false,"hasDamageSolverModule":true,"damageSolverModule":{"enabled":true,"impactSusceptibility":0.85,"piercingMultiplier":0.9,"minShockThreshold":5,"selfImpactWeight":0},"hasBounce":true,"bounceMod":0.2,"verticalBounce":false,"bounceModule":{"enabled":true,"bounceMod":0.2,"verticalBounce":false},"hasRigidbody":true,"rigidbodyModule":{"enabled":true,"mass":1.4,"collisionMode":"dynamic","hasVerticalVelocity":true},"hasCollider":true,"colliderModule":{"enabled":true,"radius":0.44},"hasFriction":true,"frictionModule":{"enabled":true,"staticFrictionMod":2,"dynamicFrictionMod":2},"hasVerticalPosition":true,"verticalPositionModule":{"enabled":true,"z":0},"hasGravity":true,"gravityModule":{"enabled":true},"hasRollModule":false,"hasRollMovement":false,"hasLocomotionStance":false,"hasEnergyGrowth":true,"energyGrowthModule":{"enabled":true,"minScaleMultiplier":0.5,"maxScaleMultiplier":2.75,"startingScaleMultiplier":1.15,"scaleMass":true,"scaleCollider":true,"scaleSprite":true,"autoScaleReachWithCollider":true,"baseValues":{"mass":1.4,"colliderRadius":0.44,"pickupReach":1.35,"grappleReach":1.35,"grapple.shoveImpulse":20,"walk.maxWalkForce":42,"walk.maxWalkSpeed":5,"walk.maxSprintSpeed":7.8,"walk.maxWalkPower":350,"walk.maxSprintPower":650,"jump.jumpStrength":22,"jump.maxPower":1200,"throw.maxPower":1100,"throw.maxThrowSpeed":36,"melee.maxForce":135,"melee.maxPower":750,"melee.reach":1.25,"melee.width":0.9,"health.maxHealth":115,"stamina.maxStamina":11000,"stamina.regenRate":1100,"vomit.energyPerGlob":2200,"vomit.launchSpeed":15,"consume.speedMult":3},"scaledProperties":[{"propertyKey":"walk.maxWalkForce","key":"walk.maxWalkForce","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"walk.maxWalkPower","key":"walk.maxWalkPower","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"walk.maxSprintPower","key":"walk.maxSprintPower","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"jump.jumpStrength","key":"jump.jumpStrength","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"jump.maxPower","key":"jump.maxPower","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"throw.maxPower","key":"throw.maxPower","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"grapple.shoveImpulse","key":"grapple.shoveImpulse","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"melee.maxForce","key":"melee.maxForce","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"melee.maxPower","key":"melee.maxPower","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"melee.reach","key":"melee.reach","enabled":true,"curveMode":"cbrt","curve":"cbrt","rateMultiplier":1,"customExponent":1},{"propertyKey":"melee.width","key":"melee.width","enabled":true,"curveMode":"cbrt","curve":"cbrt","rateMultiplier":1,"customExponent":1},{"propertyKey":"health.maxHealth","key":"health.maxHealth","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"stamina.maxStamina","key":"stamina.maxStamina","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"stamina.regenRate","key":"stamina.regenRate","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"vomit.energyPerGlob","key":"vomit.energyPerGlob","enabled":true,"curveMode":"cross_section","curve":"cross_section","rateMultiplier":1,"customExponent":0.67},{"propertyKey":"consume.speedMult","key":"consume.speedMult","enabled":true,"curveMode":"cbrt","curve":"cbrt","rateMultiplier":1,"customExponent":1}]},"hasVomit":true,"vomitModule":{"enabled":true,"energyPerGlob":2200,"minRemainingEnergyFloor":500,"launchSpeed":15,"launchVerticalSpeed":5,"cooldownSeconds":0.3,"recoilMultiplier":1.35,"globColor":"#84cc16","consumableTag":"food","consumeRateWatts":1800},"hasZeroEnergyDeath":false,"hasFlight":false,"hasTelekinesis":false},"controlSchema":{"id":"grower-controls","name":"Bulker (Cloned Goat + Throw Up)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"walkSprint","id":"block-walk","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"vomit","id":"block-vomit","name":"Throw Up / Vomit","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"MouseLeft","gateButtons":["AltLeft"],"requireCleanPress":true},"aimTrigger":{"code":"AltLeft","requireCleanPress":false},"fireTrigger":{"code":"MouseLeft","requireCleanPress":true},"quickTrigger":{"code":"MouseLeft","gateButtons":["AltLeft"],"requireCleanPress":true},"cancelTrigger":{"code":"KeyX","requireCleanPress":true},"arcModulation":{"source":"mouseDeltaY","autoCursorLock":true,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"triggerMargin":0.15}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"walkSprint","id":"block-walk-gp","name":"Walk & Sprint","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"jump","id":"block-jump-gp","name":"Jump","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"vomit","id":"block-vomit-gp","name":"Throw Up / Vomit","enabled":true,"mode":"holdAndRelease","chargeTrigger":{"code":"GamepadRT","gateButtons":["GamepadLB"],"requireCleanPress":true},"aimTrigger":{"code":"GamepadLT","requireCleanPress":false},"fireTrigger":{"code":"GamepadRT","requireCleanPress":true},"quickTrigger":{"code":"GamepadRT","gateButtons":["GamepadLT"],"requireCleanPress":true},"cancelTrigger":{"code":null,"requireCleanPress":true},"triggerMargin":0.15,"arcModulation":{"source":"none","autoCursorLock":false,"sensitivity":0.005},"enableProximityCancel":true,"cancelRadius":1.5,"aimInputModeOverride":"cursor","cursorPresetId":"cursor_precision"}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]}},{"id":"prefab_flyer_character","name":"Telepath Hummingbird","icon":"🦅","archetype":{"id":"archetype_flyer_character","name":"Telepath Hummingbird","prefabId":"prefab_flyer_character","color":"#a855f7","mass":0.65,"colliderRadius":0.36,"controlSchema":{"id":"default","name":"Default (Action Context)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"flight","id":"block-flight-mwoxacm7","name":"Flight & Glide","enabled":true,"mode":"wasd","moveKeys":{"upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD","requireCleanPress":false},"forwardTrigger":{"code":"MouseRight","requireCleanPress":false},"reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","ascendTrigger":{"code":"Space","requireCleanPress":false},"descendTrigger":{"code":"ShiftLeft","requireCleanPress":false},"flightToggleTrigger":{"code":"Space","requireCleanPress":true},"requireCleanAscendPress":false,"faceFlightDirection":true,"altitudeMode":"fixedSurfaceOffset","coastHeight":1.5},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"telekinesis","id":"block-telekinesis-mx625fxm","name":"Telekinesis & Object Control","enabled":true,"objectControlTrigger":{"code":null,"requireCleanPress":false},"elevationControlTrigger":{"code":"MouseRight","requireCleanPress":false},"grabTrigger":{"code":null,"requireCleanPress":true},"releaseTrigger":{"code":null,"requireCleanPress":true},"flingTrigger":{"code":null,"requireCleanPress":true},"faceHeldObject":true,"elevationMode":"fixedSurfaceOffset","floatHeight":1.5,"floatActivationMode":"hold"}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"flight","id":"block-flight-mwoxcgu7","name":"Flight & Glide","enabled":true,"mode":"analogStick","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"forwardTrigger":{"code":"GamepadLT","requireCleanPress":false},"ascendTrigger":{"code":"GamepadA","requireCleanPress":false},"descendTrigger":{"code":"GamepadX","requireCleanPress":false},"flightToggleTrigger":{"code":"GamepadA","requireCleanPress":true},"requireCleanAscendPress":false,"faceFlightDirection":true,"reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","altitudeMode":"fixedSurfaceOffset","coastHeight":1.5},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"telekinesis","id":"block-telekinesis-mwoxiqyc","name":"Telekinesis & Object Control","enabled":true,"objectControlTrigger":{"code":null,"requireCleanPress":false},"elevationControlTrigger":{"code":"GamepadLB","requireCleanPress":false},"grabTrigger":{"code":null,"requireCleanPress":true},"releaseTrigger":{"code":null,"requireCleanPress":true},"flingTrigger":{"code":null,"requireCleanPress":true},"faceHeldObject":true,"elevationMode":"fixedSurfaceOffset","floatHeight":1.5,"floatActivationMode":"hold","aimInputModeOverride":"cursor","objectAimModeOverride":"inherit","cursorPresetId":"cursor_precision"}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]},"hasWalking":true,"walkingModule":{"enabled":false,"maxWalkForce":35,"maxWalkSpeed":4.5,"sprintSpeed":8.06,"canSprint":true,"walkInAir":false,"walkConsumesEnergy":true,"walkAllowPartialPower":false,"sprintConsumesEnergy":true,"sprintAllowPartialPower":true,"maxWalkPower":300,"maxSprintPower":500,"airFriction":1},"hasJump":false,"hasThrow":true,"throwModule":{"enabled":true,"throwForce":38,"throwPowerCapacity":1100,"maxPower":1100,"maxThrowSpeed":38,"maxThrowHeight":5,"consumesEnergy":true},"hasPickup":false,"hasGrapple":false,"hasClimbing":false,"hasHealth":true,"healthModule":{"enabled":true,"maxHp":85,"currentHp":85,"naturalHealRate":2,"joulesPerHp":75,"hpPerJoule":75,"maxPower":350,"consumesEnergy":true,"allowPartialPower":true},"hasConsume":true,"consumeModule":{"enabled":true,"consumptionSpeedMultiplier":1.5,"acceptedTags":["food"]},"hasLaser":false,"hasMelee":true,"meleeModule":{"enabled":false,"impactForce":350,"maxPower":2000,"punchFrequency":4,"reach":1.2,"width":0.8,"allowPartialPower":true},"hasEnergyPool":true,"energyPool":{"enabled":true,"staminaCapacity":18000,"staminaRegenRate":3000,"regenStaminaWhileUsingEnergy":true,"energyPoolCapacity":48000,"currentStamina":18000,"currentEnergy":48000,"muscleEfficiency":0.25,"infiniteEnergy":false,"debugAutoRefillOnEmpty":false},"hasWallEdgeAssist":true,"wallEdgeAssistModule":{"enabled":true,"hangDistance":0.1,"preventWalkOff":false},"hasDamageAuraModule":false,"hasDamageSolverModule":true,"damageSolverModule":{"enabled":true,"impactSusceptibility":1.05,"piercingMultiplier":1.05,"minShockThreshold":3,"selfImpactWeight":0},"hasBounce":true,"bounceMod":0.15,"verticalBounce":true,"bounceModule":{"enabled":true,"bounceMod":0.15,"verticalBounce":true},"hasRigidbody":true,"rigidbodyModule":{"enabled":true,"mass":0.65,"collisionMode":"dynamic","hasVerticalVelocity":true},"hasCollider":true,"colliderModule":{"enabled":true,"radius":0.36},"hasFriction":true,"frictionModule":{"enabled":true,"staticFrictionMod":2,"dynamicFrictionMod":2},"hasVerticalPosition":true,"verticalPositionModule":{"enabled":true,"z":0},"hasGravity":true,"gravityModule":{"enabled":true},"hasRollModule":false,"hasRollMovement":false,"hasLocomotionStance":false,"hasEnergyGrowth":false,"hasVomit":false,"hasZeroEnergyDeath":true,"zeroEnergyDeathModule":{"enabled":true},"hasFlight":true,"flightModule":{"enabled":true,"maxPower":2800,"maxHorizontalSpeed":9.5,"maxAscentSpeed":6.2,"maxSinkSpeed":6.5,"maxFlightAltitude":5.5,"groundAnchorRange":5.5,"stability":0.92,"consumesEnergy":true,"allowPartialPower":true},"hasTelekinesis":true,"telekinesisModule":{"enabled":true,"maxPower":2800,"telekinesisReach":7.5,"maxMoveSpeed":13.5,"holdHoverHeight":0.65,"groundAnchorRange":5.5,"stability":0.9,"consumesEnergy":true,"allowPartialPower":true}},"controlSchema":{"id":"default","name":"Default (Action Context)","description":"Standard twin-stick and WASD setup with smart contextual action triggers.","activeDevice":"keyboardMouse","keyboardMouse":{"aiming":{"mode":"faceMouseCursor"},"locomotion":{"mode":"forwardFacingDrive","forwardTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"}},"rules":[{"id":"rule-mvutadk33p6","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutadk3","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingPlainObject"}],"condition":{"type":"holdingPlainObject"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvutfwetv21","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"throw","stageGroup":"action"},{"type":"tagPressed","param":"tag-kbm-ffc1ts"}],"condition":{"type":"stagedActionIs","param":"throw","stageGroup":"action"},"actions":[{"moduleId":"throw","intent":"releaseThrow"}],"action":{"moduleId":"throw","intent":"releaseThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"releaseThrow"}}],"children":[]},{"id":"rule-mvutbcys4cb","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvutbcys","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagHeld","param":"tag-kbm-ffc1ts"},"actions":[],"body":[{"type":"nestedThread","threadId":"subthread-mvutc9vqisq","rules":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"stagedActionIs","param":"laser","stageGroup":"action"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"itemAbility","stageGroup":"action"}]}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"},{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"itemAbility","group":"action"}}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"},{"type":"group","op":"or","conditions":[{"type":"stagedActionIs","param":"none","stageGroup":"action"},{"type":"stagedActionIs","param":"grab","stageGroup":"action"}]}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"},{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"grab","group":"action"}}}],"children":[]}]}],"children":[{"id":"rule-mvutd4mgd4n","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"stagedActionIs","param":"laser"}],"condition":{"type":"stagedActionIs","param":"laser"},"actions":[{"moduleId":"laser","intent":"fireLaser"}],"action":{"moduleId":"laser","intent":"fireLaser"},"body":[{"type":"action","action":{"moduleId":"laser","intent":"fireLaser"}}],"children":[]},{"id":"rule-mvutdcii7fj","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"holdingItemWithPrimaryAbility"}],"condition":{"type":"holdingItemWithPrimaryAbility"},"actions":[{"moduleId":"heldItem","intent":"primaryItemAbility"}],"action":{"moduleId":"heldItem","intent":"primaryItemAbility"},"body":[{"type":"action","action":{"moduleId":"heldItem","intent":"primaryItemAbility"}}],"children":[]},{"id":"rule-mvutegn9ot6","name":"Action Branch","enabled":true,"priority":50,"threadId":"subthread-mvutc9vqisq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"emptyHanded"}],"condition":{"type":"emptyHanded"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]}]},{"id":"rule-mvuxjb3jumc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuxjb3j","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-ffc1ts"}],"condition":{"type":"tagReleased","param":"tag-kbm-ffc1ts"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyuaktqyz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyuakt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-scjxrr"}],"condition":{"type":"tagHeld","param":"tag-kbm-scjxrr"},"actions":[{"moduleId":"locomotion","intent":"jump"}],"action":{"moduleId":"locomotion","intent":"jump"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"jump"}}],"children":[]},{"id":"rule-mvuyukiqe8r","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyukiq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-i3csb0"}],"condition":{"type":"tagPressed","param":"tag-kbm-i3csb0"},"actions":[{"moduleId":"melee","intent":"punch"}],"action":{"moduleId":"melee","intent":"punch"},"body":[{"type":"action","action":{"moduleId":"melee","intent":"punch"}}],"children":[]},{"id":"rule-mvuyutgqxj8","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-mxj04b"}],"condition":{"type":"tagHeld","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},{"moduleId":"laser","intent":"aimLaser"}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"laser","group":"action"}}},{"type":"action","action":{"moduleId":"laser","intent":"aimLaser"}}],"children":[]},{"id":"rule-mvuz1v84zsz","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyutgq","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-mxj04b"},{"type":"stagedActionIs","param":"laser","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-mxj04b"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuyy7gta43","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-5ftccu"}],"condition":{"type":"tagHeld","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"throw","intent":"aimThrow"},{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}],"action":{"moduleId":"throw","intent":"aimThrow"},"body":[{"type":"action","action":{"moduleId":"throw","intent":"aimThrow"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"throw","group":"action"}}}],"children":[]},{"id":"rule-mvuyzn14ezj","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuyy7gt","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-5ftccu"},{"type":"stagedActionIs","param":"throw","stageGroup":"action"}],"condition":{"type":"tagReleased","param":"tag-kbm-5ftccu"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"stage":"none","group":"action"}}}],"children":[]},{"id":"rule-mvuz2yjunae","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz2yju","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-6o3l7h"}],"condition":{"type":"tagHeld","param":"tag-kbm-6o3l7h"},"actions":[{"moduleId":"locomotion","intent":"holdSprint"}],"action":{"moduleId":"locomotion","intent":"holdSprint"},"body":[{"type":"action","action":{"moduleId":"locomotion","intent":"holdSprint"}}],"children":[]},{"id":"rule-mvuz5lavrjc","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz5lav","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"emptyHanded"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"pickupReach"}],"action":{"moduleId":"pickup","intent":"pickupReach"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"pickupReach"}}],"children":[]},{"id":"rule-mvuz7b3sp8t","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz7b3s","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagHeld","param":"tag-kbm-tn6irx"},{"type":"holdingObject"},{"type":"targetInReach"},{"type":"stagedActionIs","stageGroup":"interact","param":"none"}],"condition":{"type":"tagHeld","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"pickup","intent":"swap"},{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}],"action":{"moduleId":"pickup","intent":"swap"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"swap"}},{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"dirty"}}}],"children":[]},{"id":"rule-mvuz63kzy0m","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvuz63kz","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagPressed","param":"tag-kbm-5j0zp9"}],"condition":{"type":"tagPressed","param":"tag-kbm-5j0zp9"},"actions":[{"moduleId":"pickup","intent":"dropItem"}],"action":{"moduleId":"pickup","intent":"dropItem"},"body":[{"type":"action","action":{"moduleId":"pickup","intent":"dropItem"}}],"children":[]},{"id":"rule-mvv00aqr8yr","name":"Action Branch","enabled":true,"priority":50,"threadId":"thread-mvv00aqr","trigger":{"device":"keyboard","code":"Always","mode":"hold"},"conditions":[{"type":"tagReleased","param":"tag-kbm-tn6irx"}],"condition":{"type":"tagReleased","param":"tag-kbm-tn6irx"},"actions":[{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}],"action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}},"body":[{"type":"action","action":{"moduleId":"staging","intent":"setStage","args":{"group":"interact","stage":"none"}}}],"children":[]}],"tags":[{"id":"tag-kbm-ffc1ts","name":"Action","trigger":{"device":"mouse","code":"MouseRight","mode":"hold"}},{"id":"tag-kbm-5j0zp9","name":"Drop Item","trigger":{"device":"keyboard","code":"KeyQ","mode":"press"}},{"id":"tag-kbm-5ftccu","name":" Throw Mode","trigger":{"device":"keyboard","code":"KeyA","mode":"hold"}},{"id":"tag-kbm-tn6irx","name":"Interact","trigger":{"device":"keyboard","code":"KeyF","mode":"press"}},{"id":"tag-kbm-scjxrr","name":"Jump","trigger":{"device":"keyboard","code":"Space","mode":"hold"}},{"id":"tag-kbm-6o3l7h","name":"Sprint","trigger":{"device":"keyboard","code":"ShiftLeft","mode":"press"}},{"id":"tag-kbm-i3csb0","name":"Melee","trigger":{"device":"keyboard","code":"KeyD","mode":"press"}},{"id":"tag-kbm-mxj04b","name":"Laser","trigger":{"device":"keyboard","code":"KeyS","mode":"press"}}],"channels":{"locomotion":{"mode":"forwardFacingDrive","upKeys":["KeyW","ArrowUp"],"downKeys":["KeyS","ArrowDown"],"leftKeys":["KeyA","ArrowLeft"],"rightKeys":["KeyD","ArrowRight"],"sprintKey":"ShiftLeft","sprintMode":"hold","jumpKey":"Space"},"aiming":{"mode":"faceMouseCursor","rawMouseDragEnabled":true},"interaction":{"enabled":true,"trigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"claimPolicy":"requireCleanPress","allowSwapWhenHolding":true},"throw":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"press"},"fireOnReleaseAim":false,"arcModulationSource":"mouseDragY","arcDragHoldThresholdMs":200,"claimPolicy":"requireCleanPress"},"consume":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyE","mode":"hold"},"claimPolicy":"requireCleanPress"},"melee":{"enabled":true,"trigger":{"device":"keyboard","code":"KeyF","mode":"press"},"claimPolicy":"requireCleanPress"},"laser":{"enabled":true,"aimTrigger":{"device":"mouse","code":"MouseRight","chordModifiers":["AltLeft"],"mode":"hold"},"fireTrigger":{"device":"mouse","code":"MouseLeft","mode":"hold"},"powerModulationSource":"mouseWheel"}},"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}],"blocks":[{"type":"flight","id":"block-flight-mwoxacm7","name":"Flight & Glide","enabled":true,"mode":"wasd","moveKeys":{"upKey":"KeyW","downKey":"KeyS","leftKey":"KeyA","rightKey":"KeyD","requireCleanPress":false},"forwardTrigger":{"code":"MouseRight","requireCleanPress":false},"reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","ascendTrigger":{"code":"Space","requireCleanPress":false},"descendTrigger":{"code":"ShiftLeft","requireCleanPress":false},"flightToggleTrigger":{"code":"Space","requireCleanPress":true},"requireCleanAscendPress":false,"faceFlightDirection":true,"altitudeMode":"fixedSurfaceOffset","coastHeight":1.5},{"type":"itemInteraction","id":"block-items","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"telekinesis","id":"block-telekinesis-mx625fxm","name":"Telekinesis & Object Control","enabled":true,"objectControlTrigger":{"code":null,"requireCleanPress":false},"elevationControlTrigger":{"code":"MouseRight","requireCleanPress":false},"grabTrigger":{"code":null,"requireCleanPress":true},"releaseTrigger":{"code":null,"requireCleanPress":true},"flingTrigger":{"code":null,"requireCleanPress":true},"faceHeldObject":true,"elevationMode":"fixedSurfaceOffset","floatHeight":1.5,"floatActivationMode":"hold"}]},"gamepad":{"leftStick":{"primaryMode":"directLocomotion","dynamicOverride":{"triggerCondition":"whenLtHeld","overrideMode":"cursorSteer"},"cursorSteerSpeed":14,"cursorClampRadius":7.5},"rightStick":{"mode":"twinStickAim"},"rules":[{"id":"pad-laser-aim-lt","name":"Aim Laser (LT)","enabled":true,"priority":105,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"aimLaser"},"tagId":"tag-pad-qq9kph"},{"id":"pad-laser-fire","name":"Fire Laser (RT)","enabled":true,"priority":100,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"},"condition":{"type":"always"},"action":{"moduleId":"laser","intent":"fireLaser"},"tagId":"tag-pad-yg4ita"},{"id":"pad-throw-aim-lt","name":"Aim Throw Trajectory (LT)","enabled":true,"priority":95,"trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"aimThrow"},"tagId":"tag-pad-qq9kph"},{"id":"pad-throw-release","name":"Throw Held Item (RT)","enabled":true,"priority":90,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"release"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"releaseThrow"},"tagId":"tag-pad-yg4ita"},{"id":"pad-pickup-rt","name":"Pick Up Object (RT)","enabled":true,"priority":80,"trigger":{"device":"gamepad","code":"GamepadRT","mode":"press"},"condition":{"type":"targetInReach"},"action":{"moduleId":"throwPickup","intent":"pickupReach"},"tagId":"tag-pad-yg4ita"},{"id":"pad-melee-b","name":"Melee Punch (B)","enabled":true,"priority":75,"trigger":{"device":"gamepad","code":"GamepadB","mode":"press"},"condition":{"type":"emptyHanded"},"action":{"moduleId":"melee","intent":"punch"},"tagId":"tag-pad-wbxscb"},{"id":"pad-jump","name":"Jump (A)","enabled":true,"priority":70,"trigger":{"device":"gamepad","code":"GamepadA","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"jump"},"tagId":"tag-pad-i8r8qh"},{"id":"pad-sprint-toggle","name":"Toggle Sprint (LS)","enabled":true,"priority":60,"trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"},"condition":{"type":"always"},"action":{"moduleId":"locomotion","intent":"toggleSprint"},"tagId":"tag-pad-r7p78d"},{"id":"pad-drop","name":"Drop Item (X)","enabled":true,"priority":50,"trigger":{"device":"gamepad","code":"GamepadX","mode":"press"},"condition":{"type":"holdingObject"},"action":{"moduleId":"throwPickup","intent":"dropItem"},"tagId":"tag-pad-1wlz43"}],"tags":[{"id":"tag-pad-qq9kph","name":"Aim Laser","trigger":{"device":"gamepad","code":"GamepadLT","mode":"hold"}},{"id":"tag-pad-yg4ita","name":"Fire Laser","trigger":{"device":"gamepad","code":"GamepadRT","mode":"hold"}},{"id":"tag-pad-wbxscb","name":"Melee Punch","trigger":{"device":"gamepad","code":"GamepadB","mode":"press"}},{"id":"tag-pad-i8r8qh","name":"Jump","trigger":{"device":"gamepad","code":"GamepadA","mode":"hold"}},{"id":"tag-pad-r7p78d","name":"Toggle Sprint","trigger":{"device":"gamepad","code":"GamepadLS","mode":"press"}},{"id":"tag-pad-1wlz43","name":"Drop Item","trigger":{"device":"gamepad","code":"GamepadX","mode":"press"}}],"blocks":[{"type":"flight","id":"block-flight-mwoxcgu7","name":"Flight & Glide","enabled":true,"mode":"analogStick","moveKeys":{"upKey":"GamepadDpadUp","downKey":"GamepadDpadDown","leftKey":"GamepadDpadLeft","rightKey":"GamepadDpadRight","requireCleanPress":false},"forwardTrigger":{"code":"GamepadLT","requireCleanPress":false},"ascendTrigger":{"code":"GamepadA","requireCleanPress":false},"descendTrigger":{"code":"GamepadX","requireCleanPress":false},"flightToggleTrigger":{"code":"GamepadA","requireCleanPress":true},"requireCleanAscendPress":false,"faceFlightDirection":true,"reverseKey":"KeyS","strafeLeftKey":"KeyA","strafeRightKey":"KeyD","altitudeMode":"fixedSurfaceOffset","coastHeight":1.5},{"type":"cursor","id":"block-cursor-gp","name":"Game Cursor","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"itemInteraction","id":"block-items-gp","name":"Item Interaction","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"throw","id":"block-throw-gp","name":"Throwing & Ballistics","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"melee","id":"block-melee-gp","name":"Melee Combat","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"laser","id":"block-laser-gp","name":"Laser Beam","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"facing","id":"block-facing-gp","name":"Aim / Heading Facing","enabled":true,"inheritFromPrefabId":"prefab_player"},{"type":"telekinesis","id":"block-telekinesis-mwoxiqyc","name":"Telekinesis & Object Control","enabled":true,"objectControlTrigger":{"code":null,"requireCleanPress":false},"elevationControlTrigger":{"code":"GamepadLB","requireCleanPress":false},"grabTrigger":{"code":null,"requireCleanPress":true},"releaseTrigger":{"code":null,"requireCleanPress":true},"flingTrigger":{"code":null,"requireCleanPress":true},"faceHeldObject":true,"elevationMode":"fixedSurfaceOffset","floatHeight":1.5,"floatActivationMode":"hold","aimInputModeOverride":"cursor","objectAimModeOverride":"inherit","cursorPresetId":"cursor_precision"}],"hasCursorBlockMigrated":true},"touch":{"widgets":[{"id":"touch-move-stick","type":"joystick","label":"Move","anchor":"bottomLeft","offset":{"x":90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[{"id":"deadzone","minDeflection":0,"maxDeflection":0.15,"signalId":"idle"},{"id":"walk","minDeflection":0.15,"maxDeflection":0.65,"signalId":"walk"},{"id":"sprint","minDeflection":0.65,"maxDeflection":1,"signalId":"sprint"}]},{"id":"touch-aim-stick","type":"joystick","label":"Aim","anchor":"bottomRight","offset":{"x":-90,"y":90},"radius":65,"centering":"floating","snapBackOnRelease":true,"rings":[]},{"id":"touch-jump-btn","type":"actionButton","label":"JUMP","anchor":"bottomRight","offset":{"x":-80,"y":190},"radius":35,"centering":"fixed","snapBackOnRelease":true,"rings":[],"tapAction":"jump"}],"rules":[],"tags":[]},"stages":["none","laser","throw","itemAbility","grab"],"stageGroups":[{"name":"action","stages":["none","laser","throw","itemAbility","grab"]},{"name":"interact","stages":["none","dirty"]}],"pipeline":[{"id":"pipe-facing","name":"Aim / Facing Heading","enabled":true,"source":{"type":"2d_vector","source":"mouseWorldPos"},"processor":{"type":"facing","mode":"fromMousePos"},"target":"character.facing"},{"id":"pipe-loco-move","name":"WASD Movement Vector","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseLeft"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.forwardThrust"},{"id":"pipe-loco-sprint","name":"Sprint","enabled":true,"source":{"type":"button","device":"keyboard","code":"ShiftLeft"},"processor":{"type":"button","triggerMode":"hold"},"target":"locomotion.sprint"},{"id":"pipe-loco-jump","name":"Jump / Hop","enabled":true,"source":{"type":"button","device":"keyboard","code":"Space"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"locomotion.jump"},{"id":"pipe-pickup-grab","name":"Grab Ground Item","enabled":true,"condition":"emptyHanded","source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.grab"},{"id":"pipe-pickup-drop","name":"Drop Held Item","enabled":true,"condition":"holdingItem","source":{"type":"button","device":"keyboard","code":"KeyQ"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"pickup.drop"},{"id":"pipe-consume-bite","name":"Bite / Eat Held Item","enabled":true,"condition":"holdingConsumable","source":{"type":"button","device":"keyboard","code":"KeyE"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"consume.bite"},{"id":"pipe-melee-punch","name":"Melee Punch","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyS"},"processor":{"type":"button","triggerMode":"down","requireCleanPress":true,"claimOnFire":true},"target":"melee.punch"},{"id":"pipe-laser-aim","name":"Laser Aim Chord","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyD","additionalCodes":[]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.aim"},{"id":"pipe-laser-fire","name":"Laser Fire","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight","additionalCodes":["KeyD"]},"processor":{"type":"button","triggerMode":"hold","claimOnFire":true},"target":"laser.fire"},{"id":"pipe-laser-power","name":"Laser Power Modulation","enabled":true,"source":{"type":"1d_scalar","source":"mouseWheel"},"processor":{"type":"1d_scalar","mode":"accumulator","sensitivity":0.005,"clampMin":0,"clampMax":1,"initialValue":0.5,"autoCursorLock":false,"gateButton":{"device":"keyboard","code":"KeyD","mode":"hold"}},"target":"laser.power"},{"id":"pipe-mvxlcfjepx7","name":"New Binding","enabled":true,"source":{"type":"button","device":"keyboard","code":"KeyF"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"pickup.swap"},{"id":"pipe-mvxm2asjf1q","name":"New Binding","enabled":true,"source":{"type":"button","device":"mouse","code":"MouseRight"},"processor":{"type":"button","triggerMode":"hold","requireCleanPress":true,"claimOnFire":true},"target":"throw.chargeBow"}]}}]');
 const spawners = [{ "id": "spawner_apple_default", "name": "Apple Spawner", "prefabId": "prefab_apple", "intervalMinutes": 0.15, "maxCount": 10, "enabled": true, "designatedSpawnPoints": [{ "x": 15, "y": 7, "z": 0 }, { "x": 15, "y": 23, "z": 0 }, { "x": 7, "y": 15, "z": 0 }, { "x": 23, "y": 15, "z": 0 }, { "x": 8.5, "y": 8.5, "z": 0 }, { "x": 21.5, "y": 8.5, "z": 0 }, { "x": 8.5, "y": 21.5, "z": 0 }, { "x": 21.5, "y": 21.5, "z": 0 }, { "x": 15, "y": 2.2, "z": 0 }, { "x": 15, "y": 27.8, "z": 0 }, { "x": 2.2, "y": 15, "z": 0 }, { "x": 27.8, "y": 15, "z": 0 }, { "x": 4.5, "y": 4.5, "z": 1 }, { "x": 25.5, "y": 4.5, "z": 1 }, { "x": 4.5, "y": 25.5, "z": 1 }, { "x": 25.5, "y": 25.5, "z": 1 }] }, { "id": "spawner_super_apple_default", "name": "Super Apple Spawner", "prefabId": "prefab_super_apple", "intervalMinutes": 1, "maxCount": 1, "enabled": true, "designatedSpawnPoints": [{ "x": 15, "y": 15, "z": 0 }, { "x": 8.5, "y": 8.5, "z": 0 }, { "x": 21.5, "y": 8.5, "z": 0 }, { "x": 8.5, "y": 21.5, "z": 0 }, { "x": 21.5, "y": 21.5, "z": 0 }] }, { "id": "spawner_gun_default", "name": "Gun Weapon Spawner", "prefabId": "prefab_blaster", "intervalMinutes": 0.5, "maxCount": 2, "enabled": true, "designatedSpawnPoints": [{ "x": 13.5, "y": 15, "z": 0 }, { "x": 16.5, "y": 15, "z": 0 }, { "x": 15, "y": 13.5, "z": 0 }, { "x": 15, "y": 16.5, "z": 0 }, { "x": 10.5, "y": 10.5, "z": 0 }, { "x": 19.5, "y": 10.5, "z": 0 }, { "x": 10.5, "y": 19.5, "z": 0 }, { "x": 19.5, "y": 19.5, "z": 0 }] }];
 const initialWorldConfig = {
   version,
@@ -31912,19 +33509,64 @@ const _UniversalRoomManager = class _UniversalRoomManager {
       }
     }
   }
-  handleAuthoritativeGrab(serverCharId, targetObjectId) {
+  applyPrefabToServerCharacter(character, prefabId) {
     var _a;
+    const targetPrefabId = prefabId || "prefab_player";
+    const prefab = this.simulation.prefabManager.get(targetPrefabId);
+    const savedId = character.id;
+    const savedServerCharId = character.serverCharId;
+    const savedPlayerId = character.playerId;
+    const savedPlayerNum = character.playerNumber;
+    const savedColor = character.playerColor || character.color;
+    const savedName = character.name;
+    const savedHasCustom = character.hasCustomName;
+    const savedPos = { ...character.position };
+    character.releaseAllGrabs(this.simulation.arena);
+    if (prefab && prefab.archetype instanceof Character) {
+      const config = serializeCharacter(prefab.archetype);
+      applyCharacterConfig(character, config);
+      const schemaToApply = prefab.controlSchema || prefab.archetype.controlSchema;
+      if (schemaToApply) {
+        character.controlSchema = JSON.parse(JSON.stringify(schemaToApply));
+      }
+    } else if (targetPrefabId === "prefab_player" && ((_a = this.currentWorldConfig) == null ? void 0 : _a.player)) {
+      applyCharacterConfig(character, this.currentWorldConfig.player);
+    }
+    character.id = savedId;
+    character.serverCharId = savedServerCharId;
+    character.playerId = savedPlayerId;
+    character.playerNumber = savedPlayerNum;
+    character.color = savedColor;
+    character.playerColor = savedColor;
+    character.name = savedName;
+    character.hasCustomName = savedHasCustom;
+    character.prefabId = targetPrefabId;
+    character.position.x = savedPos.x;
+    character.position.y = savedPos.y;
+    character.position.z = savedPos.z;
+    character.isDying = false;
+    character.isServerEntity = true;
+    character.resetDynamicValues();
+    this.simulation.ensureDeathRespawnHook(character);
+  }
+  handleAuthoritativeGrab(serverCharId, targetObjectId) {
+    var _a, _b, _c, _d, _e, _f;
     let sChar = this.simulation.characters.get(serverCharId);
     if (!sChar) {
       sChar = this.simulation.allCharacters.find(
-        (c) => c.playerId === serverCharId || c.playerId.endsWith(`:${serverCharId}`) || c.id === serverCharId
+        (c) => c.playerId === serverCharId || c.playerId.endsWith(`:${serverCharId}`) || c.serverCharId === serverCharId || c.id === serverCharId
       );
     }
     if (!sChar || sChar.healthModule && sChar.healthModule.getCurrentHp(sChar.properties) <= 1e-3) return;
-    if (sChar.heldObject) return;
-    const target = this.simulation.objects.find((o) => o.id === targetObjectId);
+    if (sChar.heldObject || sChar.grappledTarget || sChar.telekineticTarget) return;
+    const target = this.simulation.objects.find((o) => o.id === targetObjectId) || this.simulation.allCharacters.find(
+      (c) => c !== sChar && (c.id === targetObjectId || c.playerId === targetObjectId || c.serverCharId === targetObjectId)
+    );
     if (!target) return;
-    const maxReach = sChar.pickupModule ? sChar.pickupModule.pickupReach * 1.5 : 2.5;
+    const pickupR = ((_a = sChar.pickupModule) == null ? void 0 : _a.enabled) ? sChar.pickupModule.pickupReachProp.get(sChar.properties) : 0;
+    const grappleR = ((_b = sChar.grappleModule) == null ? void 0 : _b.enabled) ? sChar.grappleModule.getGrappleReach(sChar.properties) : 0;
+    const tkR = ((_c = sChar.telekinesisModule) == null ? void 0 : _c.enabled) ? sChar.telekinesisModule.getTelekinesisReach(sChar.properties) : 0;
+    const maxReach = Math.max(pickupR, grappleR, tkR, 1.5) * 1.5;
     const charZ = Math.max(sChar.position.z, sChar.supportingSurfaceHeight ?? 0);
     const targetZ = Math.max(target.position.z, target.supportingSurfaceHeight ?? 0);
     const dist3D = Math.hypot(
@@ -31933,7 +33575,10 @@ const _UniversalRoomManager = class _UniversalRoomManager {
       targetZ - charZ
     );
     if (dist3D > maxReach) return;
-    if (target.isHeld && target.heldBy && target.heldBy !== sChar) {
+    if (target === sChar || sChar.wouldCreateHoldCycle(target)) {
+      return;
+    }
+    if (target.isHeld && target.heldBy && target.heldBy !== sChar || target.grappledBy && target.grappledBy !== sChar || target.telekinesedBy && target.telekinesedBy !== sChar) {
       return;
     }
     let itemToHold = target;
@@ -31941,16 +33586,34 @@ const _UniversalRoomManager = class _UniversalRoomManager {
       const clone = target.spawnerModule.triggerClone(target, this.simulation.arena, this.simulation.objects);
       if (clone) itemToHold = clone;
     }
-    (_a = sChar.pickupModule) == null ? void 0 : _a.pickup(sChar, itemToHold);
-    itemToHold.isHeld = true;
-    itemToHold.heldBy = sChar;
-    sChar.heldObject = itemToHold;
+    const grabRes = GrabIntentArbiter.executeGrab(sChar, itemToHold, this.simulation.arena.wallHeight);
+    let mode = grabRes.mode;
+    if (!grabRes.success && !itemToHold.isImmovable) {
+      if (((_d = sChar.pickupModule) == null ? void 0 : _d.enabled) && GrabIntentArbiter.canLift(sChar, itemToHold) && dist3D <= pickupR * 1.5) {
+        sChar.pickupModule.pickup(sChar, itemToHold);
+        if (sChar.heldObject === itemToHold) {
+          itemToHold.isHeld = true;
+          itemToHold.heldBy = sChar;
+          mode = "pickup";
+        }
+      } else if (((_e = sChar.grappleModule) == null ? void 0 : _e.enabled) && dist3D <= grappleR * 1.5) {
+        sChar.grappledTarget = itemToHold;
+        itemToHold.grappledBy = sChar;
+        mode = "grapple";
+      } else if (((_f = sChar.telekinesisModule) == null ? void 0 : _f.enabled) && dist3D <= tkR * 1.5) {
+        if (TelekinesisCapability.grabTarget(sChar, itemToHold)) {
+          mode = "telekinesis";
+        }
+      }
+    }
+    if (mode === "none") return;
     const resultMsg = {
       type: "grab_result",
       eventId: `grab_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       tick: this.simulation.currentTick,
       targetObjectId: itemToHold.id,
-      playerId: sChar.playerId || serverCharId
+      playerId: sChar.playerId || serverCharId,
+      grabMode: mode
     };
     this.broadcastMessage(resultMsg);
   }
@@ -32000,12 +33663,17 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     for (const obj of this.simulation.objects) {
       obj.isHeld = false;
       obj.heldBy = null;
+      obj.grappledBy = null;
+      obj.telekinesedBy = null;
     }
     for (const char of this.simulation.characters.values()) {
+      char.releaseAllGrabs(this.simulation.arena);
       char.cleanupBeforeRemoval();
     }
     this.simulation.characters.clear();
     this.simulation.objects = [];
+    this.simulation.bulletManager.clear();
+    this.simulation.recentBulletShotEvents = [];
     this.simulation.jitterBuffer.clear();
     this.simulation.arena.entities = [];
     this.accumulator = 0;
@@ -32033,8 +33701,8 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     this.needsMapReload = false;
     console.log("🌐 [UniversalRoom] Fresh online map reloaded. Ready for players.");
   }
-  registerCharacter(client, localPlayerId, name, _spawnPos) {
-    var _a;
+  registerCharacter(client, localPlayerId, name, _spawnPos, prefabId) {
+    const requestedPrefabId = prefabId || "prefab_player";
     const existing = client.characters.get(localPlayerId);
     if (existing) {
       if (name && name.trim().length > 0 && !/^Player(\s+\d+)?$/i.test(name.trim()) && !/^Controller\s+#\d+$/i.test(name.trim())) {
@@ -32043,6 +33711,13 @@ const _UniversalRoomManager = class _UniversalRoomManager {
         if (sChar) {
           sChar.name = existing.name;
           sChar.hasCustomName = true;
+        }
+      }
+      if (prefabId && existing.prefabId !== requestedPrefabId) {
+        existing.prefabId = requestedPrefabId;
+        const sChar = this.simulation.characters.get(existing.serverCharId);
+        if (sChar) {
+          this.applyPrefabToServerCharacter(sChar, requestedPrefabId);
         }
       }
       return existing;
@@ -32073,17 +33748,8 @@ const _UniversalRoomManager = class _UniversalRoomManager {
       hasCustomName: isExplicitCustom
     });
     character.position.z = spawnZ;
-    if ((_a = this.currentWorldConfig) == null ? void 0 : _a.player) {
-      applyCharacterConfig(character, this.currentWorldConfig.player);
-      character.playerId = serverCharId;
-      character.playerNumber = playerNumber;
-      character.color = color;
-      character.playerColor = color;
-      if (isExplicitCustom) {
-        character.name = charName;
-        character.hasCustomName = true;
-      }
-    }
+    character.serverCharId = serverCharId;
+    this.applyPrefabToServerCharacter(character, requestedPrefabId);
     const otherEntities = [
       ...this.simulation.allCharacters,
       ...this.simulation.objects
@@ -32125,6 +33791,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
       playerNumber,
       color,
       name: charName,
+      prefabId: requestedPrefabId,
       spawnPos: { x: character.position.x, y: character.position.y, z: character.position.z }
     };
     client.characters.set(localPlayerId, entry);
@@ -32139,12 +33806,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     client.characters.delete(localPlayerId);
     const sChar = this.simulation.characters.get(entry.serverCharId);
     if (sChar) {
-      if (sChar.heldObject) {
-        sChar.heldObject.isHeld = false;
-        sChar.heldObject.heldBy = null;
-        sChar.heldObject.wakeUp();
-        sChar.heldObject = null;
-      }
+      sChar.releaseAllGrabs(this.simulation.arena);
       sChar.cleanupBeforeRemoval();
       this.simulation.characters.delete(entry.serverCharId);
       this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
@@ -32184,7 +33846,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     this.clients.set(clientId, client);
     console.log(`🌐 [UniversalRoom] Client connected: ${clientId} (Total clients in room: ${this.clients.size})`);
     ws.on("message", (raw) => {
-      var _a, _b, _c, _d;
+      var _a, _b, _c, _d, _e;
       try {
         client.lastSeen = Date.now();
         const text = raw.toString();
@@ -32207,7 +33869,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             }
             for (const lp of data.localPlayers) {
               if (lp.localPlayerId) {
-                const reg = this.registerCharacter(client, lp.localPlayerId, lp.name, lp.spawnPos);
+                const reg = this.registerCharacter(client, lp.localPlayerId, lp.name, lp.spawnPos, lp.prefabId);
                 if (lp.localPlayerId !== "keyboard") {
                   reg.isDefaultPlaceholder = false;
                 }
@@ -32215,7 +33877,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             }
           } else {
             if (!client.characters.has("keyboard")) {
-              this.registerCharacter(client, "keyboard", data.name, data.spawnPos);
+              this.registerCharacter(client, "keyboard", data.name, data.spawnPos, data.prefabId);
             } else if (data.name && typeof data.name === "string" && data.name.trim().length > 0) {
               const entry = client.characters.get("keyboard");
               if (!/^Player(\s+\d+)?$/i.test(data.name.trim()) && !/^Controller\s+#\d+$/i.test(data.name.trim()) && !/Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(data.name)) {
@@ -32256,7 +33918,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             console.log(`🌐 [UniversalRoom] Replacing unused default placeholder "keyboard" with first real player "${localPlayerId}" for client ${clientId}`);
             this.unregisterCharacter(client, "keyboard");
           }
-          const entry = this.registerCharacter(client, localPlayerId, data.name, data.spawnPos);
+          const entry = this.registerCharacter(client, localPlayerId, data.name, data.spawnPos, data.prefabId);
           entry.isDefaultPlaceholder = false;
           ws.send(JSON.stringify({
             type: "player_added",
@@ -32265,8 +33927,37 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             playerNumber: entry.playerNumber,
             color: entry.color,
             name: entry.name,
+            prefabId: entry.prefabId,
             spawnPos: entry.spawnPos
           }));
+          return;
+        }
+        if (data.type === "switch_character") {
+          const localPlayerId = data.localPlayerId || "keyboard";
+          const charEntry = client.characters.get(localPlayerId);
+          if (charEntry) {
+            const newPrefabId = data.prefabId || "prefab_player";
+            charEntry.prefabId = newPrefabId;
+            const sChar = this.simulation.characters.get(charEntry.serverCharId);
+            if (sChar) {
+              this.applyPrefabToServerCharacter(sChar, newPrefabId);
+              sChar.velocity.x = 0;
+              sChar.velocity.y = 0;
+              if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
+              const newSpawn = data.spawnPos || data.respawnPos;
+              if (newSpawn && typeof newSpawn.x === "number" && typeof newSpawn.y === "number") {
+                const maxW = this.simulation.arena.width;
+                const maxH = this.simulation.arena.height;
+                if (newSpawn.x >= 0 && newSpawn.x <= maxW && newSpawn.y >= 0 && newSpawn.y <= maxH) {
+                  sChar.position.x = newSpawn.x;
+                  sChar.position.y = newSpawn.y;
+                  sChar.position.z = typeof newSpawn.z === "number" ? newSpawn.z : 0;
+                  sChar.isRespawnLocked = false;
+                }
+              }
+            }
+            this.broadcastSnapshot();
+          }
           return;
         }
         if (data.type === "remove_player") {
@@ -32285,7 +33976,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
           let charEntry = client.characters.get(localPlayerId);
           if (!charEntry) {
             if (client.characters.size === 0) {
-              charEntry = this.registerCharacter(client, localPlayerId, (_a = data.character) == null ? void 0 : _a.name);
+              charEntry = this.registerCharacter(client, localPlayerId, (_a = data.character) == null ? void 0 : _a.name, void 0, (_b = data.character) == null ? void 0 : _b.prefabId);
             } else {
               return;
             }
@@ -32304,9 +33995,9 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             const fallbackSpawn = HealthModule.getRandomSpawnPosition({
               existingEntities: Array.from(this.simulation.characters.values())
             });
-            const spawnX = ((_b = charEntry.spawnPos) == null ? void 0 : _b.x) ?? fallbackSpawn.x;
-            const spawnY = ((_c = charEntry.spawnPos) == null ? void 0 : _c.y) ?? fallbackSpawn.y;
-            const spawnZ = ((_d = charEntry.spawnPos) == null ? void 0 : _d.z) ?? (fallbackSpawn.z ?? 0);
+            const spawnX = ((_c = charEntry.spawnPos) == null ? void 0 : _c.x) ?? fallbackSpawn.x;
+            const spawnY = ((_d = charEntry.spawnPos) == null ? void 0 : _d.y) ?? fallbackSpawn.y;
+            const spawnZ = ((_e = charEntry.spawnPos) == null ? void 0 : _e.z) ?? (fallbackSpawn.z ?? 0);
             const newChar = new Character({
               id: serverCharId,
               x: spawnX,
@@ -32322,6 +34013,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             });
             newChar.serverCharId = serverCharId;
             newChar.position.z = spawnZ;
+            this.applyPrefabToServerCharacter(newChar, charEntry.prefabId);
             this.simulation.characters.set(serverCharId, newChar);
             this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
             sChar = newChar;
@@ -32477,12 +34169,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
       removedCharIds.push(entry.serverCharId);
       const char = this.simulation.characters.get(entry.serverCharId);
       if (char) {
-        if (char.heldObject) {
-          char.heldObject.isHeld = false;
-          char.heldObject.heldBy = null;
-          char.heldObject.wakeUp();
-          char.heldObject = null;
-        }
+        char.releaseAllGrabs(this.simulation.arena);
         char.cleanupBeforeRemoval();
         this.simulation.characters.delete(entry.serverCharId);
       }

@@ -438,6 +438,7 @@ export class VomitCapability {
       color: mod.globColor || "#84cc16",
     });
     glob.isRuntimeSpawned = true;
+    (glob as any)._localCreatedAtMs = Date.now();
     if (glob.bounceModule) {
       glob.bounceModule.verticalBounce = true;
     }
@@ -516,6 +517,121 @@ export class VomitCapability {
         char.walkingModule.wasMovingLastTick = false;
       }
       (char as any)._lastThrowRecoilTime = performance.now();
+    }
+
+    return glob;
+  }
+
+  public static spawnAuthoritativeGlob(
+    char: Character,
+    params: {
+      globId: string;
+      spawnX: number;
+      spawnY: number;
+      spawnZ: number;
+      vx: number;
+      vy: number;
+      vz: number;
+      expelledEnergy: number;
+      globRadius: number;
+      globMass: number;
+      color?: string;
+      tag?: string;
+      consumeRateWatts?: number;
+    },
+    objects?: GameObject[],
+    arena?: Arena
+  ): GameObject {
+    const mod = char.vomitModule;
+    if (char.energyPool && char.energyPool.enabled) {
+      const curEnergy = char.energyPool.getCurrentEnergy(char.properties);
+      const newEnergy = Math.max(0, curEnergy - params.expelledEnergy);
+      char.energyPool.currentEnergyProp.set(newEnergy, char.properties);
+      char.energyPool.recordInstantConsumption("vomit", params.expelledEnergy);
+    }
+
+    const glob = new GameObject({
+      id: params.globId,
+      name: `Vomit Glob (${Math.round(params.expelledEnergy)}J)`,
+      position: { x: params.spawnX, y: params.spawnY, z: params.spawnZ },
+      velocity: { x: params.vx, y: params.vy },
+      verticalVelocity: params.vz,
+      hasVerticalVelocity: true,
+      mass: params.globMass,
+      staticGroundFrictionMod: 0.42,
+      dynamicGroundFrictionMod: 0.42,
+      bounceMod: 0.25,
+      rollModule: new RollModule({ rollResistance: 0.25, enabled: true }),
+      hasGravity: true,
+      hasVerticalPosition: true,
+      colliderRadius: params.globRadius,
+      color: params.color || mod?.globColor || "#84cc16",
+    });
+    glob.isRuntimeSpawned = true;
+    (glob as any)._localCreatedAtMs = Date.now();
+    if (glob.bounceModule) {
+      glob.bounceModule.verticalBounce = true;
+    }
+
+    glob.consumableModule = new ConsumableModule({
+      tag: params.tag || mod?.consumableTag || "food",
+      totalEnergyJoules: params.expelledEnergy,
+      remainingEnergyJoules: params.expelledEnergy,
+      consumeRateWatts: params.consumeRateWatts || mod?.consumeRateWatts || 1000,
+      minScaleFloor: 0.4,
+      minRadiusFloor: 0.12,
+      enabled: true,
+    });
+    glob.consumableModule.initialColliderRadius = params.globRadius;
+
+    glob.lastThrower = char;
+    glob.originalThrower = char;
+    glob.isInFlight = true;
+    glob.wakeUp();
+    (glob as any).thrownByCharacter = char;
+    (glob as any).throwGraceTimer = 0.18;
+
+    if (glob.hasFriction && glob.rollModule && glob.rollModule.enabled) {
+      const R = params.globRadius > 0 ? params.globRadius : 0.22;
+      glob.rollModule.angularVelocity.y = params.vx / R;
+      glob.rollModule.angularVelocity.x = -params.vy / R;
+    }
+
+    if (Array.isArray(objects) && !objects.includes(glob)) {
+      objects.push(glob);
+    }
+    const arenaEntities = (arena as any)?.entities as GameObject[] | undefined;
+    if (Array.isArray(arenaEntities) && !arenaEntities.includes(glob)) {
+      arenaEntities.push(glob);
+    }
+    char.onSpawnWorldObject?.(glob);
+
+    if (mod) {
+      const recoilMult = mod.getRecoilMultiplier(char.properties);
+      if (recoilMult > 0) {
+        const horizSpeed = Math.hypot(params.vx, params.vy);
+        const dirX = horizSpeed > 0.001 ? params.vx / horizSpeed : Math.cos(char.facingAngle ?? 0);
+        const dirY = horizSpeed > 0.001 ? params.vy / horizSpeed : Math.sin(char.facingAngle ?? 0);
+        const charMass = Math.max(0.25, char.mass);
+        const effectiveGlobMass = Math.max(params.globMass, (params.expelledEnergy / 1000) * 0.45);
+        const actual3DSpeed = Math.hypot(params.vx, params.vy, params.vz);
+        const effectiveJetSpeed = Math.max(actual3DSpeed, mod.getLaunchSpeed(char.properties) * 0.8);
+        const recoilDeltaV = (effectiveGlobMass * effectiveJetSpeed * recoilMult) / charMass;
+
+        const fwdDot = char.velocity.x * dirX + char.velocity.y * dirY;
+        if (fwdDot > 0) {
+          char.velocity.x -= dirX * fwdDot * 0.75;
+          char.velocity.y -= dirY * fwdDot * 0.75;
+        }
+        char.velocity.x -= dirX * recoilDeltaV;
+        char.velocity.y -= dirY * recoilDeltaV;
+        if (char.isAboveGround) {
+          const recoilRatio = (effectiveGlobMass * recoilMult) / charMass;
+          const deltaVz = params.vz - char.verticalVelocity;
+          char.verticalVelocity -= deltaVz * recoilRatio * 0.5;
+        }
+        (char as any)._lastThrowRecoilTime = performance.now();
+      }
     }
 
     return glob;

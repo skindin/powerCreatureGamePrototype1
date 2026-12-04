@@ -12,7 +12,9 @@ import { HealthModule } from "../character/HealthModule.js";
 import { GameObject } from "../engine/GameObject.js";
 import { PLAYER_COLORS } from "../engine/PlayerManager.js";
 import type { PlayerInputPacket, ReliableActionCommand } from "../engine/physics/StateHistoryBuffer.js";
-import { WorldConfig, applyCharacterConfig } from "../config/WorldConfig.js";
+import { WorldConfig, applyCharacterConfig, serializeCharacter } from "../config/WorldConfig.js";
+import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
+import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
 import initialWorldConfig from "../config/worldConfig.json";
 
 export interface ClientCharacterEntry {
@@ -21,6 +23,7 @@ export interface ClientCharacterEntry {
   playerNumber: number;
   color: string;
   name: string;
+  prefabId?: string;
   isDefaultPlaceholder?: boolean;
   spawnPos?: { x: number; y: number; z: number };
 }
@@ -262,20 +265,78 @@ export class UniversalRoomManager {
     }
   }
 
+  public applyPrefabToServerCharacter(character: Character, prefabId?: string): void {
+    const targetPrefabId = prefabId || "prefab_player";
+    const prefab = this.simulation.prefabManager.get(targetPrefabId);
+
+    const savedId = character.id;
+    const savedServerCharId = (character as any).serverCharId;
+    const savedPlayerId = character.playerId;
+    const savedPlayerNum = character.playerNumber;
+    const savedColor = character.playerColor || character.color;
+    const savedName = character.name;
+    const savedHasCustom = character.hasCustomName;
+    const savedPos = { ...character.position };
+
+    character.releaseAllGrabs(this.simulation.arena);
+
+    if (prefab && prefab.archetype instanceof Character) {
+      const config = serializeCharacter(prefab.archetype);
+      applyCharacterConfig(character, config);
+      const schemaToApply = prefab.controlSchema || prefab.archetype.controlSchema;
+      if (schemaToApply) {
+        character.controlSchema = JSON.parse(JSON.stringify(schemaToApply));
+      }
+    } else if (targetPrefabId === "prefab_player" && this.currentWorldConfig?.player) {
+      applyCharacterConfig(character, this.currentWorldConfig.player);
+    }
+
+    character.id = savedId;
+    (character as any).serverCharId = savedServerCharId;
+    character.playerId = savedPlayerId;
+    character.playerNumber = savedPlayerNum;
+    character.color = savedColor;
+    character.playerColor = savedColor;
+    character.name = savedName;
+    character.hasCustomName = savedHasCustom;
+    character.prefabId = targetPrefabId;
+    character.position.x = savedPos.x;
+    character.position.y = savedPos.y;
+    character.position.z = savedPos.z;
+    character.isDying = false;
+    (character as any).isServerEntity = true;
+    character.resetDynamicValues();
+    this.simulation.ensureDeathRespawnHook(character);
+  }
+
   public handleAuthoritativeGrab(serverCharId: string, targetObjectId: string): void {
     let sChar = this.simulation.characters.get(serverCharId);
     if (!sChar) {
       sChar = this.simulation.allCharacters.find(
-        (c) => c.playerId === serverCharId || c.playerId.endsWith(`:${serverCharId}`) || c.id === serverCharId
+        (c) =>
+          c.playerId === serverCharId ||
+          c.playerId.endsWith(`:${serverCharId}`) ||
+          (c as any).serverCharId === serverCharId ||
+          c.id === serverCharId
       );
     }
     if (!sChar || (sChar.healthModule && sChar.healthModule.getCurrentHp(sChar.properties) <= 0.001)) return;
-    if (sChar.heldObject) return;
+    if (sChar.heldObject || sChar.grappledTarget || sChar.telekineticTarget) return;
 
-    const target = this.simulation.objects.find((o) => o.id === targetObjectId);
+    const target: GameObject | undefined =
+      this.simulation.objects.find((o) => o.id === targetObjectId) ||
+      this.simulation.allCharacters.find(
+        (c) =>
+          c !== sChar &&
+          (c.id === targetObjectId || c.playerId === targetObjectId || (c as any).serverCharId === targetObjectId)
+      );
     if (!target) return;
 
-    const maxReach = sChar.pickupModule ? sChar.pickupModule.pickupReach * 1.5 : 2.5;
+    const pickupR = sChar.pickupModule?.enabled ? sChar.pickupModule.pickupReachProp.get(sChar.properties) : 0;
+    const grappleR = sChar.grappleModule?.enabled ? sChar.grappleModule.getGrappleReach(sChar.properties) : 0;
+    const tkR = sChar.telekinesisModule?.enabled ? sChar.telekinesisModule.getTelekinesisReach(sChar.properties) : 0;
+    const maxReach = Math.max(pickupR, grappleR, tkR, 1.5) * 1.5;
+
     const charZ = Math.max(sChar.position.z, sChar.supportingSurfaceHeight ?? 0);
     const targetZ = Math.max(target.position.z, target.supportingSurfaceHeight ?? 0);
     const dist3D = Math.hypot(
@@ -289,8 +350,12 @@ export class UniversalRoomManager {
       return;
     }
 
-    if (target.isHeld && target.heldBy && target.heldBy !== sChar) {
-      // Already held by another client; silently ignore (winner already received grab_result)
+    if (
+      (target.isHeld && target.heldBy && target.heldBy !== sChar) ||
+      ((target as any).grappledBy && (target as any).grappledBy !== sChar) ||
+      ((target as any).telekinesedBy && (target as any).telekinesedBy !== sChar)
+    ) {
+      // Already controlled by another client
       return;
     }
 
@@ -300,11 +365,29 @@ export class UniversalRoomManager {
       const clone = target.spawnerModule.triggerClone(target, this.simulation.arena, this.simulation.objects);
       if (clone) itemToHold = clone;
     }
-    sChar.pickupModule?.pickup(sChar, itemToHold);
-    sChar.heldObject = itemToHold;
-    if (sChar.heldObject !== itemToHold) return;
-    itemToHold.isHeld = true;
-    itemToHold.heldBy = sChar;
+
+    const grabRes = GrabIntentArbiter.executeGrab(sChar, itemToHold, this.simulation.arena.wallHeight);
+    let mode = grabRes.mode;
+    if (!grabRes.success && !itemToHold.isImmovable) {
+      if (sChar.pickupModule?.enabled && GrabIntentArbiter.canLift(sChar, itemToHold) && dist3D <= pickupR * 1.5) {
+        sChar.pickupModule.pickup(sChar, itemToHold);
+        if ((sChar.heldObject as GameObject | null) === itemToHold) {
+          itemToHold.isHeld = true;
+          itemToHold.heldBy = sChar;
+          mode = "pickup";
+        }
+      } else if (sChar.grappleModule?.enabled && dist3D <= grappleR * 1.5) {
+        sChar.grappledTarget = itemToHold;
+        (itemToHold as any).grappledBy = sChar;
+        mode = "grapple";
+      } else if (sChar.telekinesisModule?.enabled && dist3D <= tkR * 1.5) {
+        if (TelekinesisCapability.grabTarget(sChar, itemToHold)) {
+          mode = "telekinesis";
+        }
+      }
+    }
+
+    if (mode === "none") return;
 
     const resultMsg = {
       type: "grab_result",
@@ -312,6 +395,7 @@ export class UniversalRoomManager {
       tick: this.simulation.currentTick,
       targetObjectId: itemToHold.id,
       playerId: sChar.playerId || serverCharId,
+      grabMode: mode,
     };
     this.broadcastMessage(resultMsg);
   }
@@ -370,12 +454,17 @@ export class UniversalRoomManager {
     for (const obj of this.simulation.objects) {
       obj.isHeld = false;
       obj.heldBy = null;
+      (obj as any).grappledBy = null;
+      (obj as any).telekinesedBy = null;
     }
     for (const char of this.simulation.characters.values()) {
+      char.releaseAllGrabs(this.simulation.arena);
       char.cleanupBeforeRemoval();
     }
     this.simulation.characters.clear();
     this.simulation.objects = [];
+    this.simulation.bulletManager.clear();
+    this.simulation.recentBulletShotEvents = [];
     this.simulation.jitterBuffer.clear();
     this.simulation.arena.entities = [];
     this.accumulator = 0;
@@ -410,8 +499,10 @@ export class UniversalRoomManager {
     client: ConnectedRoomClient,
     localPlayerId: string,
     name?: string,
-    _spawnPos?: { x: number; y: number; z?: number }
+    _spawnPos?: { x: number; y: number; z?: number },
+    prefabId?: string
   ): ClientCharacterEntry {
+    const requestedPrefabId = prefabId || "prefab_player";
     const existing = client.characters.get(localPlayerId);
     if (existing) {
       if (name && name.trim().length > 0 && !/^Player(\s+\d+)?$/i.test(name.trim()) && !/^Controller\s+#\d+$/i.test(name.trim())) {
@@ -420,6 +511,13 @@ export class UniversalRoomManager {
         if (sChar) {
           sChar.name = existing.name;
           sChar.hasCustomName = true;
+        }
+      }
+      if (prefabId && existing.prefabId !== requestedPrefabId) {
+        existing.prefabId = requestedPrefabId;
+        const sChar = this.simulation.characters.get(existing.serverCharId);
+        if (sChar) {
+          this.applyPrefabToServerCharacter(sChar, requestedPrefabId);
         }
       }
       return existing;
@@ -463,18 +561,9 @@ export class UniversalRoomManager {
       hasCustomName: isExplicitCustom,
     });
     character.position.z = spawnZ;
+    character.serverCharId = serverCharId;
 
-    if (this.currentWorldConfig?.player) {
-      applyCharacterConfig(character, this.currentWorldConfig.player);
-      character.playerId = serverCharId;
-      character.playerNumber = playerNumber;
-      character.color = color;
-      character.playerColor = color;
-      if (isExplicitCustom) {
-        character.name = charName;
-        character.hasCustomName = true;
-      }
-    }
+    this.applyPrefabToServerCharacter(character, requestedPrefabId);
 
     // Gentle overlap resolution on spawn: if character overlaps an existing creature or object,
     // gently separate them away from each other. If directly on top of each other, choose a random direction.
@@ -521,6 +610,7 @@ export class UniversalRoomManager {
       playerNumber,
       color,
       name: charName,
+      prefabId: requestedPrefabId,
       spawnPos: { x: character.position.x, y: character.position.y, z: character.position.z },
     };
     client.characters.set(localPlayerId, entry);
@@ -538,12 +628,7 @@ export class UniversalRoomManager {
     client.characters.delete(localPlayerId);
     const sChar = this.simulation.characters.get(entry.serverCharId);
     if (sChar) {
-      if (sChar.heldObject) {
-        sChar.heldObject.isHeld = false;
-        sChar.heldObject.heldBy = null;
-        sChar.heldObject.wakeUp();
-        sChar.heldObject = null;
-      }
+      sChar.releaseAllGrabs(this.simulation.arena);
       sChar.cleanupBeforeRemoval();
       this.simulation.characters.delete(entry.serverCharId);
       this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
@@ -616,7 +701,7 @@ export class UniversalRoomManager {
             }
             for (const lp of data.localPlayers) {
               if (lp.localPlayerId) {
-                const reg = this.registerCharacter(client, lp.localPlayerId, lp.name, lp.spawnPos);
+                const reg = this.registerCharacter(client, lp.localPlayerId, lp.name, lp.spawnPos, lp.prefabId);
                 if (lp.localPlayerId !== "keyboard") {
                   reg.isDefaultPlaceholder = false;
                 }
@@ -625,7 +710,7 @@ export class UniversalRoomManager {
           } else {
             // Default: ensure "keyboard" is registered
             if (!client.characters.has("keyboard")) {
-              this.registerCharacter(client, "keyboard", data.name, data.spawnPos);
+              this.registerCharacter(client, "keyboard", data.name, data.spawnPos, data.prefabId);
             } else if (data.name && typeof data.name === "string" && data.name.trim().length > 0) {
               const entry = client.characters.get("keyboard")!;
               if (!/^Player(\s+\d+)?$/i.test(data.name.trim()) && !/^Controller\s+#\d+$/i.test(data.name.trim()) && !/Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(data.name)) {
@@ -680,7 +765,7 @@ export class UniversalRoomManager {
             this.unregisterCharacter(client, "keyboard");
           }
 
-          const entry = this.registerCharacter(client, localPlayerId, data.name, data.spawnPos);
+          const entry = this.registerCharacter(client, localPlayerId, data.name, data.spawnPos, data.prefabId);
           entry.isDefaultPlaceholder = false;
           ws.send(JSON.stringify({
             type: "player_added",
@@ -689,8 +774,47 @@ export class UniversalRoomManager {
             playerNumber: entry.playerNumber,
             color: entry.color,
             name: entry.name,
+            prefabId: entry.prefabId,
             spawnPos: entry.spawnPos,
           }));
+          return;
+        }
+
+        if (data.type === "switch_character") {
+          const localPlayerId = data.localPlayerId || "keyboard";
+          const charEntry = client.characters.get(localPlayerId);
+          if (charEntry) {
+            const newPrefabId = data.prefabId || "prefab_player";
+            charEntry.prefabId = newPrefabId;
+            const sChar = this.simulation.characters.get(charEntry.serverCharId);
+            if (sChar) {
+              this.applyPrefabToServerCharacter(sChar, newPrefabId);
+              sChar.velocity.x = 0;
+              sChar.velocity.y = 0;
+              if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
+              const newSpawn = data.spawnPos || data.respawnPos;
+              if (
+                newSpawn &&
+                typeof newSpawn.x === "number" &&
+                typeof newSpawn.y === "number"
+              ) {
+                const maxW = this.simulation.arena.width;
+                const maxH = this.simulation.arena.height;
+                if (
+                  newSpawn.x >= 0 &&
+                  newSpawn.x <= maxW &&
+                  newSpawn.y >= 0 &&
+                  newSpawn.y <= maxH
+                ) {
+                  sChar.position.x = newSpawn.x;
+                  sChar.position.y = newSpawn.y;
+                  sChar.position.z = typeof newSpawn.z === "number" ? newSpawn.z : 0;
+                  (sChar as any).isRespawnLocked = false;
+                }
+              }
+            }
+            this.broadcastSnapshot();
+          }
           return;
         }
 
@@ -711,7 +835,7 @@ export class UniversalRoomManager {
           let charEntry = client.characters.get(localPlayerId);
           if (!charEntry) {
             if (client.characters.size === 0) {
-              charEntry = this.registerCharacter(client, localPlayerId, data.character?.name);
+              charEntry = this.registerCharacter(client, localPlayerId, data.character?.name, undefined, data.character?.prefabId);
             } else {
               // Ignore packets for unmapped/unregistered local players on this client to prevent ghost characters
               return;
@@ -754,6 +878,7 @@ export class UniversalRoomManager {
             });
             newChar.serverCharId = serverCharId;
             newChar.position.z = spawnZ;
+            this.applyPrefabToServerCharacter(newChar, charEntry.prefabId);
             this.simulation.characters.set(serverCharId, newChar);
             this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
             sChar = newChar;
@@ -938,12 +1063,7 @@ export class UniversalRoomManager {
       removedCharIds.push(entry.serverCharId);
       const char = this.simulation.characters.get(entry.serverCharId);
       if (char) {
-        if (char.heldObject) {
-          char.heldObject.isHeld = false;
-          char.heldObject.heldBy = null;
-          char.heldObject.wakeUp();
-          char.heldObject = null;
-        }
+        char.releaseAllGrabs(this.simulation.arena);
         char.cleanupBeforeRemoval();
         this.simulation.characters.delete(entry.serverCharId);
       }

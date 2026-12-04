@@ -6,6 +6,8 @@ import { prefabManager } from "../../engine/prefab/PrefabManager.js";
 import { ConsumableModule } from "../../engine/ConsumableModule.js";
 import { DamageAuraModule } from "../../engine/DamageAuraModule.js";
 import { RollModule } from "../../engine/RollModule.js";
+import { GunModule } from "../../engine/GunModule.js";
+import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
 import { ConsumableNetReconciler } from "./ConsumableNetReconciler.js";
 
 /**
@@ -71,51 +73,85 @@ export class ObjectBallisticsReconciler {
         localObj.bounceMod = sObj.bounceMod;
       }
 
-      // 1. Identify if held by any local player on this machine
+      // 1. Identify if held, grappled, or telekinetically controlled by any local player
+      const matchesLocalPlayerRef = (ref: unknown): boolean => {
+        if (!ref) return false;
+        if (typeof ref === "string") {
+          return (
+            Boolean(localClientId && (ref === localClientId || ref.startsWith(`${localClientId}:`))) ||
+            Array.from(gameLoop.players.values()).some(
+              (p) => ref === p.id || ref === p.character.playerId || ref === p.character.serverCharId || ref === p.character.id
+            )
+          );
+        }
+        const c = ref as Character;
+        return Array.from(gameLoop.players.values()).some(
+          (p) =>
+            p.character === c ||
+            (c.playerId && p.character.playerId === c.playerId) ||
+            (c.id && p.character.id === c.id)
+        );
+      };
+
       const isHeldByAnyLocalPlayer = Boolean(
-        localObj.isHeld &&
-          localObj.heldBy &&
-          Array.from(gameLoop.players.values()).some(
-            (p) =>
-              p.character === localObj!.heldBy ||
-              (localObj!.heldBy as Character).playerId === p.id ||
-              (localObj!.heldBy as Character).id === p.id
-          )
+        (localObj.isHeld && localObj.heldBy && matchesLocalPlayerRef(localObj.heldBy)) ||
+          Array.from(gameLoop.players.values()).some((p) => p.character.heldObject === localObj)
       );
+      const isGrappledByAnyLocalPlayer = Boolean(
+        ((localObj as any).grappledBy && matchesLocalPlayerRef((localObj as any).grappledBy)) ||
+          Array.from(gameLoop.players.values()).some((p) => p.character.grappledTarget === localObj)
+      );
+      const isTkByAnyLocalPlayer = Boolean(
+        ((localObj as any).telekinesedBy && matchesLocalPlayerRef((localObj as any).telekinesedBy)) ||
+          Array.from(gameLoop.players.values()).some((p) => p.character.telekineticTarget === localObj)
+      );
+      const isControlledByAnyLocalPlayer =
+        isHeldByAnyLocalPlayer || isGrappledByAnyLocalPlayer || isTkByAnyLocalPlayer;
 
       // Delegate consumable remaining Joules & volumetric scale reconciliation
       const wasDepleted = ConsumableNetReconciler.syncConsumableObject(
         gameLoop,
         localObj,
         sObj,
-        isHeldByAnyLocalPlayer
+        isControlledByAnyLocalPlayer
       );
       if (wasDepleted) {
         continue;
       }
 
-      // If the server explicitly says a remote player holds this object,
-      // force local client to relinquish possession if it mistakenly thought it was holding it!
-      const sHeldBy = sObj.heldBy;
-      const isServerHeldByRemote = Boolean(
-        sObj.isHeld &&
-          sHeldBy &&
-          !Array.from(gameLoop.players.values()).some(
-            (p) =>
-              sHeldBy === p.id ||
-              sHeldBy === p.character.playerId ||
-              sHeldBy === p.character.serverCharId ||
-              (localClientId && (sHeldBy === localClientId || sHeldBy.startsWith(`${localClientId}:`)))
-          )
+      // Sync gun telemetry (heat/overheat/facingAngle) when not actively wielded locally
+      if (localObj.gunModule) {
+        if (!isControlledByAnyLocalPlayer) {
+          if (sObj.gunHeat !== undefined) localObj.gunModule.heat = sObj.gunHeat;
+          if (sObj.gunOverheated !== undefined) localObj.gunModule.isOverheated = sObj.gunOverheated;
+          if (sObj.gunFacingAngle !== undefined) (localObj as any).facingAngle = sObj.gunFacingAngle;
+        }
+      }
+
+      // If the server explicitly says a remote player holds/grapples/telekineses this object,
+      // force local client to relinquish possession if it mistakenly thought it was controlling it!
+      const sControllerId =
+        (sObj.isHeld ? sObj.heldBy : undefined) || sObj.grappledBy || sObj.telekinesedBy;
+      const isServerControlledByRemote = Boolean(
+        sControllerId && !matchesLocalPlayerRef(sControllerId)
       );
 
-      if (isHeldByAnyLocalPlayer && isServerHeldByRemote) {
+      if (isControlledByAnyLocalPlayer && isServerControlledByRemote) {
         if (localObj.heldBy instanceof Character && localObj.heldBy.heldObject === localObj) {
           localObj.heldBy.heldObject = null;
         }
+        for (const p of gameLoop.players.values()) {
+          if (p.character.heldObject === localObj) p.character.heldObject = null;
+          if (p.character.grappledTarget === localObj) p.character.grappledTarget = null;
+          if (p.character.telekineticTarget === localObj) {
+            TelekinesisCapability.releaseTarget(p.character);
+          }
+        }
         localObj.isHeld = false;
         localObj.heldBy = null;
-      } else if (isHeldByAnyLocalPlayer) {
+        (localObj as any).grappledBy = null;
+        (localObj as any).telekinesedBy = null;
+      } else if (isControlledByAnyLocalPlayer) {
         continue;
       }
 
@@ -162,9 +198,61 @@ export class ObjectBallisticsReconciler {
       const isLocalAirborne = !localObj.isRestingOnSurface && localObj.position.z > groundZ + 0.05;
       const isServerAirborne = !sObj.isGrounded && sObj.z > groundZ + 0.05;
 
+      // 3b. Remote Telekinesis & Grapple Synchronization
+      if (sObj.telekinesedBy && !matchesLocalPlayerRef(sObj.telekinesedBy)) {
+        const remoteTkHolder = gameLoop.allCharacters.find(
+          (c) =>
+            (c.playerId === sObj.telekinesedBy ||
+              c.serverCharId === sObj.telekinesedBy ||
+              c.id === sObj.telekinesedBy) &&
+            !isLocalChar(c)
+        );
+        if (remoteTkHolder) {
+          if (remoteTkHolder.telekineticTarget && remoteTkHolder.telekineticTarget !== localObj) {
+            (remoteTkHolder.telekineticTarget as any).telekinesedBy = null;
+          }
+          remoteTkHolder.telekineticTarget = localObj;
+          (localObj as any).telekinesedBy = remoteTkHolder;
+        }
+      } else {
+        const prevTkHolder = (localObj as any).telekinesedBy as Character | undefined;
+        if (prevTkHolder && !isLocalChar(prevTkHolder)) {
+          if (prevTkHolder.telekineticTarget === localObj) {
+            prevTkHolder.telekineticTarget = null;
+          }
+          (localObj as any).telekinesedBy = null;
+        }
+      }
+
+      if (sObj.grappledBy && !matchesLocalPlayerRef(sObj.grappledBy)) {
+        const remoteGrappler = gameLoop.allCharacters.find(
+          (c) =>
+            (c.playerId === sObj.grappledBy ||
+              c.serverCharId === sObj.grappledBy ||
+              c.id === sObj.grappledBy) &&
+            !isLocalChar(c)
+        );
+        if (remoteGrappler) {
+          remoteGrappler.grappledTarget = localObj;
+          (localObj as any).grappledBy = remoteGrappler;
+        }
+      } else {
+        const prevGrappler = (localObj as any).grappledBy as Character | undefined;
+        if (prevGrappler && !isLocalChar(prevGrappler)) {
+          if (prevGrappler.grappledTarget === localObj) {
+            prevGrappler.grappledTarget = null;
+          }
+          (localObj as any).grappledBy = null;
+        }
+      }
+
       if (sObj.isHeld && sObj.heldBy) {
         const targetRemoteHolder = gameLoop.allCharacters.find(
-          (c) => (c.playerId === sObj.heldBy || c.id === sObj.heldBy) && !isLocalChar(c)
+          (c) =>
+            (c.playerId === sObj.heldBy ||
+              c.serverCharId === sObj.heldBy ||
+              c.id === sObj.heldBy) &&
+            !isLocalChar(c)
         );
         if (targetRemoteHolder && !wasHeldByMe) {
           localObj.isHeld = true;
@@ -353,17 +441,31 @@ export class ObjectBallisticsReconciler {
     for (let i = gameLoop.objects.length - 1; i >= 0; i--) {
       const obj = gameLoop.objects[i];
       if (!serverObjIds.has(obj.id)) {
+        const isFreshLocalVomitGlob =
+          obj.id.startsWith("vomit_glob_") &&
+          Date.now() - ((obj as any)._localCreatedAtMs ?? 0) < 1000;
+        if (isFreshLocalVomitGlob) {
+          continue;
+        }
         if (
           obj.consumableModule ||
           (obj.isHeld && (obj.heldBy as Character)?.role === "remote_player") ||
           obj.id.startsWith("inst_") ||
-          obj.id.startsWith("spawner_")
+          obj.id.startsWith("spawner_") ||
+          obj.id.startsWith("vomit_glob_")
         ) {
           if (obj.heldBy && (obj.heldBy as Character).heldObject === obj) {
             (obj.heldBy as Character).heldObject = null;
           }
+          for (const c of gameLoop.allCharacters) {
+            if (c.heldObject === obj) c.heldObject = null;
+            if (c.grappledTarget === obj) c.grappledTarget = null;
+            if (c.telekineticTarget === obj) c.telekineticTarget = null;
+          }
           obj.isHeld = false;
           obj.heldBy = null;
+          (obj as any).grappledBy = null;
+          (obj as any).telekinesedBy = null;
           gameLoop.objects.splice(i, 1);
           if (Array.isArray((gameLoop.arena as any).entities)) {
             const eIdx = (gameLoop.arena as any).entities.indexOf(obj);
@@ -381,7 +483,11 @@ export class ObjectBallisticsReconciler {
   private static instantiateServerObject(gameLoop: GameLoop, sObj: GhostEntityState): GameObject {
     const pId =
       sObj.prefabId ||
-      (sObj.name === "Apple" || sObj.id.startsWith("apple-") ? "prefab_apple" : undefined);
+      (sObj.name === "Apple" || sObj.id.startsWith("apple-")
+        ? "prefab_apple"
+        : sObj.hasGunModule || sObj.name === "Blaster"
+        ? "prefab_blaster"
+        : undefined);
     const prefab = pId ? prefabManager.get(pId) : undefined;
     let localObj: GameObject;
 
@@ -461,6 +567,15 @@ export class ObjectBallisticsReconciler {
                 damageRate: sObj.damageAuraRate ?? 25.0,
               })
             : undefined,
+        gunModule: sObj.hasGunModule
+          ? new GunModule({
+              fireRate: sObj.gunFireRate ?? 5.0,
+              damagePerBullet: sObj.gunDamage ?? 15.0,
+              bulletSpeed: sObj.gunBulletSpeed ?? 22.0,
+              bulletMass: sObj.gunBulletMass ?? 0.2,
+              bulletColor: sObj.gunBulletColor ?? "#facc15",
+            })
+          : undefined,
         rollModule:
           sObj.angX !== undefined || sObj.angY !== undefined || sObj.angZ !== undefined
             ? new RollModule({
@@ -473,6 +588,13 @@ export class ObjectBallisticsReconciler {
               })
             : undefined,
       });
+      if (localObj.gunModule) {
+        if (sObj.gunHeat !== undefined) localObj.gunModule.heat = sObj.gunHeat;
+        if (sObj.gunOverheated !== undefined) localObj.gunModule.isOverheated = sObj.gunOverheated;
+      }
+      if (sObj.gunFacingAngle !== undefined) {
+        (localObj as any).facingAngle = sObj.gunFacingAngle;
+      }
       if (localObj.consumableModule) {
         localObj.consumableModule.initialColliderRadius =
           sObj.radius || localObj.colliderRadius;
@@ -480,6 +602,11 @@ export class ObjectBallisticsReconciler {
       if (sObj.isSleeping) {
         localObj.putToSleep();
       }
+    }
+    if (localObj.gunModule) {
+      if (sObj.gunHeat !== undefined) localObj.gunModule.heat = sObj.gunHeat;
+      if (sObj.gunOverheated !== undefined) localObj.gunModule.isOverheated = sObj.gunOverheated;
+      if (sObj.gunFacingAngle !== undefined) (localObj as any).facingAngle = sObj.gunFacingAngle;
     }
 
     gameLoop.objects.push(localObj);

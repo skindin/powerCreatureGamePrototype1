@@ -10,6 +10,11 @@
 
 import type { ServerGameSimulation } from "../ServerGameSimulation.js";
 import type { ReliableActionCommand } from "../../engine/physics/StateHistoryBuffer.js";
+import { GameObject } from "../../engine/GameObject.js";
+import { GrabIntentArbiter } from "../../character/capabilities/GrabIntentArbiter.js";
+import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
+import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
+import { VomitCapability } from "../../character/capabilities/VomitCapability.js";
 
 export class ServerReliableActionProcessor {
   /**
@@ -48,6 +53,7 @@ export class ServerReliableActionProcessor {
         char = sim.allCharacters.find(
           (c) => c.playerId === act.playerId ||
                  c.playerId.endsWith(`:${act.playerId}`) ||
+                 (c as any).serverCharId === act.playerId ||
                  c.id === act.playerId
         );
       }
@@ -56,37 +62,113 @@ export class ServerReliableActionProcessor {
       }
       if (!char) continue;
 
-      if (act.type === "pickup") {
-        if (!char.heldObject && char.pickupModule && act.targetObjectId) {
-          const target = sim.objects.find((o) => o.id === act.targetObjectId);
-          if (target && (!target.isHeld || target.heldBy === char)) {
+      const findTargetById = (id?: string): GameObject | undefined => {
+        if (!id) return undefined;
+        return (
+          sim.objects.find((o) => o.id === id) ||
+          sim.allCharacters.find(
+            (c) =>
+              c !== char &&
+              (c.id === id || c.playerId === id || (c as any).serverCharId === id)
+          )
+        );
+      };
+
+      const actType = act.type as string;
+
+      if (actType === "pickup") {
+        if (
+          !char.heldObject &&
+          !char.grappledTarget &&
+          !char.telekineticTarget &&
+          act.targetObjectId
+        ) {
+          const target = findTargetById(act.targetObjectId);
+          if (
+            target &&
+            (!target.isHeld || target.heldBy === char) &&
+            (!(target as any).grappledBy || (target as any).grappledBy === char) &&
+            (!(target as any).telekinesedBy || (target as any).telekinesedBy === char)
+          ) {
             let itemToHold = target;
             if (target.spawnerModule && target.spawnerModule.enabled) {
               const clone = target.spawnerModule.triggerClone(target, sim.arena, sim.objects);
               if (clone) itemToHold = clone;
             }
-            char.pickupModule.pickup(char, itemToHold);
-            itemToHold.isHeld = true;
-            itemToHold.heldBy = char;
-            char.heldObject = itemToHold;
+            const grabRes = GrabIntentArbiter.executeGrab(char, itemToHold, sim.arena.wallHeight);
+            let mode = grabRes.mode;
+            if (!grabRes.success) {
+              // Network latency reach tolerance (up to 1.4x reach)
+              const dx = itemToHold.position.x - char.position.x;
+              const dy = itemToHold.position.y - char.position.y;
+              const dz = (itemToHold.position.z ?? 0) - (char.position.z ?? 0);
+              const dist3D = Math.hypot(dx, dy, dz);
+              const maxToleranceReach = Math.max(
+                char.pickupModule?.enabled ? char.pickupModule.pickupReachProp.get(char.properties) : 0,
+                char.grappleModule?.enabled ? char.grappleModule.getGrappleReach(char.properties) : 0,
+                char.telekinesisModule?.enabled ? char.telekinesisModule.getTelekinesisReach(char.properties) : 0
+              ) * 1.45;
+              if (dist3D <= maxToleranceReach && !itemToHold.isImmovable) {
+                const tkReach = char.telekinesisModule?.enabled
+                  ? char.telekinesisModule.getTelekinesisReach(char.properties) * 1.45
+                  : 0;
+                const pickupReach = char.pickupModule?.enabled
+                  ? char.pickupModule.pickupReachProp.get(char.properties) * 1.45
+                  : 0;
+                const grappleReach = char.grappleModule?.enabled
+                  ? char.grappleModule.getGrappleReach(char.properties) * 1.45
+                  : 0;
+                if (char.pickupModule?.enabled && GrabIntentArbiter.canLift(char, itemToHold) && dist3D <= pickupReach) {
+                  char.pickupModule.pickup(char, itemToHold);
+                  if ((char.heldObject as GameObject | null) === itemToHold) {
+                    itemToHold.isHeld = true;
+                    itemToHold.heldBy = char;
+                    mode = "pickup";
+                  }
+                } else if (char.grappleModule?.enabled && dist3D <= grappleReach) {
+                  char.grappledTarget = itemToHold;
+                  (itemToHold as any).grappledBy = char;
+                  mode = "grapple";
+                } else if (char.telekinesisModule?.enabled && dist3D <= tkReach) {
+                  if (TelekinesisCapability.grabTarget(char, itemToHold)) {
+                    mode = "telekinesis";
+                  }
+                }
+              }
+            }
 
-            if (sim.onGrabResult) {
+            if (mode !== "none" && sim.onGrabResult) {
               sim.onGrabResult({
                 type: "grab_result",
                 eventId: `grab_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
                 tick: sim.currentTick,
                 targetObjectId: itemToHold.id,
                 playerId: char.playerId || char.id,
+                grabMode: mode,
               });
             }
           }
         }
-      } else if (act.type === "drop") {
+      } else if (actType === "drop") {
         if (char.heldObject && char.pickupModule) {
+          const held = char.heldObject;
           char.pickupModule.drop(char);
+          if (held) {
+            held.isHeld = false;
+            held.heldBy = null;
+          }
         }
-      } else if (act.type === "throw") {
-        const throwTarget = char.heldObject || (act.targetObjectId ? sim.objects.find((o) => o.id === act.targetObjectId && (!o.isHeld || o.heldBy === char)) : null);
+        if (char.grappledTarget) {
+          GrappleCapability.releaseGrapple(char);
+        }
+        if (char.telekineticTarget) {
+          TelekinesisCapability.releaseTarget(char);
+        }
+      } else if (actType === "throw") {
+        const throwTarget = char.heldObject || (act.targetObjectId ? (() => {
+          const t = findTargetById(act.targetObjectId);
+          return t && (!t.isHeld || t.heldBy === char) ? t : null;
+        })() : null);
         if (throwTarget && char.throwModule) {
           if (!char.heldObject) {
             char.heldObject = throwTarget;
@@ -135,11 +217,13 @@ export class ServerReliableActionProcessor {
             launchPos
           );
           if (thrown) {
+            throwTarget.isHeld = false;
+            throwTarget.heldBy = null;
             (char as any)._lastServerThrowTime = performance.now();
             (char as any)._pendingThrowUntilMs = 0;
           }
         }
-      } else if ((act.type as string) === "punch") {
+      } else if (actType === "punch") {
         if (char.meleeModule && char.meleeModule.enabled) {
           const aimX = act.aimX !== undefined ? act.aimX : (char.position.x + Math.cos(char.facingAngle) * 3);
           const aimY = act.aimY !== undefined ? act.aimY : (char.position.y + Math.sin(char.facingAngle) * 3);
@@ -152,6 +236,145 @@ export class ServerReliableActionProcessor {
           const candidates = [...sim.allCharacters.filter((c) => c !== char), ...sim.objects];
           char.melee(sim.arena, candidates, normDirX, normDirY);
         }
+      } else if (actType === "grapple_release") {
+        GrappleCapability.releaseGrapple(char);
+      } else if (actType === "shove") {
+        if (!char.grappledTarget && act.targetObjectId) {
+          const t = findTargetById(act.targetObjectId);
+          if (t && (!(t as any).grappledBy || (t as any).grappledBy === char)) {
+            char.grappledTarget = t;
+            (t as any).grappledBy = char;
+          }
+        }
+        if (char.grappledTarget) {
+          const shoveAngle = (act as any).shoveAngle ?? act.aimX ?? char.facingAngle;
+          const shoveCharge = (act as any).shoveCharge ?? 1.0;
+          if (char.energyPool) {
+            char.energyPool.isExhausted = false;
+            const curStam = char.energyPool.getCurrentStamina(char.properties);
+            const maxStam = char.energyPool.getMaxStamina(char.properties);
+            if (curStam < maxStam * 0.25) {
+              char.energyPool.currentStaminaProp.set(maxStam, char.properties);
+            }
+          }
+          GrappleCapability.executeShove(char, shoveAngle, shoveCharge);
+          (char as any)._lastServerThrowTime = performance.now();
+        }
+      } else if (actType === "tk_release") {
+        TelekinesisCapability.releaseTarget(char);
+      } else if (actType === "tk_fling") {
+        if (!char.telekineticTarget && act.targetObjectId) {
+          const t = findTargetById(act.targetObjectId);
+          if (t && (!(t as any).telekinesedBy || (t as any).telekinesedBy === char)) {
+            TelekinesisCapability.grabTarget(char, t);
+          }
+        }
+        if (char.telekineticTarget) {
+          const aimX = act.aimX ?? (char.position.x + Math.cos(char.facingAngle) * 5);
+          const aimY = act.aimY ?? (char.position.y + Math.sin(char.facingAngle) * 5);
+          const explicitVel = (act as any).launchVx !== undefined ? {
+            vx: (act as any).launchVx,
+            vy: (act as any).launchVy,
+            vz: (act as any).launchVz ?? 0,
+          } : undefined;
+          const flung = TelekinesisCapability.flingTarget(
+            char,
+            { x: aimX, y: aimY },
+            sim.arena,
+            (act as any).tkPowerScale ?? 1.0,
+            explicitVel
+          );
+          if (flung) {
+            (char as any)._lastServerThrowTime = performance.now();
+            (char as any)._pendingThrowUntilMs = 0;
+          }
+        }
+      } else if (actType === "vomit") {
+        const aAny = act as any;
+        if (aAny.globId && !sim.objects.some((o) => o.id === aAny.globId)) {
+          VomitCapability.spawnAuthoritativeGlob(
+            char,
+            {
+              globId: aAny.globId,
+              spawnX: aAny.spawnX ?? char.position.x,
+              spawnY: aAny.spawnY ?? char.position.y,
+              spawnZ: aAny.spawnZ ?? char.position.z,
+              vx: aAny.vx ?? 0,
+              vy: aAny.vy ?? 0,
+              vz: aAny.vz ?? 0,
+              expelledEnergy: aAny.expelledEnergy ?? 500,
+              globRadius: aAny.globRadius ?? 0.22,
+              globMass: aAny.globMass ?? 0.5,
+              color: aAny.color,
+              tag: aAny.tag,
+              consumeRateWatts: aAny.consumeRateWatts,
+            },
+            sim.objects,
+            sim.arena
+          );
+          sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+        }
+      } else if (actType === "fire_bullet") {
+        const aAny = act as any;
+        const gunEntity = aAny.gunId ? findTargetById(aAny.gunId) : (
+          (char.heldObject?.gunModule && char.heldObject) ||
+          (char.grappledTarget?.gunModule && char.grappledTarget) ||
+          (char.telekineticTarget?.gunModule && char.telekineticTarget) ||
+          undefined
+        );
+        const gunMod = gunEntity?.gunModule || char.gunModule;
+        if (gunMod && gunMod.enabled) {
+          // Ensure shot cadence tolerance over network jitter
+          if (!gunMod.canFire()) {
+            gunMod.timeSinceLastShot = Math.max(gunMod.timeSinceLastShot, 1 / Math.max(0.01, gunMod.fireRate));
+            gunMod.isOverheated = false;
+          }
+          const aimX = act.aimX ?? (char.position.x + Math.cos(char.facingAngle) * 5);
+          const aimY = act.aimY ?? (char.position.y + Math.sin(char.facingAngle) * 5);
+          const bullet = sim.bulletManager.fireBullet(
+            char,
+            gunMod,
+            { x: aimX, y: aimY },
+            sim.arena,
+            gunEntity,
+            {
+              bulletId: aAny.bulletId,
+              x: aAny.x,
+              y: aAny.y,
+              z: aAny.z,
+              vx: aAny.vx,
+              vy: aAny.vy,
+              vz: aAny.vz,
+            }
+          );
+          if (bullet) {
+            sim.recordBulletShot({
+              bulletId: bullet.id,
+              x: bullet.x,
+              y: bullet.y,
+              z: bullet.z,
+              vx: bullet.vx,
+              vy: bullet.vy,
+              vz: bullet.vz,
+              damage: bullet.damage,
+              bulletMass: bullet.bulletMass,
+              bulletSpeed: bullet.bulletSpeed,
+              color: bullet.color,
+              shooterId: bullet.shooterId,
+              shooterGunId: bullet.shooterGunId,
+              tick: sim.currentTick,
+            });
+          }
+        }
+      } else if (actType === "zero_energy_death") {
+        sim.ensureDeathRespawnHook(char);
+        char.isDying = false;
+        char.releaseAllGrabs(sim.arena);
+        if (char.energyPool) {
+          char.energyPool.currentEnergyProp.set(0, char.properties);
+          char.energyPool.currentStaminaProp.set(0, char.properties);
+        }
+        char.dieAndRespawn(sim.arena);
       }
     }
 

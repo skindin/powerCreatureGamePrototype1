@@ -78,6 +78,7 @@ export class PlayerManager {
   public baseCharacter: Character;
   public onPlayerJoined?: (player: PlayerEntry) => void;
   public onPlayerRemoved?: (playerId: string) => void;
+  public onPlayerPrefabChanged?: (player: PlayerEntry, prefabId: string) => void;
   public onObjectDepleted?: (objectId: string) => void;
   public isOnlineMode: boolean = false;
   public onPriorityGrabRequested?: (localPlayerId: string, charId: string, targetObjectId: string) => void;
@@ -254,6 +255,10 @@ export class PlayerManager {
     y: number;
     z: number;
     radius?: number;
+    visualSpriteRadius?: number;
+    mass?: number;
+    prefabId?: string;
+    isDying?: boolean;
     facingAngle?: number;
     isClimbing?: boolean;
   }): Character {
@@ -266,20 +271,71 @@ export class PlayerManager {
         y: data.y,
         color,
         colliderRadius: data.radius || 0.44,
-        mass: 1.2,
+        mass: data.mass ?? 1.2,
         strength: 1.0,
         playerId: data.id,
         playerNumber: pNum,
         name: data.name || `Player ${pNum}`,
+        controllerType: "remote",
+        role: "remote_player",
       });
-      char.position.z = data.z;
+      (char as any).isRemotePlayer = true;
+      if (data.prefabId) {
+        const pf = prefabManager.get(data.prefabId);
+        if (pf && pf.archetype instanceof Character) {
+          applyCharacterConfig(char, serializeCharacter(pf.archetype));
+        }
+        char.prefabId = data.prefabId;
+      }
+      char.controllerType = "remote";
+      char.role = "remote_player";
+      (char as any).isRemotePlayer = true;
+      char.playerId = data.id;
+      char.playerNumber = pNum;
+      char.color = color;
       char.playerColor = color;
+      char.name = data.name || `Player ${pNum}`;
+      char.position.x = data.x;
+      char.position.y = data.y;
+      char.position.z = data.z;
       if (data.facingAngle !== undefined) char.facingAngle = data.facingAngle;
       if (data.isClimbing !== undefined) char.isClimbing = data.isClimbing;
+      if (data.radius !== undefined) {
+        char.colliderRadius = data.radius;
+        if (char.colliderModule) char.colliderModule.radius = data.radius;
+      }
+      if (data.visualSpriteRadius !== undefined) {
+        char.visualSpriteRadius = data.visualSpriteRadius;
+      }
+      if (data.mass !== undefined) {
+        char.mass = data.mass;
+      }
       this.remotePlayers.set(data.id, char);
       this.arena.syncEntitiesWithWalls(this.allCharacters);
       this.onPlayersChanged?.();
     } else {
+      if (data.prefabId && data.prefabId !== char.prefabId) {
+        const pf = prefabManager.get(data.prefabId);
+        if (pf && pf.archetype instanceof Character) {
+          const savedPos = { x: char.position.x, y: char.position.y, z: char.position.z };
+          const savedColor = data.color || char.playerColor || char.color;
+          const savedPNum = data.playerNumber ?? char.playerNumber;
+          const savedName = data.name || char.name;
+          applyCharacterConfig(char, serializeCharacter(pf.archetype));
+          char.prefabId = data.prefabId;
+          char.playerId = data.id;
+          char.playerNumber = savedPNum;
+          char.color = savedColor;
+          char.playerColor = savedColor;
+          char.name = savedName;
+          char.position.x = savedPos.x;
+          char.position.y = savedPos.y;
+          char.position.z = savedPos.z;
+          char.controllerType = "remote";
+          char.role = "remote_player";
+          (char as any).isRemotePlayer = true;
+        }
+      }
       if (data.name && data.name !== char.name) {
         char.name = data.name;
       }
@@ -289,6 +345,19 @@ export class PlayerManager {
       }
       if (data.playerNumber !== undefined) {
         char.playerNumber = data.playerNumber;
+      }
+      if (data.radius !== undefined && Math.abs(char.colliderRadius - data.radius) > 0.005) {
+        char.colliderRadius = data.radius;
+        if (char.colliderModule) char.colliderModule.radius = data.radius;
+      }
+      if (data.visualSpriteRadius !== undefined) {
+        char.visualSpriteRadius = data.visualSpriteRadius;
+      }
+      if (data.mass !== undefined && Math.abs(char.mass - data.mass) > 0.01) {
+        char.mass = data.mass;
+      }
+      if (data.isDying !== undefined) {
+        char.isDying = Boolean(data.isDying);
       }
     }
     return char;
@@ -402,14 +471,32 @@ export class PlayerManager {
 
     const isBaseUnassigned = !Array.from(this.players.values()).some((p) => p.character === this.baseCharacter);
     let char: Character;
+    let preservedServerIdentity: {
+      serverCharId: string;
+      playerNumber: number;
+      color: string;
+      position: { x: number; y: number; z: number };
+      name: string;
+      hasCustomName: boolean;
+    } | null = null;
 
     if (isBaseUnassigned) {
       char = this.baseCharacter;
+      if (this.isOnlineMode && char.serverCharId) {
+        preservedServerIdentity = {
+          serverCharId: char.serverCharId,
+          playerNumber: char.playerNumber,
+          color: char.playerColor || char.color,
+          position: { x: char.position.x, y: char.position.y, z: char.position.z },
+          name: char.name,
+          hasCustomName: char.hasCustomName,
+        };
+      }
       char.playerId = playerId;
-      char.playerNumber = playerNum;
-      char.playerColor = color;
-      char.color = color;
-      char.name = defaultHandle;
+      char.playerNumber = preservedServerIdentity?.playerNumber ?? playerNum;
+      char.playerColor = preservedServerIdentity?.color ?? color;
+      char.color = preservedServerIdentity?.color ?? color;
+      char.name = preservedServerIdentity?.hasCustomName ? preservedServerIdentity.name : defaultHandle;
     } else {
       char = new Character({
         x: slotSpawn.x,
@@ -431,12 +518,22 @@ export class PlayerManager {
       applyCharacterConfig(char, config);
     }
 
-    char.position.x = slotSpawn.x;
-    char.position.y = slotSpawn.y;
-    char.position.z = slotSpawn.z ?? 0;
-    char.playerNumber = playerNum;
-    char.playerColor = color;
-    char.color = color;
+    if (preservedServerIdentity) {
+      char.serverCharId = preservedServerIdentity.serverCharId;
+      char.position.x = preservedServerIdentity.position.x;
+      char.position.y = preservedServerIdentity.position.y;
+      char.position.z = preservedServerIdentity.position.z;
+      char.playerNumber = preservedServerIdentity.playerNumber;
+      char.playerColor = preservedServerIdentity.color;
+      char.color = preservedServerIdentity.color;
+    } else {
+      char.position.x = slotSpawn.x;
+      char.position.y = slotSpawn.y;
+      char.position.z = slotSpawn.z ?? 0;
+      char.playerNumber = playerNum;
+      char.playerColor = color;
+      char.color = color;
+    }
     char.prefabId = prefabId;
     char.playerId = playerId;
 
@@ -472,6 +569,8 @@ export class PlayerManager {
     this.players.set(playerId, entry);
     this.syncLocalPlayerSlots();
     this.onPlayersChanged?.();
+    this.onPlayerJoined?.(entry);
+    this.onPlayerPrefabChanged?.(entry, prefabId);
 
     return char;
   }
@@ -1270,20 +1369,36 @@ export class PlayerManager {
       // Dedicated Telekinetic Fling (when telekinetically holding a target without hand/grapple hold)
       if (pkt.isThrow && char.telekineticTarget && !char.heldObject && !char.grappledTarget && char.telekinesisModule) {
         if (!char.isThrowCancelZone) {
-          const launchOrigin = { x: char.telekineticTarget.position.x, y: char.telekineticTarget.position.y };
+          const tkTarget = char.telekineticTarget;
+          const launchOrigin = { x: tkTarget.position.x, y: tkTarget.position.y };
           const throwAimX = aimTarget ? aimTarget.x : (char.position.x + Math.cos(char.facingAngle) * 4);
           const throwAimY = aimTarget ? aimTarget.y : (char.position.y + Math.sin(char.facingAngle) * 4);
           const clientLaunchVel = (pkt as any).launchVx !== undefined
             ? { vx: (pkt as any).launchVx, vy: (pkt as any).launchVy, vz: (pkt as any).launchVz }
             : char.activeTrajectory?.launchVel;
           const wasObjectControl = char.isTelekineticObjectControl;
-          TelekinesisCapability.flingTarget(char, { x: throwAimX, y: throwAimY }, this.arena, 1.0, clientLaunchVel);
+          const flung = TelekinesisCapability.flingTarget(char, { x: throwAimX, y: throwAimY }, this.arena, 1.0, clientLaunchVel);
           if (wasObjectControl && entry?.isKeyboard) {
             input.endTelekineticObjectControl(launchOrigin);
           }
           char.isUsingItem = false;
           char.eatRateWatts = 0;
           char.activeTrajectory = null;
+          if (flung) {
+            (char as any)._lastThrowRecoilTime = performance.now();
+            const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
+            ClientActionDispatcher.dispatchTkFling(
+              this.onReliableActionDispatched,
+              isReplay,
+              actPlayerId,
+              pkt.tick ?? 0,
+              flung.id,
+              throwAimX,
+              throwAimY,
+              1.0,
+              clientLaunchVel
+            );
+          }
         }
       }
 
@@ -1445,6 +1560,85 @@ export class PlayerManager {
       } else {
         (char as any).isHoldingTkGunFire = false;
         char.telekineticAimPos = aimTarget ? { x: aimTarget.x, y: aimTarget.y } : null;
+      }
+
+      const actPlayerIdForEvents = entry?.id || char.playerId || playerId || "keyboard";
+      if ((pkt as any).releasedTkTargetId) {
+        ClientActionDispatcher.dispatchTkRelease(
+          this.onReliableActionDispatched,
+          isReplay,
+          actPlayerIdForEvents,
+          pkt.tick ?? 0,
+          (pkt as any).releasedTkTargetId
+        );
+      }
+      if ((pkt as any).releasedGrappleTargetId) {
+        ClientActionDispatcher.dispatchGrappleRelease(
+          this.onReliableActionDispatched,
+          isReplay,
+          actPlayerIdForEvents,
+          pkt.tick ?? 0,
+          (pkt as any).releasedGrappleTargetId
+        );
+      }
+      if ((pkt as any).shoveExecuted) {
+        const sh = (pkt as any).shoveExecuted;
+        ClientActionDispatcher.dispatchShove(
+          this.onReliableActionDispatched,
+          isReplay,
+          actPlayerIdForEvents,
+          pkt.tick ?? 0,
+          sh.targetId,
+          sh.angle,
+          sh.charge
+        );
+      }
+      if ((pkt as any).firedBullet) {
+        ClientActionDispatcher.dispatchFireBullet(
+          this.onReliableActionDispatched,
+          isReplay,
+          actPlayerIdForEvents,
+          pkt.tick ?? 0,
+          (pkt as any).firedBullet
+        );
+      }
+
+      if (!char.onVomitExecuted) {
+        char.onVomitExecuted = (glob, expelledEnergy) => {
+          const pId = entry?.id || char.playerId || playerId || "keyboard";
+          ClientActionDispatcher.dispatchVomit(
+            this.onReliableActionDispatched,
+            isReplay,
+            pId,
+            pkt.tick ?? 0,
+            {
+              globId: glob.id,
+              spawnX: glob.position.x,
+              spawnY: glob.position.y,
+              spawnZ: glob.position.z,
+              vx: glob.velocity.x,
+              vy: glob.velocity.y,
+              vz: glob.verticalVelocity,
+              expelledEnergy,
+              globRadius: glob.colliderRadius,
+              globMass: glob.mass,
+              color: glob.color,
+              tag: glob.consumableModule?.tag || "food",
+              consumeRateWatts: glob.consumableModule?.getConsumeRate(glob.properties) ?? 1000,
+            }
+          );
+        };
+      }
+      if (!char.onZeroEnergyDeath) {
+        char.onZeroEnergyDeath = () => {
+          const pId = entry?.id || char.playerId || playerId || "keyboard";
+          ClientActionDispatcher.dispatchZeroEnergyDeath(
+            this.onReliableActionDispatched,
+            isReplay,
+            pId,
+            pkt.tick ?? 0
+          );
+        };
       }
 
       char.updateCharacter(

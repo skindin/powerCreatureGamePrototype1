@@ -5,7 +5,11 @@ import { CollisionResolver } from "../engine/physics/CollisionResolver.js";
 import { IslandManager } from "../engine/physics/IslandManager.js";
 import { SnapshotManager, WorldSnapshot } from "../engine/physics/Snapshot.js";
 import { PlayerInputPacket, ReliableActionCommand } from "../engine/physics/StateHistoryBuffer.js";
-import { GhostSnapshot, GhostEntityState, DeathRespawnEvent, ObjectDeletionEvent } from "../network/RelayClient.js";
+import { GhostSnapshot, GhostEntityState, DeathRespawnEvent, ObjectDeletionEvent, BulletShotEvent } from "../network/RelayClient.js";
+import { BulletManager } from "../engine/bullet/BulletManager.js";
+import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
+import { GrappleCapability } from "../character/capabilities/GrappleCapability.js";
+import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
 import { SceneSpawnerManager } from "../engine/spawner/SceneSpawnerManager.js";
 import { PrefabManager } from "../engine/prefab/PrefabManager.js";
 import { ServerJitterBufferManager, JitterBufferStats, ClockSyncPacket } from "./ServerJitterBuffer.js";
@@ -82,6 +86,10 @@ export class ServerGameSimulation {
 
   // Track deleted object IDs so client telemetry packets cannot resurrect deleted items (e.g. eaten food)
   public deletedObjectIds: Set<string> = new Set();
+
+  // Authoritative projectile simulation & replicated bullet shot stream
+  public bulletManager: BulletManager = new BulletManager();
+  public recentBulletShotEvents: Array<{ event: BulletShotEvent; createdTick: number }> = [];
 
   // Authoritative grab result priority broadcast callback
   public onGrabResult?: (result: any) => void;
@@ -238,18 +246,66 @@ export class ServerGameSimulation {
     return ServerEventQueueManager.getActiveObjectDeletionEvents(this);
   }
 
+  public recordBulletShot(event: BulletShotEvent): void {
+    if (!this.recentBulletShotEvents.some((r) => r.event.bulletId === event.bulletId)) {
+      this.recentBulletShotEvents.push({ event, createdTick: this.currentTick });
+      if (this.recentBulletShotEvents.length > 64) {
+        this.recentBulletShotEvents.shift();
+      }
+    }
+  }
+
+  public getActiveBulletShotEvents(): BulletShotEvent[] {
+    const active: BulletShotEvent[] = [];
+    const remaining: Array<{ event: BulletShotEvent; createdTick: number }> = [];
+    for (const r of this.recentBulletShotEvents) {
+      if (this.currentTick - r.createdTick <= 18) {
+        remaining.push(r);
+        active.push(r.event);
+      }
+    }
+    this.recentBulletShotEvents = remaining;
+    return active;
+  }
+
+  public ensureDeathRespawnHook(char: Character): void {
+    (char as any).isServerEntity = true;
+    if (char.healthModule && !char.healthModule.onDeathRespawn) {
+      char.healthModule.onDeathRespawn = (entity, respawnPos) => {
+        const charId = (entity as Character).playerId || (entity as any).serverCharId || entity.id;
+        const eventId = `death-${charId}-${this.currentTick}`;
+        this.pendingDeathRespawnEvents.set(eventId, {
+          event: {
+            eventId,
+            targetEntityId: charId,
+            tick: this.currentTick,
+            respawnX: respawnPos.x,
+            respawnY: respawnPos.y,
+            respawnZ: respawnPos.z,
+            maxHp: entity.healthModule ? entity.healthModule.getMaxHp(entity.properties) : 100,
+          },
+          createdTick: this.currentTick,
+          acks: new Set<string>(),
+        });
+      };
+    }
+  }
+
   /**
    * Applies exactly one tick of held-item primary ability use (e.g. eating for consumables) for a character.
    */
   private applyItemUse(char: Character, isUsing: boolean, dt: number): void {
-    if (!isUsing || (!char.heldObject && !char.grappledTarget)) return;
-    const heldObj = char.heldObject || char.grappledTarget;
+    if (!isUsing || (!char.heldObject && !char.grappledTarget && !char.telekineticTarget)) return;
+    const heldObj = char.heldObject || char.grappledTarget || char.telekineticTarget;
     if (!heldObj) return;
     if (heldObj.hasOwnPrimaryItemAbility?.()) {
       const res = heldObj.usePrimaryItemAbility(dt, char, this.objects, this.arena);
       if (res.isDepleted && !heldObj.consumableModule?.unlimited) {
         if (char.grappledTarget === heldObj) {
           char.releaseGrapple();
+        }
+        if (char.telekineticTarget === heldObj) {
+          TelekinesisCapability.releaseTarget(char);
         }
         this.triggerObjectDeletion(heldObj.id);
       }
@@ -258,6 +314,9 @@ export class ServerGameSimulation {
       if (result.isDepleted && !heldObj.consumableModule?.unlimited) {
         if (char.grappledTarget === heldObj) {
           char.releaseGrapple();
+        }
+        if (char.telekineticTarget === heldObj) {
+          TelekinesisCapability.releaseTarget(char);
         }
         this.triggerObjectDeletion(heldObj.id);
       }
@@ -282,6 +341,59 @@ export class ServerGameSimulation {
     const grabRequests: { char: Character; target: GameObject; pkt: PlayerInputPacket }[] = [];
     const inputDrivenChars = new Set<Character>();
 
+    const applyPacketCapabilities = (char: Character, p: any) => {
+      if (p.locomotionMode !== undefined) {
+        char.locomotionMode = p.locomotionMode;
+      }
+      if (p.isBraking !== undefined) {
+        (char as any).isBraking = Boolean(p.isBraking);
+      }
+      if (char.flightModule && p.flightEnabled !== undefined) {
+        char.flightModule.enabled = Boolean(p.flightEnabled);
+      }
+      if (p.isFlightAscendHeld !== undefined) {
+        char.isFlightAscendHeld = Boolean(p.isFlightAscendHeld);
+      }
+      if (p.isFlightDescendHeld !== undefined) {
+        char.isFlightDescendHeld = Boolean(p.isFlightDescendHeld);
+      }
+      if (p.hasFlightControlBlock !== undefined) {
+        char.hasFlightControlBlock = Boolean(p.hasFlightControlBlock);
+      }
+      if (p.flightAltitudeMode !== undefined) {
+        char.flightAltitudeMode = p.flightAltitudeMode;
+      }
+      if (p.flightCoastHeight !== undefined) {
+        char.flightCoastHeight = p.flightCoastHeight;
+      }
+      if (p.tkElevationMode !== undefined) {
+        char.tkElevationMode = p.tkElevationMode;
+      }
+      if (p.tkFloatHeight !== undefined) {
+        char.tkFloatHeight = p.tkFloatHeight;
+      }
+      if (p.isTelekineticObjectControl !== undefined) {
+        char.isTelekineticObjectControl = Boolean(p.isTelekineticObjectControl);
+      }
+      if (p.isTelekineticElevationControl !== undefined) {
+        char.isTelekineticElevationControl = Boolean(p.isTelekineticElevationControl);
+      }
+      if (char.telekinesisModule) {
+        if (p.tkIsGroundedHold !== undefined) {
+          char.telekinesisModule.isGroundedHold = Boolean(p.tkIsGroundedHold);
+        }
+        if (p.tkTargetHoldZ !== undefined) {
+          char.telekinesisModule.targetHoldZ = p.tkTargetHoldZ;
+        }
+      }
+      if (p.tkFrozenX !== undefined && p.tkFrozenY !== undefined) {
+        char.telekineticFrozenPos = { x: p.tkFrozenX, y: p.tkFrozenY };
+      }
+      if (p.aimX !== undefined && p.aimY !== undefined) {
+        char.telekineticAimPos = { x: p.aimX, y: p.aimY };
+      }
+    };
+
     for (const [pId, char] of this.characters) {
       // Consume input from the server jitter buffer (Phase 5.2)
       const { packet: pkt, drainedPackets, isStarved } = this.jitterBuffer.consume(pId, this.currentTick);
@@ -289,6 +401,7 @@ export class ServerGameSimulation {
 
       // Fast-forward movement / aim from drained burst packets so state stays synchronized with client stream
       for (const catchupPkt of drainedPackets) {
+        applyPacketCapabilities(char, catchupPkt);
         char.updateCharacter(
           dt,
           { x: catchupPkt.moveX, y: catchupPkt.moveY },
@@ -313,9 +426,10 @@ export class ServerGameSimulation {
       }
 
       if (pkt) {
+        applyPacketCapabilities(char, pkt);
         if ((pkt as any).isUsingItem !== undefined) {
           char.isUsingItem = Boolean((pkt as any).isUsingItem);
-        } else if ((!char.heldObject && !char.grappledTarget) || !char.canConsumeHeldObject()) {
+        } else if ((!char.heldObject && !char.grappledTarget && !char.telekineticTarget) || !char.canConsumeHeldObject()) {
           char.isUsingItem = false;
         }
         if (char.isSprinting !== pkt.isSprinting) {
@@ -324,13 +438,32 @@ export class ServerGameSimulation {
 
         const aimTarget = pkt.aimX !== undefined && pkt.aimY !== undefined ? { x: pkt.aimX, y: pkt.aimY } : null;
 
-        // Process dedicated Drop (Q / Y)
-        if (pkt.isDrop && char.heldObject && char.pickupModule) {
-          char.pickupModule.drop(char);
+        // Process dedicated Drop (Q / Y) across all grab modes
+        if (pkt.isDrop) {
+          if (char.heldObject && char.pickupModule) {
+            char.pickupModule.drop(char);
+          } else if (char.grappledTarget) {
+            GrappleCapability.releaseGrapple(char);
+          } else if (char.telekineticTarget) {
+            TelekinesisCapability.releaseTarget(char);
+          }
         }
 
-        // Process dedicated Throw (RT / RB / Left Click)
-        if (pkt.isThrow && char.heldObject && char.throwModule) {
+        // Process dedicated Throw (RT / RB / Left Click) for held objects or telekinetic fling
+        if (pkt.isThrow && !char.heldObject && char.telekineticTarget) {
+          const aimX = aimTarget ? aimTarget.x : (char.position.x + Math.cos(char.facingAngle) * 5);
+          const aimY = aimTarget ? aimTarget.y : (char.position.y + Math.sin(char.facingAngle) * 5);
+          const launchVel = (pkt as any).launchVx !== undefined ? {
+            vx: (pkt as any).launchVx,
+            vy: (pkt as any).launchVy,
+            vz: (pkt as any).launchVz ?? 0,
+          } : undefined;
+          const flung = TelekinesisCapability.flingTarget(char, { x: aimX, y: aimY }, this.arena, 1.0, launchVel);
+          if (flung) {
+            (char as any)._lastServerThrowTime = performance.now();
+            (char as any)._pendingThrowUntilMs = 0;
+          }
+        } else if (pkt.isThrow && char.heldObject && char.throwModule) {
           const aimX = aimTarget ? aimTarget.x : (pkt.aimX !== undefined ? pkt.aimX : (char.position.x + Math.cos(char.facingAngle) * 3));
           const aimY = aimTarget ? aimTarget.y : (pkt.aimY !== undefined ? pkt.aimY : (char.position.y + Math.sin(char.facingAngle) * 3));
           const launchVel = (pkt as any).launchVx !== undefined ? {
@@ -381,50 +514,26 @@ export class ServerGameSimulation {
           }
         }
 
-        // Collect explicit grab requests for authoritative arbitration
-        if (pkt.isGrabHeld && !char.heldObject && char.pickupModule) {
-          const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
-          let target: GameObject | null = null;
-          if (pkt.grabTargetObjectId !== undefined) {
-            if (pkt.grabTargetObjectId !== null) {
-              const explicitTarget = others.find((o) => o.id === pkt.grabTargetObjectId);
-              if (explicitTarget && (!explicitTarget.isHeld || explicitTarget.heldBy === char)) {
-                const maxReach = char.pickupModule.pickupReach * 1.35;
-                const charZ = Math.max(char.position.z, char.supportingSurfaceHeight ?? 0);
-                const targetZ = Math.max(explicitTarget.position.z, explicitTarget.supportingSurfaceHeight ?? 0);
-                const dist3D = Math.hypot(
-                  explicitTarget.position.x - char.position.x,
-                  explicitTarget.position.y - char.position.y,
-                  targetZ - charZ
-                );
-                if (dist3D <= maxReach) {
-                  target = explicitTarget;
-                }
-              }
-            }
-          } else {
-            const grabAimX = aimTarget ? aimTarget.x : char.position.x;
-            const grabAimY = aimTarget ? aimTarget.y : char.position.y;
-            target = char.pickupModule.findTargetObject(char, grabAimX, grabAimY, others, this.arena.wallHeight);
-          }
-
-          if (target && (!target.isHeld || target.heldBy === char)) {
-            grabRequests.push({ char, target, pkt });
-          }
-        }
-
-        // Process Swap Item (drop held object, then arbitrate grab excluding dropped object)
-        if ((pkt as any).isSwap && char.pickupModule) {
-          const dropped = char.heldObject;
-          if (dropped) {
-            char.pickupModule.drop(char);
-          }
-          const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects].filter((o) => o !== dropped);
-          let target: GameObject | null = null;
-          if (pkt.grabTargetObjectId && pkt.grabTargetObjectId !== dropped?.id) {
-            const explicitTarget = others.find((o) => o.id === pkt.grabTargetObjectId);
-            if (explicitTarget && (!explicitTarget.isHeld || explicitTarget.heldBy === char)) {
-              const maxReach = char.pickupModule.pickupReach * 1.35;
+        const hasAnyGrabCapability = Boolean(
+          char.pickupModule?.enabled || char.grappleModule?.enabled || char.telekinesisModule?.enabled
+        );
+        const resolveUnifiedTarget = (others: GameObject[], explicitId?: string | null): GameObject | null => {
+          if (explicitId) {
+            const explicitTarget = others.find(
+              (o) =>
+                o.id === explicitId ||
+                (o instanceof Character && (o.playerId === explicitId || (o as any).serverCharId === explicitId))
+            );
+            if (
+              explicitTarget &&
+              (!explicitTarget.isHeld || explicitTarget.heldBy === char) &&
+              (!(explicitTarget as any).grappledBy || (explicitTarget as any).grappledBy === char) &&
+              (!(explicitTarget as any).telekinesedBy || (explicitTarget as any).telekinesedBy === char)
+            ) {
+              const pickupR = char.pickupModule?.enabled ? char.pickupModule.pickupReachProp.get(char.properties) : 0;
+              const grappleR = char.grappleModule?.enabled ? char.grappleModule.getGrappleReach(char.properties) : 0;
+              const tkR = char.telekinesisModule?.enabled ? char.telekinesisModule.getTelekinesisReach(char.properties) : 0;
+              const maxReach = Math.max(pickupR, grappleR, tkR) * 1.4;
               const charZ = Math.max(char.position.z, char.supportingSurfaceHeight ?? 0);
               const targetZ = Math.max(explicitTarget.position.z, explicitTarget.supportingSurfaceHeight ?? 0);
               const dist3D = Math.hypot(
@@ -433,15 +542,52 @@ export class ServerGameSimulation {
                 targetZ - charZ
               );
               if (dist3D <= maxReach) {
-                target = explicitTarget;
+                return explicitTarget;
               }
             }
-          } else {
-            const grabAimX = aimTarget ? aimTarget.x : char.position.x;
-            const grabAimY = aimTarget ? aimTarget.y : char.position.y;
-            target = char.pickupModule.findTargetObject(char, grabAimX, grabAimY, others, this.arena.wallHeight);
+            return null;
           }
+          const grabAimX = aimTarget ? aimTarget.x : char.position.x + Math.cos(char.facingAngle);
+          const grabAimY = aimTarget ? aimTarget.y : char.position.y + Math.sin(char.facingAngle);
+          return GrabIntentArbiter.findTarget(
+            char,
+            grabAimX,
+            grabAimY,
+            others,
+            this.arena.wallHeight
+          );
+        };
 
+        // Collect explicit grab requests for authoritative arbitration
+        if (
+          pkt.isGrabHeld &&
+          !char.heldObject &&
+          !char.grappledTarget &&
+          !char.telekineticTarget &&
+          hasAnyGrabCapability
+        ) {
+          const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
+          const target = pkt.grabTargetObjectId === null ? null : resolveUnifiedTarget(others, pkt.grabTargetObjectId);
+          if (target && (!target.isHeld || target.heldBy === char)) {
+            grabRequests.push({ char, target, pkt });
+          }
+        }
+
+        // Process Swap Item (drop held object, then arbitrate grab excluding dropped object)
+        if ((pkt as any).isSwap && hasAnyGrabCapability) {
+          const dropped = char.heldObject || char.grappledTarget || char.telekineticTarget;
+          if (char.heldObject && char.pickupModule) {
+            char.pickupModule.drop(char);
+          } else if (char.grappledTarget) {
+            GrappleCapability.releaseGrapple(char);
+          } else if (char.telekineticTarget) {
+            TelekinesisCapability.releaseTarget(char);
+          }
+          const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects].filter((o) => o !== dropped);
+          const target =
+            pkt.grabTargetObjectId && pkt.grabTargetObjectId === dropped?.id
+              ? null
+              : resolveUnifiedTarget(others, pkt.grabTargetObjectId);
           if (target && (!target.isHeld || target.heldBy === char)) {
             grabRequests.push({ char, target, pkt });
           }
@@ -507,7 +653,7 @@ export class ServerGameSimulation {
         }
       } else {
         // Neutral step for character without input packet this tick
-        if ((!char.heldObject && !char.grappledTarget) || !char.canConsumeHeldObject()) {
+        if ((!char.heldObject && !char.grappledTarget && !char.telekineticTarget) || !char.canConsumeHeldObject()) {
           char.isUsingItem = false;
         }
         if (char.laserModule) {
@@ -527,12 +673,29 @@ export class ServerGameSimulation {
       }
     }
 
+    // Ensure every character has its death respawn hook before any damage sources resolve
+    for (const char of this.allCharacters) {
+      this.ensureDeathRespawnHook(char);
+      if (char.heldObject && char.heldObject instanceof Character) {
+        const relPos = char.calculateHeldObjectPosition(this.arena);
+        char.heldObject.position.x = relPos.x;
+        char.heldObject.position.y = relPos.y;
+        char.heldObject.position.z = relPos.z;
+        char.heldObject.velocity.x = char.velocity.x;
+        char.heldObject.velocity.y = char.velocity.y;
+        if (char.heldObject.hasVerticalVelocity) char.heldObject.verticalVelocity = 0;
+      }
+    }
+
     // 3. Resolve Contested Grabs authoritatively
     if (grabRequests.length > 0) {
       this.arbitrateContestedGrabs(grabRequests);
     }
 
-    // 4. Update all freebody objects
+    // 4. Update all freebody objects & character-level gun cooldowns (object guns are updated inside bulletManager.update)
+    for (const c of this.allCharacters) {
+      c.gunModule?.update(dt, Boolean(c.isUsingItem));
+    }
     for (const obj of this.objects) {
       if (obj.isHeld && obj.heldBy && obj.heldBy instanceof Character) {
         const relPos = obj.heldBy.calculateHeldObjectPosition(this.arena);
@@ -549,6 +712,9 @@ export class ServerGameSimulation {
         obj.healthModule.update(dt, obj as any, this.arena);
       }
     }
+
+    // 4a. Step authoritative bullets (cooldown, ray-swept damage & knockback)
+    this.bulletManager.update(dt, this.arena, this.allCharacters, this.objects);
 
     // 4b. Consumption for non-player characters
     for (const char of this.allCharacters) {
@@ -568,27 +734,9 @@ export class ServerGameSimulation {
     // 4d. Update background scene spawners (periodic item dispensing on authoritative server)
     this.sceneSpawnerManager.update(dt, this.arena, this.objects);
 
-    // 4e. Process death respawns hook setup for characters
+    // 4e. Ensure death respawns hook setup for characters
     for (const char of this.allCharacters) {
-      if (char.healthModule && !char.healthModule.onDeathRespawn) {
-        char.healthModule.onDeathRespawn = (entity, respawnPos) => {
-          const charId = (entity as Character).playerId || (entity as any).serverCharId || entity.id;
-          const eventId = `death-${charId}-${this.currentTick}`;
-          this.pendingDeathRespawnEvents.set(eventId, {
-            event: {
-              eventId,
-              targetEntityId: charId,
-              tick: this.currentTick,
-              respawnX: respawnPos.x,
-              respawnY: respawnPos.y,
-              respawnZ: respawnPos.z,
-              maxHp: entity.healthModule ? entity.healthModule.getMaxHp(entity.properties) : 100,
-            },
-            createdTick: this.currentTick,
-            acks: new Set<string>(),
-          });
-        };
-      }
+      this.ensureDeathRespawnHook(char);
     }
 
     // 5. Deterministic collision resolution across all entities
@@ -630,7 +778,8 @@ export class ServerGameSimulation {
       forPlayerId,
       this.getActiveDeathRespawnEvents(),
       this.getActiveObjectDeletionEvents(),
-      this.prefabManager
+      this.prefabManager,
+      this.getActiveBulletShotEvents()
     );
   }
 }

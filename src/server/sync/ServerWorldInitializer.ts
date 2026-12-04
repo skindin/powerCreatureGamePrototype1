@@ -57,6 +57,7 @@ export class ServerWorldInitializer {
       serverChar.facingAngle = c.facingAngle;
       serverChar.isClimbing = c.isClimbing;
       serverChar.isSprinting = c.isSprinting;
+      (serverChar as any).isServerEntity = true;
       sim.characters.set(serverChar.playerId, serverChar);
     }
 
@@ -215,6 +216,7 @@ export class ServerWorldInitializer {
         player1.playerId = "player-1";
         player1.playerNumber = 1;
       }
+      (player1 as any).isServerEntity = true;
       sim.characters.set(player1.playerId, player1);
 
       const dummy = new Character({
@@ -229,11 +231,13 @@ export class ServerWorldInitializer {
         controllerType: "none",
         role: "dummy",
       });
+      (dummy as any).isServerEntity = true;
       sim.characters.set(dummy.id, dummy);
     } else if (config.player) {
       // Update all existing connected player characters with newly saved player configuration
       for (const char of sim.characters.values()) {
         if (char.characterModule?.role === "dummy" || char.controllerType === "none") continue;
+        if (char.prefabId && char.prefabId !== "prefab_player") continue;
         const savedPlayerId = char.playerId;
         const savedPlayerNum = char.playerNumber;
         const savedColor = char.color;

@@ -1,12 +1,17 @@
 import { OnlineRoomClient, type OnlineRoomStats } from "./OnlineRoomClient.js";
 import type { GameLoop } from "../engine/GameLoop.js";
-import type { Character } from "../character/Character.js";
+import { Character } from "../character/Character.js";
+import type { GameObject } from "../engine/GameObject.js";
 import type { PlayerInputPacket } from "../engine/physics/StateHistoryBuffer.js";
 import type { GhostSnapshot } from "./RelayClient.js";
 import { OnlineHudController } from "./OnlineHudController.js";
 import { LocalPlayerNetReconciler } from "./reconcilers/LocalPlayerNetReconciler.js";
 import { RemotePlayerNetReconciler } from "./reconcilers/RemotePlayerNetReconciler.js";
 import { ConsumableNetReconciler } from "./reconcilers/ConsumableNetReconciler.js";
+import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
+import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
+import { GrappleCapability } from "../character/capabilities/GrappleCapability.js";
+import { BulletManager } from "../engine/bullet/BulletManager.js";
 
 export interface OnlineSessionDOMElements {
   badgeStatus: HTMLElement | null;
@@ -42,6 +47,7 @@ export class OnlineSessionManager {
   private defaultCharacter: Character | null = null;
   private spawnAlignedPlayerIds: Set<string> = new Set<string>();
   private processedDeathRespawnEventIds: Set<string> = new Set<string>();
+  private processedBulletIds: Set<string> = new Set<string>();
 
   constructor(client: OnlineRoomClient, dom: OnlineSessionDOMElements) {
     this.client = client;
@@ -86,6 +92,7 @@ export class OnlineSessionManager {
           playerNumber: p.playerNumber,
           color: p.color,
           name: p.character.hasCustomName ? p.character.name : `Player ${p.playerNumber}`,
+          prefabId: p.character.prefabId || "prefab_player",
         });
       }
     }
@@ -101,7 +108,9 @@ export class OnlineSessionManager {
       for (const p of this.gameLoop.playerManager.players.values()) {
         this.client.addPlayer(
           p.id,
-          p.character.hasCustomName ? p.character.name : undefined
+          p.character.hasCustomName ? p.character.name : undefined,
+          undefined,
+          p.character.prefabId || "prefab_player"
         );
       }
     }
@@ -155,21 +164,71 @@ export class OnlineSessionManager {
     }
   }
 
+  private findEntityById(id: string): GameObject | null {
+    if (!this.gameLoop || !id) return null;
+    const obj = this.gameLoop.objects.find((o) => o.id === id);
+    if (obj) return obj;
+    return this.gameLoop.allCharacters.find(
+      (c) => c.id === id || c.playerId === id || c.serverCharId === id
+    ) || null;
+  }
+
+  private wireCharacterOnlineHooks(char: Character, localPlayerId: string): void {
+    (char as any)._isInOnlineMode = true;
+    (char as any)._onConsumableConsumed = (objId: string) => {
+      this.client.unacknowledgedConsumedObjectIds.add(objId);
+    };
+    char.onRespawnPrefabSelected = (prefabId, respawnPos) => {
+      if (this.gameLoop?.activeMode === "online" && this.client.status === "connected") {
+        this.client.sendSwitchCharacter(localPlayerId, prefabId, respawnPos);
+      }
+    };
+  }
+
   private setupPlayerManagerHooks(): void {
     if (!this.gameLoop?.playerManager) return;
 
     const prevOnJoined = this.gameLoop.playerManager.onPlayerJoined;
     this.gameLoop.playerManager.onPlayerJoined = (player) => {
       prevOnJoined?.(player);
+      this.wireCharacterOnlineHooks(player.character, player.id);
       if (this.gameLoop?.activeMode === "online" && this.client.status === "connected") {
         if (player.id !== "keyboard" && !this.gameLoop!.playerManager.players.has("keyboard") && this.client.localPlayers.has("keyboard")) {
           this.client.removePlayer("keyboard");
           this.client.localPlayers.delete("keyboard");
         }
-        this.client.addPlayer(
-          player.id,
-          player.character.hasCustomName ? player.character.name : undefined
-        );
+        const existingReg = this.client.localPlayers.get(player.id);
+        if (existingReg && existingReg.spawnPos) {
+          player.character.serverCharId = existingReg.serverCharId;
+          player.character.playerNumber = existingReg.playerNumber;
+          player.character.color = existingReg.color;
+          player.character.playerColor = existingReg.color;
+          player.color = existingReg.color;
+          player.playerNumber = existingReg.playerNumber;
+          this.spawnAlignedPlayerIds.add(player.id);
+          this.client.sendSwitchCharacter(
+            player.id,
+            player.character.prefabId || "prefab_player",
+            existingReg.spawnPos
+          );
+        } else {
+          this.client.addPlayer(
+            player.id,
+            player.character.hasCustomName ? player.character.name : undefined,
+            undefined,
+            player.character.prefabId || "prefab_player"
+          );
+        }
+      }
+    };
+
+    this.gameLoop.playerManager.onPlayerPrefabChanged = (player, prefabId) => {
+      this.wireCharacterOnlineHooks(player.character, player.id);
+      if (this.gameLoop?.activeMode === "online" && this.client.status === "connected") {
+        const existingReg = this.client.localPlayers.get(player.id);
+        if (existingReg && existingReg.spawnPos) {
+          this.client.sendSwitchCharacter(player.id, prefabId);
+        }
       }
     };
 
@@ -190,12 +249,13 @@ export class OnlineSessionManager {
 
   private bindClientCallbacks(): void {
     this.client.getLocalPlayers = () => {
-      const list: Array<{ localPlayerId: string; name?: string; spawnPos?: { x: number; y: number; z?: number } }> = [];
+      const list: Array<{ localPlayerId: string; name?: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number } }> = [];
       if (this.gameLoop?.playerManager) {
         for (const p of this.gameLoop.playerManager.players.values()) {
           list.push({
             localPlayerId: p.id,
             name: p.character.hasCustomName ? p.character.name : undefined,
+            prefabId: p.character.prefabId || "prefab_player",
           });
         }
       }
@@ -274,13 +334,19 @@ export class OnlineSessionManager {
         );
 
         if (matchesLoser) {
-          // Explicit authoritative loser notification: immediately drop the object locally if held
+          // Explicit authoritative loser notification: immediately drop/release the target locally if held/grappled/telekinesed
           if (localChar.heldObject && localChar.heldObject.id === ev.targetObjectId) {
             const held = localChar.heldObject;
             held.isHeld = false;
             held.heldBy = null;
             held.wakeUp();
             localChar.heldObject = null;
+          }
+          if (localChar.grappledTarget && localChar.grappledTarget.id === ev.targetObjectId) {
+            GrappleCapability.releaseGrapple(localChar);
+          }
+          if (localChar.telekineticTarget && localChar.telekineticTarget.id === ev.targetObjectId) {
+            TelekinesisCapability.releaseTarget(localChar);
           }
         }
 
@@ -291,12 +357,15 @@ export class OnlineSessionManager {
           (this.client.clientId !== null && (ev.winnerPlayerId === this.client.clientId || ev.winnerPlayerId === `${this.client.clientId}:${p.id}`));
 
         if (matchesWinner && !localChar.isDying && !(localChar as any).isAwaitingRespawn && !localChar.hasDiedAwaitingNewPickup) {
-          // Confirm local possession of winning object
-          const targetObj = this.gameLoop.objects.find((o) => o.id === ev.targetObjectId);
-          if (targetObj) {
-            localChar.heldObject = targetObj;
-            targetObj.isHeld = true;
-            targetObj.heldBy = localChar;
+          // Confirm local possession of winning target if not already holding it
+          const targetObj = this.findEntityById(ev.targetObjectId);
+          if (
+            targetObj &&
+            localChar.heldObject !== targetObj &&
+            localChar.grappledTarget !== targetObj &&
+            localChar.telekineticTarget !== targetObj
+          ) {
+            GrabIntentArbiter.executeGrab(localChar, targetObj, this.gameLoop.arena.wallHeight);
           }
         }
       }
@@ -313,13 +382,37 @@ export class OnlineSessionManager {
     loserPlayerId?: string;
     loserPlayerIds?: string[];
     success?: boolean;
+    grabMode?: "pickup" | "grapple" | "telekinesis";
   }): void {
     if (!this.gameLoop) return;
-    const targetObj = this.gameLoop.objects.find((o) => o.id === data.targetObjectId);
+    const targetObj = this.findEntityById(data.targetObjectId);
     if (!targetObj) return;
 
     const winnerId = data.playerId || data.winnerPlayerId;
     if (!winnerId) return;
+
+    const applyGrabMode = (char: Character, target: GameObject) => {
+      if (char.heldObject === target || char.grappledTarget === target || char.telekineticTarget === target) {
+        return;
+      }
+      if (data.grabMode === "pickup") {
+        char.pickupModule?.pickup(char, target);
+        char.heldObject = target;
+        target.isHeld = true;
+        target.heldBy = char;
+        const relPos = char.calculateHeldObjectPosition(this.gameLoop!.arena);
+        target.position.x = relPos.x;
+        target.position.y = relPos.y;
+        target.position.z = relPos.z;
+      } else if (data.grabMode === "grapple") {
+        char.grappledTarget = target;
+        (target as any).grappledBy = char;
+      } else if (data.grabMode === "telekinesis") {
+        TelekinesisCapability.grabTarget(char, target);
+      } else {
+        GrabIntentArbiter.executeGrab(char, target, this.gameLoop!.arena.wallHeight);
+      }
+    };
 
     // Check if winner is one of our local characters
     let localWinnerChar: Character | null = null;
@@ -351,20 +444,18 @@ export class OnlineSessionManager {
       if (localWinnerChar.isDying || (localWinnerChar as any).isAwaitingRespawn) {
         return;
       }
-      // Local client won the grab contest!
-      localWinnerChar.pickupModule?.pickup(localWinnerChar, targetObj);
-      localWinnerChar.heldObject = targetObj;
-      targetObj.isHeld = true;
-      targetObj.heldBy = localWinnerChar;
-      const relPos = localWinnerChar.calculateHeldObjectPosition(this.gameLoop.arena);
-      targetObj.position.x = relPos.x;
-      targetObj.position.y = relPos.y;
-      targetObj.position.z = relPos.z;
+      applyGrabMode(localWinnerChar, targetObj);
     } else {
       // Remote player won or local client lost
       for (const p of this.gameLoop.players.values()) {
         if (p.character.heldObject === targetObj) {
           p.character.heldObject = null;
+        }
+        if (p.character.grappledTarget === targetObj) {
+          GrappleCapability.releaseGrapple(p.character);
+        }
+        if (p.character.telekineticTarget === targetObj) {
+          TelekinesisCapability.releaseTarget(p.character);
         }
       }
       if (this.gameLoop.playerManager.baseCharacter.heldObject === targetObj) {
@@ -379,13 +470,7 @@ export class OnlineSessionManager {
                (winnerId.includes(":") && c.playerId === winnerId.split(":")[1])
       );
       if (remWinner && !remWinner.isDying && !(remWinner as any).isAwaitingRespawn) {
-        remWinner.heldObject = targetObj;
-        targetObj.isHeld = true;
-        targetObj.heldBy = remWinner;
-        const relPos = remWinner.calculateHeldObjectPosition(this.gameLoop.arena);
-        targetObj.position.x = relPos.x;
-        targetObj.position.y = relPos.y;
-        targetObj.position.z = relPos.z;
+        applyGrabMode(remWinner, targetObj);
       }
     }
   }
@@ -396,15 +481,9 @@ export class OnlineSessionManager {
 
   private handleJoined(info: { clientId: string; playerNumber: number; name: string; color: string }): void {
     console.log(`🌐 [OnlineSession] Joined universal room as ${info.name} (P${info.playerNumber}) with color ${info.color}`);
-    const wireConsumableConsumed = (c: Character) => {
-      (c as any)._onConsumableConsumed = (objId: string) => {
-        this.client.unacknowledgedConsumedObjectIds.add(objId);
-      };
-    };
     if (this.gameLoop?.allCharacters) {
       for (const char of this.gameLoop.allCharacters) {
-        (char as any)._isInOnlineMode = true;
-        wireConsumableConsumed(char);
+        this.wireCharacterOnlineHooks(char, char.playerId || "keyboard");
       }
     }
     const hero = this.gameLoop?.players.get("keyboard")?.character || this.defaultCharacter;
@@ -461,6 +540,7 @@ export class OnlineSessionManager {
     const targetChar = p?.character || (info.localPlayerId === "keyboard" ? this.gameLoop?.playerManager.baseCharacter : null);
 
     if (targetChar) {
+      this.wireCharacterOnlineHooks(targetChar, info.localPlayerId);
       targetChar.playerNumber = info.playerNumber;
       targetChar.color = info.color;
       targetChar.playerColor = info.color;
@@ -516,11 +596,38 @@ export class OnlineSessionManager {
     console.log(`🌐 [OnlineSession] Remote player left: ${charId}`);
     this.gameLoop?.playerManager.removeRemoteCharacter(charId);
     this.gameLoop?.interpolator.clearEntity(charId);
+    const matchesLeft = (ent: any) =>
+      ent && (ent.playerId === charId || ent.serverCharId === charId || ent.id === charId);
     for (const obj of this.gameLoop?.objects || []) {
-      if (obj.heldBy && (obj.heldBy as any).playerId === charId) {
+      if (matchesLeft(obj.heldBy)) {
         obj.isHeld = false;
         obj.heldBy = null;
         obj.wakeUp();
+      }
+      if (matchesLeft((obj as any).grappledBy)) {
+        (obj as any).grappledBy = null;
+      }
+      if (matchesLeft((obj as any).telekinesedBy)) {
+        (obj as any).telekinesedBy = null;
+      }
+    }
+    for (const ch of this.gameLoop?.allCharacters || []) {
+      if (matchesLeft(ch.heldBy)) {
+        ch.isHeld = false;
+        ch.heldBy = null;
+        ch.wakeUp();
+      }
+      if (matchesLeft(ch.grappledBy)) {
+        ch.grappledBy = null;
+      }
+      if (matchesLeft(ch.telekinesedBy)) {
+        ch.telekinesedBy = null;
+      }
+      if (matchesLeft(ch.grappledTarget)) {
+        GrappleCapability.releaseGrapple(ch);
+      }
+      if (matchesLeft(ch.telekineticTarget)) {
+        TelekinesisCapability.releaseTarget(ch);
       }
     }
   }
@@ -578,6 +685,26 @@ export class OnlineSessionManager {
     // 4. Sync authoritative freebody objects
     if (Array.isArray(snapshot.objects)) {
       this.gameLoop.syncAuthoritativeObjects(snapshot.objects, this.client.clientId || undefined, snapshot.seq);
+    }
+
+    // 4b. Spawn replicated ballistic bullets fired by remote players
+    if (Array.isArray(snapshot.bulletShotEvents) && snapshot.bulletShotEvents.length > 0) {
+      const localPlayers = Array.from(this.gameLoop.players.values());
+      const bm = BulletManager.getInstance();
+      for (const ev of snapshot.bulletShotEvents) {
+        if (this.processedBulletIds.has(ev.bulletId)) continue;
+        this.processedBulletIds.add(ev.bulletId);
+        if (this.processedBulletIds.size > 600) {
+          const oldest = this.processedBulletIds.values().next().value;
+          if (oldest) this.processedBulletIds.delete(oldest);
+        }
+        const isLocalShooter =
+          (this.client.clientId !== null && (ev.shooterId === this.client.clientId || ev.shooterId.startsWith(`${this.client.clientId}:`))) ||
+          localPlayers.some((p) => p.id === ev.shooterId || p.character.id === ev.shooterId || p.character.playerId === ev.shooterId || p.character.serverCharId === ev.shooterId);
+        if (!isLocalShooter) {
+          bm.spawnReplicatedBullet(ev, true);
+        }
+      }
     }
 
     // 5. Ensure physics & telemetry continue stepping at 60Hz via WebSocket I/O even if window is unfocused or minimized
