@@ -527,6 +527,8 @@ export interface CursorControlBlock extends ControlBlockBase {
   speedBoostThreshold?: number;  // Stick magnitude threshold (0.15-0.98, default 0.8) where cursor exits boost circle and speeds up
   speedBoostMultiplier?: number; // Speed multiplier when boosted (default 2.0)
   showBoostCircle?: boolean;     // Default true: draw offset threshold circle around cursor while stick is pushed
+  requireStickRecenterOnCursorSwitch?: boolean; // Default true: ignore cursor stick movement after switching from rawVector until stick drops <= stickRecenterThreshold
+  stickRecenterThreshold?: number;              // Default 0.15: max normalized stick magnitude required to unlock cursor movement
   cursorPresets?: StickCursorPreset[];
   rawVectorPresets?: RawVectorPreset[];
 }

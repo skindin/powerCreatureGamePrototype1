@@ -321,6 +321,8 @@ export class ControlsInspector {
           if (blk.speedBoostThreshold === undefined) blk.speedBoostThreshold = 0.8;
           if (blk.speedBoostMultiplier === undefined) blk.speedBoostMultiplier = 2.0;
           if (blk.showBoostCircle === undefined) blk.showBoostCircle = true;
+          if (blk.requireStickRecenterOnCursorSwitch === undefined) blk.requireStickRecenterOnCursorSwitch = true;
+          if (blk.stickRecenterThreshold === undefined) blk.stickRecenterThreshold = 0.15;
           if (blk.cursorPresets === undefined) {
             blk.cursorPresets = DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p }));
           }
@@ -367,6 +369,8 @@ export class ControlsInspector {
             speedBoostThreshold: 0.8,
             speedBoostMultiplier: 2.0,
             showBoostCircle: true,
+            requireStickRecenterOnCursorSwitch: true,
+            stickRecenterThreshold: 0.15,
             cursorPresets: DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p })),
             rawVectorPresets: DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p })),
           });
@@ -3077,6 +3081,8 @@ export class ControlsInspector {
         b.speedBoostThreshold = b.speedBoostThreshold ?? 0.8;
         b.speedBoostMultiplier = b.speedBoostMultiplier ?? 2.0;
         b.showBoostCircle = b.showBoostCircle !== false;
+        b.requireStickRecenterOnCursorSwitch = b.requireStickRecenterOnCursorSwitch !== false;
+        b.stickRecenterThreshold = b.stickRecenterThreshold ?? 0.15;
         const cursorPresets: StickCursorPreset[] = (b.cursorPresets && b.cursorPresets.length > 0)
           ? b.cursorPresets
           : DEFAULT_STICK_CURSOR_PRESETS;
@@ -3188,6 +3194,19 @@ export class ControlsInspector {
                   </label>
                 </div>
               `}
+              <div style="display: flex; flex-direction: column; gap: 6px;">
+                <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;" title="When switching from Raw Vector to Cursor mode while the stick is still deflected, ignore cursor movement until the stick drops back near center.">
+                  <input type="checkbox" class="block-cursor-require-recenter" data-block-id="${b.id}" ${b.requireStickRecenterOnCursorSwitch ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                  <span style="font-size: 0.64rem; font-weight: 600; color: #e2e8f0;">Require Stick Recenter on Raw → Cursor Switch</span>
+                </label>
+                ${b.requireStickRecenterOnCursorSwitch ? `
+                  <div style="display: flex; align-items: center; gap: 6px; padding-left: 18px;">
+                    <span style="font-size: 0.62rem; color: #94a3b8; font-weight: 600;">Max Stick Value:</span>
+                    <input type="number" step="0.05" min="0" max="0.6" class="block-cursor-recenter-threshold dev-input" data-block-id="${b.id}" value="${b.stickRecenterThreshold ?? 0.15}" style="width: 55px; font-size: 0.68rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px;" />
+                    <span style="font-size: 0.56rem; color: #64748b;">(unlock threshold)</span>
+                  </div>
+                ` : ""}
+              </div>
               <div>
                 ${this.renderInputSlot(b.id, "recenterTrigger", b.recenterTrigger, "Recenter Cursor Button (Optional, e.g. RS Click)")}
                 <div style="font-size: 0.58rem; color: #64748b; margin-top: 2px;">
@@ -4631,6 +4650,8 @@ export class ControlsInspector {
               speedBoostThreshold: 0.8,
               speedBoostMultiplier: 2.0,
               showBoostCircle: true,
+              requireStickRecenterOnCursorSwitch: true,
+              stickRecenterThreshold: 0.15,
               cursorPresets: DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p })),
               rawVectorPresets: DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p })),
             });
@@ -5583,6 +5604,35 @@ export class ControlsInspector {
             refreshInheritanceUi(bId);
           }
         });
+      });
+
+      root.querySelectorAll(".block-cursor-require-recenter").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            block.requireStickRecenterOnCursorSwitch = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      root.querySelectorAll(".block-cursor-recenter-threshold").forEach((inp) => {
+        const updateThresh = (e: Event) => {
+          const bId = (inp as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            const val = parseFloat((e.target as HTMLInputElement).value);
+            if (!isNaN(val)) {
+              block.stickRecenterThreshold = Math.max(0.0, Math.min(0.6, val));
+              ControlsInspector.syncLiveWorkingSchema();
+              if (e.type === "change") refreshInheritanceUi(bId);
+            }
+          }
+        };
+        inp.addEventListener("input", updateThresh);
+        inp.addEventListener("change", updateThresh);
       });
 
       root.querySelectorAll(".block-aim-mode-override").forEach((sel) => {

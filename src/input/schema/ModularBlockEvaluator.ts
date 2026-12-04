@@ -1049,18 +1049,23 @@ export class ModularBlockEvaluator {
     char.isCursorModeActive = effectiveAimMode === "cursor" || isSteerCursorActive;
 
     const prevEffectiveAimMode = (char as any)._prevEffectiveAimMode as ControllerAimInputMode | undefined;
-    if (execCtx.gamepadStates && effectiveAimMode === "cursor" && prevEffectiveAimMode === "rawVector") {
+    if (!execCtx.gamepadStates || effectiveAimMode !== "cursor") {
+      (char as any)._cursorAwaitingStickRecenter = false;
+    } else if (prevEffectiveAimMode === "rawVector") {
       const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+      const stickVecSwitch = cursorControlBlock?.stick === "leftStick"
+        ? ((execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick"))
+        : ((execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick"));
+      const sMagSwitch = stickVecSwitch ? Math.hypot(stickVecSwitch.x, stickVecSwitch.y) : 0;
+      const requireRecenter = cursorControlBlock ? cursorControlBlock.requireStickRecenterOnCursorSwitch !== false : true;
+      const recenterThresh = Math.max(0.0, Math.min(0.8, cursorControlBlock?.stickRecenterThreshold ?? 0.15));
+      (char as any)._cursorAwaitingStickRecenter = requireRecenter && sMagSwitch > recenterThresh;
       if (slot) {
         if (char.telekineticTarget && !isTkObjectControlNow) {
           targetAimPos.x = char.telekineticTarget.position.x - (char.telekinesisModule?.appliedWaveOffsetX ?? 0);
           targetAimPos.y = char.telekineticTarget.position.y - (char.telekinesisModule?.appliedWaveOffsetY ?? 0);
         } else {
-          const stickVec = cursorControlBlock?.stick === "leftStick"
-            ? ((execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick"))
-            : ((execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick"));
-          const sMag = stickVec ? Math.hypot(stickVec.x, stickVec.y) : 0;
-          const snapAngle = sMag > 0.12 ? Math.atan2(stickVec.y, stickVec.x) : (char.facingAngle ?? 0);
+          const snapAngle = sMagSwitch > 0.12 ? Math.atan2(stickVecSwitch.y, stickVecSwitch.x) : (char.facingAngle ?? 0);
           const snapDist = cursorControlBlock?.controlMode === "aroundCharacter" ? 3.5 : 3.0;
           targetAimPos.x = char.position.x + Math.cos(snapAngle) * snapDist;
           targetAimPos.y = char.position.y + Math.sin(snapAngle) * snapDist;
@@ -1164,6 +1169,12 @@ export class ModularBlockEvaluator {
           : ((execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick"));
         const stickMag = stickVec ? Math.hypot(stickVec.x, stickVec.y) : 0;
         const skipForTkElevation = stickChoice === "rightStick" && isTkElevationControlNow;
+        const requireRecenter = cursorControlBlock.requireStickRecenterOnCursorSwitch !== false;
+        const recenterThresh = Math.max(0.0, Math.min(0.8, cursorControlBlock.stickRecenterThreshold ?? 0.15));
+        if (!requireRecenter || stickMag <= recenterThresh) {
+          (char as any)._cursorAwaitingStickRecenter = false;
+        }
+        const skipStickCursorInput = skipForTkElevation || Boolean((char as any)._cursorAwaitingStickRecenter);
         const baseSpeed = Math.max(
           0.5,
           (activeCursorPreset?.cursorSpeed && activeCursorPreset.cursorSpeed > 0
@@ -1186,7 +1197,7 @@ export class ModularBlockEvaluator {
         if (controlMode === "aroundCharacter") {
           const maxDist = presetMaxDist > 0 ? presetMaxDist : 6.0;
           const minDist = Math.max(0.8, (char.colliderRadius ?? 0.35) + 0.45);
-          if (!skipForTkElevation && stickVec && stickMag > 0.08) {
+          if (!skipStickCursorInput && stickVec && stickMag > 0.08) {
             const unitX = stickVec.x / stickMag;
             const unitY = stickVec.y / stickMag;
             const curDist = presetLockDistToMax
@@ -1220,7 +1231,7 @@ export class ModularBlockEvaluator {
             targetAimPos.x += charDx;
             targetAimPos.y += charDy;
           }
-          if (!skipForTkElevation && stickVec && stickMag > 0.02) {
+          if (!skipStickCursorInput && stickVec && stickMag > 0.02) {
             targetAimPos.x += stickVec.x * effectiveSpeed * execCtx.dt;
             targetAimPos.y += stickVec.y * effectiveSpeed * execCtx.dt;
           }
@@ -1250,20 +1261,20 @@ export class ModularBlockEvaluator {
           if (
             controlMode === "aroundCharacter" ||
             presetFollowChar ||
-            (!skipForTkElevation && Boolean(stickVec) && stickMag > 0.02) ||
+            (!skipStickCursorInput && Boolean(stickVec) && stickMag > 0.02) ||
             clampedByMaxDist ||
             !slot.aimViewportPos
           ) {
             input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
           }
-          if (!skipForTkElevation && stickMag > 0.02) {
+          if (!skipStickCursorInput && stickMag > 0.02) {
             slot.hasMovedAimStick = true;
             slot.aimMovedWhileInRange = true;
             slot.lastAimMoveTime = now;
           }
           if (
             controlMode !== "aroundCharacter" &&
-            !skipForTkElevation &&
+            !skipStickCursorInput &&
             boostEnabled &&
             showBoostCircleNow &&
             stickVec &&
