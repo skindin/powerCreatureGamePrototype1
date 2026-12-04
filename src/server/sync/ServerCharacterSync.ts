@@ -143,7 +143,8 @@ export class ServerCharacterSync {
       sim.allCharacters.find((other) => other !== sChar && other.grappledTarget === sChar) ||
       null;
 
-    const hasRecentImpact = sChar.isUnderKnockback || (sChar.lastCollisionTime > 0 && (now - sChar.lastCollisionTime < 400));
+    const impactWindowMs = sChar.locomotionMode === "roll" ? 100 : 400;
+    const hasRecentImpact = sChar.isUnderKnockback || (sChar.lastCollisionTime > 0 && (now - sChar.lastCollisionTime < impactWindowMs));
 
     // 1. Synchronize Linear and Vertical Velocity
     if (hasRecentImpact) {
@@ -153,6 +154,10 @@ export class ServerCharacterSync {
         sChar.velocity.x += (clientChar.vx - sChar.velocity.x) * 0.3;
         sChar.velocity.y += (clientChar.vy - sChar.velocity.y) * 0.3;
       }
+    } else if (serverGrappler) {
+      // Blend velocity smoothly so GrappleCapability can solve inverse-mass tug-of-war on the server
+      sChar.velocity.x += (clientChar.vx - sChar.velocity.x) * 0.5;
+      sChar.velocity.y += (clientChar.vy - sChar.velocity.y) * 0.5;
     } else {
       sChar.velocity.x = clientChar.vx;
       sChar.velocity.y = clientChar.vy;
@@ -189,28 +194,23 @@ export class ServerCharacterSync {
     const dy = clientChar.y - sChar.position.y;
     const dist = Math.hypot(dx, dy);
 
-    if (dist > 2.5 && !serverGrappler) {
+    if (dist > 3.5 || (dist > 2.5 && !serverGrappler)) {
       // Large difference (teleport or initial join): snap
       sChar.position.x = clientChar.x;
       sChar.position.y = clientChar.y;
       sChar.position.z = clientChar.z;
+    } else if (serverGrappler && !hasRecentImpact) {
+      // Allow natural inverse-mass tug-of-war & breakout on server without hard tether clamping
+      sChar.position.x += dx * 0.35;
+      sChar.position.y += dy * 0.35;
+      if (clientChar.isGrounded && sChar.position.z <= (clientChar.surfaceZ ?? 0) + 0.15) {
+        sChar.position.z = clientChar.z;
+      }
     } else if (hasRecentImpact || serverGrappler) {
-      // During active collision, shove, or grapple leash on the server, preserve the physical constraint/push!
-      // Only blend client position if the client is actively steering/walking:
+      // During active collision, shove, or impact while grappled: preserve physical impulse
       if (isClientMoving) {
         sChar.position.x += dx * 0.25;
         sChar.position.y += dy * 0.25;
-      }
-      if (serverGrappler && !hasRecentImpact) {
-        const reach = serverGrappler.grappleModule?.getGrappleReach(serverGrappler.properties) ?? 1.35;
-        const maxTetherDist = reach * 1.15;
-        const gx = sChar.position.x - serverGrappler.position.x;
-        const gy = sChar.position.y - serverGrappler.position.y;
-        const gDist = Math.hypot(gx, gy);
-        if (gDist > maxTetherDist && gDist > 0.001) {
-          sChar.position.x = serverGrappler.position.x + (gx / gDist) * maxTetherDist;
-          sChar.position.y = serverGrappler.position.y + (gy / gDist) * maxTetherDist;
-        }
       }
       if (!hasRecentImpact || (clientChar.isGrounded && sChar.position.z <= (clientChar.surfaceZ ?? 0) + 0.15)) {
         sChar.position.z = clientChar.z;

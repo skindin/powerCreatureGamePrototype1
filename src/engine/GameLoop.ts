@@ -644,44 +644,50 @@ export class GameLoop {
 
       if (isHeldByLocal) {
         if (interp && interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
-      } else if (isGrappledByLocal || isTkByLocal || isRecentlyLaunchedByLocal) {
+      } else if (isTkByLocal || isRecentlyLaunchedByLocal) {
         rc.updatePosition(dt, this.arena);
-        if (isGrappledByLocal && !isRecentlyLaunchedByLocal && interp) {
-          const dx = interp.x - rc.position.x;
-          const dy = interp.y - rc.position.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist > 0.05 && dist < 2.0) {
-            rc.position.x += dx * 0.08;
-            rc.position.y += dy * 0.08;
-          }
-        }
         if (interp && interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
+      } else if (isGrappledByLocal && interp) {
+        // Remote player controlled by remote human + grappled locally: track interpolated remote position smoothly
+        // without double-integrating freebody physics or capping distance, so breakouts and drag stay crisp
+        const dx = interp.x - rc.position.x;
+        const dy = interp.y - rc.position.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 4.0) {
+          rc.position.x = interp.x;
+          rc.position.y = interp.y;
+          rc.position.z = interp.z;
+        } else {
+          const alpha = Math.min(1.0, dt * 18.0);
+          rc.position.x += dx * alpha;
+          rc.position.y += dy * alpha;
+          rc.position.z += (interp.z - rc.position.z) * alpha;
+        }
+        rc.velocity.x = interp.vx;
+        rc.velocity.y = interp.vy;
+        if (interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
       } else if (interp) {
         const dx = interp.x - rc.position.x;
         const dy = interp.y - rc.position.y;
         const dist = Math.hypot(dx, dy);
+        const interpSpeed = Math.hypot(interp.vx, interp.vy);
+        const snapDist = Math.max(3.5, interpSpeed * 0.25);
 
-        if (dist > 2.5) {
+        if (dist > snapDist) {
           // Large difference (teleport or initial join): snap directly
           rc.position.x = interp.x;
           rc.position.y = interp.y;
           rc.position.z = interp.z;
           rc.velocity.x = interp.vx;
           rc.velocity.y = interp.vy;
-        } else if (nowPhys - rc.lastCollisionTime < 400) {
-          // ACTIVE RECENT COLLISION:
-          // The character was just pushed or struck! Integrate physics so the impulse carries through.
-          rc.updatePosition(dt, this.arena);
-          // Smoothly blend toward network position so it doesn't drift, without snapping back into the pusher
-          const blend = 0.25;
-          rc.position.x += dx * blend;
-          rc.position.y += dy * blend;
-          rc.position.z += (interp.z - rc.position.z) * blend;
-          const isInterpMoving = Math.hypot(interp.vx, interp.vy) > 0.1;
-          if (isInterpMoving) {
-            rc.velocity.x += (interp.vx - rc.velocity.x) * blend;
-            rc.velocity.y += (interp.vy - rc.velocity.y) * blend;
-          }
+        } else if (nowPhys - rc.lastCollisionTime < 200) {
+          // Smoothly converge toward interpolated network state right after collision contact without fighting integrators
+          const alpha = Math.min(1.0, dt * 24.0);
+          rc.position.x += dx * alpha;
+          rc.position.y += dy * alpha;
+          rc.position.z += (interp.z - rc.position.z) * alpha;
+          rc.velocity.x = interp.vx;
+          rc.velocity.y = interp.vy;
         } else {
           // Normal state: follow interpolated network position smoothly
           if (dist > 0.02) {
@@ -730,7 +736,16 @@ export class GameLoop {
     }
 
     // 3. Update all freebody objects (skip physics integration while manually dragged in Edit Mode)
+    const isOnlineObjects =
+      Boolean(this.playerManager?.isOnlineMode) ||
+      (this.primaryCharacter as any)?._isInOnlineMode === true;
     for (const obj of this.objects) {
+      if (isOnlineObjects) {
+        (obj as any)._isInOnlineMode = true;
+        if (obj.healthModule && !(obj as any).isServerEntity) {
+          obj.healthModule.isServerAuthoritativeOnly = true;
+        }
+      }
       if (input.draggedEntity === obj) continue;
       obj.updatePosition(dt, this.arena);
       // Process health logic on objects that are not characters

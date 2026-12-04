@@ -182,52 +182,101 @@ export class LocalPlayerNetReconciler {
       }
     }
 
-    // Local client trusts its own predicted health, energy, and stamina, but softly reconciles if server diverges or applies damage
-    if (c.currentHp !== undefined && localChar.healthModule) {
-      const curHp = localChar.healthModule.getCurrentHp(localChar.properties);
-      const timeSinceLocalDamage = performance.now() - (localChar.healthModule.lastDamageTime || 0);
-      const isRecentlyDamagedLocally = timeSinceLocalDamage < 600 && curHp > 0.0001;
-      if (c.currentHp < curHp || (!isRecentlyDamagedLocally && Math.abs(curHp - c.currentHp) > 15.0)) {
-        const wasDeadOrZero = curHp <= 0.0001;
-        const damageTaken = curHp - c.currentHp;
-        if (damageTaken > 0.001) {
-          localChar.healthModule.takeDamage(damageTaken, localChar.properties, {
-            id: "collision_damage",
-            name: "💢",
-            type: "instant",
-            amount: damageTaken,
-            color: "#f87171",
-            isHeal: false,
-          });
-        } else {
-          localChar.healthModule.currentHpProp.set(c.currentHp, localChar.properties);
-        }
-        // If server restored HP from 0 (respawn occurred), reset energy and stamina
-        if (wasDeadOrZero && c.currentHp > 10.0) {
-          localChar.resetDynamicValues();
-        }
-        // If authoritative damage was taken and server reports knockback impulse:
-        if (c.currentHp < curHp && c.vx !== undefined && c.vy !== undefined) {
-          const serverSpeed = Math.hypot(c.vx, c.vy);
-          if (serverSpeed > 1.0) {
-            localChar.velocity.x = c.vx;
-            localChar.velocity.y = c.vy;
-            localChar.applyKnockbackWindow(350);
-          }
+    // Sync outgoing grapple & telekinesis ownership: immediately detach if server snapped/released after attach grace window
+    const nowMs = performance.now();
+    const grappleAttachGracePassed = nowMs - ((localChar as any)._grappleAttachedAtMs ?? 0) > 320;
+    if (localChar.grappledTarget && c.grappledTargetId === null && grappleAttachGracePassed) {
+      GrappleCapability.releaseGrapple(localChar);
+    } else if (localChar.grappledTarget && c.grappledTargetId && grappleAttachGracePassed) {
+      const gTarget = localChar.grappledTarget as any;
+      const matchesCurrent =
+        gTarget.id === c.grappledTargetId ||
+        gTarget.playerId === c.grappledTargetId ||
+        gTarget.serverCharId === c.grappledTargetId;
+      if (!matchesCurrent) {
+        const rebound =
+          gameLoop.objects.find((o) => o.id === c.grappledTargetId) ||
+          gameLoop.allCharacters.find(
+            (ch) =>
+              ch !== localChar &&
+              (ch.id === c.grappledTargetId || ch.playerId === c.grappledTargetId || ch.serverCharId === c.grappledTargetId)
+          );
+        if (rebound && localChar.grappleModule) {
+          GrappleCapability.releaseGrapple(localChar);
+          localChar.grappleModule.grapple(localChar, rebound);
+        } else if (!rebound) {
+          GrappleCapability.releaseGrapple(localChar);
         }
       }
     }
-    // If server reports authoritative knockback or impulse on local character:
-    if (c.isUnderKnockback && c.vx !== undefined && c.vy !== undefined) {
-      const serverSpeed = Math.hypot(c.vx, c.vy);
-      if (serverSpeed > 1.0) {
-        localChar.velocity.x = c.vx;
-        localChar.velocity.y = c.vy;
-        localChar.applyKnockbackWindow(350);
-      }
+
+    const tkAttachGracePassed = nowMs - ((localChar as any)._tkAttachedAtMs ?? 0) > 320;
+    if (localChar.telekineticTarget && c.telekineticTargetId === null && tkAttachGracePassed) {
+      TelekinesisCapability.releaseTarget(localChar);
+    }
+
+    // Strict Server-Only HP Authority: always adopt server maxHp and currentHp cleanly without client HP mutation
+    if (localChar.healthModule) {
+      localChar.healthModule.isServerAuthoritativeOnly = true;
     }
     if (c.maxHp !== undefined && localChar.healthModule) {
       localChar.healthModule.maxHpProp.set(c.maxHp, localChar.properties);
+    }
+    let hpDropped = false;
+    if (c.currentHp !== undefined && localChar.healthModule) {
+      const curHp = localChar.healthModule.getCurrentHp(localChar.properties);
+      const wasDeadOrZero = curHp <= 0.0001;
+      const damageTaken = curHp - c.currentHp;
+      if (damageTaken > 0.01) {
+        hpDropped = true;
+        localChar.healthModule.takeDamage(damageTaken, localChar.properties, {
+          id: "server_damage",
+          name: "💢",
+          type: "instant",
+          amount: damageTaken,
+          color: "#f87171",
+          isHeal: false,
+          fromServer: true,
+        });
+      } else if (c.currentHp - curHp > 0.01) {
+        // If server restored HP from 0 (respawn occurred), reset dynamic values cleanly
+        if (wasDeadOrZero && c.currentHp > 10.0) {
+          localChar.resetDynamicValues();
+          localChar.healthModule.reset(localChar.properties);
+        } else {
+          localChar.healthModule.heal(c.currentHp - curHp, localChar.properties, {
+            id: "server_heal",
+            name: "❤️‍🩹",
+            type: "continuous",
+            rate: (c.currentHp - curHp) * 20,
+            color: "#22c55e",
+            isHeal: true,
+            fromServer: true,
+          });
+        }
+      }
+      localChar.healthModule.currentHpProp.set(c.currentHp, localChar.properties);
+    }
+
+    // Apply authoritative knockback impulse only on rising edge (or HP drop), avoiding repeated RTT velocity overwrites
+    const justEnteredKnockback = Boolean(c.isUnderKnockback) && !(localChar as any)._wasServerUnderKnockback;
+    (localChar as any)._wasServerUnderKnockback = Boolean(c.isUnderKnockback);
+    if ((hpDropped || justEnteredKnockback) && c.vx !== undefined && c.vy !== undefined) {
+      const lastImpulseMs = (localChar as any)._lastAppliedServerImpulseMs ?? 0;
+      const serverSpeed = Math.hypot(c.vx, c.vy);
+      const localSpeedNow = Math.hypot(localChar.velocity.x, localChar.velocity.y);
+      const isRollingRecentBounce =
+        localChar.locomotionMode === "roll" &&
+        localChar.lastCollisionTime > 0 &&
+        nowMs - localChar.lastCollisionTime < 400 &&
+        serverSpeed <= localSpeedNow + 6.0;
+
+      if (nowMs - lastImpulseMs > 250 && serverSpeed > 1.0 && !isRollingRecentBounce) {
+        localChar.velocity.x = c.vx;
+        localChar.velocity.y = c.vy;
+        localChar.applyKnockbackWindow(350);
+        (localChar as any)._lastAppliedServerImpulseMs = nowMs;
+      }
     }
     if (c.currentEnergyJoules !== undefined && localChar.energyPool) {
       const curEnergy = localChar.energyPool.getCurrentEnergy(localChar.properties);
@@ -315,7 +364,7 @@ export class LocalPlayerNetReconciler {
           localChar.isActivelyWalking ||
           localChar.isSprinting ||
           Boolean(localChar.flightModule?.enabled && localChar.flightModule?.isActivelyFlying) ||
-          Boolean(localChar.locomotionMode === "roll" && localSpeed > 0.15) ||
+          Boolean(localChar.locomotionMode === "roll" && (localSpeed > 0.04 || Boolean((localChar as any).isBraking))) ||
           Math.hypot(localChar.movementInput?.x ?? 0, localChar.movementInput?.y ?? 0) > 0.01;
         if (isLocomoting) {
           (localChar as any)._lastVoluntaryMoveTime = nowMs;
@@ -330,15 +379,16 @@ export class LocalPlayerNetReconciler {
         const isBackgrounded =
           (typeof document !== "undefined" && document.hidden) ||
           (nowMs - ((gameLoop as any).lastTime ?? nowMs) >= 35);
-        const hasRecentCollision =
-          Boolean(myServerState.isUnderKnockback) ||
-          (!isRecoilingFromThrow && localChar.lastCollisionTime > 0 && (nowMs - localChar.lastCollisionTime < 450));
 
         const dx = myServerState.x - localChar.position.x;
         const dy = myServerState.y - localChar.position.y;
         const dist = Math.hypot(dx, dy);
         const isExternallyLevitatedOrLaunched =
           Boolean(myServerState.telekinesedBy) || Boolean(myServerState.isInFlight);
+        const isRollingRecentBounce =
+          localChar.locomotionMode === "roll" &&
+          localChar.lastCollisionTime > 0 &&
+          nowMs - localChar.lastCollisionTime < 350;
 
         if (isExternallyLevitatedOrLaunched) {
           const blend = 0.45;
@@ -371,11 +421,14 @@ export class LocalPlayerNetReconciler {
           }
           localChar.velocity.x = myServerState.vx ?? 0;
           localChar.velocity.y = myServerState.vy ?? 0;
-        } else if (isRecentlyLocomoting && hasRecentCollision && dist > 0.04) {
-          // Actively colliding while moving: blend toward authoritative server contact point
-          const blend = 0.35;
-          localChar.position.x += dx * blend;
-          localChar.position.y += dy * blend;
+        } else if (isRecentlyLocomoting) {
+          if (Boolean(myServerState.grappledBy) && dist > 0.2) {
+            localChar.position.x += dx * 0.22;
+            localChar.position.y += dy * 0.22;
+          } else if (Boolean(myServerState.isUnderKnockback) && !isRollingRecentBounce && dist > 0.15) {
+            localChar.position.x += dx * 0.15;
+            localChar.position.y += dy * 0.15;
+          }
         }
       }
     }

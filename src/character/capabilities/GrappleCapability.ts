@@ -478,8 +478,25 @@ export class GrappleCapability {
     const dist = Math.hypot(dx, dy, dz);
 
     // Option A Breakout: Distance exceeds this grappler's breakout threshold -> this grip snaps!
-    // In a mutual grapple, the other character's grip stays connected if their own reach/breakout hasn't snapped.
-    if (dist > maxBreakoutDist) {
+    // On authoritative server entities, tolerate transient 1-3 tick RTT spikes & initial attach latency.
+    if ((character as any).isServerEntity) {
+      const serverBreakoutDist = maxBreakoutDist * 1.2;
+      const inAttachGrace = performance.now() - ((character as any)._grappleAttachedAtMs ?? 0) < 180;
+      if (dist > maxBreakoutDist * 1.6 || (!inAttachGrace && dist > maxBreakoutDist * 1.5)) {
+        GrappleCapability.releaseGrapple(character);
+        return;
+      }
+      if (!inAttachGrace && dist > serverBreakoutDist) {
+        const ticks = ((character as any)._grappleOverstretchTicks ?? 0) + 1;
+        (character as any)._grappleOverstretchTicks = ticks;
+        if (ticks >= 4) {
+          GrappleCapability.releaseGrapple(character);
+          return;
+        }
+      } else {
+        (character as any)._grappleOverstretchTicks = 0;
+      }
+    } else if (dist > maxBreakoutDist) {
       GrappleCapability.releaseGrapple(character);
       return;
     }

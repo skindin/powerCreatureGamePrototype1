@@ -3898,45 +3898,48 @@ const _HealthModule = class _HealthModule {
   update(dt, character, arena2) {
     if (!this.enabled) return;
     const isOnline = character._isInOnlineMode === true;
-    if (!isOnline && !character.isRemotePlayer) {
+    const isServerEntity = character.isServerEntity === true;
+    if ((isOnline || character.isRemotePlayer) && !isServerEntity) {
+      this.isServerAuthoritativeOnly = true;
+    } else if (!isOnline && !character.isRemotePlayer) {
       this.isServerAuthoritativeOnly = false;
     }
     const registry = character.properties;
     const current = this.getCurrentHp(registry);
     const max = this.getMaxHp(registry);
     let activeHealRate = 0;
-    if (current > 0 && current < max - 1e-3) {
-      const healRate = this.getMaxHealRate(registry);
-      if (healRate > 0) {
-        let effectiveHealRate = healRate;
-        if (this.consumesEnergy && !this.isServerAuthoritativeOnly) {
-          const pool = character.energyPool;
-          if (pool) {
-            const joulesPerHp = this.getJoulesPerHp(registry);
-            const rawPowerWatts = healRate * Math.max(1e-4, joulesPerHp);
-            const maxPower = this.maxPowerProp.get(registry);
-            let powerWatts = rawPowerWatts;
-            if (powerWatts > maxPower) {
-              if (!this.allowPartialPower) {
-                effectiveHealRate = 0;
-                powerWatts = 0;
-              } else {
-                powerWatts = maxPower;
+    if (!this.isServerAuthoritativeOnly) {
+      if (current > 0 && current < max - 1e-3) {
+        const healRate = this.getMaxHealRate(registry);
+        if (healRate > 0) {
+          let effectiveHealRate = healRate;
+          if (this.consumesEnergy) {
+            const pool = character.energyPool;
+            if (pool) {
+              const joulesPerHp = this.getJoulesPerHp(registry);
+              const rawPowerWatts = healRate * Math.max(1e-4, joulesPerHp);
+              const maxPower = this.maxPowerProp.get(registry);
+              let powerWatts = rawPowerWatts;
+              if (powerWatts > maxPower) {
+                if (!this.allowPartialPower) {
+                  effectiveHealRate = 0;
+                  powerWatts = 0;
+                } else {
+                  powerWatts = maxPower;
+                }
               }
-            }
-            if (powerWatts > 0) {
-              const granted = pool.requestPower(powerWatts, dt, registry, false, "health_regen", this.allowPartialPower);
-              if (granted <= 0) {
-                effectiveHealRate = 0;
-              } else {
-                effectiveHealRate = healRate * Math.min(1, granted / rawPowerWatts);
+              if (powerWatts > 0) {
+                const granted = pool.requestPower(powerWatts, dt, registry, false, "health_regen", this.allowPartialPower);
+                if (granted <= 0) {
+                  effectiveHealRate = 0;
+                } else {
+                  effectiveHealRate = healRate * Math.min(1, granted / rawPowerWatts);
+                }
               }
             }
           }
-        }
-        if (effectiveHealRate > 0) {
-          activeHealRate = effectiveHealRate;
-          if (!this.isServerAuthoritativeOnly) {
+          if (effectiveHealRate > 0) {
+            activeHealRate = effectiveHealRate;
             const nextHp = Math.min(max, current + effectiveHealRate * dt);
             if (nextHp >= max - 1e-3) {
               this.currentHpProp.set(max, registry);
@@ -3945,21 +3948,21 @@ const _HealthModule = class _HealthModule {
             }
           }
         }
+      } else if (current >= max - 1e-3 && current !== max) {
+        this.currentHpProp.set(max, registry);
       }
-    } else if (!this.isServerAuthoritativeOnly && current >= max - 1e-3 && current !== max) {
-      this.currentHpProp.set(max, registry);
-    }
-    if (activeHealRate > 1e-3) {
-      this.registerContinuousModifier({
-        id: "passive_heal",
-        name: "❤️‍🩹",
-        color: "#22c55e",
-        type: "continuous",
-        isHeal: true,
-        rate: activeHealRate
-      });
-    } else {
-      this._activeModifiers.delete("passive_heal");
+      if (activeHealRate > 1e-3) {
+        this.registerContinuousModifier({
+          id: "passive_heal",
+          name: "❤️‍🩹",
+          color: "#22c55e",
+          type: "continuous",
+          isHeal: true,
+          rate: activeHealRate
+        });
+      } else {
+        this._activeModifiers.delete("passive_heal");
+      }
     }
     for (const [id, mod] of this._activeModifiers.entries()) {
       if (mod.type === "continuous") {
@@ -3977,11 +3980,13 @@ const _HealthModule = class _HealthModule {
     }
     this._currentTick++;
     if (this.getCurrentHp(registry) <= 1e-4) {
-      if (isOnline) {
-        character.releaseAllGrabs(arena2);
+      if (isOnline && !isServerEntity) {
+        if (typeof character.releaseAllGrabs === "function") {
+          character.releaseAllGrabs(arena2);
+        }
         character.isAwaitingRespawn = true;
         character.hasDiedAwaitingNewPickup = true;
-      } else {
+      } else if (!isOnline) {
         this.dieAndRespawn(character, arena2);
       }
     }
@@ -9133,7 +9138,31 @@ class GrappleModule {
     target.wakeUp();
     character.grappledTarget = target;
     target.grappledBy = character;
+    character._grappleAttachedAtMs = performance.now();
+    character._grappleOverstretchTicks = 0;
     character.hasDiedAwaitingNewPickup = false;
+    if (character.isServerEntity) {
+      const reach = this.getGrappleReach(character.properties);
+      const dx = target.position.x - character.position.x;
+      const dy = target.position.y - character.position.y;
+      const dz = target.position.z - character.position.z;
+      const dist = Math.hypot(dx, dy, dz);
+      const maxInitDist = reach * 1.05;
+      if (dist > maxInitDist && dist <= reach * 1.65 && dist > 1e-3) {
+        const pullDist = dist - maxInitDist;
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const wChar = character.isImmovable ? 0 : 1 / Math.max(0.2, character.hasMass ? character.mass : 1.2);
+        const wTarget = target.isImmovable ? 0 : 1 / Math.max(0.2, target.hasMass ? target.mass : 1);
+        const invSum = wChar + wTarget;
+        if (invSum > 0) {
+          character.position.x += nx * pullDist * (wChar / invSum);
+          character.position.y += ny * pullDist * (wChar / invSum);
+          target.position.x -= nx * pullDist * (wTarget / invSum);
+          target.position.y -= ny * pullDist * (wTarget / invSum);
+        }
+      }
+    }
     target.isInFlight = false;
     target.lastThrower = null;
     return true;
@@ -9143,6 +9172,8 @@ class GrappleModule {
    */
   release(character) {
     const target = character.grappledTarget;
+    character._grappleReleasedAtMs = performance.now();
+    character._grappleOverstretchTicks = 0;
     if (!target) return null;
     character.grappledTarget = null;
     if (target.grappledBy === character) {
@@ -9506,7 +9537,24 @@ class GrappleCapability {
     const dy = target.position.y - character.position.y;
     const dz = target.position.z - character.position.z;
     const dist = Math.hypot(dx, dy, dz);
-    if (dist > maxBreakoutDist) {
+    if (character.isServerEntity) {
+      const serverBreakoutDist = maxBreakoutDist * 1.2;
+      const inAttachGrace = performance.now() - (character._grappleAttachedAtMs ?? 0) < 180;
+      if (dist > maxBreakoutDist * 1.6 || !inAttachGrace && dist > maxBreakoutDist * 1.5) {
+        GrappleCapability.releaseGrapple(character);
+        return;
+      }
+      if (!inAttachGrace && dist > serverBreakoutDist) {
+        const ticks = (character._grappleOverstretchTicks ?? 0) + 1;
+        character._grappleOverstretchTicks = ticks;
+        if (ticks >= 4) {
+          GrappleCapability.releaseGrapple(character);
+          return;
+        }
+      } else {
+        character._grappleOverstretchTicks = 0;
+      }
+    } else if (dist > maxBreakoutDist) {
       GrappleCapability.releaseGrapple(character);
       return;
     }
@@ -9982,6 +10030,7 @@ class TelekinesisCapability {
     );
     char.telekineticTarget = target;
     target.telekinesedBy = char;
+    char._tkAttachedAtMs = performance.now();
     char.hasDiedAwaitingNewPickup = false;
     return true;
   }
@@ -10002,6 +10051,7 @@ class TelekinesisCapability {
       mod.appliedWaveVz = 0;
     }
     char.telekineticTarget = null;
+    char._tkReleasedAtMs = performance.now();
     char.isTelekineticObjectControl = false;
     char.isTelekineticElevationControl = false;
     char.isHoldingTkGunFire = false;
@@ -21636,14 +21686,8 @@ class ServerTelemetryBroadcaster {
         if (obj.healthModule && obj.healthModule.enabled) {
           const curHp = obj.healthModule.getCurrentHp(obj.properties);
           const maxHp = obj.healthModule.getMaxHp(obj.properties);
-          const archCurHp = arch.healthModule && arch.healthModule.enabled ? arch.healthModule.getCurrentHp(arch.properties) : void 0;
-          const archMaxHp = arch.healthModule && arch.healthModule.enabled ? arch.healthModule.getMaxHp(arch.properties) : void 0;
-          if (archCurHp === void 0 || Math.abs(curHp - archCurHp) > 0.1) {
-            baseState.currentHp = Number(curHp.toFixed(1));
-          }
-          if (archMaxHp === void 0 || Math.abs(maxHp - archMaxHp) > 0.1) {
-            baseState.maxHp = Number(maxHp.toFixed(1));
-          }
+          baseState.currentHp = Number(curHp.toFixed(2));
+          baseState.maxHp = Number(maxHp.toFixed(2));
         }
         if (obj.damageAuraModule && obj.damageAuraModule.enabled) {
           const auraRadius = obj.damageAuraModule.getDamageRadius(obj.properties);
@@ -22738,7 +22782,7 @@ class ServerCharacterSync {
    * Updates velocity and coordinates directly so the server player ghost stays locked to the client.
    */
   static syncCharacterFromPacket(sim, clientChar) {
-    var _a, _b;
+    var _a;
     if (!clientChar) return;
     const charId = clientChar.id || "keyboard";
     const sChar = sim.characters.get(charId);
@@ -22820,12 +22864,16 @@ class ServerCharacterSync {
       return;
     }
     const serverGrappler = (sChar.grappledBy instanceof Character ? sChar.grappledBy : null) || sim.allCharacters.find((other) => other !== sChar && other.grappledTarget === sChar) || null;
-    const hasRecentImpact = sChar.isUnderKnockback || sChar.lastCollisionTime > 0 && now - sChar.lastCollisionTime < 400;
+    const impactWindowMs = sChar.locomotionMode === "roll" ? 100 : 400;
+    const hasRecentImpact = sChar.isUnderKnockback || sChar.lastCollisionTime > 0 && now - sChar.lastCollisionTime < impactWindowMs;
     if (hasRecentImpact) {
       if (isClientMoving) {
         sChar.velocity.x += (clientChar.vx - sChar.velocity.x) * 0.3;
         sChar.velocity.y += (clientChar.vy - sChar.velocity.y) * 0.3;
       }
+    } else if (serverGrappler) {
+      sChar.velocity.x += (clientChar.vx - sChar.velocity.x) * 0.5;
+      sChar.velocity.y += (clientChar.vy - sChar.velocity.y) * 0.5;
     } else {
       sChar.velocity.x = clientChar.vx;
       sChar.velocity.y = clientChar.vy;
@@ -22845,25 +22893,20 @@ class ServerCharacterSync {
     const dx = clientChar.x - sChar.position.x;
     const dy = clientChar.y - sChar.position.y;
     const dist = Math.hypot(dx, dy);
-    if (dist > 2.5 && !serverGrappler) {
+    if (dist > 3.5 || dist > 2.5 && !serverGrappler) {
       sChar.position.x = clientChar.x;
       sChar.position.y = clientChar.y;
       sChar.position.z = clientChar.z;
+    } else if (serverGrappler && !hasRecentImpact) {
+      sChar.position.x += dx * 0.35;
+      sChar.position.y += dy * 0.35;
+      if (clientChar.isGrounded && sChar.position.z <= (clientChar.surfaceZ ?? 0) + 0.15) {
+        sChar.position.z = clientChar.z;
+      }
     } else if (hasRecentImpact || serverGrappler) {
       if (isClientMoving) {
         sChar.position.x += dx * 0.25;
         sChar.position.y += dy * 0.25;
-      }
-      if (serverGrappler && !hasRecentImpact) {
-        const reach = ((_b = serverGrappler.grappleModule) == null ? void 0 : _b.getGrappleReach(serverGrappler.properties)) ?? 1.35;
-        const maxTetherDist = reach * 1.15;
-        const gx = sChar.position.x - serverGrappler.position.x;
-        const gy = sChar.position.y - serverGrappler.position.y;
-        const gDist = Math.hypot(gx, gy);
-        if (gDist > maxTetherDist && gDist > 1e-3) {
-          sChar.position.x = serverGrappler.position.x + gx / gDist * maxTetherDist;
-          sChar.position.y = serverGrappler.position.y + gy / gDist * maxTetherDist;
-        }
       }
       if (!hasRecentImpact || clientChar.isGrounded && sChar.position.z <= (clientChar.surfaceZ ?? 0) + 0.15) {
         sChar.position.z = clientChar.z;
@@ -22948,7 +22991,7 @@ class ServerObjectSync {
    * Synchronizes server simulation objects from incoming client telemetry packets.
    */
   static syncObjectsFromPacket(sim, clientObjects, senderClientId) {
-    var _a;
+    var _a, _b;
     if (!clientObjects || clientObjects.length === 0) return;
     const now = performance.now();
     for (const cObj of clientObjects) {
@@ -23065,6 +23108,38 @@ class ServerObjectSync {
             sObj.position.y = serverTkCaster.position.y + dy / dist2D * maxReach;
           }
           sObj.position.z = Math.max(0, Math.min(8, cObj.z));
+          sObj.velocity.x = cObj.vx;
+          sObj.velocity.y = cObj.vy;
+          if (sObj.hasVerticalVelocity && cObj.vz !== void 0) {
+            sObj.verticalVelocity = cObj.vz;
+          }
+          sObj.wakeUp();
+          continue;
+        }
+      }
+      const serverGrappler = sObj.grappledBy instanceof Character ? sObj.grappledBy : null;
+      if (serverGrappler && cObj.grappledBy && !sObj.isHeld && !serverTkCaster) {
+        const grapplerId = serverGrappler.playerId || serverGrappler.serverCharId || serverGrappler.id;
+        const matchesSender = !senderClientId || grapplerId === senderClientId || grapplerId.startsWith(`${senderClientId}:`);
+        const hasPendingThrow = (serverGrappler._pendingThrowUntilMs ?? 0) > now || now - (serverGrappler._lastServerThrowTime ?? 0) < 250;
+        const hasCompetingController = sim.allCharacters.some(
+          (other) => other !== serverGrappler && (other.heldObject === sObj || other.telekineticTarget === sObj)
+        );
+        if (matchesSender && !hasPendingThrow && !hasCompetingController) {
+          const maxGrappleReach = (((_b = serverGrappler.grappleModule) == null ? void 0 : _b.getGrappleReach(serverGrappler.properties)) ?? 1.35) * 1.35;
+          const gdx = cObj.x - serverGrappler.position.x;
+          const gdy = cObj.y - serverGrappler.position.y;
+          const gDist2D = Math.hypot(gdx, gdy);
+          if (gDist2D <= maxGrappleReach) {
+            sObj.position.x = cObj.x;
+            sObj.position.y = cObj.y;
+          } else if (gDist2D > 1e-3) {
+            sObj.position.x = serverGrappler.position.x + gdx / gDist2D * maxGrappleReach;
+            sObj.position.y = serverGrappler.position.y + gdy / gDist2D * maxGrappleReach;
+          }
+          if (cObj.z !== void 0) {
+            sObj.position.z = Math.max(0, Math.min(8, cObj.z));
+          }
           sObj.velocity.x = cObj.vx;
           sObj.velocity.y = cObj.vy;
           if (sObj.hasVerticalVelocity && cObj.vz !== void 0) {
@@ -23402,6 +23477,12 @@ class ServerGameSimulation {
     var _a, _b, _c, _d;
     this.currentTick++;
     this.arena.entities = [...this.allCharacters, ...this.objects];
+    for (const c of this.allCharacters) {
+      c.isServerEntity = true;
+    }
+    for (const o of this.objects) {
+      o.isServerEntity = true;
+    }
     const grabRequests = [];
     const inputDrivenChars = /* @__PURE__ */ new Set();
     const applyPacketCapabilities = (char, p) => {

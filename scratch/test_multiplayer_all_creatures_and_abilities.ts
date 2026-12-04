@@ -13,6 +13,8 @@ import { RemotePlayerNetReconciler } from "../src/network/reconcilers/RemotePlay
 import { PlayerManager } from "../src/engine/PlayerManager.js";
 import { ServerCharacterSync } from "../src/server/sync/ServerCharacterSync.js";
 import { TelekinesisCapability } from "../src/character/capabilities/TelekinesisCapability.js";
+import { GrappleCapability } from "../src/character/capabilities/GrappleCapability.js";
+import { HealthModule } from "../src/character/HealthModule.js";
 import { prefabManager } from "../src/engine/prefab/PrefabManager.js";
 import { GhostSnapshot } from "../src/network/RelayClient.js";
 
@@ -799,6 +801,187 @@ async function runTest(): Promise<void> {
   assert(
     Math.hypot(dummyObj.position.x - 12.0, dummyObj.position.y - 12.0) < 0.001,
     "RemotePlayerNetReconciler preserved locally telekinesed dummy position without server snap"
+  );
+
+  // =========================================================================
+  // 7. Strict Server-Only HP Authority, Speed Ball Collision Smoothing & Grapple Sync
+  // =========================================================================
+
+  // 7A. Zero Client HP Authority (Local Player & Objects in Online Mode)
+  const hpClientChar = new Character({ id: clientA.clientId!, x: 6.0, y: 6.0, playerId: clientA.clientId! });
+  hpClientChar.serverCharId = clientA.clientId!;
+  (hpClientChar as any)._isInOnlineMode = true;
+  hpClientChar.healthModule!.isServerAuthoritativeOnly = true;
+  const initCharHp = hpClientChar.healthModule!.getCurrentHp(hpClientChar.properties);
+
+  // Attempt client-side local damage, heal, and passive regen update -> MUST NOT mutate HP!
+  hpClientChar.healthModule!.takeDamage(35, hpClientChar.properties, { id: "local_collision", name: "💢", type: "instant", amount: 35, color: "#f87171", isHeal: false });
+  assert(
+    Math.abs(hpClientChar.healthModule!.getCurrentHp(hpClientChar.properties) - initCharHp) < 0.0001,
+    "Online client character ignores local collision/laser takeDamage without fromServer"
+  );
+  hpClientChar.healthModule!.currentHpProp.set(50, hpClientChar.properties);
+  hpClientChar.healthModule!.heal(25, hpClientChar.properties, { id: "local_heal", name: "🍎", type: "instant", amount: 25, color: "#22c55e", isHeal: true });
+  hpClientChar.healthModule!.update(0.5, hpClientChar, new Arena());
+  assert(
+    Math.abs(hpClientChar.healthModule!.getCurrentHp(hpClientChar.properties) - 50) < 0.0001,
+    "Online client character ignores local heal() and passive regen update()"
+  );
+
+  const hpTestLoop: any = {
+    allCharacters: [hpClientChar],
+    players: new Map([["keyboard", { id: "keyboard", character: hpClientChar }]]),
+    playerManager: { players: new Map([["keyboard", { id: "keyboard", character: hpClientChar }]]), baseCharacter: hpClientChar },
+    primaryCharacter: hpClientChar,
+    arena: new Arena(),
+    objects: [],
+    enableAuthoritativeObjectSync: true,
+    lastAppliedObjectSeq: 0,
+    deletedConsumableIds: new Set<string>(),
+  };
+
+  // Authoritative server snapshot reduces HP by 22 (50 -> 28)
+  LocalPlayerNetReconciler.reconcileLocalCharacterStats(hpTestLoop, clientA, {
+    id: clientA.clientId!,
+    x: 6.0,
+    y: 6.0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    currentHp: 28,
+    maxHp: 100,
+    grappledTargetId: null,
+    telekineticTargetId: null,
+  } as any);
+  assert(
+    Math.abs(hpClientChar.healthModule!.getCurrentHp(hpClientChar.properties) - 28) < 0.001,
+    `LocalPlayerNetReconciler strictly adopted server currentHp=28 (got ${hpClientChar.healthModule!.getCurrentHp(hpClientChar.properties)})`
+  );
+  assert(
+    hpClientChar.healthModule!._activeModifiers.has("server_damage"),
+    "Server HP drop triggered live HUD server_damage modifier"
+  );
+
+  // Authoritative server snapshot heals HP (28 -> 34.5, smaller than old 15 HP deadzone!)
+  LocalPlayerNetReconciler.reconcileLocalCharacterStats(hpTestLoop, clientA, {
+    id: clientA.clientId!,
+    x: 6.0,
+    y: 6.0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    currentHp: 34.5,
+    maxHp: 100,
+    grappledTargetId: null,
+    telekineticTargetId: null,
+  } as any);
+  assert(
+    Math.abs(hpClientChar.healthModule!.getCurrentHp(hpClientChar.properties) - 34.5) < 0.001,
+    `LocalPlayerNetReconciler strictly adopted small server heal 28 -> 34.5 (got ${hpClientChar.healthModule!.getCurrentHp(hpClientChar.properties)})`
+  );
+
+  // World object with HealthModule in online mode: ignores local damage, adopts server HP
+  const crateObj = new GameObject({
+    id: "hp_crate_1",
+    name: "Crate",
+    position: { x: 10, y: 10, z: 0 },
+    healthModule: new HealthModule({ maxHp: 80, currentHp: 80 }),
+  });
+  hpTestLoop.objects.push(crateObj);
+  ObjectBallisticsReconciler.syncAuthoritativeObjects(
+    hpTestLoop,
+    [{ id: "hp_crate_1", x: 10, y: 10, z: 0, vx: 0, vy: 0, currentHp: 65, maxHp: 80 } as any],
+    clientA.clientId!,
+    1
+  );
+  assert(crateObj.healthModule!.isServerAuthoritativeOnly === true, "ObjectBallisticsReconciler locked object HP to server-only");
+  assert(Math.abs(crateObj.healthModule!.getCurrentHp(crateObj.properties) - 65) < 0.01, "Object adopted authoritative server HP=65");
+  crateObj.healthModule!.takeDamage(40, crateObj.properties, { id: "local_punch", name: "👊", type: "instant", amount: 40, color: "#f87171", isHeal: false });
+  assert(Math.abs(crateObj.healthModule!.getCurrentHp(crateObj.properties) - 65) < 0.01, "Online object ignored local client takeDamage");
+
+  // 7B. Speed Ball High-Speed Remote Collision Stability (Zero RTT Bounce Reversal / Backward Pull)
+  const speedBall = prefabManager.get("prefab_speed_ball")!.instantiate({ x: 12.0, y: 12.0, z: 0 }, hpTestLoop.arena) as Character;
+  speedBall.id = clientA.clientId!;
+  speedBall.playerId = clientA.clientId!;
+  speedBall.serverCharId = clientA.clientId!;
+  speedBall.locomotionMode = "roll";
+  speedBall.velocity.x = -18.5; // Just bounced elastically off a remote player
+  speedBall.velocity.y = 2.0;
+  speedBall.lastCollisionTime = performance.now();
+  const speedLoop: any = {
+    allCharacters: [speedBall],
+    players: new Map([["keyboard", { id: "keyboard", character: speedBall }]]),
+    primaryCharacter: speedBall,
+    arena: new Arena(),
+  };
+  const trailingServerRoll: any = {
+    id: clientA.clientId!,
+    x: 11.2, // 0.8u trailing server ghost from pre-bounce frame
+    y: 12.0,
+    z: 0,
+    vx: 20.0, // Pre-bounce or old server knockback velocity
+    vy: 0,
+    isUnderKnockback: true,
+    currentHp: 100,
+    maxHp: 100,
+  };
+  LocalPlayerNetReconciler.reconcileLocalCharacterStats(speedLoop, clientA, trailingServerRoll);
+  LocalPlayerNetReconciler.reconcileLocalCharacterPushes(speedLoop, clientA, [trailingServerRoll]);
+  assert(
+    speedBall.velocity.x < -15.0,
+    `Speed Ball preserved post-bounce vx=${speedBall.velocity.x.toFixed(2)} instead of flipping to trailing +20`
+  );
+  assert(
+    speedBall.position.x > 11.95,
+    `Speed Ball avoided backward 0.35 RTT collision yank (x=${speedBall.position.x.toFixed(3)})`
+  );
+
+  // 7C. Grapple Tolerance on Server + Immediate Client Detach When Server Breaks Grapple
+  const heavyStone = new GameObject({ id: "stone_grapple_test", name: "Heavy Stone", position: { x: 0, y: 0, z: 0 }, mass: 20 });
+  sCharA.releaseAllGrabs(sim.arena);
+  sCharA.position.x = 7.0;
+  sCharA.position.y = 7.0;
+  sCharA.position.z = 0;
+  const reachA = sCharA.grappleModule!.getGrappleReach(sCharA.properties);
+  // Place stone right inside 1.4x latency grab zone (~1.38x reach)
+  heavyStone.position.x = 7.0 + reachA * 1.38;
+  heavyStone.position.y = 7.0;
+  heavyStone.position.z = 0;
+  (sCharA as any).isServerEntity = true;
+  (heavyStone as any).isServerEntity = true;
+  assert(sCharA.grappleModule!.grapple(sCharA, heavyStone), "Server attached grapple on heavy stone at 1.38x reach");
+  for (let t = 0; t < 10; t++) {
+    GrappleCapability.updateGrapple(sCharA, 1 / 60, sim.arena);
+  }
+  assert(sCharA.grappledTarget === heavyStone, "Server grapple remained intact instead of snapping on tick 1");
+
+  // Client side: client has phantom stretched grapple to remote Character B while server already broke it
+  const grapplerLocal = new Character({ id: clientA.clientId!, x: 5.0, y: 5.0, playerId: clientA.clientId! });
+  grapplerLocal.serverCharId = clientA.clientId!;
+  const remoteTargetB = new Character({ id: clientB.clientId!, x: 9.0, y: 5.0, playerId: clientB.clientId! });
+  remoteTargetB.serverCharId = clientB.clientId!;
+  grapplerLocal.grappleModule!.grapple(grapplerLocal, remoteTargetB);
+  (grapplerLocal as any)._grappleAttachedAtMs = performance.now() - 450; // Past 320ms attach grace
+  const grappleBreakLoop: any = {
+    allCharacters: [grapplerLocal, remoteTargetB],
+    players: new Map([["keyboard", { id: "keyboard", character: grapplerLocal }]]),
+    primaryCharacter: grapplerLocal,
+    objects: [],
+    arena: new Arena(),
+  };
+  LocalPlayerNetReconciler.reconcileLocalCharacterStats(grappleBreakLoop, clientA, {
+    id: clientA.clientId!,
+    x: 5.0,
+    y: 5.0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    grappledTargetId: null,
+    telekineticTargetId: null,
+  } as any);
+  assert(
+    grapplerLocal.grappledTarget === null && (remoteTargetB as any).grappledBy === null,
+    "LocalPlayerNetReconciler immediately detached phantom stretched grapple when server reported grappledTargetId=null"
   );
 
   // Clean shutdown

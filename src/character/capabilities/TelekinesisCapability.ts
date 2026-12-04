@@ -136,6 +136,7 @@ export class TelekinesisCapability {
 
     char.telekineticTarget = target;
     (target as any).telekinesedBy = char;
+    (char as any)._tkAttachedAtMs = performance.now();
     char.hasDiedAwaitingNewPickup = false;
     return true;
   }
@@ -159,6 +160,7 @@ export class TelekinesisCapability {
     }
 
     char.telekineticTarget = null;
+    (char as any)._tkReleasedAtMs = performance.now();
     char.isTelekineticObjectControl = false;
     char.isTelekineticElevationControl = false;
     (char as any).isHoldingTkGunFire = false;

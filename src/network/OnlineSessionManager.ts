@@ -83,6 +83,12 @@ export class OnlineSessionManager {
     this.client.localPlayers.clear();
     if (this.gameLoop?.playerManager) {
       this.gameLoop.playerManager.isOnlineMode = true;
+      for (const ch of this.gameLoop.allCharacters) {
+        (ch as any)._isInOnlineMode = true;
+        if (ch.healthModule && !(ch as any).isServerEntity) {
+          ch.healthModule.isServerAuthoritativeOnly = true;
+        }
+      }
       for (const p of this.gameLoop.playerManager.players.values()) {
         this.client.localPlayers.set(p.id, {
           localPlayerId: p.id,
@@ -94,6 +100,14 @@ export class OnlineSessionManager {
           name: p.character.hasCustomName ? p.character.name : `Player ${p.playerNumber}`,
           prefabId: p.character.prefabId || "prefab_player",
         });
+      }
+    }
+    if (this.gameLoop?.objects) {
+      for (const obj of this.gameLoop.objects) {
+        (obj as any)._isInOnlineMode = true;
+        if (obj.healthModule && !(obj as any).isServerEntity) {
+          obj.healthModule.isServerAuthoritativeOnly = true;
+        }
       }
     }
 
@@ -121,6 +135,20 @@ export class OnlineSessionManager {
     this.processedDeathRespawnEventIds.clear();
     if (this.gameLoop?.playerManager) {
       this.gameLoop.playerManager.isOnlineMode = false;
+    }
+    if (this.gameLoop) {
+      for (const ch of this.gameLoop.allCharacters) {
+        (ch as any)._isInOnlineMode = false;
+        if (ch.healthModule && !(ch as any).isRemotePlayer) {
+          ch.healthModule.isServerAuthoritativeOnly = false;
+        }
+      }
+      for (const obj of this.gameLoop.objects) {
+        (obj as any)._isInOnlineMode = false;
+        if (obj.healthModule) {
+          obj.healthModule.isServerAuthoritativeOnly = false;
+        }
+      }
     }
     this.client.disconnect();
   }
@@ -175,6 +203,9 @@ export class OnlineSessionManager {
 
   private wireCharacterOnlineHooks(char: Character, localPlayerId: string): void {
     (char as any)._isInOnlineMode = true;
+    if (char.healthModule && !(char as any).isServerEntity) {
+      char.healthModule.isServerAuthoritativeOnly = true;
+    }
     (char as any)._onConsumableConsumed = (objId: string) => {
       this.client.unacknowledgedConsumedObjectIds.add(objId);
     };
@@ -407,8 +438,13 @@ export class OnlineSessionManager {
         target.position.y = relPos.y;
         target.position.z = relPos.z;
       } else if (data.grabMode === "grapple") {
-        char.grappledTarget = target;
-        (target as any).grappledBy = char;
+        if (char.grappleModule) {
+          char.grappleModule.grapple(char, target);
+        } else {
+          char.grappledTarget = target;
+          (target as any).grappledBy = char;
+          (char as any)._grappleAttachedAtMs = performance.now();
+        }
       } else if (data.grabMode === "telekinesis") {
         TelekinesisCapability.grabTarget(char, target);
       } else {

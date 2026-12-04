@@ -312,7 +312,10 @@ export class HealthModule {
     if (!this.enabled) return;
 
     const isOnline = (character as any)._isInOnlineMode === true;
-    if (!isOnline && !(character as any).isRemotePlayer) {
+    const isServerEntity = (character as any).isServerEntity === true;
+    if ((isOnline || (character as any).isRemotePlayer) && !isServerEntity) {
+      this.isServerAuthoritativeOnly = true;
+    } else if (!isOnline && !(character as any).isRemotePlayer) {
       this.isServerAuthoritativeOnly = false;
     }
 
@@ -320,41 +323,41 @@ export class HealthModule {
     const current = this.getCurrentHp(registry);
     const max = this.getMaxHp(registry);
 
-    // Passive regeneration if wounded and alive
+    // Passive regeneration if wounded and alive (authoritative only: skip completely on online clients)
     let activeHealRate = 0;
-    if (current > 0 && current < max - 0.001) {
-      const healRate = this.getMaxHealRate(registry);
-      if (healRate > 0) {
-        let effectiveHealRate = healRate;
-        if (this.consumesEnergy && !this.isServerAuthoritativeOnly) {
-          const pool = character.energyPool;
-          if (pool) {
-            // Bio-regeneration power: Power = healRate * (Joules / HP)
-            const joulesPerHp = this.getJoulesPerHp(registry);
-            const rawPowerWatts = healRate * Math.max(0.0001, joulesPerHp);
-            const maxPower = this.maxPowerProp.get(registry);
-            let powerWatts = rawPowerWatts;
-            if (powerWatts > maxPower) {
-              if (!this.allowPartialPower) {
-                effectiveHealRate = 0;
-                powerWatts = 0;
-              } else {
-                powerWatts = maxPower;
+    if (!this.isServerAuthoritativeOnly) {
+      if (current > 0 && current < max - 0.001) {
+        const healRate = this.getMaxHealRate(registry);
+        if (healRate > 0) {
+          let effectiveHealRate = healRate;
+          if (this.consumesEnergy) {
+            const pool = character.energyPool;
+            if (pool) {
+              // Bio-regeneration power: Power = healRate * (Joules / HP)
+              const joulesPerHp = this.getJoulesPerHp(registry);
+              const rawPowerWatts = healRate * Math.max(0.0001, joulesPerHp);
+              const maxPower = this.maxPowerProp.get(registry);
+              let powerWatts = rawPowerWatts;
+              if (powerWatts > maxPower) {
+                if (!this.allowPartialPower) {
+                  effectiveHealRate = 0;
+                  powerWatts = 0;
+                } else {
+                  powerWatts = maxPower;
+                }
               }
-            }
-            if (powerWatts > 0) {
-              const granted = pool.requestPower(powerWatts, dt, registry, false, "health_regen", this.allowPartialPower);
-              if (granted <= 0) {
-                effectiveHealRate = 0;
-              } else {
-                effectiveHealRate = healRate * Math.min(1.0, granted / rawPowerWatts);
+              if (powerWatts > 0) {
+                const granted = pool.requestPower(powerWatts, dt, registry, false, "health_regen", this.allowPartialPower);
+                if (granted <= 0) {
+                  effectiveHealRate = 0;
+                } else {
+                  effectiveHealRate = healRate * Math.min(1.0, granted / rawPowerWatts);
+                }
               }
             }
           }
-        }
-        if (effectiveHealRate > 0) {
-          activeHealRate = effectiveHealRate;
-          if (!this.isServerAuthoritativeOnly) {
+          if (effectiveHealRate > 0) {
+            activeHealRate = effectiveHealRate;
             const nextHp = Math.min(max, current + effectiveHealRate * dt);
             if (nextHp >= max - 0.001) {
               this.currentHpProp.set(max, registry);
@@ -363,23 +366,23 @@ export class HealthModule {
             }
           }
         }
+      } else if (current >= max - 0.001 && current !== max) {
+        this.currentHpProp.set(max, registry);
       }
-    } else if (!this.isServerAuthoritativeOnly && current >= max - 0.001 && current !== max) {
-      this.currentHpProp.set(max, registry);
-    }
 
-    // Register or clear passive heal modifier
-    if (activeHealRate > 0.001) {
-      this.registerContinuousModifier({
-        id: "passive_heal",
-        name: "❤️‍🩹",
-        color: "#22c55e",
-        type: "continuous",
-        isHeal: true,
-        rate: activeHealRate,
-      });
-    } else {
-      this._activeModifiers.delete("passive_heal");
+      // Register or clear passive heal modifier (online clients receive server_heal modifiers via snapshots)
+      if (activeHealRate > 0.001) {
+        this.registerContinuousModifier({
+          id: "passive_heal",
+          name: "❤️‍🩹",
+          color: "#22c55e",
+          type: "continuous",
+          isHeal: true,
+          rate: activeHealRate,
+        });
+      } else {
+        this._activeModifiers.delete("passive_heal");
+      }
     }
 
     // Clean up expired continuous and instant modifiers
@@ -404,12 +407,14 @@ export class HealthModule {
     if (this.getCurrentHp(registry) <= 0.0001) {
       // In online multiplayer mode, death/respawn is authoritative: the server picks the respawn location
       // and broadcasts DeathRespawnEvent so the character does not glitch between different positions.
-      if (isOnline) {
+      if (isOnline && !isServerEntity) {
         // Drop carried objects at death location immediately before respawn!
-        character.releaseAllGrabs(arena);
+        if (typeof (character as any).releaseAllGrabs === "function") {
+          (character as any).releaseAllGrabs(arena);
+        }
         (character as any).isAwaitingRespawn = true;
-        character.hasDiedAwaitingNewPickup = true;
-      } else {
+        (character as any).hasDiedAwaitingNewPickup = true;
+      } else if (!isOnline) {
         this.dieAndRespawn(character, arena);
       }
     }

@@ -334,8 +334,14 @@ export class ServerGameSimulation {
   public step(dt: number = this.fixedDt): WorldSnapshot {
     this.currentTick++;
 
-    // 1. Synchronize active entities on arena
+    // 1. Synchronize active entities on arena and ensure authoritative server entity tags
     this.arena.entities = [...this.allCharacters, ...this.objects];
+    for (const c of this.allCharacters) {
+      (c as any).isServerEntity = true;
+    }
+    for (const o of this.objects) {
+      (o as any).isServerEntity = true;
+    }
 
     // 2. Consume queued inputs per character
     const grabRequests: { char: Character; target: GameObject; pkt: PlayerInputPacket }[] = [];

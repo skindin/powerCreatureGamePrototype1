@@ -35,13 +35,17 @@ export class RemotePlayerNetReconciler {
       || gameLoop.allCharacters.find((ac) => ac.id === c.id || ac.id === "dummy-1");
     if (!dummy) return;
 
+    if (c.maxHp !== undefined && dummy.healthModule) {
+      dummy.healthModule.isServerAuthoritativeOnly = true;
+      dummy.healthModule.maxHpProp.set(c.maxHp, dummy.properties);
+    }
     if (c.currentHp !== undefined && dummy.healthModule) {
       dummy.healthModule.isServerAuthoritativeOnly = true;
       const curHp = dummy.healthModule.getCurrentHp(dummy.properties);
       const damage = curHp - c.currentHp;
       if (damage > 0.05) {
         dummy.healthModule.takeDamage(damage, dummy.properties, {
-          id: "collision_damage",
+          id: "server_damage",
           name: "💢",
           type: "instant",
           amount: damage,
@@ -49,12 +53,18 @@ export class RemotePlayerNetReconciler {
           isHeal: false,
           fromServer: true,
         });
-      } else {
-        dummy.healthModule.currentHpProp.set(c.currentHp, dummy.properties);
+      } else if (c.currentHp - curHp > 0.05) {
+        dummy.healthModule.heal(c.currentHp - curHp, dummy.properties, {
+          id: "server_heal",
+          name: "❤️‍🩹",
+          type: "continuous",
+          rate: (c.currentHp - curHp) * 20,
+          color: "#22c55e",
+          isHeal: true,
+          fromServer: true,
+        });
       }
-    }
-    if (c.maxHp !== undefined && dummy.healthModule) {
-      dummy.healthModule.maxHpProp.set(c.maxHp, dummy.properties);
+      dummy.healthModule.currentHpProp.set(c.currentHp, dummy.properties);
     }
 
     const isLocalControllerRef = (ch: any): boolean => {
@@ -66,19 +76,21 @@ export class RemotePlayerNetReconciler {
       return false;
     };
 
-    const isDummyLocallyControlled =
+    const isDummyHeldOrTkOrLaunched =
       Array.from(gameLoop.players.values()).some(
         (p) =>
           p.character.heldObject === dummy ||
-          p.character.grappledTarget === dummy ||
           p.character.telekineticTarget === dummy
       ) ||
       Boolean(
         dummy.isInFlight && dummy.lastThrower && isLocalControllerRef(dummy.lastThrower)
       ) ||
       isLocalControllerRef(dummy.heldBy) ||
-      isLocalControllerRef(dummy.grappledBy) ||
       isLocalControllerRef(dummy.telekinesedBy);
+    const isDummyGrappledByLocal =
+      Array.from(gameLoop.players.values()).some((p) => p.character.grappledTarget === dummy) ||
+      isLocalControllerRef(dummy.grappledBy);
+    const isDummyLocallyControlled = isDummyHeldOrTkOrLaunched || isDummyGrappledByLocal;
 
     // Sync held/grappled/telekinetic state on dummy ONLY when server says a remote player controls it (or releasing after remote)
     const serverRemoteController = c.heldBy || c.grappledBy || c.telekinesedBy;
@@ -94,8 +106,22 @@ export class RemotePlayerNetReconciler {
         )
       : false;
 
-    // Sync physical coordinates and velocities (skip when locally grabbed/levitated/thrown by local player!)
-    if (!isDummyLocallyControlled && c.x !== undefined && c.y !== undefined) {
+    // Sync physical coordinates and velocities
+    if (isDummyGrappledByLocal && !isDummyHeldOrTkOrLaunched && c.x !== undefined && c.y !== undefined) {
+      const dx = c.x - dummy.position.x;
+      const dy = c.y - dummy.position.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 0.35) {
+        const blend = dist > 3.0 ? 0.5 : 0.18;
+        dummy.position.x += dx * blend;
+        dummy.position.y += dy * blend;
+        if (c.vx !== undefined) dummy.velocity.x += (c.vx - dummy.velocity.x) * blend;
+        if (c.vy !== undefined) dummy.velocity.y += (c.vy - dummy.velocity.y) * blend;
+      }
+      if (c.facingAngle !== undefined) {
+        dummy.facingAngle = c.facingAngle;
+      }
+    } else if (!isDummyLocallyControlled && c.x !== undefined && c.y !== undefined) {
       const dx = c.x - dummy.position.x;
       const dy = c.y - dummy.position.y;
       const dist = Math.hypot(dx, dy);
@@ -217,13 +243,17 @@ export class RemotePlayerNetReconciler {
         remChar.flightModule.isActivelyFlying = Boolean(c.isActivelyFlying);
       }
     }
+    if (c.maxHp !== undefined && remChar.healthModule) {
+      remChar.healthModule.isServerAuthoritativeOnly = true;
+      remChar.healthModule.maxHpProp.set(c.maxHp, remChar.properties);
+    }
     if (c.currentHp !== undefined && remChar.healthModule) {
       remChar.healthModule.isServerAuthoritativeOnly = true;
       const curHp = remChar.healthModule.getCurrentHp(remChar.properties);
       const damage = curHp - c.currentHp;
       if (damage > 0.05) {
         remChar.healthModule.takeDamage(damage, remChar.properties, {
-          id: "collision_damage",
+          id: "server_damage",
           name: "💢",
           type: "instant",
           amount: damage,
@@ -231,12 +261,18 @@ export class RemotePlayerNetReconciler {
           isHeal: false,
           fromServer: true,
         });
-      } else {
-        remChar.healthModule.currentHpProp.set(c.currentHp, remChar.properties);
+      } else if (c.currentHp - curHp > 0.05) {
+        remChar.healthModule.heal(c.currentHp - curHp, remChar.properties, {
+          id: "server_heal",
+          name: "❤️‍🩹",
+          type: "continuous",
+          rate: (c.currentHp - curHp) * 20,
+          color: "#22c55e",
+          isHeal: true,
+          fromServer: true,
+        });
       }
-    }
-    if (c.maxHp !== undefined && remChar.healthModule) {
-      remChar.healthModule.maxHpProp.set(c.maxHp, remChar.properties);
+      remChar.healthModule.currentHpProp.set(c.currentHp, remChar.properties);
     }
     // Sync Laser state on remote character
     if (remChar.laserModule) {

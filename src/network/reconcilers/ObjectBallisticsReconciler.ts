@@ -8,6 +8,7 @@ import { DamageAuraModule } from "../../engine/DamageAuraModule.js";
 import { RollModule } from "../../engine/RollModule.js";
 import { GunModule } from "../../engine/GunModule.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
+import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
 import { ConsumableNetReconciler } from "./ConsumableNetReconciler.js";
 
 /**
@@ -62,6 +63,40 @@ export class ObjectBallisticsReconciler {
           continue;
         }
         localObj = this.instantiateServerObject(gameLoop, sObj);
+      }
+
+      // Strict Server-Only HP Authority for objects
+      (localObj as any)._isInOnlineMode = true;
+      if (localObj.healthModule) {
+        localObj.healthModule.isServerAuthoritativeOnly = true;
+        if (sObj.maxHp !== undefined) {
+          localObj.healthModule.maxHpProp.set(sObj.maxHp, localObj.properties);
+        }
+        if (sObj.currentHp !== undefined) {
+          const curHp = localObj.healthModule.getCurrentHp(localObj.properties);
+          if (curHp - sObj.currentHp > 0.01) {
+            localObj.healthModule.takeDamage(curHp - sObj.currentHp, localObj.properties, {
+              id: "server_damage",
+              name: "💢",
+              type: "instant",
+              amount: curHp - sObj.currentHp,
+              color: "#f87171",
+              isHeal: false,
+              fromServer: true,
+            });
+          } else if (sObj.currentHp - curHp > 0.01) {
+            localObj.healthModule.heal(sObj.currentHp - curHp, localObj.properties, {
+              id: "server_heal",
+              name: "❤️‍🩹",
+              type: "continuous",
+              rate: (sObj.currentHp - curHp) * 20,
+              color: "#22c55e",
+              isHeal: true,
+              fromServer: true,
+            });
+          }
+          localObj.healthModule.currentHpProp.set(sObj.currentHp, localObj.properties);
+        }
       }
 
       // Synchronize explicit overrides sent from server on existing object
@@ -142,7 +177,7 @@ export class ObjectBallisticsReconciler {
         }
         for (const p of gameLoop.players.values()) {
           if (p.character.heldObject === localObj) p.character.heldObject = null;
-          if (p.character.grappledTarget === localObj) p.character.grappledTarget = null;
+          if (p.character.grappledTarget === localObj) GrappleCapability.releaseGrapple(p.character);
           if (p.character.telekineticTarget === localObj) {
             TelekinesisCapability.releaseTarget(p.character);
           }
@@ -151,8 +186,35 @@ export class ObjectBallisticsReconciler {
         localObj.heldBy = null;
         (localObj as any).grappledBy = null;
         (localObj as any).telekinesedBy = null;
-      } else if (isControlledByAnyLocalPlayer) {
+      } else if (isHeldByAnyLocalPlayer || isTkByAnyLocalPlayer) {
         continue;
+      } else if (isGrappledByAnyLocalPlayer) {
+        // Grappled object controlled locally: detach if server broke the grapple after attach grace window
+        const nowObjMs = performance.now();
+        let stillGrappledLocally = false;
+        for (const p of gameLoop.players.values()) {
+          if (p.character.grappledTarget === localObj) {
+            const gracePassed = nowObjMs - ((p.character as any)._grappleAttachedAtMs ?? 0) > 320;
+            if (!sObj.grappledBy && gracePassed) {
+              GrappleCapability.releaseGrapple(p.character);
+            } else {
+              stillGrappledLocally = true;
+            }
+          }
+        }
+        if (stillGrappledLocally) {
+          const gdx = sObj.x - localObj.position.x;
+          const gdy = sObj.y - localObj.position.y;
+          const gDrift = Math.hypot(gdx, gdy);
+          if (gDrift > 1.0) {
+            const blend = gDrift > 3.0 ? 0.6 : 0.2;
+            localObj.position.x += gdx * blend;
+            localObj.position.y += gdy * blend;
+            localObj.velocity.x += (sObj.vx - localObj.velocity.x) * blend;
+            localObj.velocity.y += (sObj.vy - localObj.velocity.y) * blend;
+          }
+          continue;
+        }
       }
 
       // 2. If dragged by user mouse in editor, user drag governs
@@ -607,6 +669,17 @@ export class ObjectBallisticsReconciler {
       if (sObj.gunHeat !== undefined) localObj.gunModule.heat = sObj.gunHeat;
       if (sObj.gunOverheated !== undefined) localObj.gunModule.isOverheated = sObj.gunOverheated;
       if (sObj.gunFacingAngle !== undefined) (localObj as any).facingAngle = sObj.gunFacingAngle;
+    }
+
+    (localObj as any)._isInOnlineMode = true;
+    if (localObj.healthModule) {
+      localObj.healthModule.isServerAuthoritativeOnly = true;
+      if (sObj.maxHp !== undefined) {
+        localObj.healthModule.maxHpProp.set(sObj.maxHp, localObj.properties);
+      }
+      if (sObj.currentHp !== undefined) {
+        localObj.healthModule.currentHpProp.set(sObj.currentHp, localObj.properties);
+      }
     }
 
     gameLoop.objects.push(localObj);

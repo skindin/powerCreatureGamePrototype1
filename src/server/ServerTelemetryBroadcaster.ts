@@ -189,14 +189,8 @@ export class ServerTelemetryBroadcaster {
         if (obj.healthModule && obj.healthModule.enabled) {
           const curHp = obj.healthModule.getCurrentHp(obj.properties);
           const maxHp = obj.healthModule.getMaxHp(obj.properties);
-          const archCurHp = arch.healthModule && arch.healthModule.enabled ? arch.healthModule.getCurrentHp(arch.properties) : undefined;
-          const archMaxHp = arch.healthModule && arch.healthModule.enabled ? arch.healthModule.getMaxHp(arch.properties) : undefined;
-          if (archCurHp === undefined || Math.abs(curHp - archCurHp) > 0.1) {
-            baseState.currentHp = Number(curHp.toFixed(1));
-          }
-          if (archMaxHp === undefined || Math.abs(maxHp - archMaxHp) > 0.1) {
-            baseState.maxHp = Number(maxHp.toFixed(1));
-          }
+          baseState.currentHp = Number(curHp.toFixed(2));
+          baseState.maxHp = Number(maxHp.toFixed(2));
         }
 
         if (obj.damageAuraModule && obj.damageAuraModule.enabled) {

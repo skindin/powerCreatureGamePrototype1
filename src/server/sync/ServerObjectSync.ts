@@ -168,6 +168,44 @@ export class ServerObjectSync {
         }
       }
 
+      // 0b. Synchronize bounded Grapple drag position/velocity from grappler
+      const serverGrappler = (sObj as any).grappledBy instanceof Character
+        ? ((sObj as any).grappledBy as Character)
+        : null;
+      if (serverGrappler && cObj.grappledBy && !sObj.isHeld && !serverTkCaster) {
+        const grapplerId = serverGrappler.playerId || (serverGrappler as any).serverCharId || serverGrappler.id;
+        const matchesSender = !senderClientId || grapplerId === senderClientId || grapplerId.startsWith(`${senderClientId}:`);
+        const hasPendingThrow =
+          (((serverGrappler as any)._pendingThrowUntilMs ?? 0) > now) ||
+          (now - ((serverGrappler as any)._lastServerThrowTime ?? 0) < 250);
+        const hasCompetingController = sim.allCharacters.some(
+          (other) => other !== serverGrappler && (other.heldObject === sObj || other.telekineticTarget === sObj)
+        );
+        if (matchesSender && !hasPendingThrow && !hasCompetingController) {
+          const maxGrappleReach = (serverGrappler.grappleModule?.getGrappleReach(serverGrappler.properties) ?? 1.35) * 1.35;
+          const gdx = cObj.x - serverGrappler.position.x;
+          const gdy = cObj.y - serverGrappler.position.y;
+          const gDist2D = Math.hypot(gdx, gdy);
+          if (gDist2D <= maxGrappleReach) {
+            sObj.position.x = cObj.x;
+            sObj.position.y = cObj.y;
+          } else if (gDist2D > 0.001) {
+            sObj.position.x = serverGrappler.position.x + (gdx / gDist2D) * maxGrappleReach;
+            sObj.position.y = serverGrappler.position.y + (gdy / gDist2D) * maxGrappleReach;
+          }
+          if (cObj.z !== undefined) {
+            sObj.position.z = Math.max(0, Math.min(8.0, cObj.z));
+          }
+          sObj.velocity.x = cObj.vx;
+          sObj.velocity.y = cObj.vy;
+          if (sObj.hasVerticalVelocity && cObj.vz !== undefined) {
+            sObj.verticalVelocity = cObj.vz;
+          }
+          sObj.wakeUp();
+          continue;
+        }
+      }
+
       // 1. Synchronize Held State
       if (cObj.isHeld) {
         const holderId = cObj.heldBy || senderClientId;

@@ -165,7 +165,34 @@ export class GrappleModule {
 
     (character as any).grappledTarget = target;
     (target as any).grappledBy = character;
+    (character as any)._grappleAttachedAtMs = performance.now();
+    (character as any)._grappleOverstretchTicks = 0;
     character.hasDiedAwaitingNewPickup = false;
+
+    // On authoritative server, latency-tolerant grab arbitration can accept a grab at 1.4x-1.5x reach.
+    // Gently pull initial separation within 1.05x reach so the grapple doesn't snap on the first tick.
+    if ((character as any).isServerEntity) {
+      const reach = this.getGrappleReach(character.properties);
+      const dx = target.position.x - character.position.x;
+      const dy = target.position.y - character.position.y;
+      const dz = target.position.z - character.position.z;
+      const dist = Math.hypot(dx, dy, dz);
+      const maxInitDist = reach * 1.05;
+      if (dist > maxInitDist && dist <= reach * 1.65 && dist > 0.001) {
+        const pullDist = dist - maxInitDist;
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const wChar = character.isImmovable ? 0 : 1.0 / Math.max(0.2, character.hasMass ? character.mass : 1.2);
+        const wTarget = target.isImmovable ? 0 : 1.0 / Math.max(0.2, target.hasMass ? target.mass : 1.0);
+        const invSum = wChar + wTarget;
+        if (invSum > 0) {
+          character.position.x += nx * pullDist * (wChar / invSum);
+          character.position.y += ny * pullDist * (wChar / invSum);
+          target.position.x -= nx * pullDist * (wTarget / invSum);
+          target.position.y -= ny * pullDist * (wTarget / invSum);
+        }
+      }
+    }
 
     // Zero out flight states
     target.isInFlight = false;
@@ -178,6 +205,8 @@ export class GrappleModule {
    */
   public release(character: Character): GameObject | null {
     const target = (character as any).grappledTarget as GameObject | null;
+    (character as any)._grappleReleasedAtMs = performance.now();
+    (character as any)._grappleOverstretchTicks = 0;
     if (!target) return null;
 
     (character as any).grappledTarget = null;
