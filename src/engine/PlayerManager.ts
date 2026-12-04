@@ -10,7 +10,13 @@ import { ClientActionDispatcher } from "../network/ClientActionDispatcher.js";
 import { ControlsInspector } from "../ui/devpanel/inspectors/ControlsInspector.js";
 import { ControlSchemaArbiter } from "../input/schema/ControlSchemaArbiter.js";
 import { ModularBlockEvaluator } from "../input/schema/ModularBlockEvaluator.js";
-import { DefaultControlBlocks, DefaultGamepadControlBlocks } from "../input/schema/presets/DefaultControlSchemas.js";
+import { ControlBlockInheritance } from "../input/schema/ControlBlockInheritance.js";
+import { projectStickToViewportEdge } from "../input/schema/RawVectorAimHelper.js";
+import {
+  DefaultControlBlocks,
+  DefaultGamepadControlBlocks,
+  DEFAULT_RAW_VECTOR_PRESETS,
+} from "../input/schema/presets/DefaultControlSchemas.js";
 import type { ControlExecutionContext, ControlRule } from "../input/schema/ControlSchemaTypes.js";
 import { prefabManager } from "./prefab/PrefabManager.js";
 import { applyCharacterConfig, serializeCharacter } from "../config/WorldConfig.js";
@@ -779,7 +785,9 @@ export class PlayerManager {
           input.actualMousePos.x,
           input.actualMousePos.y,
           candidateEntities,
-          this.arena.wallHeight
+          this.arena.wallHeight,
+          Infinity,
+          this.arena.visualAltitudeScale ?? 0.5
         );
         if (target) {
           grabTargetObject = target;
@@ -1098,7 +1106,7 @@ export class PlayerManager {
         const candidateEntities = [...this.allCharacters.filter((c) => c !== cChar), ...objects].filter(
           (c) => c !== cChar.heldObject && c !== (cChar as any).grappledTarget && c !== cChar.telekineticTarget
         );
-        const target = this.findGamepadGrabTarget(cChar, slot, candidateEntities);
+        const target = this.findGamepadGrabTarget(cChar, slot, entry.slotIndex, candidateEntities);
         if (target) {
           grabTargetObject = target;
         }
@@ -1627,7 +1635,15 @@ export class PlayerManager {
           targetObj = otherEntities.find((e) => e.id === pkt.grabTargetObjectId) || null;
         }
         if (!targetObj && aimTarget) {
-          targetObj = GrabIntentArbiter.findTarget(char, aimTarget.x, aimTarget.y, otherEntities, this.arena.wallHeight);
+          targetObj = GrabIntentArbiter.findTarget(
+            char,
+            aimTarget.x,
+            aimTarget.y,
+            otherEntities,
+            this.arena.wallHeight,
+            Infinity,
+            this.arena.visualAltitudeScale ?? 0.5
+          );
         }
 
         const isTargetInReach = Boolean(
@@ -1818,7 +1834,15 @@ export class PlayerManager {
         } else if (aimTarget) {
           // Fallback for legacy calls without grabTargetObjectId
           const otherEntities = [...this.allCharacters.filter((c) => c !== char), ...objects];
-          const target = GrabIntentArbiter.findTarget(char, aimTarget.x, aimTarget.y, otherEntities, this.arena.wallHeight);
+          const target = GrabIntentArbiter.findTarget(
+            char,
+            aimTarget.x,
+            aimTarget.y,
+            otherEntities,
+            this.arena.wallHeight,
+            Infinity,
+            this.arena.visualAltitudeScale ?? 0.5
+          );
           if (target) {
             if (this.isOnlineMode) {
               const gState = this.getGrabSuppressionState(char.id);
@@ -2024,7 +2048,9 @@ export class PlayerManager {
             this.inputManager.actualMousePos.x,
             this.inputManager.actualMousePos.y,
             candidateEntities,
-            this.arena.wallHeight
+            this.arena.wallHeight,
+            Infinity,
+            this.arena.visualAltitudeScale ?? 0.5
           );
           if (target) {
             targetGrabEntities.set(char, target);
@@ -2087,7 +2113,7 @@ export class PlayerManager {
           const candidateEntities = [...this.allCharacters.filter((c) => c !== char), ...objects].filter(
             (o) => o !== char.heldObject && o !== (char as any).grappledTarget && o !== char.telekineticTarget && !o.isHeld
           );
-          const target = this.findGamepadGrabTarget(char, slot, candidateEntities);
+          const target = this.findGamepadGrabTarget(char, slot, entry.slotIndex, candidateEntities);
           if (target) {
             targetGrabEntities.set(char, target);
           }
@@ -2142,10 +2168,12 @@ export class PlayerManager {
   private findGamepadGrabTarget(
     char: Character,
     slot: GamepadSlotState,
+    slotIndex: number,
     candidates: GameObject[]
   ): GameObject | null {
     const schema = ControlsInspector.getActiveSchema(char);
-    const gpBlocks = schema?.gamepad?.blocks || [];
+    const ownerPrefabId = char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
+    const gpBlocks = ControlBlockInheritance.resolveBlocks(schema?.gamepad?.blocks || [], "gamepad", ownerPrefabId);
     const cursorBlock = gpBlocks.find((b) => b && b.enabled && b.type === "cursor") as any;
     const itemBlock = gpBlocks.find((b) => b && b.enabled && b.type === "itemInteraction") as any;
     const facingBlock = gpBlocks.find((b) => b && b.enabled && b.type === "facing") as any;
@@ -2156,6 +2184,7 @@ export class PlayerManager {
       (resolvedOv === "cursor" || resolvedOv === "rawVector")
         ? resolvedOv
         : ((char as any).effectiveAimInputMode ?? slot.effectiveAimInputMode ?? defaultMode);
+    const hoverScale = this.arena.visualAltitudeScale ?? 0.5;
 
     if (baseMode === "cursor") {
       return GrabIntentArbiter.findTarget(
@@ -2163,19 +2192,38 @@ export class PlayerManager {
         slot.aimPos.x,
         slot.aimPos.y,
         candidates,
-        this.arena.wallHeight
+        this.arena.wallHeight,
+        Infinity,
+        hoverScale
       );
     }
 
-    const rStick = slot.aimStickVector;
-    if (rStick && Math.hypot(rStick.x, rStick.y) > 0.12) {
-      return GrabIntentArbiter.findTargetByDirection(
+    const aimStick = cursorBlock?.stick === "leftStick" ? slot.movementVector : slot.aimStickVector;
+    if (aimStick && Math.hypot(aimStick.x, aimStick.y) > 0.02) {
+      const rawPresetId = itemBlock?.rawVectorPresetId || facingBlock?.rawVectorPresetId;
+      const rawPool = cursorBlock?.rawVectorPresets && cursorBlock.rawVectorPresets.length > 0
+        ? cursorBlock.rawVectorPresets
+        : DEFAULT_RAW_VECTOR_PRESETS;
+      const activeRawPreset = rawPresetId ? rawPool.find((p: any) => p.id === rawPresetId) : undefined;
+      const activeVp = this.inputManager.getGamepadViewport(slotIndex) || this.inputManager.keyboardViewport;
+      const rawProj = projectStickToViewportEdge(char.position, aimStick, activeVp, this.arena, {
+        marginPx: 10,
+        deadzone: 0.001,
+        mappingMode: activeRawPreset?.mappingMode ?? "warpedViewport",
+        maxDistance: (activeRawPreset?.clampMaxDistance || activeRawPreset?.mappingMode === "circle")
+          ? (activeRawPreset?.maxDistance ?? 0)
+          : 0,
+        minDistance: activeRawPreset?.minDistance ?? 0,
+        responseCurve: activeRawPreset?.responseCurve ?? 1.0,
+      });
+      return GrabIntentArbiter.findTarget(
         char,
-        rStick.x,
-        rStick.y,
-        true,
+        rawProj.x,
+        rawProj.y,
         candidates,
-        this.arena.wallHeight
+        this.arena.wallHeight,
+        Infinity,
+        hoverScale
       );
     }
 

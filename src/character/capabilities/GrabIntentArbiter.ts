@@ -96,7 +96,8 @@ export class GrabIntentArbiter {
     targetY: number,
     candidates: GameObject[],
     wallHeight: number = 1.0,
-    maxSelectDistance: number = Infinity
+    maxSelectDistance: number = Infinity,
+    visualAltitudeScale: number = 0
   ): GameObject | null {
     if (!character.pickupModule?.enabled && !character.grappleModule?.enabled && !character.telekinesisModule?.enabled) {
       return null;
@@ -110,8 +111,9 @@ export class GrabIntentArbiter {
         continue;
       }
 
+      const visualObjY = obj.position.y - (obj.position.z ?? 0) * visualAltitudeScale;
       const aimDx = obj.position.x - targetX;
-      const aimDy = obj.position.y - targetY;
+      const aimDy = visualObjY - targetY;
       const distToAim = Math.sqrt(aimDx * aimDx + aimDy * aimDy);
 
       if (distToAim <= maxSelectDistance && distToAim < shortestDist) {

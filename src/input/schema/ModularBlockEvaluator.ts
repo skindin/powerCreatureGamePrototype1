@@ -4347,7 +4347,9 @@ export class ModularBlockEvaluator {
               char.heldObject?.gunModule?.enabled ||
               char.laserModule?.enabled ||
               char.throwModule?.enabled ||
-              char.vomitModule?.enabled
+              char.vomitModule?.enabled ||
+              char.telekinesisModule?.enabled ||
+              Boolean(!char.heldObject && !char.grappledTarget && !char.telekineticTarget && (char.pickupModule?.enabled || char.grappleModule?.enabled))
             )
           );
         } else {
