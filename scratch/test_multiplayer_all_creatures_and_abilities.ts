@@ -5,6 +5,9 @@ import { UniversalRoomManager } from "../src/server/UniversalRoomManager.js";
 import { ServerGameSimulation } from "../src/server/ServerGameSimulation.js";
 import { ServerObjectSync } from "../src/server/sync/ServerObjectSync.js";
 import { OnlineRoomClient } from "../src/network/OnlineRoomClient.js";
+import { OnlineSessionManager } from "../src/network/OnlineSessionManager.js";
+import { CollisionResolver } from "../src/engine/physics/CollisionResolver.js";
+import { DamageSolverModule } from "../src/engine/DamageSolverModule.js";
 import { Character } from "../src/character/Character.js";
 import { GameObject } from "../src/engine/GameObject.js";
 import { Arena } from "../src/engine/Arena.js";
@@ -1719,7 +1722,12 @@ async function runTest(): Promise<void> {
 
   // 9F. Priority Reliable Grapple Connect & Disconnect (Retransmitted Until Recipient ACKs)
   clientA.sendSwitchCharacter("keyboard", "prefab_player", { x: 5.0, y: 20.5, z: 0 });
-  await waitUntil(() => sCharA.prefabId === "prefab_player", 1500, "switch A back to prefab_player for 9F grapple event test");
+  clientB.sendSwitchCharacter("keyboard", "prefab_grower_character", { x: 6.0, y: 20.5, z: 0 });
+  await waitUntil(
+    () => sCharA.prefabId === "prefab_player" && sCharB.prefabId === "prefab_grower_character",
+    1500,
+    "switch A to prefab_player & B to heavy prefab_grower_character for 9F grapple event test"
+  );
   sCharA.releaseAllGrabs(sim.arena);
   sCharB.releaseAllGrabs(sim.arena);
   sim.syncGrappleTransitions();
@@ -1727,13 +1735,20 @@ async function runTest(): Promise<void> {
   sCharA.position.x = 5.0;
   sCharA.position.y = 20.5;
   sCharA.position.z = 0;
+  sCharA.velocity.x = 0;
+  sCharA.velocity.y = 0;
+  sCharA.verticalVelocity = 0;
   sCharB.position.x = 6.0;
   sCharB.position.y = 20.5;
   sCharB.position.z = 0;
+  sCharB.velocity.x = 0;
+  sCharB.velocity.y = 0;
+  sCharB.verticalVelocity = 0;
 
   const prevOnGrappleA = clientA.onGrappleStateEvents;
   const prevOnGrappleB = clientB.onGrappleStateEvents;
   let allowAckB = false;
+  let trackDisconnect9F = false;
   const recvCountsA = new Map<string, number>();
   const recvCountsB = new Map<string, number>();
   let firstConnectEvB: any = null;
@@ -1749,7 +1764,7 @@ async function runTest(): Promise<void> {
     for (const ev of events) {
       recvCountsB.set(ev.eventId, (recvCountsB.get(ev.eventId) ?? 0) + 1);
       if (ev.action === "connect" && !firstConnectEvB) firstConnectEvB = ev;
-      if (ev.action === "disconnect" && !firstDisconnectEvB) firstDisconnectEvB = ev;
+      if (ev.action === "disconnect" && trackDisconnect9F && !firstDisconnectEvB) firstDisconnectEvB = ev;
       if (allowAckB) {
         clientB.acknowledgeGrappleEvent(ev.eventId);
       }
@@ -1785,6 +1800,9 @@ async function runTest(): Promise<void> {
 
   // Trigger authoritative grapple disconnect on server while Client B again withholds ACK initially
   allowAckB = false;
+  firstDisconnectEvB = null;
+  trackDisconnect9F = true;
+  assert(sCharA.grappledTarget === sCharB, "9F: Grapple stayed attached prior to explicit disconnect");
   GrappleCapability.releaseGrapple(sCharA);
   sim.syncGrappleTransitions();
 
@@ -1823,6 +1841,113 @@ async function runTest(): Promise<void> {
 
   clientA.onGrappleStateEvents = prevOnGrappleA;
   clientB.onGrappleStateEvents = prevOnGrappleB;
+
+  // 9G. Local Mode Collision Damage & Online -> Local Mode Switch
+  const prevWindow = (globalThis as any).window;
+  (globalThis as any).window = { addEventListener: () => {} };
+  try {
+    const localArena = new Arena(30, 30, 1.0);
+    localArena.tileGrid[18][24] = 1;
+    localArena.rebuildWalls();
+
+    const localBall = prefabManager.get("prefab_speed_ball")!.instantiate({ x: 23.25, y: 18.5, z: 0 }, localArena) as Character;
+    const localCrate = new GameObject({
+      id: "local_dmg_crate",
+      name: "Crate",
+      position: { x: 10.0, y: 10.0, z: 0 },
+      colliderRadius: 0.4,
+      mass: 2.0,
+      healthModule: new HealthModule({ maxHp: 100, currentHp: 100 }),
+      damageSolverModule: new DamageSolverModule({ damageThresholdHp: 0, impactSusceptibility: 1.0, selfImpactWeight: 1.0 }),
+    });
+    const thrownLocalRock = new GameObject({
+      id: "local_dmg_rock",
+      name: "Thrown Rock",
+      position: { x: 9.25, y: 10.0, z: 0 },
+      velocity: { x: 28.0, y: 0 },
+      colliderRadius: 0.35,
+      mass: 2.0,
+    });
+    thrownLocalRock.isInFlight = true;
+
+    const mockLocalPlayers = new Map<string, any>([
+      ["keyboard", { id: "keyboard", playerNumber: 1, color: "#38bdf8", name: "LocalBall", character: localBall }],
+    ]);
+    const mockLocalLoop: any = {
+      activeMode: "local",
+      arena: localArena,
+      allCharacters: [localBall],
+      objects: [localCrate, thrownLocalRock],
+      players: mockLocalPlayers,
+      primaryCharacter: localBall,
+      interpolator: { clearEntity: () => {} },
+      playerManager: {
+        isOnlineMode: false,
+        players: mockLocalPlayers,
+        baseCharacter: localBall,
+      },
+    };
+    const dummyClient = new OnlineRoomClient("LocalUser");
+    dummyClient.connect = () => {};
+    dummyClient.disconnect = () => {};
+    const localDom: any = {};
+    const localSession = new OnlineSessionManager(dummyClient, localDom);
+    localSession.setGameLoop(mockLocalLoop, localBall);
+
+    // Simulate joining & changing prefab in Local Mode
+    mockLocalLoop.playerManager.onPlayerJoined?.({
+      id: "keyboard",
+      playerNumber: 1,
+      color: "#38bdf8",
+      name: "LocalBall",
+      character: localBall,
+    });
+    mockLocalLoop.playerManager.onPlayerPrefabChanged?.(
+      { id: "keyboard", playerNumber: 1, color: "#38bdf8", name: "LocalBall", character: localBall },
+      "prefab_speed_ball"
+    );
+
+    assert(
+      (localBall as any)._isInOnlineMode === false && localBall.healthModule!.isServerAuthoritativeOnly === false,
+      "9G-1: Joining and switching prefab in Local Mode kept _isInOnlineMode=false & isServerAuthoritativeOnly=false"
+    );
+
+    const ballInitHp = localBall.healthModule!.getMaxHp(localBall.properties);
+    localBall.healthModule!.currentHpProp.set(ballInitHp, localBall.properties);
+    localBall.velocity.x = 26.0;
+    localBall.velocity.y = 0;
+    localBall.updatePosition(1 / 60, localArena);
+    assert(
+      localBall.healthModule!.getCurrentHp(localBall.properties) < ballInitHp - 1.0,
+      `9G-2: Local Mode Speed Ball took real wall collision damage (${ballInitHp.toFixed(1)} -> ${localBall.healthModule!.getCurrentHp(localBall.properties).toFixed(1)})`
+    );
+
+    CollisionResolver.resolveEntityCollisions([localCrate, thrownLocalRock], localArena, 1 / 60, null, "dynamic");
+    assert(
+      localCrate.healthModule!.getCurrentHp(localCrate.properties) < 99.0,
+      `9G-3: Local Mode object took real collision damage (100.0 -> ${localCrate.healthModule!.getCurrentHp(localCrate.properties).toFixed(1)})`
+    );
+
+    // Verify Online -> Local transition unlocks HP authority cleanly
+    mockLocalLoop.activeMode = "online";
+    localSession.connect();
+    assert(
+      localBall.healthModule!.isServerAuthoritativeOnly === true && localCrate.healthModule!.isServerAuthoritativeOnly === true,
+      "9G-4: Switching to Online Mode locked entities to server-only HP authority"
+    );
+    localSession.disconnect();
+    mockLocalLoop.activeMode = "local";
+    assert(
+      localBall.healthModule!.isServerAuthoritativeOnly === false && localCrate.healthModule!.isServerAuthoritativeOnly === false,
+      "9G-5: Switching back to Local Mode unlocked entity HP for local collision damage"
+    );
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as any).window;
+    } else {
+      (globalThis as any).window = prevWindow;
+    }
+  }
 
   // Clean shutdown
   clientA.disconnect();

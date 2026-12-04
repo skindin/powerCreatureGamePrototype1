@@ -208,9 +208,12 @@ export class OnlineSessionManager {
   }
 
   private wireCharacterOnlineHooks(char: Character, localPlayerId: string): void {
-    (char as any)._isInOnlineMode = true;
+    const isOnlineNow = Boolean(
+      this.gameLoop?.activeMode === "online" || this.gameLoop?.playerManager?.isOnlineMode
+    );
+    (char as any)._isInOnlineMode = isOnlineNow;
     if (char.healthModule && !(char as any).isServerEntity) {
-      char.healthModule.isServerAuthoritativeOnly = true;
+      char.healthModule.isServerAuthoritativeOnly = isOnlineNow || Boolean((char as any).isRemotePlayer);
     }
     (char as any)._onConsumableConsumed = (objId: string) => {
       this.client.unacknowledgedConsumedObjectIds.add(objId);

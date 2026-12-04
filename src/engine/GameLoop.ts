@@ -749,14 +749,22 @@ export class GameLoop {
     }
 
     // 3. Update all freebody objects (skip physics integration while manually dragged in Edit Mode)
-    const isOnlineObjects =
-      Boolean(this.playerManager?.isOnlineMode) ||
-      (this.primaryCharacter as any)?._isInOnlineMode === true;
+    const isOnlineModeActive =
+      this.activeMode === "online" ||
+      Boolean(this.playerManager?.isOnlineMode);
+    for (const ch of this.allCharacters) {
+      if (!(ch as any).isServerEntity) {
+        (ch as any)._isInOnlineMode = isOnlineModeActive;
+        if (ch.healthModule) {
+          ch.healthModule.isServerAuthoritativeOnly = isOnlineModeActive || Boolean((ch as any).isRemotePlayer);
+        }
+      }
+    }
     for (const obj of this.objects) {
-      if (isOnlineObjects) {
-        (obj as any)._isInOnlineMode = true;
-        if (obj.healthModule && !(obj as any).isServerEntity) {
-          obj.healthModule.isServerAuthoritativeOnly = true;
+      if (!(obj as any).isServerEntity) {
+        (obj as any)._isInOnlineMode = isOnlineModeActive;
+        if (obj.healthModule) {
+          obj.healthModule.isServerAuthoritativeOnly = isOnlineModeActive;
         }
       }
       if (input.draggedEntity === obj) continue;
@@ -776,8 +784,7 @@ export class GameLoop {
     }
 
     // 3c. Update background scene spawners (periodic random item dispensing in offline mode when running)
-    const isOnline = (this.primaryCharacter as any)?._isInOnlineMode === true;
-    if (!isOnline && !this.isPhysicsPaused) {
+    if (!isOnlineModeActive && !this.isPhysicsPaused) {
       const spawned = sceneSpawnerManager.update(dt, this.arena, this.objects);
       if (spawned.length > 0) {
         this.markRuntimeSpawned();
