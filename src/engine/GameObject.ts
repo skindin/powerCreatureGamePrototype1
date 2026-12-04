@@ -1217,27 +1217,11 @@ export class GameObject {
   }
 
   /**
-   * Applies realistic wall/boundary impact dynamics
+   * Computes and dispatches physical wall-impact shock damage from normal velocity.
+   * Extracted so authoritative server character sync can reuse identical damage math
+   * when client telemetry arrives after a local wall bounce.
    */
-  protected resolveWallImpact(normalX: number, normalY: number, restitution: number): void {
-    this.lastThrower = null;
-    const dot = this.velocity.x * normalX + this.velocity.y * normalY;
-    if (dot >= 0) return; // Moving away from wall
-
-    const normalVel = dot;
-    const impactSpeed = Math.abs(normalVel);
-
-    if (restitution > 0 && this.hasMass) {
-      // Elastic / partially elastic bounce
-      this.velocity.x -= (1 + restitution) * normalVel * normalX;
-      this.velocity.y -= (1 + restitution) * normalVel * normalY;
-    } else {
-      // Inelastic wall impact (restitution = 0 or no bounce module / no mass)
-      this.velocity.x -= normalVel * normalX;
-      this.velocity.y -= normalVel * normalY;
-    }
-
-    // Physical Impact Damage Calculation:
+  public applyWallImpactDamage(normalX: number, normalY: number, impactSpeed: number): void {
     // Deceleration shock = deltaV / dt (normalized to 1 frame @ 60Hz: impactSpeed * 60).
     // Cushioning from bounciness (elasticity): absorbed shock is reduced by (1 - bounce).
     const bMod = this.hasBounce && this.bounceMod !== null ? this.bounceMod : (this.isCharacter ? 0.2 : 0);
@@ -1262,6 +1246,31 @@ export class GameObject {
         normalY,
       });
     }
+  }
+
+  /**
+   * Applies realistic wall/boundary impact dynamics
+   */
+  protected resolveWallImpact(normalX: number, normalY: number, restitution: number): void {
+    this.lastThrower = null;
+    const dot = this.velocity.x * normalX + this.velocity.y * normalY;
+    if (dot >= 0) return; // Moving away from wall
+
+    const normalVel = dot;
+    const impactSpeed = Math.abs(normalVel);
+
+    if (restitution > 0 && this.hasMass) {
+      // Elastic / partially elastic bounce
+      this.velocity.x -= (1 + restitution) * normalVel * normalX;
+      this.velocity.y -= (1 + restitution) * normalVel * normalY;
+    } else {
+      // Inelastic wall impact (restitution = 0 or no bounce module / no mass)
+      this.velocity.x -= normalVel * normalX;
+      this.velocity.y -= normalVel * normalY;
+    }
+
+    // Physical Impact Damage Calculation:
+    this.applyWallImpactDamage(normalX, normalY, impactSpeed);
 
     // Tangential friction and 3D angular velocity coupling on wall
     if (this.hasFriction && this.rollModule && this.rollModule.enabled) {

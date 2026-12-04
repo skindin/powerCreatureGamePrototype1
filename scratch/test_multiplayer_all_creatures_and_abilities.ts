@@ -1603,6 +1603,120 @@ async function runTest(): Promise<void> {
   );
   TelekinesisCapability.releaseTarget(sCharA);
 
+  // 9E. Speed Ball Server-Authoritative Wall & Boundary Impact Damage (Post-Bounce Client Telemetry Race)
+  const wallDmgSim = new ServerGameSimulation();
+  wallDmgSim.initializeFromConfig(worldCfg);
+  wallDmgSim.arena.tileGrid[18][24] = 1; // Ensure 1x1 wall at (24,18)
+  wallDmgSim.arena.rebuildWalls();
+
+  const speedBallPrefab = wallDmgSim.prefabManager.get("prefab_speed_ball") || prefabManager.get("prefab_speed_ball")!;
+  const sBall = speedBallPrefab.instantiate({ x: 23.25, y: 18.5, z: 0 }, wallDmgSim.arena) as Character;
+  sBall.id = "wall_dmg_speed_ball";
+  sBall.playerId = "wall_dmg_speed_ball";
+  (sBall as any).isServerEntity = true;
+  wallDmgSim.characters.clear();
+  wallDmgSim.characters.set("wall_dmg_speed_ball", sBall);
+
+  const initBallMaxHp = sBall.healthModule!.getMaxHp(sBall.properties);
+  sBall.healthModule!.currentHpProp.set(initBallMaxHp, sBall.properties);
+  sBall.lastCollisionTime = 0;
+  sBall.position.x = 23.25;
+  sBall.position.y = 18.5;
+  sBall.position.z = 0;
+  sBall.velocity.x = 26.0;
+  sBall.velocity.y = 0;
+
+  // 9E-1: Client resolved internal wall bounce first and sends post-bounce (-X) telemetry
+  ServerCharacterSync.syncCharacterFromPacket(wallDmgSim, {
+    id: "wall_dmg_speed_ball",
+    x: 23.45,
+    y: 18.5,
+    z: 0,
+    vx: -22.1,
+    vy: 0,
+    vz: 0,
+    isGrounded: true,
+    locomotionMode: "roll",
+  });
+  const hpAfterWallBounce = sBall.healthModule!.getCurrentHp(sBall.properties);
+  assert(
+    hpAfterWallBounce < initBallMaxHp - 1.0,
+    `9E-1: Speed Ball took server-authoritative wall impact damage from post-bounce telemetry (${initBallMaxHp.toFixed(1)} -> ${hpAfterWallBounce.toFixed(1)})`
+  );
+
+  // Next tick telemetry must NOT double-damage for the same wall bounce
+  ServerCharacterSync.syncCharacterFromPacket(wallDmgSim, {
+    id: "wall_dmg_speed_ball",
+    x: 23.08,
+    y: 18.5,
+    z: 0,
+    vx: -21.8,
+    vy: 0,
+    vz: 0,
+    isGrounded: true,
+    locomotionMode: "roll",
+  });
+  assert(
+    Math.abs(sBall.healthModule!.getCurrentHp(sBall.properties) - hpAfterWallBounce) < 0.001,
+    "9E-1b: Follow-up post-bounce packet did not duplicate wall impact damage"
+  );
+
+  // Wait past DamageSolverModule's 60ms impactCooldownMs before boundary test
+  await wait(75);
+
+  // 9E-2: Outer arena boundary bounce (right wall x = 30) via post-bounce client telemetry
+  sBall.healthModule!.currentHpProp.set(initBallMaxHp, sBall.properties);
+  sBall.lastCollisionTime = 0;
+  sBall.knockbackUntilTime = 0;
+  sBall.position.x = 29.2;
+  sBall.position.y = 10.0;
+  sBall.position.z = 0;
+  sBall.velocity.x = 26.0;
+  sBall.velocity.y = 0;
+  ServerCharacterSync.syncCharacterFromPacket(wallDmgSim, {
+    id: "wall_dmg_speed_ball",
+    x: 29.4,
+    y: 10.0,
+    z: 0,
+    vx: -22.1,
+    vy: 0,
+    vz: 0,
+    isGrounded: true,
+    locomotionMode: "roll",
+  });
+  const hpAfterBoundaryBounce = sBall.healthModule!.getCurrentHp(sBall.properties);
+  assert(
+    hpAfterBoundaryBounce < initBallMaxHp - 1.0,
+    `9E-2: Speed Ball took server-authoritative outer boundary damage (${initBallMaxHp.toFixed(1)} -> ${hpAfterBoundaryBounce.toFixed(1)})`
+  );
+
+  await wait(75);
+
+  // 9E-3: Normal braking in open space near wall deals ZERO damage
+  sBall.healthModule!.currentHpProp.set(initBallMaxHp, sBall.properties);
+  sBall.lastCollisionTime = 0;
+  sBall.knockbackUntilTime = 0;
+  sBall.position.x = 22.0;
+  sBall.position.y = 18.5;
+  sBall.position.z = 0;
+  sBall.velocity.x = 12.0;
+  sBall.velocity.y = 0;
+  ServerCharacterSync.syncCharacterFromPacket(wallDmgSim, {
+    id: "wall_dmg_speed_ball",
+    x: 22.18,
+    y: 18.5,
+    z: 0,
+    vx: 11.0,
+    vy: 0,
+    vz: 0,
+    isGrounded: true,
+    locomotionMode: "roll",
+  });
+  assert(
+    Math.abs(sBall.healthModule!.getCurrentHp(sBall.properties) - initBallMaxHp) < 0.001,
+    "9E-3: Normal deceleration near wall dealt zero false wall damage"
+  );
+
   // Clean shutdown
   clientA.disconnect();
   clientB.disconnect();

@@ -1840,21 +1840,11 @@ const _GameObject = class _GameObject {
     return bestResult;
   }
   /**
-   * Applies realistic wall/boundary impact dynamics
+   * Computes and dispatches physical wall-impact shock damage from normal velocity.
+   * Extracted so authoritative server character sync can reuse identical damage math
+   * when client telemetry arrives after a local wall bounce.
    */
-  resolveWallImpact(normalX, normalY, restitution) {
-    this.lastThrower = null;
-    const dot = this.velocity.x * normalX + this.velocity.y * normalY;
-    if (dot >= 0) return;
-    const normalVel = dot;
-    const impactSpeed = Math.abs(normalVel);
-    if (restitution > 0 && this.hasMass) {
-      this.velocity.x -= (1 + restitution) * normalVel * normalX;
-      this.velocity.y -= (1 + restitution) * normalVel * normalY;
-    } else {
-      this.velocity.x -= normalVel * normalX;
-      this.velocity.y -= normalVel * normalY;
-    }
+  applyWallImpactDamage(normalX, normalY, impactSpeed) {
     const bMod = this.hasBounce && this.bounceMod !== null ? this.bounceMod : this.isCharacter ? 0.2 : 0;
     const absorbedFraction = Math.max(0, 1 - Math.min(1, bMod * bMod));
     const isThreat = Boolean(
@@ -1872,6 +1862,24 @@ const _GameObject = class _GameObject {
         normalY
       });
     }
+  }
+  /**
+   * Applies realistic wall/boundary impact dynamics
+   */
+  resolveWallImpact(normalX, normalY, restitution) {
+    this.lastThrower = null;
+    const dot = this.velocity.x * normalX + this.velocity.y * normalY;
+    if (dot >= 0) return;
+    const normalVel = dot;
+    const impactSpeed = Math.abs(normalVel);
+    if (restitution > 0 && this.hasMass) {
+      this.velocity.x -= (1 + restitution) * normalVel * normalX;
+      this.velocity.y -= (1 + restitution) * normalVel * normalY;
+    } else {
+      this.velocity.x -= normalVel * normalX;
+      this.velocity.y -= normalVel * normalY;
+    }
+    this.applyWallImpactDamage(normalX, normalY, impactSpeed);
     if (this.hasFriction && this.rollModule && this.rollModule.enabled) {
       const roll = this.rollModule;
       const R = this.colliderRadius > 0 ? this.colliderRadius : 0.3;
@@ -22957,6 +22965,11 @@ class ServerCharacterSync {
       ((_a = sChar.flightModule) == null ? void 0 : _a.enabled) && (sChar.flightModule.isActivelyFlying || clientChar.isActivelyFlying)
     );
     const hasRecentImpact = sChar.isUnderKnockback || !isActivelyFlyingNow && sChar.lastCollisionTime > 0 && now - sChar.lastCollisionTime < impactWindowMs;
+    const prevX = sChar.position.x;
+    const prevY = sChar.position.y;
+    const prevZ = sChar.position.z;
+    const prevVx = sChar.velocity.x;
+    const prevVy = sChar.velocity.y;
     if (hasRecentImpact) {
       if (isClientMoving) {
         sChar.velocity.x += (clientChar.vx - sChar.velocity.x) * 0.3;
@@ -22984,7 +22997,8 @@ class ServerCharacterSync {
     const dx = clientChar.x - sChar.position.x;
     const dy = clientChar.y - sChar.position.y;
     const dist = Math.hypot(dx, dy);
-    if (dist > 3.5 || dist > 2.5 && !serverGrappler) {
+    const isHardSnap = dist > 3.5 || dist > 2.5 && !serverGrappler;
+    if (isHardSnap) {
       sChar.position.x = clientChar.x;
       sChar.position.y = clientChar.y;
       sChar.position.z = clientChar.z;
@@ -23006,6 +23020,19 @@ class ServerCharacterSync {
       sChar.position.x = clientChar.x;
       sChar.position.y = clientChar.y;
       sChar.position.z = clientChar.z;
+    }
+    if (!hasRecentImpact && !isHardSnap) {
+      ServerCharacterSync.detectAndApplySweptWallImpact(
+        sim,
+        sChar,
+        prevX,
+        prevY,
+        prevZ,
+        prevVx,
+        prevVy,
+        clientChar,
+        now
+      );
     }
     if (clientChar.surfaceZ !== void 0) {
       sChar.supportingSurfaceHeight = clientChar.surfaceZ;
@@ -23105,6 +23132,84 @@ class ServerCharacterSync {
         sObj.heldBy = null;
         sChar.heldObject = null;
       }
+    }
+  }
+  /**
+   * Detects when a client resolved a wall or boundary bounce locally before sending telemetry,
+   * and applies authoritative server-side wall impact damage from the server's pre-bounce velocity.
+   */
+  static detectAndApplySweptWallImpact(sim, sChar, prevX, prevY, prevZ, prevVx, prevVy, clientChar, now) {
+    var _a, _b;
+    if (!sChar.hasCollider || !((_a = sChar.healthModule) == null ? void 0 : _a.enabled) || !((_b = sChar.damageSolverModule) == null ? void 0 : _b.enabled)) {
+      return;
+    }
+    if (Math.hypot(prevVx, prevVy) < 2) {
+      return;
+    }
+    const dt = sim.fixedDt || 1 / 60;
+    const r = sChar.colliderRadius;
+    const arena2 = sim.arena;
+    let bestApproachSpeed = 0;
+    let bestNx = 0;
+    let bestNy = 0;
+    const checkCandidate = (nx, ny, gapBefore, gapAfter) => {
+      const vnBefore = prevVx * nx + prevVy * ny;
+      if (vnBefore > -2) return;
+      const approachSpeed = -vnBefore;
+      const vnAfter = clientChar.vx * nx + clientChar.vy * ny;
+      if (vnAfter < -0.5 || vnAfter - vnBefore < Math.max(3, approachSpeed * 0.75)) {
+        return;
+      }
+      const maxApproachGap = approachSpeed * dt * 5 + 0.45;
+      const maxAfterGap = Math.max(0.55, Math.abs(vnAfter) * dt * 5 + 0.45);
+      if (gapBefore < -r || gapBefore > maxApproachGap) return;
+      if (gapAfter < -r || gapAfter > maxAfterGap) return;
+      if (approachSpeed > bestApproachSpeed) {
+        bestApproachSpeed = approachSpeed;
+        bestNx = nx;
+        bestNy = ny;
+      }
+    };
+    checkCandidate(1, 0, prevX - r, clientChar.x - r);
+    checkCandidate(-1, 0, arena2.width - r - prevX, arena2.width - r - clientChar.x);
+    checkCandidate(0, 1, prevY - r, clientChar.y - r);
+    checkCandidate(0, -1, arena2.height - r - prevY, arena2.height - r - clientChar.y);
+    for (const wall of arena2.walls) {
+      if (prevZ >= wall.wallHeight - 0.05 || clientChar.z >= wall.wallHeight - 0.05) {
+        continue;
+      }
+      const cx = Math.max(wall.x, Math.min(prevX, wall.x + wall.width));
+      const cy = Math.max(wall.y, Math.min(prevY, wall.y + wall.height));
+      const wdx = prevX - cx;
+      const wdy = prevY - cy;
+      const dist = Math.hypot(wdx, wdy);
+      let nx = 0;
+      let ny = 0;
+      let gapBefore = 0;
+      if (dist > 1e-4) {
+        nx = wdx / dist;
+        ny = wdy / dist;
+        gapBefore = dist - r;
+      } else {
+        const leftDist = Math.abs(prevX - wall.x);
+        const rightDist = Math.abs(wall.x + wall.width - prevX);
+        const topDist = Math.abs(prevY - wall.y);
+        const bottomDist = Math.abs(wall.y + wall.height - prevY);
+        const minDist = Math.min(leftDist, rightDist, topDist, bottomDist);
+        if (minDist === leftDist) nx = -1;
+        else if (minDist === rightDist) nx = 1;
+        else if (minDist === topDist) ny = -1;
+        else ny = 1;
+        gapBefore = -r;
+      }
+      const cCx = Math.max(wall.x, Math.min(clientChar.x, wall.x + wall.width));
+      const cCy = Math.max(wall.y, Math.min(clientChar.y, wall.y + wall.height));
+      const gapAfter = Math.hypot(clientChar.x - cCx, clientChar.y - cCy) - r;
+      checkCandidate(nx, ny, gapBefore, gapAfter);
+    }
+    if (bestApproachSpeed > 0) {
+      sChar.applyWallImpactDamage(bestNx, bestNy, bestApproachSpeed);
+      sChar.lastCollisionTime = now;
     }
   }
 }
