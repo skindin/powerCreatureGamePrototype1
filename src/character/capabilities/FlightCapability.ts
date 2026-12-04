@@ -458,7 +458,7 @@ export class FlightCapability {
     if (!isServerClientSynced && instability > 0.001 && isAirborne && canSustainHover) {
       mod.oscillationPhase += safeDt * (1.25 + instability * 1.15);
       const p = mod.oscillationPhase;
-      const waveZ = (Math.sin(p * 0.79 + 0.45) * 0.70 + Math.cos(p * 1.47) * 0.30) * instability * 1.5;
+      const waveZ = (Math.sin(p * 0.79) * 0.70 + Math.sin(p * 1.47) * 0.30) * instability * 1.5;
       const waveVz = (waveZ - mod.appliedWaveOffsetZ) / safeDt;
 
       char.verticalVelocity += waveVz;
@@ -470,7 +470,10 @@ export class FlightCapability {
       mod.appliedWaveVx = 0;
       mod.appliedWaveVy = 0;
       mod.appliedWaveVz = 0;
-      mod.appliedWaveOffsetZ = 0;
+      if (!(isServerClientSynced && isAirborne && canSustainHover)) {
+        mod.appliedWaveOffsetZ = 0;
+        mod.oscillationPhase = 0;
+      }
     }
   }
 }

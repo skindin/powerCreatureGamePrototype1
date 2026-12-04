@@ -581,6 +581,8 @@ export class OnlineRoomClient {
         angZ: character.rollModule ? Number(character.rollModule.angularVelocity.z.toFixed(3)) : undefined,
         isActivelyFlying: Boolean(character.flightModule?.enabled && character.flightModule?.isActivelyFlying),
         flightEnabled: character.flightModule ? Boolean(character.flightModule.enabled) : undefined,
+        flightWaveVz: character.flightModule ? Number((character.flightModule.appliedWaveVz ?? 0).toFixed(4)) : undefined,
+        flightWaveOffsetZ: character.flightModule ? Number((character.flightModule.appliedWaveOffsetZ ?? 0).toFixed(4)) : undefined,
         heldObjectId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.heldObject) ? this.resolveNetTargetId(character.heldObject) : null,
         isHolding: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn) && Boolean(character.heldObject),
         grappledTargetId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.grappledTarget) ? this.resolveNetTargetId(character.grappledTarget) : null,

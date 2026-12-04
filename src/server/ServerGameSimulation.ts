@@ -813,6 +813,12 @@ export class ServerGameSimulation {
         if (char.hasVerticalVelocity) {
           char.verticalVelocity = freshFlight.vz;
         }
+        if (freshFlight.waveOffsetZ !== undefined) {
+          char.flightModule.appliedWaveOffsetZ = freshFlight.waveOffsetZ;
+        }
+        if (freshFlight.waveVz !== undefined) {
+          char.flightModule.appliedWaveVz = freshFlight.waveVz;
+        }
         if (freshFlight.surfaceZ !== undefined) {
           char.supportingSurfaceHeight = freshFlight.surfaceZ;
         }

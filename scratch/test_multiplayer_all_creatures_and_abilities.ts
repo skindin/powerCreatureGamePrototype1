@@ -1950,6 +1950,143 @@ async function runTest(): Promise<void> {
   }
 
   // Clean shutdown
+  // 9H. Bird Hovering Steady Energy Depletion (Zero Wave Spike + Wave Telemetry Sync + Latency-Aware Reconciliation)
+  {
+    const hoverArena = new Arena(30, 30, 1.0);
+    const dtHover = 1 / 60;
+
+    // 1. Local Bird hover: steady 19.50 J/tick and no t=0 stability wave spike
+    const localHoverBird = prefabManager.get("prefab_flyer_character")!.instantiate({ x: 10, y: 10, z: 2.5 }, hoverArena) as Character;
+    localHoverBird.position.z = 2.5;
+    let prevLocalE = localHoverBird.energyPool!.getCurrentEnergy(localHoverBird.properties);
+    let minLocalDrain = Infinity;
+    let maxLocalDrain = -Infinity;
+    let maxAbsWaveVz = 0;
+
+    for (let t = 0; t < 300; t++) {
+      localHoverBird.updateCharacter(dtHover, { x: 0, y: 0 }, false, null, hoverArena, false, [localHoverBird]);
+      const waveVzAbs = Math.abs(localHoverBird.flightModule!.appliedWaveVz);
+      if (waveVzAbs > maxAbsWaveVz) maxAbsWaveVz = waveVzAbs;
+      const curE = localHoverBird.energyPool!.getCurrentEnergy(localHoverBird.properties);
+      const drain = prevLocalE - curE;
+      if (drain < minLocalDrain) minLocalDrain = drain;
+      if (drain > maxLocalDrain) maxLocalDrain = drain;
+      prevLocalE = curE;
+    }
+    assert(
+      maxAbsWaveVz < 0.5,
+      `9H-1: Local Bird stability wave had no initial impulse spike (max|waveVz|=${maxAbsWaveVz.toFixed(3)})`
+    );
+    assert(
+      minLocalDrain >= 19.45 && maxLocalDrain <= 19.55,
+      `9H-2: Local Bird hover energy drain stayed constant (min=${minLocalDrain.toFixed(4)}, max=${maxLocalDrain.toFixed(4)} J/tick)`
+    );
+
+    // 2. Online Bird hover with ~180ms RTT snapshot delay: no freeze or backward snap
+    const hoverSim = new ServerGameSimulation({ arenaWidth: 30, arenaHeight: 30, wallHeight: 1.0 });
+    const sHoverBird = prefabManager.get("prefab_flyer_character")!.instantiate({ x: 10, y: 10, z: 2.5 }, hoverSim.arena) as Character;
+    sHoverBird.id = "hover-bird-srv";
+    sHoverBird.playerId = "hover-bird";
+    sHoverBird.position.z = 2.5;
+    (sHoverBird as any).isServerEntity = true;
+    hoverSim.characters.set("hover-bird", sHoverBird);
+
+    const cHoverBird = prefabManager.get("prefab_flyer_character")!.instantiate({ x: 10, y: 10, z: 2.5 }, hoverSim.arena) as Character;
+    cHoverBird.id = "hover-bird-cli";
+    cHoverBird.playerId = "hover-bird";
+    cHoverBird.serverCharId = "hover-bird";
+    cHoverBird.position.z = 2.5;
+
+    const hoverLoop: any = {
+      arena: hoverSim.arena,
+      players: new Map([["keyboard", { id: "keyboard", playerNumber: 1, color: "#a855f7", name: "Bird", character: cHoverBird }]]),
+      primaryCharacter: cHoverBird,
+    };
+    const hoverNetClient: any = {
+      clientId: "hover-bird",
+      assignedColor: "#a855f7",
+      pingMs: 180,
+    };
+
+    const delayedServerEnergy: number[] = [];
+    const delayedServerStamina: number[] = [];
+    let prevServerE = sHoverBird.energyPool!.getCurrentEnergy(sHoverBird.properties);
+    let prevClientE = cHoverBird.energyPool!.getCurrentEnergy(cHoverBird.properties);
+    let minServerDrain = Infinity;
+    let maxServerDrain = -Infinity;
+    let minClientDrain = Infinity;
+    let freezeOrReversalTicks = 0;
+
+    for (let t = 0; t < 300; t++) {
+      cHoverBird.updateCharacter(dtHover, { x: 0, y: 0 }, false, null, hoverSim.arena, false, [cHoverBird]);
+
+      ServerCharacterSync.syncCharacterFromPacket(hoverSim, {
+        id: "hover-bird",
+        x: cHoverBird.position.x,
+        y: cHoverBird.position.y,
+        z: cHoverBird.position.z,
+        vx: cHoverBird.velocity.x,
+        vy: cHoverBird.velocity.y,
+        vz: cHoverBird.verticalVelocity,
+        surfaceZ: cHoverBird.supportingSurfaceHeight ?? 0,
+        isGrounded: false,
+        isActivelyFlying: cHoverBird.flightModule!.isActivelyFlying,
+        flightEnabled: cHoverBird.flightModule!.enabled,
+        flightWaveVz: cHoverBird.flightModule!.appliedWaveVz,
+        flightWaveOffsetZ: cHoverBird.flightModule!.appliedWaveOffsetZ,
+      });
+
+      hoverSim.step(dtHover);
+
+      const sE = sHoverBird.energyPool!.getCurrentEnergy(sHoverBird.properties);
+      const sStam = sHoverBird.energyPool!.getCurrentStamina(sHoverBird.properties);
+      const sDrain = prevServerE - sE;
+      if (t >= 1) {
+        if (sDrain < minServerDrain) minServerDrain = sDrain;
+        if (sDrain > maxServerDrain) maxServerDrain = sDrain;
+      }
+      prevServerE = sE;
+
+      delayedServerEnergy.push(sE);
+      delayedServerStamina.push(sStam);
+
+      // Apply server telemetry from 11 ticks ago (~183ms RTT lag) every 3 ticks (20Hz snapshot rate)
+      if (delayedServerEnergy.length > 11 && t % 3 === 0) {
+        const idx = delayedServerEnergy.length - 12;
+        LocalPlayerNetReconciler.reconcileLocalCharacterStats(hoverLoop, hoverNetClient, {
+          id: "hover-bird",
+          x: sHoverBird.position.x,
+          y: sHoverBird.position.y,
+          z: sHoverBird.position.z,
+          vx: sHoverBird.velocity.x,
+          vy: sHoverBird.velocity.y,
+          currentEnergyJoules: delayedServerEnergy[idx],
+          currentStaminaSeconds: delayedServerStamina[idx],
+          isExhausted: false,
+        });
+      }
+
+      const cE = cHoverBird.energyPool!.getCurrentEnergy(cHoverBird.properties);
+      const cDrain = prevClientE - cE;
+      if (t >= 1) {
+        if (cDrain < minClientDrain) minClientDrain = cDrain;
+        if (cDrain < 15.0) {
+          freezeOrReversalTicks++;
+        }
+      }
+      prevClientE = cE;
+    }
+
+    assert(
+      minServerDrain >= 19.25 && maxServerDrain <= 19.75,
+      `9H-3: Server Bird hover energy drain matched steady hover rate (min=${minServerDrain.toFixed(4)}, max=${maxServerDrain.toFixed(4)} J/tick)`
+    );
+    assert(
+      freezeOrReversalTicks === 0 && minClientDrain >= 15.0,
+      `9H-4: Client Bird hover energy depleted smoothly every tick under 180ms RTT with zero freezes/reversals (freezeTicks=${freezeOrReversalTicks}, minClientDrain=${minClientDrain.toFixed(4)} J/tick)`
+    );
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

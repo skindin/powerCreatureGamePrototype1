@@ -325,8 +325,10 @@ export class ServerCharacterSync {
     }
     if (sChar.flightModule) {
       (sChar as any)._hasClientFlightTelemetry = true;
-      sChar.flightModule.appliedWaveOffsetZ = 0;
-      sChar.flightModule.appliedWaveVz = 0;
+      const waveOffsetZ = clientChar.flightWaveOffsetZ ?? 0;
+      const waveVz = clientChar.flightWaveVz ?? 0;
+      sChar.flightModule.appliedWaveOffsetZ = waveOffsetZ;
+      sChar.flightModule.appliedWaveVz = waveVz;
       if (clientChar.flightEnabled !== undefined) {
         sChar.flightModule.enabled = Boolean(clientChar.flightEnabled);
       }
@@ -342,6 +344,8 @@ export class ServerCharacterSync {
           vx: clientChar.vx,
           vy: clientChar.vy,
           vz: clientChar.vz ?? 0,
+          waveOffsetZ,
+          waveVz,
           surfaceZ: clientChar.surfaceZ,
           isGrounded: clientChar.isGrounded,
         };

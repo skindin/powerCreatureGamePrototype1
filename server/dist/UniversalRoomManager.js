@@ -9979,7 +9979,7 @@ class FlightCapability {
     if (!isServerClientSynced && instability > 1e-3 && isAirborne && canSustainHover) {
       mod.oscillationPhase += safeDt * (1.25 + instability * 1.15);
       const p = mod.oscillationPhase;
-      const waveZ = (Math.sin(p * 0.79 + 0.45) * 0.7 + Math.cos(p * 1.47) * 0.3) * instability * 1.5;
+      const waveZ = (Math.sin(p * 0.79) * 0.7 + Math.sin(p * 1.47) * 0.3) * instability * 1.5;
       const waveVz = (waveZ - mod.appliedWaveOffsetZ) / safeDt;
       char.verticalVelocity += waveVz;
       mod.appliedWaveVx = 0;
@@ -9990,7 +9990,10 @@ class FlightCapability {
       mod.appliedWaveVx = 0;
       mod.appliedWaveVy = 0;
       mod.appliedWaveVz = 0;
-      mod.appliedWaveOffsetZ = 0;
+      if (!(isServerClientSynced && isAirborne && canSustainHover)) {
+        mod.appliedWaveOffsetZ = 0;
+        mod.oscillationPhase = 0;
+      }
     }
   }
 }
@@ -23178,8 +23181,10 @@ class ServerCharacterSync {
     }
     if (sChar.flightModule) {
       sChar._hasClientFlightTelemetry = true;
-      sChar.flightModule.appliedWaveOffsetZ = 0;
-      sChar.flightModule.appliedWaveVz = 0;
+      const waveOffsetZ = clientChar.flightWaveOffsetZ ?? 0;
+      const waveVz = clientChar.flightWaveVz ?? 0;
+      sChar.flightModule.appliedWaveOffsetZ = waveOffsetZ;
+      sChar.flightModule.appliedWaveVz = waveVz;
       if (clientChar.flightEnabled !== void 0) {
         sChar.flightModule.enabled = Boolean(clientChar.flightEnabled);
       }
@@ -23195,6 +23200,8 @@ class ServerCharacterSync {
           vx: clientChar.vx,
           vy: clientChar.vy,
           vz: clientChar.vz ?? 0,
+          waveOffsetZ,
+          waveVz,
           surfaceZ: clientChar.surfaceZ,
           isGrounded: clientChar.isGrounded
         };
@@ -24284,6 +24291,12 @@ class ServerGameSimulation {
         char.velocity.y = freshFlight.vy;
         if (char.hasVerticalVelocity) {
           char.verticalVelocity = freshFlight.vz;
+        }
+        if (freshFlight.waveOffsetZ !== void 0) {
+          char.flightModule.appliedWaveOffsetZ = freshFlight.waveOffsetZ;
+        }
+        if (freshFlight.waveVz !== void 0) {
+          char.flightModule.appliedWaveVz = freshFlight.waveVz;
         }
         if (freshFlight.surfaceZ !== void 0) {
           char.supportingSurfaceHeight = freshFlight.surfaceZ;

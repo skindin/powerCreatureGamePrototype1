@@ -278,6 +278,13 @@ export class LocalPlayerNetReconciler {
         (localChar as any)._lastAppliedServerImpulseMs = nowMs;
       }
     }
+    const activeDrainWatts = localChar.energyPool
+      ? Math.max(0, localChar.energyPool.getCurrentWattage(localChar.properties) || 0)
+      : 0;
+    const rawRttMs = Math.max(0, client.pingMs ?? 0);
+    const rttSec = Math.min(0.5, (rawRttMs + 50) / 1000);
+    const lagSec = Math.min(0.4, (rawRttMs * 0.5 + 35) / 1000);
+
     if (c.currentEnergyJoules !== undefined && localChar.energyPool) {
       const curEnergy = localChar.energyPool.getCurrentEnergy(localChar.properties);
       const isActivelyEating = Boolean(localChar.isUsingItem && localChar.canConsumeHeldObject());
@@ -293,8 +300,19 @@ export class LocalPlayerNetReconciler {
         if (c.currentEnergyJoules > curEnergy) {
           localChar.energyPool.currentEnergyProp.set(c.currentEnergyJoules, localChar.properties);
         }
-      } else if (Math.abs(curEnergy - c.currentEnergyJoules) > 200.0) {
-        localChar.energyPool.currentEnergyProp.set(c.currentEnergyJoules, localChar.properties);
+      } else if (c.currentEnergyJoules <= 0.01) {
+        localChar.energyPool.currentEnergyProp.set(0, localChar.properties);
+      } else {
+        const projectedServerEnergy = activeDrainWatts > 10
+          ? Math.max(0, c.currentEnergyJoules - activeDrainWatts * lagSec)
+          : c.currentEnergyJoules;
+        const deadzone = Math.max(250.0, activeDrainWatts * Math.max(0.25, rttSec * 1.25));
+        const err = projectedServerEnergy - curEnergy;
+        if (Math.abs(err) > Math.max(1500.0, deadzone * 2.5)) {
+          localChar.energyPool.currentEnergyProp.set(projectedServerEnergy, localChar.properties);
+        } else if (Math.abs(err) > deadzone) {
+          localChar.energyPool.setCurrentEnergy(curEnergy + err * 0.15, localChar.properties);
+        }
       }
     }
     if (c.isExhausted !== undefined && localChar.energyPool) {
@@ -303,8 +321,16 @@ export class LocalPlayerNetReconciler {
     const mainBus = localChar.getEnergyBus("bus_main") || localChar.energyBusses.values().next().value;
     if (mainBus && c.currentStaminaSeconds !== undefined) {
       const curStam = mainBus.getCurrentStamina(localChar.properties);
-      if (Math.abs(curStam - c.currentStaminaSeconds) > 2.0) {
+      if (c.currentStaminaSeconds <= 0.01 || c.isExhausted) {
         mainBus.setCurrentStamina(c.currentStaminaSeconds, localChar.properties);
+      } else {
+        const staminaDeadzone = Math.max(150.0, activeDrainWatts * Math.max(0.2, rttSec));
+        const stamErr = c.currentStaminaSeconds - curStam;
+        if (Math.abs(stamErr) > Math.max(1200.0, staminaDeadzone * 2.5)) {
+          mainBus.setCurrentStamina(c.currentStaminaSeconds, localChar.properties);
+        } else if (Math.abs(stamErr) > staminaDeadzone) {
+          mainBus.setCurrentStamina(curStam + stamErr * 0.2, localChar.properties);
+        }
       }
     }
     const authoritativeColor = c.playerColor || c.color || (p ? p.color : client.assignedColor);

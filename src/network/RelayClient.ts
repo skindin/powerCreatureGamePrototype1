@@ -74,6 +74,8 @@ export interface GhostEntityState {
   isDying?: boolean;
   isActivelyFlying?: boolean;
   flightEnabled?: boolean;
+  flightWaveVz?: number;
+  flightWaveOffsetZ?: number;
   grappledTargetId?: string | null;
   grappledBy?: string | null;
   telekineticTargetId?: string | null;
