@@ -528,7 +528,7 @@ export class OnlineRoomClient {
       // and NOT while dead/awaiting authoritative server respawn!
       const localReg = this.localPlayers.get(localPlayerId);
       const isSpawnAligned = Boolean(localReg && localReg.spawnPos);
-      const isAwaitingRespawn = Boolean(character?.isAwaitingRespawn);
+      const isAwaitingRespawn = Boolean(character?.isAwaitingRespawn || character?.isDying);
 
       const isLaserFiringNow = Boolean(character?.laserModule ? (character.laserModule.enabled && character.laserModule.isFiring) : character?.isLaserFiring);
 

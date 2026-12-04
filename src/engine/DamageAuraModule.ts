@@ -55,7 +55,7 @@ export class DamageAuraModule {
    * Applies damage to any entity in the arena that has a HealthModule and is within 3D spherical radius.
    */
   public update(dt: number, sourceEntity: GameObject, arenaOrTargets: Arena | GameObject[]): void {
-    if (!this.enabled || dt <= 0) return;
+    if (!this.enabled || dt <= 0 || (sourceEntity as any).isDying) return;
 
     const registry = sourceEntity.properties;
     const radius = this.getDamageRadius(registry);
@@ -73,7 +73,7 @@ export class DamageAuraModule {
       ? arenaOrTargets
       : (arenaOrTargets.entities ?? []);
     for (const target of entities) {
-      if (target === sourceEntity) continue;
+      if (target === sourceEntity || (target as any).isDying) continue;
 
       // Only affect objects that have a HealthModule
       const healthMod = (target as any).healthModule;

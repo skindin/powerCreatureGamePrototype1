@@ -66,28 +66,59 @@ export class LocalPlayerNetReconciler {
       }
 
       if (targetChar) {
-        console.log(`💀 [OnlineSession] Processing authoritative death & respawn for ${targetChar.id || targetChar.name} to (${ev.respawnX}, ${ev.respawnY}, ${ev.respawnZ})`);
+        const justChoseRespawn = performance.now() - ((targetChar as any)._respawnChosenAtMs ?? 0) < 600;
+        if (justChoseRespawn) {
+          client.acknowledgeDeathRespawn(ev.eventId);
+          continue;
+        }
+
+        const isRemoteTarget =
+          !targetChar.isDummy &&
+          (Boolean((targetChar as any).isRemotePlayer) ||
+            targetChar.role === "remote_player" ||
+            targetChar.controllerType === "remote");
+        if (isRemoteTarget) {
+          targetChar.isDying = true;
+          (targetChar as any).isAwaitingRespawn = true;
+          targetChar.releaseAllGrabs(gameLoop.arena);
+          targetChar.resetTransientControlState();
+          targetChar.velocity.x = 0;
+          targetChar.velocity.y = 0;
+          if (targetChar.hasVerticalVelocity) targetChar.verticalVelocity = 0;
+          if (targetChar.healthModule) {
+            targetChar.healthModule.currentHpProp.set(0, targetChar.properties);
+          }
+          if (targetChar.playerId) gameLoop.interpolator.clearEntity(targetChar.playerId);
+          if (targetChar.serverCharId) gameLoop.interpolator.clearEntity(targetChar.serverCharId);
+          gameLoop.interpolator.clearEntity(targetChar.id);
+          continue;
+        }
+
+        console.log(`💀 [OnlineSession] Processing authoritative death for ${targetChar.id || targetChar.name} (awaiting selection -> (${ev.respawnX}, ${ev.respawnY}, ${ev.respawnZ}))`);
         const savedColor = targetChar.playerColor || targetChar.color;
-        targetChar.dieAndRespawn(gameLoop.arena, {
-          x: ev.respawnX,
-          y: ev.respawnY,
-          z: ev.respawnZ
-        });
-        // Clear awaitingRespawn flag so client can stream isDying/telemetry cleanly after modal closes
-        (targetChar as any).isAwaitingRespawn = false;
+        if (targetChar.isDummy || !targetChar.isDying) {
+          targetChar.dieAndRespawn(gameLoop.arena, {
+            x: ev.respawnX,
+            y: ev.respawnY,
+            z: ev.respawnZ
+          });
+        }
+        // Clear awaitingRespawn flag only when immediate respawn occurred (dummies)
+        if (targetChar.isDummy) {
+          (targetChar as any).isAwaitingRespawn = false;
+        }
         if (savedColor) {
           targetChar.playerColor = savedColor;
           targetChar.color = savedColor;
         }
-        if (gameLoop.primaryCharacter && gameLoop.primaryCharacter !== targetChar) {
-          gameLoop.primaryCharacter.resetDynamicValues();
+        if (targetChar.isDummy) {
+          targetChar.velocity.x = 0;
+          targetChar.velocity.y = 0;
+          if (targetChar.hasVerticalVelocity) {
+            targetChar.verticalVelocity = 0;
+          }
+          targetChar.supportingSurfaceHeight = ev.respawnZ ?? 0;
         }
-        targetChar.velocity.x = 0;
-        targetChar.velocity.y = 0;
-        if (targetChar.hasVerticalVelocity) {
-          targetChar.verticalVelocity = 0;
-        }
-        targetChar.supportingSurfaceHeight = ev.respawnZ ?? 0;
 
         if (targetChar.playerId) {
           gameLoop.interpolator.clearEntity(targetChar.playerId);
@@ -98,7 +129,6 @@ export class LocalPlayerNetReconciler {
         gameLoop.interpolator.clearEntity(targetChar.id);
         gameLoop.historyBuffer.clear();
 
-        // Now that client has snapped to the respawn position, queue the acknowledgment back to server
         client.acknowledgeDeathRespawn(ev.eventId);
       }
     }
@@ -116,6 +146,18 @@ export class LocalPlayerNetReconciler {
     const p = gameLoop.players.get(localPlayerId);
     const localChar = p?.character || (localPlayerId === "keyboard" ? (gameLoop.players.get("keyboard")?.character || gameLoop.playerManager.baseCharacter) : null);
     if (!localChar) return;
+    const justChoseRespawn = performance.now() - ((localChar as any)._respawnChosenAtMs ?? 0) < 600;
+    if (c.isDying) {
+      if (justChoseRespawn) {
+        return;
+      }
+      if (!localChar.isDying && !localChar.isDummy) {
+        localChar.dieAndRespawn(gameLoop.arena);
+      }
+      return;
+    } else if (c.isDying === false && justChoseRespawn) {
+      (localChar as any)._respawnChosenAtMs = 0;
+    }
     if (localChar.isDying) return;
 
     // Sync carrier hold / release if another player picked up or threw this local character

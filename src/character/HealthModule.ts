@@ -309,7 +309,7 @@ export class HealthModule {
    * If HP drops to 0 or below, triggers character death and respawn.
    */
   public update(dt: number, character: Character, arena?: Arena): void {
-    if (!this.enabled) return;
+    if (!this.enabled || (character as any).isDying) return;
 
     const isOnline = (character as any)._isInOnlineMode === true;
     const isServerEntity = (character as any).isServerEntity === true;

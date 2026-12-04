@@ -21,6 +21,7 @@ const _CharacterSelectModal = class _CharacterSelectModal {
     __publicField(this, "prevConfirmPressed", false);
     __publicField(this, "targetGamepadIndex", null);
     __publicField(this, "openedAt", 0);
+    __publicField(this, "pendingQueue", []);
   }
   static getInstance() {
     if (!_CharacterSelectModal.instance) {
@@ -77,7 +78,13 @@ const _CharacterSelectModal = class _CharacterSelectModal {
   }
   open(options) {
     if (this.isOpen()) {
-      this.close();
+      const existingIdx = this.pendingQueue.findIndex((q) => q.playerId === options.playerId);
+      if (existingIdx !== -1) {
+        this.pendingQueue[existingIdx] = options;
+      } else {
+        this.pendingQueue.push(options);
+      }
+      return;
     }
     this.activeOptions = options;
     const initialIdx = options.initialPrefabId ? CREATURE_CHOICES.indexOf(options.initialPrefabId) : -1;
@@ -446,6 +453,10 @@ const _CharacterSelectModal = class _CharacterSelectModal {
       this.containerEl = null;
     }
     this.activeOptions = null;
+    if (this.pendingQueue.length > 0) {
+      const next = this.pendingQueue.shift();
+      this.open(next);
+    }
   }
 };
 __publicField(_CharacterSelectModal, "instance", null);

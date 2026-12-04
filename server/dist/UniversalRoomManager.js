@@ -3944,7 +3944,7 @@ const _HealthModule = class _HealthModule {
    * If HP drops to 0 or below, triggers character death and respawn.
    */
   update(dt, character, arena2) {
-    if (!this.enabled) return;
+    if (!this.enabled || character.isDying) return;
     const isOnline = character._isInOnlineMode === true;
     const isServerEntity = character.isServerEntity === true;
     if ((isOnline || character.isRemotePlayer) && !isServerEntity) {
@@ -5306,7 +5306,7 @@ class LaserModule {
     const segLenSq = segDx * segDx + segDy * segDy + segDz * segDz;
     if (segLenSq < 1e-4) return hits;
     for (const ent of candidates) {
-      if (ent === exclude || ent.isHeld) continue;
+      if (ent === exclude || ent.isHeld || ent.isDying) continue;
       const entRadius = ent.hasCollider ? ent.colliderRadius : ((_a = ent.colliderModule) == null ? void 0 : _a.radius) ?? 0.35;
       const hitRadius = entRadius + thickness * 0.5;
       const pDx = ent.position.x - start.x;
@@ -5585,7 +5585,7 @@ class MeleeModule {
     const hitTargets = [];
     for (const obj of potentialTargets) {
       if (obj === attacker) continue;
-      if (obj.isDead) continue;
+      if (obj.isDead || obj.isDying) continue;
       if (attacker.heldObject === obj) continue;
       const objRadius = obj.colliderRadius > 0 ? obj.colliderRadius : 0.3;
       const dx = obj.position.x - startX;
@@ -11366,6 +11366,15 @@ class Character extends GameObject {
       this.velocity.x = 0;
       this.velocity.y = 0;
       this.verticalVelocity = 0;
+      this.isLaserAiming = false;
+      this.isLaserFiring = false;
+      if (this.laserModule) {
+        this.laserModule.isAiming = false;
+        this.laserModule.isFiring = false;
+      }
+      if (this.flightModule) {
+        this.flightModule.isActivelyFlying = false;
+      }
       return;
     }
     if (this.isHeld && this.heldBy) {
@@ -11604,8 +11613,19 @@ class Character extends GameObject {
    * Primary entry point for dying and respawning.
    */
   dieAndRespawn(_arena, explicitPos) {
+    var _a;
     if (this.isDying) return;
     this.releaseAllGrabs(_arena);
+    this.resetTransientControlState();
+    this.isLaserAiming = false;
+    this.isLaserFiring = false;
+    if (this.laserModule) {
+      this.laserModule.isAiming = false;
+      this.laserModule.isFiring = false;
+    }
+    if (this.flightModule) {
+      this.flightModule.isActivelyFlying = false;
+    }
     this.hasDiedAwaitingNewPickup = true;
     this.velocity = { x: 0, y: 0 };
     this.verticalVelocity = 0;
@@ -11613,13 +11633,48 @@ class Character extends GameObject {
     this.lastThrower = null;
     this.originalThrower = null;
     this.knockbackUntilTime = 0;
-    const isLocalControlled = !this.isDummy && this.controllerType === "local" && this.role !== "remote_player" && !this.isRemotePlayer && !this.isServerEntity;
-    if (isLocalControlled && typeof window !== "undefined") {
+    const isDummyChar = this.isDummy || this.controllerType === "none";
+    const isServerChar = Boolean(this.isServerEntity);
+    const isRemoteChar = !isDummyChar && (this.role === "remote_player" || Boolean(this.isRemotePlayer) || this.controllerType === "remote");
+    if (isServerChar && !isDummyChar) {
       this.isDying = true;
+      this.isAwaitingCharacterSelect = true;
+      this.isAwaitingRespawn = true;
+      if (this.healthModule) {
+        this.healthModule.currentHpProp.set(0, this.properties);
+      }
+      const picked = explicitPos ?? HealthModule.getRandomSpawnPosition({
+        excludeNearPos: { x: this.position.x, y: this.position.y },
+        existingEntities: _arena ? (_arena.entities || []).filter((e) => e !== this && !e.isDying) : void 0
+      });
+      const chosenSpawn = { x: picked.x, y: picked.y, z: picked.z ?? 0 };
+      if ((_a = this.healthModule) == null ? void 0 : _a.onDeathRespawn) {
+        this.healthModule.onDeathRespawn(this, chosenSpawn);
+      }
+      return;
+    }
+    if (isRemoteChar) {
+      this.isDying = true;
+      this.isAwaitingRespawn = true;
+      if (this.healthModule) {
+        this.healthModule.currentHpProp.set(0, this.properties);
+      }
+      return;
+    }
+    const isLocalControlled = !isDummyChar && this.controllerType === "local";
+    if (isLocalControlled) {
+      this.isDying = true;
+      this.isAwaitingCharacterSelect = true;
+      if (this.healthModule) {
+        this.healthModule.currentHpProp.set(0, this.properties);
+      }
+      if (typeof window === "undefined") {
+        return;
+      }
       const persistentColor = this.playerColor || this.color;
       setTimeout(async () => {
         try {
-          const { CharacterSelectModal } = await import("./assets/CharacterSelectModal-Dg_Z4q0o.js");
+          const { CharacterSelectModal } = await import("./assets/CharacterSelectModal-4a96fWo4.js");
           const { prefabManager: prefabManager2 } = await Promise.resolve().then(() => PrefabManager$1);
           const { applyCharacterConfig: applyCharacterConfig2, serializeCharacter: serializeCharacter2 } = await Promise.resolve().then(() => WorldConfig);
           CharacterSelectModal.getInstance().open({
@@ -11627,7 +11682,7 @@ class Character extends GameObject {
             playerId: this.playerId,
             initialPrefabId: this.prefabId ?? void 0,
             onSelect: (chosenPrefabId) => {
-              var _a;
+              var _a2;
               this.resetTransientControlState();
               const prefab = prefabManager2.get(chosenPrefabId);
               if (prefab && prefab.archetype instanceof Character) {
@@ -11644,8 +11699,10 @@ class Character extends GameObject {
                 this.playerColor = persistentColor;
               }
               this.isDying = false;
+              this.isAwaitingCharacterSelect = false;
+              this._respawnChosenAtMs = performance.now();
               this.performRespawn(_arena, explicitPos);
-              (_a = this.onRespawnPrefabSelected) == null ? void 0 : _a.call(this, chosenPrefabId, {
+              (_a2 = this.onRespawnPrefabSelected) == null ? void 0 : _a2.call(this, chosenPrefabId, {
                 x: this.position.x,
                 y: this.position.y,
                 z: this.position.z
@@ -11658,6 +11715,8 @@ class Character extends GameObject {
             this.playerColor = persistentColor;
           }
           this.isDying = false;
+          this.isAwaitingCharacterSelect = false;
+          this._respawnChosenAtMs = performance.now();
           this.performRespawn(_arena, explicitPos);
         }
       }, 1200);
@@ -11668,6 +11727,8 @@ class Character extends GameObject {
   performRespawn(_arena, explicitPos) {
     var _a;
     this.releaseAllGrabs(_arena);
+    this.isDying = false;
+    this.isAwaitingCharacterSelect = false;
     this.hasDiedAwaitingNewPickup = true;
     this._justRespawnedSuppressGrab = true;
     if (this.playerColor) {
@@ -11689,7 +11750,7 @@ class Character extends GameObject {
     this.knockbackUntilTime = 0;
     const picked = explicitPos ?? HealthModule.getRandomSpawnPosition({
       excludeNearPos: { x: this.position.x, y: this.position.y },
-      existingEntities: _arena ? _arena.entities : void 0
+      existingEntities: _arena ? (_arena.entities || []).filter((e) => e !== this && !e.isDying) : void 0
     });
     const chosenSpawn = { x: picked.x, y: picked.y, z: picked.z ?? 0 };
     this.position.x = chosenSpawn.x;
@@ -11810,7 +11871,7 @@ class CollisionResolver {
       for (let j = i + 1; j < count; j++) {
         const a = entities[i];
         const b = entities[j];
-        if (a.isHeld || b.isHeld || a === draggedEntity || b === draggedEntity) continue;
+        if (a.isHeld || b.isHeld || a.isDying || b.isDying || a === draggedEntity || b === draggedEntity) continue;
         if (!a.hasCollider || !b.hasCollider) continue;
         if (a.isInFlight && a.lastThrower === b || b.isInFlight && b.lastThrower === a) {
           const sepDx = b.position.x - a.position.x;
@@ -12332,7 +12393,7 @@ class CollisionResolver {
         for (let j = i + 1; j < count; j++) {
           const a = entities[i];
           const b = entities[j];
-          if (a.isHeld || b.isHeld || a === draggedEntity || b === draggedEntity) continue;
+          if (a.isHeld || b.isHeld || a.isDying || b.isDying || a === draggedEntity || b === draggedEntity) continue;
           if (!a.hasCollider || !b.hasCollider) continue;
           const layerA = GameObject.getEntityLayer(a, arena2.wallHeight);
           const layerB = GameObject.getEntityLayer(b, arena2.wallHeight);
@@ -13391,6 +13452,7 @@ const _BulletManager = class _BulletManager {
         }
       }
       for (const char of characters) {
+        if (char.isDying) continue;
         if (char.id === b.shooterId || char.playerId === b.shooterId || char.serverCharId === b.shooterId) continue;
         if (char.isHeld) continue;
         const charR = char.colliderRadius > 0 ? char.colliderRadius : 0.44;
@@ -14542,7 +14604,7 @@ class DamageAuraModule {
    * Applies damage to any entity in the arena that has a HealthModule and is within 3D spherical radius.
    */
   update(dt, sourceEntity, arenaOrTargets) {
-    if (!this.enabled || dt <= 0) return;
+    if (!this.enabled || dt <= 0 || sourceEntity.isDying) return;
     const registry = sourceEntity.properties;
     const radius = this.getDamageRadius(registry);
     const rate = this.getDamageRate(registry);
@@ -14554,7 +14616,7 @@ class DamageAuraModule {
     const radiusSq = radius * radius;
     const entities = Array.isArray(arenaOrTargets) ? arenaOrTargets : arenaOrTargets.entities ?? [];
     for (const target of entities) {
-      if (target === sourceEntity) continue;
+      if (target === sourceEntity || target.isDying) continue;
       const healthMod = target.healthModule;
       if (!healthMod || !healthMod.enabled) continue;
       const targetX = target.position.x;
@@ -22966,6 +23028,12 @@ class ServerCharacterSync {
     if (!sChar) {
       return;
     }
+    if (sChar.isDying && sChar.isAwaitingCharacterSelect) {
+      sChar.velocity.x = 0;
+      sChar.velocity.y = 0;
+      if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
+      return;
+    }
     if (sChar.isRespawnLocked && sChar.authoritativeRespawnPos) {
       const respawnPos = sChar.authoritativeRespawnPos;
       const distToRespawn = Math.hypot(clientChar.x - respawnPos.x, clientChar.y - respawnPos.y);
@@ -23993,6 +24061,7 @@ class ServerGameSimulation {
         ((_a = char.flightModule) == null ? void 0 : _a.enabled) && char._freshClientFlightState && (char._freshClientFlightState.tick === this.currentTick || char._freshClientFlightState.tick === this.currentTick - 1)
       );
       for (const catchupPkt of drainedPackets) {
+        if (char.isDying) continue;
         applyPacketCapabilities(char, catchupPkt);
         if (hasFreshFlightTelemetryThisStep) {
           if (catchupPkt.facingAngle !== void 0) {
@@ -24020,6 +24089,10 @@ class ServerGameSimulation {
           char.heldObject.position.z = heldPos.z;
         }
         this.applyItemUse(char, Boolean(catchupPkt.isUsingItem), dt);
+      }
+      if (pkt && char.isDying) {
+        char.updateCharacter(dt, { x: 0, y: 0 }, false, null, this.arena, false, this.arena.entities, false);
+        continue;
       }
       if (pkt) {
         applyPacketCapabilities(char, pkt, isStarved);
@@ -24319,6 +24392,7 @@ class ServerGameSimulation {
       this.arbitrateContestedGrabs(grabRequests);
     }
     for (const c of this.allCharacters) {
+      if (c.isDying) continue;
       (_h = c.gunModule) == null ? void 0 : _h.update(dt, Boolean(c.isUsingItem));
     }
     for (const obj of this.objects) {
@@ -24345,6 +24419,7 @@ class ServerGameSimulation {
     }
     const allEntities = [...this.allCharacters, ...this.objects];
     for (const ent of allEntities) {
+      if (ent.isDying) continue;
       if (ent.damageAuraModule && ent.damageAuraModule.enabled) {
         ent.damageAuraModule.update(dt, ent, this.arena);
       }
@@ -34329,6 +34404,8 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     character.position.z = savedPos.z;
     character.isDying = false;
     character.isAwaitingRespawn = false;
+    character.isAwaitingCharacterSelect = false;
+    character.isRespawnLocked = false;
     character.isServerEntity = true;
     character.lastCollisionTime = 0;
     character.knockbackUntilTime = 0;
@@ -34732,7 +34809,12 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             charEntry.prefabId = newPrefabId;
             const sChar = this.simulation.characters.get(charEntry.serverCharId);
             if (sChar) {
+              const wasDying = Boolean(sChar.isDying || sChar.isAwaitingCharacterSelect);
               this.applyPrefabToServerCharacter(sChar, newPrefabId);
+              sChar.isDying = false;
+              sChar.isAwaitingCharacterSelect = false;
+              sChar.isAwaitingRespawn = false;
+              sChar.isRespawnLocked = false;
               for (const [evId, rec] of this.simulation.pendingDeathRespawnEvents.entries()) {
                 if (rec.event.targetEntityId === charEntry.serverCharId || rec.event.targetEntityId === sChar.id || rec.event.targetEntityId === sChar.playerId) {
                   this.simulation.pendingDeathRespawnEvents.delete(evId);
@@ -34749,8 +34831,18 @@ const _UniversalRoomManager = class _UniversalRoomManager {
                   sChar.position.x = newSpawn.x;
                   sChar.position.y = newSpawn.y;
                   sChar.position.z = typeof newSpawn.z === "number" ? newSpawn.z : 0;
+                  sChar.supportingSurfaceHeight = sChar.position.z;
                   sChar.isRespawnLocked = false;
                 }
+              } else if (wasDying) {
+                const picked = HealthModule.getRandomSpawnPosition({
+                  excludeNearPos: { x: sChar.position.x, y: sChar.position.y },
+                  existingEntities: this.simulation.allCharacters.filter((c) => c !== sChar && !c.isDying)
+                });
+                sChar.position.x = picked.x;
+                sChar.position.y = picked.y;
+                sChar.position.z = picked.z ?? 0;
+                sChar.supportingSurfaceHeight = sChar.position.z;
               }
             }
             this.broadcastSnapshot();
@@ -34822,7 +34914,6 @@ const _UniversalRoomManager = class _UniversalRoomManager {
               charEntry.name = pkt.playerName.trim();
             }
           }
-          this.simulation.queueInput(pkt);
           if (Array.isArray(data.consumedObjectIds) && data.consumedObjectIds.length > 0) {
             for (const objId of data.consumedObjectIds) {
               this.simulation.settleClientConsumedObject(serverCharId, objId);
@@ -34840,6 +34931,10 @@ const _UniversalRoomManager = class _UniversalRoomManager {
           if (Array.isArray(data.ackGrappleEventIds) && data.ackGrappleEventIds.length > 0) {
             this.simulation.acknowledgeGrappleEvents(clientId, data.ackGrappleEventIds);
           }
+          if (sChar && sChar.isDying && sChar.isAwaitingCharacterSelect) {
+            return;
+          }
+          this.simulation.queueInput(pkt);
           if (Array.isArray(data.reliableActions) && data.reliableActions.length > 0) {
             for (const act of data.reliableActions) {
               act.playerId = this.resolveActionPlayerId(client, act, serverCharId);
@@ -34884,7 +34979,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
           const charEntry = client.characters.get(localPlayerId);
           const serverCharId = charEntry ? charEntry.serverCharId : data.serverCharId || clientId;
           const sChar = this.simulation.characters.get(serverCharId);
-          if (sChar && sChar.laserModule) {
+          if (sChar && sChar.laserModule && !sChar.isDying) {
             const isFiring = Boolean(data.isFiring);
             sChar.isLaserFiring = isFiring;
             sChar.laserModule.isFiring = isFiring;
@@ -34921,7 +35016,8 @@ const _UniversalRoomManager = class _UniversalRoomManager {
           const fallbackServerCharId = charEntry ? charEntry.serverCharId : data.serverCharId || clientId;
           const act = data.action;
           act.playerId = this.resolveActionPlayerId(client, act, fallbackServerCharId);
-          const ackedIds = this.simulation.processReliableActions([act]);
+          const sCharForAct = this.simulation.characters.get(act.playerId);
+          const ackedIds = sCharForAct && sCharForAct.isDying && sCharForAct.isAwaitingCharacterSelect ? [act.actionId] : this.simulation.processReliableActions([act]);
           if (ackedIds.length > 0 && ws.readyState === WebSocket.OPEN) {
             try {
               ws.send(JSON.stringify({

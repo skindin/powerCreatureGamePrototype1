@@ -224,7 +224,7 @@ export class LaserModule {
     if (segLenSq < 0.0001) return hits;
 
     for (const ent of candidates) {
-      if (ent === exclude || ent.isHeld) continue;
+      if (ent === exclude || ent.isHeld || (ent as any).isDying) continue;
 
       const entRadius = ent.hasCollider ? ent.colliderRadius : (ent.colliderModule?.radius ?? 0.35);
       const hitRadius = entRadius + thickness * 0.5;

@@ -37,6 +37,14 @@ export class ServerCharacterSync {
       return;
     }
 
+    // Hold dead server player characters stationary and dead until the client explicitly submits switch_character.
+    if (sChar.isDying && (sChar as any).isAwaitingCharacterSelect) {
+      sChar.velocity.x = 0;
+      sChar.velocity.y = 0;
+      if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
+      return;
+    }
+
     // Server-authoritative death respawn lock:
     // If character is marked respawn-locked, only unlock when incoming packet is aligned with respawn coordinates!
     if ((sChar as any).isRespawnLocked && (sChar as any).authoritativeRespawnPos) {

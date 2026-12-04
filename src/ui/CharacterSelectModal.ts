@@ -30,6 +30,7 @@ export class CharacterSelectModal {
   private prevConfirmPressed: boolean = false;
   private targetGamepadIndex: number | null = null;
   private openedAt: number = 0;
+  private pendingQueue: CharacterSelectOptions[] = [];
 
   public static getInstance(): CharacterSelectModal {
     if (!CharacterSelectModal.instance) {
@@ -88,7 +89,13 @@ export class CharacterSelectModal {
 
   public open(options: CharacterSelectOptions): void {
     if (this.isOpen()) {
-      this.close();
+      const existingIdx = this.pendingQueue.findIndex((q) => q.playerId === options.playerId);
+      if (existingIdx !== -1) {
+        this.pendingQueue[existingIdx] = options;
+      } else {
+        this.pendingQueue.push(options);
+      }
+      return;
     }
     this.activeOptions = options;
     const initialIdx = options.initialPrefabId
@@ -489,6 +496,11 @@ export class CharacterSelectModal {
       this.containerEl = null;
     }
     this.activeOptions = null;
+
+    if (this.pendingQueue.length > 0) {
+      const next = this.pendingQueue.shift()!;
+      this.open(next);
+    }
   }
 }
 

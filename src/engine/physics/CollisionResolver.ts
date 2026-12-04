@@ -46,8 +46,8 @@ export class CollisionResolver {
         const a = entities[i];
         const b = entities[j];
 
-        // Skip if held or actively dragged in edit mode
-        if (a.isHeld || b.isHeld || a === draggedEntity || b === draggedEntity) continue;
+        // Skip if held, dying, or actively dragged in edit mode
+        if (a.isHeld || b.isHeld || (a as any).isDying || (b as any).isDying || a === draggedEntity || b === draggedEntity) continue;
         if (!a.hasCollider || !b.hasCollider) continue;
 
         // Skip self-collision between a thrower and their own departing in-flight projectile
@@ -768,7 +768,7 @@ export class CollisionResolver {
         for (let j = i + 1; j < count; j++) {
           const a = entities[i];
           const b = entities[j];
-          if (a.isHeld || b.isHeld || a === draggedEntity || b === draggedEntity) continue;
+          if (a.isHeld || b.isHeld || (a as any).isDying || (b as any).isDying || a === draggedEntity || b === draggedEntity) continue;
           if (!a.hasCollider || !b.hasCollider) continue;
 
           const layerA = GameObject.getEntityLayer(a, arena.wallHeight);

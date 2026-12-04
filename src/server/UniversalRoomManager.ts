@@ -334,6 +334,8 @@ export class UniversalRoomManager {
     character.position.z = savedPos.z;
     character.isDying = false;
     (character as any).isAwaitingRespawn = false;
+    (character as any).isAwaitingCharacterSelect = false;
+    (character as any).isRespawnLocked = false;
     (character as any).isServerEntity = true;
     character.lastCollisionTime = 0;
     character.knockbackUntilTime = 0;
@@ -828,7 +830,12 @@ export class UniversalRoomManager {
             charEntry.prefabId = newPrefabId;
             const sChar = this.simulation.characters.get(charEntry.serverCharId);
             if (sChar) {
+              const wasDying = Boolean(sChar.isDying || (sChar as any).isAwaitingCharacterSelect);
               this.applyPrefabToServerCharacter(sChar, newPrefabId);
+              sChar.isDying = false;
+              (sChar as any).isAwaitingCharacterSelect = false;
+              (sChar as any).isAwaitingRespawn = false;
+              (sChar as any).isRespawnLocked = false;
               for (const [evId, rec] of this.simulation.pendingDeathRespawnEvents.entries()) {
                 if (
                   rec.event.targetEntityId === charEntry.serverCharId ||
@@ -858,8 +865,18 @@ export class UniversalRoomManager {
                   sChar.position.x = newSpawn.x;
                   sChar.position.y = newSpawn.y;
                   sChar.position.z = typeof newSpawn.z === "number" ? newSpawn.z : 0;
+                  sChar.supportingSurfaceHeight = sChar.position.z;
                   (sChar as any).isRespawnLocked = false;
                 }
+              } else if (wasDying) {
+                const picked = HealthModule.getRandomSpawnPosition({
+                  excludeNearPos: { x: sChar.position.x, y: sChar.position.y },
+                  existingEntities: this.simulation.allCharacters.filter((c) => c !== sChar && !c.isDying),
+                });
+                sChar.position.x = picked.x;
+                sChar.position.y = picked.y;
+                sChar.position.z = picked.z ?? 0;
+                sChar.supportingSurfaceHeight = sChar.position.z;
               }
             }
             this.broadcastSnapshot();
@@ -942,8 +959,6 @@ export class UniversalRoomManager {
             }
           }
 
-          this.simulation.queueInput(pkt);
-
           // Process consumed object deletions from client (credit any energy the server hasn't processed yet)
           if (Array.isArray(data.consumedObjectIds) && data.consumedObjectIds.length > 0) {
             for (const objId of data.consumedObjectIds) {
@@ -970,6 +985,13 @@ export class UniversalRoomManager {
           if (Array.isArray(data.ackGrappleEventIds) && data.ackGrappleEventIds.length > 0) {
             this.simulation.acknowledgeGrappleEvents(clientId, data.ackGrappleEventIds);
           }
+
+          // While dead and waiting for character selection, do not enqueue movement/actions or sync stale telemetry
+          if (sChar && sChar.isDying && (sChar as any).isAwaitingCharacterSelect) {
+            return;
+          }
+
+          this.simulation.queueInput(pkt);
 
           // Process reliable actions FIRST before syncCharacterFromPacket clears heldObject
           if (Array.isArray(data.reliableActions) && data.reliableActions.length > 0) {
@@ -1019,7 +1041,7 @@ export class UniversalRoomManager {
           const charEntry = client.characters.get(localPlayerId);
           const serverCharId = charEntry ? charEntry.serverCharId : (data.serverCharId || clientId);
           const sChar = this.simulation.characters.get(serverCharId);
-          if (sChar && sChar.laserModule) {
+          if (sChar && sChar.laserModule && !sChar.isDying) {
             const isFiring = Boolean(data.isFiring);
             sChar.isLaserFiring = isFiring;
             sChar.laserModule.isFiring = isFiring;
@@ -1060,7 +1082,11 @@ export class UniversalRoomManager {
 
           const act = data.action as ReliableActionCommand;
           act.playerId = this.resolveActionPlayerId(client, act, fallbackServerCharId);
-          const ackedIds = this.simulation.processReliableActions([act]);
+          const sCharForAct = this.simulation.characters.get(act.playerId);
+          const ackedIds =
+            sCharForAct && sCharForAct.isDying && (sCharForAct as any).isAwaitingCharacterSelect
+              ? [act.actionId]
+              : this.simulation.processReliableActions([act]);
           if (ackedIds.length > 0 && ws.readyState === WebSocket.OPEN) {
             try {
               ws.send(JSON.stringify({

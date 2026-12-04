@@ -618,6 +618,7 @@ export class Renderer {
 
     // Moving player dots on minimap
     for (const char of allCharacters) {
+      if (char.isDying) continue;
       const dotX = mapX + char.position.x * mapScale;
       const dotY = mapY + char.position.y * mapScale;
       const col = char.playerColor || char.color || "#ffffff";
@@ -708,6 +709,7 @@ export class Renderer {
   ): void {
     const ctx = this.ctx;
     const character = localHeroCharacter || characters[0] || null;
+    const visibleCharacters = characters.filter((c) => !c.isDying);
 
     // Helper to evaluate if a character is remote from the perspective of THIS view:
     // In split-screen mode: isolated to localHeroCharacter (other players hidden from this viewport's local HUD)
@@ -760,7 +762,7 @@ export class Renderer {
       WallRoofPass.drawFloorGrid(ctx, arena, ppu);
 
       // 2. Entities sorting
-      const allRenderables = [...characters, ...objects];
+      const allRenderables = [...visibleCharacters, ...objects];
 
       // Phase 8: Decay visual smoothing offset dampeners smoothly toward zero (0.70x / frame)
       for (const entity of allRenderables) {
@@ -769,8 +771,8 @@ export class Renderer {
 
       allRenderables.sort((a, b) => {
         // Objects held by a character render ON TOP of that character at all times (antisymmetric)!
-        const aHeldByB = (a.isHeld && a.heldBy === b) || characters.some((c) => c === b && c.heldObject === a);
-        const bHeldByA = (b.isHeld && b.heldBy === a) || characters.some((c) => c === a && c.heldObject === b);
+        const aHeldByB = (a.isHeld && a.heldBy === b) || visibleCharacters.some((c) => c === b && c.heldObject === a);
+        const bHeldByA = (b.isHeld && b.heldBy === a) || visibleCharacters.some((c) => c === a && c.heldObject === b);
         if (aHeldByB && !bHeldByA) return 1;
         if (bHeldByA && !aHeldByB) return -1;
 
@@ -795,7 +797,7 @@ export class Renderer {
           entity.isHeld ||
           entity.heldBy !== null ||
           ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-          characters.some((c) => c.heldObject === entity)
+          visibleCharacters.some((c) => c.heldObject === entity)
         );
         if (isHeld) continue;
 
@@ -803,7 +805,7 @@ export class Renderer {
         if (entity.damageAuraModule && entity.damageAuraModule.enabled) {
           HudOverlayPass.drawDamageAura(ctx, entity, ppu);
         }
-        const effPos = this.getEffectiveObjectPosition(entity, arena, characters);
+        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
         ShadowPass.drawObjectGroundShadowFill(ctx, entity, arena, ppu, effPos, this.viewSettings);
       }
 
@@ -817,16 +819,16 @@ export class Renderer {
 
       // Split entities into ground layer (< wallHeight) and elevated layer (>= wallHeight).
       const groundRenderables = allRenderables.filter(e => {
-        const eff = this.getEffectiveObjectPosition(e, arena, characters);
+        const eff = this.getEffectiveObjectPosition(e, arena, visibleCharacters);
         return eff.z < arena.wallHeight - 0.05;
       });
       const elevatedRenderables = allRenderables.filter(e => {
-        const eff = this.getEffectiveObjectPosition(e, arena, characters);
+        const eff = this.getEffectiveObjectPosition(e, arena, visibleCharacters);
         return eff.z >= arena.wallHeight - 0.05;
       });
 
       // 3c. Ground-Level Laser Blasts (Rendered BEFORE ground entities so objects at the same position render above the laser!)
-      for (const char of characters) {
+      for (const char of visibleCharacters) {
         if (char.laserModule && (char.laserModule.isAiming || char.laserModule.isFiring)) {
           // Aiming guide line is private to the aiming client; other clients must not see it
           if (!char.laserModule.isFiring && isRemoteForThisView(char)) continue;
@@ -838,7 +840,7 @@ export class Renderer {
       }
 
       // 3d. Ground-Level Melee Punch Strike Effects (Rendered BEFORE ground entities so characters and objects render above the punch visual)
-      for (const char of characters) {
+      for (const char of visibleCharacters) {
         if (char.meleeModule) {
           const isElevated = char.position.z >= arena.wallHeight - 0.05;
           if (!isElevated) {
@@ -850,16 +852,16 @@ export class Renderer {
       // 4. Ground Entities (z < wallHeight)
       // Rendered before wall tops so top of wall renders OVER ground objects!
       for (const entity of groundRenderables) {
-        const effPos = this.getEffectiveObjectPosition(entity, arena, characters);
+        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
         if (entity instanceof Character) {
           EntityPass.drawCharacter(
-            ctx, entity, characters, ppu, arena, this.viewSettings, effPos,
+            ctx, entity, visibleCharacters, ppu, arena, this.viewSettings, effPos,
             Renderer.getAltitudeScale, Renderer.isEntityOnLayer2,
             targetGrabEntities, localHeroCharacter, isSplitScreenViewport, remoteOverrides
           );
         } else {
           EntityPass.drawFreebodyObject(
-            ctx, entity, characters, ppu, targetGrabEntities, arena, this.viewSettings, effPos,
+            ctx, entity, visibleCharacters, ppu, targetGrabEntities, arena, this.viewSettings, effPos,
             Renderer.getAltitudeScale, Renderer.isEntityOnLayer2,
             localHeroCharacter, isSplitScreenViewport, remoteOverrides
           );
@@ -868,7 +870,7 @@ export class Renderer {
 
       // 5. Top of Walls (squares representing the tops - renders OVER ground objects and ground shadows!)
       const activeAimTargets: { x: number; y: number; z?: number }[] = [];
-      for (const char of characters) {
+      for (const char of visibleCharacters) {
         if (isRemoteForThisView(char)) continue;
 
         const isHoldingGun = Boolean(
@@ -897,7 +899,7 @@ export class Renderer {
 
       if (Array.isArray(activeAimCursorsOrIsGamepad)) {
         for (const cursor of activeAimCursorsOrIsGamepad) {
-          if (cursor.character && isRemoteForThisView(cursor.character)) continue;
+          if (cursor.character && (isRemoteForThisView(cursor.character) || cursor.character.isDying)) continue;
           activeAimTargets.push({ x: cursor.x, y: cursor.y, z: 0 });
         }
       }
@@ -908,7 +910,7 @@ export class Renderer {
         ppu,
         allRenderables,
         this.viewSettings,
-        (obj) => this.getEffectiveObjectPosition(obj, arena, characters),
+        (obj) => this.getEffectiveObjectPosition(obj, arena, visibleCharacters),
         activeAimTargets
       );
 
@@ -918,16 +920,16 @@ export class Renderer {
           entity.isHeld ||
           entity.heldBy !== null ||
           ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-          characters.some((c) => c.heldObject === entity)
+          visibleCharacters.some((c) => c.heldObject === entity)
         );
         if (isHeld) continue;
 
-        const effPos = this.getEffectiveObjectPosition(entity, arena, characters);
+        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
         ShadowPass.drawObjectWallTopShadowFill(ctx, entity, arena, ppu, effPos, this.viewSettings);
       }
 
       // 6b. Elevated Laser Blasts (Rendered AFTER wall tops, but BEFORE elevated entities so elevated objects render above the laser!)
-      for (const char of characters) {
+      for (const char of visibleCharacters) {
         if (char.laserModule && (char.laserModule.isAiming || char.laserModule.isFiring)) {
           // Aiming guide line is private to the aiming client; other clients must not see it
           if (!char.laserModule.isFiring && isRemoteForThisView(char)) continue;
@@ -939,7 +941,7 @@ export class Renderer {
       }
 
       // 6c. Elevated Melee Punch Strike Effects (Rendered AFTER wall tops, but BEFORE elevated entities)
-      for (const char of characters) {
+      for (const char of visibleCharacters) {
         if (char.meleeModule) {
           const isElevated = char.position.z >= arena.wallHeight - 0.05;
           if (isElevated) {
@@ -951,16 +953,16 @@ export class Renderer {
       // 7. Elevated Entities (z >= wallHeight)
       // Standing on the wall roof or flying in the air above walls (renders ON TOP of wall shadows)
       for (const entity of elevatedRenderables) {
-        const effPos = this.getEffectiveObjectPosition(entity, arena, characters);
+        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
         if (entity instanceof Character) {
           EntityPass.drawCharacter(
-            ctx, entity, characters, ppu, arena, this.viewSettings, effPos,
+            ctx, entity, visibleCharacters, ppu, arena, this.viewSettings, effPos,
             Renderer.getAltitudeScale, Renderer.isEntityOnLayer2,
             targetGrabEntities, localHeroCharacter, isSplitScreenViewport, remoteOverrides
           );
         } else {
           EntityPass.drawFreebodyObject(
-            ctx, entity, characters, ppu, targetGrabEntities, arena, this.viewSettings, effPos,
+            ctx, entity, visibleCharacters, ppu, targetGrabEntities, arena, this.viewSettings, effPos,
             Renderer.getAltitudeScale, Renderer.isEntityOnLayer2,
             localHeroCharacter, isSplitScreenViewport, remoteOverrides
           );
@@ -970,17 +972,17 @@ export class Renderer {
       // 7b. Active Grapple & Telekinesis Tethers (Renders ON TOP of all ground and elevated entity sprites!)
       EntityPass.drawGrappleTethers(
         ctx,
-        characters,
+        visibleCharacters,
         ppu,
         this.viewSettings,
-        (obj) => this.getEffectiveObjectPosition(obj, arena, characters)
+        (obj) => this.getEffectiveObjectPosition(obj, arena, visibleCharacters)
       );
       EntityPass.drawTelekinesisTethers(
         ctx,
-        characters,
+        visibleCharacters,
         ppu,
         this.viewSettings,
-        (obj) => this.getEffectiveObjectPosition(obj, arena, characters),
+        (obj) => this.getEffectiveObjectPosition(obj, arena, visibleCharacters),
         arena
       );
 
@@ -990,11 +992,11 @@ export class Renderer {
           entity.isHeld ||
           entity.heldBy !== null ||
           ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-          characters.some((c) => c.heldObject === entity)
+          visibleCharacters.some((c) => c.heldObject === entity)
         );
         if (isHeld) continue;
 
-        const effPos = this.getEffectiveObjectPosition(entity, arena, characters);
+        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
         ShadowPass.drawObjectColliderPositionOutline(
           ctx, entity, arena, ppu, effPos, this.viewSettings, Renderer.getAltitudeScale
         );
@@ -1007,11 +1009,11 @@ export class Renderer {
             entity.isHeld ||
             entity.heldBy !== null ||
             ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-            characters.some((c) => c.heldObject === entity)
+            visibleCharacters.some((c) => c.heldObject === entity)
           );
           if (isHeld) continue;
 
-          const effPos = this.getEffectiveObjectPosition(entity, arena, characters);
+          const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
           ShadowPass.drawVerticalConnectorLine(ctx, entity, arena, ppu, effPos, this.viewSettings);
         }
       }
@@ -1021,7 +1023,7 @@ export class Renderer {
 
       // 10. Trajectory Lines and Aim Cursors
       // First: render active trajectories for any character holding an object
-      for (const char of characters) {
+      for (const char of visibleCharacters) {
         // Do NOT show throw trajectory and destination marker to a remote client / other screen
         if (isRemoteForThisView(char)) continue;
 
@@ -1057,7 +1059,7 @@ export class Renderer {
       if (Array.isArray(activeAimCursorsOrIsGamepad)) {
         for (const cursor of activeAimCursorsOrIsGamepad) {
           const cChar = cursor.character;
-          if (isRemoteForThisView(cChar)) continue;
+          if (isRemoteForThisView(cChar) || cChar.isDying) continue;
 
           const cursorX = cursor.x * ppu;
           const cursorY = cursor.y * ppu;
@@ -1145,7 +1147,7 @@ export class Renderer {
       } else {
         // Legacy singleplayer fallback
         const isUsingGamepad = activeAimCursorsOrIsGamepad;
-        if (character && !isRemoteForThisView(character)) {
+        if (character && !character.isDying && !isRemoteForThisView(character)) {
           const activeAimCursor = character.aimTarget || (isUsingGamepad ? legacyGamepadAimPos : null);
           const isCharLaserMode = Boolean(
             character.isLaserAiming ||
@@ -1189,7 +1191,7 @@ export class Renderer {
       }
 
       // 12. Player Name Tags & Overhead Health Bars — drawn LAST so they are always above walls, entities, and everything else
-      for (const char of characters) {
+      for (const char of visibleCharacters) {
         const isRemote = isNetworkRemote(char);
         HudOverlayPass.drawCharacterNameTag(ctx, char, arena, ppu, this.viewSettings, Renderer.getAltitudeScale, isRemote);
       }

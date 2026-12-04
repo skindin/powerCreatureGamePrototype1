@@ -870,6 +870,7 @@ export class BulletManager {
 
       // 3. Continuous collision with characters
       for (const char of characters) {
+        if (char.isDying) continue;
         if (char.id === b.shooterId || char.playerId === b.shooterId || (char as any).serverCharId === b.shooterId) continue;
         if (char.isHeld) continue;
 

@@ -328,6 +328,7 @@ export class PlayerManager {
       char.position.z = data.z;
       if (data.facingAngle !== undefined) char.facingAngle = data.facingAngle;
       if (data.isClimbing !== undefined) char.isClimbing = data.isClimbing;
+      if (data.isDying !== undefined) char.isDying = Boolean(data.isDying);
       if (data.radius !== undefined) {
         char.colliderRadius = data.radius;
         if (char.colliderModule) char.colliderModule.radius = data.radius;

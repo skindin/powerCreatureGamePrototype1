@@ -446,6 +446,7 @@ export class ServerGameSimulation {
             (char as any)._freshClientFlightState.tick === this.currentTick - 1)
       );
       for (const catchupPkt of drainedPackets) {
+        if (char.isDying) continue;
         applyPacketCapabilities(char, catchupPkt);
         if (hasFreshFlightTelemetryThisStep) {
           if (catchupPkt.facingAngle !== undefined) {
@@ -474,6 +475,11 @@ export class ServerGameSimulation {
           char.heldObject.position.z = heldPos.z;
         }
         this.applyItemUse(char, Boolean((catchupPkt as any).isUsingItem), dt);
+      }
+
+      if (pkt && char.isDying) {
+        char.updateCharacter(dt, { x: 0, y: 0 }, false, null, this.arena, false, this.arena.entities, false);
+        continue;
       }
 
       if (pkt) {
@@ -846,6 +852,7 @@ export class ServerGameSimulation {
 
     // 4. Update all freebody objects & character-level gun cooldowns (object guns are updated inside bulletManager.update)
     for (const c of this.allCharacters) {
+      if (c.isDying) continue;
       c.gunModule?.update(dt, Boolean(c.isUsingItem));
     }
     for (const obj of this.objects) {
@@ -878,6 +885,7 @@ export class ServerGameSimulation {
     // 4c. Process Damage Aura emitters across all entities
     const allEntities = [...this.allCharacters, ...this.objects];
     for (const ent of allEntities) {
+      if ((ent as any).isDying) continue;
       if (ent.damageAuraModule && ent.damageAuraModule.enabled) {
         ent.damageAuraModule.update(dt, ent, this.arena);
       }

@@ -8,6 +8,7 @@ import { OnlineRoomClient } from "../src/network/OnlineRoomClient.js";
 import { OnlineSessionManager } from "../src/network/OnlineSessionManager.js";
 import { CollisionResolver } from "../src/engine/physics/CollisionResolver.js";
 import { DamageSolverModule } from "../src/engine/DamageSolverModule.js";
+import { DamageAuraModule } from "../src/engine/DamageAuraModule.js";
 import { Character } from "../src/character/Character.js";
 import { GameObject } from "../src/engine/GameObject.js";
 import { Arena } from "../src/engine/Arena.js";
@@ -2084,6 +2085,224 @@ async function runTest(): Promise<void> {
     assert(
       freezeOrReversalTicks === 0 && minClientDrain >= 15.0,
       `9H-4: Client Bird hover energy depleted smoothly every tick under 180ms RTT with zero freezes/reversals (freezeTicks=${freezeOrReversalTicks}, minClientDrain=${minClientDrain.toFixed(4)} J/tick)`
+    );
+  }
+
+  // 9I. No Character Reappears After Death Until Player Selects Next Character
+  {
+    // Prepare clean online state for Client A and Client B on live WebSocket server
+    sCharA.releaseAllGrabs(sim.arena);
+    sCharB.releaseAllGrabs(sim.arena);
+    clientA.sendSwitchCharacter("keyboard", "prefab_player", { x: 11.0, y: 11.0, z: 0 });
+    clientB.sendSwitchCharacter("keyboard", "prefab_player", { x: 14.0, y: 14.0, z: 0 });
+    await waitUntil(
+      () => !sCharA.isDying && !sCharB.isDying && sCharA.prefabId === "prefab_player" && sCharB.prefabId === "prefab_player",
+      1500,
+      "9I: switch both server players to Laser Goat"
+    );
+    sCharA.position.x = 11.0;
+    sCharA.position.y = 11.0;
+    sCharA.position.z = 0;
+
+    // Kill sCharA authoritatively on the server
+    sCharA.healthModule!.takeDamage(9999, sCharA.properties, {
+      id: "test_kill",
+      name: "💥",
+      type: "instant",
+      amount: 9999,
+      color: "#ef4444",
+      isHeal: false,
+      fromServer: true,
+    });
+
+    // Advance server while streaming stale alive telemetry from Client A
+    for (let t = 0; t < 25; t++) {
+      sim.step(1 / 60);
+      ServerCharacterSync.syncCharacterFromPacket(sim, {
+        id: clientA.clientId!,
+        x: 11.0 + t * 0.1,
+        y: 11.0,
+        z: 0,
+        vx: 5,
+        vy: 0,
+        isDying: false,
+      });
+    }
+
+    assert(
+      sCharA.isDying === true && (sCharA as any).isAwaitingCharacterSelect === true,
+      "9I-1: Dead server player stayed in isDying & isAwaitingCharacterSelect without auto-respawning"
+    );
+    assert(
+      sCharA.healthModule!.getCurrentHp(sCharA.properties) <= 0.001,
+      "9I-1b: Dead server player stayed at 0 HP even while stale telemetry arrived"
+    );
+
+    // Wait for Client B snapshot reporting Client A as isDying=true
+    await waitUntil(
+      () => Boolean(latestSnapB?.characters?.find((gc) => gc.id === clientA.clientId)?.isDying),
+      1500,
+      "9I-2: Client B received isDying=true snapshot for dead Client A"
+    );
+    const snapAOnB = latestSnapB!.characters!.find((gc) => gc.id === clientA.clientId)!;
+
+    // Verify Client B RemotePlayerNetReconciler & processDeathRespawnEvents keep remote A hidden/dying (no respawn!)
+    const testArenaB = new Arena(30, 30, 1.0);
+    const bInputMgr: any = {
+      isKeyboardActive: true,
+      gamepadSlots: new Map(),
+      devPanel: null,
+      canLockAim: null,
+      pollGamepadSlots: () => {},
+    };
+    const pmB = new PlayerManager({ arena: testArenaB, inputManager: bInputMgr });
+    const clearedEntitiesB: string[] = [];
+    const loopB: any = {
+      arena: testArenaB,
+      playerManager: pmB,
+      players: pmB.players,
+      allCharacters: pmB.allCharacters,
+      objects: [],
+      interpolator: { clearEntity: (id: string) => clearedEntitiesB.push(id) },
+      historyBuffer: { clear: () => {} },
+    };
+    RemotePlayerNetReconciler.syncRemoteCharacterState(loopB, snapAOnB);
+    loopB.allCharacters = pmB.allCharacters;
+    const remAOnB = pmB.remotePlayers.get(clientA.clientId!)!;
+    assert(remAOnB && remAOnB.isDying === true, "9I-3: Client B remote character for A is marked isDying=true");
+
+    LocalPlayerNetReconciler.processDeathRespawnEvents(loopB, clientB, new Set<string>(), [
+      {
+        eventId: `test-remote-death-9i-${Date.now()}`,
+        targetEntityId: clientA.clientId!,
+        tick: sim.currentTick,
+        respawnX: 22.5,
+        respawnY: 22.5,
+        respawnZ: 0,
+        maxHp: 115,
+      },
+    ]);
+    assert(
+      remAOnB.isDying === true && Math.hypot(remAOnB.position.x - 11.0, remAOnB.position.y - 11.0) < 0.5,
+      "9I-4: Client B processDeathRespawnEvents did NOT respawn dead remote Client A"
+    );
+
+    // Verify dead character is ignored by collisions, bullets, laser, melee, and damage aura
+    const probeArena = new Arena(30, 30, 1.0);
+    const deadLocal = prefabManager.get("prefab_player")!.instantiate({ x: 10.0, y: 10.0, z: 0 }, probeArena) as Character;
+    deadLocal.id = "dead_local_9i";
+    deadLocal.playerId = "dead_local_9i";
+    deadLocal.dieAndRespawn(probeArena);
+    assert(
+      deadLocal.isDying === true && (deadLocal as any).isAwaitingCharacterSelect === true,
+      "9I-5: Local player death stayed in isDying=true & isAwaitingCharacterSelect=true without reappearing"
+    );
+
+    // CollisionResolver skips dead character
+    const ramBall = new GameObject({
+      id: "ram_ball_9i",
+      name: "Ram",
+      position: { x: 10.1, y: 10.0, z: 0 },
+      velocity: { x: -20, y: 0 },
+      mass: 2.0,
+      colliderRadius: 0.4,
+    });
+    const deadBeforeX = deadLocal.position.x;
+    const ramBeforeVx = ramBall.velocity.x;
+    CollisionResolver.resolveEntityCollisions([deadLocal, ramBall], probeArena, 1 / 60, null, "dynamic");
+    assert(
+      deadLocal.position.x === deadBeforeX && ramBall.velocity.x === ramBeforeVx,
+      "9I-6: CollisionResolver completely skipped dead player character"
+    );
+
+    // BulletManager, Laser, Melee, DamageAura skip dead character
+    const testBm = new BulletManager();
+    testBm.spawnReplicatedBullet(
+      {
+        bulletId: "b_dead_9i",
+        tick: 1,
+        shooterId: "other_shooter",
+        x: 9.8,
+        y: 10.0,
+        z: 0.4,
+        vx: 30,
+        vy: 0,
+        vz: 0,
+        damage: 25,
+        bulletMass: 0.05,
+        bulletSpeed: 30,
+        color: "#38bdf8",
+      },
+      false
+    );
+    testBm.update(1 / 60, probeArena, [deadLocal], []);
+    assert(testBm.bullets.length === 1, "9I-7: BulletManager passed cleanly through dead character without hitting it");
+
+    const laserHitsOnDead = deadLocal.laserModule!.findIntersectingEntities(
+      { x: 8, y: 10, z: 0.5 },
+      { x: 12, y: 10, z: 0.5 },
+      0.5,
+      [deadLocal]
+    );
+    assert(laserHitsOnDead.length === 0, "9I-8: LaserModule skipped dead character during ray intersection");
+
+    const attackerLocal = prefabManager.get("prefab_player")!.instantiate({ x: 9.5, y: 10.0, z: 0 }, probeArena) as Character;
+    attackerLocal.meleeModule!.lastPunchTime = 0;
+    const meleeHitDead = attackerLocal.meleeModule!.executePunch(attackerLocal, 1, 0, [deadLocal], probeArena, 10000);
+    assert(
+      !meleeHitDead || meleeHitDead.hitTargets.length === 0,
+      "9I-9: MeleeModule skipped dead character"
+    );
+
+    const auraHolder = new GameObject({
+      id: "aura_holder_9i",
+      position: { x: 10.0, y: 10.0, z: 0 },
+      damageAuraModule: new DamageAuraModule({ damageRadius: 3.0, damageRate: 100, enabled: true }),
+    });
+    deadLocal.healthModule!.lastDamageTime = 0;
+    auraHolder.damageAuraModule!.update(1 / 60, auraHolder, [deadLocal]);
+    assert(
+      deadLocal.healthModule!.lastDamageTime === 0,
+      "9I-10: DamageAuraModule skipped dead character"
+    );
+
+    // Dummy still auto-respawns immediately on death
+    const dummyAuto = new Character({
+      id: "dummy_9i",
+      name: "Dummy 9I",
+      x: 15,
+      y: 15,
+      controllerType: "none",
+      role: "dummy",
+    });
+    dummyAuto.dieAndRespawn(probeArena, { x: 22.5, y: 22.5, z: 0 });
+    assert(
+      dummyAuto.isDying === false && dummyAuto.position.x === 22.5 && dummyAuto.position.y === 22.5,
+      "9I-11: Dummy character still auto-respawns immediately"
+    );
+
+    // Choosing next character via switch_character clears isDying and spawns newly selected prefab on server & remote client
+    clientA.sendSwitchCharacter("keyboard", "prefab_speed_ball", { x: 22.5, y: 7.5, z: 0 });
+    await waitUntil(
+      () => !sCharA.isDying && sCharA.prefabId === "prefab_speed_ball" && Math.hypot(sCharA.position.x - 22.5, sCharA.position.y - 7.5) < 0.25,
+      1500,
+      "9I-12: Server respawned Client A ONLY after switch_character selection"
+    );
+    await waitUntil(
+      () => {
+        const gc = latestSnapB?.characters?.find((c) => c.id === clientA.clientId);
+        return Boolean(gc && gc.isDying === false && gc.prefabId === "prefab_speed_ball");
+      },
+      1500,
+      "9I-13: Client B snapshot updated with Client A respawned prefab_speed_ball"
+    );
+    const snapAliveAOnB = latestSnapB!.characters!.find((gc) => gc.id === clientA.clientId)!;
+    RemotePlayerNetReconciler.syncRemoteCharacterState(loopB, snapAliveAOnB);
+    assert(
+      remAOnB.isDying === false &&
+        remAOnB.prefabId === "prefab_speed_ball" &&
+        Math.hypot(remAOnB.position.x - 22.5, remAOnB.position.y - 7.5) < 0.5,
+      `9I-14: Client B remote character for A respawned cleanly at chosen spawn (${remAOnB.position.x.toFixed(2)}, ${remAOnB.position.y.toFixed(2)})`
     );
   }
 

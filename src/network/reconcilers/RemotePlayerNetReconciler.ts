@@ -208,6 +208,8 @@ export class RemotePlayerNetReconciler {
    * Synchronize a remote player character (HP, laser debounce, melee punch sequence, heldObject).
    */
   public static syncRemoteCharacterState(gameLoop: GameLoop, c: GhostEntityState): void {
+    const prevRemChar = gameLoop.playerManager.remotePlayers.get(c.id);
+    const wasDying = Boolean(prevRemChar?.isDying);
     gameLoop.playerManager.syncRemoteCharacter(c);
     const remChar = gameLoop.playerManager.remotePlayers.get(c.id);
     if (!remChar) return;
@@ -221,7 +223,41 @@ export class RemotePlayerNetReconciler {
     if (c.isUsingItem !== undefined) {
       remChar.isUsingItem = Boolean(c.isUsingItem);
     }
-    if (c.isDying !== undefined) {
+    if (c.isDying) {
+      remChar.isDying = true;
+      remChar.isLaserAiming = false;
+      remChar.isLaserFiring = false;
+      if (remChar.laserModule) {
+        remChar.laserModule.isFiring = false;
+        remChar.laserModule.isAiming = false;
+      }
+      if (remChar.flightModule) {
+        remChar.flightModule.isActivelyFlying = false;
+      }
+      if (remChar.heldObject || remChar.grappledTarget || remChar.telekineticTarget) {
+        remChar.releaseAllGrabs(gameLoop.arena);
+      }
+      if (remChar.healthModule && c.currentHp !== undefined) {
+        remChar.healthModule.isServerAuthoritativeOnly = true;
+        remChar.healthModule.currentHpProp.set(0, remChar.properties);
+      }
+      return;
+    } else if (wasDying && c.isDying === false) {
+      remChar.isDying = false;
+      (remChar as any).isAwaitingRespawn = false;
+      if (remChar.playerId) gameLoop.interpolator.clearEntity(remChar.playerId);
+      if (remChar.serverCharId) gameLoop.interpolator.clearEntity(remChar.serverCharId);
+      gameLoop.interpolator.clearEntity(remChar.id);
+      if (c.x !== undefined && c.y !== undefined) {
+        remChar.position.x = c.x;
+        remChar.position.y = c.y;
+        remChar.position.z = c.z ?? 0;
+        remChar.velocity.x = c.vx ?? 0;
+        remChar.velocity.y = c.vy ?? 0;
+        if (remChar.hasVerticalVelocity) remChar.verticalVelocity = c.vz ?? 0;
+        remChar.supportingSurfaceHeight = c.surfaceZ ?? 0;
+      }
+    } else if (c.isDying !== undefined) {
       remChar.isDying = Boolean(c.isDying);
     }
     if (c.locomotionMode) {

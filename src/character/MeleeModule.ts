@@ -230,7 +230,7 @@ export class MeleeModule {
 
     for (const obj of potentialTargets) {
       if (obj === attacker) continue;
-      if ((obj as any).isDead) continue;
+      if ((obj as any).isDead || (obj as any).isDying) continue;
       // If object is being held by this attacker, don't punch it
       if (attacker.heldObject === obj) continue;
 

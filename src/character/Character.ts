@@ -942,6 +942,15 @@ export class Character extends GameObject {
       this.velocity.x = 0;
       this.velocity.y = 0;
       this.verticalVelocity = 0;
+      this.isLaserAiming = false;
+      this.isLaserFiring = false;
+      if (this.laserModule) {
+        this.laserModule.isAiming = false;
+        this.laserModule.isFiring = false;
+      }
+      if (this.flightModule) {
+        this.flightModule.isActivelyFlying = false;
+      }
       return;
     }
 
@@ -1253,6 +1262,16 @@ export class Character extends GameObject {
     if (this.isDying) return;
 
     this.releaseAllGrabs(_arena);
+    this.resetTransientControlState();
+    this.isLaserAiming = false;
+    this.isLaserFiring = false;
+    if (this.laserModule) {
+      this.laserModule.isAiming = false;
+      this.laserModule.isFiring = false;
+    }
+    if (this.flightModule) {
+      this.flightModule.isActivelyFlying = false;
+    }
     this.hasDiedAwaitingNewPickup = true;
     this.velocity = { x: 0, y: 0 };
     this.verticalVelocity = 0;
@@ -1261,15 +1280,58 @@ export class Character extends GameObject {
     this.originalThrower = null;
     this.knockbackUntilTime = 0;
 
-    // For active local players, delay 1.2s and open the Character Selection Window
-    const isLocalControlled =
-      !this.isDummy &&
-      this.controllerType === "local" &&
-      this.role !== "remote_player" &&
-      !(this as any).isRemotePlayer &&
-      !(this as any).isServerEntity;
-    if (isLocalControlled && typeof window !== "undefined") {
+    const isDummyChar = this.isDummy || this.controllerType === "none";
+    const isServerChar = Boolean((this as any).isServerEntity);
+    const isRemoteChar =
+      !isDummyChar &&
+      (this.role === "remote_player" ||
+        Boolean((this as any).isRemotePlayer) ||
+        this.controllerType === "remote");
+
+    // Authoritative server player characters stay dead (hidden & non-colliding) until the player
+    // chooses their next creature and sends switch_character. Only pre-select spawn for the event.
+    if (isServerChar && !isDummyChar) {
       this.isDying = true;
+      (this as any).isAwaitingCharacterSelect = true;
+      (this as any).isAwaitingRespawn = true;
+      if (this.healthModule) {
+        this.healthModule.currentHpProp.set(0, this.properties);
+      }
+      const picked = explicitPos ?? HealthModule.getRandomSpawnPosition({
+        excludeNearPos: { x: this.position.x, y: this.position.y },
+        existingEntities: _arena
+          ? ((_arena as any).entities || []).filter((e: any) => e !== this && !e.isDying)
+          : undefined,
+      });
+      const chosenSpawn = { x: picked.x, y: picked.y, z: picked.z ?? 0 };
+      if (this.healthModule?.onDeathRespawn) {
+        this.healthModule.onDeathRespawn(this, chosenSpawn);
+      }
+      return;
+    }
+
+    // Remote players on clients also stay dead until their owning player picks and spawns their next creature.
+    if (isRemoteChar) {
+      this.isDying = true;
+      (this as any).isAwaitingRespawn = true;
+      if (this.healthModule) {
+        this.healthModule.currentHpProp.set(0, this.properties);
+      }
+      return;
+    }
+
+    // Active local players stay hidden/disabled on death until they select their next character in the modal.
+    const isLocalControlled = !isDummyChar && this.controllerType === "local";
+    if (isLocalControlled) {
+      this.isDying = true;
+      (this as any).isAwaitingCharacterSelect = true;
+      if (this.healthModule) {
+        this.healthModule.currentHpProp.set(0, this.properties);
+      }
+      if (typeof window === "undefined") {
+        // Headless test environment: keep dead until explicit respawn selection is invoked
+        return;
+      }
       const persistentColor = this.playerColor || this.color;
       setTimeout(async () => {
         try {
@@ -1298,6 +1360,8 @@ export class Character extends GameObject {
                 this.playerColor = persistentColor;
               }
               this.isDying = false;
+              (this as any).isAwaitingCharacterSelect = false;
+              (this as any)._respawnChosenAtMs = performance.now();
               this.performRespawn(_arena, explicitPos);
               this.onRespawnPrefabSelected?.(chosenPrefabId, {
                 x: this.position.x,
@@ -1312,6 +1376,8 @@ export class Character extends GameObject {
             this.playerColor = persistentColor;
           }
           this.isDying = false;
+          (this as any).isAwaitingCharacterSelect = false;
+          (this as any)._respawnChosenAtMs = performance.now();
           this.performRespawn(_arena, explicitPos);
         }
       }, 1200);
@@ -1323,6 +1389,8 @@ export class Character extends GameObject {
 
   private performRespawn(_arena?: Arena, explicitPos?: { x: number; y: number; z?: number }): void {
     this.releaseAllGrabs(_arena);
+    this.isDying = false;
+    (this as any).isAwaitingCharacterSelect = false;
     this.hasDiedAwaitingNewPickup = true;
     (this as any)._justRespawnedSuppressGrab = true;
     if (this.playerColor) {
@@ -1346,7 +1414,9 @@ export class Character extends GameObject {
 
     const picked = explicitPos ?? HealthModule.getRandomSpawnPosition({
       excludeNearPos: { x: this.position.x, y: this.position.y },
-      existingEntities: _arena ? (_arena as any).entities : undefined,
+      existingEntities: _arena
+        ? ((_arena as any).entities || []).filter((e: any) => e !== this && !e.isDying)
+        : undefined,
     });
     const chosenSpawn = { x: picked.x, y: picked.y, z: picked.z ?? 0 };
 
