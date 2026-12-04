@@ -1,6 +1,6 @@
 {
-  "version": 508,
-  "lastSaved": "2026-12-03T08:57:28.395Z",
+  "version": 531,
+  "lastSaved": "2026-12-04T00:55:50.071Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -3038,7 +3038,61 @@
             "speedBoostEnabled": true,
             "speedBoostThreshold": 0.8,
             "speedBoostMultiplier": 2,
-            "showBoostCircle": true
+            "showBoostCircle": true,
+            "defaultAimMode": "rawVector",
+            "modeToggleTrigger": {
+              "code": "GamepadRS",
+              "requireCleanPress": true
+            },
+            "cursorPresets": [
+              {
+                "id": "cursor_default",
+                "name": "Default Stick Cursor",
+                "controlMode": "freeCursor",
+                "maxDistance": 0,
+                "followCharacter": false,
+                "speedBoostEnabled": true,
+                "speedBoostThreshold": 0.8,
+                "speedBoostMultiplier": 2,
+                "minCursorSpeed": 0,
+                "showBoostCircle": true
+              },
+              {
+                "id": "cursor_precision",
+                "name": "Precision Aim (Slow)",
+                "controlMode": "freeCursor",
+                "cursorSpeed": 25,
+                "maxDistance": 0,
+                "followCharacter": false,
+                "speedBoostEnabled": false,
+                "speedBoostThreshold": 0,
+                "speedBoostMultiplier": 0.6,
+                "minCursorSpeed": 10,
+                "showBoostCircle": false
+              }
+            ],
+            "rawVectorPresets": [
+              {
+                "id": "raw_full_view",
+                "name": "Full Screen Warped",
+                "mappingMode": "warpedViewport",
+                "clampMaxDistance": false,
+                "maxDistance": 0,
+                "minDistance": 0,
+                "responseCurve": 1
+              },
+              {
+                "id": "raw_clamped_close",
+                "name": "Clamped Range (6u)",
+                "mappingMode": "warpedViewport",
+                "clampMaxDistance": true,
+                "maxDistance": 4,
+                "minDistance": 0,
+                "responseCurve": 1
+              }
+            ],
+            "requireStickRecenterOnCursorSwitch": true,
+            "stickRecenterThreshold": 0.15
           },
           {
             "type": "jump",
@@ -3093,7 +3147,9 @@
             "consumeMode": "toggle",
             "fireWeapon": {
               "code": "GamepadRT"
-            }
+            },
+            "rawVectorPresetId": "raw_clamped_close",
+            "gunRawVectorPresetId": "raw_full_view"
           },
           {
             "type": "throw",
@@ -3132,7 +3188,11 @@
             "throwOverrideTrigger": {
               "code": "GamepadLT",
               "requireCleanPress": false
-            }
+            },
+            "aimInputModeOverride": "cursor",
+            "cursorPresetId": "cursor_precision",
+            "rawVectorPresetId": "raw_full_view",
+            "rawVectorReleaseTrigger": "throwButton"
           },
           {
             "type": "melee",
@@ -3163,7 +3223,8 @@
             "powerLevel": {
               "source": "none",
               "sensitivity": 1
-            }
+            },
+            "rawVectorPresetId": "raw_clamped_close"
           },
           {
             "type": "facing",
@@ -6409,7 +6470,61 @@
                 "speedBoostEnabled": true,
                 "speedBoostThreshold": 0.8,
                 "speedBoostMultiplier": 2,
-                "showBoostCircle": true
+                "showBoostCircle": true,
+                "defaultAimMode": "rawVector",
+                "modeToggleTrigger": {
+                  "code": "GamepadRS",
+                  "requireCleanPress": true
+                },
+                "cursorPresets": [
+                  {
+                    "id": "cursor_default",
+                    "name": "Default Stick Cursor",
+                    "controlMode": "freeCursor",
+                    "maxDistance": 0,
+                    "followCharacter": false,
+                    "speedBoostEnabled": true,
+                    "speedBoostThreshold": 0.8,
+                    "speedBoostMultiplier": 2,
+                    "minCursorSpeed": 0,
+                    "showBoostCircle": true
+                  },
+                  {
+                    "id": "cursor_precision",
+                    "name": "Precision Aim (Slow)",
+                    "controlMode": "freeCursor",
+                    "cursorSpeed": 25,
+                    "maxDistance": 0,
+                    "followCharacter": false,
+                    "speedBoostEnabled": false,
+                    "speedBoostThreshold": 0,
+                    "speedBoostMultiplier": 0.6,
+                    "minCursorSpeed": 10,
+                    "showBoostCircle": false
+                  }
+                ],
+                "rawVectorPresets": [
+                  {
+                    "id": "raw_full_view",
+                    "name": "Full Screen Warped",
+                    "mappingMode": "warpedViewport",
+                    "clampMaxDistance": false,
+                    "maxDistance": 0,
+                    "minDistance": 0,
+                    "responseCurve": 1
+                  },
+                  {
+                    "id": "raw_clamped_close",
+                    "name": "Clamped Range (6u)",
+                    "mappingMode": "warpedViewport",
+                    "clampMaxDistance": true,
+                    "maxDistance": 4,
+                    "minDistance": 0,
+                    "responseCurve": 1
+                  }
+                ],
+                "requireStickRecenterOnCursorSwitch": true,
+                "stickRecenterThreshold": 0.15
               },
               {
                 "type": "jump",
@@ -6464,7 +6579,9 @@
                 "consumeMode": "toggle",
                 "fireWeapon": {
                   "code": "GamepadRT"
-                }
+                },
+                "rawVectorPresetId": "raw_clamped_close",
+                "gunRawVectorPresetId": "raw_full_view"
               },
               {
                 "type": "throw",
@@ -6503,7 +6620,11 @@
                 "throwOverrideTrigger": {
                   "code": "GamepadLT",
                   "requireCleanPress": false
-                }
+                },
+                "aimInputModeOverride": "cursor",
+                "cursorPresetId": "cursor_precision",
+                "rawVectorPresetId": "raw_full_view",
+                "rawVectorReleaseTrigger": "throwButton"
               },
               {
                 "type": "melee",
@@ -6534,7 +6655,8 @@
                 "powerLevel": {
                   "source": "none",
                   "sensitivity": 1
-                }
+                },
+                "rawVectorPresetId": "raw_clamped_close"
               },
               {
                 "type": "facing",
@@ -9015,7 +9137,56 @@
               "modeToggleTrigger": {
                 "code": "GamepadRS",
                 "requireCleanPress": true
-              }
+              },
+              "cursorPresets": [
+                {
+                  "id": "cursor_default",
+                  "name": "Default Stick Cursor",
+                  "controlMode": "freeCursor",
+                  "maxDistance": 0,
+                  "followCharacter": false,
+                  "speedBoostEnabled": true,
+                  "speedBoostThreshold": 0.8,
+                  "speedBoostMultiplier": 2,
+                  "minCursorSpeed": 0,
+                  "showBoostCircle": true
+                },
+                {
+                  "id": "cursor_precision",
+                  "name": "Precision Aim (Slow)",
+                  "controlMode": "freeCursor",
+                  "cursorSpeed": 25,
+                  "maxDistance": 0,
+                  "followCharacter": false,
+                  "speedBoostEnabled": false,
+                  "speedBoostThreshold": 0,
+                  "speedBoostMultiplier": 0.6,
+                  "minCursorSpeed": 10,
+                  "showBoostCircle": false
+                }
+              ],
+              "rawVectorPresets": [
+                {
+                  "id": "raw_full_view",
+                  "name": "Full Screen Warped",
+                  "mappingMode": "warpedViewport",
+                  "clampMaxDistance": false,
+                  "maxDistance": 0,
+                  "minDistance": 0,
+                  "responseCurve": 1
+                },
+                {
+                  "id": "raw_clamped_close",
+                  "name": "Clamped Range (6u)",
+                  "mappingMode": "warpedViewport",
+                  "clampMaxDistance": true,
+                  "maxDistance": 4,
+                  "minDistance": 0,
+                  "responseCurve": 1
+                }
+              ],
+              "requireStickRecenterOnCursorSwitch": true,
+              "stickRecenterThreshold": 0.15
             },
             {
               "type": "jump",
@@ -9070,7 +9241,9 @@
               "consumeMode": "toggle",
               "fireWeapon": {
                 "code": "GamepadRT"
-              }
+              },
+              "rawVectorPresetId": "raw_clamped_close",
+              "gunRawVectorPresetId": "raw_full_view"
             },
             {
               "type": "throw",
@@ -9109,7 +9282,11 @@
               "throwOverrideTrigger": {
                 "code": "GamepadLT",
                 "requireCleanPress": false
-              }
+              },
+              "aimInputModeOverride": "cursor",
+              "cursorPresetId": "cursor_precision",
+              "rawVectorPresetId": "raw_full_view",
+              "rawVectorReleaseTrigger": "throwButton"
             },
             {
               "type": "melee",
@@ -9140,7 +9317,8 @@
               "powerLevel": {
                 "source": "none",
                 "sensitivity": 1
-              }
+              },
+              "rawVectorPresetId": "raw_clamped_close"
             },
             {
               "type": "facing",
@@ -20125,7 +20303,9 @@
                   "sensitivity": 0.005
                 },
                 "enableProximityCancel": true,
-                "cancelRadius": 1.5
+                "cancelRadius": 1.5,
+                "aimInputModeOverride": "cursor",
+                "cursorPresetId": "cursor_precision"
               }
             ],
             "hasCursorBlockMigrated": true
@@ -22737,7 +22917,9 @@
                 "sensitivity": 0.005
               },
               "enableProximityCancel": true,
-              "cancelRadius": 1.5
+              "cancelRadius": 1.5,
+              "aimInputModeOverride": "cursor",
+              "cursorPresetId": "cursor_precision"
             }
           ],
           "hasCursorBlockMigrated": true
@@ -25033,7 +25215,10 @@
                 "faceHeldObject": true,
                 "elevationMode": "fixedSurfaceOffset",
                 "floatHeight": 1.5,
-                "floatActivationMode": "hold"
+                "floatActivationMode": "hold",
+                "aimInputModeOverride": "cursor",
+                "objectAimModeOverride": "inherit",
+                "cursorPresetId": "cursor_precision"
               }
             ],
             "hasCursorBlockMigrated": true
@@ -27478,7 +27663,8 @@
               "floatHeight": 1.5,
               "floatActivationMode": "hold",
               "aimInputModeOverride": "cursor",
-              "objectAimModeOverride": "inherit"
+              "objectAimModeOverride": "inherit",
+              "cursorPresetId": "cursor_precision"
             }
           ],
           "hasCursorBlockMigrated": true
