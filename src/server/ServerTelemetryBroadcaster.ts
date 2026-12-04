@@ -33,7 +33,8 @@ export class ServerTelemetryBroadcaster {
     deathRespawnEvents?: import("../network/RelayClient.js").DeathRespawnEvent[],
     objectDeletionEvents?: import("../network/RelayClient.js").ObjectDeletionEvent[],
     prefabManagerInstance?: PrefabManager,
-    bulletShotEvents?: import("../network/RelayClient.js").BulletShotEvent[]
+    bulletShotEvents?: import("../network/RelayClient.js").BulletShotEvent[],
+    grappleStateEvents?: import("../network/RelayClient.js").GrappleStateEvent[]
   ): GhostSnapshot {
     const primaryChar = charactersMap.get("keyboard") || allCharacters[0];
     const targetPId = forPlayerId || (primaryChar ? primaryChar.playerId : "keyboard");
@@ -330,6 +331,7 @@ export class ServerTelemetryBroadcaster {
       deathRespawnEvents: deathRespawnEvents && deathRespawnEvents.length > 0 ? [...deathRespawnEvents] : undefined,
       objectDeletionEvents: objectDeletionEvents && objectDeletionEvents.length > 0 ? [...objectDeletionEvents] : undefined,
       bulletShotEvents: bulletShotEvents && bulletShotEvents.length > 0 ? [...bulletShotEvents] : undefined,
+      grappleStateEvents: grappleStateEvents && grappleStateEvents.length > 0 ? [...grappleStateEvents] : undefined,
       clockSync,
     };
   }

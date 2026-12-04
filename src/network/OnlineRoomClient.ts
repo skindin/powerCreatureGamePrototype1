@@ -40,6 +40,7 @@ export class OnlineRoomClient {
   public unacknowledgedObjectDeletionAcks = new Set<string>();
   public unacknowledgedConsumedObjectIds = new Set<string>();
   public unacknowledgedDeathRespawnAcks = new Set<string>();
+  public unacknowledgedGrappleAcks = new Set<string>();
   public latestGhostSnapshot: GhostSnapshot | null = null;
   public localPlayers = new Map<string, { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number } }>();
   public lastServerMessageTime: number = 0;
@@ -58,6 +59,7 @@ export class OnlineRoomClient {
   public onPlayerLeft?: (charId: string) => void;
   public onSnapshotReceived?: (snapshot: GhostSnapshot) => void;
   public onContestedGrabEvents?: (events: import("../server/ContestedGrabArbiter.js").ContestedGrabResult[]) => void;
+  public onGrappleStateEvents?: (events: import("./RelayClient.js").GrappleStateEvent[]) => void;
   public onGrabResult?: (result: {
     type: string;
     targetObjectId: string;
@@ -283,6 +285,21 @@ export class OnlineRoomClient {
             return;
           }
 
+          if (msg.type === "reliable_action_ack") {
+            if (Array.isArray(msg.actionIds)) {
+              this.acknowledgeActions(msg.actionIds);
+              this.notifyStats();
+            }
+            return;
+          }
+
+          if (msg.type === "grapple_state_event") {
+            if (msg.event) {
+              this.onGrappleStateEvents?.([msg.event]);
+            }
+            return;
+          }
+
           if (msg.type === "pc_server_snapshot") {
             if (typeof msg.playerCount === "number") {
               this.playerCount = msg.playerCount;
@@ -308,6 +325,20 @@ export class OnlineRoomClient {
                   this.unacknowledgedObjectDeletionAcks.add(ev.eventId);
                   this.unacknowledgedConsumedObjectIds.delete(ev.objectId);
                 }
+              }
+
+              const activeGrappleIds = new Set<string>(
+                Array.isArray(msg.snapshot.grappleStateEvents)
+                  ? msg.snapshot.grappleStateEvents.map((e: any) => e.eventId)
+                  : []
+              );
+              for (const ackId of Array.from(this.unacknowledgedGrappleAcks)) {
+                if (!activeGrappleIds.has(ackId)) {
+                  this.unacknowledgedGrappleAcks.delete(ackId);
+                }
+              }
+              if (Array.isArray(msg.snapshot.grappleStateEvents) && msg.snapshot.grappleStateEvents.length > 0) {
+                this.onGrappleStateEvents?.(msg.snapshot.grappleStateEvents);
               }
 
               // Death respawn events are processed by OnlineSessionManager which snaps the local/remote character,
@@ -366,6 +397,7 @@ export class OnlineRoomClient {
       this.ws = null;
     }
     this.localPlayers.clear();
+    this.unacknowledgedGrappleAcks.clear();
     this.clientId = null;
     this.status = "disconnected";
     this.notifyStats();
@@ -636,6 +668,10 @@ export class OnlineRoomClient {
         ? Array.from(this.unacknowledgedDeathRespawnAcks.values())
         : undefined;
 
+      const ackGrappleEventIds = this.unacknowledgedGrappleAcks.size > 0
+        ? Array.from(this.unacknowledgedGrappleAcks.values())
+        : undefined;
+
       this.ws.send(JSON.stringify({
         type: "player_input",
         localPlayerId,
@@ -648,6 +684,7 @@ export class OnlineRoomClient {
         ackContestedEventIds,
         ackObjectDeletionEventIds,
         ackDeathRespawnEventIds,
+        ackGrappleEventIds,
       }));
     } catch (err) {
       const nowMs = Date.now();
@@ -661,6 +698,21 @@ export class OnlineRoomClient {
   public acknowledgeDeathRespawn(eventId: string): void {
     if (eventId) {
       this.unacknowledgedDeathRespawnAcks.add(eventId);
+    }
+  }
+
+  public acknowledgeGrappleEvent(eventId: string): void {
+    if (!eventId) return;
+    this.unacknowledgedGrappleAcks.add(eventId);
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({
+          type: "grapple_state_ack",
+          clientId: this.clientId,
+          serverCharId: this.getServerCharId("keyboard"),
+          eventIds: [eventId],
+        }));
+      } catch (_) {}
     }
   }
 

@@ -12,7 +12,7 @@ import type { ServerGameSimulation } from "../ServerGameSimulation.js";
 import { Character } from "../../character/Character.js";
 import type { GameObject } from "../../engine/GameObject.js";
 import type { PlayerInputPacket } from "../../engine/physics/StateHistoryBuffer.js";
-import type { DeathRespawnEvent, ObjectDeletionEvent } from "../../network/RelayClient.js";
+import type { DeathRespawnEvent, ObjectDeletionEvent, GrappleStateEvent } from "../../network/RelayClient.js";
 import { ContestedGrabArbiter, ContestedGrabResult } from "../ContestedGrabArbiter.js";
 import { GrabIntentArbiter } from "../../character/capabilities/GrabIntentArbiter.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
@@ -349,6 +349,131 @@ export class ServerEventQueueManager {
         active.push(record.event);
       }
     }
+    return active;
+  }
+
+  /**
+   * Detects authoritative grapple connect/disconnect transitions and queues reliable
+   * priority GrappleStateEvents that are retransmitted until every recipient acknowledges.
+   */
+  public static syncGrappleTransitions(sim: ServerGameSimulation): void {
+    const resolveNetId = (ent: GameObject | null | undefined): string | null => {
+      if (!ent) return null;
+      if (ent instanceof Character) {
+        return ent.playerId || (ent as any).serverCharId || ent.id || null;
+      }
+      return ent.id ?? null;
+    };
+
+    const emitEvent = (action: "connect" | "disconnect", grapplerId: string, targetId: string): void => {
+      const seq = ++sim.nextGrappleEventSeq;
+      const eventId = `grapple_${action}_${seq}_${sim.currentTick}`;
+      const event: GrappleStateEvent = {
+        eventId,
+        seq,
+        action,
+        grapplerId,
+        targetId,
+        tick: sim.currentTick,
+      };
+      sim.pendingGrappleEvents.set(eventId, {
+        event,
+        createdTick: sim.currentTick,
+        acks: new Set<string>(),
+        lastPushMs: performance.now(),
+      });
+      sim.onGrappleStateEvent?.(event);
+    };
+
+    const currentCharIds = new Set<string>();
+    for (const char of sim.allCharacters) {
+      const charId = resolveNetId(char);
+      if (!charId) continue;
+      currentCharIds.add(charId);
+
+      const curTargetId = char.grappledTarget ? resolveNetId(char.grappledTarget) : null;
+      const prevTargetId = sim.lastSyncedGrappleByChar.get(charId) ?? null;
+      if (prevTargetId !== curTargetId) {
+        if (prevTargetId !== null) {
+          emitEvent("disconnect", charId, prevTargetId);
+        }
+        if (curTargetId !== null) {
+          emitEvent("connect", charId, curTargetId);
+        }
+        sim.lastSyncedGrappleByChar.set(charId, curTargetId);
+      }
+    }
+
+    for (const [charId, prevTargetId] of Array.from(sim.lastSyncedGrappleByChar.entries())) {
+      if (!currentCharIds.has(charId)) {
+        if (prevTargetId !== null) {
+          emitEvent("disconnect", charId, prevTargetId);
+        }
+        sim.lastSyncedGrappleByChar.delete(charId);
+      }
+    }
+  }
+
+  /**
+   * Records a recipient client ACK for grapple connect/disconnect events and clears
+   * any event once all currently connected clients have acknowledged receipt.
+   */
+  public static acknowledgeGrappleEvents(
+    sim: ServerGameSimulation,
+    clientIdOrCharId: string,
+    eventIds: string[]
+  ): void {
+    if (!eventIds || !Array.isArray(eventIds) || eventIds.length === 0) return;
+
+    const rootId = clientIdOrCharId.includes(":") ? clientIdOrCharId.split(":")[0] : clientIdOrCharId;
+    const activeClientRoots = new Set<string>();
+    for (const charKey of sim.characters.keys()) {
+      if (charKey === "dummy-1") continue;
+      activeClientRoots.add(charKey.includes(":") ? charKey.split(":")[0] : charKey);
+    }
+
+    for (const id of eventIds) {
+      const pending = sim.pendingGrappleEvents.get(id);
+      if (!pending) continue;
+      pending.acks.add(clientIdOrCharId);
+      pending.acks.add(rootId);
+
+      const allAcked =
+        activeClientRoots.size === 0 ||
+        Array.from(activeClientRoots).every((cRoot) => pending.acks.has(cRoot));
+      if (allAcked) {
+        sim.pendingGrappleEvents.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Returns active unacknowledged grapple connect/disconnect events for a recipient client.
+   */
+  public static getActiveGrappleEvents(
+    sim: ServerGameSimulation,
+    forClientId?: string
+  ): GrappleStateEvent[] {
+    const active: GrappleStateEvent[] = [];
+    const nowTick = sim.currentTick;
+    const recipientRoot = forClientId
+      ? (forClientId.includes(":") ? forClientId.split(":")[0] : forClientId)
+      : undefined;
+
+    for (const [id, record] of sim.pendingGrappleEvents.entries()) {
+      if (nowTick - record.createdTick > 300) {
+        sim.pendingGrappleEvents.delete(id);
+        continue;
+      }
+      if (
+        (forClientId && record.acks.has(forClientId)) ||
+        (recipientRoot && record.acks.has(recipientRoot))
+      ) {
+        continue;
+      }
+      active.push(record.event);
+    }
+    active.sort((a, b) => a.seq - b.seq);
     return active;
   }
 }

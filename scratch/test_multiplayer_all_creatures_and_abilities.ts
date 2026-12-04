@@ -1717,6 +1717,113 @@ async function runTest(): Promise<void> {
     "9E-3: Normal deceleration near wall dealt zero false wall damage"
   );
 
+  // 9F. Priority Reliable Grapple Connect & Disconnect (Retransmitted Until Recipient ACKs)
+  clientA.sendSwitchCharacter("keyboard", "prefab_player", { x: 5.0, y: 20.5, z: 0 });
+  await waitUntil(() => sCharA.prefabId === "prefab_player", 1500, "switch A back to prefab_player for 9F grapple event test");
+  sCharA.releaseAllGrabs(sim.arena);
+  sCharB.releaseAllGrabs(sim.arena);
+  sim.syncGrappleTransitions();
+  sim.pendingGrappleEvents.clear();
+  sCharA.position.x = 5.0;
+  sCharA.position.y = 20.5;
+  sCharA.position.z = 0;
+  sCharB.position.x = 6.0;
+  sCharB.position.y = 20.5;
+  sCharB.position.z = 0;
+
+  const prevOnGrappleA = clientA.onGrappleStateEvents;
+  const prevOnGrappleB = clientB.onGrappleStateEvents;
+  let allowAckB = false;
+  const recvCountsA = new Map<string, number>();
+  const recvCountsB = new Map<string, number>();
+  let firstConnectEvB: any = null;
+  let firstDisconnectEvB: any = null;
+
+  clientA.onGrappleStateEvents = (events) => {
+    for (const ev of events) {
+      recvCountsA.set(ev.eventId, (recvCountsA.get(ev.eventId) ?? 0) + 1);
+      clientA.acknowledgeGrappleEvent(ev.eventId);
+    }
+  };
+  clientB.onGrappleStateEvents = (events) => {
+    for (const ev of events) {
+      recvCountsB.set(ev.eventId, (recvCountsB.get(ev.eventId) ?? 0) + 1);
+      if (ev.action === "connect" && !firstConnectEvB) firstConnectEvB = ev;
+      if (ev.action === "disconnect" && !firstDisconnectEvB) firstDisconnectEvB = ev;
+      if (allowAckB) {
+        clientB.acknowledgeGrappleEvent(ev.eventId);
+      }
+    }
+  };
+
+  // Trigger authoritative grapple connect on server
+  assert(sCharA.grappleModule!.grapple(sCharA, sCharB), "9F: Server attached grapple from A to B");
+  sim.syncGrappleTransitions();
+
+  await waitUntil(() => firstConnectEvB !== null, 1500, "9F: Client B received priority grapple connect event");
+  await waitUntil(
+    () => (recvCountsB.get(firstConnectEvB.eventId) ?? 0) >= 2,
+    1500,
+    "9F: Server retransmitted unacknowledged grapple connect event to Client B"
+  );
+  assert(
+    sim.pendingGrappleEvents.has(firstConnectEvB.eventId),
+    "9F: Server retained connect event while Client B had not yet acknowledged"
+  );
+  await waitUntil(
+    () => Boolean(sim.pendingGrappleEvents.get(firstConnectEvB.eventId)?.acks.has(clientA.clientId!)),
+    1500,
+    "9F: Server recorded Client A acknowledgment for grapple connect event"
+  );
+  allowAckB = true;
+  clientB.acknowledgeGrappleEvent(firstConnectEvB.eventId);
+  await waitUntil(
+    () => !sim.pendingGrappleEvents.has(firstConnectEvB.eventId),
+    1500,
+    "9F: Server cleared grapple connect event after all recipients acknowledged"
+  );
+
+  // Trigger authoritative grapple disconnect on server while Client B again withholds ACK initially
+  allowAckB = false;
+  GrappleCapability.releaseGrapple(sCharA);
+  sim.syncGrappleTransitions();
+
+  await waitUntil(() => firstDisconnectEvB !== null, 1500, "9F: Client B received priority grapple disconnect event");
+  await waitUntil(
+    () => (recvCountsB.get(firstDisconnectEvB.eventId) ?? 0) >= 2,
+    1500,
+    "9F: Server retransmitted unacknowledged grapple disconnect event to Client B"
+  );
+  assert(
+    sim.pendingGrappleEvents.has(firstDisconnectEvB.eventId),
+    "9F: Server retained disconnect event while Client B had not yet acknowledged"
+  );
+  allowAckB = true;
+  clientB.acknowledgeGrappleEvent(firstDisconnectEvB.eventId);
+  await waitUntil(
+    () => !sim.pendingGrappleEvents.has(firstDisconnectEvB.eventId),
+    1500,
+    "9F: Server cleared grapple disconnect event after all recipients acknowledged"
+  );
+
+  // Client -> Server reliable grapple_release priority action receives immediate ACK
+  clientA.queueReliableAction({
+    actionId: `test-grapple-release-${Date.now()}`,
+    type: "grapple_release" as any,
+    tick: sim.currentTick,
+    timestamp: performance.now(),
+    playerId: clientA.clientId!,
+    targetObjectId: clientB.clientId!,
+  });
+  await waitUntil(
+    () => clientA.unacknowledgedActions.size === 0,
+    1500,
+    "9F: Client A received immediate priority reliable_action_ack for grapple_release"
+  );
+
+  clientA.onGrappleStateEvents = prevOnGrappleA;
+  clientB.onGrappleStateEvents = prevOnGrappleB;
+
   // Clean shutdown
   clientA.disconnect();
   clientB.disconnect();

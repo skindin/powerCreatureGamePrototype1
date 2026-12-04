@@ -5,7 +5,7 @@ import { CollisionResolver } from "../engine/physics/CollisionResolver.js";
 import { IslandManager } from "../engine/physics/IslandManager.js";
 import { SnapshotManager, WorldSnapshot } from "../engine/physics/Snapshot.js";
 import { PlayerInputPacket, ReliableActionCommand } from "../engine/physics/StateHistoryBuffer.js";
-import { GhostSnapshot, GhostEntityState, DeathRespawnEvent, ObjectDeletionEvent, BulletShotEvent } from "../network/RelayClient.js";
+import { GhostSnapshot, GhostEntityState, DeathRespawnEvent, ObjectDeletionEvent, BulletShotEvent, GrappleStateEvent } from "../network/RelayClient.js";
 import { BulletManager } from "../engine/bullet/BulletManager.js";
 import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
 import { GrappleCapability } from "../character/capabilities/GrappleCapability.js";
@@ -91,8 +91,17 @@ export class ServerGameSimulation {
   public bulletManager: BulletManager = new BulletManager();
   public recentBulletShotEvents: Array<{ event: BulletShotEvent; createdTick: number }> = [];
 
+  // Authoritative grapple connect/disconnect priority reliable event queue
+  public pendingGrappleEvents: Map<
+    string,
+    { event: GrappleStateEvent; createdTick: number; acks: Set<string>; lastPushMs: number }
+  > = new Map();
+  public lastSyncedGrappleByChar: Map<string, string | null> = new Map();
+  public nextGrappleEventSeq: number = 0;
+
   // Authoritative grab result priority broadcast callback
   public onGrabResult?: (result: any) => void;
+  public onGrappleStateEvent?: (event: GrappleStateEvent) => void;
 
   constructor(config?: ServerSimConfig) {
     const width = config?.arenaWidth ?? 20;
@@ -200,12 +209,14 @@ export class ServerGameSimulation {
   }
 
   public processReliableActions(actions: ReliableActionCommand[]): string[] {
-    return ServerReliableActionProcessor.processReliableActions(
+    const acked = ServerReliableActionProcessor.processReliableActions(
       this,
       actions,
       this.processedActionIds,
       this.recentAckedActionIds
     );
+    this.syncGrappleTransitions();
+    return acked;
   }
 
   public getRecentAckedActionIds(): string[] {
@@ -236,6 +247,18 @@ export class ServerGameSimulation {
 
   public triggerObjectDeletion(objectId: string): void {
     ServerEventQueueManager.triggerObjectDeletion(this, objectId);
+  }
+
+  public syncGrappleTransitions(): void {
+    ServerEventQueueManager.syncGrappleTransitions(this);
+  }
+
+  public acknowledgeGrappleEvents(clientIdOrCharId: string, eventIds: string[]): void {
+    ServerEventQueueManager.acknowledgeGrappleEvents(this, clientIdOrCharId, eventIds);
+  }
+
+  public getActiveGrappleEvents(forClientId?: string): GrappleStateEvent[] {
+    return ServerEventQueueManager.getActiveGrappleEvents(this, forClientId);
   }
 
   public acknowledgeObjectDeletionEvents(clientCharId: string, eventIds: string[]): void {
@@ -874,7 +897,10 @@ export class ServerGameSimulation {
     // 6. Update physical islands of influence & sleeping bodies
     this.islandManager.updateIslands(this.allCharacters, this.objects, this.currentTick, this.arena);
 
-    // 6b. Phase 6.1: Periodic Server Buffer Depth Measurement & Clock Sync Evaluation
+    // 6b. Sync authoritative grapple connect/disconnect priority transitions
+    this.syncGrappleTransitions();
+
+    // 6c. Phase 6.1: Periodic Server Buffer Depth Measurement & Clock Sync Evaluation
     if (this.currentTick % this.clockSyncCheckInterval === 0) {
       this.evaluateClockSync();
     }
@@ -902,7 +928,8 @@ export class ServerGameSimulation {
       this.getActiveDeathRespawnEvents(),
       this.getActiveObjectDeletionEvents(),
       this.prefabManager,
-      this.getActiveBulletShotEvents()
+      this.getActiveBulletShotEvents(),
+      this.getActiveGrappleEvents(forPlayerId)
     );
   }
 }

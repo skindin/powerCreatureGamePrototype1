@@ -126,6 +126,15 @@ export interface DeathRespawnEvent {
   maxHp: number;
 }
 
+export interface GrappleStateEvent {
+  eventId: string;
+  seq: number;
+  action: "connect" | "disconnect";
+  grapplerId: string;
+  targetId: string;
+  tick: number;
+}
+
 import { ClockSyncPacket } from "../server/ServerJitterBuffer.js";
 import {
   AuthoritativeWorldSnapshot,
@@ -147,6 +156,7 @@ export interface GhostSnapshot {
   deathRespawnEvents?: DeathRespawnEvent[];
   objectDeletionEvents?: ObjectDeletionEvent[];
   bulletShotEvents?: BulletShotEvent[];
+  grappleStateEvents?: GrappleStateEvent[];
   clockSync?: ClockSyncPacket;
   worldSnapshot?: AuthoritativeWorldSnapshot;
 }

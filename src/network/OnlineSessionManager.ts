@@ -3,7 +3,7 @@ import type { GameLoop } from "../engine/GameLoop.js";
 import { Character } from "../character/Character.js";
 import type { GameObject } from "../engine/GameObject.js";
 import type { PlayerInputPacket } from "../engine/physics/StateHistoryBuffer.js";
-import type { GhostSnapshot } from "./RelayClient.js";
+import type { GhostSnapshot, GrappleStateEvent } from "./RelayClient.js";
 import { OnlineHudController } from "./OnlineHudController.js";
 import { LocalPlayerNetReconciler } from "./reconcilers/LocalPlayerNetReconciler.js";
 import { RemotePlayerNetReconciler } from "./reconcilers/RemotePlayerNetReconciler.js";
@@ -48,6 +48,8 @@ export class OnlineSessionManager {
   private spawnAlignedPlayerIds: Set<string> = new Set<string>();
   private processedDeathRespawnEventIds: Set<string> = new Set<string>();
   private processedBulletIds: Set<string> = new Set<string>();
+  private processedGrappleEventIds: Set<string> = new Set<string>();
+  private latestGrappleSeqByGrappler: Map<string, number> = new Map<string, number>();
 
   constructor(client: OnlineRoomClient, dom: OnlineSessionDOMElements) {
     this.client = client;
@@ -80,6 +82,8 @@ export class OnlineSessionManager {
    */
   public connect(): void {
     this.spawnAlignedPlayerIds.clear();
+    this.processedGrappleEventIds.clear();
+    this.latestGrappleSeqByGrappler.clear();
     this.client.localPlayers.clear();
     if (this.gameLoop?.playerManager) {
       this.gameLoop.playerManager.isOnlineMode = true;
@@ -133,6 +137,8 @@ export class OnlineSessionManager {
   public disconnect(): void {
     this.spawnAlignedPlayerIds.clear();
     this.processedDeathRespawnEventIds.clear();
+    this.processedGrappleEventIds.clear();
+    this.latestGrappleSeqByGrappler.clear();
     if (this.gameLoop?.playerManager) {
       this.gameLoop.playerManager.isOnlineMode = false;
     }
@@ -338,6 +344,12 @@ export class OnlineSessionManager {
     this.client.onGrabResult = (result) => {
       if (this.gameLoop && this.gameLoop.activeMode === "online") {
         this.handleGrabResult(result);
+      }
+    };
+
+    this.client.onGrappleStateEvents = (events) => {
+      if (this.gameLoop && this.gameLoop.activeMode === "online") {
+        this.handleGrappleStateEvents(events);
       }
     };
 
@@ -692,6 +704,70 @@ export class OnlineSessionManager {
       }
       if (matchesLeft(ch.telekineticTarget)) {
         TelekinesisCapability.releaseTarget(ch);
+      }
+    }
+  }
+
+  private handleGrappleStateEvents(events: GrappleStateEvent[]): void {
+    if (!this.gameLoop || !Array.isArray(events) || events.length === 0) return;
+    const sorted = [...events].sort((a, b) => a.seq - b.seq);
+
+    for (const ev of sorted) {
+      // Acknowledge every received grapple event immediately so server stops retransmitting
+      this.client.acknowledgeGrappleEvent(ev.eventId);
+
+      if (this.processedGrappleEventIds.has(ev.eventId)) {
+        continue;
+      }
+      this.processedGrappleEventIds.add(ev.eventId);
+      if (this.processedGrappleEventIds.size > 500) {
+        const oldest = this.processedGrappleEventIds.values().next().value;
+        if (oldest) this.processedGrappleEventIds.delete(oldest);
+      }
+
+      const prevSeq = this.latestGrappleSeqByGrappler.get(ev.grapplerId) ?? 0;
+      if (ev.seq < prevSeq) {
+        continue;
+      }
+      this.latestGrappleSeqByGrappler.set(ev.grapplerId, ev.seq);
+
+      const grapplerEnt = this.findEntityById(ev.grapplerId);
+      const grappler = grapplerEnt instanceof Character ? grapplerEnt : null;
+      const target = this.findEntityById(ev.targetId);
+
+      if (ev.action === "connect") {
+        if (grappler && target) {
+          if (grappler.grappledTarget && grappler.grappledTarget !== target) {
+            GrappleCapability.releaseGrapple(grappler);
+          }
+          if (grappler.grappledTarget !== target) {
+            if (grappler.grappleModule) {
+              grappler.grappleModule.grapple(grappler, target);
+            }
+            if (grappler.grappledTarget !== target) {
+              grappler.grappledTarget = target;
+              (target as any).grappledBy = grappler;
+              (grappler as any)._grappleAttachedAtMs = performance.now();
+              grappler.hasDiedAwaitingNewPickup = false;
+            }
+          }
+        }
+      } else if (ev.action === "disconnect") {
+        if (grappler) {
+          GrappleCapability.releaseGrapple(grappler);
+          (grappler as any)._grappleAttachedAtMs = 0;
+        }
+        if (target && (target as any).grappledBy) {
+          const curBy = (target as any).grappledBy;
+          const matchesGrappler =
+            curBy === grappler ||
+            curBy.id === ev.grapplerId ||
+            curBy.playerId === ev.grapplerId ||
+            curBy.serverCharId === ev.grapplerId;
+          if (matchesGrappler) {
+            (target as any).grappledBy = null;
+          }
+        }
       }
     }
   }

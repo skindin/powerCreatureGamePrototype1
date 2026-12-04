@@ -67,6 +67,9 @@ export class UniversalRoomManager {
     this.simulation.onGrabResult = (result) => {
       this.broadcastMessage(result);
     };
+    this.simulation.onGrappleStateEvent = (event) => {
+      this.broadcastMessage({ type: "grapple_state_event", event });
+    };
     this.loadInitialWorldConfig();
   }
 
@@ -223,6 +226,7 @@ export class UniversalRoomManager {
 
       // Broadcast authoritative state at 60Hz to all connected clients
       this.broadcastSnapshot();
+      this.retransmitPendingGrappleEvents();
     }
   }
 
@@ -261,6 +265,29 @@ export class UniversalRoomManager {
         try {
           client.ws.send(payload);
         } catch (_) { }
+      }
+    }
+  }
+
+  private retransmitPendingGrappleEvents(): void {
+    if (this.simulation.pendingGrappleEvents.size === 0 || this.clients.size === 0) return;
+    const now = performance.now();
+    const connectedIds = Array.from(this.clients.keys());
+    for (const [id, record] of this.simulation.pendingGrappleEvents.entries()) {
+      if (connectedIds.every((cId) => record.acks.has(cId))) {
+        this.simulation.pendingGrappleEvents.delete(id);
+        continue;
+      }
+      if (now - record.lastPushMs >= 50) {
+        const payload = JSON.stringify({ type: "grapple_state_event", event: record.event });
+        for (const [clientId, client] of this.clients.entries()) {
+          if (!record.acks.has(clientId) && client.ws.readyState === WebSocket.OPEN) {
+            try {
+              client.ws.send(payload);
+            } catch (_) {}
+          }
+        }
+        record.lastPushMs = now;
       }
     }
   }
@@ -406,6 +433,7 @@ export class UniversalRoomManager {
       grabMode: mode,
     };
     this.broadcastMessage(resultMsg);
+    this.simulation.syncGrappleTransitions();
   }
 
   public allocatePlayerNumber(): number {
@@ -474,6 +502,8 @@ export class UniversalRoomManager {
     this.simulation.bulletManager.clear();
     this.simulation.recentBulletShotEvents = [];
     this.simulation.jitterBuffer.clear();
+    this.simulation.pendingGrappleEvents.clear();
+    this.simulation.lastSyncedGrappleByChar.clear();
     this.simulation.arena.entities = [];
     this.accumulator = 0;
     this.needsMapReload = true;
@@ -661,6 +691,7 @@ export class UniversalRoomManager {
         } catch (_) { }
       }
     }
+    this.simulation.syncGrappleTransitions();
     this.broadcastSnapshot();
   }
 
@@ -935,6 +966,11 @@ export class UniversalRoomManager {
             this.simulation.acknowledgeObjectDeletionEvents(serverCharId, data.ackObjectDeletionEventIds);
           }
 
+          // Process priority grapple connect/disconnect acknowledgments from client
+          if (Array.isArray(data.ackGrappleEventIds) && data.ackGrappleEventIds.length > 0) {
+            this.simulation.acknowledgeGrappleEvents(clientId, data.ackGrappleEventIds);
+          }
+
           // Process reliable actions FIRST before syncCharacterFromPacket clears heldObject
           if (Array.isArray(data.reliableActions) && data.reliableActions.length > 0) {
             for (const act of data.reliableActions) {
@@ -1006,6 +1042,17 @@ export class UniversalRoomManager {
           return;
         }
 
+        if (data.type === "grapple_state_ack") {
+          const eventIds = Array.isArray(data.eventIds) ? data.eventIds : (data.eventId ? [data.eventId] : []);
+          if (eventIds.length > 0) {
+            this.simulation.acknowledgeGrappleEvents(clientId, eventIds);
+            if (data.serverCharId && data.serverCharId !== clientId) {
+              this.simulation.acknowledgeGrappleEvents(data.serverCharId, eventIds);
+            }
+          }
+          return;
+        }
+
         if (data.type === "reliable_action" && data.action) {
           const localPlayerId = data.localPlayerId || "keyboard";
           const charEntry = client.characters.get(localPlayerId);
@@ -1013,7 +1060,15 @@ export class UniversalRoomManager {
 
           const act = data.action as ReliableActionCommand;
           act.playerId = this.resolveActionPlayerId(client, act, fallbackServerCharId);
-          this.simulation.processReliableActions([act]);
+          const ackedIds = this.simulation.processReliableActions([act]);
+          if (ackedIds.length > 0 && ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(JSON.stringify({
+                type: "reliable_action_ack",
+                actionIds: ackedIds,
+              }));
+            } catch (_) {}
+          }
           return;
         }
 
@@ -1100,6 +1155,7 @@ export class UniversalRoomManager {
     if (this.clients.size === 0) {
       this.trashMapMemory();
     } else {
+      this.simulation.syncGrappleTransitions();
       // Notify all remaining clients immediately that these characters have left
       const leftPayload = JSON.stringify({
         type: "player_left",
