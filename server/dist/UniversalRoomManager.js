@@ -5203,11 +5203,11 @@ class LaserModule {
    * Computes the horizontal laser ray on the character's current elevation plane,
    * projecting the cursor screen Y onto that plane and ignoring walls at or below startZ.
    */
-  calculateLaserRay(character, targetScreenX, targetScreenY, arena2, hoverScale = 0) {
+  calculateLaserRay(character, targetScreenX, targetScreenY, arena2, hoverScale) {
     const startZ = character.position.z;
     const startX = character.position.x;
     const startY = character.position.y;
-    const scale = hoverScale > 0 ? hoverScale : arena2.visualAltitudeScale ?? 0.5;
+    const scale = hoverScale !== void 0 ? hoverScale : arena2.visualAltitudeScale ?? 0.5;
     const targetX = targetScreenX;
     const targetY = targetScreenY + startZ * scale;
     const dx = targetX - startX;
@@ -5279,7 +5279,7 @@ class LaserModule {
    * Per-frame update for LaserModule.
    * @param powerFraction Degree of trigger pull (0.0 to 1.0) scaling laser wattage and damage rate
    */
-  update(dt, character, arena2, targetPos, isAimingInput, isFiringInput, candidateEntities, hoverScale = 0, powerFraction = 1) {
+  update(dt, character, arena2, targetPos, isAimingInput, isFiringInput, candidateEntities, hoverScale, powerFraction = 1) {
     if (!this.enabled || dt <= 0) {
       this.isAiming = false;
       this.isFiring = false;
@@ -5292,8 +5292,9 @@ class LaserModule {
       this.hitEntities = [];
       return;
     }
+    const scale = hoverScale !== void 0 ? hoverScale : arena2.visualAltitudeScale ?? 0.5;
     const targetScreenX = targetPos ? targetPos.x : character.position.x + Math.cos(character.facingAngle) * 5;
-    const targetScreenY = targetPos ? targetPos.y : character.position.y + Math.sin(character.facingAngle) * 5;
+    const targetScreenY = targetPos ? targetPos.y : character.position.y - (character.position.z ?? 0) * scale + Math.sin(character.facingAngle) * 5;
     this.isAiming = isAimingInput;
     this.isFiring = isAimingInput && isFiringInput;
     if (!this.isAiming && !this.isFiring) {
@@ -5306,7 +5307,6 @@ class LaserModule {
       this.hitEntities = [];
       return;
     }
-    const scale = hoverScale > 0 ? hoverScale : arena2.visualAltitudeScale ?? 0.5;
     const aimDx = targetScreenX - character.position.x;
     const aimDy = targetScreenY + character.position.z * scale - character.position.y;
     if (Math.hypot(aimDx, aimDy) > 0.05) {
@@ -7013,7 +7013,7 @@ class LaserCapability {
         char.isLaserAiming,
         char.isLaserFiring,
         char.laserCandidateEntities,
-        0,
+        void 0,
         char.laserPowerFraction
       );
       char.isLaserFiring = char.laserModule.isFiring;
@@ -7088,6 +7088,9 @@ class RollMovementCapability {
     var _a, _b, _c;
     if (!RollMovementCapability.canRoll(char) || !char.rollMovementModule || !char.rollModule) return;
     char.isActivelyWalking = false;
+    if (Boolean(char.telekinesedBy) && char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05) {
+      return;
+    }
     const mod = char.rollMovementModule;
     const roll = char.rollModule;
     const R = Math.max(0.1, char.colliderRadius);
@@ -9602,6 +9605,9 @@ class GrappleCapability {
 }
 class FlightCapability {
   static canFly(char) {
+    if (Boolean(char.telekinesedBy)) {
+      return false;
+    }
     return Boolean(char.flightModule && char.flightModule.enabled && char.hasVerticalPosition);
   }
   static getHighestSurfaceBelow(char, arena2, referenceZ) {
@@ -22853,18 +22859,42 @@ class ServerCharacterSync {
     }
     const isClientMoving = Math.hypot(clientChar.vx, clientChar.vy) > 0.1;
     const serverTkCaster = (sChar.telekinesedBy instanceof Character ? sChar.telekinesedBy : null) || sim.allCharacters.find((other) => other !== sChar && other.telekineticTarget === sChar) || null;
-    if (serverTkCaster) {
-      sChar.isClimbing = false;
+    const serverGrappler = (sChar.grappledBy instanceof Character ? sChar.grappledBy : null) || sim.allCharacters.find((other) => other !== sChar && other.grappledTarget === sChar) || null;
+    const isGrapplingCharacter = Boolean(sChar.grappledTarget instanceof Character);
+    const isTelekinesingCharacter = Boolean(sChar.telekineticTarget instanceof Character);
+    const syncCoupledMetadata = () => {
       if (clientChar.facingAngle !== void 0) {
         sChar.facingAngle = clientChar.facingAngle;
       }
-      if (isClientMoving) {
-        sChar.velocity.x += (clientChar.vx - sChar.velocity.x) * 0.2;
-        sChar.velocity.y += (clientChar.vy - sChar.velocity.y) * 0.2;
+      if (clientChar.isUsingItem !== void 0) {
+        sChar.isUsingItem = Boolean(clientChar.isUsingItem);
+      }
+      if (clientChar.locomotionMode !== void 0) {
+        sChar.locomotionMode = clientChar.locomotionMode;
+      }
+      if (clientChar.isBraking !== void 0) {
+        sChar.isBraking = Boolean(clientChar.isBraking);
+      }
+      if (sChar.flightModule && clientChar.flightEnabled !== void 0) {
+        sChar.flightModule.enabled = Boolean(clientChar.flightEnabled);
+      }
+      sChar._freshClientFlightState = null;
+    };
+    if (serverTkCaster) {
+      sChar.isClimbing = false;
+      syncCoupledMetadata();
+      return;
+    }
+    if (serverGrappler || isGrapplingCharacter || isTelekinesingCharacter) {
+      if (clientChar.isClimbing !== void 0) {
+        sChar.isClimbing = clientChar.isClimbing;
+      }
+      syncCoupledMetadata();
+      if (sChar.flightModule && clientChar.isActivelyFlying !== void 0) {
+        sChar.flightModule.isActivelyFlying = Boolean(clientChar.isActivelyFlying);
       }
       return;
     }
-    const serverGrappler = (sChar.grappledBy instanceof Character ? sChar.grappledBy : null) || sim.allCharacters.find((other) => other !== sChar && other.grappledTarget === sChar) || null;
     const impactWindowMs = sChar.locomotionMode === "roll" ? 100 : 400;
     const isActivelyFlyingNow = Boolean(
       ((_a = sChar.flightModule) == null ? void 0 : _a.enabled) && (sChar.flightModule.isActivelyFlying || clientChar.isActivelyFlying)
@@ -22923,8 +22953,23 @@ class ServerCharacterSync {
     if (clientChar.surfaceZ !== void 0) {
       sChar.supportingSurfaceHeight = clientChar.surfaceZ;
     }
+    if (clientChar.surfaceZ !== void 0 && clientChar.surfaceZ >= sim.arena.wallHeight - 0.05 && clientChar.z >= sim.arena.wallHeight - 0.12) {
+      sChar.isDismountFreefall = false;
+      if (sChar.climbingModule) {
+        sChar.climbingModule.isDismountFreefall = false;
+      }
+      const wall = sim.arena.getSupportingWall(sChar.position.x, sChar.position.y, sChar.colliderRadius);
+      if (wall) {
+        sChar.standingWall = wall;
+        sChar.supportingSurfaceHeight = wall.wallHeight;
+      }
+      if (clientChar.isGrounded && sChar.position.z < sChar.supportingSurfaceHeight) {
+        sChar.position.z = sChar.supportingSurfaceHeight;
+        sChar.verticalVelocity = 0;
+      }
+    }
     if (clientChar.isGrounded && !(clientChar.isActivelyFlying && clientChar.z > (clientChar.surfaceZ ?? 0) + 0.03)) {
-      const surfaceZ = clientChar.surfaceZ ?? 0;
+      const surfaceZ = sChar.supportingSurfaceHeight ?? clientChar.surfaceZ ?? 0;
       if (sChar.position.z <= surfaceZ + 0.1) {
         sChar.position.z = surfaceZ;
         sChar.verticalVelocity = 0;
@@ -23505,7 +23550,7 @@ class ServerGameSimulation {
     }
     const grabRequests = [];
     const inputDrivenChars = /* @__PURE__ */ new Set();
-    const applyPacketCapabilities = (char, p) => {
+    const applyPacketCapabilities = (char, p, isStarvedPkt = false) => {
       if (p.locomotionMode !== void 0) {
         char.locomotionMode = p.locomotionMode;
       }
@@ -23553,7 +23598,7 @@ class ServerGameSimulation {
       if (p.tkFrozenX !== void 0 && p.tkFrozenY !== void 0) {
         char.telekineticFrozenPos = { x: p.tkFrozenX, y: p.tkFrozenY };
       }
-      if (p.aimX !== void 0 && p.aimY !== void 0) {
+      if (!isStarvedPkt && p.aimX !== void 0 && p.aimY !== void 0) {
         char.telekineticAimPos = { x: p.aimX, y: p.aimY };
       }
     };
@@ -23593,7 +23638,7 @@ class ServerGameSimulation {
         this.applyItemUse(char, Boolean(catchupPkt.isUsingItem), dt);
       }
       if (pkt) {
-        applyPacketCapabilities(char, pkt);
+        applyPacketCapabilities(char, pkt, isStarved);
         if (pkt.isUsingItem !== void 0) {
           char.isUsingItem = Boolean(pkt.isUsingItem);
         } else if (!char.heldObject && !char.grappledTarget && !char.telekineticTarget || !char.canConsumeHeldObject()) {
@@ -23753,7 +23798,7 @@ class ServerGameSimulation {
         let moveY = pkt.moveY;
         let jumpHeld = pkt.isJumpHeld;
         if (!isStarved) {
-          char._lastFlightInput = {
+          char._lastMoveInput = {
             moveX: pkt.moveX,
             moveY: pkt.moveY,
             isJumpHeld: pkt.isJumpHeld,
@@ -23762,17 +23807,21 @@ class ServerGameSimulation {
             starvedTicks: 0
           };
         } else {
-          const lastFlight = char._lastFlightInput;
-          const isAirborneOrFlying = Boolean(
+          const lastMove = char._lastMoveInput;
+          const isFlyingMove = Boolean(
             ((_e = char.flightModule) == null ? void 0 : _e.enabled) && (char.flightModule.isActivelyFlying || char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05)
           );
-          if (isAirborneOrFlying && lastFlight && lastFlight.starvedTicks < 6) {
-            lastFlight.starvedTicks++;
-            char.isFlightAscendHeld = lastFlight.isFlightAscendHeld;
-            char.isFlightDescendHeld = lastFlight.isFlightDescendHeld;
-            moveX = lastFlight.moveX;
-            moveY = lastFlight.moveY;
-            jumpHeld = lastFlight.isJumpHeld;
+          const isTetheredMove = Boolean(
+            char.grappledBy || char.telekinesedBy || char.grappledTarget instanceof Character || char.telekineticTarget instanceof Character
+          );
+          const maxStarvedGrace = isFlyingMove ? 6 : isTetheredMove ? 4 : 0;
+          if (maxStarvedGrace > 0 && lastMove && lastMove.starvedTicks < maxStarvedGrace) {
+            lastMove.starvedTicks++;
+            char.isFlightAscendHeld = lastMove.isFlightAscendHeld;
+            char.isFlightDescendHeld = lastMove.isFlightDescendHeld;
+            moveX = lastMove.moveX;
+            moveY = lastMove.moveY;
+            jumpHeld = lastMove.isJumpHeld;
           }
         }
         char.updateCharacter(
@@ -23822,21 +23871,25 @@ class ServerGameSimulation {
           char.isMeleeRequested = false;
           char.meleeAimDir = null;
         }
-        const lastFlight = char._lastFlightInput;
-        const isAirborneOrFlying = Boolean(
+        const lastMove = char._lastMoveInput;
+        const isFlyingMove = Boolean(
           ((_f = char.flightModule) == null ? void 0 : _f.enabled) && (char.flightModule.isActivelyFlying || char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05)
         );
-        if (isAirborneOrFlying && lastFlight && lastFlight.starvedTicks < 6) {
-          lastFlight.starvedTicks++;
-          char.isFlightAscendHeld = lastFlight.isFlightAscendHeld;
-          char.isFlightDescendHeld = lastFlight.isFlightDescendHeld;
+        const isTetheredMove = Boolean(
+          char.grappledBy || char.telekinesedBy || char.grappledTarget instanceof Character || char.telekineticTarget instanceof Character
+        );
+        const maxStarvedGrace = isFlyingMove ? 6 : isTetheredMove ? 4 : 0;
+        if (maxStarvedGrace > 0 && lastMove && lastMove.starvedTicks < maxStarvedGrace) {
+          lastMove.starvedTicks++;
+          char.isFlightAscendHeld = lastMove.isFlightAscendHeld;
+          char.isFlightDescendHeld = lastMove.isFlightDescendHeld;
           char.updateCharacter(
             dt,
-            { x: lastFlight.moveX, y: lastFlight.moveY },
+            { x: lastMove.moveX, y: lastMove.moveY },
             false,
             null,
             this.arena,
-            lastFlight.isJumpHeld,
+            lastMove.isJumpHeld,
             this.arena.entities,
             false
           );
@@ -23846,7 +23899,7 @@ class ServerGameSimulation {
       }
       const freshFlight = char._freshClientFlightState;
       char._freshClientFlightState = null;
-      if (freshFlight && (freshFlight.tick === this.currentTick || freshFlight.tick === this.currentTick - 1) && ((_g = char.flightModule) == null ? void 0 : _g.enabled) && (char.flightModule.isActivelyFlying || freshFlight.z > (freshFlight.surfaceZ ?? 0) + 0.03) && !char.isUnderKnockback && !char.isHeld && !char.isInFlight && !char.grappledBy && !char.telekinesedBy && !char.isDying && !char.isAwaitingRespawn) {
+      if (freshFlight && (freshFlight.tick === this.currentTick || freshFlight.tick === this.currentTick - 1) && ((_g = char.flightModule) == null ? void 0 : _g.enabled) && (char.flightModule.isActivelyFlying || freshFlight.z > (freshFlight.surfaceZ ?? 0) + 0.03) && !char.isUnderKnockback && !char.isHeld && !char.isInFlight && !char.grappledBy && !char.telekinesedBy && !(char.grappledTarget instanceof Character) && !(char.telekineticTarget instanceof Character) && !char.isDying && !char.isAwaitingRespawn) {
         char.position.x = freshFlight.x;
         char.position.y = freshFlight.y;
         char.position.z = freshFlight.z;

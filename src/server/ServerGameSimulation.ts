@@ -347,7 +347,7 @@ export class ServerGameSimulation {
     const grabRequests: { char: Character; target: GameObject; pkt: PlayerInputPacket }[] = [];
     const inputDrivenChars = new Set<Character>();
 
-    const applyPacketCapabilities = (char: Character, p: any) => {
+    const applyPacketCapabilities = (char: Character, p: any, isStarvedPkt: boolean = false) => {
       if (p.locomotionMode !== undefined) {
         char.locomotionMode = p.locomotionMode;
       }
@@ -395,7 +395,7 @@ export class ServerGameSimulation {
       if (p.tkFrozenX !== undefined && p.tkFrozenY !== undefined) {
         char.telekineticFrozenPos = { x: p.tkFrozenX, y: p.tkFrozenY };
       }
-      if (p.aimX !== undefined && p.aimY !== undefined) {
+      if (!isStarvedPkt && p.aimX !== undefined && p.aimY !== undefined) {
         char.telekineticAimPos = { x: p.aimX, y: p.aimY };
       }
     };
@@ -444,7 +444,7 @@ export class ServerGameSimulation {
       }
 
       if (pkt) {
-        applyPacketCapabilities(char, pkt);
+        applyPacketCapabilities(char, pkt, isStarved);
         if ((pkt as any).isUsingItem !== undefined) {
           char.isUsingItem = Boolean((pkt as any).isUsingItem);
         } else if ((!char.heldObject && !char.grappledTarget && !char.telekineticTarget) || !char.canConsumeHeldObject()) {
@@ -640,7 +640,7 @@ export class ServerGameSimulation {
         let moveY = pkt.moveY;
         let jumpHeld = pkt.isJumpHeld;
         if (!isStarved) {
-          (char as any)._lastFlightInput = {
+          (char as any)._lastMoveInput = {
             moveX: pkt.moveX,
             moveY: pkt.moveY,
             isJumpHeld: pkt.isJumpHeld,
@@ -649,18 +649,25 @@ export class ServerGameSimulation {
             starvedTicks: 0,
           };
         } else {
-          const lastFlight = (char as any)._lastFlightInput;
-          const isAirborneOrFlying = Boolean(
+          const lastMove = (char as any)._lastMoveInput;
+          const isFlyingMove = Boolean(
             char.flightModule?.enabled &&
               (char.flightModule.isActivelyFlying || char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05)
           );
-          if (isAirborneOrFlying && lastFlight && lastFlight.starvedTicks < 6) {
-            lastFlight.starvedTicks++;
-            char.isFlightAscendHeld = lastFlight.isFlightAscendHeld;
-            char.isFlightDescendHeld = lastFlight.isFlightDescendHeld;
-            moveX = lastFlight.moveX;
-            moveY = lastFlight.moveY;
-            jumpHeld = lastFlight.isJumpHeld;
+          const isTetheredMove = Boolean(
+            (char as any).grappledBy ||
+              (char as any).telekinesedBy ||
+              char.grappledTarget instanceof Character ||
+              char.telekineticTarget instanceof Character
+          );
+          const maxStarvedGrace = isFlyingMove ? 6 : (isTetheredMove ? 4 : 0);
+          if (maxStarvedGrace > 0 && lastMove && lastMove.starvedTicks < maxStarvedGrace) {
+            lastMove.starvedTicks++;
+            char.isFlightAscendHeld = lastMove.isFlightAscendHeld;
+            char.isFlightDescendHeld = lastMove.isFlightDescendHeld;
+            moveX = lastMove.moveX;
+            moveY = lastMove.moveY;
+            jumpHeld = lastMove.isJumpHeld;
           }
         }
 
@@ -715,22 +722,29 @@ export class ServerGameSimulation {
           char.isMeleeRequested = false;
           char.meleeAimDir = null;
         }
-        const lastFlight = (char as any)._lastFlightInput;
-        const isAirborneOrFlying = Boolean(
+        const lastMove = (char as any)._lastMoveInput;
+        const isFlyingMove = Boolean(
           char.flightModule?.enabled &&
             (char.flightModule.isActivelyFlying || char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05)
         );
-        if (isAirborneOrFlying && lastFlight && lastFlight.starvedTicks < 6) {
-          lastFlight.starvedTicks++;
-          char.isFlightAscendHeld = lastFlight.isFlightAscendHeld;
-          char.isFlightDescendHeld = lastFlight.isFlightDescendHeld;
+        const isTetheredMove = Boolean(
+          (char as any).grappledBy ||
+            (char as any).telekinesedBy ||
+            char.grappledTarget instanceof Character ||
+            char.telekineticTarget instanceof Character
+        );
+        const maxStarvedGrace = isFlyingMove ? 6 : (isTetheredMove ? 4 : 0);
+        if (maxStarvedGrace > 0 && lastMove && lastMove.starvedTicks < maxStarvedGrace) {
+          lastMove.starvedTicks++;
+          char.isFlightAscendHeld = lastMove.isFlightAscendHeld;
+          char.isFlightDescendHeld = lastMove.isFlightDescendHeld;
           char.updateCharacter(
             dt,
-            { x: lastFlight.moveX, y: lastFlight.moveY },
+            { x: lastMove.moveX, y: lastMove.moveY },
             false,
             null,
             this.arena,
-            lastFlight.isJumpHeld,
+            lastMove.isJumpHeld,
             this.arena.entities,
             false
           );
@@ -753,6 +767,8 @@ export class ServerGameSimulation {
         !char.isInFlight &&
         !(char as any).grappledBy &&
         !(char as any).telekinesedBy &&
+        !(char.grappledTarget instanceof Character) &&
+        !(char.telekineticTarget instanceof Character) &&
         !char.isDying &&
         !(char as any).isAwaitingRespawn
       ) {

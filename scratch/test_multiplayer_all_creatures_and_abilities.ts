@@ -1089,6 +1089,234 @@ async function runTest(): Promise<void> {
     `Local descending Bird did not snap backward in X or Z (x=${localBird.position.x.toFixed(2)}, z=${localBird.position.z.toFixed(2)})`
   );
 
+  // =========================================================================
+  // 8. Goat Wall-Top Support + Laser Same-Elevation Aiming + Tethered Player Movement
+  // =========================================================================
+
+  // 8A. Goat Wall-Top Support (no server/client Z fall-through while lasering on wall top)
+  const testWall = { id: "wall_test_top", x: 10, y: 10, width: 4, height: 4, wallHeight: 1.0 } as any;
+  const wallArena = new Arena(30, 30, 1.0);
+  wallArena.walls = [testWall];
+
+  clientA.sendSwitchCharacter("keyboard", "prefab_player", { x: 12.0, y: 12.0, z: 1.0 });
+  await waitUntil(() => sCharA.prefabId === "prefab_player", 1500, "switch A back to prefab_player (Laser Goat)");
+  const origWalls = sim.arena.walls;
+  sim.arena.walls = [testWall];
+  sCharA.position.x = 12.0;
+  sCharA.position.y = 12.0;
+  sCharA.position.z = 1.0;
+  sCharA.isDismountFreefall = true; // Simulate stale server dismount flag
+  if (sCharA.climbingModule) sCharA.climbingModule.isDismountFreefall = true;
+  ServerCharacterSync.syncCharacterFromPacket(sim, {
+    id: clientA.clientId!,
+    x: 12.0,
+    y: 12.0,
+    z: 1.0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    surfaceZ: 1.0,
+    isGrounded: true,
+    isLaserAiming: true,
+    isLaserFiring: true,
+  });
+  assert(
+    !sCharA.isDismountFreefall && sCharA.standingWall === testWall && sCharA.position.z >= 1.0,
+    `ServerCharacterSync cleared stale dismount freefall and kept Laser Goat standing on wall top (z=${sCharA.position.z.toFixed(2)})`
+  );
+  sim.arena.walls = origWalls;
+
+  const localWallGoat = prefabManager.get("prefab_player")!.instantiate({ x: 12.0, y: 12.0, z: 1.0 }, wallArena) as Character;
+  localWallGoat.id = clientA.clientId!;
+  localWallGoat.playerId = clientA.clientId!;
+  localWallGoat.serverCharId = clientA.clientId!;
+  localWallGoat.standingWall = testWall;
+  localWallGoat.supportingSurfaceHeight = 1.0;
+  localWallGoat.isLaserAiming = true;
+  localWallGoat.isLaserFiring = true;
+  const wallLoop: any = {
+    allCharacters: [localWallGoat],
+    players: new Map([["keyboard", { id: "keyboard", character: localWallGoat }]]),
+    primaryCharacter: localWallGoat,
+    arena: wallArena,
+  };
+  LocalPlayerNetReconciler.reconcileLocalCharacterPushes(wallLoop, clientA, [
+    {
+      id: clientA.clientId!,
+      x: 12.12,
+      y: 12.0,
+      z: 0.35, // Trailing server snapshot falsely below wall height
+      vx: 0,
+      vy: 0,
+      vz: -5.0,
+    },
+  ]);
+  assert(
+    localWallGoat.position.z >= 1.0 && Math.abs(localWallGoat.position.x - 12.0) < 0.01,
+    `LocalPlayerNetReconciler prevented Goat from falling through wall top or drifting while firing laser (x=${localWallGoat.position.x.toFixed(2)}, z=${localWallGoat.position.z.toFixed(2)})`
+  );
+
+  // 8B. Laser Same-Elevation Aiming (hoverScale=0 honored, fallback uses startZ plane, screen-to-plane match)
+  const rayNoHover = localWallGoat.laserModule!.calculateLaserRay(localWallGoat, 17.0, 12.0, wallArena, 0);
+  assert(
+    Math.abs(rayNoHover.endpoint.y - 12.0) < 0.001 && Math.abs(rayNoHover.endpoint.z - 1.0) < 0.001,
+    `Laser ray with hoverScale=0 aimed strictly horizontally at shooter elevation z=1.0 (y=${rayNoHover.endpoint.y.toFixed(3)}, z=${rayNoHover.endpoint.z.toFixed(3)})`
+  );
+  localWallGoat.facingAngle = 0;
+  localWallGoat.laserModule!.update(1 / 60, localWallGoat, wallArena, null, true, false, [], undefined, 1.0);
+  assert(
+    localWallGoat.laserModule!.currentEndpoint !== null &&
+      Math.abs(localWallGoat.laserModule!.currentEndpoint.y - 12.0) < 0.001 &&
+      Math.abs(localWallGoat.laserModule!.currentEndpoint.z - 1.0) < 0.001,
+    `Laser null-target fallback aimed cleanly at shooter elevation z=1.0 (y=${localWallGoat.laserModule!.currentEndpoint?.y.toFixed(3)})`
+  );
+  // With visual hoverScale=0.5, a screen point visually horizontal at (startX + 5, startY - startZ * 0.5) maps to world y=startY, z=1.0
+  const rayWithHover = localWallGoat.laserModule!.calculateLaserRay(localWallGoat, 17.0, 11.5, wallArena, 0.5);
+  assert(
+    Math.abs(rayWithHover.endpoint.y - 12.0) < 0.001 && Math.abs(rayWithHover.endpoint.z - 1.0) < 0.001,
+    `Laser screen-space target at visual eye-level (y=11.5) mapped to same elevation (world y=${rayWithHover.endpoint.y.toFixed(3)}, z=${rayWithHover.endpoint.z.toFixed(3)})`
+  );
+
+  // 8C. Seamless Consolidated Movement for Tethered Players (Grapple & Telekinesis)
+  clientA.sendSwitchCharacter("keyboard", "prefab_player", { x: 18.0, y: 20.0, z: 0 });
+  clientB.sendSwitchCharacter("keyboard", "prefab_grower_character", { x: 19.0, y: 20.0, z: 0 });
+  await waitUntil(
+    () => sCharA.prefabId === "prefab_player" && sCharB.prefabId === "prefab_grower_character",
+    1500,
+    "setup Laser Goat A & heavy Bulker B for tethered movement test"
+  );
+  sCharA.releaseAllGrabs(sim.arena);
+  sCharB.releaseAllGrabs(sim.arena);
+  sCharA.position.x = 18.0;
+  sCharA.position.y = 20.0;
+  sCharA.position.z = 0;
+  sCharB.position.x = 19.0;
+  sCharB.position.y = 20.0;
+  sCharB.position.z = 0;
+  sCharA.grappleModule!.grapple(sCharA, sCharB);
+
+  const startBx = sCharB.position.x;
+  for (let t = 1; t <= 35; t++) {
+    // Player A runs left (-X), tensioning the grapple tether to pull Player B left;
+    // Client B sends stale idle (x=19.0, vx=0) telemetry every tick!
+    sim.queueInput({
+      tick: sim.currentTick + 1,
+      playerId: clientA.clientId!,
+      moveX: -1,
+      moveY: 0,
+      isSprinting: false,
+      isJumpHeld: false,
+      isGrabHeld: true,
+      isDrop: false,
+      isThrow: false,
+      isAiming: false,
+      isLockHeld: false,
+      timestamp: Date.now(),
+    });
+    sim.queueInput({
+      tick: sim.currentTick + 1,
+      playerId: clientB.clientId!,
+      moveX: 0,
+      moveY: 0,
+      isSprinting: false,
+      isJumpHeld: false,
+      isGrabHeld: false,
+      isDrop: false,
+      isThrow: false,
+      isAiming: false,
+      isLockHeld: false,
+      timestamp: Date.now(),
+    });
+    ServerCharacterSync.syncCharacterFromPacket(sim, {
+      id: clientB.clientId!,
+      x: 19.0,
+      y: 20.0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      isGrounded: true,
+    });
+    sim.step(1 / 60);
+  }
+  const draggedDeltaX = sCharB.position.x - startBx;
+  assert(
+    sCharA.grappledTarget === sCharB && draggedDeltaX < -0.8,
+    `Grapple tether smoothly pulled heavy remote Player B ${draggedDeltaX.toFixed(2)}u despite stale idle client telemetry (grappled=${sCharA.grappledTarget?.id})`
+  );
+  sCharA.releaseAllGrabs(sim.arena);
+
+  // Telekinesis drag of a remote Bird player fighting with ground telemetry & active FlightModule
+  clientA.sendSwitchCharacter("keyboard", "prefab_flyer_character", { x: 18.0, y: 20.0, z: 0 });
+  clientB.sendSwitchCharacter("keyboard", "prefab_flyer_character", { x: 20.0, y: 20.0, z: 0 });
+  await waitUntil(
+    () => sCharA.prefabId === "prefab_flyer_character" && sCharB.prefabId === "prefab_flyer_character",
+    1500,
+    "setup Bird A & Bird B for TK player movement test"
+  );
+  sCharA.position.x = 18.0;
+  sCharA.position.y = 20.0;
+  sCharA.position.z = 0;
+  sCharB.position.x = 20.0;
+  sCharB.position.y = 20.0;
+  sCharB.position.z = 0;
+  assert(TelekinesisCapability.grabTarget(sCharA, sCharB), "Bird A telekinetically grabbed Bird B");
+  sCharA.telekinesisModule!.targetHoldZ = 2.0;
+
+  const tkStartBx = sCharB.position.x;
+  for (let t = 1; t <= 35; t++) {
+    // Bird A holds aim +3.5u right while Bird B sends stale ground telemetry (x=20.0, z=0, vx=0, flightEnabled=true)
+    sim.queueInput({
+      tick: sim.currentTick + 1,
+      playerId: clientA.clientId!,
+      moveX: 0,
+      moveY: 0,
+      isSprinting: false,
+      isJumpHeld: false,
+      isGrabHeld: true,
+      isDrop: false,
+      isThrow: false,
+      isAiming: true,
+      aimX: 23.5,
+      aimY: 20.0,
+      isLockHeld: false,
+      timestamp: Date.now(),
+    });
+    sim.queueInput({
+      tick: sim.currentTick + 1,
+      playerId: clientB.clientId!,
+      moveX: 0,
+      moveY: 0,
+      isSprinting: false,
+      isJumpHeld: false,
+      isGrabHeld: false,
+      isDrop: false,
+      isThrow: false,
+      isAiming: false,
+      isLockHeld: false,
+      timestamp: Date.now(),
+    });
+    ServerCharacterSync.syncCharacterFromPacket(sim, {
+      id: clientB.clientId!,
+      x: 20.0,
+      y: 20.0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      isGrounded: true,
+      flightEnabled: true,
+      isActivelyFlying: true,
+    });
+    sim.step(1 / 60);
+  }
+  const tkDraggedDeltaX = sCharB.position.x - tkStartBx;
+  assert(
+    sCharA.telekineticTarget === sCharB && sCharB.position.z > 0.5 && tkDraggedDeltaX > 1.2,
+    `Telekinesis lifted (z=${sCharB.position.z.toFixed(2)}) and dragged Flight-enabled Player B +${tkDraggedDeltaX.toFixed(2)}u seamlessly`
+  );
+  TelekinesisCapability.releaseTarget(sCharA);
+
   // Clean shutdown
   clientA.disconnect();
   clientB.disconnect();

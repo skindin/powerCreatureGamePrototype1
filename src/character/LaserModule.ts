@@ -151,13 +151,13 @@ export class LaserModule {
     targetScreenX: number,
     targetScreenY: number,
     arena: Arena,
-    hoverScale = 0
+    hoverScale?: number
   ): LaserHitResult {
     const startZ = character.position.z;
     const startX = character.position.x;
     const startY = character.position.y;
 
-    const scale = hoverScale > 0 ? hoverScale : (arena.visualAltitudeScale ?? 0.5);
+    const scale = hoverScale !== undefined ? hoverScale : (arena.visualAltitudeScale ?? 0.5);
     const targetX = targetScreenX;
     const targetY = targetScreenY + startZ * scale;
 
@@ -264,7 +264,7 @@ export class LaserModule {
     isAimingInput: boolean,
     isFiringInput: boolean,
     candidateEntities?: GameObject[],
-    hoverScale = 0,
+    hoverScale?: number,
     powerFraction = 1.0
   ): void {
     if (!this.enabled || dt <= 0) {
@@ -280,8 +280,11 @@ export class LaserModule {
       return;
     }
 
+    const scale = hoverScale !== undefined ? hoverScale : (arena.visualAltitudeScale ?? 0.5);
     const targetScreenX = targetPos ? targetPos.x : character.position.x + Math.cos(character.facingAngle) * 5;
-    const targetScreenY = targetPos ? targetPos.y : character.position.y + Math.sin(character.facingAngle) * 5;
+    const targetScreenY = targetPos
+      ? targetPos.y
+      : (character.position.y - (character.position.z ?? 0) * scale) + Math.sin(character.facingAngle) * 5;
 
     this.isAiming = isAimingInput;
     this.isFiring = isAimingInput && isFiringInput;
@@ -298,7 +301,6 @@ export class LaserModule {
     }
 
     // Orient character towards laser target projected onto character's elevation plane
-    const scale = hoverScale > 0 ? hoverScale : (arena.visualAltitudeScale ?? 0.5);
     const aimDx = targetScreenX - character.position.x;
     const aimDy = (targetScreenY + character.position.z * scale) - character.position.y;
     if (Math.hypot(aimDx, aimDy) > 0.05) {

@@ -96,6 +96,9 @@ export class RollMovementCapability {
     if (!RollMovementCapability.canRoll(char) || !char.rollMovementModule || !char.rollModule) return;
 
     char.isActivelyWalking = false;
+    if (Boolean((char as any).telekinesedBy) && char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05) {
+      return;
+    }
     const mod = char.rollMovementModule;
     const roll = char.rollModule;
     const R = Math.max(0.1, char.colliderRadius);

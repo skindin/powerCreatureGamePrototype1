@@ -121,27 +121,54 @@ export class ServerCharacterSync {
 
     const isClientMoving = Math.hypot(clientChar.vx, clientChar.vy) > 0.1;
 
-    // If telekinetically levitated by another character on the server, let caster's TK actuation control Z/velocity
+    // If telekinetically levitated by another character on the server, let caster's TK actuation + victim's live input solve in one shared tick
     const serverTkCaster =
       ((sChar as any).telekinesedBy instanceof Character ? ((sChar as any).telekinesedBy as Character) : null) ||
       sim.allCharacters.find((other) => other !== sChar && other.telekineticTarget === sChar) ||
       null;
-    if (serverTkCaster) {
-      sChar.isClimbing = false;
-      if (clientChar.facingAngle !== undefined) {
-        sChar.facingAngle = clientChar.facingAngle;
-      }
-      if (isClientMoving) {
-        sChar.velocity.x += (clientChar.vx - sChar.velocity.x) * 0.2;
-        sChar.velocity.y += (clientChar.vy - sChar.velocity.y) * 0.2;
-      }
-      return;
-    }
-
     const serverGrappler =
       ((sChar as any).grappledBy instanceof Character ? ((sChar as any).grappledBy as Character) : null) ||
       sim.allCharacters.find((other) => other !== sChar && other.grappledTarget === sChar) ||
       null;
+    const isGrapplingCharacter = Boolean(sChar.grappledTarget instanceof Character);
+    const isTelekinesingCharacter = Boolean(sChar.telekineticTarget instanceof Character);
+
+    const syncCoupledMetadata = () => {
+      if (clientChar.facingAngle !== undefined) {
+        sChar.facingAngle = clientChar.facingAngle;
+      }
+      if (clientChar.isUsingItem !== undefined) {
+        sChar.isUsingItem = Boolean(clientChar.isUsingItem);
+      }
+      if (clientChar.locomotionMode !== undefined) {
+        sChar.locomotionMode = clientChar.locomotionMode;
+      }
+      if (clientChar.isBraking !== undefined) {
+        (sChar as any).isBraking = Boolean(clientChar.isBraking);
+      }
+      if (sChar.flightModule && clientChar.flightEnabled !== undefined) {
+        sChar.flightModule.enabled = Boolean(clientChar.flightEnabled);
+      }
+      (sChar as any)._freshClientFlightState = null;
+    };
+
+    if (serverTkCaster) {
+      sChar.isClimbing = false;
+      syncCoupledMetadata();
+      return;
+    }
+
+    // Character-vs-character grapple or TK caster: consolidate both players' live inputs in one shared server tick
+    if (serverGrappler || isGrapplingCharacter || isTelekinesingCharacter) {
+      if (clientChar.isClimbing !== undefined) {
+        sChar.isClimbing = clientChar.isClimbing;
+      }
+      syncCoupledMetadata();
+      if (sChar.flightModule && clientChar.isActivelyFlying !== undefined) {
+        sChar.flightModule.isActivelyFlying = Boolean(clientChar.isActivelyFlying);
+      }
+      return;
+    }
 
     const impactWindowMs = sChar.locomotionMode === "roll" ? 100 : 400;
     const isActivelyFlyingNow = Boolean(
@@ -234,8 +261,27 @@ export class ServerCharacterSync {
     if (clientChar.surfaceZ !== undefined) {
       sChar.supportingSurfaceHeight = clientChar.surfaceZ;
     }
+    if (
+      clientChar.surfaceZ !== undefined &&
+      clientChar.surfaceZ >= sim.arena.wallHeight - 0.05 &&
+      clientChar.z >= sim.arena.wallHeight - 0.12
+    ) {
+      sChar.isDismountFreefall = false;
+      if (sChar.climbingModule) {
+        sChar.climbingModule.isDismountFreefall = false;
+      }
+      const wall = sim.arena.getSupportingWall(sChar.position.x, sChar.position.y, sChar.colliderRadius);
+      if (wall) {
+        sChar.standingWall = wall;
+        sChar.supportingSurfaceHeight = wall.wallHeight;
+      }
+      if (clientChar.isGrounded && sChar.position.z < sChar.supportingSurfaceHeight) {
+        sChar.position.z = sChar.supportingSurfaceHeight;
+        sChar.verticalVelocity = 0;
+      }
+    }
     if (clientChar.isGrounded && !(clientChar.isActivelyFlying && clientChar.z > (clientChar.surfaceZ ?? 0) + 0.03)) {
-      const surfaceZ = clientChar.surfaceZ ?? 0;
+      const surfaceZ = sChar.supportingSurfaceHeight ?? clientChar.surfaceZ ?? 0;
       if (sChar.position.z <= surfaceZ + 0.1) {
         sChar.position.z = surfaceZ;
         sChar.verticalVelocity = 0;

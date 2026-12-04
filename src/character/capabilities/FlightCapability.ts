@@ -33,6 +33,9 @@ export interface FlightKinematicsPlan {
  */
 export class FlightCapability {
   public static canFly(char: Character): boolean {
+    if (Boolean((char as any).telekinesedBy)) {
+      return false;
+    }
     return Boolean(char.flightModule && char.flightModule.enabled && char.hasVerticalPosition);
   }
 

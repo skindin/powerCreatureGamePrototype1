@@ -644,21 +644,22 @@ export class GameLoop {
 
       if (isHeldByLocal) {
         if (interp && interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
-      } else if (isTkByLocal || isRecentlyLaunchedByLocal) {
+      } else if (isRecentlyLaunchedByLocal) {
         rc.updatePosition(dt, this.arena);
         if (interp && interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
-      } else if (isGrappledByLocal && interp) {
-        // Remote player controlled by remote human + grappled locally: track interpolated remote position smoothly
-        // without double-integrating freebody physics or capping distance, so breakouts and drag stay crisp
+      } else if ((isGrappledByLocal || isTkByLocal) && interp) {
+        // Remote player controlled by remote human + tethered locally via grapple or telekinesis:
+        // track interpolated server-consolidated position smoothly at 60Hz instead of isolated local integration
         const dx = interp.x - rc.position.x;
         const dy = interp.y - rc.position.y;
         const dist = Math.hypot(dx, dy);
-        if (dist > 4.0) {
+        const snapThreshold = isTkByLocal ? 4.5 : 4.0;
+        if (dist > snapThreshold) {
           rc.position.x = interp.x;
           rc.position.y = interp.y;
           rc.position.z = interp.z;
         } else {
-          const alpha = Math.min(1.0, dt * 18.0);
+          const alpha = Math.min(1.0, dt * (isTkByLocal ? 22.0 : 18.0));
           rc.position.x += dx * alpha;
           rc.position.y += dy * alpha;
           rc.position.z += (interp.z - rc.position.z) * alpha;
@@ -668,6 +669,9 @@ export class GameLoop {
         if (rc.hasVerticalVelocity) rc.verticalVelocity = interp.vz;
         rc.supportingSurfaceHeight = interp.surfaceZ;
         if (interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
+      } else if (isTkByLocal) {
+        rc.updatePosition(dt, this.arena);
+        if (interp && interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
       } else if (interp) {
         const dx = interp.x - rc.position.x;
         const dy = interp.y - rc.position.y;

@@ -47,7 +47,7 @@ export class LaserCapability {
         char.isLaserAiming,
         char.isLaserFiring,
         char.laserCandidateEntities,
-        0,
+        undefined,
         char.laserPowerFraction
       );
       char.isLaserFiring = char.laserModule.isFiring;

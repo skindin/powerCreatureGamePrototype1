@@ -394,13 +394,50 @@ export class LocalPlayerNetReconciler {
         const dist = Math.hypot(dx, dy);
         const isExternallyLevitatedOrLaunched =
           Boolean(myServerState.telekinesedBy) || Boolean(myServerState.isInFlight);
+        const isCoupledWithRemoteChar = Boolean(
+          myServerState.grappledBy ||
+            myServerState.telekinesedBy ||
+            (localChar.grappledTarget && localChar.grappledTarget.isCharacter) ||
+            (localChar.telekineticTarget && localChar.telekineticTarget.isCharacter)
+        );
         const isRollingRecentBounce =
           localChar.locomotionMode === "roll" &&
           localChar.lastCollisionTime > 0 &&
           nowMs - localChar.lastCollisionTime < 350;
 
+        const wallUnderLocal =
+          localChar.standingWall &&
+          gameLoop.arena?.testWallOverlap(
+            localChar.position.x,
+            localChar.position.y,
+            localChar.colliderRadius,
+            localChar.standingWall
+          )
+            ? localChar.standingWall
+            : null;
+        const protectWallTopZ = Boolean(
+          wallUnderLocal && !myServerState.isUnderKnockback && !myServerState.grappledBy && !myServerState.telekinesedBy
+        );
+        const applySafeZ = (targetZ: number, blend: number, snap: boolean = false) => {
+          const clampedZ =
+            protectWallTopZ && targetZ < wallUnderLocal!.wallHeight - 0.02
+              ? Math.max(localChar.position.z, wallUnderLocal!.wallHeight)
+              : targetZ;
+          if (snap) {
+            localChar.position.z = clampedZ;
+          } else if (Math.abs(clampedZ - localChar.position.z) > 0.01) {
+            localChar.position.z += (clampedZ - localChar.position.z) * blend;
+          }
+          if (protectWallTopZ && wallUnderLocal && localChar.position.z < wallUnderLocal.wallHeight) {
+            localChar.position.z = wallUnderLocal.wallHeight;
+            localChar.supportingSurfaceHeight = wallUnderLocal.wallHeight;
+            localChar.isDismountFreefall = false;
+            if (localChar.climbingModule) localChar.climbingModule.isDismountFreefall = false;
+          }
+        };
+
         if (isExternallyLevitatedOrLaunched) {
-          const blend = 0.45;
+          const blend = 0.55;
           localChar.position.x += dx * blend;
           localChar.position.y += dy * blend;
           if (myServerState.z !== undefined) {
@@ -411,22 +448,62 @@ export class LocalPlayerNetReconciler {
           if (myServerState.vz !== undefined && localChar.hasVerticalVelocity) {
             localChar.verticalVelocity = myServerState.vz;
           }
+        } else if (isCoupledWithRemoteChar) {
+          if (dist > 2.5) {
+            localChar.position.x = myServerState.x;
+            localChar.position.y = myServerState.y;
+            if (myServerState.z !== undefined) applySafeZ(myServerState.z, 1.0, true);
+            localChar.velocity.x = myServerState.vx ?? 0;
+            localChar.velocity.y = myServerState.vy ?? 0;
+          } else {
+            if (dist > 0.03) {
+              const posBlend = myServerState.grappledBy ? 0.45 : 0.30;
+              localChar.position.x += dx * posBlend;
+              localChar.position.y += dy * posBlend;
+            }
+            if (myServerState.z !== undefined && Math.abs(myServerState.z - localChar.position.z) > 0.02) {
+              applySafeZ(myServerState.z, myServerState.grappledBy ? 0.45 : 0.30);
+            }
+            if (myServerState.vx !== undefined && myServerState.vy !== undefined) {
+              const velBlend = myServerState.grappledBy ? 0.45 : 0.25;
+              localChar.velocity.x += (myServerState.vx - localChar.velocity.x) * velBlend;
+              localChar.velocity.y += (myServerState.vy - localChar.velocity.y) * velBlend;
+            }
+          }
         } else if (dist > 6.0 || (!isRecentlyLocomoting && (dist > 1.5 || isBackgrounded))) {
           localChar.position.x = myServerState.x;
           localChar.position.y = myServerState.y;
           if (myServerState.z !== undefined) {
-            localChar.position.z = myServerState.z;
+            applySafeZ(myServerState.z, 1.0, true);
+          }
+          if (gameLoop.arena && localChar.position.z >= gameLoop.arena.wallHeight - 0.05) {
+            const w = gameLoop.arena.getSupportingWall(
+              localChar.position.x,
+              localChar.position.y,
+              localChar.colliderRadius
+            );
+            if (w) {
+              localChar.standingWall = w;
+              localChar.supportingSurfaceHeight = w.wallHeight;
+              localChar.isDismountFreefall = false;
+              if (localChar.climbingModule) localChar.climbingModule.isDismountFreefall = false;
+            }
           }
           localChar.velocity.x = myServerState.vx ?? 0;
           localChar.velocity.y = myServerState.vy ?? 0;
         } else if (!isRecentlyLocomoting && dist > 0.005) {
           // Player is idle (not commanding movement): any server position change is an authoritative
           // external push/collision. Converge immediately so idle/background clients never desync when pushed.
-          const blend = 0.6;
-          localChar.position.x += dx * blend;
-          localChar.position.y += dy * blend;
-          if (myServerState.z !== undefined && Math.abs(myServerState.z - localChar.position.z) > 0.01) {
-            localChar.position.z += (myServerState.z - localChar.position.z) * blend;
+          const isLaserOnWallTop = Boolean(
+            wallUnderLocal && (localChar.isLaserAiming || localChar.isLaserFiring)
+          );
+          if (!(isLaserOnWallTop && dist < 0.25 && !myServerState.isUnderKnockback && !myServerState.grappledBy)) {
+            const blend = 0.6;
+            localChar.position.x += dx * blend;
+            localChar.position.y += dy * blend;
+          }
+          if (myServerState.z !== undefined) {
+            applySafeZ(myServerState.z, 0.6);
           }
           localChar.velocity.x = myServerState.vx ?? 0;
           localChar.velocity.y = myServerState.vy ?? 0;

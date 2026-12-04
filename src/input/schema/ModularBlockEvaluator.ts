@@ -4445,6 +4445,17 @@ export class ModularBlockEvaluator {
       isUsingItem = false;
     }
 
+    const laserHoverScale = execCtx.arena?.visualAltitudeScale ?? 0.5;
+    let laserAimX = finalAimPos.x;
+    let laserAimY = finalAimPos.y;
+    if (isRawDirectionMode) {
+      const lAngle = rawAimProj.deflected
+        ? Math.atan2(rawAimProj.dirY, rawAimProj.dirX)
+        : (char.facingAngle ?? 0);
+      laserAimX = char.position.x + Math.cos(lAngle) * 5.0;
+      laserAimY = (char.position.y - (char.position.z ?? 0) * laserHoverScale) + Math.sin(lAngle) * 5.0;
+    }
+
     return {
       playerId: execCtx.gamepadStates ? `gamepad-${execCtx.gamepadStates.slotIndex}` : "keyboard",
       playerName: char.name,
@@ -4461,8 +4472,8 @@ export class ModularBlockEvaluator {
       isUsingItem,
       isLaserAiming,
       isLaserFiring,
-      laserAimX: finalAimPos.x,
-      laserAimY: finalAimPos.y,
+      laserAimX,
+      laserAimY,
       laserPowerFraction: char.laserPowerFraction ?? 1.0,
       isMeleeRequested,
       meleeAimDirX,

@@ -1156,7 +1156,8 @@ export class PlayerManager {
         // When aiming or holding with directional intent, face aim cursor
         if (isLaserAiming || isLaserFiring || isMeleeRequested || isAimingTrajectory) {
           const aimDx = input.actualMousePos.x - kChar.position.x;
-          const aimDy = input.actualMousePos.y - kChar.position.y;
+          const laserScale = (isLaserAiming || isLaserFiring) ? (this.arena.visualAltitudeScale ?? 0.5) : 0;
+          const aimDy = (input.actualMousePos.y + (kChar.position.z ?? 0) * laserScale) - kChar.position.y;
           if (Math.hypot(aimDx, aimDy) > 0.05) {
             kChar.facingAngle = Math.atan2(aimDy, aimDx);
             if (isAimingTrajectory) {
