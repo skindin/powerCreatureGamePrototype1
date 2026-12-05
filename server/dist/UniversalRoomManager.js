@@ -12080,6 +12080,9 @@ class CollisionResolver {
         const b = entities[j];
         if (a.isHeld || b.isHeld || a.isDying || b.isDying || a === draggedEntity || b === draggedEntity) continue;
         if (!a.hasCollider || !b.hasCollider) continue;
+        const aSwapIgnore = (a._swapIgnoreUntilMs ?? 0) > now && (a._swapIgnoreTargetId === b.id || a._swapIgnorePartnerId === b.id || a._swapIgnoreCharId === b.id);
+        const bSwapIgnore = (b._swapIgnoreUntilMs ?? 0) > now && (b._swapIgnoreTargetId === a.id || b._swapIgnorePartnerId === a.id || b._swapIgnoreCharId === a.id);
+        if (aSwapIgnore || bSwapIgnore) continue;
         if (a.isInFlight && a.lastThrower === b || b.isInFlight && b.lastThrower === a) {
           const sepDx = b.position.x - a.position.x;
           const sepDy = b.position.y - a.position.y;
@@ -23395,7 +23398,7 @@ class ServerReliableActionProcessor {
    * Authoritatively processes high-priority reliable action commands (pickup, drop, throw, punch).
    */
   static processReliableActions(sim, actions, processedActionIds, recentAckedActionIds) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
     const newlyAcked = [];
     for (const act of actions) {
       newlyAcked.push(act.actionId);
@@ -23430,6 +23433,50 @@ class ServerReliableActionProcessor {
         );
       };
       const actType = act.type;
+      const actAny = act;
+      const applyBoundedReleasePos = (ent, maxOffset, useCharHandFallback) => {
+        const hasDropXY = typeof actAny.dropX === "number" && Number.isFinite(actAny.dropX) && typeof actAny.dropY === "number" && Number.isFinite(actAny.dropY);
+        if (!hasDropXY && !useCharHandFallback) return;
+        const fallbackPos = useCharHandFallback ? char.calculateHeldObjectPosition(sim.arena) : { x: ent.position.x, y: ent.position.y, z: ent.position.z };
+        let targetX = fallbackPos.x;
+        let targetY = fallbackPos.y;
+        let targetZ = fallbackPos.z;
+        if (hasDropXY) {
+          const dx = actAny.dropX - char.position.x;
+          const dy = actAny.dropY - char.position.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist <= maxOffset) {
+            targetX = actAny.dropX;
+            targetY = actAny.dropY;
+          } else if (dist > 1e-4) {
+            targetX = char.position.x + dx / dist * maxOffset;
+            targetY = char.position.y + dy / dist * maxOffset;
+          }
+          if (typeof actAny.dropZ === "number" && Number.isFinite(actAny.dropZ)) {
+            targetZ = Math.max(0, Math.min(8, actAny.dropZ));
+          }
+        }
+        ServerObjectSync.applyBoundedPositionWithWallSweep(ent, targetX, targetY, targetZ, sim.arena);
+        if (ent.hasVerticalPosition !== false) {
+          ent.position.z = Math.max(0, Math.min(8, targetZ));
+        }
+      };
+      const applyBoundedReleaseVel = (ent) => {
+        if (typeof actAny.dropVx === "number" && Number.isFinite(actAny.dropVx) && typeof actAny.dropVy === "number" && Number.isFinite(actAny.dropVy)) {
+          const maxSpeed = Math.max(12, Math.hypot(char.velocity.x, char.velocity.y) + 4);
+          const speed = Math.hypot(actAny.dropVx, actAny.dropVy);
+          if (speed <= maxSpeed) {
+            ent.velocity.x = actAny.dropVx;
+            ent.velocity.y = actAny.dropVy;
+          } else if (speed > 1e-4) {
+            ent.velocity.x = actAny.dropVx / speed * maxSpeed;
+            ent.velocity.y = actAny.dropVy / speed * maxSpeed;
+          }
+          if (typeof actAny.dropVz === "number" && Number.isFinite(actAny.dropVz) && ent.hasVerticalVelocity) {
+            ent.verticalVelocity = Math.max(-maxSpeed, Math.min(maxSpeed, actAny.dropVz));
+          }
+        }
+      };
       if (actType === "pickup") {
         if (char.isDying || char.isAwaitingRespawn) continue;
         if (!char.heldObject && !char.grappledTarget && !char.telekineticTarget && act.targetObjectId) {
@@ -23505,58 +23552,33 @@ class ServerReliableActionProcessor {
         let releasedAny = false;
         if (char.heldObject && char.pickupModule && matchesDropTarget(char.heldObject)) {
           const held = char.heldObject;
-          const actAny = act;
-          const fallbackPos = char.calculateHeldObjectPosition(sim.arena);
-          let targetX = fallbackPos.x;
-          let targetY = fallbackPos.y;
-          let targetZ = fallbackPos.z;
-          if (typeof actAny.dropX === "number" && Number.isFinite(actAny.dropX) && typeof actAny.dropY === "number" && Number.isFinite(actAny.dropY)) {
-            const dx = actAny.dropX - char.position.x;
-            const dy = actAny.dropY - char.position.y;
-            const dist = Math.hypot(dx, dy);
-            const maxDropOffset = 1.6;
-            if (dist <= maxDropOffset) {
-              targetX = actAny.dropX;
-              targetY = actAny.dropY;
-            } else if (dist > 1e-4) {
-              targetX = char.position.x + dx / dist * maxDropOffset;
-              targetY = char.position.y + dy / dist * maxDropOffset;
-            }
-            if (typeof actAny.dropZ === "number" && Number.isFinite(actAny.dropZ)) {
-              targetZ = Math.max(0, Math.min(8, actAny.dropZ));
-            }
-          }
-          ServerObjectSync.applyBoundedPositionWithWallSweep(held, targetX, targetY, targetZ, sim.arena);
-          if (held.hasVerticalPosition !== false) {
-            held.position.z = Math.max(0, Math.min(8, targetZ));
-          }
+          applyBoundedReleasePos(held, 2.2, true);
           char.pickupModule.drop(char);
           if (held) {
-            if (typeof actAny.dropVx === "number" && Number.isFinite(actAny.dropVx) && typeof actAny.dropVy === "number" && Number.isFinite(actAny.dropVy)) {
-              const maxSpeed = Math.max(12, Math.hypot(char.velocity.x, char.velocity.y) + 4);
-              const speed = Math.hypot(actAny.dropVx, actAny.dropVy);
-              if (speed <= maxSpeed) {
-                held.velocity.x = actAny.dropVx;
-                held.velocity.y = actAny.dropVy;
-              } else if (speed > 1e-4) {
-                held.velocity.x = actAny.dropVx / speed * maxSpeed;
-                held.velocity.y = actAny.dropVy / speed * maxSpeed;
-              }
-              if (typeof actAny.dropVz === "number" && Number.isFinite(actAny.dropVz) && held.hasVerticalVelocity) {
-                held.verticalVelocity = Math.max(-maxSpeed, Math.min(maxSpeed, actAny.dropVz));
-              }
-            }
+            applyBoundedReleaseVel(held);
             held.isHeld = false;
             held.heldBy = null;
           }
           releasedAny = true;
         }
         if (char.grappledTarget && matchesDropTarget(char.grappledTarget)) {
+          const gr = char.grappledTarget;
           GrappleCapability.releaseGrapple(char);
+          if (!gr.isCharacter) {
+            const maxGrOffset = Math.max(2.2, (((_j = char.grappleModule) == null ? void 0 : _j.getGrappleReach(char.properties)) ?? 1.35) * 1.45);
+            applyBoundedReleasePos(gr, maxGrOffset, false);
+            applyBoundedReleaseVel(gr);
+          }
           releasedAny = true;
         }
         if (char.telekineticTarget && matchesDropTarget(char.telekineticTarget)) {
+          const tk = char.telekineticTarget;
           TelekinesisCapability.releaseTarget(char);
+          if (!tk.isCharacter) {
+            const maxTkOffset = Math.max(2.5, (((_k = char.telekinesisModule) == null ? void 0 : _k.getTelekinesisReach(char.properties)) ?? 6.5) * 1.45);
+            applyBoundedReleasePos(tk, maxTkOffset, false);
+            applyBoundedReleaseVel(tk);
+          }
           releasedAny = true;
         }
         if (releasedAny) {
@@ -23636,7 +23658,7 @@ class ServerReliableActionProcessor {
           char.melee(sim.arena, candidates, normDirX, normDirY);
         }
       } else if (actType === "grapple_connect") {
-        if (!char.heldObject && !char.grappledTarget && !char.telekineticTarget && !char.isDying && act.targetObjectId && ((_j = char.grappleModule) == null ? void 0 : _j.enabled)) {
+        if (!char.heldObject && !char.grappledTarget && !char.telekineticTarget && !char.isDying && act.targetObjectId && ((_l = char.grappleModule) == null ? void 0 : _l.enabled)) {
           const target = findTargetById(act.targetObjectId);
           if (target && target !== char && !target.isDying && !char.wouldCreateHoldCycle(target) && (!target.isHeld || target.heldBy === char) && (!target.grappledBy || target.grappledBy === char) && (!target.telekinesedBy || target.telekinesedBy === char) && !target.isImmovable) {
             let itemToGrapple = target;
@@ -23676,6 +23698,12 @@ class ServerReliableActionProcessor {
         const charId = char.playerId || char.serverCharId || char.id;
         const prevTarget = char.grappledTarget;
         GrappleCapability.releaseGrapple(char);
+        if (prevTarget && !prevTarget.isCharacter) {
+          const maxGrOffset = Math.max(2.2, (((_m = char.grappleModule) == null ? void 0 : _m.getGrappleReach(char.properties)) ?? 1.35) * 1.45);
+          applyBoundedReleasePos(prevTarget, maxGrOffset, false);
+          applyBoundedReleaseVel(prevTarget);
+        }
+        char._lastServerDropTime = performance.now();
         for (const ent of [...sim.objects, ...sim.allCharacters]) {
           if (ent.grappledBy === char) {
             ent.grappledBy = null;
@@ -23771,7 +23799,7 @@ class ServerReliableActionProcessor {
         }
       } else if (actType === "fire_bullet") {
         const aAny = act;
-        const gunEntity = aAny.gunId ? findTargetById(aAny.gunId) : ((_k = char.heldObject) == null ? void 0 : _k.gunModule) && char.heldObject || ((_l = char.grappledTarget) == null ? void 0 : _l.gunModule) && char.grappledTarget || ((_m = char.telekineticTarget) == null ? void 0 : _m.gunModule) && char.telekineticTarget || void 0;
+        const gunEntity = aAny.gunId ? findTargetById(aAny.gunId) : ((_n = char.heldObject) == null ? void 0 : _n.gunModule) && char.heldObject || ((_o = char.grappledTarget) == null ? void 0 : _o.gunModule) && char.grappledTarget || ((_p = char.telekineticTarget) == null ? void 0 : _p.gunModule) && char.telekineticTarget || void 0;
         const gunMod = (gunEntity == null ? void 0 : gunEntity.gunModule) || char.gunModule;
         if (gunMod && gunMod.enabled) {
           if (!gunMod.canFire()) {

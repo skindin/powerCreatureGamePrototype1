@@ -3720,6 +3720,73 @@ async function runTest(): Promise<void> {
       "9P-3: Stale drop(apple9p) action does NOT drop newly swapped rock9p"
     );
 
+    // 9P-4: During 1-RTT online swap window, droppedA must NOT collide with unheld targetB or deflect off it
+    {
+      const swapChar = new Character({ id: "swap_char_9p4", x: 10, y: 10, colliderRadius: 0.44 });
+      const droppedA = new GameObject({ id: "droppedA_9p4", position: { x: 10.65, y: 10, z: 0.45 }, colliderRadius: 0.3, mass: 1.0 });
+      const targetB = new GameObject({ id: "targetB_9p4", position: { x: 10.90, y: 10, z: 0 }, colliderRadius: 0.3, mass: 1.0 });
+      droppedA.wakeUp();
+      targetB.wakeUp();
+      const ignoreUntil = performance.now() + 250;
+      (droppedA as any)._swapIgnoreTargetId = targetB.id;
+      (droppedA as any)._swapIgnoreUntilMs = ignoreUntil;
+      (targetB as any)._swapIgnorePartnerId = droppedA.id;
+      (targetB as any)._swapIgnoreUntilMs = ignoreUntil;
+      (targetB as any)._swapIgnoreCharId = swapChar.id;
+
+      CollisionResolver.resolveEntityCollisions([swapChar, droppedA, targetB], sim.arena, 1 / 60);
+      assert(
+        Math.hypot(targetB.position.x - 10.90, targetB.position.y - 10) < 0.001 &&
+        Math.hypot(targetB.velocity.x, targetB.velocity.y) < 0.001,
+        "9P-4a: 1-RTT swap ignore prevents dropped item/char from colliding with or moving unheld swap target"
+      );
+      assert(
+        droppedA.position.x >= 10.65 && droppedA.velocity.x >= 0,
+        "9P-4b: 1-RTT swap ignore prevents dropped item from bouncing backwards off unheld swap target"
+      );
+    }
+
+    // 9P-5: Server telekineticTarget release via reliable drop applies bounded client drop coordinates cleanly
+    {
+      roomManager.applyPrefabToServerCharacter(sCharA, "prefab_flyer_character");
+      sCharA.releaseAllGrabs(sim.arena);
+      sCharA.position.x = 12.0;
+      sCharA.position.y = 12.0;
+      sCharA.position.z = 0;
+      const tkObj = new GameObject({
+        id: `tk_obj_9p5_${Date.now()}`,
+        position: { x: 14.0, y: 12.0, z: 0.5 },
+        mass: 1.0,
+        colliderRadius: 0.3,
+      });
+      sim.objects.push(tkObj);
+      TelekinesisCapability.grabTarget(sCharA, tkObj);
+      sim.processReliableActions([
+        {
+          actionId: `9p-tk-drop-${Date.now()}`,
+          type: "drop",
+          tick: sim.currentTick,
+          timestamp: performance.now(),
+          playerId: sCharA.playerId,
+          targetObjectId: tkObj.id,
+          dropX: 15.2,
+          dropY: 13.4,
+          dropZ: 1.2,
+          dropVx: 0.5,
+          dropVy: -0.25,
+          dropVz: 0,
+        } as any,
+      ]);
+      assert(
+        sCharA.telekineticTarget === null &&
+        !(tkObj as any).telekinesedBy &&
+        Math.hypot(tkObj.position.x - 15.2, tkObj.position.y - 13.4) < 0.05 &&
+        Math.abs(tkObj.position.z - 1.2) < 0.05,
+        `9P-5: Telekinetic drop applies bounded client drop coordinates (${tkObj.position.x.toFixed(2)}, ${tkObj.position.y.toFixed(2)}, ${tkObj.position.z.toFixed(2)})`
+      );
+      sim.objects = sim.objects.filter((o) => o !== tkObj);
+    }
+
     sCharA.releaseAllGrabs(sim.arena);
     sim.objects = sim.objects.filter((o) => o !== apple9p && o !== rock9p);
   }

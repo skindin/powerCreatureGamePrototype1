@@ -2018,7 +2018,13 @@ export class PlayerManager {
                 isReplay,
                 actPlayerId,
                 pkt.tick ?? 0,
-                droppedNetId
+                droppedNetId,
+                { x: droppedObj.position.x, y: droppedObj.position.y, z: droppedObj.position.z },
+                {
+                  vx: droppedObj.velocity.x,
+                  vy: droppedObj.velocity.y,
+                  vz: droppedObj.hasVerticalVelocity ? droppedObj.verticalVelocity : 0,
+                }
               );
             } else {
               ClientActionDispatcher.dispatchDrop(
@@ -2054,6 +2060,16 @@ export class PlayerManager {
               !char.telekinesisModule?.enabled
             );
             if (this.isOnlineMode) {
+              if (droppedObj) {
+                const ignoreUntil = performance.now() + 250;
+                (droppedObj as any)._swapIgnoreTargetId = targetObj.id;
+                (droppedObj as any)._swapIgnoreUntilMs = ignoreUntil;
+                (targetObj as any)._swapIgnorePartnerId = droppedObj.id;
+                (targetObj as any)._swapIgnoreUntilMs = ignoreUntil;
+                if (!targetObj.isCharacter) {
+                  (targetObj as any)._swapIgnoreCharId = char.id;
+                }
+              }
               this.onPriorityGrabRequested?.(playerId, char.id, netTargetId);
               if (expectsGrapple) {
                 ClientActionDispatcher.dispatchGrappleConnect(

@@ -51,6 +51,12 @@ export class CollisionResolver {
         if (a.isHeld || b.isHeld || (a as any).isDying || (b as any).isDying || a === draggedEntity || b === draggedEntity) continue;
         if (!a.hasCollider || !b.hasCollider) continue;
 
+        const aSwapIgnore = ((a as any)._swapIgnoreUntilMs ?? 0) > now &&
+          ((a as any)._swapIgnoreTargetId === b.id || (a as any)._swapIgnorePartnerId === b.id || (a as any)._swapIgnoreCharId === b.id);
+        const bSwapIgnore = ((b as any)._swapIgnoreUntilMs ?? 0) > now &&
+          ((b as any)._swapIgnoreTargetId === a.id || (b as any)._swapIgnorePartnerId === a.id || (b as any)._swapIgnoreCharId === a.id);
+        if (aSwapIgnore || bSwapIgnore) continue;
+
         // Skip self-collision between a thrower and their own departing in-flight projectile
         if ((a.isInFlight && a.lastThrower === b) || (b.isInFlight && b.lastThrower === a)) {
           const sepDx = b.position.x - a.position.x;

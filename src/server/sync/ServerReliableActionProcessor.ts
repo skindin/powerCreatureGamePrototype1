@@ -76,6 +76,57 @@ export class ServerReliableActionProcessor {
       };
 
       const actType = act.type as string;
+      const actAny = act as any;
+      const applyBoundedReleasePos = (ent: GameObject, maxOffset: number, useCharHandFallback: boolean): void => {
+        const hasDropXY =
+          typeof actAny.dropX === "number" && Number.isFinite(actAny.dropX) &&
+          typeof actAny.dropY === "number" && Number.isFinite(actAny.dropY);
+        if (!hasDropXY && !useCharHandFallback) return;
+        const fallbackPos = useCharHandFallback
+          ? char.calculateHeldObjectPosition(sim.arena)
+          : { x: ent.position.x, y: ent.position.y, z: ent.position.z };
+        let targetX = fallbackPos.x;
+        let targetY = fallbackPos.y;
+        let targetZ = fallbackPos.z;
+        if (hasDropXY) {
+          const dx = actAny.dropX - char.position.x;
+          const dy = actAny.dropY - char.position.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist <= maxOffset) {
+            targetX = actAny.dropX;
+            targetY = actAny.dropY;
+          } else if (dist > 0.0001) {
+            targetX = char.position.x + (dx / dist) * maxOffset;
+            targetY = char.position.y + (dy / dist) * maxOffset;
+          }
+          if (typeof actAny.dropZ === "number" && Number.isFinite(actAny.dropZ)) {
+            targetZ = Math.max(0, Math.min(8, actAny.dropZ));
+          }
+        }
+        ServerObjectSync.applyBoundedPositionWithWallSweep(ent, targetX, targetY, targetZ, sim.arena);
+        if ((ent as any).hasVerticalPosition !== false) {
+          ent.position.z = Math.max(0, Math.min(8, targetZ));
+        }
+      };
+      const applyBoundedReleaseVel = (ent: GameObject): void => {
+        if (
+          typeof actAny.dropVx === "number" && Number.isFinite(actAny.dropVx) &&
+          typeof actAny.dropVy === "number" && Number.isFinite(actAny.dropVy)
+        ) {
+          const maxSpeed = Math.max(12, Math.hypot(char.velocity.x, char.velocity.y) + 4);
+          const speed = Math.hypot(actAny.dropVx, actAny.dropVy);
+          if (speed <= maxSpeed) {
+            ent.velocity.x = actAny.dropVx;
+            ent.velocity.y = actAny.dropVy;
+          } else if (speed > 0.0001) {
+            ent.velocity.x = (actAny.dropVx / speed) * maxSpeed;
+            ent.velocity.y = (actAny.dropVy / speed) * maxSpeed;
+          }
+          if (typeof actAny.dropVz === "number" && Number.isFinite(actAny.dropVz) && (ent as any).hasVerticalVelocity) {
+            ent.verticalVelocity = Math.max(-maxSpeed, Math.min(maxSpeed, actAny.dropVz));
+          }
+        }
+      };
 
       if (actType === "pickup") {
         if (char.isDying || (char as any).isAwaitingRespawn) continue;
@@ -177,60 +228,33 @@ export class ServerReliableActionProcessor {
         let releasedAny = false;
         if (char.heldObject && char.pickupModule && matchesDropTarget(char.heldObject)) {
           const held = char.heldObject;
-          const actAny = act as any;
-          const fallbackPos = char.calculateHeldObjectPosition(sim.arena);
-          let targetX = fallbackPos.x;
-          let targetY = fallbackPos.y;
-          let targetZ = fallbackPos.z;
-          if (typeof actAny.dropX === "number" && Number.isFinite(actAny.dropX) &&
-              typeof actAny.dropY === "number" && Number.isFinite(actAny.dropY)) {
-            const dx = actAny.dropX - char.position.x;
-            const dy = actAny.dropY - char.position.y;
-            const dist = Math.hypot(dx, dy);
-            const maxDropOffset = 1.6;
-            if (dist <= maxDropOffset) {
-              targetX = actAny.dropX;
-              targetY = actAny.dropY;
-            } else if (dist > 0.0001) {
-              targetX = char.position.x + (dx / dist) * maxDropOffset;
-              targetY = char.position.y + (dy / dist) * maxDropOffset;
-            }
-            if (typeof actAny.dropZ === "number" && Number.isFinite(actAny.dropZ)) {
-              targetZ = Math.max(0, Math.min(8, actAny.dropZ));
-            }
-          }
-          ServerObjectSync.applyBoundedPositionWithWallSweep(held, targetX, targetY, targetZ, sim.arena);
-          if ((held as any).hasVerticalPosition !== false) {
-            held.position.z = Math.max(0, Math.min(8, targetZ));
-          }
+          applyBoundedReleasePos(held, 2.2, true);
           char.pickupModule.drop(char);
           if (held) {
-            if (typeof actAny.dropVx === "number" && Number.isFinite(actAny.dropVx) &&
-                typeof actAny.dropVy === "number" && Number.isFinite(actAny.dropVy)) {
-              const maxSpeed = Math.max(12, Math.hypot(char.velocity.x, char.velocity.y) + 4);
-              const speed = Math.hypot(actAny.dropVx, actAny.dropVy);
-              if (speed <= maxSpeed) {
-                held.velocity.x = actAny.dropVx;
-                held.velocity.y = actAny.dropVy;
-              } else if (speed > 0.0001) {
-                held.velocity.x = (actAny.dropVx / speed) * maxSpeed;
-                held.velocity.y = (actAny.dropVy / speed) * maxSpeed;
-              }
-              if (typeof actAny.dropVz === "number" && Number.isFinite(actAny.dropVz) && (held as any).hasVerticalVelocity) {
-                held.verticalVelocity = Math.max(-maxSpeed, Math.min(maxSpeed, actAny.dropVz));
-              }
-            }
+            applyBoundedReleaseVel(held);
             held.isHeld = false;
             held.heldBy = null;
           }
           releasedAny = true;
         }
         if (char.grappledTarget && matchesDropTarget(char.grappledTarget)) {
+          const gr = char.grappledTarget;
           GrappleCapability.releaseGrapple(char);
+          if (!gr.isCharacter) {
+            const maxGrOffset = Math.max(2.2, (char.grappleModule?.getGrappleReach(char.properties) ?? 1.35) * 1.45);
+            applyBoundedReleasePos(gr, maxGrOffset, false);
+            applyBoundedReleaseVel(gr);
+          }
           releasedAny = true;
         }
         if (char.telekineticTarget && matchesDropTarget(char.telekineticTarget)) {
+          const tk = char.telekineticTarget;
           TelekinesisCapability.releaseTarget(char);
+          if (!tk.isCharacter) {
+            const maxTkOffset = Math.max(2.5, (char.telekinesisModule?.getTelekinesisReach(char.properties) ?? 6.5) * 1.45);
+            applyBoundedReleasePos(tk, maxTkOffset, false);
+            applyBoundedReleaseVel(tk);
+          }
           releasedAny = true;
         }
         if (releasedAny) {
@@ -368,6 +392,12 @@ export class ServerReliableActionProcessor {
         const charId = char.playerId || (char as any).serverCharId || char.id;
         const prevTarget = char.grappledTarget;
         GrappleCapability.releaseGrapple(char);
+        if (prevTarget && !prevTarget.isCharacter) {
+          const maxGrOffset = Math.max(2.2, (char.grappleModule?.getGrappleReach(char.properties) ?? 1.35) * 1.45);
+          applyBoundedReleasePos(prevTarget, maxGrOffset, false);
+          applyBoundedReleaseVel(prevTarget);
+        }
+        (char as any)._lastServerDropTime = performance.now();
         for (const ent of [...sim.objects, ...sim.allCharacters]) {
           if ((ent as any).grappledBy === char) {
             (ent as any).grappledBy = null;

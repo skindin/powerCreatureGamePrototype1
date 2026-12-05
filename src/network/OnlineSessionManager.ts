@@ -496,6 +496,9 @@ export class OnlineSessionManager {
     if (!this.gameLoop) return;
     const targetObj = this.findEntityById(data.targetObjectId);
     if (!targetObj) return;
+    (targetObj as any)._swapIgnoreUntilMs = 0;
+    (targetObj as any)._swapIgnorePartnerId = null;
+    (targetObj as any)._swapIgnoreCharId = null;
 
     const winnerId = data.playerId || data.winnerPlayerId;
     if (!winnerId) return;
