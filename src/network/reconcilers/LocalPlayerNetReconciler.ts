@@ -15,6 +15,7 @@ import type { GhostEntityState, DeathRespawnEvent } from "../RelayClient.js";
 import { Character } from "../../character/Character.js";
 import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
+import { shouldDeferSnapshotGrapple } from "../GrappleSyncGuard.js";
 
 export class LocalPlayerNetReconciler {
   /**
@@ -195,14 +196,14 @@ export class LocalPlayerNetReconciler {
       const remGrappler = gameLoop.allCharacters.find(
         (ch) => ch !== localChar && (ch.playerId === c.grappledBy || ch.serverCharId === c.grappledBy || ch.id === c.grappledBy)
       );
-      if (remGrappler) {
+      if (remGrappler && !shouldDeferSnapshotGrapple(gameLoop, c.grappledBy, remGrappler, "connect")) {
         remGrappler.grappledTarget = localChar;
         localChar.grappledBy = remGrappler;
       }
     } else if (localChar.grappledBy && c.grappledBy === null) {
       const prevGrappler = localChar.grappledBy;
       const isRemoteGrappler = Array.from(gameLoop.players.values()).every((pl) => pl.character !== prevGrappler);
-      if (isRemoteGrappler) {
+      if (isRemoteGrappler && !shouldDeferSnapshotGrapple(gameLoop, prevGrappler.serverCharId || prevGrappler.playerId || prevGrappler.id, prevGrappler, "disconnect")) {
         GrappleCapability.releaseGrapple(prevGrappler);
       }
     }
@@ -227,9 +228,16 @@ export class LocalPlayerNetReconciler {
     // Sync outgoing grapple & telekinesis ownership: immediately detach if server snapped/released after attach grace window
     const nowMs = performance.now();
     const grappleAttachGracePassed = nowMs - ((localChar as any)._grappleAttachedAtMs ?? 0) > 320;
-    if (localChar.grappledTarget && c.grappledTargetId === null && grappleAttachGracePassed) {
+    const deferDisconnect = shouldDeferSnapshotGrapple(
+      gameLoop,
+      localChar.serverCharId || localChar.playerId || c.id,
+      localChar,
+      "disconnect"
+    );
+    if (localChar.grappledTarget && c.grappledTargetId === null && grappleAttachGracePassed && !deferDisconnect) {
+      (localChar as any)._serverClearedGrappleThisTick = true;
       GrappleCapability.releaseGrapple(localChar);
-    } else if (localChar.grappledTarget && c.grappledTargetId && grappleAttachGracePassed) {
+    } else if (localChar.grappledTarget && c.grappledTargetId && grappleAttachGracePassed && !deferDisconnect) {
       const gTarget = localChar.grappledTarget as any;
       const matchesCurrent =
         gTarget.id === c.grappledTargetId ||
@@ -244,9 +252,11 @@ export class LocalPlayerNetReconciler {
               (ch.id === c.grappledTargetId || ch.playerId === c.grappledTargetId || ch.serverCharId === c.grappledTargetId)
           );
         if (rebound && localChar.grappleModule) {
+          (localChar as any)._serverClearedGrappleThisTick = true;
           GrappleCapability.releaseGrapple(localChar);
           localChar.grappleModule.grapple(localChar, rebound);
         } else if (!rebound) {
+          (localChar as any)._serverClearedGrappleThisTick = true;
           GrappleCapability.releaseGrapple(localChar);
         }
       }

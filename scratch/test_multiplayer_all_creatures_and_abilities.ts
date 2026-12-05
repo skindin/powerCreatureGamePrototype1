@@ -2698,6 +2698,241 @@ async function runTest(): Promise<void> {
     );
   }
 
+  // 9L. End-to-End Priority Grapple Connect & Break (All Clients + Late Joiner + Stale Snapshot Lockout)
+  {
+    const { ClientActionDispatcher } = await import("../src/network/ClientActionDispatcher.js");
+    const { GrappleCapability } = await import("../src/character/capabilities/GrappleCapability.js");
+    const { shouldDeferSnapshotGrapple } = await import("../src/network/GrappleSyncGuard.js");
+
+    roomManager.applyPrefabToServerCharacter(sCharA, "prefab_player");
+    roomManager.applyPrefabToServerCharacter(sCharB, "prefab_grower_character");
+    sCharA.releaseAllGrabs(sim.arena);
+    sCharB.releaseAllGrabs(sim.arena);
+    sCharA.position.x = 15.0;
+    sCharA.position.y = 7.0;
+    sCharA.position.z = 0;
+    sCharA.velocity.x = 0;
+    sCharA.velocity.y = 0;
+    sCharB.position.x = 15.9;
+    sCharB.position.y = 7.0;
+    sCharB.position.z = 0;
+    sCharB.velocity.x = 0;
+    sCharB.velocity.y = 0;
+    sim.syncGrappleTransitions();
+    sim.pendingGrappleEvents.clear();
+
+    const clientC = new OnlineRoomClient("Observer C");
+    await new Promise<void>((resolve, reject) => {
+      const to = setTimeout(() => reject(new Error("9L: clientC join timeout")), 3000);
+      clientC.onJoined = () => {
+        clearTimeout(to);
+        resolve();
+      };
+      clientC.connect(wsUrl);
+    });
+    await wait(60);
+
+    const prevOnGrappleA9L = clientA.onGrappleStateEvents;
+    const prevOnGrappleB9L = clientB.onGrappleStateEvents;
+    let allowAckC = false;
+    const recvC = new Map<string, number>();
+    let connectEvA: any = null;
+    let connectEvB: any = null;
+    let connectEvC: any = null;
+    let disconnectEvA: any = null;
+    let disconnectEvB: any = null;
+    let disconnectEvC: any = null;
+    const seqStart9L = sim.nextGrappleEventSeq;
+
+    clientA.onGrappleStateEvents = (events) => {
+      for (const ev of events) {
+        if (ev.seq <= seqStart9L) continue;
+        if (ev.action === "connect" && !connectEvA) connectEvA = ev;
+        if (ev.action === "disconnect" && !disconnectEvA) disconnectEvA = ev;
+        clientA.acknowledgeGrappleEvent(ev.eventId);
+      }
+    };
+    clientB.onGrappleStateEvents = (events) => {
+      for (const ev of events) {
+        if (ev.seq <= seqStart9L) continue;
+        if (ev.action === "connect" && !connectEvB) connectEvB = ev;
+        if (ev.action === "disconnect" && !disconnectEvB) disconnectEvB = ev;
+        clientB.acknowledgeGrappleEvent(ev.eventId);
+      }
+    };
+    clientC.onGrappleStateEvents = (events) => {
+      for (const ev of events) {
+        if (ev.seq <= seqStart9L) continue;
+        recvC.set(ev.eventId, (recvC.get(ev.eventId) ?? 0) + 1);
+        if (ev.action === "connect" && !connectEvC) connectEvC = ev;
+        if (ev.action === "disconnect" && !disconnectEvC) disconnectEvC = ev;
+        if (allowAckC) {
+          clientC.acknowledgeGrappleEvent(ev.eventId);
+        }
+      }
+    };
+
+    // 1. Client A sends priority grapple_connect action -> server attaches, ACKs action, and broadcasts connect until A/B/C all ACK
+    ClientActionDispatcher.dispatchGrappleConnect(
+      (act) => clientA.queueReliableAction(act),
+      false,
+      "keyboard",
+      sim.currentTick + 1,
+      sCharB.playerId
+    );
+
+    await waitUntil(
+      () => sCharA.grappledTarget === sCharB && (sCharB as any).grappledBy === sCharA && clientA.unackedActionsCount === 0,
+      1500,
+      "9L-1: Priority grapple_connect attached grapple on server and cleared reliable action ACK"
+    );
+
+    await waitUntil(
+      () => connectEvA !== null && connectEvB !== null && connectEvC !== null,
+      1500,
+      "9L-2: All 3 clients received priority grapple connect event"
+    );
+    await waitUntil(
+      () => (recvC.get(connectEvC.eventId) ?? 0) >= 2,
+      1500,
+      "9L-3: Server retransmitted unacknowledged grapple connect to Client C until ACKed"
+    );
+    assert(
+      sim.pendingGrappleEvents.has(connectEvC.eventId),
+      "9L-3b: Server retained grapple connect event while Client C had not acknowledged"
+    );
+    allowAckC = true;
+    clientC.acknowledgeGrappleEvent(connectEvC.eventId);
+    await waitUntil(
+      () => !sim.pendingGrappleEvents.has(connectEvC.eventId),
+      1500,
+      "9L-3c: Server cleared grapple connect event after all 3 clients acknowledged"
+    );
+
+    // 2. Late joiner Client D joining mid-grapple receives targeted active grapple connect priority event
+    const clientD = new OnlineRoomClient("Late Joiner D");
+    let connectEvD: any = null;
+    let allowAckD = false;
+    const recvD = new Map<string, number>();
+    let disconnectEvD: any = null;
+    clientD.onGrappleStateEvents = (events) => {
+      for (const ev of events) {
+        recvD.set(ev.eventId, (recvD.get(ev.eventId) ?? 0) + 1);
+        if (ev.action === "connect" && ev.grapplerId === sCharA.playerId && ev.targetId === sCharB.playerId) {
+          connectEvD = ev;
+        }
+        if (ev.action === "disconnect" && ev.grapplerId === sCharA.playerId) {
+          disconnectEvD = ev;
+        }
+        if (allowAckD) {
+          clientD.acknowledgeGrappleEvent(ev.eventId);
+        }
+      }
+    };
+    await new Promise<void>((resolve, reject) => {
+      const to = setTimeout(() => reject(new Error("9L-4: clientD join timeout")), 3000);
+      clientD.onJoined = () => {
+        clearTimeout(to);
+        resolve();
+      };
+      clientD.connect(wsUrl);
+    });
+
+    await waitUntil(() => connectEvD !== null, 1500, "9L-4a: Late joiner Client D received active grapple connect event");
+    await waitUntil(
+      () => (recvD.get(connectEvD.eventId) ?? 0) >= 2,
+      1500,
+      "9L-4b: Server retransmitted targeted active grapple connect to late joiner D until ACK"
+    );
+    allowAckD = true;
+    clientD.acknowledgeGrappleEvent(connectEvD.eventId);
+    await waitUntil(
+      () => !sim.pendingGrappleEvents.has(connectEvD.eventId),
+      1500,
+      "9L-4c: Server cleared late-joiner grapple connect event once Client D acknowledged"
+    );
+
+    // 3. Priority grapple_release breaks grapple and guarantees ALL 4 clients acknowledge disconnect
+    allowAckC = false;
+    allowAckD = false;
+    ClientActionDispatcher.dispatchGrappleRelease(
+      (act) => clientA.queueReliableAction(act),
+      false,
+      "keyboard",
+      sim.currentTick + 1,
+      sCharB.playerId
+    );
+
+    await waitUntil(
+      () => sCharA.grappledTarget === null && (sCharB as any).grappledBy === null && clientA.unackedActionsCount === 0,
+      1500,
+      "9L-5: Priority grapple_release cleanly broke grapple on server"
+    );
+    await waitUntil(
+      () => disconnectEvA !== null && disconnectEvB !== null && disconnectEvC !== null && disconnectEvD !== null,
+      1500,
+      "9L-6: All 4 connected clients received priority grapple disconnect command"
+    );
+    assert(
+      sim.pendingGrappleEvents.has(disconnectEvC.eventId),
+      "9L-6b: Server retained grapple disconnect event while C and D had not yet acknowledged"
+    );
+    allowAckC = true;
+    allowAckD = true;
+    clientC.acknowledgeGrappleEvent(disconnectEvC.eventId);
+    clientD.acknowledgeGrappleEvent(disconnectEvD.eventId);
+    await waitUntil(
+      () => !sim.pendingGrappleEvents.has(disconnectEvC.eventId),
+      1500,
+      "9L-7: Server cleared grapple disconnect event after ALL 4 clients acknowledged"
+    );
+
+    // 4. Stale snapshot lockout & remote interpolation immunity
+    const mockLoop9L: any = {
+      _currentSnapshotSeq: 500,
+      _authoritativeGrappleEvents: new Map([
+        ["pA", { seq: 10, tick: 500, action: "disconnect", targetId: "pB", appliedAtMs: performance.now() }],
+      ]),
+    };
+    assert(
+      shouldDeferSnapshotGrapple(mockLoop9L, "pA", { serverCharId: "pA", playerId: "pA" }, "connect", 499) === true &&
+        shouldDeferSnapshotGrapple(mockLoop9L, "pA", { serverCharId: "pA", playerId: "pA" }, "connect", 502) === false,
+      "9L-8: shouldDeferSnapshotGrapple locks out stale pre-disconnect connect snapshots while accepting newer ticks"
+    );
+
+    const remGrappler9L = new Character({
+      id: "rem_g_9l",
+      playerId: "rem_g_9l",
+      controllerType: "remote",
+      role: "remote_player",
+      x: 10,
+      y: 10,
+    });
+    (remGrappler9L as any)._isInOnlineMode = true;
+    (remGrappler9L as any).isRemotePlayer = true;
+    const remVictim9L = new Character({
+      id: "rem_v_9l",
+      playerId: "rem_v_9l",
+      controllerType: "remote",
+      role: "remote_player",
+      x: 20,
+      y: 10,
+    });
+    remGrappler9L.grappledTarget = remVictim9L;
+    (remVictim9L as any).grappledBy = remGrappler9L;
+    GrappleCapability.updateGrapple(remGrappler9L, 1 / 60, sim.arena);
+    assert(
+      remGrappler9L.grappledTarget === remVictim9L,
+      "9L-9: Online remote player did not locally break grapple via distance interpolation lag (waits for authoritative disconnect)"
+    );
+
+    clientA.onGrappleStateEvents = prevOnGrappleA9L;
+    clientB.onGrappleStateEvents = prevOnGrappleB9L;
+    clientC.disconnect();
+    clientD.disconnect();
+    await wait(60);
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

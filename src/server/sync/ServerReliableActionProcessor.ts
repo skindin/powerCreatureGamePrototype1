@@ -152,6 +152,9 @@ export class ServerReliableActionProcessor {
                 grabMode: mode,
               });
             }
+            if (mode === "grapple") {
+              sim.syncGrappleTransitions();
+            }
           }
         }
       } else if (actType === "drop") {
@@ -169,6 +172,7 @@ export class ServerReliableActionProcessor {
         if (char.telekineticTarget) {
           TelekinesisCapability.releaseTarget(char);
         }
+        sim.syncGrappleTransitions();
       } else if (actType === "throw") {
         const throwTarget = char.heldObject || (act.targetObjectId ? (() => {
           const t = findTargetById(act.targetObjectId);
@@ -241,8 +245,81 @@ export class ServerReliableActionProcessor {
           const candidates = [...sim.allCharacters.filter((c) => c !== char), ...sim.objects];
           char.melee(sim.arena, candidates, normDirX, normDirY);
         }
+      } else if (actType === "grapple_connect") {
+        if (
+          !char.heldObject &&
+          !char.grappledTarget &&
+          !char.telekineticTarget &&
+          !(char as any).isDying &&
+          act.targetObjectId &&
+          char.grappleModule?.enabled
+        ) {
+          const target = findTargetById(act.targetObjectId);
+          if (
+            target &&
+            target !== char &&
+            !(target as any).isDying &&
+            !char.wouldCreateHoldCycle(target) &&
+            (!target.isHeld || target.heldBy === char) &&
+            (!(target as any).grappledBy || (target as any).grappledBy === char) &&
+            (!(target as any).telekinesedBy || (target as any).telekinesedBy === char) &&
+            !target.isImmovable
+          ) {
+            let itemToGrapple = target;
+            if (target.spawnerModule && target.spawnerModule.enabled) {
+              const clone = target.spawnerModule.triggerClone(target, sim.arena, sim.objects);
+              if (clone) itemToGrapple = clone;
+            }
+            const dx = itemToGrapple.position.x - char.position.x;
+            const dy = itemToGrapple.position.y - char.position.y;
+            const dz = (itemToGrapple.position.z ?? 0) - (char.position.z ?? 0);
+            const dist3D = Math.hypot(dx, dy, dz);
+            const grappleReach = char.grappleModule.getGrappleReach(char.properties) * 1.5;
+            if (dist3D <= grappleReach) {
+              const attached = char.grappleModule.grapple(char, itemToGrapple);
+              if (!attached) {
+                char.grappledTarget = itemToGrapple;
+                (itemToGrapple as any).grappledBy = char;
+              }
+              (char as any)._grappleAttachedAtMs = performance.now();
+              char.hasDiedAwaitingNewPickup = false;
+              const netTargetId = itemToGrapple instanceof Character
+                ? (itemToGrapple.playerId || (itemToGrapple as any).serverCharId || itemToGrapple.id)
+                : itemToGrapple.id;
+              if (sim.onGrabResult) {
+                sim.onGrabResult({
+                  type: "grab_result",
+                  eventId: `grab_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+                  tick: sim.currentTick,
+                  targetObjectId: netTargetId,
+                  playerId: char.playerId || char.id,
+                  grabMode: "grapple",
+                });
+              }
+              sim.syncGrappleTransitions();
+            }
+          }
+        }
       } else if (actType === "grapple_release") {
+        const charId = char.playerId || (char as any).serverCharId || char.id;
+        const prevTarget = char.grappledTarget;
         GrappleCapability.releaseGrapple(char);
+        for (const ent of [...sim.objects, ...sim.allCharacters]) {
+          if ((ent as any).grappledBy === char) {
+            (ent as any).grappledBy = null;
+          }
+        }
+        if (act.targetObjectId) {
+          const explicitTarget = findTargetById(act.targetObjectId);
+          if (explicitTarget && (explicitTarget as any).grappledBy === char) {
+            (explicitTarget as any).grappledBy = null;
+          }
+        }
+        (char as any)._lastServerGrappleReleaseMs = performance.now();
+        sim.syncGrappleTransitions();
+        if (!prevTarget && act.targetObjectId) {
+          sim.forceEmitGrappleDisconnect(charId, act.targetObjectId);
+        }
       } else if (actType === "shove") {
         if (!char.grappledTarget && act.targetObjectId) {
           const t = findTargetById(act.targetObjectId);
@@ -264,6 +341,7 @@ export class ServerReliableActionProcessor {
           }
           GrappleCapability.executeShove(char, shoveAngle, shoveCharge);
           (char as any)._lastServerThrowTime = performance.now();
+          sim.syncGrappleTransitions();
         }
       } else if (actType === "tk_release") {
         TelekinesisCapability.releaseTarget(char);

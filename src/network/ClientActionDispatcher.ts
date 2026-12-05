@@ -114,6 +114,25 @@ export class ClientActionDispatcher {
     onDispatch(action);
   }
 
+  public static dispatchGrappleConnect(
+    onDispatch: ((action: ReliableActionCommand) => void) | undefined,
+    isReplay: boolean,
+    actPlayerId: string,
+    tick: number,
+    targetObjectId: string
+  ): void {
+    if (isReplay || !onDispatch || !targetObjectId) return;
+    const action: ReliableActionCommand = {
+      actionId: `act-${actPlayerId}-grapple_connect-${this.nextSeq()}-${Date.now()}`,
+      type: "grapple_connect" as any,
+      tick,
+      timestamp: performance.now(),
+      playerId: actPlayerId,
+      targetObjectId,
+    };
+    onDispatch(action);
+  }
+
   public static dispatchGrappleRelease(
     onDispatch: ((action: ReliableActionCommand) => void) | undefined,
     isReplay: boolean,

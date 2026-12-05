@@ -86,6 +86,10 @@ export class OnlineSessionManager {
     this.spawnAlignedPlayerIds.clear();
     this.processedGrappleEventIds.clear();
     this.latestGrappleSeqByGrappler.clear();
+    if (this.gameLoop) {
+      (this.gameLoop as any)._authoritativeGrappleEvents?.clear?.();
+      (this.gameLoop as any)._currentSnapshotSeq = 0;
+    }
     this.client.localPlayers.clear();
     if (this.gameLoop?.playerManager) {
       this.gameLoop.playerManager.isOnlineMode = true;
@@ -141,6 +145,10 @@ export class OnlineSessionManager {
     this.processedDeathRespawnEventIds.clear();
     this.processedGrappleEventIds.clear();
     this.latestGrappleSeqByGrappler.clear();
+    if (this.gameLoop) {
+      (this.gameLoop as any)._authoritativeGrappleEvents?.clear?.();
+      (this.gameLoop as any)._currentSnapshotSeq = 0;
+    }
     if (this.gameLoop?.playerManager) {
       this.gameLoop.playerManager.isOnlineMode = false;
     }
@@ -211,6 +219,18 @@ export class OnlineSessionManager {
     if (!this.gameLoop || !id) return null;
     const obj = this.gameLoop.objects.find((o) => o.id === id);
     if (obj) return obj;
+    if (this.client.clientId) {
+      if (id === this.client.clientId) {
+        const kb =
+          this.gameLoop.players.get("keyboard")?.character ||
+          this.gameLoop.playerManager.baseCharacter;
+        if (kb) return kb;
+      } else if (id.startsWith(`${this.client.clientId}:`)) {
+        const localPid = id.slice(this.client.clientId.length + 1);
+        const lpChar = this.gameLoop.players.get(localPid)?.character;
+        if (lpChar) return lpChar;
+      }
+    }
     return this.gameLoop.allCharacters.find(
       (c) => c.id === id || c.playerId === id || c.serverCharId === id
     ) || null;
@@ -722,70 +742,108 @@ export class OnlineSessionManager {
 
   private handleGrappleStateEvents(events: GrappleStateEvent[]): void {
     if (!this.gameLoop || !Array.isArray(events) || events.length === 0) return;
+    if (!(this.gameLoop as any)._authoritativeGrappleEvents) {
+      (this.gameLoop as any)._authoritativeGrappleEvents = new Map();
+    }
+    const authMap: Map<string, any> = (this.gameLoop as any)._authoritativeGrappleEvents;
     const sorted = [...events].sort((a, b) => a.seq - b.seq);
 
-    for (const ev of sorted) {
-      // Acknowledge every received grapple event immediately so server stops retransmitting
-      this.client.acknowledgeGrappleEvent(ev.eventId);
-
-      if (this.processedGrappleEventIds.has(ev.eventId)) {
-        continue;
-      }
-      this.processedGrappleEventIds.add(ev.eventId);
+    const recordProcessed = (eventId: string) => {
+      this.processedGrappleEventIds.add(eventId);
       if (this.processedGrappleEventIds.size > 500) {
         const oldest = this.processedGrappleEventIds.values().next().value;
         if (oldest) this.processedGrappleEventIds.delete(oldest);
       }
+      this.client.acknowledgeGrappleEvent(eventId);
+    };
+
+    const matchesEntityRef = (ent: any, refId: string, resolvedChar?: Character | null): boolean => {
+      if (!ent) return false;
+      return (
+        ent === resolvedChar ||
+        ent.id === refId ||
+        ent.playerId === refId ||
+        ent.serverCharId === refId
+      );
+    };
+
+    for (const ev of sorted) {
+      if (this.processedGrappleEventIds.has(ev.eventId)) {
+        // Re-acknowledge in case a previous ACK packet was dropped before server cleared it
+        this.client.acknowledgeGrappleEvent(ev.eventId);
+        continue;
+      }
 
       const prevSeq = this.latestGrappleSeqByGrappler.get(ev.grapplerId) ?? 0;
       if (ev.seq < prevSeq) {
+        recordProcessed(ev.eventId);
         continue;
       }
-      this.latestGrappleSeqByGrappler.set(ev.grapplerId, ev.seq);
 
       const grapplerEnt = this.findEntityById(ev.grapplerId);
       const grappler = grapplerEnt instanceof Character ? grapplerEnt : null;
       const target = this.findEntityById(ev.targetId);
 
       if (ev.action === "connect") {
-        if (grappler && target) {
-          if (grappler.grappledTarget && grappler.grappledTarget !== target) {
-            GrappleCapability.releaseGrapple(grappler);
+        // Only apply and acknowledge once BOTH grappler and target exist on this client
+        if (!grappler || !target) {
+          continue;
+        }
+        if (grappler.grappledTarget && grappler.grappledTarget !== target) {
+          GrappleCapability.releaseGrapple(grappler);
+        }
+        if (grappler.grappledTarget !== target) {
+          if (grappler.grappleModule) {
+            grappler.grappleModule.grapple(grappler, target);
           }
           if (grappler.grappledTarget !== target) {
-            if (grappler.grappleModule) {
-              grappler.grappleModule.grapple(grappler, target);
-            }
-            if (grappler.grappledTarget !== target) {
-              grappler.grappledTarget = target;
-              (target as any).grappledBy = grappler;
-              (grappler as any)._grappleAttachedAtMs = performance.now();
-              grappler.hasDiedAwaitingNewPickup = false;
-            }
+            grappler.grappledTarget = target;
+            (target as any).grappledBy = grappler;
+            (grappler as any)._grappleAttachedAtMs = performance.now();
+            grappler.hasDiedAwaitingNewPickup = false;
           }
         }
+        (grappler as any)._localGrappleReleasedAtMs = 0;
+        this.latestGrappleSeqByGrappler.set(ev.grapplerId, ev.seq);
+        authMap.set(ev.grapplerId, {
+          seq: ev.seq,
+          tick: ev.tick,
+          action: "connect",
+          targetId: ev.targetId,
+          appliedAtMs: performance.now(),
+        });
+        recordProcessed(ev.eventId);
       } else if (ev.action === "disconnect") {
         if (grappler) {
-          GrappleCapability.releaseGrapple(grappler);
+          (grappler as any)._serverClearedGrappleThisTick = true;
           (grappler as any)._grappleAttachedAtMs = 0;
+          GrappleCapability.releaseGrapple(grappler);
         }
-        if (target && (target as any).grappledBy) {
-          const curBy = (target as any).grappledBy;
-          const matchesGrappler =
-            curBy === grappler ||
-            curBy.id === ev.grapplerId ||
-            curBy.playerId === ev.grapplerId ||
-            curBy.serverCharId === ev.grapplerId;
-          if (matchesGrappler) {
-            (target as any).grappledBy = null;
+        if (target && (target as any).grappledBy && matchesEntityRef((target as any).grappledBy, ev.grapplerId, grappler)) {
+          (target as any).grappledBy = null;
+        }
+        // Defensive sweep so no orphaned tether remains on any entity
+        for (const ent of [...this.gameLoop.allCharacters, ...this.gameLoop.objects]) {
+          if ((ent as any).grappledBy && matchesEntityRef((ent as any).grappledBy, ev.grapplerId, grappler)) {
+            (ent as any).grappledBy = null;
           }
         }
+        this.latestGrappleSeqByGrappler.set(ev.grapplerId, ev.seq);
+        authMap.set(ev.grapplerId, {
+          seq: ev.seq,
+          tick: ev.tick,
+          action: "disconnect",
+          targetId: ev.targetId,
+          appliedAtMs: performance.now(),
+        });
+        recordProcessed(ev.eventId);
       }
     }
   }
 
   private handleSnapshotReceived(snapshot: GhostSnapshot): void {
     if (!this.gameLoop) return;
+    (this.gameLoop as any)._currentSnapshotSeq = snapshot.seq;
 
     // 0. Process authoritative server death & respawn events
     LocalPlayerNetReconciler.processDeathRespawnEvents(

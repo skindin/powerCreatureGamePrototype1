@@ -67,9 +67,19 @@ export class UniversalRoomManager {
     this.simulation.onGrabResult = (result) => {
       this.broadcastMessage(result);
     };
-    this.simulation.onGrappleStateEvent = (event) => {
+    this.simulation.onGrappleStateEvent = (event, targetClientId) => {
+      if (targetClientId) {
+        const targetClient = this.clients.get(targetClientId);
+        if (targetClient && targetClient.ws.readyState === WebSocket.OPEN) {
+          try {
+            targetClient.ws.send(JSON.stringify({ type: "grapple_state_event", event }));
+          } catch (_) {}
+        }
+        return;
+      }
       this.broadcastMessage({ type: "grapple_state_event", event });
     };
+    this.simulation.getConnectedClientIds = () => Array.from(this.clients.keys());
     this.loadInitialWorldConfig();
   }
 
@@ -274,6 +284,22 @@ export class UniversalRoomManager {
     const now = performance.now();
     const connectedIds = Array.from(this.clients.keys());
     for (const [id, record] of this.simulation.pendingGrappleEvents.entries()) {
+      if (record.targetClientId) {
+        if (record.acks.has(record.targetClientId) || !this.clients.has(record.targetClientId)) {
+          this.simulation.pendingGrappleEvents.delete(id);
+          continue;
+        }
+        if (now - record.lastPushMs >= 50) {
+          const targetClient = this.clients.get(record.targetClientId);
+          if (targetClient && targetClient.ws.readyState === WebSocket.OPEN) {
+            try {
+              targetClient.ws.send(JSON.stringify({ type: "grapple_state_event", event: record.event }));
+            } catch (_) {}
+          }
+          record.lastPushMs = now;
+        }
+        continue;
+      }
       if (connectedIds.every((cId) => record.acks.has(cId))) {
         this.simulation.pendingGrappleEvents.delete(id);
         continue;
@@ -804,6 +830,7 @@ export class UniversalRoomManager {
             },
             worldSnapshot: this.simulation.getAuthoritativeWorldSnapshot(),
           }));
+          this.simulation.emitActiveGrapplesForClient(clientId);
           return;
         }
 
@@ -897,6 +924,7 @@ export class UniversalRoomManager {
                 sChar.supportingSurfaceHeight = sChar.position.z;
               }
             }
+            this.simulation.syncGrappleTransitions();
             this.broadcastSnapshot();
           }
           return;
@@ -1133,6 +1161,7 @@ export class UniversalRoomManager {
               const sChar = this.simulation.characters.get(data.serverCharId);
               if (sChar) sChar.name = trimmed;
             }
+            this.simulation.syncGrappleTransitions();
             this.broadcastSnapshot();
           }
           return;
@@ -1202,6 +1231,14 @@ export class UniversalRoomManager {
       this.trashMapMemory();
     } else {
       this.simulation.syncGrappleTransitions();
+      const remainingIds = Array.from(this.clients.keys());
+      for (const [evId, rec] of this.simulation.pendingGrappleEvents.entries()) {
+        if (rec.targetClientId === clientId) {
+          this.simulation.pendingGrappleEvents.delete(evId);
+        } else if (!rec.targetClientId && remainingIds.length > 0 && remainingIds.every((id) => rec.acks.has(id))) {
+          this.simulation.pendingGrappleEvents.delete(evId);
+        }
+      }
       // Notify all remaining clients immediately that these characters have left
       const leftPayload = JSON.stringify({
         type: "player_left",

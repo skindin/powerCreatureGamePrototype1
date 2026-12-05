@@ -24,6 +24,7 @@ export interface OnlineRoomStats {
 export class OnlineRoomClient {
   private ws: WebSocket | null = null;
   private pingInterval: any = null;
+  private reliableRetryInterval: any = null;
   private lastPingSentAt: number = 0;
 
   public status: OnlineConnectionStatus = "disconnected";
@@ -115,6 +116,7 @@ export class OnlineRoomClient {
     this.unacknowledgedActions.set(action.actionId, action);
 
     // Send standalone packet immediately if open for lowest latency
+    (action as any)._lastSentMs = performance.now();
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(JSON.stringify({
@@ -198,6 +200,7 @@ export class OnlineRoomClient {
         }));
 
         this.startPingLoop();
+        this.startReliableRetryLoop();
       };
 
       this.ws.onmessage = (event: MessageEvent) => {
@@ -337,18 +340,15 @@ export class OnlineRoomClient {
                   this.unacknowledgedGrappleAcks.delete(ackId);
                 }
               }
-              if (Array.isArray(msg.snapshot.grappleStateEvents) && msg.snapshot.grappleStateEvents.length > 0) {
-                this.onGrappleStateEvents?.(msg.snapshot.grappleStateEvents);
-              }
-
-              // Death respawn events are processed by OnlineSessionManager which snaps the local/remote character,
-              // then explicitly calls client.acknowledgeDeathRespawn(eventId) once the position is set.
-
               if (msg.snapshot.clockSync) {
                 this.onClockSync?.(msg.snapshot.clockSync);
               }
 
               this.onSnapshotReceived?.(msg.snapshot);
+
+              if (Array.isArray(msg.snapshot.grappleStateEvents) && msg.snapshot.grappleStateEvents.length > 0) {
+                this.onGrappleStateEvents?.(msg.snapshot.grappleStateEvents);
+              }
             }
 
             if (msg.worldSnapshot) {
@@ -367,6 +367,7 @@ export class OnlineRoomClient {
         console.warn(`⚠️ [OnlineRoomClient] Disconnected (code: ${event.code}, reason: "${event.reason || "none"}")`);
         this.status = "disconnected";
         this.stopPingLoop();
+        this.stopReliableRetryLoop();
         this.notifyStats();
       };
 
@@ -384,6 +385,7 @@ export class OnlineRoomClient {
 
   public disconnect(): void {
     this.stopPingLoop();
+    this.stopReliableRetryLoop();
     if (this.ws) {
       try {
         if (this.ws.readyState === WebSocket.OPEN) {
@@ -397,6 +399,7 @@ export class OnlineRoomClient {
       this.ws = null;
     }
     this.localPlayers.clear();
+    this.unacknowledgedActions.clear();
     this.unacknowledgedGrappleAcks.clear();
     this.clientId = null;
     this.status = "disconnected";
@@ -768,6 +771,44 @@ export class OnlineRoomClient {
     if (this.pingInterval) {
       clearInterval(this.pingInterval);
       this.pingInterval = null;
+    }
+  }
+
+  private startReliableRetryLoop(): void {
+    this.stopReliableRetryLoop();
+    this.reliableRetryInterval = setInterval(() => {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      const now = performance.now();
+      for (const action of this.unacknowledgedActions.values()) {
+        if (now - ((action as any)._lastSentMs ?? 0) >= 45) {
+          (action as any)._lastSentMs = now;
+          try {
+            this.ws.send(JSON.stringify({
+              type: "reliable_action",
+              action,
+              serverCharId: action.playerId || this.getServerCharId("keyboard"),
+              localPlayerId: "keyboard",
+            }));
+          } catch (_) {}
+        }
+      }
+      if (this.unacknowledgedGrappleAcks.size > 0) {
+        try {
+          this.ws.send(JSON.stringify({
+            type: "grapple_state_ack",
+            clientId: this.clientId,
+            serverCharId: this.getServerCharId("keyboard"),
+            eventIds: Array.from(this.unacknowledgedGrappleAcks),
+          }));
+        } catch (_) {}
+      }
+    }, 50);
+  }
+
+  private stopReliableRetryLoop(): void {
+    if (this.reliableRetryInterval) {
+      clearInterval(this.reliableRetryInterval);
+      this.reliableRetryInterval = null;
     }
   }
 }

@@ -95,14 +95,15 @@ export class ServerGameSimulation {
   // Authoritative grapple connect/disconnect priority reliable event queue
   public pendingGrappleEvents: Map<
     string,
-    { event: GrappleStateEvent; createdTick: number; acks: Set<string>; lastPushMs: number }
+    { event: GrappleStateEvent; createdTick: number; acks: Set<string>; lastPushMs: number; targetClientId?: string }
   > = new Map();
   public lastSyncedGrappleByChar: Map<string, string | null> = new Map();
   public nextGrappleEventSeq: number = 0;
 
   // Authoritative grab result priority broadcast callback
   public onGrabResult?: (result: any) => void;
-  public onGrappleStateEvent?: (event: GrappleStateEvent) => void;
+  public onGrappleStateEvent?: (event: GrappleStateEvent, targetClientId?: string) => void;
+  public getConnectedClientIds?: () => string[];
 
   // Authoritative kills leaderboard keyed by canonical serverCharId
   public playerKills: Map<string, number> = new Map();
@@ -265,6 +266,14 @@ export class ServerGameSimulation {
     return ServerEventQueueManager.getActiveGrappleEvents(this, forClientId);
   }
 
+  public forceEmitGrappleDisconnect(grapplerId: string, targetId: string): void {
+    ServerEventQueueManager.forceEmitGrappleDisconnect(this, grapplerId, targetId);
+  }
+
+  public emitActiveGrapplesForClient(clientId: string): void {
+    ServerEventQueueManager.emitActiveGrapplesForClient(this, clientId);
+  }
+
   public acknowledgeObjectDeletionEvents(clientCharId: string, eventIds: string[]): void {
     ServerEventQueueManager.acknowledgeObjectDeletionEvents(this, clientCharId, eventIds);
   }
@@ -382,6 +391,7 @@ export class ServerGameSimulation {
     if (char.healthModule && !char.healthModule.onDeathRespawn) {
       char.healthModule.onDeathRespawn = (entity, respawnPos) => {
         this.recordCharacterDeath(entity as Character);
+        this.syncGrappleTransitions();
         const charId = (entity as Character).playerId || (entity as any).serverCharId || entity.id;
         const eventId = `death-${charId}-${this.currentTick}`;
         this.pendingDeathRespawnEvents.set(eventId, {

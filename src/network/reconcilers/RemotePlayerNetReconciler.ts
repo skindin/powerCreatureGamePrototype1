@@ -16,6 +16,7 @@ import { Character } from "../../character/Character.js";
 import type { GameObject } from "../../engine/GameObject.js";
 import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
+import { shouldDeferSnapshotGrapple } from "../GrappleSyncGuard.js";
 
 function findEntity(gameLoop: GameLoop, id: string | null | undefined): GameObject | null {
   if (!id) return null;
@@ -178,15 +179,17 @@ export class RemotePlayerNetReconciler {
       const grappler = gameLoop.allCharacters.find(
         (ch) => ch.playerId === c.grappledBy || ch.serverCharId === c.grappledBy || ch.id === c.grappledBy
       );
-      if (grappler) {
+      if (grappler && !shouldDeferSnapshotGrapple(gameLoop, c.grappledBy, grappler, "connect")) {
         dummy.grappledBy = grappler;
         grappler.grappledTarget = dummy;
       }
     } else if (dummy.grappledBy && c.grappledBy === null && !isDummyLocallyControlled) {
-      if (dummy.grappledBy.grappledTarget === dummy) {
-        dummy.grappledBy.grappledTarget = null;
+      if (!shouldDeferSnapshotGrapple(gameLoop, dummy.grappledBy.serverCharId || dummy.grappledBy.playerId || dummy.grappledBy.id, dummy.grappledBy, "disconnect")) {
+        if (dummy.grappledBy.grappledTarget === dummy) {
+          dummy.grappledBy.grappledTarget = null;
+        }
+        dummy.grappledBy = null;
       }
-      dummy.grappledBy = null;
     }
     if (c.telekinesedBy && !isServerControlledByLocal) {
       const caster = gameLoop.allCharacters.find(
@@ -372,13 +375,17 @@ export class RemotePlayerNetReconciler {
 
     // Sync Grapple tether target on remote character
     if (c.grappledTargetId) {
-      const gTarget = findEntity(gameLoop, c.grappledTargetId);
-      if (gTarget && gTarget !== remChar) {
-        remChar.grappledTarget = gTarget;
-        (gTarget as any).grappledBy = remChar;
+      if (!shouldDeferSnapshotGrapple(gameLoop, c.id, remChar, "connect")) {
+        const gTarget = findEntity(gameLoop, c.grappledTargetId);
+        if (gTarget && gTarget !== remChar) {
+          remChar.grappledTarget = gTarget;
+          (gTarget as any).grappledBy = remChar;
+        }
       }
     } else if (remChar.grappledTarget && c.grappledTargetId === null) {
-      GrappleCapability.releaseGrapple(remChar);
+      if (!shouldDeferSnapshotGrapple(gameLoop, c.id, remChar, "disconnect")) {
+        GrappleCapability.releaseGrapple(remChar);
+      }
     }
 
     // Sync Telekinetic levitation target on remote character

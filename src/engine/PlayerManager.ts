@@ -99,6 +99,7 @@ export class PlayerManager {
   public onPlayersChanged?: () => void;
   public onReliableActionDispatched?: (action: ReliableActionCommand) => void;
   private lastHeldObjectIds: Map<string, string | null> = new Map();
+  private lastGrappledTargetIds: Map<string, string | null> = new Map();
   private grabSuppressedStates: Map<string, GrabSuppressionState> = new Map();
   public baseCharacter: Character;
   public onPlayerJoined?: (player: PlayerEntry) => void;
@@ -1642,6 +1643,8 @@ export class PlayerManager {
         );
       }
       if ((pkt as any).releasedGrappleTargetId) {
+        (char as any)._localGrappleReleasedAtMs = performance.now();
+        (char as any)._dispatchedGrappleReleaseThisTick = true;
         ClientActionDispatcher.dispatchGrappleRelease(
           this.onReliableActionDispatched,
           isReplay,
@@ -1651,6 +1654,8 @@ export class PlayerManager {
         );
       }
       if ((pkt as any).shoveExecuted) {
+        (char as any)._localGrappleReleasedAtMs = performance.now();
+        (char as any)._dispatchedGrappleReleaseThisTick = true;
         const sh = (pkt as any).shoveExecuted;
         ClientActionDispatcher.dispatchShove(
           this.onReliableActionDispatched,
@@ -1724,6 +1729,30 @@ export class PlayerManager {
         pkt.facingAngle !== undefined
       );
 
+      // Track explicit & distance-breakout grapple disconnections to dispatch priority grapple_release
+      const curGrappledNetId = char.grappledTarget
+        ? (PlayerManager.getNetworkEntityId(char.grappledTarget) || char.grappledTarget.id)
+        : null;
+      const prevGrappledNetId = this.lastGrappledTargetIds.get(char.id) ?? null;
+      if (
+        prevGrappledNetId !== null &&
+        curGrappledNetId === null &&
+        !(char as any)._serverClearedGrappleThisTick &&
+        !(char as any)._dispatchedGrappleReleaseThisTick
+      ) {
+        (char as any)._localGrappleReleasedAtMs = performance.now();
+        ClientActionDispatcher.dispatchGrappleRelease(
+          this.onReliableActionDispatched,
+          isReplay,
+          actPlayerIdForEvents,
+          pkt.tick ?? 0,
+          prevGrappledNetId
+        );
+      }
+      this.lastGrappledTargetIds.set(char.id, curGrappledNetId);
+      (char as any)._dispatchedGrappleReleaseThisTick = false;
+      (char as any)._serverClearedGrappleThisTick = false;
+
       // Detect newly acquired or released held/grappled/telekinetic object to reliably dispatch action
       const activeHeldOrGrappled = char.heldObject || char.grappledTarget || char.telekineticTarget;
       const currentHeldId = activeHeldOrGrappled ? activeHeldOrGrappled.id : null;
@@ -1781,13 +1810,26 @@ export class PlayerManager {
             }
           }
           const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
-          ClientActionDispatcher.dispatchPickup(
-            this.onReliableActionDispatched,
-            isReplay,
-            actPlayerId,
-            pkt.tick ?? 0,
-            char.heldObject ? char.heldObject.id : currentHeldId
-          );
+          const netTargetId = char.heldObject
+            ? (PlayerManager.getNetworkEntityId(char.heldObject) || char.heldObject.id)
+            : (activeHeldOrGrappled ? (PlayerManager.getNetworkEntityId(activeHeldOrGrappled) || activeHeldOrGrappled.id) : currentHeldId);
+          if (char.grappledTarget && !char.heldObject) {
+            ClientActionDispatcher.dispatchGrappleConnect(
+              this.onReliableActionDispatched,
+              isReplay,
+              actPlayerId,
+              pkt.tick ?? 0,
+              netTargetId
+            );
+          } else {
+            ClientActionDispatcher.dispatchPickup(
+              this.onReliableActionDispatched,
+              isReplay,
+              actPlayerId,
+              pkt.tick ?? 0,
+              netTargetId
+            );
+          }
         }
       }
 
@@ -1840,7 +1882,18 @@ export class PlayerManager {
             char.heldObject = null;
           }
           if (char.grappledTarget === heldItem) {
+            const depletedNetId = PlayerManager.getNetworkEntityId(heldItem) || heldItem.id;
+            (char as any)._localGrappleReleasedAtMs = performance.now();
+            (char as any)._dispatchedGrappleReleaseThisTick = true;
+            this.lastGrappledTargetIds.set(char.id, null);
             char.releaseGrapple();
+            ClientActionDispatcher.dispatchGrappleRelease(
+              this.onReliableActionDispatched,
+              isReplay,
+              entry?.id || char.playerId || playerId || "keyboard",
+              pkt.tick ?? 0,
+              depletedNetId
+            );
           }
           if (char.telekineticTarget === heldItem) {
             TelekinesisCapability.releaseTarget(char);
@@ -1920,9 +1973,16 @@ export class PlayerManager {
         } else {
           const droppedObj = currentlyHeld;
           if (droppedObj) {
+            const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
+            const droppedNetId = PlayerManager.getNetworkEntityId(droppedObj) || droppedObj.id;
+            let wasGrappledDrop = false;
             if (char.telekineticTarget === droppedObj) {
               TelekinesisCapability.releaseTarget(char);
             } else if (char.grappledTarget === droppedObj) {
+              wasGrappledDrop = true;
+              (char as any)._localGrappleReleasedAtMs = performance.now();
+              (char as any)._dispatchedGrappleReleaseThisTick = true;
+              this.lastGrappledTargetIds.set(char.id, null);
               char.releaseGrapple();
             } else if (char.pickupModule) {
               char.pickupModule.drop(char);
@@ -1939,14 +1999,23 @@ export class PlayerManager {
                 slot.lastThrowAimAngle = undefined;
               }
             }
-            const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
-            ClientActionDispatcher.dispatchDrop(
-              this.onReliableActionDispatched,
-              isReplay,
-              actPlayerId,
-              pkt.tick ?? 0,
-              PlayerManager.getNetworkEntityId(droppedObj) || droppedObj.id
-            );
+            if (wasGrappledDrop) {
+              ClientActionDispatcher.dispatchGrappleRelease(
+                this.onReliableActionDispatched,
+                isReplay,
+                actPlayerId,
+                pkt.tick ?? 0,
+                droppedNetId
+              );
+            } else {
+              ClientActionDispatcher.dispatchDrop(
+                this.onReliableActionDispatched,
+                isReplay,
+                actPlayerId,
+                pkt.tick ?? 0,
+                droppedNetId
+              );
+            }
           }
 
           if (targetObj && isTargetInReach) {
@@ -1960,15 +2029,30 @@ export class PlayerManager {
             }
             const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
             const netTargetId = PlayerManager.getNetworkEntityId(targetObj) || targetObj.id;
+            const expectsGrapple = Boolean(
+              char.grappleModule?.enabled &&
+              (!char.pickupModule?.enabled || !GrabIntentArbiter.canLift(char, targetObj)) &&
+              !char.telekinesisModule?.enabled
+            );
             if (this.isOnlineMode) {
               this.onPriorityGrabRequested?.(playerId, char.id, netTargetId);
-              ClientActionDispatcher.dispatchPickup(
-                this.onReliableActionDispatched,
-                isReplay,
-                actPlayerId,
-                pkt.tick ?? 0,
-                netTargetId
-              );
+              if (expectsGrapple) {
+                ClientActionDispatcher.dispatchGrappleConnect(
+                  this.onReliableActionDispatched,
+                  isReplay,
+                  actPlayerId,
+                  pkt.tick ?? 0,
+                  netTargetId
+                );
+              } else {
+                ClientActionDispatcher.dispatchPickup(
+                  this.onReliableActionDispatched,
+                  isReplay,
+                  actPlayerId,
+                  pkt.tick ?? 0,
+                  netTargetId
+                );
+              }
             } else {
               let itemToHold: GameObject = targetObj;
               if (targetObj.spawnerModule && targetObj.spawnerModule.enabled) {
@@ -2044,14 +2128,29 @@ export class PlayerManager {
                   gState.bGrabSuppressed = true;
                 }
                 const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
-                this.onPriorityGrabRequested?.(playerId, char.id, netTargetId);
-                ClientActionDispatcher.dispatchPickup(
-                  this.onReliableActionDispatched,
-                  isReplay,
-                  actPlayerId,
-                  pkt.tick ?? 0,
-                  netTargetId
+                const expectsGrapple = Boolean(
+                  char.grappleModule?.enabled &&
+                  (!char.pickupModule?.enabled || !GrabIntentArbiter.canLift(char, targetObj)) &&
+                  !char.telekinesisModule?.enabled
                 );
+                this.onPriorityGrabRequested?.(playerId, char.id, netTargetId);
+                if (expectsGrapple) {
+                  ClientActionDispatcher.dispatchGrappleConnect(
+                    this.onReliableActionDispatched,
+                    isReplay,
+                    actPlayerId,
+                    pkt.tick ?? 0,
+                    netTargetId
+                  );
+                } else {
+                  ClientActionDispatcher.dispatchPickup(
+                    this.onReliableActionDispatched,
+                    isReplay,
+                    actPlayerId,
+                    pkt.tick ?? 0,
+                    netTargetId
+                  );
+                }
               } else {
                 let itemToHold: GameObject = targetObj;
                 if (targetObj.spawnerModule && targetObj.spawnerModule.enabled) {

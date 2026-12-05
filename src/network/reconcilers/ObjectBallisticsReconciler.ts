@@ -10,6 +10,7 @@ import { GunModule } from "../../engine/GunModule.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
 import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
 import { ConsumableNetReconciler } from "./ConsumableNetReconciler.js";
+import { shouldDeferSnapshotGrapple } from "../GrappleSyncGuard.js";
 
 /**
  * Isolated Network Reconciler for Dynamic Freebody Objects & Ballistics (Tier 2 Protected)
@@ -177,7 +178,10 @@ export class ObjectBallisticsReconciler {
         }
         for (const p of gameLoop.players.values()) {
           if (p.character.heldObject === localObj) p.character.heldObject = null;
-          if (p.character.grappledTarget === localObj) GrappleCapability.releaseGrapple(p.character);
+          if (p.character.grappledTarget === localObj) {
+            (p.character as any)._serverClearedGrappleThisTick = true;
+            GrappleCapability.releaseGrapple(p.character);
+          }
           if (p.character.telekineticTarget === localObj) {
             TelekinesisCapability.releaseTarget(p.character);
           }
@@ -195,7 +199,15 @@ export class ObjectBallisticsReconciler {
         for (const p of gameLoop.players.values()) {
           if (p.character.grappledTarget === localObj) {
             const gracePassed = nowObjMs - ((p.character as any)._grappleAttachedAtMs ?? 0) > 320;
-            if (!sObj.grappledBy && gracePassed) {
+            const deferDisc = shouldDeferSnapshotGrapple(
+              gameLoop,
+              p.character.serverCharId || p.character.playerId || p.id,
+              p.character,
+              "disconnect",
+              serverSeq
+            );
+            if (!sObj.grappledBy && gracePassed && !deferDisc) {
+              (p.character as any)._serverClearedGrappleThisTick = true;
               GrappleCapability.releaseGrapple(p.character);
             } else {
               stillGrappledLocally = true;
@@ -294,17 +306,26 @@ export class ObjectBallisticsReconciler {
               c.id === sObj.grappledBy) &&
             !isLocalChar(c)
         );
-        if (remoteGrappler) {
+        if (remoteGrappler && !shouldDeferSnapshotGrapple(gameLoop, sObj.grappledBy, remoteGrappler, "connect", serverSeq)) {
           remoteGrappler.grappledTarget = localObj;
           (localObj as any).grappledBy = remoteGrappler;
         }
       } else {
         const prevGrappler = (localObj as any).grappledBy as Character | undefined;
         if (prevGrappler && !isLocalChar(prevGrappler)) {
-          if (prevGrappler.grappledTarget === localObj) {
-            prevGrappler.grappledTarget = null;
+          const deferDisc = shouldDeferSnapshotGrapple(
+            gameLoop,
+            prevGrappler.serverCharId || prevGrappler.playerId || prevGrappler.id,
+            prevGrappler,
+            "disconnect",
+            serverSeq
+          );
+          if (!deferDisc) {
+            if (prevGrappler.grappledTarget === localObj) {
+              prevGrappler.grappledTarget = null;
+            }
+            (localObj as any).grappledBy = null;
           }
-          (localObj as any).grappledBy = null;
         }
       }
 

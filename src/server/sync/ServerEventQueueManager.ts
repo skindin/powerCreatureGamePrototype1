@@ -365,7 +365,12 @@ export class ServerEventQueueManager {
       return ent.id ?? null;
     };
 
-    const emitEvent = (action: "connect" | "disconnect", grapplerId: string, targetId: string): void => {
+    const emitEvent = (
+      action: "connect" | "disconnect",
+      grapplerId: string,
+      targetId: string,
+      targetClientId?: string
+    ): void => {
       const seq = ++sim.nextGrappleEventSeq;
       const eventId = `grapple_${action}_${seq}_${sim.currentTick}`;
       const event: GrappleStateEvent = {
@@ -381,8 +386,9 @@ export class ServerEventQueueManager {
         createdTick: sim.currentTick,
         acks: new Set<string>(),
         lastPushMs: performance.now(),
+        targetClientId,
       });
-      sim.onGrappleStateEvent?.(event);
+      sim.onGrappleStateEvent?.(event, targetClientId);
     };
 
     const currentCharIds = new Set<string>();
@@ -415,8 +421,90 @@ export class ServerEventQueueManager {
   }
 
   /**
+   * Forces emission of a priority grapple disconnect event if not already queued recently,
+   * ensuring all clients reflect explicit break commands even when the server already broke locally.
+   */
+  public static forceEmitGrappleDisconnect(
+    sim: ServerGameSimulation,
+    grapplerId: string,
+    targetId: string
+  ): void {
+    if (!grapplerId || !targetId) return;
+    for (const record of sim.pendingGrappleEvents.values()) {
+      if (
+        !record.targetClientId &&
+        record.event.action === "disconnect" &&
+        record.event.grapplerId === grapplerId &&
+        record.event.targetId === targetId &&
+        sim.currentTick - record.createdTick <= 5
+      ) {
+        return;
+      }
+    }
+    const seq = ++sim.nextGrappleEventSeq;
+    const eventId = `grapple_disconnect_${seq}_${sim.currentTick}`;
+    const event: GrappleStateEvent = {
+      eventId,
+      seq,
+      action: "disconnect",
+      grapplerId,
+      targetId,
+      tick: sim.currentTick,
+    };
+    sim.lastSyncedGrappleByChar.set(grapplerId, null);
+    sim.pendingGrappleEvents.set(eventId, {
+      event,
+      createdTick: sim.currentTick,
+      acks: new Set<string>(),
+      lastPushMs: performance.now(),
+    });
+    sim.onGrappleStateEvent?.(event);
+  }
+
+  /**
+   * Emits targeted priority grapple connect events for every currently active grapple tether
+   * when a new client joins mid-match so late joiners never miss existing connections.
+   */
+  public static emitActiveGrapplesForClient(sim: ServerGameSimulation, clientId: string): void {
+    if (!clientId) return;
+    const resolveNetId = (ent: GameObject | null | undefined): string | null => {
+      if (!ent) return null;
+      if (ent instanceof Character) {
+        return ent.playerId || (ent as any).serverCharId || ent.id || null;
+      }
+      return ent.id ?? null;
+    };
+
+    for (const char of sim.allCharacters) {
+      if (!char.grappledTarget) continue;
+      const grapplerId = resolveNetId(char);
+      const targetId = resolveNetId(char.grappledTarget);
+      if (!grapplerId || !targetId) continue;
+
+      const seq = ++sim.nextGrappleEventSeq;
+      const eventId = `grapple_connect_${seq}_${sim.currentTick}`;
+      const event: GrappleStateEvent = {
+        eventId,
+        seq,
+        action: "connect",
+        grapplerId,
+        targetId,
+        tick: sim.currentTick,
+      };
+      sim.pendingGrappleEvents.set(eventId, {
+        event,
+        createdTick: sim.currentTick,
+        acks: new Set<string>(),
+        lastPushMs: performance.now(),
+        targetClientId: clientId,
+      });
+      sim.onGrappleStateEvent?.(event, clientId);
+    }
+  }
+
+  /**
    * Records a recipient client ACK for grapple connect/disconnect events and clears
-   * any event once all currently connected clients have acknowledged receipt.
+   * any event once all required connected clients have acknowledged receipt.
    */
   public static acknowledgeGrappleEvents(
     sim: ServerGameSimulation,
@@ -427,9 +515,16 @@ export class ServerEventQueueManager {
 
     const rootId = clientIdOrCharId.includes(":") ? clientIdOrCharId.split(":")[0] : clientIdOrCharId;
     const activeClientRoots = new Set<string>();
-    for (const charKey of sim.characters.keys()) {
-      if (charKey === "dummy-1") continue;
-      activeClientRoots.add(charKey.includes(":") ? charKey.split(":")[0] : charKey);
+    const liveClients = sim.getConnectedClientIds ? sim.getConnectedClientIds() : [];
+    if (liveClients.length > 0) {
+      for (const cId of liveClients) {
+        activeClientRoots.add(cId);
+      }
+    } else {
+      for (const charKey of sim.characters.keys()) {
+        if (charKey === "dummy-1") continue;
+        activeClientRoots.add(charKey.includes(":") ? charKey.split(":")[0] : charKey);
+      }
     }
 
     for (const id of eventIds) {
@@ -437,6 +532,13 @@ export class ServerEventQueueManager {
       if (!pending) continue;
       pending.acks.add(clientIdOrCharId);
       pending.acks.add(rootId);
+
+      if (pending.targetClientId) {
+        if (pending.acks.has(pending.targetClientId)) {
+          sim.pendingGrappleEvents.delete(id);
+        }
+        continue;
+      }
 
       const allAcked =
         activeClientRoots.size === 0 ||
@@ -461,8 +563,16 @@ export class ServerEventQueueManager {
       : undefined;
 
     for (const [id, record] of sim.pendingGrappleEvents.entries()) {
-      if (nowTick - record.createdTick > 300) {
+      if (nowTick - record.createdTick > 600) {
         sim.pendingGrappleEvents.delete(id);
+        continue;
+      }
+      if (
+        record.targetClientId &&
+        forClientId &&
+        record.targetClientId !== forClientId &&
+        record.targetClientId !== recipientRoot
+      ) {
         continue;
       }
       if (

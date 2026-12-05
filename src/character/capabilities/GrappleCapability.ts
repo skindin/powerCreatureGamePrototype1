@@ -481,27 +481,34 @@ export class GrappleCapability {
     const dist = Math.hypot(dx, dy, dz);
 
     // Option A Breakout: Distance exceeds this grappler's breakout threshold -> this grip snaps!
-    // On authoritative server entities, tolerate transient 1-3 tick RTT spikes & initial attach latency.
+    // On authoritative server entities, tolerate transient 1-2 tick RTT spikes & initial attach latency.
+    // On online remote players, never prematurely snap locally (authoritative priority disconnect events govern).
+    const isOnlineClient = Boolean((character as any)._isInOnlineMode) && !(character as any).isServerEntity;
+    const isOnlineRemote = isOnlineClient && (Boolean((character as any).isRemotePlayer) || character.controllerType === "remote");
+
     if ((character as any).isServerEntity) {
-      const serverBreakoutDist = maxBreakoutDist * 1.2;
+      const serverBreakoutDist = maxBreakoutDist * 1.15;
       const inAttachGrace = performance.now() - ((character as any)._grappleAttachedAtMs ?? 0) < 180;
-      if (dist > maxBreakoutDist * 1.6 || (!inAttachGrace && dist > maxBreakoutDist * 1.5)) {
+      if (dist > maxBreakoutDist * 1.5 || (!inAttachGrace && dist > maxBreakoutDist * 1.4)) {
         GrappleCapability.releaseGrapple(character);
         return;
       }
       if (!inAttachGrace && dist > serverBreakoutDist) {
         const ticks = ((character as any)._grappleOverstretchTicks ?? 0) + 1;
         (character as any)._grappleOverstretchTicks = ticks;
-        if (ticks >= 4) {
+        if (ticks >= 3) {
           GrappleCapability.releaseGrapple(character);
           return;
         }
       } else {
         (character as any)._grappleOverstretchTicks = 0;
       }
-    } else if (dist > maxBreakoutDist) {
-      GrappleCapability.releaseGrapple(character);
-      return;
+    } else if (!isOnlineRemote) {
+      const clientBreakoutDist = isOnlineClient ? maxBreakoutDist * 1.25 : maxBreakoutDist;
+      if (dist > clientBreakoutDist) {
+        GrappleCapability.releaseGrapple(character);
+        return;
+      }
     }
 
     // While carried directly in target's hands, avoid tug-of-war pulling against the carrier's hand transform

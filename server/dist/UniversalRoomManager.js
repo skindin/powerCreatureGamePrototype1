@@ -1,7 +1,7 @@
 var __defProp = Object.defineProperty;
 var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
 var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
-import { WebSocketServer, WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import fs from "node:fs";
 import path from "node:path";
 class VerticalPositionModule {
@@ -9740,26 +9740,31 @@ class GrappleCapability {
     const dy = target.position.y - character.position.y;
     const dz = target.position.z - character.position.z;
     const dist = Math.hypot(dx, dy, dz);
+    const isOnlineClient = Boolean(character._isInOnlineMode) && !character.isServerEntity;
+    const isOnlineRemote = isOnlineClient && (Boolean(character.isRemotePlayer) || character.controllerType === "remote");
     if (character.isServerEntity) {
-      const serverBreakoutDist = maxBreakoutDist * 1.2;
+      const serverBreakoutDist = maxBreakoutDist * 1.15;
       const inAttachGrace = performance.now() - (character._grappleAttachedAtMs ?? 0) < 180;
-      if (dist > maxBreakoutDist * 1.6 || !inAttachGrace && dist > maxBreakoutDist * 1.5) {
+      if (dist > maxBreakoutDist * 1.5 || !inAttachGrace && dist > maxBreakoutDist * 1.4) {
         GrappleCapability.releaseGrapple(character);
         return;
       }
       if (!inAttachGrace && dist > serverBreakoutDist) {
         const ticks = (character._grappleOverstretchTicks ?? 0) + 1;
         character._grappleOverstretchTicks = ticks;
-        if (ticks >= 4) {
+        if (ticks >= 3) {
           GrappleCapability.releaseGrapple(character);
           return;
         }
       } else {
         character._grappleOverstretchTicks = 0;
       }
-    } else if (dist > maxBreakoutDist) {
-      GrappleCapability.releaseGrapple(character);
-      return;
+    } else if (!isOnlineRemote) {
+      const clientBreakoutDist = isOnlineClient ? maxBreakoutDist * 1.25 : maxBreakoutDist;
+      if (dist > clientBreakoutDist) {
+        GrappleCapability.releaseGrapple(character);
+        return;
+      }
     }
     if (character.isHeld && character.heldBy === target) {
       return;
@@ -22787,7 +22792,7 @@ class ServerEventQueueManager {
       }
       return ent.id ?? null;
     };
-    const emitEvent = (action, grapplerId, targetId) => {
+    const emitEvent = (action, grapplerId, targetId, targetClientId) => {
       var _a;
       const seq = ++sim.nextGrappleEventSeq;
       const eventId = `grapple_${action}_${seq}_${sim.currentTick}`;
@@ -22803,9 +22808,10 @@ class ServerEventQueueManager {
         event,
         createdTick: sim.currentTick,
         acks: /* @__PURE__ */ new Set(),
-        lastPushMs: performance.now()
+        lastPushMs: performance.now(),
+        targetClientId
       });
-      (_a = sim.onGrappleStateEvent) == null ? void 0 : _a.call(sim, event);
+      (_a = sim.onGrappleStateEvent) == null ? void 0 : _a.call(sim, event, targetClientId);
     };
     const currentCharIds = /* @__PURE__ */ new Set();
     for (const char of sim.allCharacters) {
@@ -22834,22 +22840,105 @@ class ServerEventQueueManager {
     }
   }
   /**
+   * Forces emission of a priority grapple disconnect event if not already queued recently,
+   * ensuring all clients reflect explicit break commands even when the server already broke locally.
+   */
+  static forceEmitGrappleDisconnect(sim, grapplerId, targetId) {
+    var _a;
+    if (!grapplerId || !targetId) return;
+    for (const record of sim.pendingGrappleEvents.values()) {
+      if (!record.targetClientId && record.event.action === "disconnect" && record.event.grapplerId === grapplerId && record.event.targetId === targetId && sim.currentTick - record.createdTick <= 5) {
+        return;
+      }
+    }
+    const seq = ++sim.nextGrappleEventSeq;
+    const eventId = `grapple_disconnect_${seq}_${sim.currentTick}`;
+    const event = {
+      eventId,
+      seq,
+      action: "disconnect",
+      grapplerId,
+      targetId,
+      tick: sim.currentTick
+    };
+    sim.lastSyncedGrappleByChar.set(grapplerId, null);
+    sim.pendingGrappleEvents.set(eventId, {
+      event,
+      createdTick: sim.currentTick,
+      acks: /* @__PURE__ */ new Set(),
+      lastPushMs: performance.now()
+    });
+    (_a = sim.onGrappleStateEvent) == null ? void 0 : _a.call(sim, event);
+  }
+  /**
+   * Emits targeted priority grapple connect events for every currently active grapple tether
+   * when a new client joins mid-match so late joiners never miss existing connections.
+   */
+  static emitActiveGrapplesForClient(sim, clientId) {
+    var _a;
+    if (!clientId) return;
+    const resolveNetId = (ent) => {
+      if (!ent) return null;
+      if (ent instanceof Character) {
+        return ent.playerId || ent.serverCharId || ent.id || null;
+      }
+      return ent.id ?? null;
+    };
+    for (const char of sim.allCharacters) {
+      if (!char.grappledTarget) continue;
+      const grapplerId = resolveNetId(char);
+      const targetId = resolveNetId(char.grappledTarget);
+      if (!grapplerId || !targetId) continue;
+      const seq = ++sim.nextGrappleEventSeq;
+      const eventId = `grapple_connect_${seq}_${sim.currentTick}`;
+      const event = {
+        eventId,
+        seq,
+        action: "connect",
+        grapplerId,
+        targetId,
+        tick: sim.currentTick
+      };
+      sim.pendingGrappleEvents.set(eventId, {
+        event,
+        createdTick: sim.currentTick,
+        acks: /* @__PURE__ */ new Set(),
+        lastPushMs: performance.now(),
+        targetClientId: clientId
+      });
+      (_a = sim.onGrappleStateEvent) == null ? void 0 : _a.call(sim, event, clientId);
+    }
+  }
+  /**
    * Records a recipient client ACK for grapple connect/disconnect events and clears
-   * any event once all currently connected clients have acknowledged receipt.
+   * any event once all required connected clients have acknowledged receipt.
    */
   static acknowledgeGrappleEvents(sim, clientIdOrCharId, eventIds) {
     if (!eventIds || !Array.isArray(eventIds) || eventIds.length === 0) return;
     const rootId = clientIdOrCharId.includes(":") ? clientIdOrCharId.split(":")[0] : clientIdOrCharId;
     const activeClientRoots = /* @__PURE__ */ new Set();
-    for (const charKey of sim.characters.keys()) {
-      if (charKey === "dummy-1") continue;
-      activeClientRoots.add(charKey.includes(":") ? charKey.split(":")[0] : charKey);
+    const liveClients = sim.getConnectedClientIds ? sim.getConnectedClientIds() : [];
+    if (liveClients.length > 0) {
+      for (const cId of liveClients) {
+        activeClientRoots.add(cId);
+      }
+    } else {
+      for (const charKey of sim.characters.keys()) {
+        if (charKey === "dummy-1") continue;
+        activeClientRoots.add(charKey.includes(":") ? charKey.split(":")[0] : charKey);
+      }
     }
     for (const id of eventIds) {
       const pending = sim.pendingGrappleEvents.get(id);
       if (!pending) continue;
       pending.acks.add(clientIdOrCharId);
       pending.acks.add(rootId);
+      if (pending.targetClientId) {
+        if (pending.acks.has(pending.targetClientId)) {
+          sim.pendingGrappleEvents.delete(id);
+        }
+        continue;
+      }
       const allAcked = activeClientRoots.size === 0 || Array.from(activeClientRoots).every((cRoot) => pending.acks.has(cRoot));
       if (allAcked) {
         sim.pendingGrappleEvents.delete(id);
@@ -22864,8 +22953,11 @@ class ServerEventQueueManager {
     const nowTick = sim.currentTick;
     const recipientRoot = forClientId ? forClientId.includes(":") ? forClientId.split(":")[0] : forClientId : void 0;
     for (const [id, record] of sim.pendingGrappleEvents.entries()) {
-      if (nowTick - record.createdTick > 300) {
+      if (nowTick - record.createdTick > 600) {
         sim.pendingGrappleEvents.delete(id);
+        continue;
+      }
+      if (record.targetClientId && forClientId && record.targetClientId !== forClientId && record.targetClientId !== recipientRoot) {
         continue;
       }
       if (forClientId && record.acks.has(forClientId) || recipientRoot && record.acks.has(recipientRoot)) {
@@ -22882,7 +22974,7 @@ class ServerReliableActionProcessor {
    * Authoritatively processes high-priority reliable action commands (pickup, drop, throw, punch).
    */
   static processReliableActions(sim, actions, processedActionIds, recentAckedActionIds) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m;
     const newlyAcked = [];
     for (const act of actions) {
       newlyAcked.push(act.actionId);
@@ -22972,6 +23064,9 @@ class ServerReliableActionProcessor {
                 grabMode: mode
               });
             }
+            if (mode === "grapple") {
+              sim.syncGrappleTransitions();
+            }
           }
         }
       } else if (actType === "drop") {
@@ -22989,6 +23084,7 @@ class ServerReliableActionProcessor {
         if (char.telekineticTarget) {
           TelekinesisCapability.releaseTarget(char);
         }
+        sim.syncGrappleTransitions();
       } else if (actType === "throw") {
         const throwTarget = char.heldObject || (act.targetObjectId ? (() => {
           const t = findTargetById(act.targetObjectId);
@@ -23061,8 +23157,63 @@ class ServerReliableActionProcessor {
           const candidates = [...sim.allCharacters.filter((c) => c !== char), ...sim.objects];
           char.melee(sim.arena, candidates, normDirX, normDirY);
         }
+      } else if (actType === "grapple_connect") {
+        if (!char.heldObject && !char.grappledTarget && !char.telekineticTarget && !char.isDying && act.targetObjectId && ((_j = char.grappleModule) == null ? void 0 : _j.enabled)) {
+          const target = findTargetById(act.targetObjectId);
+          if (target && target !== char && !target.isDying && !char.wouldCreateHoldCycle(target) && (!target.isHeld || target.heldBy === char) && (!target.grappledBy || target.grappledBy === char) && (!target.telekinesedBy || target.telekinesedBy === char) && !target.isImmovable) {
+            let itemToGrapple = target;
+            if (target.spawnerModule && target.spawnerModule.enabled) {
+              const clone = target.spawnerModule.triggerClone(target, sim.arena, sim.objects);
+              if (clone) itemToGrapple = clone;
+            }
+            const dx = itemToGrapple.position.x - char.position.x;
+            const dy = itemToGrapple.position.y - char.position.y;
+            const dz = (itemToGrapple.position.z ?? 0) - (char.position.z ?? 0);
+            const dist3D = Math.hypot(dx, dy, dz);
+            const grappleReach = char.grappleModule.getGrappleReach(char.properties) * 1.5;
+            if (dist3D <= grappleReach) {
+              const attached = char.grappleModule.grapple(char, itemToGrapple);
+              if (!attached) {
+                char.grappledTarget = itemToGrapple;
+                itemToGrapple.grappledBy = char;
+              }
+              char._grappleAttachedAtMs = performance.now();
+              char.hasDiedAwaitingNewPickup = false;
+              const netTargetId = itemToGrapple instanceof Character ? itemToGrapple.playerId || itemToGrapple.serverCharId || itemToGrapple.id : itemToGrapple.id;
+              if (sim.onGrabResult) {
+                sim.onGrabResult({
+                  type: "grab_result",
+                  eventId: `grab_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+                  tick: sim.currentTick,
+                  targetObjectId: netTargetId,
+                  playerId: char.playerId || char.id,
+                  grabMode: "grapple"
+                });
+              }
+              sim.syncGrappleTransitions();
+            }
+          }
+        }
       } else if (actType === "grapple_release") {
+        const charId = char.playerId || char.serverCharId || char.id;
+        const prevTarget = char.grappledTarget;
         GrappleCapability.releaseGrapple(char);
+        for (const ent of [...sim.objects, ...sim.allCharacters]) {
+          if (ent.grappledBy === char) {
+            ent.grappledBy = null;
+          }
+        }
+        if (act.targetObjectId) {
+          const explicitTarget = findTargetById(act.targetObjectId);
+          if (explicitTarget && explicitTarget.grappledBy === char) {
+            explicitTarget.grappledBy = null;
+          }
+        }
+        char._lastServerGrappleReleaseMs = performance.now();
+        sim.syncGrappleTransitions();
+        if (!prevTarget && act.targetObjectId) {
+          sim.forceEmitGrappleDisconnect(charId, act.targetObjectId);
+        }
       } else if (actType === "shove") {
         if (!char.grappledTarget && act.targetObjectId) {
           const t = findTargetById(act.targetObjectId);
@@ -23084,6 +23235,7 @@ class ServerReliableActionProcessor {
           }
           GrappleCapability.executeShove(char, shoveAngle, shoveCharge);
           char._lastServerThrowTime = performance.now();
+          sim.syncGrappleTransitions();
         }
       } else if (actType === "tk_release") {
         TelekinesisCapability.releaseTarget(char);
@@ -23141,7 +23293,7 @@ class ServerReliableActionProcessor {
         }
       } else if (actType === "fire_bullet") {
         const aAny = act;
-        const gunEntity = aAny.gunId ? findTargetById(aAny.gunId) : ((_j = char.heldObject) == null ? void 0 : _j.gunModule) && char.heldObject || ((_k = char.grappledTarget) == null ? void 0 : _k.gunModule) && char.grappledTarget || ((_l = char.telekineticTarget) == null ? void 0 : _l.gunModule) && char.telekineticTarget || void 0;
+        const gunEntity = aAny.gunId ? findTargetById(aAny.gunId) : ((_k = char.heldObject) == null ? void 0 : _k.gunModule) && char.heldObject || ((_l = char.grappledTarget) == null ? void 0 : _l.gunModule) && char.grappledTarget || ((_m = char.telekineticTarget) == null ? void 0 : _m.gunModule) && char.telekineticTarget || void 0;
         const gunMod = (gunEntity == null ? void 0 : gunEntity.gunModule) || char.gunModule;
         if (gunMod && gunMod.enabled) {
           if (!gunMod.canFire()) {
@@ -23962,6 +24114,7 @@ class ServerGameSimulation {
     // Authoritative grab result priority broadcast callback
     __publicField(this, "onGrabResult");
     __publicField(this, "onGrappleStateEvent");
+    __publicField(this, "getConnectedClientIds");
     // Authoritative kills leaderboard keyed by canonical serverCharId
     __publicField(this, "playerKills", /* @__PURE__ */ new Map());
     const width = (config == null ? void 0 : config.arenaWidth) ?? 20;
@@ -24088,6 +24241,12 @@ class ServerGameSimulation {
   getActiveGrappleEvents(forClientId) {
     return ServerEventQueueManager.getActiveGrappleEvents(this, forClientId);
   }
+  forceEmitGrappleDisconnect(grapplerId, targetId) {
+    ServerEventQueueManager.forceEmitGrappleDisconnect(this, grapplerId, targetId);
+  }
+  emitActiveGrapplesForClient(clientId) {
+    ServerEventQueueManager.emitActiveGrapplesForClient(this, clientId);
+  }
   acknowledgeObjectDeletionEvents(clientCharId, eventIds) {
     ServerEventQueueManager.acknowledgeObjectDeletionEvents(this, clientCharId, eventIds);
   }
@@ -24189,6 +24348,7 @@ class ServerGameSimulation {
     if (char.healthModule && !char.healthModule.onDeathRespawn) {
       char.healthModule.onDeathRespawn = (entity, respawnPos) => {
         this.recordCharacterDeath(entity);
+        this.syncGrappleTransitions();
         const charId = entity.playerId || entity.serverCharId || entity.id;
         const eventId = `death-${charId}-${this.currentTick}`;
         this.pendingDeathRespawnEvents.set(eventId, {
@@ -34442,9 +34602,20 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     this.simulation.onGrabResult = (result) => {
       this.broadcastMessage(result);
     };
-    this.simulation.onGrappleStateEvent = (event) => {
+    this.simulation.onGrappleStateEvent = (event, targetClientId) => {
+      if (targetClientId) {
+        const targetClient = this.clients.get(targetClientId);
+        if (targetClient && targetClient.ws.readyState === WebSocket.OPEN) {
+          try {
+            targetClient.ws.send(JSON.stringify({ type: "grapple_state_event", event }));
+          } catch (_) {
+          }
+        }
+        return;
+      }
       this.broadcastMessage({ type: "grapple_state_event", event });
     };
+    this.simulation.getConnectedClientIds = () => Array.from(this.clients.keys());
     this.loadInitialWorldConfig();
   }
   loadInitialWorldConfig() {
@@ -34620,6 +34791,23 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     const now = performance.now();
     const connectedIds = Array.from(this.clients.keys());
     for (const [id, record] of this.simulation.pendingGrappleEvents.entries()) {
+      if (record.targetClientId) {
+        if (record.acks.has(record.targetClientId) || !this.clients.has(record.targetClientId)) {
+          this.simulation.pendingGrappleEvents.delete(id);
+          continue;
+        }
+        if (now - record.lastPushMs >= 50) {
+          const targetClient = this.clients.get(record.targetClientId);
+          if (targetClient && targetClient.ws.readyState === WebSocket.OPEN) {
+            try {
+              targetClient.ws.send(JSON.stringify({ type: "grapple_state_event", event: record.event }));
+            } catch (_) {
+            }
+          }
+          record.lastPushMs = now;
+        }
+        continue;
+      }
       if (connectedIds.every((cId) => record.acks.has(cId))) {
         this.simulation.pendingGrappleEvents.delete(id);
         continue;
@@ -35067,6 +35255,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             },
             worldSnapshot: this.simulation.getAuthoritativeWorldSnapshot()
           }));
+          this.simulation.emitActiveGrapplesForClient(clientId);
           return;
         }
         if (data.type === "add_player") {
@@ -35134,6 +35323,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
                 sChar.supportingSurfaceHeight = sChar.position.z;
               }
             }
+            this.simulation.syncGrappleTransitions();
             this.broadcastSnapshot();
           }
           return;
@@ -35335,6 +35525,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
               const sChar = this.simulation.characters.get(data.serverCharId);
               if (sChar) sChar.name = trimmed;
             }
+            this.simulation.syncGrappleTransitions();
             this.broadcastSnapshot();
           }
           return;
@@ -35392,6 +35583,14 @@ const _UniversalRoomManager = class _UniversalRoomManager {
       this.trashMapMemory();
     } else {
       this.simulation.syncGrappleTransitions();
+      const remainingIds = Array.from(this.clients.keys());
+      for (const [evId, rec] of this.simulation.pendingGrappleEvents.entries()) {
+        if (rec.targetClientId === clientId) {
+          this.simulation.pendingGrappleEvents.delete(evId);
+        } else if (!rec.targetClientId && remainingIds.length > 0 && remainingIds.every((id) => rec.acks.has(id))) {
+          this.simulation.pendingGrappleEvents.delete(evId);
+        }
+      }
       const leftPayload = JSON.stringify({
         type: "player_left",
         clientId,
