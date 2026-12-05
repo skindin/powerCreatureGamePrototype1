@@ -23,6 +23,7 @@ import { applyCharacterConfig, serializeCharacter } from "../config/WorldConfig.
 import { CharacterSelectModal } from "../ui/CharacterSelectModal.js";
 import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
 import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
+import { BulletManager } from "./bullet/BulletManager.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "./PlayerNamePolicy.js";
 
 export interface PlayerEntry {
@@ -1598,13 +1599,14 @@ export class PlayerManager {
 
       // Set Melee inputs on character before physical capability update
       if (char.meleeModule) {
-        char.isMeleeRequested = Boolean((pkt as any).isMeleeRequested);
+        char.isMeleeRequested = Boolean((pkt as any).isMeleeRequested) && !char.meleeModule.isBlockedByHeldItem(char);
         char.meleeAimDir = (pkt as any).meleeAimDirX !== undefined && (pkt as any).meleeAimDirY !== undefined
           ? { x: (pkt as any).meleeAimDirX, y: (pkt as any).meleeAimDirY }
           : ((pkt as any).meleeAimX !== undefined
             ? { x: (pkt as any).meleeAimX - char.position.x, y: (pkt as any).meleeAimY - char.position.y }
             : null);
         char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...(objects || [])];
+        char.meleeBulletManager = BulletManager.getInstance();
         char.onPunchExecuted = (res, dirX, dirY) => {
           const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
           const hitTargetIds = res.hitTargets

@@ -763,15 +763,30 @@ export class EntityModuleCardsHtml {
           <div id="collapse-body-mod-melee" style="display: ${isCollapsed("mod-melee") ? "none" : "block"};">
           ${!meleeEnabled ? `<div class="module-dep-warning">⚠️ Inactive: Melee attack is disabled</div>` : ""}
           <div style="font-size: 0.76rem; color: #94a3b8; margin: 4px 0 6px 0;">
-            Rapid burst melee punch with physical impact knockback, recoil momentum exchange, and force-based damage shock. Trigger: <b>Ctrl + Right Click</b> (Keyboard) or <b>X button</b> (Gamepad) in facing direction.
+            Rapid burst melee punch or directional pulse-force shockwave with physical impact knockback, bullet deflection, recoil exchange, and force-based damage shock. Trigger: <b>Ctrl + Right Click</b> (Keyboard) or <b>X button</b> (Gamepad) in facing direction.
+          </div>
+
+          <div class="slider-group" style="margin-top: 6px; margin-bottom: 6px;">
+            <div class="slider-label" style="display: flex; align-items: center; justify-content: space-between;">
+              <span>Attack Style</span>
+              <button type="button" class="prop-save-btn" id="btn-save-melee-attack-style" title="Save Melee Attack Style to project">💾</button>
+            </div>
+            <select id="select-melee-attack-style" class="dev-select" style="width: 100%; margin-top: 3px;">
+              <option value="punch" ${mm.attackStyle === "punch" ? "selected" : ""}>Standard Punch (Narrow OBB)</option>
+              <option value="pulse_wave" ${mm.attackStyle === "pulse_wave" ? "selected" : ""}>Pulse-Force Wave (Directional Arc)</option>
+            </select>
           </div>
 
           <div id="prop-socket-melee-max-force"></div>
           <div id="prop-socket-melee-frequency"></div>
           <div id="prop-socket-melee-reach"></div>
           <div id="prop-socket-melee-width"></div>
+          <div id="prop-socket-melee-arc-angle"></div>
+          <div id="prop-socket-melee-damage-mult"></div>
           <div id="prop-socket-melee-max-power"></div>
 
+          ${renderToggleRow("check-melee-require-empty-handed", "Require Empty-Handed", Boolean(mm.requireEmptyHanded), "Save Require Empty-Handed to project")}
+          ${renderToggleRow("check-melee-deflect-bullets", "Deflect Incoming Bullets", Boolean(mm.deflectBullets), "Save Deflect Incoming Bullets to project")}
           ${renderToggleRow("check-melee-partial-power", "Allow Partial Power", Boolean(mm.allowPartialPower), "Save Melee Partial Power to project")}
           </div>
         </div>

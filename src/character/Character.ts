@@ -38,6 +38,7 @@ import { TelekinesisCapability } from "./capabilities/TelekinesisCapability.js";
 import { ZeroEnergyDeathModule } from "./ZeroEnergyDeathModule.js";
 import { ZeroEnergyDeathCapability } from "./capabilities/ZeroEnergyDeathCapability.js";
 import type { ControlSchema } from "../input/schema/ControlSchemaTypes.js";
+import type { BulletManager } from "../engine/bullet/BulletManager.js";
 import { clearHostileImpulse, getCanonicalEntityId, recordHostileImpulse } from "../engine/KillAttribution.js";
 
 export type CharacterControllerType = "local" | "ai" | "remote" | "none";
@@ -282,6 +283,7 @@ export class Character extends GameObject {
   public isMeleeRequested: boolean = false;
   public meleeAimDir: { x: number; y: number } | null = null;
   public meleeCandidateEntities?: GameObject[];
+  public meleeBulletManager?: BulletManager | null;
   public onPunchExecuted?: (hitResult: MeleeHitResult, dirX: number, dirY: number) => void;
 
   // Rolling creature drive capability & braking state

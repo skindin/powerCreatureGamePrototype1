@@ -4,6 +4,9 @@ import type { Character } from "./Character.js";
 import type { Arena } from "../engine/Arena.js";
 import type { GameObject } from "../engine/GameObject.js";
 import { getCanonicalEntityId, recordHostileImpulse } from "../engine/KillAttribution.js";
+import { BulletManager } from "../engine/bullet/BulletManager.js";
+
+export type MeleeAttackStyle = "punch" | "pulse_wave";
 
 export interface MeleeModuleOptions {
   maxForce?: number;
@@ -13,6 +16,11 @@ export interface MeleeModuleOptions {
   energyBusId?: string;
   allowPartialPower?: boolean;
   enabled?: boolean;
+  attackStyle?: MeleeAttackStyle;
+  pulseArcDeg?: number;
+  damageMultiplier?: number;
+  requireEmptyHanded?: boolean;
+  deflectBullets?: boolean;
 }
 
 export interface MeleeHitResult {
@@ -21,6 +29,7 @@ export interface MeleeHitResult {
   energySpentJoules: number;
   recoilVx: number;
   recoilVy: number;
+  deflectedBulletCount?: number;
 }
 
 export interface MeleeExecuteOptions {
@@ -28,6 +37,7 @@ export interface MeleeExecuteOptions {
   extraReach?: number;
   extraWidth?: number;
   forcedTargetIds?: Set<string>;
+  bulletManager?: BulletManager | null;
 }
 
 /**
@@ -61,6 +71,17 @@ export class MeleeModule {
   // Behavior-driven maximum melee power capacity (Watts)
   public maxPowerProp: DynamicProperty;
 
+  /** Attack shape / behavior mode: "punch" (narrow OBB) or "pulse_wave" (wide directional force-field arc) */
+  public attackStyle: MeleeAttackStyle = "punch";
+  /** Full angular span (degrees) of the directional pulse wave arc */
+  public pulseArcDegProp: DynamicProperty;
+  /** Multiplier on blunt impact shock damage (1.0 = full punch trauma, <1.0 = moderate shock) */
+  public damageMultiplierProp: DynamicProperty;
+  /** When enabled, the melee/pulse ability is unavailable while holding, grappling, or telekinesing an entity */
+  public requireEmptyHanded: boolean = false;
+  /** When enabled, active bullets inside the attack volume are deflected outward */
+  public deflectBullets: boolean = false;
+
   /** Whether to allow punches at partial force when pool cannot grant 100% burst energy */
   public allowPartialPower: boolean = true;
 
@@ -71,16 +92,25 @@ export class MeleeModule {
   public lastVisualPunchDir: { x: number; y: number } = { x: 1, y: 0 };
   public lastVisualPunchReach: number = 1.2;
   public lastVisualPunchWidth: number = 0.8;
+  public lastVisualAttackStyle: MeleeAttackStyle = "punch";
+  public lastVisualPulseArcDeg: number = 135.0;
 
   constructor(options?: MeleeModuleOptions & { maxPower?: number }) {
     if (options?.enabled !== undefined) this.enabled = options.enabled;
     if (options?.allowPartialPower !== undefined) this.allowPartialPower = options.allowPartialPower;
+    if (options?.attackStyle !== undefined) this.attackStyle = options.attackStyle;
+    if (options?.requireEmptyHanded !== undefined) this.requireEmptyHanded = options.requireEmptyHanded;
+    if (options?.deflectBullets !== undefined) this.deflectBullets = options.deflectBullets;
 
     this.maxForceProp = new DynamicProperty(options?.maxForce ?? 350.0);
     this.punchFrequencyProp = new DynamicProperty(options?.punchFrequency ?? 4.0);
     this.reachProp = new DynamicProperty(options?.reach ?? 1.2);
     this.widthProp = new DynamicProperty(options?.width ?? 0.8);
     this.maxPowerProp = new DynamicProperty(options?.maxPower ?? 2000.0);
+    this.pulseArcDegProp = new DynamicProperty(options?.pulseArcDeg ?? 135.0);
+    this.damageMultiplierProp = new DynamicProperty(options?.damageMultiplier ?? 1.0);
+    this.lastVisualAttackStyle = this.attackStyle;
+    this.lastVisualPulseArcDeg = this.pulseArcDegProp.literalValue;
   }
 
   public get maxPower(): number {
@@ -137,6 +167,33 @@ export class MeleeModule {
     return Math.max(0.1, this.widthProp.get(registry));
   }
 
+  public get pulseArcDeg(): number {
+    return this.pulseArcDegProp.literalValue;
+  }
+  public set pulseArcDeg(val: number) {
+    this.pulseArcDegProp.literalValue = Math.max(20, Math.min(360, val));
+  }
+  public getPulseArcDeg(registry?: ObjectPropertiesRegistry): number {
+    return Math.max(20, Math.min(360, this.pulseArcDegProp.get(registry)));
+  }
+
+  public get damageMultiplier(): number {
+    return this.damageMultiplierProp.literalValue;
+  }
+  public set damageMultiplier(val: number) {
+    this.damageMultiplierProp.literalValue = Math.max(0, Math.min(3, val));
+  }
+  public getDamageMultiplier(registry?: ObjectPropertiesRegistry): number {
+    return Math.max(0, Math.min(3, this.damageMultiplierProp.get(registry)));
+  }
+
+  public isBlockedByHeldItem(attacker: Character): boolean {
+    return Boolean(
+      this.requireEmptyHanded &&
+      (attacker.heldObject || attacker.grappledTarget || attacker.telekineticTarget)
+    );
+  }
+
   /**
    * Checks whether the cooldown interval between punches has elapsed.
    */
@@ -159,6 +216,7 @@ export class MeleeModule {
     options?: MeleeExecuteOptions
   ): MeleeHitResult | null {
     if (!this.enabled) return null;
+    if (this.isBlockedByHeldItem(attacker)) return null;
     if (!options?.bypassCooldown && !this.canPunchNow(now, attacker.properties)) return null;
 
     const registry = attacker.properties;
@@ -225,10 +283,16 @@ export class MeleeModule {
     this.lastVisualPunchDir = { x: uX, y: uY };
     this.lastVisualPunchReach = reach;
     this.lastVisualPunchWidth = width;
+    this.lastVisualAttackStyle = this.attackStyle;
+    this.lastVisualPulseArcDeg = this.getPulseArcDeg(registry);
 
-    // 2. Identify all candidate targets inside the oriented bounding rectangle (OBB)
-    // The rectangle starts at attacker position (plus small offset) and extends forward by `reach`,
-    // with perpendicular thickness `width` (-width/2 to +width/2).
+    const isPulseWave = this.attackStyle === "pulse_wave";
+    const pulseArcDeg = this.getPulseArcDeg(registry);
+    const halfArcRad = (pulseArcDeg * 0.5) * (Math.PI / 180);
+    const cosHalfArc = Math.cos(halfArcRad);
+    const effectiveRadius = reach + (options?.extraReach ?? 0);
+
+    // 2. Identify all candidate targets inside the attack volume (OBB for punch, directional sector arc for pulse_wave)
     const perpX = -uY;
     const perpY = uX;
     const startX = attacker.position.x;
@@ -246,6 +310,7 @@ export class MeleeModule {
       const objRadius = obj.colliderRadius > 0 ? obj.colliderRadius : 0.3;
       const dx = obj.position.x - startX;
       const dy = obj.position.y - startY;
+      const dist = Math.hypot(dx, dy);
 
       // Project onto forward direction (longitudinal distance)
       const forwardProj = dx * uX + dy * uY;
@@ -261,28 +326,42 @@ export class MeleeModule {
           ((obj as any).playerId && tIds.has((obj as any).playerId)) ||
           ((obj as any).serverCharId && tIds.has((obj as any).serverCharId)))
       );
-      const inStandardObb =
-        forwardProj >= -objRadius * 0.75 &&
-        forwardProj <= (effectiveReach + objRadius) &&
-        Math.abs(lateralProj) <= (effectiveHalfWidth + objRadius);
-      const inLagCompRange =
-        isForcedTarget &&
-        Math.hypot(dx, dy) <= (reach + objRadius + 1.4) &&
-        forwardProj >= -objRadius - 0.5 &&
-        Math.abs(lateralProj) <= (halfWidth + objRadius + 0.9);
 
-      // Check within longitudinal range and lateral range (or latency-compensated forced target range)
-      if (inStandardObb || inLagCompRange) {
-      // Vertical altitude check: ensure punch reaches the target's height
-      const attackerZ = attacker.position.z;
-      const targetZ = obj.position.z;
-      const attackerHeight = (attacker as any).height ?? (attacker.colliderRadius * 2);
-      const targetHeight = (obj as any).height ?? (obj.colliderRadius * 2);
-      const zTol = isForcedTarget ? 0.5 : 0.3;
-      const attackerMinZ = attackerZ - zTol;
-      const attackerMaxZ = attackerZ + attackerHeight + zTol;
-      const targetMinZ = targetZ;
-      const targetMaxZ = targetZ + targetHeight;
+      let isInHorizRange = false;
+      if (isPulseWave) {
+        const angularAllowance = Math.min(0.35, objRadius / Math.max(0.25, dist));
+        const inPulseArc =
+          dist <= (effectiveRadius + objRadius) &&
+          (halfArcRad >= Math.PI - 0.01 ||
+            dist <= (attacker.colliderRadius || 0.36) + objRadius * 0.6 ||
+            (dist > 0.0001 && (dx * uX + dy * uY) / dist >= cosHalfArc - angularAllowance));
+        const inPulseLagComp = isForcedTarget && dist <= (reach + objRadius + 1.4);
+        isInHorizRange = inPulseArc || inPulseLagComp;
+      } else {
+        const inStandardObb =
+          forwardProj >= -objRadius * 0.75 &&
+          forwardProj <= (effectiveReach + objRadius) &&
+          Math.abs(lateralProj) <= (effectiveHalfWidth + objRadius);
+        const inLagCompRange =
+          isForcedTarget &&
+          dist <= (reach + objRadius + 1.4) &&
+          forwardProj >= -objRadius - 0.5 &&
+          Math.abs(lateralProj) <= (halfWidth + objRadius + 0.9);
+        isInHorizRange = inStandardObb || inLagCompRange;
+      }
+
+      // Check within longitudinal/arc range and vertical altitude overlap
+      if (isInHorizRange) {
+        const attackerZ = attacker.position.z;
+        const targetZ = obj.position.z;
+        const attackerHeight = (attacker as any).height ?? (attacker.colliderRadius * 2);
+        const targetHeight = (obj as any).height ?? (obj.colliderRadius * 2);
+        const defaultZTol = isPulseWave ? 0.45 : 0.3;
+        const zTol = isForcedTarget ? (isPulseWave ? 0.65 : 0.5) : defaultZTol;
+        const attackerMinZ = attackerZ - zTol;
+        const attackerMaxZ = attackerZ + attackerHeight + zTol;
+        const targetMinZ = targetZ;
+        const targetMaxZ = targetZ + targetHeight;
         if (targetMaxZ >= attackerMinZ && targetMinZ <= attackerMaxZ) {
           hitTargets.push(obj);
         }
@@ -293,6 +372,7 @@ export class MeleeModule {
     // Contact impulse duration dt (stroke contact time): approx 0.05 seconds
     const contactDt = 0.05;
     const totalImpulse = actualForce * contactDt;
+    const damageMult = this.getDamageMultiplier(registry);
 
     // Recoil on attacker (Newton's 3rd law applied when striking targets)
     let recoilVx = 0;
@@ -305,8 +385,27 @@ export class MeleeModule {
       for (const target of hitTargets) {
         const impulsePerTarget = target.isCharacter
           ? totalImpulse / Math.max(1, charTargetCount)
-          : totalImpulse / hitTargets.length;
+          : (isPulseWave
+            ? totalImpulse / Math.sqrt(Math.max(1, hitTargets.length))
+            : totalImpulse / hitTargets.length);
         const targetMass = Math.max(0.2, target.mass);
+
+        let pX = uX;
+        let pY = uY;
+        if (isPulseWave) {
+          const tdx = target.position.x - startX;
+          const tdy = target.position.y - startY;
+          const tDist = Math.hypot(tdx, tdy);
+          if (tDist > 0.05) {
+            const blendX = 0.7 * (tdx / tDist) + 0.3 * uX;
+            const blendY = 0.7 * (tdy / tDist) + 0.3 * uY;
+            const bMag = Math.hypot(blendX, blendY);
+            if (bMag > 0.001) {
+              pX = blendX / bMag;
+              pY = blendY / bMag;
+            }
+          }
+        }
 
         // If attacker is punching the character carrying them, break the hold immediately
         if (attacker.heldBy === target || (target as any).heldObject === attacker) {
@@ -326,21 +425,21 @@ export class MeleeModule {
         // Target knockback: Delta v = J / mass
         const targetDv = impulsePerTarget / targetMass;
 
-        // Arrest any opposing inward velocity along the punch direction so incoming targets
-        // are properly stopped and flung backwards rather than absorbing the knockback into their approach
-        const currentInwardVel = target.velocity.x * uX + target.velocity.y * uY;
+        // Arrest any opposing inward velocity along the push direction (and reflect 35% outward for pulse_wave)
+        const currentInwardVel = target.velocity.x * pX + target.velocity.y * pY;
         if (currentInwardVel < 0) {
-          target.velocity.x -= uX * currentInwardVel;
-          target.velocity.y -= uY * currentInwardVel;
+          const cancelFactor = isPulseWave ? 1.35 : 1.0;
+          target.velocity.x -= pX * currentInwardVel * cancelFactor;
+          target.velocity.y -= pY * currentInwardVel * cancelFactor;
         }
 
         if (target.rigidbodyModule && target.rigidbodyModule.enabled) {
-          target.velocity.x += uX * targetDv;
-          target.velocity.y += uY * targetDv;
+          target.velocity.x += pX * targetDv;
+          target.velocity.y += pY * targetDv;
         } else {
           // If entity has simple velocity property
-          target.velocity.x = (target.velocity.x ?? 0) + uX * targetDv;
-          target.velocity.y = (target.velocity.y ?? 0) + uY * targetDv;
+          target.velocity.x = (target.velocity.x ?? 0) + pX * targetDv;
+          target.velocity.y = (target.velocity.y ?? 0) + pY * targetDv;
         }
 
         // Wake up sleeping bodies (freebodies/props)
@@ -350,41 +449,41 @@ export class MeleeModule {
 
         // Mark collision timestamp and contact normal so server & reconciliation preserve impulse
         target.lastCollisionTime = now;
-        target.lastContactNormal = { x: -uX, y: -uY };
+        target.lastContactNormal = { x: -pX, y: -pY };
         const attackerId = getCanonicalEntityId(attacker);
         recordHostileImpulse(target, attackerId, now);
 
-        // Apply HP damage via target's DamageSolverModule:
-        // Use a fixed reference tissue mass (1.2 kg) for blunt strike shock rather than dividing by
-        // total body mass, because scaled-up characters already scale up their maxHp with mass.
-        const targetBounce = target.hasBounce && target.bounceMod !== null ? target.bounceMod : (target.isCharacter ? 0.2 : 0);
-        const absFrac = Math.max(0.1, 1.0 - Math.min(1.0, targetBounce * targetBounce));
-        const damageRefMass = target.isCharacter ? 1.2 : Math.min(1.5, targetMass);
-        const traumaDv = impulsePerTarget / damageRefMass;
-        const shock = traumaDv * 60 * absFrac;
+        // Apply HP damage via target's DamageSolverModule scaled by damageMultiplier
+        if (damageMult > 0.001) {
+          const targetBounce = target.hasBounce && target.bounceMod !== null ? target.bounceMod : (target.isCharacter ? 0.2 : 0);
+          const absFrac = Math.max(0.1, 1.0 - Math.min(1.0, targetBounce * targetBounce));
+          const damageRefMass = target.isCharacter ? 1.2 : Math.min(1.5, targetMass);
+          const traumaDv = (impulsePerTarget / damageRefMass) * damageMult;
+          const shock = traumaDv * 60 * absFrac;
 
-        const damageDealt = target.dispatchImpact({
-          absorbedShock: shock,
-          impactSpeed: traumaDv,
-          otherEntity: attacker,
-          normalX: -uX,
-          normalY: -uY,
-          bypassCooldown: true,
-        });
+          const damageDealt = target.dispatchImpact({
+            absorbedShock: shock,
+            impactSpeed: traumaDv,
+            otherEntity: attacker,
+            normalX: -pX,
+            normalY: -pY,
+            bypassCooldown: true,
+          });
 
-        // Ensure collision attack damage is registered even if target lacks damageSolverModule
-        if (damageDealt <= 0.001 && target.healthModule && target.healthModule.enabled) {
-          if (!target.damageSolverModule || !target.damageSolverModule.enabled) {
-            const fallbackDamage = Math.max(5.0, targetDv * 2.0);
-            target.healthModule.takeDamage(fallbackDamage, target.properties, {
-              id: "collision_damage",
-              name: "💢",
-              type: "instant",
-              amount: fallbackDamage,
-              color: "#f87171",
-              isHeal: false,
-              attackerId,
-            });
+          // Ensure collision attack damage is registered even if target lacks damageSolverModule
+          if (damageDealt <= 0.001 && target.healthModule && target.healthModule.enabled) {
+            if (!target.damageSolverModule || !target.damageSolverModule.enabled) {
+              const fallbackDamage = Math.max(5.0, targetDv * 2.0) * damageMult;
+              target.healthModule.takeDamage(fallbackDamage, target.properties, {
+                id: "collision_damage",
+                name: "💢",
+                type: "instant",
+                amount: fallbackDamage,
+                color: "#f87171",
+                isHeal: false,
+                attackerId,
+              });
+            }
           }
         }
 
@@ -393,8 +492,18 @@ export class MeleeModule {
 
         // Accumulate recoil impulse on attacker
         const recoilDv = impulsePerTarget / attackerMass;
-        recoilVx -= uX * recoilDv;
-        recoilVy -= uY * recoilDv;
+        recoilVx -= pX * recoilDv;
+        recoilVy -= pY * recoilDv;
+      }
+
+      if (isPulseWave) {
+        const recoilMag = Math.hypot(recoilVx, recoilVy);
+        const maxPulseRecoil = 0.45 * (totalImpulse / attackerMass);
+        if (recoilMag > maxPulseRecoil && recoilMag > 0.001) {
+          const scale = maxPulseRecoil / recoilMag;
+          recoilVx *= scale;
+          recoilVy *= scale;
+        }
       }
 
       // Apply attacker recoil momentum
@@ -407,12 +516,33 @@ export class MeleeModule {
       }
     }
 
+    // 4. Optional active bullet deflection across the directional cone
+    let deflectedBulletCount = 0;
+    if (this.deflectBullets) {
+      const bm = options?.bulletManager ?? BulletManager.getInstance();
+      const attackerZ = attacker.position.z;
+      const attackerHeight = (attacker as any).height ?? (attacker.colliderRadius * 2);
+      const bulletHalfArcRad = isPulseWave
+        ? halfArcRad
+        : Math.atan2(width * 0.5, Math.max(0.2, reach));
+      deflectedBulletCount = bm.deflectBulletsInArc(
+        attacker,
+        uX,
+        uY,
+        effectiveRadius,
+        bulletHalfArcRad,
+        attackerZ - 0.35,
+        attackerZ + attackerHeight + 0.45
+      );
+    }
+
     return {
       hitTargets,
       actualForce,
       energySpentJoules: energySpent,
       recoilVx,
       recoilVy,
+      deflectedBulletCount,
     };
   }
 }

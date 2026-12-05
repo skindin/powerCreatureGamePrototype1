@@ -517,12 +517,12 @@ export class LocalPlayerNetReconciler {
         const localSpeed = Math.hypot(localChar.velocity.x, localChar.velocity.y);
         const isFlyingActiveOrAirborne = Boolean(
           localChar.flightModule?.enabled &&
-            (localChar.flightModule.isActivelyFlying ||
-              localChar.isFlightAscendHeld ||
-              localChar.isFlightDescendHeld ||
-              localChar.position.z > (localChar.supportingSurfaceHeight ?? 0) + 0.04 ||
-              Math.abs(localChar.verticalVelocity) > 0.1 ||
-              localSpeed > 0.04)
+          (localChar.flightModule.isActivelyFlying ||
+            localChar.isFlightAscendHeld ||
+            localChar.isFlightDescendHeld ||
+            localChar.position.z > (localChar.supportingSurfaceHeight ?? 0) + 0.04 ||
+            Math.abs(localChar.verticalVelocity) > 0.1 ||
+            localSpeed > 0.04)
         );
         const isLocomoting =
           localChar.isActivelyWalking ||
@@ -551,9 +551,9 @@ export class LocalPlayerNetReconciler {
           Boolean(myServerState.telekinesedBy) || Boolean(myServerState.isInFlight);
         const isCoupledWithRemoteChar = Boolean(
           myServerState.grappledBy ||
-            myServerState.telekinesedBy ||
-            (localChar.grappledTarget && localChar.grappledTarget.isCharacter) ||
-            (localChar.telekineticTarget && localChar.telekineticTarget.isCharacter)
+          myServerState.telekinesedBy ||
+          (localChar.grappledTarget && localChar.grappledTarget.isCharacter) ||
+          (localChar.telekineticTarget && localChar.telekineticTarget.isCharacter)
         );
         const isRollingRecentBounce =
           localChar.locomotionMode === "roll" &&
@@ -562,12 +562,12 @@ export class LocalPlayerNetReconciler {
 
         const wallUnderLocal =
           localChar.standingWall &&
-          gameLoop.arena?.testWallOverlap(
-            localChar.position.x,
-            localChar.position.y,
-            localChar.colliderRadius,
-            localChar.standingWall
-          )
+            gameLoop.arena?.testWallOverlap(
+              localChar.position.x,
+              localChar.position.y,
+              localChar.colliderRadius,
+              localChar.standingWall
+            )
             ? localChar.standingWall
             : null;
         const protectWallTopZ = Boolean(

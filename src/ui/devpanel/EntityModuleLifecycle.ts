@@ -941,6 +941,15 @@ export class EntityModuleLifecycle {
             if (srcChar.meleeModule.widthProp && destChar.meleeModule.widthProp) {
               destChar.meleeModule.widthProp.set(srcChar.meleeModule.widthProp.get(src.properties), dest.properties);
             }
+            if (srcChar.meleeModule.pulseArcDegProp && destChar.meleeModule.pulseArcDegProp) {
+              destChar.meleeModule.pulseArcDegProp.set(srcChar.meleeModule.pulseArcDegProp.get(src.properties), dest.properties);
+            }
+            if (srcChar.meleeModule.damageMultiplierProp && destChar.meleeModule.damageMultiplierProp) {
+              destChar.meleeModule.damageMultiplierProp.set(srcChar.meleeModule.damageMultiplierProp.get(src.properties), dest.properties);
+            }
+            destChar.meleeModule.attackStyle = srcChar.meleeModule.attackStyle;
+            destChar.meleeModule.requireEmptyHanded = srcChar.meleeModule.requireEmptyHanded;
+            destChar.meleeModule.deflectBullets = srcChar.meleeModule.deflectBullets;
             destChar.meleeModule.allowPartialPower = srcChar.meleeModule.allowPartialPower;
           } else {
             destChar.meleeModule = null;

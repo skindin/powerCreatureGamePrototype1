@@ -311,11 +311,16 @@ export interface SerializedCharacterConfig {
   hasMelee?: boolean;
   meleeModule?: {
     enabled?: boolean;
+    attackStyle?: "punch" | "pulse_wave";
     impactForce?: number;
     maxPower?: number;
     punchFrequency?: number;
     reach?: number;
     width?: number;
+    pulseArcDeg?: number;
+    damageMultiplier?: number;
+    requireEmptyHanded?: boolean;
+    deflectBullets?: boolean;
     allowPartialPower?: boolean;
   };
 
@@ -689,11 +694,16 @@ export function serializeCharacter(char: Character): SerializedCharacterConfig {
     result.hasMelee = true;
     result.meleeModule = {
       enabled: char.meleeModule.enabled,
+      attackStyle: char.meleeModule.attackStyle,
       impactForce: char.meleeModule.maxForceProp?.get(char.properties) ?? 350,
       maxPower: char.meleeModule.maxPowerProp?.get(char.properties) ?? 1000,
       punchFrequency: char.meleeModule.punchFrequencyProp?.get(char.properties) ?? 2.5,
       reach: char.meleeModule.reachProp?.get(char.properties) ?? 1.2,
       width: char.meleeModule.widthProp?.get(char.properties) ?? 0.8,
+      pulseArcDeg: char.meleeModule.pulseArcDegProp?.get(char.properties) ?? 135,
+      damageMultiplier: char.meleeModule.damageMultiplierProp?.get(char.properties) ?? 1.0,
+      requireEmptyHanded: char.meleeModule.requireEmptyHanded,
+      deflectBullets: char.meleeModule.deflectBullets,
       allowPartialPower: char.meleeModule.allowPartialPower,
     };
   } else {
@@ -1326,6 +1336,21 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
       if (config.meleeModule.width !== undefined && char.meleeModule.widthProp) {
         char.meleeModule.widthProp.set(config.meleeModule.width, char.properties);
         char.properties?.set("meleeWidth", config.meleeModule.width);
+      }
+      if (config.meleeModule.attackStyle === "punch" || config.meleeModule.attackStyle === "pulse_wave") {
+        char.meleeModule.attackStyle = config.meleeModule.attackStyle;
+      }
+      if (config.meleeModule.pulseArcDeg !== undefined && char.meleeModule.pulseArcDegProp) {
+        char.meleeModule.pulseArcDegProp.set(config.meleeModule.pulseArcDeg, char.properties);
+      }
+      if (config.meleeModule.damageMultiplier !== undefined && char.meleeModule.damageMultiplierProp) {
+        char.meleeModule.damageMultiplierProp.set(config.meleeModule.damageMultiplier, char.properties);
+      }
+      if (config.meleeModule.requireEmptyHanded !== undefined) {
+        char.meleeModule.requireEmptyHanded = Boolean(config.meleeModule.requireEmptyHanded);
+      }
+      if (config.meleeModule.deflectBullets !== undefined) {
+        char.meleeModule.deflectBullets = Boolean(config.meleeModule.deflectBullets);
       }
       if (config.meleeModule.allowPartialPower !== undefined) char.meleeModule.allowPartialPower = config.meleeModule.allowPartialPower;
     }

@@ -60,6 +60,32 @@ export class MeleeInspector {
       widthEl.appendChild(ctrl.element);
     }
 
+    const arcEl = container.querySelector("#prop-socket-melee-arc-angle");
+    if (arcEl) {
+      const ctrl = new PropertyControl({
+        property: mm.pulseArcDegProp,
+        owner: char,
+        label: "Pulse Arc Angle (Deg)",
+        step: 5.0,
+        min: 20,
+        max: 360,
+      });
+      arcEl.appendChild(ctrl.element);
+    }
+
+    const dmgMultEl = container.querySelector("#prop-socket-melee-damage-mult");
+    if (dmgMultEl) {
+      const ctrl = new PropertyControl({
+        property: mm.damageMultiplierProp,
+        owner: char,
+        label: "Damage Shock Multiplier (x)",
+        step: 0.05,
+        min: 0,
+        max: 3,
+      });
+      dmgMultEl.appendChild(ctrl.element);
+    }
+
     const meleePowerCapEl = container.querySelector("#prop-socket-melee-max-power");
     if (meleePowerCapEl) {
       const mpCtrl = new PropertyControl({
@@ -70,6 +96,29 @@ export class MeleeInspector {
       });
       meleePowerCapEl.appendChild(mpCtrl.element);
     }
+
+    const styleSelect = container.querySelector("#select-melee-attack-style") as HTMLSelectElement | null;
+    if (styleSelect) {
+      styleSelect.addEventListener("change", () => {
+        mm.attackStyle = styleSelect.value === "pulse_wave" ? "pulse_wave" : "punch";
+        panel.markDirty("player", char);
+        panel.updateInspector();
+      });
+      const styleSaveBtn = container.querySelector("#btn-save-melee-attack-style") as HTMLButtonElement | null;
+      styleSaveBtn?.addEventListener("click", (evt) => {
+        evt.stopPropagation();
+        const val = styleSelect.value === "pulse_wave" ? "pulse_wave" : "punch";
+        mm.attackStyle = val;
+        panel.saveIndividualToggle(char, "meleeModule.attackStyle", val as any, "Melee Attack Style", styleSaveBtn);
+      });
+    }
+
+    bindToggleSave("check-melee-require-empty-handed", char, "meleeModule.requireEmptyHanded", "Require Empty-Handed", (v) => {
+      mm.requireEmptyHanded = v;
+    });
+    bindToggleSave("check-melee-deflect-bullets", char, "meleeModule.deflectBullets", "Deflect Incoming Bullets", (v) => {
+      mm.deflectBullets = v;
+    });
 
     const checkPartial = container.querySelector("#check-melee-partial-power") as HTMLInputElement | null;
     checkPartial?.addEventListener("change", () => {

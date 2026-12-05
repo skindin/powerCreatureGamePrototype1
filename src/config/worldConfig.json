@@ -1,6 +1,6 @@
 {
-  "version": 580,
-  "lastSaved": "2026-12-05T17:10:21.051Z",
+  "version": 581,
+  "lastSaved": "2026-12-05T18:44:54.818Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -20964,8 +20964,8 @@
               "propertyKey": "stamina.regenRate",
               "key": "stamina.regenRate",
               "enabled": true,
-              "curveMode": "cross_section",
-              "curve": "cross_section",
+              "curveMode": "linear",
+              "curve": "linear",
               "rateMultiplier": -1,
               "customExponent": 0.67
             },
@@ -25621,16 +25621,11 @@
         "hasMelee": true,
         "meleeModule": {
           "enabled": true,
-          "attackStyle": "pulse_wave",
           "impactForce": 220,
           "maxPower": 900,
-          "punchFrequency": 2.0,
+          "punchFrequency": 2,
           "reach": 2.6,
           "width": 1.8,
-          "pulseArcDeg": 135,
-          "damageMultiplier": 0.55,
-          "requireEmptyHanded": true,
-          "deflectBullets": true,
           "allowPartialPower": true
         },
         "hasEnergyPool": true,

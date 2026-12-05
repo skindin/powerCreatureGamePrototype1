@@ -2118,9 +2118,10 @@ export class Renderer {
     const punchTime = char.meleeModule.lastVisualPunchTime;
     if (!punchTime || punchTime <= 0) return;
 
+    const isPulseWave = (char.meleeModule.lastVisualAttackStyle || char.meleeModule.attackStyle) === "pulse_wave";
     const elapsed = now - punchTime;
-    const duration = 240;
-    // Guard against future timestamps, negative elapsed times, or expired animations (> 240ms)
+    const duration = isPulseWave ? 280 : 240;
+    // Guard against future timestamps, negative elapsed times, or expired animations
     if (elapsed < 0 || elapsed > duration) return;
 
     const progress = Math.max(0, Math.min(1.0, elapsed / duration)); // Clamped strictly to [0, 1]
@@ -2141,6 +2142,64 @@ export class Renderer {
     ctx.save();
     ctx.translate(originX, originY);
     ctx.rotate(Math.atan2(normDirY, normDirX));
+
+    if (isPulseWave) {
+      const easeOut = 1.0 - Math.pow(1.0 - progress, 2.2);
+      const halfArcRad = ((char.meleeModule.lastVisualPulseArcDeg || char.meleeModule.getPulseArcDeg(char.properties)) * 0.5) * (Math.PI / 180);
+      const innerR = Math.max(4, (char.colliderRadius || 0.36) * ppu * 0.65);
+      const outerR = Math.max(innerR + 6, reach * ppu * (0.35 + 0.65 * easeOut));
+
+      const pulseGrad = ctx.createRadialGradient(0, 0, innerR, 0, 0, outerR);
+      pulseGrad.addColorStop(0.0, "rgba(168, 85, 247, 0.0)");
+      pulseGrad.addColorStop(0.45, "rgba(192, 132, 252, 0.38)");
+      pulseGrad.addColorStop(0.82, "rgba(232, 121, 249, 0.72)");
+      pulseGrad.addColorStop(1.0, "rgba(245, 208, 254, 0.92)");
+
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = pulseGrad;
+      ctx.beginPath();
+      if (halfArcRad >= Math.PI - 0.01) {
+        ctx.arc(0, 0, outerR, 0, Math.PI * 2, false);
+        ctx.arc(0, 0, innerR, Math.PI * 2, 0, true);
+      } else {
+        ctx.arc(0, 0, outerR, -halfArcRad, halfArcRad, false);
+        ctx.arc(0, 0, innerR, halfArcRad, -halfArcRad, true);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Leading glowing shockwave rim
+      ctx.shadowColor = "rgba(192, 132, 252, 0.9)";
+      ctx.shadowBlur = Math.max(5, 12 * (ppu / 32));
+      ctx.strokeStyle = "#f5d0fe";
+      ctx.lineWidth = Math.max(2.0, 3.2 * (1.0 - 0.35 * progress));
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      if (halfArcRad >= Math.PI - 0.01) {
+        ctx.arc(0, 0, outerR, 0, Math.PI * 2, false);
+      } else {
+        ctx.arc(0, 0, outerR, -halfArcRad, halfArcRad, false);
+      }
+      ctx.stroke();
+
+      // Trailing harmonic ripple arc
+      const rippleR = innerR + (outerR - innerR) * 0.62;
+      if (rippleR > innerR + 3) {
+        ctx.shadowBlur = 4;
+        ctx.strokeStyle = "rgba(216, 180, 254, 0.65)";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        if (halfArcRad >= Math.PI - 0.01) {
+          ctx.arc(0, 0, rippleR, 0, Math.PI * 2, false);
+        } else {
+          ctx.arc(0, 0, rippleR, -halfArcRad * 0.88, halfArcRad * 0.88, false);
+        }
+        ctx.stroke();
+      }
+
+      ctx.restore();
+      return;
+    }
 
     const reachPx = reach * ppu * (0.7 + 0.3 * progress);
     const halfWidthPx = (width * 0.5) * ppu;

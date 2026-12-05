@@ -323,6 +323,7 @@ export class ServerReliableActionProcessor {
       } else if (actType === "punch") {
         if (char.isDying || (char as any).isAwaitingRespawn) continue;
         if (char.meleeModule && char.meleeModule.enabled) {
+          if (char.meleeModule.isBlockedByHeldItem(char)) continue;
           const nowPunch = performance.now();
           const cooldownMs = 1000 / char.meleeModule.getPunchFrequency(char.properties);
           const elapsedMs = nowPunch - char.meleeModule.lastPunchTime;
@@ -381,6 +382,7 @@ export class ServerReliableActionProcessor {
             extraReach: 0.25,
             extraWidth: 0.2,
             forcedTargetIds,
+            bulletManager: sim.bulletManager,
           });
           if (hitRes) {
             (char as any)._lastServerPunchTime = nowPunch;

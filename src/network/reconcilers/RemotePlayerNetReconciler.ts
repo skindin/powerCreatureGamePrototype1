@@ -19,6 +19,7 @@ import { TelekinesisCapability } from "../../character/capabilities/TelekinesisC
 import { shouldDeferSnapshotGrapple } from "../GrappleSyncGuard.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "../../engine/PlayerNamePolicy.js";
 import { prefabManager } from "../../engine/prefab/PrefabManager.js";
+import { BulletManager } from "../../engine/bullet/BulletManager.js";
 
 function findEntity(gameLoop: GameLoop, id: string | null | undefined): GameObject | null {
   if (!id) return null;
@@ -358,8 +359,29 @@ export class RemotePlayerNetReconciler {
       if (c.lastVisualPunchTime !== prevPunchSeq && c.lastVisualPunchTime > 0) {
         (remChar as any)._lastReceivedPunchSeq = c.lastVisualPunchTime;
         remChar.meleeModule.lastVisualPunchTime = performance.now();
+        remChar.meleeModule.lastVisualPunchReach = remChar.meleeModule.getReach(remChar.properties);
+        remChar.meleeModule.lastVisualPunchWidth = remChar.meleeModule.getWidth(remChar.properties);
+        remChar.meleeModule.lastVisualAttackStyle = remChar.meleeModule.attackStyle;
+        remChar.meleeModule.lastVisualPulseArcDeg = remChar.meleeModule.getPulseArcDeg(remChar.properties);
         if (c.visualPunchDirX !== undefined && c.visualPunchDirY !== undefined) {
           remChar.meleeModule.lastVisualPunchDir = { x: c.visualPunchDirX, y: c.visualPunchDirY };
+        }
+        if (remChar.meleeModule.deflectBullets) {
+          const dir = remChar.meleeModule.lastVisualPunchDir;
+          const reach = remChar.meleeModule.getReach(remChar.properties);
+          const halfArcRad = remChar.meleeModule.attackStyle === "pulse_wave"
+            ? (remChar.meleeModule.getPulseArcDeg(remChar.properties) * 0.5) * (Math.PI / 180)
+            : Math.atan2(remChar.meleeModule.getWidth(remChar.properties) * 0.5, Math.max(0.2, reach));
+          const remH = (remChar as any).height ?? (remChar.colliderRadius * 2);
+          BulletManager.getInstance().deflectBulletsInArc(
+            remChar,
+            dir.x,
+            dir.y,
+            reach + 0.25,
+            halfArcRad,
+            remChar.position.z - 0.35,
+            remChar.position.z + remH + 0.45
+          );
         }
       }
     }

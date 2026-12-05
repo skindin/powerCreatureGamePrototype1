@@ -806,6 +806,7 @@ export class ServerGameSimulation {
               ? { x: (pkt as any).meleeAimX - char.position.x, y: (pkt as any).meleeAimY - char.position.y }
               : null);
           char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
+          char.meleeBulletManager = this.bulletManager;
         }
 
         let moveX = pkt.moveX;

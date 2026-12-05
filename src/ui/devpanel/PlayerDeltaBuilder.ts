@@ -71,6 +71,8 @@ export class PlayerDeltaBuilder {
         if (prop === char.meleeModule.punchFrequencyProp) return "meleeModule.punchFrequency";
         if (prop === char.meleeModule.reachProp) return "meleeModule.reach";
         if (prop === char.meleeModule.widthProp) return "meleeModule.width";
+        if (prop === char.meleeModule.pulseArcDegProp) return "meleeModule.pulseArcDeg";
+        if (prop === char.meleeModule.damageMultiplierProp) return "meleeModule.damageMultiplier";
       }
       if (char.healthModule) {
         if (prop === char.healthModule.maxHpProp) return "healthModule.maxHp";
@@ -209,6 +211,8 @@ export class PlayerDeltaBuilder {
       if (l.includes("punch freq") || l.includes("attack freq")) return "meleeModule.punchFrequency";
       if (l.includes("punch reach") || l.includes("attack reach")) return "meleeModule.reach";
       if (l.includes("attack width") || l.includes("punch width")) return "meleeModule.width";
+      if (l.includes("pulse arc") || l.includes("arc angle")) return "meleeModule.pulseArcDeg";
+      if (l.includes("damage shock mult") || l.includes("damage mult")) return "meleeModule.damageMultiplier";
       if (l.includes("current hp") || l.includes("current health")) return "healthModule.currentHp";
       if (l.includes("max hp") || l.includes("max health")) return "healthModule.maxHp";
       if (l.includes("heal rate") || l.includes("natural heal")) return "healthModule.naturalHealRate";
@@ -325,6 +329,13 @@ export class PlayerDeltaBuilder {
       meleePunchFrequency: "meleeModule.punchFrequency",
       meleeReach: "meleeModule.reach",
       meleeWidth: "meleeModule.width",
+      meleeAttackStyle: "meleeModule.attackStyle",
+      meleePulseArcDeg: "meleeModule.pulseArcDeg",
+      meleeDamageMultiplier: "meleeModule.damageMultiplier",
+      meleeRequireEmptyHanded: "meleeModule.requireEmptyHanded",
+      meleeDeflectBullets: "meleeModule.deflectBullets",
+      "Pulse Arc Angle (Deg)": "meleeModule.pulseArcDeg",
+      "Damage Shock Multiplier (x)": "meleeModule.damageMultiplier",
       consumptionSpeedMultiplier: "consumeModule.consumptionSpeedMultiplier",
       "Consumption Speed Multiplier (x)": "consumeModule.consumptionSpeedMultiplier",
       "Consumption Speed Multiplier": "consumeModule.consumptionSpeedMultiplier",

@@ -2287,7 +2287,16 @@ export class ModularBlockEvaluator {
 
         case "melee": {
           const b = block as MeleeControlBlock;
-          if (isLaserAiming || isLaserFiring || isVomitAiming || (char as any).isChargingVomit || isVomitRequested) {
+          if (
+            !char.meleeModule ||
+            !char.meleeModule.enabled ||
+            char.meleeModule.isBlockedByHeldItem(char) ||
+            isLaserAiming ||
+            isLaserFiring ||
+            isVomitAiming ||
+            (char as any).isChargingVomit ||
+            isVomitRequested
+          ) {
             break;
           }
           if (isSlotActive(b.punch, "down", true, b.id, "melee.punch")) {

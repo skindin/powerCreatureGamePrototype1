@@ -4710,6 +4710,301 @@ async function runTest(): Promise<void> {
     }
   }
 
+  // 9X. Telepath Directional Pulse-Force Field (Empty-Handed Gate, Arc Knockback, Bullet Deflection & Online Sync)
+  {
+    const { PrefabManager } = await import("../src/engine/prefab/PrefabManager.js");
+    const { BulletManager } = await import("../src/engine/bullet/BulletManager.js");
+    const { ClientActionDispatcher } = await import("../src/network/ClientActionDispatcher.js");
+    const { serializePrefab, serializeCharacter, applyCharacterConfig } = await import("../src/config/WorldConfig.js");
+
+    const pm9x = new PrefabManager();
+    pm9x.loadFromConfig(JSON.parse(JSON.stringify(sim.prefabManager.getAll().map(serializePrefab))));
+
+    const flyerPrefab = pm9x.get("prefab_flyer_character")!;
+    const playerPrefab = pm9x.get("prefab_player")!;
+
+    // 9X-1: Telepath starts with directional pulse_wave MeleeModule + empty-handed gate
+    {
+      const telepath = flyerPrefab.instantiate({ x: 10, y: 10, z: 0 }, sim.arena) as Character;
+      const targetRock = new GameObject({
+        id: "rock_9x1",
+        name: "Rock9X1",
+        position: { x: 11.2, y: 10, z: 0 },
+        velocity: { x: 0, y: 0 },
+        mass: 1.5,
+        colliderRadius: 0.3,
+        hasRigidbody: true,
+        hasCollider: true,
+        hasVerticalPosition: true,
+        hasGravity: true,
+      });
+      const heldApple = new GameObject({
+        id: "apple_9x1",
+        name: "Apple9X1",
+        position: { x: 10.6, y: 10, z: 0.4 },
+        mass: 0.35,
+        colliderRadius: 0.25,
+        hasRigidbody: true,
+        hasCollider: true,
+        hasVerticalPosition: true,
+      });
+
+      assert(
+        Boolean(telepath.meleeModule) &&
+          telepath.meleeModule!.enabled === true &&
+          telepath.meleeModule!.attackStyle === "pulse_wave" &&
+          telepath.meleeModule!.requireEmptyHanded === true &&
+          telepath.meleeModule!.deflectBullets === true,
+        `9X-1a: Telepath initialized with pulse_wave MeleeModule (style=${telepath.meleeModule?.attackStyle}, requireEmpty=${telepath.meleeModule?.requireEmptyHanded}, deflect=${telepath.meleeModule?.deflectBullets})`
+      );
+
+      // Gate while telekineticTarget is active
+      telepath.telekineticTarget = heldApple;
+      (heldApple as any).telekinesedBy = telepath;
+      const stamBeforeTk = telepath.energyPool!.getCurrentStamina(telepath.properties);
+      const resTk = telepath.melee(sim.arena, [targetRock], 1, 0, { bypassCooldown: true });
+      assert(
+        resTk === null &&
+          Math.abs(targetRock.velocity.x) < 0.001 &&
+          Math.abs(telepath.energyPool!.getCurrentStamina(telepath.properties) - stamBeforeTk) < 0.001,
+        "9X-1b: Pulse blocked and spent 0 stamina while telekineticTarget is held"
+      );
+
+      // Gate while heldObject is active
+      telepath.telekineticTarget = null;
+      (heldApple as any).telekinesedBy = null;
+      telepath.heldObject = heldApple;
+      heldApple.isHeld = true;
+      heldApple.heldBy = telepath;
+      const resHeld = telepath.melee(sim.arena, [targetRock], 1, 0, { bypassCooldown: true });
+      assert(
+        resHeld === null && Math.abs(targetRock.velocity.x) < 0.001,
+        "9X-1c: Pulse blocked while holding an object in hands"
+      );
+
+      // Empty-handed releases the gate immediately
+      telepath.heldObject = null;
+      heldApple.isHeld = false;
+      heldApple.heldBy = null;
+      const resFree = telepath.melee(sim.arena, [targetRock], 1, 0, { bypassCooldown: true });
+      assert(
+        resFree !== null && resFree.hitTargets.includes(targetRock) && targetRock.velocity.x > 1.0,
+        `9X-1d: Pulse fired immediately once empty-handed (rock vx=${targetRock.velocity.x.toFixed(2)})`
+      );
+    }
+
+    // 9X-2: Directional wide-arc knockback, incoming projectile reversal, moderate damage, and rear exclusion
+    {
+      const telepath = flyerPrefab.instantiate({ x: 10, y: 10, z: 0 }, sim.arena) as Character;
+      const incomingRock = new GameObject({
+        id: "rock_9x2",
+        name: "IncomingRock",
+        position: { x: 11.8, y: 10.7, z: 0 }, // inside +X 135 deg arc
+        velocity: { x: -12, y: 0 },
+        mass: 1.2,
+        colliderRadius: 0.28,
+        hasRigidbody: true,
+        hasCollider: true,
+        hasVerticalPosition: true,
+        hasGravity: true,
+      });
+      const frontEnemy = playerPrefab.instantiate({ x: 11.4, y: 11.1, z: 0 }, sim.arena) as Character;
+      const rearBystander = playerPrefab.instantiate({ x: 8.6, y: 10.0, z: 0 }, sim.arena) as Character;
+      const enemyHpBefore = frontEnemy.healthModule!.getCurrentHp(frontEnemy.properties);
+      const rearHpBefore = rearBystander.healthModule!.getCurrentHp(rearBystander.properties);
+
+      const res = telepath.melee(sim.arena, [incomingRock, frontEnemy, rearBystander], 1, 0, { bypassCooldown: true });
+      const enemyHpAfter = frontEnemy.healthModule!.getCurrentHp(frontEnemy.properties);
+      const damageTaken = enemyHpBefore - enemyHpAfter;
+      assert(
+        Boolean(res) &&
+          res!.hitTargets.includes(incomingRock) &&
+          res!.hitTargets.includes(frontEnemy) &&
+          !res!.hitTargets.includes(rearBystander) &&
+          incomingRock.velocity.x > 2.0 &&
+          frontEnemy.velocity.x > 2.0 &&
+          damageTaken > 0.5 &&
+          damageTaken < 25.0 &&
+          Math.abs(rearBystander.velocity.x) < 0.001 &&
+          Math.abs(rearBystander.healthModule!.getCurrentHp(rearBystander.properties) - rearHpBefore) < 0.001,
+        `9X-2: Directional pulse reversed incoming rock (vx=${incomingRock.velocity.x.toFixed(2)}), knocked enemy (vx=${frontEnemy.velocity.x.toFixed(2)}, dmg=${damageTaken.toFixed(2)}), and spared rear bystander`
+      );
+    }
+
+    // 9X-3: Bullet arc deflection (reverses incoming bullets outward & reassigns shooterId)
+    {
+      const localBm = new BulletManager();
+      const telepath = flyerPrefab.instantiate({ x: 10, y: 10, z: 0 }, sim.arena) as Character;
+      localBm.bullets.push({
+        id: "b_9x3_in",
+        x: 11.5,
+        y: 10.2,
+        z: 0.4,
+        vx: -20,
+        vy: 0,
+        vz: 0,
+        damage: 12,
+        bulletMass: 0.05,
+        bulletSpeed: 20,
+        color: "#f59e0b",
+        shooterId: "enemy_shooter",
+        lifeTime: 0.1,
+        maxLifeTime: 4.0,
+        trail: [],
+      });
+      localBm.bullets.push({
+        id: "b_9x3_rear",
+        x: 8.5,
+        y: 10.0,
+        z: 0.4,
+        vx: 20,
+        vy: 0,
+        vz: 0,
+        damage: 12,
+        bulletMass: 0.05,
+        bulletSpeed: 20,
+        color: "#f59e0b",
+        shooterId: "enemy_shooter",
+        lifeTime: 0.1,
+        maxLifeTime: 4.0,
+        trail: [],
+      });
+
+      const res = telepath.melee(sim.arena, [], 1, 0, {
+        bypassCooldown: true,
+        bulletManager: localBm,
+      });
+      const inB = localBm.bullets.find((b) => b.id === "b_9x3_in")!;
+      const rearB = localBm.bullets.find((b) => b.id === "b_9x3_rear")!;
+      const expectedTeleId = telepath.playerId || telepath.id;
+      assert(
+        res !== null &&
+          res.deflectedBulletCount === 1 &&
+          inB.vx > 10 &&
+          inB.shooterId === expectedTeleId &&
+          inB.color === "#c084fc" &&
+          Math.abs(rearB.vx - 20) < 0.01,
+        `9X-3: Pulse deflected in-cone bullet (vx=${inB.vx.toFixed(2)}, shooter=${inB.shooterId}, count=${res?.deflectedBulletCount}) and left rear bullet untouched`
+      );
+    }
+
+    // 9X-4: Server authoritative pulse rejects while holding TK target and deflects server bullets when empty-handed
+    {
+      roomManager.applyPrefabToServerCharacter(sCharB, "prefab_flyer_character");
+      roomManager.applyPrefabToServerCharacter(sCharA, "prefab_player");
+      sCharA.releaseAllGrabs(sim.arena);
+      sCharB.releaseAllGrabs(sim.arena);
+      sCharB.position.x = 12.0;
+      sCharB.position.y = 10.0;
+      sCharB.position.z = 0;
+      sCharA.position.x = 13.4;
+      sCharA.position.y = 9.2;
+      sCharA.position.z = 0;
+      sCharA.velocity.x = 0;
+      sCharA.velocity.y = 0;
+
+      const tkHeldRock = new GameObject({
+        id: "rock_9x4_tk",
+        name: "TkRock9X4",
+        position: { x: 11.2, y: 10.0, z: 0.5 },
+        mass: 0.8,
+        colliderRadius: 0.25,
+        hasRigidbody: true,
+        hasCollider: true,
+        hasVerticalPosition: true,
+      });
+      sim.objects.push(tkHeldRock);
+      sCharB.telekineticTarget = tkHeldRock;
+      (tkHeldRock as any).telekinesedBy = sCharB;
+      sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+
+      sCharB.meleeModule!.lastPunchTime = 0;
+      const punchTimeBeforeTk = sCharB.meleeModule!.lastVisualPunchTime;
+      ClientActionDispatcher.dispatchPunch(
+        (act) => clientB.queueReliableAction(act),
+        false,
+        "keyboard",
+        sim.currentTick + 1,
+        14.0,
+        10.0,
+        { x: 1, y: 0 },
+        { x: sCharB.position.x, y: sCharB.position.y }
+      );
+      await wait(90);
+      assert(
+        sCharB.meleeModule!.lastVisualPunchTime === punchTimeBeforeTk && Math.abs(sCharA.velocity.x) < 0.05,
+        "9X-4a: Server ignored Telepath pulse while holding telekinetic target"
+      );
+
+      // Release TK target, inject a server bullet inside arc, and dispatch pulse
+      sCharB.releaseAllGrabs(sim.arena);
+      sim.bulletManager.clear();
+      sim.bulletManager.bullets.push({
+        id: "srv_bullet_9x4",
+        x: 13.2,
+        y: 10.4,
+        z: 0.4,
+        vx: -18,
+        vy: 0,
+        vz: 0,
+        damage: 10,
+        bulletMass: 0.05,
+        bulletSpeed: 18,
+        color: "#f59e0b",
+        shooterId: sCharA.playerId,
+        lifeTime: 0.1,
+        maxLifeTime: 4.0,
+        trail: [],
+      });
+
+      sCharB.meleeModule!.lastPunchTime = 0;
+      (sCharB as any)._lastServerPunchTime = 0;
+      ClientActionDispatcher.dispatchPunch(
+        (act) => clientB.queueReliableAction(act),
+        false,
+        "keyboard",
+        sim.currentTick + 1,
+        14.0,
+        10.0,
+        { x: 1, y: 0 },
+        { x: sCharB.position.x, y: sCharB.position.y }
+      );
+      await waitUntil(
+        () => sCharB.meleeModule!.lastVisualPunchTime > punchTimeBeforeTk,
+        1500,
+        "9X-4b: Server executed Telepath pulse once empty-handed"
+      );
+      const srvBullet = sim.bulletManager.bullets.find((b) => b.id === "srv_bullet_9x4");
+      assert(
+        Boolean(srvBullet) && srvBullet!.vx > 10 && sCharA.velocity.x > 1.5,
+        `9X-4c: Server Telepath pulse deflected bullet (vx=${srvBullet?.vx.toFixed(2)}) and pushed opponent (vx=${sCharA.velocity.x.toFixed(2)})`
+      );
+
+      sim.bulletManager.clear();
+      sim.objects = sim.objects.filter((o) => o !== tkHeldRock);
+      sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+    }
+
+    // 9X-5: WorldConfig serializeCharacter + applyCharacterConfig preserves all pulse-wave MeleeModule fields
+    {
+      const tele = flyerPrefab.instantiate({ x: 5, y: 5, z: 0 }, sim.arena) as Character;
+      tele.meleeModule!.pulseArcDegProp.set(160, tele.properties);
+      tele.meleeModule!.damageMultiplierProp.set(0.4, tele.properties);
+      const serialized = JSON.parse(JSON.stringify(serializeCharacter(tele)));
+      const restored = new Character({ id: "round_9x5", x: 5, y: 5 });
+      applyCharacterConfig(restored, serialized);
+      assert(
+        restored.meleeModule !== null &&
+          restored.meleeModule.attackStyle === "pulse_wave" &&
+          Math.abs(restored.meleeModule.getPulseArcDeg(restored.properties) - 160) < 0.01 &&
+          Math.abs(restored.meleeModule.getDamageMultiplier(restored.properties) - 0.4) < 0.01 &&
+          restored.meleeModule.requireEmptyHanded === true &&
+          restored.meleeModule.deflectBullets === true,
+        "9X-5: WorldConfig serialized & restored all pulse_wave MeleeModule fields"
+      );
+    }
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

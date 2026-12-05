@@ -1434,7 +1434,7 @@ export const SkyKestrelGamepadControlBlocks: ControlBlock[] = [
     name: "Melee Combat",
     enabled: true,
     punch: { code: "GamepadB", requireCleanPress: true },
-    punchInMovementDirection: true,
+    punchInMovementDirection: false,
   },
   {
     type: "facing",
