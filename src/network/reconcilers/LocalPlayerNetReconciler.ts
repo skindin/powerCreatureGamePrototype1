@@ -287,6 +287,28 @@ export class LocalPlayerNetReconciler {
       TelekinesisCapability.releaseTarget(localChar);
     }
 
+    // Recover missed grab_result attachment when late-spawned object appears after server confirmed heldObjectId
+    if (c.heldObjectId && !localChar.heldObject && !localChar.grappledTarget && !localChar.telekineticTarget) {
+      const targetObj =
+        gameLoop.objects.find((o) => o.id === c.heldObjectId) ||
+        gameLoop.allCharacters.find(
+          (ch) => ch !== localChar && (ch.id === c.heldObjectId || ch.playerId === c.heldObjectId || ch.serverCharId === c.heldObjectId)
+        );
+      if (
+        targetObj &&
+        nowMs - ((targetObj as any).lastDroppedTime || 0) > 400 &&
+        nowMs - ((localChar as any)._lastThrowRecoilTime ?? 0) > 400
+      ) {
+        if (targetObj.heldBy && targetObj.heldBy !== localChar && (targetObj.heldBy as any).heldObject === targetObj) {
+          (targetObj.heldBy as any).heldObject = null;
+        }
+        localChar.heldObject = targetObj;
+        targetObj.isHeld = true;
+        targetObj.heldBy = localChar;
+        localChar.hasDiedAwaitingNewPickup = false;
+      }
+    }
+
     // Strict Server-Only HP Authority: always adopt server maxHp and currentHp cleanly without client HP mutation
     if (localChar.healthModule) {
       localChar.healthModule.isServerAuthoritativeOnly = true;

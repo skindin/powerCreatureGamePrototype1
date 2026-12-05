@@ -23068,7 +23068,7 @@ class ServerReliableActionProcessor {
       let char = sim.characters.get(act.playerId || "keyboard");
       if (!char && act.playerId) {
         char = sim.allCharacters.find(
-          (c) => c.playerId === act.playerId || c.playerId.endsWith(`:${act.playerId}`) || c.serverCharId === act.playerId || c.id === act.playerId
+          (c) => c.playerId === act.playerId || c.serverCharId === act.playerId || c.id === act.playerId
         );
       }
       if (!char && !act.playerId && sim.allCharacters.length === 1) {
@@ -34986,7 +34986,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     let sChar = this.simulation.characters.get(serverCharId);
     if (!sChar) {
       sChar = this.simulation.allCharacters.find(
-        (c) => c.playerId === serverCharId || c.playerId.endsWith(`:${serverCharId}`) || c.serverCharId === serverCharId || c.id === serverCharId
+        (c) => c.playerId === serverCharId || c.serverCharId === serverCharId || c.id === serverCharId
       );
     }
     if (!sChar || sChar.healthModule && sChar.healthModule.getCurrentHp(sChar.properties) <= 1e-3) return;

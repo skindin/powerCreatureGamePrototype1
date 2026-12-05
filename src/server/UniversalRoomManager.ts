@@ -379,7 +379,6 @@ export class UniversalRoomManager {
       sChar = this.simulation.allCharacters.find(
         (c) =>
           c.playerId === serverCharId ||
-          c.playerId.endsWith(`:${serverCharId}`) ||
           (c as any).serverCharId === serverCharId ||
           c.id === serverCharId
       );

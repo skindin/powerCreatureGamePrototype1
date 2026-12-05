@@ -113,6 +113,9 @@ export class ObjectBallisticsReconciler {
       const matchesLocalPlayerRef = (ref: unknown): boolean => {
         if (!ref) return false;
         if (typeof ref === "string") {
+          if (localClientId && ref.startsWith("client_")) {
+            return ref === localClientId || ref.startsWith(`${localClientId}:`);
+          }
           return (
             Boolean(localClientId && (ref === localClientId || ref.startsWith(`${localClientId}:`))) ||
             Array.from(gameLoop.players.values()).some(

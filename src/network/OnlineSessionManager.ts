@@ -517,6 +517,10 @@ export class OnlineSessionManager {
         target.heldBy = null;
       }
       if (data.grabMode === "pickup") {
+        if (char.heldObject && char.heldObject !== target) {
+          char.heldObject.isHeld = false;
+          char.heldObject.heldBy = null;
+        }
         char.pickupModule?.pickup(char, target);
         char.heldObject = target;
         target.isHeld = true;
@@ -542,27 +546,31 @@ export class OnlineSessionManager {
 
     // Check if winner is one of our local characters
     let localWinnerChar: Character | null = null;
-    for (const p of this.gameLoop.players.values()) {
-      const localChar = p.character;
-      const isWinner =
-        winnerId === p.id ||
-        winnerId === localChar.playerId ||
-        winnerId === localChar.serverCharId ||
-        (this.client.clientId !== null && (winnerId === this.client.clientId || winnerId === `${this.client.clientId}:${p.id}`));
-      if (isWinner) {
-        localWinnerChar = localChar;
-        break;
+    const isForeignClientPrefix =
+      Boolean(this.client.clientId && winnerId.startsWith("client_") && winnerId !== this.client.clientId && !winnerId.startsWith(`${this.client.clientId}:`));
+    if (!isForeignClientPrefix) {
+      for (const p of this.gameLoop.players.values()) {
+        const localChar = p.character;
+        const isWinner =
+          winnerId === p.id ||
+          winnerId === localChar.playerId ||
+          winnerId === localChar.serverCharId ||
+          (this.client.clientId !== null && (winnerId === this.client.clientId || winnerId === `${this.client.clientId}:${p.id}`));
+        if (isWinner) {
+          localWinnerChar = localChar;
+          break;
+        }
       }
-    }
-    if (!localWinnerChar && this.gameLoop.players.size === 0) {
-      const baseChar = this.gameLoop.playerManager.baseCharacter;
-      if (
-        winnerId === "keyboard" ||
-        winnerId === baseChar.playerId ||
-        winnerId === baseChar.serverCharId ||
-        (this.client.clientId !== null && winnerId === this.client.clientId)
-      ) {
-        localWinnerChar = baseChar;
+      if (!localWinnerChar && this.gameLoop.players.size === 0) {
+        const baseChar = this.gameLoop.playerManager.baseCharacter;
+        if (
+          winnerId === "keyboard" ||
+          winnerId === baseChar.playerId ||
+          winnerId === baseChar.serverCharId ||
+          (this.client.clientId !== null && winnerId === this.client.clientId)
+        ) {
+          localWinnerChar = baseChar;
+        }
       }
     }
 
@@ -588,12 +596,12 @@ export class OnlineSessionManager {
         this.gameLoop.playerManager.baseCharacter.heldObject = null;
       }
 
-      // Attach to remote winning character if found
-      const remWinner = this.gameLoop.allCharacters.find(
-        (c) => c.playerId === winnerId ||
+      // Attach to remote winning character strictly from remotePlayers (never matching unprefixed local IDs)
+      const remWinner = Array.from(this.gameLoop.playerManager.remotePlayers.values()).find(
+        (c) =>
+          c.playerId === winnerId ||
           c.serverCharId === winnerId ||
-          c.id === winnerId ||
-          (winnerId.includes(":") && c.playerId === winnerId.split(":")[1])
+          c.id === winnerId
       );
       if (remWinner && !remWinner.isDying && !(remWinner as any).isAwaitingRespawn) {
         applyGrabMode(remWinner, targetObj);

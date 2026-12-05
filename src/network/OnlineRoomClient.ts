@@ -820,11 +820,12 @@ export class OnlineRoomClient {
         if (now - ((action as any)._lastSentMs ?? 0) >= 45) {
           (action as any)._lastSentMs = now;
           try {
+            const actLocalPid = action.playerId && action.playerId.includes(":") ? action.playerId.split(":")[1] : "keyboard";
             this.ws.send(JSON.stringify({
               type: "reliable_action",
               action,
-              serverCharId: action.playerId || this.getServerCharId("keyboard"),
-              localPlayerId: "keyboard",
+              serverCharId: action.playerId || this.getServerCharId(actLocalPid),
+              localPlayerId: actLocalPid,
             }));
           } catch (_) {}
         }

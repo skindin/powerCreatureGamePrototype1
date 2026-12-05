@@ -53,7 +53,6 @@ export class ServerReliableActionProcessor {
       if (!char && act.playerId) {
         char = sim.allCharacters.find(
           (c) => c.playerId === act.playerId ||
-                 c.playerId.endsWith(`:${act.playerId}`) ||
                  (c as any).serverCharId === act.playerId ||
                  c.id === act.playerId
         );

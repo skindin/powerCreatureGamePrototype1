@@ -3489,6 +3489,95 @@ async function runTest(): Promise<void> {
       "9O-6b: Handoff to Remote B cleared Remote A heldObject cleanly without multi-holder tug-of-war"
     );
 
+    // 9O-7: Remote gamepad player ("client_remote_B:gamepad-0") picking up appleB must NEVER hijack local "gamepad-0" holding appleA
+    {
+      const localGpChar = new Character("local_gp_9o", 10, 10);
+      localGpChar.playerId = "gamepad-0";
+      localGpChar.serverCharId = "client_local_A:gamepad-0";
+      const remGpChar = new Character("rem_gp_9o", 20, 10);
+      remGpChar.playerId = "client_remote_B:gamepad-0";
+      remGpChar.serverCharId = "client_remote_B:gamepad-0";
+
+      const appleA = new GameObject("appleA_9o7", 10.5, 10, 0.5, 1.0, 0, "food");
+      const appleB = new GameObject("appleB_9o7", 20.5, 10, 0.5, 1.0, 0, "food");
+      localGpChar.heldObject = appleA;
+      appleA.isHeld = true;
+      appleA.heldBy = localGpChar;
+
+      const remotePlayersMap = new Map<string, Character>([["client_remote_B:gamepad-0", remGpChar]]);
+      const playersMap = new Map<string, any>([["gamepad-0", { id: "gamepad-0", character: localGpChar }]]);
+      const fakeLoop: any = {
+        arena: sim.arena,
+        objects: [appleA, appleB],
+        players: playersMap,
+        playerManager: {
+          baseCharacter: localGpChar,
+          remotePlayers: remotePlayersMap,
+        },
+        get allCharacters() {
+          return [localGpChar, remGpChar];
+        },
+      };
+      const fakeClient: any = {
+        clientId: "client_local_A",
+        getServerCharId: (lid: string) => (lid === "gamepad-0" ? "client_local_A:gamepad-0" : null),
+      };
+      const fakeSession = Object.create(OnlineSessionManager.prototype);
+      fakeSession.gameLoop = fakeLoop;
+      fakeSession.client = fakeClient;
+      fakeSession.onlineHud = null;
+      fakeSession.pendingServerDeletes = new Map();
+      fakeSession.handleGrabResult({
+        type: "grab_result",
+        playerId: "client_remote_B:gamepad-0",
+        targetObjectId: appleB.id,
+        grabMode: "pickup",
+      });
+
+      assert(
+        localGpChar.heldObject === appleA && appleA.heldBy === localGpChar,
+        "9O-7a: Remote client_remote_B:gamepad-0 grab_result leaves local gamepad-0 holding appleA intact"
+      );
+      assert(
+        remGpChar.heldObject === appleB && appleB.heldBy === remGpChar,
+        "9O-7b: Remote client_remote_B:gamepad-0 grab_result attaches appleB exclusively to remote character"
+      );
+
+      // Verify ObjectBallisticsReconciler also keeps both holds intact when receiving snapshot for appleB held by client_remote_B:gamepad-0
+      ObjectBallisticsReconciler.syncAuthoritativeObjects(
+        fakeLoop,
+        [
+          { id: appleA.id, x: 10.5, y: 10, z: 0.9, vx: 0, vy: 0, isHeld: true, heldBy: "client_local_A:gamepad-0" },
+          { id: appleB.id, x: 20.5, y: 10, z: 0.9, vx: 0, vy: 0, isHeld: true, heldBy: "client_remote_B:gamepad-0" },
+        ],
+        "client_local_A",
+        11
+      );
+      assert(
+        localGpChar.heldObject === appleA && appleA.heldBy === localGpChar && remGpChar.heldObject === appleB && appleB.heldBy === remGpChar,
+        "9O-7c: ObjectBallisticsReconciler preserves simultaneous local gamepad-0 hold and remote client_remote_B:gamepad-0 hold"
+      );
+    }
+
+    // 9O-8: UniversalRoomManager.handleAuthoritativeGrab must NOT match another client's suffix-matching character
+    {
+      const savedSimChars = Array.from(sim.allCharacters);
+      const foreignGpChar = new Character("foreign_gp_9o8", 12, 10);
+      foreignGpChar.playerId = "client_other_Z:gamepad-0";
+      const obj9o8 = new GameObject("obj_9o8", 12.2, 10, 0.5, 1.0, 0, "food");
+      sim.objects.push(obj9o8);
+      sim.characters.set("client_other_Z:gamepad-0", foreignGpChar);
+      // Querying unprefixed "gamepad-0" must NOT match "client_other_Z:gamepad-0"
+      roomManager.handleAuthoritativeGrab("gamepad-0", obj9o8.id);
+      assert(
+        foreignGpChar.heldObject === null && !obj9o8.isHeld,
+        "9O-8: Server handleAuthoritativeGrab refuses cross-client suffix match on unprefixed 'gamepad-0'"
+      );
+      sim.characters.delete("client_other_Z:gamepad-0");
+      sim.objects = sim.objects.filter((o) => o !== obj9o8);
+      void savedSimChars;
+    }
+
     sCharA.releaseAllGrabs(sim.arena);
     sCharB.releaseAllGrabs(sim.arena);
     sim.objects = sim.objects.filter((o) => o !== apple9o);
