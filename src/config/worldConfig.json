@@ -1,6 +1,6 @@
 {
-  "version": 531,
-  "lastSaved": "2026-12-04T00:55:50.071Z",
+  "version": 554,
+  "lastSaved": "2026-12-05T11:31:12.715Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -20738,7 +20738,7 @@
         "energyPool": {
           "enabled": true,
           "staminaCapacity": 11000,
-          "staminaRegenRate": 1100,
+          "staminaRegenRate": 400,
           "regenStaminaWhileUsingEnergy": true,
           "energyPoolCapacity": 42000,
           "currentStamina": 11000,
@@ -20831,7 +20831,7 @@
             "melee.width": 0.9,
             "health.maxHealth": 115,
             "stamina.maxStamina": 11000,
-            "stamina.regenRate": 1100,
+            "stamina.regenRate": 3644.137576249208,
             "vomit.energyPerGlob": 2200,
             "vomit.launchSpeed": 15,
             "consume.speedMult": 3
@@ -20960,7 +20960,7 @@
               "enabled": true,
               "curveMode": "cross_section",
               "curve": "cross_section",
-              "rateMultiplier": 1,
+              "rateMultiplier": -1,
               "customExponent": 0.67
             },
             {

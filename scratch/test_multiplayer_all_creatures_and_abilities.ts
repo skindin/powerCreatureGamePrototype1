@@ -4475,6 +4475,67 @@ async function runTest(): Promise<void> {
     sim.arena.entities = [...sim.allCharacters, ...sim.objects];
   }
 
+  // 9V. Saving Energy-Scaled Properties (e.g. Bulker Stamina Regen Rate & Starting Scale) Persists Across Refresh
+  {
+    const { PrefabManager } = await import("../src/engine/prefab/PrefabManager.js");
+    const { EnergyGrowthModule } = await import("../src/character/EnergyGrowthModule.js");
+    const { EnergyGrowthCapability } = await import("../src/character/capabilities/EnergyGrowthCapability.js");
+    const { serializePrefab } = await import("../src/config/WorldConfig.js");
+
+    const pm9v = new PrefabManager();
+    pm9v.loadFromConfig(JSON.parse(JSON.stringify(sim.prefabManager.getAll().map(serializePrefab))));
+    const bulkerPrefab = pm9v.get("prefab_grower_character")!;
+    assert(Boolean(bulkerPrefab), "9V-0: Loaded Bulker prefab for save/refresh persistence test");
+
+    const liveBulker = bulkerPrefab.instantiate({ x: 10, y: 10, z: 0 }, sim.arena) as Character;
+    EnergyGrowthCapability.tick(liveBulker);
+
+    // 9V-1: Edit stamina regen rate on live scaled Bulker to 600 W, sync + save prefab, then reload from JSON
+    const canonicalRegenPath = "energyPool.staminaRegenRate";
+    liveBulker.energyPool!.staminaRegenRateProp.set(600, liveBulker.properties);
+    const syncedBaseRegen = EnergyGrowthModule.syncSavedPropertyToGrowthBase(
+      liveBulker,
+      bulkerPrefab.archetype as Character,
+      canonicalRegenPath,
+      600,
+      [liveBulker]
+    );
+    bulkerPrefab.setProperty(canonicalRegenPath, syncedBaseRegen, [liveBulker]);
+    EnergyGrowthCapability.tick(liveBulker);
+
+    const savedPrefabJson = JSON.parse(JSON.stringify(serializePrefab(bulkerPrefab)));
+    const pmReloaded = new PrefabManager();
+    pmReloaded.loadFromConfig([savedPrefabJson]);
+    const reloadedBulker = pmReloaded.get("prefab_grower_character")!.instantiate({ x: 12, y: 12, z: 0 }, sim.arena) as Character;
+    EnergyGrowthCapability.tick(reloadedBulker);
+
+    const reloadedRegen = reloadedBulker.energyPool!.staminaRegenRateProp.get(reloadedBulker.properties);
+    assert(
+      Math.abs(reloadedRegen - 600) < 0.25,
+      `9V-1: Saved staminaRegenRate=600 persisted across prefab serialize+refresh round-trip (base=${syncedBaseRegen.toFixed(2)}, reloaded=${reloadedRegen.toFixed(2)})`
+    );
+
+    // 9V-2: Updating startingScaleMultiplier (e.g. 1.4x) persists & initializes starting energy fraction on reload
+    reloadedBulker.energyGrowthModule!.startingScaleMultiplier = 1.4;
+    const archReloaded = pmReloaded.get("prefab_grower_character")!.archetype as Character;
+    archReloaded.energyGrowthModule = new EnergyGrowthModule(reloadedBulker.energyGrowthModule!.toConfig());
+    const savedStartJson = JSON.parse(JSON.stringify(serializePrefab(pmReloaded.get("prefab_grower_character")!)));
+    const pmReloadedStart = new PrefabManager();
+    pmReloadedStart.loadFromConfig([savedStartJson]);
+    const restartedBulker = pmReloadedStart.get("prefab_grower_character")!.instantiate({ x: 14, y: 14, z: 0 }, sim.arena) as Character;
+    restartedBulker.energyGrowthModule!.applyStartingScaleToEnergyPool(restartedBulker);
+    EnergyGrowthCapability.tick(restartedBulker);
+
+    const expectedFrac = restartedBulker.energyGrowthModule!.getStartingEnergyFraction();
+    const expectedStartJ = expectedFrac * restartedBulker.energyPool!.getMaxEnergy(restartedBulker.properties);
+    const actualStartJ = restartedBulker.energyPool!.getCurrentEnergy(restartedBulker.properties);
+    assert(
+      restartedBulker.energyGrowthModule!.startingScaleMultiplier === 1.4 &&
+        Math.abs(actualStartJ - expectedStartJ) < 1.0,
+      `9V-2: Saved startingScaleMultiplier=1.4 persisted on reload and initialized EnergyPool (${actualStartJ.toFixed(1)}J vs ${expectedStartJ.toFixed(1)}J)`
+    );
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

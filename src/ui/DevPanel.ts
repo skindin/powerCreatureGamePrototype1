@@ -1,4 +1,6 @@
 import { Character } from "../character/Character.js";
+import { EnergyGrowthModule } from "../character/EnergyGrowthModule.js";
+import { EnergyGrowthCapability } from "../character/capabilities/EnergyGrowthCapability.js";
 import { Arena } from "../engine/Arena.js";
 import { GameObject } from "../engine/GameObject.js";
 import { RollModule } from "../engine/RollModule.js";
@@ -1260,14 +1262,58 @@ export class DevPanel {
       return;
     }
 
+    if (e instanceof Character && e.energyGrowthModule?.enabled) {
+      EnergyGrowthCapability.tick(e);
+    }
+
     // 1. Sync ONLY the requested module from selected entity to prefab archetype (never overwrite other modules' base values!)
     EntityModuleLifecycle.syncModule(e, prefab.archetype, moduleType);
+
+    if (e instanceof Character && e.energyGrowthModule?.enabled && prefab.archetype instanceof Character && prefab.archetype.energyGrowthModule) {
+      if (moduleType !== "energyGrowth") {
+        const keys = EnergyGrowthModule.getGrowthKeysForModuleType(moduleType);
+        const archProps = EnergyGrowthModule.getAvailableProperties(prefab.archetype);
+        const archPropMap = new Map(archProps.map((p) => [p.key, p]));
+        for (const k of keys) {
+          const baseVal = e.energyGrowthModule.baseValues[k];
+          if (baseVal === undefined || !Number.isFinite(baseVal)) continue;
+          prefab.archetype.energyGrowthModule.baseValues[k] = baseVal;
+          delete prefab.archetype.energyGrowthModule.lastAppliedValues[k];
+          if (k === "mass") {
+            prefab.archetype.mass = baseVal;
+          } else if (k === "colliderRadius") {
+            prefab.archetype.colliderRadius = baseVal;
+            if (prefab.archetype.colliderModule) prefab.archetype.colliderModule.radius = baseVal;
+          } else {
+            archPropMap.get(k)?.applyValue(prefab.archetype, baseVal);
+          }
+        }
+      }
+      EnergyGrowthCapability.tick(e);
+    }
 
     // 2. Cascade module sync for this specific module to other live instances of this prefab
     const allObjects = (this.objects as GameObject[] || []).concat(this.getAllCharacters ? this.getAllCharacters() : []);
     for (const liveObj of allObjects) {
       if (liveObj !== e && liveObj.prefabId === prefab.id) {
         EntityModuleLifecycle.syncModule(e, liveObj, moduleType);
+        if (
+          e instanceof Character &&
+          e.energyGrowthModule?.enabled &&
+          liveObj instanceof Character &&
+          liveObj.energyGrowthModule
+        ) {
+          if (moduleType !== "energyGrowth") {
+            for (const k of EnergyGrowthModule.getGrowthKeysForModuleType(moduleType)) {
+              const baseVal = e.energyGrowthModule.baseValues[k];
+              if (baseVal !== undefined && Number.isFinite(baseVal)) {
+                liveObj.energyGrowthModule.baseValues[k] = baseVal;
+                delete liveObj.energyGrowthModule.lastAppliedValues[k];
+              }
+            }
+          }
+          EnergyGrowthCapability.tick(liveObj);
+        }
       }
     }
 

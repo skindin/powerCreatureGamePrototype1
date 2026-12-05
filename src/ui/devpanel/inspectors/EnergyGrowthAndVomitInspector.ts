@@ -188,6 +188,13 @@ export class EnergyGrowthAndVomitInspector {
     });
 
     const minInput = root.querySelector("#input-eg-min-mult") as HTMLInputElement | null;
+    minInput?.addEventListener("input", () => {
+      const val = parseFloat(minInput.value);
+      if (Number.isFinite(val) && val > 0) {
+        eg.minScaleMultiplier = val;
+        applyLiveGrowth();
+      }
+    });
     minInput?.addEventListener("change", () => {
       const val = parseFloat(minInput.value);
       if (Number.isFinite(val) && val > 0) {
@@ -197,6 +204,17 @@ export class EnergyGrowthAndVomitInspector {
     });
 
     const startInput = root.querySelector("#input-eg-start-mult") as HTMLInputElement | null;
+    startInput?.addEventListener("input", () => {
+      const val = parseFloat(startInput.value);
+      if (Number.isFinite(val) && val > 0) {
+        eg.startingScaleMultiplier = val;
+        const applyBtn = root.querySelector("#btn-eg-apply-start");
+        if (applyBtn) {
+          applyBtn.textContent = `↺ Set Current Energy to Starting Scale (${val}x)`;
+        }
+        applyLiveGrowth();
+      }
+    });
     startInput?.addEventListener("change", () => {
       const val = parseFloat(startInput.value);
       if (Number.isFinite(val) && val > 0) {
@@ -207,6 +225,13 @@ export class EnergyGrowthAndVomitInspector {
     });
 
     const maxInput = root.querySelector("#input-eg-max-mult") as HTMLInputElement | null;
+    maxInput?.addEventListener("input", () => {
+      const val = parseFloat(maxInput.value);
+      if (Number.isFinite(val) && val > 0) {
+        eg.maxScaleMultiplier = val;
+        applyLiveGrowth();
+      }
+    });
     maxInput?.addEventListener("change", () => {
       const val = parseFloat(maxInput.value);
       if (Number.isFinite(val) && val > 0) {

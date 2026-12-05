@@ -244,6 +244,232 @@ export class EnergyGrowthModule {
     return Math.max(0.05, 1.0 + (rawFactor - 1.0) * rate);
   }
 
+  /**
+   * Maps a canonical DevPanel/WorldConfig property path (e.g. "energyPool.staminaRegenRate")
+   * to the matching EnergyGrowthModule `baseValues` key (e.g. "stamina.regenRate").
+   */
+  public static resolveGrowthKeyFromCanonicalPath(canonicalPath: string): string | null {
+    switch (canonicalPath) {
+      case "mass":
+      case "rigidbodyModule.mass":
+        return "mass";
+      case "colliderRadius":
+      case "colliderModule.radius":
+        return "colliderRadius";
+      case "energyPool.staminaCapacity":
+        return "stamina.maxStamina";
+      case "energyPool.staminaRegenRate":
+        return "stamina.regenRate";
+      case "healthModule.maxHp":
+        return "health.maxHealth";
+      case "healthModule.naturalHealRate":
+        return "health.regenRate";
+      case "healthModule.maxPower":
+        return "health.maxPower";
+      case "walkingModule.maxWalkForce":
+        return "walk.maxWalkForce";
+      case "walkingModule.maxWalkSpeed":
+        return "walk.maxWalkSpeed";
+      case "walkingModule.sprintSpeed":
+        return "walk.maxSprintSpeed";
+      case "walkingModule.maxWalkPower":
+        return "walk.maxWalkPower";
+      case "walkingModule.maxSprintPower":
+        return "walk.maxSprintPower";
+      case "jumpModule.jumpImpulse":
+        return "jump.jumpStrength";
+      case "jumpModule.maxInitialSpeed":
+        return "jump.maxInitialSpeed";
+      case "jumpModule.jumpPowerCapacity":
+        return "jump.maxPower";
+      case "climbingModule.climbSpeed":
+        return "climb.maxClimbSpeed";
+      case "climbingModule.maxAdhesion":
+        return "climb.maxAdhesion";
+      case "climbingModule.maxPower":
+        return "climb.maxPower";
+      case "rollMovementModule.baseAcceleration":
+        return "roll.baseAcceleration";
+      case "rollMovementModule.sprintAcceleration":
+        return "roll.sprintAcceleration";
+      case "rollMovementModule.rollPowerCapacity":
+        return "roll.maxPower";
+      case "rollMovementModule.sprintPowerCapacity":
+        return "roll.maxSprintPower";
+      case "pickupModule.pickupReach":
+        return "pickup.pickupReach";
+      case "pickupModule.maxPower":
+        return "pickup.maxPower";
+      case "grappleModule.grappleReach":
+        return "grapple.grappleReach";
+      case "grappleModule.shoveImpulse":
+        return "grapple.shoveImpulse";
+      case "grappleModule.maxPower":
+        return "grapple.maxPower";
+      case "throwModule.maxThrowSpeed":
+        return "throw.maxThrowSpeed";
+      case "throwModule.throwPowerCapacity":
+        return "throw.maxPower";
+      case "consumeModule.consumptionSpeedMultiplier":
+        return "consume.speedMult";
+      case "laserModule.maxPower":
+        return "laser.maxPower";
+      case "laserModule.damageRate":
+        return "laser.damageRate";
+      case "laserModule.maxDamageRate":
+        return "laser.maxDamageRate";
+      case "laserModule.thickness":
+        return "laser.thickness";
+      case "meleeModule.impactForce":
+        return "melee.maxForce";
+      case "meleeModule.maxPower":
+        return "melee.maxPower";
+      case "meleeModule.reach":
+        return "melee.reach";
+      case "meleeModule.width":
+        return "melee.width";
+      case "vomitModule.energyPerGlob":
+        return "vomit.energyPerGlob";
+      case "vomitModule.launchSpeed":
+        return "vomit.launchSpeed";
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Returns all `baseValues` keys governed by a DevPanel module card identifier.
+   */
+  public static getGrowthKeysForModuleType(moduleType: string): string[] {
+    switch (moduleType) {
+      case "rigidbody":
+        return ["mass"];
+      case "collider":
+        return ["colliderRadius"];
+      case "energyPool":
+        return ["stamina.maxStamina", "stamina.regenRate"];
+      case "health":
+        return ["health.maxHealth", "health.regenRate", "health.maxPower"];
+      case "walking":
+        return ["walk.maxWalkSpeed", "walk.maxWalkForce", "walk.maxWalkPower", "walk.maxSprintSpeed", "walk.maxSprintPower"];
+      case "jump":
+        return ["jump.jumpStrength", "jump.maxInitialSpeed", "jump.maxPower"];
+      case "climbing":
+        return ["climb.maxClimbSpeed", "climb.maxAdhesion", "climb.maxPower"];
+      case "rollMovement":
+        return ["roll.baseAcceleration", "roll.sprintAcceleration", "roll.maxPower", "roll.maxSprintPower"];
+      case "pickup":
+        return ["pickup.pickupReach", "pickup.maxPower", "pickupReach"];
+      case "grapple":
+        return ["grapple.grappleReach", "grapple.shoveImpulse", "grapple.maxPower", "grappleReach"];
+      case "throw":
+        return ["throw.maxThrowSpeed", "throw.maxPower"];
+      case "consume":
+        return ["consume.speedMult"];
+      case "laser":
+        return ["laser.maxPower", "laser.damageRate", "laser.maxDamageRate", "laser.thickness"];
+      case "melee":
+        return ["melee.maxForce", "melee.maxPower", "melee.reach", "melee.width"];
+      case "vomit":
+        return ["vomit.energyPerGlob", "vomit.launchSpeed"];
+      default:
+        return [];
+    }
+  }
+
+  /**
+   * Converts a live (possibly scaled) property value edited at runtime back to its 1.0x base value.
+   */
+  public computeBaseValueForLiveEdit(char: Character, growthKey: string, liveValue: number): number {
+    if (!this.enabled) return liveValue;
+    const pool = char.energyPool;
+    const curEnergy = pool && pool.enabled ? Math.max(0, pool.getCurrentEnergy(char.properties)) : 0;
+    const maxEnergy = pool && pool.enabled ? Math.max(1, pool.getMaxEnergy(char.properties)) : 10000;
+    const tEnergy = Math.max(0, Math.min(1, curEnergy / maxEnergy));
+    const minM = Math.max(0.05, this.minScaleMultiplier);
+    const maxM = Math.max(minM + 0.01, this.maxScaleMultiplier);
+    const volumeMult = minM + tEnergy * (maxM - minM);
+    const radiusMult = Math.cbrt(volumeMult);
+
+    if (growthKey === "mass" && this.scaleMass) {
+      return Math.max(0.1, liveValue / Math.max(0.05, volumeMult));
+    }
+    if (growthKey === "colliderRadius" && this.scaleCollider) {
+      return Math.max(0.08, liveValue / Math.max(0.05, radiusMult));
+    }
+
+    const activeRule = this.scaledProperties.find(
+      (r) => r.enabled && (r.propertyKey || r.key) === growthKey
+    );
+    if (activeRule) {
+      const propMult = this.evaluatePropertyMultiplier(
+        volumeMult,
+        activeRule.curveMode || activeRule.curve || "cross_section",
+        activeRule.rateMultiplier ?? 1.0,
+        activeRule.customExponent ?? 1.0
+      );
+      return Math.max(0.01, liveValue / Math.max(0.05, propMult));
+    }
+
+    if (
+      (growthKey === "pickup.pickupReach" || growthKey === "pickupReach" ||
+        growthKey === "grapple.grappleReach" || growthKey === "grappleReach") &&
+      this.scaleCollider &&
+      this.autoScaleReachWithCollider
+    ) {
+      const baseRadius = this.baseValues["colliderRadius"] ?? (char.colliderRadius / Math.max(0.05, radiusMult));
+      const radiusDelta = Math.max(0.08, baseRadius * radiusMult) - baseRadius;
+      return Math.max(0.15, liveValue - radiusDelta);
+    }
+
+    return liveValue;
+  }
+
+  /**
+   * Synchronizes a saved property edit into EnergyGrowthModule.baseValues on the live instance,
+   * prefab archetype, and any sibling instances so future growth ticks & page refreshes preserve the saved value.
+   * Returns the canonical 1.0x value that should be written onto the unscaled prefab archetype.
+   */
+  public static syncSavedPropertyToGrowthBase(
+    liveChar: Character,
+    archetype: Character,
+    canonicalPath: string,
+    liveValue: number,
+    allLiveInstances?: Character[]
+  ): number {
+    const growthKey = EnergyGrowthModule.resolveGrowthKeyFromCanonicalPath(canonicalPath);
+    if (!growthKey) return liveValue;
+
+    const liveEg = liveChar.energyGrowthModule;
+    const baseVal = liveEg && liveEg.enabled
+      ? liveEg.computeBaseValueForLiveEdit(liveChar, growthKey, liveValue)
+      : liveValue;
+
+    const applyToModule = (eg: EnergyGrowthModule | null | undefined) => {
+      if (!eg) return;
+      eg.baseValues[growthKey] = baseVal;
+      delete eg.lastAppliedValues[growthKey];
+      if (growthKey === "pickup.pickupReach") {
+        eg.baseValues["pickupReach"] = baseVal;
+        delete eg.lastAppliedValues["pickupReach"];
+      } else if (growthKey === "grapple.grappleReach") {
+        eg.baseValues["grappleReach"] = baseVal;
+        delete eg.lastAppliedValues["grappleReach"];
+      }
+    };
+
+    applyToModule(liveChar.energyGrowthModule);
+    applyToModule(archetype.energyGrowthModule);
+    if (allLiveInstances) {
+      for (const inst of allLiveInstances) {
+        if (inst !== liveChar && inst !== archetype) {
+          applyToModule(inst.energyGrowthModule);
+        }
+      }
+    }
+    return baseVal;
+  }
+
   public toConfig(): EnergyGrowthModuleOptions {
     return this.toJSON();
   }

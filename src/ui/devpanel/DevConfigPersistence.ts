@@ -1,4 +1,6 @@
 import { Character } from "../../character/Character.js";
+import { EnergyGrowthModule } from "../../character/EnergyGrowthModule.js";
+import { EnergyGrowthCapability } from "../../character/capabilities/EnergyGrowthCapability.js";
 import { HealthModule } from "../../character/HealthModule.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
 import { GameObject } from "../../engine/GameObject.js";
@@ -87,11 +89,27 @@ export class DevConfigPersistence {
       const char = owner as Character;
       const targetPrefabId = char.prefabId || "prefab_player";
       const playerPrefab = prefabManager.get(targetPrefabId);
+      const allChars = getAllCharacters ? getAllCharacters() : [char];
+      let valueForPrefab = value;
       if (playerPrefab) {
         if (!char.energyGrowthModule || !char.energyGrowthModule.enabled) {
           EntityModuleLifecycle.syncAllModules(char, playerPrefab.archetype);
         }
-        playerPrefab.setProperty(canonicalPath, value, getAllCharacters ? getAllCharacters() : [char]);
+        if (playerPrefab.archetype instanceof Character) {
+          valueForPrefab = EnergyGrowthModule.syncSavedPropertyToGrowthBase(
+            char,
+            playerPrefab.archetype,
+            canonicalPath,
+            value,
+            allChars
+          );
+        }
+        playerPrefab.setProperty(canonicalPath, valueForPrefab, allChars);
+        for (const c of allChars) {
+          if ((c === char || c.prefabId === targetPrefabId) && c.energyGrowthModule?.enabled) {
+            EnergyGrowthCapability.tick(c);
+          }
+        }
       }
 
       const isDefaultPlayer = targetPrefabId === "prefab_player";
@@ -343,10 +361,31 @@ export class DevConfigPersistence {
       EntityModuleLifecycle.syncAllModules(selected, prefab.archetype);
     }
 
+    const allChars = getAllCharacters ? getAllCharacters() : objects.filter((o): o is Character => o instanceof Character);
+    let valueForPrefab = value;
+    if (isChar && prefab.archetype instanceof Character && typeof value === "number") {
+      const liveSource =
+        selected instanceof Character && (selected.prefabId === prefab.id || selected === prefab.archetype)
+          ? selected
+          : prefab.archetype;
+      valueForPrefab = EnergyGrowthModule.syncSavedPropertyToGrowthBase(
+        liveSource,
+        prefab.archetype,
+        propKey,
+        value,
+        allChars
+      );
+    }
+
     if (isChar) {
-      prefab.setProperty(propKey, value, getAllCharacters ? getAllCharacters() : objects);
+      prefab.setProperty(propKey, valueForPrefab, allChars);
+      for (const c of allChars) {
+        if ((c.prefabId === prefab.id || c === selected) && c.energyGrowthModule?.enabled) {
+          EnergyGrowthCapability.tick(c);
+        }
+      }
     } else {
-      prefab.setProperty(propKey, value, objects);
+      prefab.setProperty(propKey, valueForPrefab, objects);
     }
     const affectedObjects = objects.filter((o) => o.prefabId === prefab.id && !o.overriddenProperties.has(propKey));
     const persistedAffected = affectedObjects.filter((o) => !o.isRuntimeSpawned);
@@ -408,10 +447,14 @@ export class DevConfigPersistence {
     const selected = panel.selectedEntity;
     if (
       selected &&
-      (selected.prefabId === prefab.id || selected === prefab.archetype) &&
-      (!(selected instanceof Character) || !selected.energyGrowthModule || !selected.energyGrowthModule.enabled)
+      (selected.prefabId === prefab.id || selected === prefab.archetype)
     ) {
-      EntityModuleLifecycle.syncAllModules(selected, prefab.archetype);
+      if (!(selected instanceof Character) || !selected.energyGrowthModule || !selected.energyGrowthModule.enabled) {
+        EntityModuleLifecycle.syncAllModules(selected, prefab.archetype);
+      } else {
+        EnergyGrowthCapability.tick(selected);
+        EntityModuleLifecycle.syncModule(selected, prefab.archetype, "energyGrowth");
+      }
     }
 
     const affectedObjects = objects.filter((o) => o.prefabId === prefab.id);
