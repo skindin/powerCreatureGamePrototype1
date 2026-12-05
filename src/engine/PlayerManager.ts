@@ -1605,16 +1605,25 @@ export class PlayerManager {
             ? { x: (pkt as any).meleeAimX - char.position.x, y: (pkt as any).meleeAimY - char.position.y }
             : null);
         char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...(objects || [])];
-        char.onPunchExecuted = (_res, dirX, dirY) => {
+        char.onPunchExecuted = (res, dirX, dirY) => {
           const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
+          const hitTargetIds = res.hitTargets
+            .map((t) => PlayerManager.getNetworkEntityId(t) || t.id)
+            .filter((id): id is string => Boolean(id));
           ClientActionDispatcher.dispatchPunch(
             this.onReliableActionDispatched,
             isReplay,
             actPlayerId,
             pkt.tick ?? 0,
             char.position.x + dirX * 3,
-            char.position.y + dirY * 3
+            char.position.y + dirY * 3,
+            { x: dirX, y: dirY },
+            { x: char.position.x, y: char.position.y },
+            hitTargetIds
           );
+          if (this.isOnlineMode) {
+            (pkt as any).isMeleeRequested = false;
+          }
         };
       }
 

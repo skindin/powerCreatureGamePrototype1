@@ -546,6 +546,7 @@ export class ServerGameSimulation {
       for (const catchupPkt of drainedPackets) {
         if (char.isDying) continue;
         applyPacketCapabilities(char, catchupPkt);
+        char.isMeleeRequested = false;
         if (hasFreshFlightTelemetryThisStep) {
           if (catchupPkt.facingAngle !== undefined) {
             char.facingAngle = catchupPkt.facingAngle;
@@ -796,7 +797,9 @@ export class ServerGameSimulation {
 
         // Melee inputs
         if (char.meleeModule) {
-          char.isMeleeRequested = Boolean((pkt as any).isMeleeRequested);
+          const recentlyPunchedByReliable =
+            performance.now() - ((char as any)._lastServerPunchTime ?? 0) < 350;
+          char.isMeleeRequested = Boolean((pkt as any).isMeleeRequested) && !recentlyPunchedByReliable;
           char.meleeAimDir = (pkt as any).meleeAimDirX !== undefined && (pkt as any).meleeAimDirY !== undefined
             ? { x: (pkt as any).meleeAimDirX, y: (pkt as any).meleeAimDirY }
             : ((pkt as any).meleeAimX !== undefined

@@ -14,7 +14,7 @@ import { CharacterModule, type CharacterRole } from "./CharacterModule.js";
 import { EnergyPool } from "./EnergyPool.js";
 import { ConsumeModule } from "./ConsumeModule.js";
 import { LaserModule } from "./LaserModule.js";
-import { MeleeModule, type MeleeHitResult } from "./MeleeModule.js";
+import { MeleeModule, type MeleeHitResult, type MeleeExecuteOptions } from "./MeleeModule.js";
 import { LocomotionCapability } from "./capabilities/LocomotionCapability.js";
 import { ClimbingCapability } from "./capabilities/ClimbingCapability.js";
 import { JumpCapability } from "./capabilities/JumpCapability.js";
@@ -767,9 +767,10 @@ export class Character extends GameObject {
     arena: Arena,
     potentialTargets: GameObject[],
     dirX?: number,
-    dirY?: number
+    dirY?: number,
+    options?: MeleeExecuteOptions
   ): MeleeHitResult | null {
-    return MeleeCapability.executeMelee(this, arena, potentialTargets, dirX, dirY);
+    return MeleeCapability.executeMelee(this, arena, potentialTargets, dirX, dirY, options);
   }
 
   /**

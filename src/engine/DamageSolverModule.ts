@@ -18,6 +18,8 @@ export interface ImpactEvent {
   normalX: number;
   /** Contact normal y */
   normalY: number;
+  /** Optional override to bypass the 60ms collision cooldown (used for direct melee strikes) */
+  bypassCooldown?: boolean;
 }
 
 export interface DamageSolverModuleOptions {
@@ -136,7 +138,7 @@ export class DamageSolverModule {
     if (!this.enabled || !healthModule || !healthModule.enabled) return 0;
 
     const now = performance.now();
-    if (now - this.lastImpactTime < this.impactCooldownMs) {
+    if (!event.bypassCooldown && now - this.lastImpactTime < this.impactCooldownMs) {
       return 0;
     }
 

@@ -4313,7 +4313,7 @@ class DamageSolverModule {
   handleImpact(event, entity, healthModule, worldCollisionDamageScale) {
     if (!this.enabled || !healthModule || !healthModule.enabled) return 0;
     const now = performance.now();
-    if (now - this.lastImpactTime < this.impactCooldownMs) {
+    if (!event.bypassCooldown && now - this.lastImpactTime < this.impactCooldownMs) {
       return 0;
     }
     const registry = entity.properties;
@@ -5668,10 +5668,10 @@ class MeleeModule {
   /**
    * Executes a melee strike from the attacker along the given normalized direction vector.
    */
-  executePunch(attacker, dirX, dirY, potentialTargets, _arena, now = performance.now()) {
+  executePunch(attacker, dirX, dirY, potentialTargets, _arena, now = performance.now(), options) {
     var _a;
     if (!this.enabled) return null;
-    if (!this.canPunchNow(now, attacker.properties)) return null;
+    if (!(options == null ? void 0 : options.bypassCooldown) && !this.canPunchNow(now, attacker.properties)) return null;
     const registry = attacker.properties;
     const maxForce = this.getMaxForce(registry);
     const reach = this.getReach(registry);
@@ -5739,13 +5739,22 @@ class MeleeModule {
       const dy = obj.position.y - startY;
       const forwardProj = dx * uX + dy * uY;
       const lateralProj = dx * perpX + dy * perpY;
-      if (forwardProj >= -objRadius * 0.5 && forwardProj <= reach + objRadius && Math.abs(lateralProj) <= halfWidth + objRadius) {
+      const effectiveReach = reach + ((options == null ? void 0 : options.extraReach) ?? 0);
+      const effectiveHalfWidth = halfWidth + ((options == null ? void 0 : options.extraWidth) ?? 0) * 0.5;
+      const tIds = options == null ? void 0 : options.forcedTargetIds;
+      const isForcedTarget = Boolean(
+        tIds && (tIds.has(obj.id) || obj.playerId && tIds.has(obj.playerId) || obj.serverCharId && tIds.has(obj.serverCharId))
+      );
+      const inStandardObb = forwardProj >= -objRadius * 0.75 && forwardProj <= effectiveReach + objRadius && Math.abs(lateralProj) <= effectiveHalfWidth + objRadius;
+      const inLagCompRange = isForcedTarget && Math.hypot(dx, dy) <= reach + objRadius + 1.4 && forwardProj >= -objRadius - 0.5 && Math.abs(lateralProj) <= halfWidth + objRadius + 0.9;
+      if (inStandardObb || inLagCompRange) {
         const attackerZ = attacker.position.z;
         const targetZ = obj.position.z;
         const attackerHeight = attacker.height ?? attacker.colliderRadius * 2;
         const targetHeight = obj.height ?? obj.colliderRadius * 2;
-        const attackerMinZ = attackerZ - 0.3;
-        const attackerMaxZ = attackerZ + attackerHeight + 0.3;
+        const zTol = isForcedTarget ? 0.5 : 0.3;
+        const attackerMinZ = attackerZ - zTol;
+        const attackerMaxZ = attackerZ + attackerHeight + zTol;
         const targetMinZ = targetZ;
         const targetMaxZ = targetZ + targetHeight;
         if (targetMaxZ >= attackerMinZ && targetMinZ <= attackerMaxZ) {
@@ -5758,9 +5767,10 @@ class MeleeModule {
     let recoilVx = 0;
     let recoilVy = 0;
     if (hitTargets.length > 0) {
-      const impulsePerTarget = totalImpulse / hitTargets.length;
+      const charTargetCount = hitTargets.filter((t) => t.isCharacter).length;
       const attackerMass = Math.max(0.2, attacker.mass);
       for (const target of hitTargets) {
+        const impulsePerTarget = target.isCharacter ? totalImpulse / Math.max(1, charTargetCount) : totalImpulse / hitTargets.length;
         const targetMass = Math.max(0.2, target.mass);
         if (attacker.heldBy === target || target.heldObject === attacker) {
           (_a = target.unhold) == null ? void 0 : _a.call(target);
@@ -5805,7 +5815,8 @@ class MeleeModule {
           impactSpeed: traumaDv,
           otherEntity: attacker,
           normalX: -uX,
-          normalY: -uY
+          normalY: -uY,
+          bypassCooldown: true
         });
         if (damageDealt <= 1e-3 && target.healthModule && target.healthModule.enabled) {
           if (!target.damageSolverModule || !target.damageSolverModule.enabled) {
@@ -7219,11 +7230,11 @@ class LaserCapability {
   }
 }
 class MeleeCapability {
-  static executeMelee(char, arena2, potentialTargets, dirX, dirY) {
+  static executeMelee(char, arena2, potentialTargets, dirX, dirY, options) {
     if (!char.meleeModule || !char.meleeModule.enabled) return null;
     const dx = dirX !== void 0 ? dirX : Math.cos(char.facingAngle ?? 0);
     const dy = dirY !== void 0 ? dirY : Math.sin(char.facingAngle ?? 0);
-    return char.meleeModule.executePunch(char, dx, dy, potentialTargets, arena2);
+    return char.meleeModule.executePunch(char, dx, dy, potentialTargets, arena2, void 0, options);
   }
   static actuate(char, arena2) {
     if (char.meleeModule && char.meleeModule.enabled && char.isMeleeRequested) {
@@ -11378,8 +11389,8 @@ class Character extends GameObject {
   /**
    * Attempts to execute a burst melee punch attack in the specified or current facing direction.
    */
-  melee(arena2, potentialTargets, dirX, dirY) {
-    return MeleeCapability.executeMelee(this, arena2, potentialTargets, dirX, dirY);
+  melee(arena2, potentialTargets, dirX, dirY, options) {
+    return MeleeCapability.executeMelee(this, arena2, potentialTargets, dirX, dirY, options);
   }
   /**
    * Safely releases any held objects, clears references, and dismounts
@@ -23645,17 +23656,59 @@ class ServerReliableActionProcessor {
           }
         }
       } else if (actType === "punch") {
+        if (char.isDying || char.isAwaitingRespawn) continue;
         if (char.meleeModule && char.meleeModule.enabled) {
-          const aimX = act.aimX !== void 0 ? act.aimX : char.position.x + Math.cos(char.facingAngle) * 3;
-          const aimY = act.aimY !== void 0 ? act.aimY : char.position.y + Math.sin(char.facingAngle) * 3;
-          const dirX = aimX - char.position.x;
-          const dirY = aimY - char.position.y;
+          const nowPunch = performance.now();
+          const cooldownMs = 1e3 / char.meleeModule.getPunchFrequency(char.properties);
+          const elapsedMs = nowPunch - char.meleeModule.lastPunchTime;
+          if (elapsedMs < cooldownMs * 0.5) continue;
+          const bypassCooldown = elapsedMs >= Math.min(cooldownMs * 0.8, cooldownMs - 75);
+          if (char.energyPool && char.energyPool.enabled && !char.energyPool.infiniteEnergy) {
+            const pool = char.energyPool;
+            const maxForce = char.meleeModule.getMaxForce(char.properties);
+            const eff = Math.max(0.01, pool.getMuscleEfficiency(char.properties));
+            const maxPwr = char.meleeModule.getMaxPower(char.properties);
+            const demanded = Math.min(maxForce * 1.2 / eff, Math.max(0, maxPwr));
+            const curEnergy = pool.getCurrentEnergy(char.properties);
+            const curStam = pool.getCurrentStamina(char.properties);
+            if (curEnergy > 1) {
+              if (pool.isExhausted && curEnergy >= demanded * 0.5 && curStam >= demanded * 0.25) {
+                pool.isExhausted = false;
+              }
+              if (curStam < demanded && curStam >= demanded * 0.35) {
+                pool.currentStaminaProp.set(
+                  Math.min(pool.getMaxStamina(char.properties), demanded),
+                  char.properties
+                );
+              }
+            }
+          }
+          let dirX;
+          let dirY;
+          if (typeof actAny.dirX === "number" && Number.isFinite(actAny.dirX) && typeof actAny.dirY === "number" && Number.isFinite(actAny.dirY) && Math.hypot(actAny.dirX, actAny.dirY) > 1e-3) {
+            dirX = actAny.dirX;
+            dirY = actAny.dirY;
+          } else {
+            const aimX = act.aimX !== void 0 ? act.aimX : char.position.x + Math.cos(char.facingAngle) * 3;
+            const aimY = act.aimY !== void 0 ? act.aimY : char.position.y + Math.sin(char.facingAngle) * 3;
+            dirX = aimX - char.position.x;
+            dirY = aimY - char.position.y;
+          }
           const mag = Math.hypot(dirX, dirY);
           const normDirX = mag > 1e-3 ? dirX / mag : Math.cos(char.facingAngle);
           const normDirY = mag > 1e-3 ? dirY / mag : Math.sin(char.facingAngle);
           char.facingAngle = Math.atan2(normDirY, normDirX);
           const candidates = [...sim.allCharacters.filter((c) => c !== char), ...sim.objects];
-          char.melee(sim.arena, candidates, normDirX, normDirY);
+          const forcedTargetIds = Array.isArray(actAny.hitTargetIds) && actAny.hitTargetIds.length > 0 ? new Set(actAny.hitTargetIds) : void 0;
+          const hitRes = char.melee(sim.arena, candidates, normDirX, normDirY, {
+            bypassCooldown,
+            extraReach: 0.25,
+            extraWidth: 0.2,
+            forcedTargetIds
+          });
+          if (hitRes) {
+            char._lastServerPunchTime = nowPunch;
+          }
         }
       } else if (actType === "grapple_connect") {
         if (!char.heldObject && !char.grappledTarget && !char.telekineticTarget && !char.isDying && act.targetObjectId && ((_l = char.grappleModule) == null ? void 0 : _l.enabled)) {
@@ -24674,6 +24727,7 @@ class ServerGameSimulation {
       for (const catchupPkt of drainedPackets) {
         if (char.isDying) continue;
         applyPacketCapabilities(char, catchupPkt);
+        char.isMeleeRequested = false;
         if (hasFreshFlightTelemetryThisStep) {
           if (catchupPkt.facingAngle !== void 0) {
             char.facingAngle = catchupPkt.facingAngle;
@@ -24870,7 +24924,8 @@ class ServerGameSimulation {
           char.laserCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
         }
         if (char.meleeModule) {
-          char.isMeleeRequested = Boolean(pkt.isMeleeRequested);
+          const recentlyPunchedByReliable = performance.now() - (char._lastServerPunchTime ?? 0) < 350;
+          char.isMeleeRequested = Boolean(pkt.isMeleeRequested) && !recentlyPunchedByReliable;
           char.meleeAimDir = pkt.meleeAimDirX !== void 0 && pkt.meleeAimDirY !== void 0 ? { x: pkt.meleeAimDirX, y: pkt.meleeAimDirY } : pkt.meleeAimX !== void 0 ? { x: pkt.meleeAimX - char.position.x, y: pkt.meleeAimY - char.position.y } : null;
           char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
         }

@@ -1,7 +1,7 @@
 import type { Character } from "../Character.js";
 import type { Arena } from "../../engine/Arena.js";
 import type { GameObject } from "../../engine/GameObject.js";
-import type { MeleeHitResult } from "../MeleeModule.js";
+import type { MeleeHitResult, MeleeExecuteOptions } from "../MeleeModule.js";
 
 /**
  * Isolated 1-to-1 capability slice for Burst Melee Attacks.
@@ -13,12 +13,13 @@ export class MeleeCapability {
     arena: Arena,
     potentialTargets: GameObject[],
     dirX?: number,
-    dirY?: number
+    dirY?: number,
+    options?: MeleeExecuteOptions
   ): MeleeHitResult | null {
     if (!char.meleeModule || !char.meleeModule.enabled) return null;
     const dx = dirX !== undefined ? dirX : Math.cos(char.facingAngle ?? 0);
     const dy = dirY !== undefined ? dirY : Math.sin(char.facingAngle ?? 0);
-    return char.meleeModule.executePunch(char, dx, dy, potentialTargets, arena);
+    return char.meleeModule.executePunch(char, dx, dy, potentialTargets, arena, undefined, options);
   }
 
   public static actuate(char: Character, arena: Arena): void {

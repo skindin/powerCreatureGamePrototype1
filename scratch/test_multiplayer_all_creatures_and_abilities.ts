@@ -3791,6 +3791,134 @@ async function runTest(): Promise<void> {
     sim.objects = sim.objects.filter((o) => o !== apple9p && o !== rock9p);
   }
 
+  // 9Q. Melee Punch Reliability (DamageSolver Cooldown Bypass, Prop Non-Dilution, Lag-Comp & Anti-Double-Fire)
+  {
+    roomManager.applyPrefabToServerCharacter(sCharA, "prefab_player");
+    roomManager.applyPrefabToServerCharacter(sCharB, "prefab_player");
+    sCharA.releaseAllGrabs(sim.arena);
+    sCharB.releaseAllGrabs(sim.arena);
+    sCharA.position.x = 10.0;
+    sCharA.position.y = 10.0;
+    sCharA.position.z = 0;
+    sCharA.velocity.x = 0;
+    sCharA.velocity.y = 0;
+    sCharA.facingAngle = 0;
+    (sCharA as any).awaitingSpawnConfirmation = false;
+    (sCharA as any).isRespawnLocked = false;
+    sCharA.resetDynamicValues();
+
+    sCharB.position.x = 10.9;
+    sCharB.position.y = 10.0;
+    sCharB.position.z = 0;
+    sCharB.velocity.x = 0;
+    sCharB.velocity.y = 0;
+    (sCharB as any).awaitingSpawnConfirmation = false;
+    (sCharB as any).isRespawnLocked = false;
+    sCharB.resetDynamicValues();
+
+    // 9Q-1: Body-bump 60ms DamageSolver cooldown must NOT swallow an immediate melee punch
+    sCharA.meleeModule!.lastPunchTime = 0;
+    sCharB.dispatchImpact({
+      absorbedShock: 80,
+      impactSpeed: 5,
+      otherEntity: sCharA,
+      normalX: 1,
+      normalY: 0,
+    });
+    const hpAfterBump = sCharB.healthModule!.getCurrentHp(sCharB.properties);
+    sCharA.melee(sim.arena, [sCharB], 1, 0);
+    const dmgAfterBump = hpAfterBump - sCharB.healthModule!.getCurrentHp(sCharB.properties);
+    assert(
+      dmgAfterBump > 12,
+      `9Q-1: Melee punch within 60ms of body bump bypasses collision cooldown and deals full damage (${dmgAfterBump.toFixed(2)} HP)`
+    );
+
+    // 9Q-2: Multiple ground apples inside melee OBB must NOT dilute character punch damage
+    sCharB.position.x = 10.9;
+    sCharB.position.y = 10.0;
+    sCharB.velocity.x = 0;
+    sCharB.velocity.y = 0;
+    sCharB.resetDynamicValues();
+    sCharA.meleeModule!.lastPunchTime = 0;
+    const apples9q = [
+      prefabManager.spawn("prefab_apple", { x: 10.6, y: 9.9, z: 0 }, sim.arena, sim.objects)!,
+      prefabManager.spawn("prefab_apple", { x: 10.7, y: 10.1, z: 0 }, sim.arena, sim.objects)!,
+      prefabManager.spawn("prefab_apple", { x: 10.8, y: 9.8, z: 0 }, sim.arena, sim.objects)!,
+      prefabManager.spawn("prefab_apple", { x: 10.85, y: 10.15, z: 0 }, sim.arena, sim.objects)!,
+    ];
+    const maxHp9q = sCharB.healthModule!.getCurrentHp(sCharB.properties);
+    sCharA.melee(sim.arena, [sCharB, ...apples9q], 1, 0);
+    const dmgWithProps = maxHp9q - sCharB.healthModule!.getCurrentHp(sCharB.properties);
+    assert(
+      dmgWithProps > 12,
+      `9Q-2: 4 ground apples in punch hitbox did NOT dilute character punch damage (${dmgWithProps.toFixed(2)} HP)`
+    );
+    sim.objects = sim.objects.filter((o) => !apples9q.includes(o));
+
+    // 9Q-3: Online reliable punch jitter tolerance (30ms early) + lag-comp hitTargetIds (1.8m) + trailing isMeleeRequested anti-double-fire
+    sCharA.position.x = 10.0;
+    sCharA.position.y = 10.0;
+    sCharA.facingAngle = 0;
+    sCharA.resetDynamicValues();
+    sCharB.position.x = 11.8;
+    sCharB.position.y = 10.0;
+    sCharB.velocity.x = 0;
+    sCharB.velocity.y = 0;
+    sCharB.resetDynamicValues();
+    const cooldownMs9q = 1000 / sCharA.meleeModule!.getPunchFrequency(sCharA.properties);
+    sCharA.meleeModule!.lastPunchTime = performance.now() - (cooldownMs9q - 30);
+
+    sim.processReliableActions([
+      {
+        actionId: `9q-rel-punch-${Date.now()}`,
+        type: "punch" as any,
+        tick: sim.currentTick,
+        timestamp: performance.now(),
+        playerId: sCharA.playerId,
+        aimX: 13.0,
+        aimY: 10.0,
+        dirX: 1,
+        dirY: 0,
+        hitTargetIds: [sCharB.playerId],
+      } as any,
+    ]);
+    const hpAfterReliablePunch = sCharB.healthModule!.getCurrentHp(sCharB.properties);
+    const dmgReliablePunch = maxHp9q - hpAfterReliablePunch;
+    assert(
+      dmgReliablePunch > 12,
+      `9Q-3a: Reliable punch (30ms early jitter + 1.8m lag-comp target) connected and dealt ${dmgReliablePunch.toFixed(2)} HP`
+    );
+
+    // Put sCharB close again and stream trailing jitter-buffered isMeleeRequested -> must NOT double-punch
+    sCharB.position.x = 10.9;
+    sCharB.velocity.x = 0;
+    sCharB.velocity.y = 0;
+    sCharA.meleeModule!.lastPunchTime = 0; // Even if cooldown elapsed, _lastServerPunchTime guard blocks duplicate jitter punch
+    sim.queueInput({
+      playerId: sCharA.playerId,
+      tick: sim.currentTick + 1,
+      moveX: 0,
+      moveY: 0,
+      isSprinting: false,
+      isJumpHeld: false,
+      isGrabHeld: false,
+      isLockHeld: false,
+      isAiming: false,
+      isMeleeRequested: true,
+      meleeAimDirX: 1,
+      meleeAimDirY: 0,
+    } as any);
+    sim.step(1 / 60);
+    const hpAfterTrailingStep = sCharB.healthModule!.getCurrentHp(sCharB.properties);
+    assert(
+      Math.abs(hpAfterTrailingStep - hpAfterReliablePunch) < 0.5,
+      `9Q-3b: Trailing jitter-buffered isMeleeRequested did NOT double-punch after reliable punch`
+    );
+
+    sCharA.releaseAllGrabs(sim.arena);
+    sCharB.releaseAllGrabs(sim.arena);
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

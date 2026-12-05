@@ -96,7 +96,10 @@ export class ClientActionDispatcher {
     actPlayerId: string,
     tick: number,
     aimX: number,
-    aimY: number
+    aimY: number,
+    dir?: { x: number; y: number },
+    originPos?: { x: number; y: number },
+    hitTargetIds?: string[]
   ): void {
     if (isReplay || !onDispatch) return;
     const action: ReliableActionCommand = {
@@ -107,7 +110,10 @@ export class ClientActionDispatcher {
       playerId: actPlayerId,
       aimX,
       aimY,
-    };
+      ...(dir ? { dirX: dir.x, dirY: dir.y } : {}),
+      ...(originPos ? { originX: originPos.x, originY: originPos.y } : {}),
+      ...(hitTargetIds && hitTargetIds.length > 0 ? { hitTargetIds } : {}),
+    } as any;
     onDispatch(action);
   }
 

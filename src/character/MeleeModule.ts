@@ -23,6 +23,13 @@ export interface MeleeHitResult {
   recoilVy: number;
 }
 
+export interface MeleeExecuteOptions {
+  bypassCooldown?: boolean;
+  extraReach?: number;
+  extraWidth?: number;
+  forcedTargetIds?: Set<string>;
+}
+
 /**
  * MeleeModule
  *
@@ -148,10 +155,11 @@ export class MeleeModule {
     dirY: number,
     potentialTargets: GameObject[],
     _arena: Arena,
-    now: number = performance.now()
+    now: number = performance.now(),
+    options?: MeleeExecuteOptions
   ): MeleeHitResult | null {
     if (!this.enabled) return null;
-    if (!this.canPunchNow(now, attacker.properties)) return null;
+    if (!options?.bypassCooldown && !this.canPunchNow(now, attacker.properties)) return null;
 
     const registry = attacker.properties;
     const maxForce = this.getMaxForce(registry);
@@ -244,19 +252,35 @@ export class MeleeModule {
       // Project onto perpendicular direction (lateral distance)
       const lateralProj = dx * perpX + dy * perpY;
 
-      // Check within longitudinal range [0, reach + objRadius] and lateral range [-halfWidth - objRadius, halfWidth + objRadius]
-      if (
-        forwardProj >= -objRadius * 0.5 &&
-        forwardProj <= (reach + objRadius) &&
-        Math.abs(lateralProj) <= (halfWidth + objRadius)
-      ) {
+      const effectiveReach = reach + (options?.extraReach ?? 0);
+      const effectiveHalfWidth = halfWidth + (options?.extraWidth ?? 0) * 0.5;
+      const tIds = options?.forcedTargetIds;
+      const isForcedTarget = Boolean(
+        tIds &&
+        (tIds.has(obj.id) ||
+          ((obj as any).playerId && tIds.has((obj as any).playerId)) ||
+          ((obj as any).serverCharId && tIds.has((obj as any).serverCharId)))
+      );
+      const inStandardObb =
+        forwardProj >= -objRadius * 0.75 &&
+        forwardProj <= (effectiveReach + objRadius) &&
+        Math.abs(lateralProj) <= (effectiveHalfWidth + objRadius);
+      const inLagCompRange =
+        isForcedTarget &&
+        Math.hypot(dx, dy) <= (reach + objRadius + 1.4) &&
+        forwardProj >= -objRadius - 0.5 &&
+        Math.abs(lateralProj) <= (halfWidth + objRadius + 0.9);
+
+      // Check within longitudinal range and lateral range (or latency-compensated forced target range)
+      if (inStandardObb || inLagCompRange) {
       // Vertical altitude check: ensure punch reaches the target's height
       const attackerZ = attacker.position.z;
       const targetZ = obj.position.z;
       const attackerHeight = (attacker as any).height ?? (attacker.colliderRadius * 2);
       const targetHeight = (obj as any).height ?? (obj.colliderRadius * 2);
-      const attackerMinZ = attackerZ - 0.3;
-      const attackerMaxZ = attackerZ + attackerHeight + 0.3;
+      const zTol = isForcedTarget ? 0.5 : 0.3;
+      const attackerMinZ = attackerZ - zTol;
+      const attackerMaxZ = attackerZ + attackerHeight + zTol;
       const targetMinZ = targetZ;
       const targetMaxZ = targetZ + targetHeight;
         if (targetMaxZ >= attackerMinZ && targetMinZ <= attackerMaxZ) {
@@ -275,10 +299,13 @@ export class MeleeModule {
     let recoilVy = 0;
 
     if (hitTargets.length > 0) {
-      const impulsePerTarget = totalImpulse / hitTargets.length;
+      const charTargetCount = hitTargets.filter((t) => t.isCharacter).length;
       const attackerMass = Math.max(0.2, attacker.mass);
 
       for (const target of hitTargets) {
+        const impulsePerTarget = target.isCharacter
+          ? totalImpulse / Math.max(1, charTargetCount)
+          : totalImpulse / hitTargets.length;
         const targetMass = Math.max(0.2, target.mass);
 
         // If attacker is punching the character carrying them, break the hold immediately
@@ -342,6 +369,7 @@ export class MeleeModule {
           otherEntity: attacker,
           normalX: -uX,
           normalY: -uY,
+          bypassCooldown: true,
         });
 
         // Ensure collision attack damage is registered even if target lacks damageSolverModule

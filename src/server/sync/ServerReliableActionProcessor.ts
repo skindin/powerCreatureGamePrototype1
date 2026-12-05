@@ -321,17 +321,70 @@ export class ServerReliableActionProcessor {
           }
         }
       } else if (actType === "punch") {
+        if (char.isDying || (char as any).isAwaitingRespawn) continue;
         if (char.meleeModule && char.meleeModule.enabled) {
-          const aimX = act.aimX !== undefined ? act.aimX : (char.position.x + Math.cos(char.facingAngle) * 3);
-          const aimY = act.aimY !== undefined ? act.aimY : (char.position.y + Math.sin(char.facingAngle) * 3);
-          const dirX = aimX - char.position.x;
-          const dirY = aimY - char.position.y;
+          const nowPunch = performance.now();
+          const cooldownMs = 1000 / char.meleeModule.getPunchFrequency(char.properties);
+          const elapsedMs = nowPunch - char.meleeModule.lastPunchTime;
+          if (elapsedMs < cooldownMs * 0.5) continue;
+          const bypassCooldown = elapsedMs >= Math.min(cooldownMs * 0.8, cooldownMs - 75);
+
+          if (char.energyPool && char.energyPool.enabled && !char.energyPool.infiniteEnergy) {
+            const pool = char.energyPool;
+            const maxForce = char.meleeModule.getMaxForce(char.properties);
+            const eff = Math.max(0.01, pool.getMuscleEfficiency(char.properties));
+            const maxPwr = char.meleeModule.getMaxPower(char.properties);
+            const demanded = Math.min((maxForce * 1.2) / eff, Math.max(0, maxPwr));
+            const curEnergy = pool.getCurrentEnergy(char.properties);
+            const curStam = pool.getCurrentStamina(char.properties);
+            if (curEnergy > 1) {
+              if (pool.isExhausted && curEnergy >= demanded * 0.5 && curStam >= demanded * 0.25) {
+                pool.isExhausted = false;
+              }
+              if (curStam < demanded && curStam >= demanded * 0.35) {
+                pool.currentStaminaProp.set(
+                  Math.min(pool.getMaxStamina(char.properties), demanded),
+                  char.properties
+                );
+              }
+            }
+          }
+
+          let dirX: number;
+          let dirY: number;
+          if (
+            typeof actAny.dirX === "number" &&
+            Number.isFinite(actAny.dirX) &&
+            typeof actAny.dirY === "number" &&
+            Number.isFinite(actAny.dirY) &&
+            Math.hypot(actAny.dirX, actAny.dirY) > 0.001
+          ) {
+            dirX = actAny.dirX;
+            dirY = actAny.dirY;
+          } else {
+            const aimX = act.aimX !== undefined ? act.aimX : (char.position.x + Math.cos(char.facingAngle) * 3);
+            const aimY = act.aimY !== undefined ? act.aimY : (char.position.y + Math.sin(char.facingAngle) * 3);
+            dirX = aimX - char.position.x;
+            dirY = aimY - char.position.y;
+          }
           const mag = Math.hypot(dirX, dirY);
           const normDirX = mag > 0.001 ? dirX / mag : Math.cos(char.facingAngle);
           const normDirY = mag > 0.001 ? dirY / mag : Math.sin(char.facingAngle);
           char.facingAngle = Math.atan2(normDirY, normDirX);
           const candidates = [...sim.allCharacters.filter((c) => c !== char), ...sim.objects];
-          char.melee(sim.arena, candidates, normDirX, normDirY);
+          const forcedTargetIds =
+            Array.isArray(actAny.hitTargetIds) && actAny.hitTargetIds.length > 0
+              ? new Set<string>(actAny.hitTargetIds)
+              : undefined;
+          const hitRes = char.melee(sim.arena, candidates, normDirX, normDirY, {
+            bypassCooldown,
+            extraReach: 0.25,
+            extraWidth: 0.2,
+            forcedTargetIds,
+          });
+          if (hitRes) {
+            (char as any)._lastServerPunchTime = nowPunch;
+          }
         }
       } else if (actType === "grapple_connect") {
         if (
