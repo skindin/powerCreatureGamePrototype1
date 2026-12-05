@@ -113,13 +113,32 @@ export class RollMovementCapability {
       roll.rollResistanceProp.set(brakeResistance, char.properties);
       char.properties?.set("rollResistance", brakeResistance);
 
+      const spinDecel = (brakeResistance / R) * dt;
+      if (Math.abs(roll.angularVelocity.z) <= spinDecel) {
+        roll.angularVelocity.z = 0;
+      } else {
+        roll.angularVelocity.z -= Math.sign(roll.angularVelocity.z) * spinDecel;
+      }
+      if (char.locomotionStanceModule?.isAutoBrakingFromRoll && !char.isRestingOnSurface) {
+        const horizSpin = Math.hypot(roll.angularVelocity.x, roll.angularVelocity.y);
+        if (horizSpin <= spinDecel) {
+          roll.angularVelocity.x = 0;
+          roll.angularVelocity.y = 0;
+        } else {
+          const scale = (horizSpin - spinDecel) / horizSpin;
+          roll.angularVelocity.x *= scale;
+          roll.angularVelocity.y *= scale;
+        }
+      }
+
       const curSpeed = Math.hypot(char.velocity.x, char.velocity.y);
-      const spinSpeed = Math.hypot(roll.angularVelocity.x, roll.angularVelocity.y);
+      const spinSpeed = Math.hypot(roll.angularVelocity.x, roll.angularVelocity.y, roll.angularVelocity.z);
       if (curSpeed <= 0.01 && spinSpeed <= 0.01) {
         char.velocity.x = 0;
         char.velocity.y = 0;
         roll.angularVelocity.x = 0;
         roll.angularVelocity.y = 0;
+        roll.angularVelocity.z = 0;
         return;
       }
 
@@ -129,6 +148,7 @@ export class RollMovementCapability {
         char.velocity.y = 0;
         roll.angularVelocity.x = 0;
         roll.angularVelocity.y = 0;
+        roll.angularVelocity.z = 0;
       }
 
       return;

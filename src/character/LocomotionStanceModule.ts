@@ -28,6 +28,11 @@ export class LocomotionStanceModule {
    * keeping RollModule disabled until switching back out of walk mode.
    */
   public isRollDisabledByWalkStance: boolean = false;
+  /**
+   * Runtime flag: true when switching away from "roll" mode while spinning/rolling,
+   * engaging the roll brake automatically until rolling/spinning stops.
+   */
+  public isAutoBrakingFromRoll: boolean = false;
 
   constructor(options?: LocomotionStanceModuleOptions) {
     if (options?.enabled !== undefined) this.enabled = options.enabled;
@@ -40,12 +45,21 @@ export class LocomotionStanceModule {
    * Sets the active locomotion mode.
    */
   public setMode(mode: LocomotionMode): boolean {
+    const prevMode = this.activeMode;
     if (!this.supportedModes.includes(mode)) {
       this.supportedModes.push(mode);
     }
     this.activeMode = mode;
-    if (mode !== "walk") {
+    if (mode === "roll") {
       this.isRollDisabledByWalkStance = false;
+      this.isAutoBrakingFromRoll = false;
+    } else {
+      if (mode !== "walk") {
+        this.isRollDisabledByWalkStance = false;
+      }
+      if (prevMode === "roll") {
+        this.isAutoBrakingFromRoll = true;
+      }
     }
     return true;
   }
@@ -57,10 +71,7 @@ export class LocomotionStanceModule {
     if (this.supportedModes.length <= 1) return this.activeMode;
     const curIdx = this.supportedModes.indexOf(this.activeMode);
     const nextIdx = (curIdx + 1) % this.supportedModes.length;
-    this.activeMode = this.supportedModes[nextIdx];
-    if (this.activeMode !== "walk") {
-      this.isRollDisabledByWalkStance = false;
-    }
+    this.setMode(this.supportedModes[nextIdx]);
     return this.activeMode;
   }
 }

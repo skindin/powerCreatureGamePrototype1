@@ -4231,6 +4231,122 @@ async function runTest(): Promise<void> {
     );
   }
 
+  // 9T. Locomotion Switcher Automatically Applies Roll Brake When Switching Out of Rolling Until Spinning Stops
+  {
+    const arena9t = new Arena(24, 24, 1.0);
+    arena9t.walls = [];
+    const dt9t = 1 / 60;
+
+    // 9T-1: Speed Ball switching Roll -> Walk automatically brakes until rolling & spinning stop, then walks
+    const ball9t = new Character({
+      id: "ball_9t",
+      playerId: "ball_9t",
+      x: 6,
+      y: 12,
+      colliderRadius: 0.4,
+    });
+    roomManager.applyPrefabToServerCharacter(ball9t, "prefab_speed_ball");
+    ball9t.position.x = 6;
+    ball9t.position.y = 12;
+    ball9t.position.z = 0;
+    ball9t.supportingSurfaceHeight = 0;
+    const ballR = Math.max(0.1, ball9t.colliderRadius);
+    const brakeResExpected = ball9t.rollMovementModule!.brakeRollResistanceProp.get(ball9t.properties);
+    const freeResExpected = ball9t.rollMovementModule!.freeRollResistanceProp.get(ball9t.properties);
+    ball9t.velocity.x = 12.0;
+    ball9t.velocity.y = 0;
+    ball9t.rollModule!.angularVelocity.x = 0;
+    ball9t.rollModule!.angularVelocity.y = 12.0 / ballR;
+    ball9t.rollModule!.angularVelocity.z = 0;
+    ball9t.isBraking = false;
+
+    const switchedMode = ball9t.cycleLocomotionMode();
+    assert(
+      switchedMode === "walk" &&
+        ball9t.locomotionMode === "walk" &&
+        ball9t.locomotionStanceModule?.isAutoBrakingFromRoll === true,
+      `9T-1a: Switching Roll -> Walk armed isAutoBrakingFromRoll (mode=${switchedMode}, autoBrake=${ball9t.locomotionStanceModule?.isAutoBrakingFromRoll})`
+    );
+
+    // Tick 1 with manual isBraking=false: auto-brake must engage roll brake and prevent walking while rolling
+    ball9t.updateCharacter(dt9t, { x: 1, y: 0 }, false, null, arena9t, false);
+    ball9t.updatePosition(dt9t, arena9t);
+    assert(
+      ball9t.isBraking === true &&
+        ball9t.rollMovementModule!.isBraking === true &&
+        Math.abs(ball9t.rollModule!.rollResistance - brakeResExpected) < 0.01 &&
+        ball9t.isActivelyWalking === false,
+      `9T-1b: First tick after Roll -> Walk engaged brake (char.isBraking=${ball9t.isBraking}, rollMod.isBraking=${ball9t.rollMovementModule!.isBraking}, res=${ball9t.rollModule!.rollResistance.toFixed(1)}, walking=${ball9t.isActivelyWalking})`
+    );
+
+    // Step until stopped (allow up to 90 ticks with automatic brake vs free coasting)
+    let ticksToStop = 0;
+    for (let i = 0; i < 90; i++) {
+      ball9t.isBraking = false;
+      ball9t.updateCharacter(dt9t, { x: 1, y: 0 }, false, null, arena9t, false);
+      ball9t.updatePosition(dt9t, arena9t);
+      ticksToStop++;
+      if (!ball9t.locomotionStanceModule?.isAutoBrakingFromRoll && ball9t.locomotionStanceModule?.isRollDisabledByWalkStance) {
+        break;
+      }
+    }
+    const finalSpin9t = ball9t.rollModule!.angularSpeed;
+    assert(
+      ball9t.locomotionStanceModule?.isAutoBrakingFromRoll === false &&
+        ball9t.locomotionStanceModule?.isRollDisabledByWalkStance === true &&
+        ball9t.isBraking === false &&
+        ball9t.rollMovementModule!.isBraking === false &&
+        ball9t.rollModule!.enabled === false &&
+        finalSpin9t <= 0.25 &&
+        ball9t.isActivelyWalking === true,
+      `9T-1c: After ${ticksToStop} ticks of auto-braking, spin stopped (${finalSpin9t.toFixed(3)}), brake released, roll disabled, and walk engaged`
+    );
+
+    // 9T-2: Switching back to Roll mid-brake immediately cancels auto-brake and restores freeRollResistance
+    ball9t.locomotionMode = "roll";
+    ball9t.velocity.x = 12.0;
+    ball9t.velocity.y = 0;
+    ball9t.rollModule!.angularVelocity.y = 12.0 / ballR;
+    ball9t.locomotionMode = "walk";
+    ball9t.isBraking = false;
+    ball9t.updateCharacter(dt9t, { x: 0, y: 0 }, false, null, arena9t, false);
+    assert(ball9t.locomotionStanceModule?.isAutoBrakingFromRoll === true, "9T-2a: Re-armed auto-brake on Roll -> Walk");
+    ball9t.locomotionMode = "roll";
+    ball9t.isBraking = false;
+    ball9t.updateCharacter(dt9t, { x: 1, y: 0 }, false, null, arena9t, false);
+    assert(
+      ball9t.locomotionStanceModule?.isAutoBrakingFromRoll === false &&
+        ball9t.rollMovementModule!.isBraking === false &&
+        Math.abs(ball9t.rollModule!.rollResistance - freeResExpected) < 0.01,
+      `9T-2b: Switching back to Roll cancelled auto-brake and restored freeRollResistance (${ball9t.rollModule!.rollResistance.toFixed(2)})`
+    );
+
+    // 9T-3: Switching Roll -> Fly mid-air damps residual spin automatically until spin stops
+    ball9t.locomotionStanceModule!.supportedModes = ["walk", "roll", "fly"];
+    ball9t.position.z = 2.0;
+    ball9t.supportingSurfaceHeight = 0;
+    ball9t.velocity.x = 0;
+    ball9t.velocity.y = 0;
+    ball9t.rollModule!.angularVelocity.x = 0;
+    ball9t.rollModule!.angularVelocity.y = 18.0;
+    ball9t.rollModule!.angularVelocity.z = 6.0;
+    ball9t.locomotionMode = "fly";
+    assert(ball9t.locomotionStanceModule?.isAutoBrakingFromRoll === true, "9T-3a: Switching Roll -> Fly armed airborne spin auto-brake");
+
+    for (let i = 0; i < 120; i++) {
+      ball9t.isBraking = false;
+      ball9t.updateCharacter(dt9t, { x: 0, y: 0 }, false, null, arena9t, false);
+      if (!ball9t.locomotionStanceModule?.isAutoBrakingFromRoll) break;
+    }
+    assert(
+      ball9t.locomotionStanceModule?.isAutoBrakingFromRoll === false &&
+        ball9t.rollModule!.angularSpeed <= 0.25 &&
+        ball9t.rollMovementModule!.isBraking === false &&
+        ball9t.isBraking === false,
+      `9T-3b: Switching Roll -> Fly braked airborne spin to rest (spin=${ball9t.rollModule!.angularSpeed.toFixed(3)}) and released brake`
+    );
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

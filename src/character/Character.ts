@@ -867,6 +867,7 @@ export class Character extends GameObject {
     }
     if (this.locomotionStanceModule) {
       this.locomotionStanceModule.isRollDisabledByWalkStance = false;
+      this.locomotionStanceModule.isAutoBrakingFromRoll = false;
     }
   }
 
@@ -1034,6 +1035,7 @@ export class Character extends GameObject {
       this.isActivelyWalking = false;
       if (this.locomotionStanceModule) {
         this.locomotionStanceModule.isRollDisabledByWalkStance = false;
+        this.locomotionStanceModule.isAutoBrakingFromRoll = false;
       }
       if (this.rollModule && !this.rollModule.enabled) {
         this.rollModule.enabled = true;
@@ -1078,15 +1080,48 @@ export class Character extends GameObject {
       this.jump(arena, movementInput);
     }
 
+    const stance = this.locomotionStanceModule;
+    const isAutoBrakingFromRoll = Boolean(stance && stance.enabled && stance.isAutoBrakingFromRoll);
     if (mode === "walk") {
       LocomotionCapability.actuate(this, canWalk, movementInput, dt, arena);
-      if (!canWalk && this.locomotionStanceModule && !this.locomotionStanceModule.isRollDisabledByWalkStance && this.rollMovementModule) {
-        RollMovementCapability.actuate(this, { x: 0, y: 0 }, this.isBraking, false, dt, arena);
+      if (!canWalk && stance && !stance.isRollDisabledByWalkStance && this.rollMovementModule) {
+        const applyBrake = this.isBraking || isAutoBrakingFromRoll;
+        if (isAutoBrakingFromRoll) {
+          this.isBraking = true;
+        }
+        RollMovementCapability.actuate(this, { x: 0, y: 0 }, applyBrake, false, dt, arena);
+      } else if (isAutoBrakingFromRoll && canWalk && stance) {
+        stance.isAutoBrakingFromRoll = false;
+        this.isBraking = false;
       }
     } else if (mode === "roll") {
       this.isActivelyWalking = false;
       if (this.rollMovementModule) {
         RollMovementCapability.actuate(this, movementInput, this.isBraking, this.isSprinting, dt, arena, hasAuthoredFacingAngle);
+      }
+    } else if (isAutoBrakingFromRoll && stance && this.rollMovementModule && this.rollModule) {
+      this.isActivelyWalking = false;
+      const speed = Math.hypot(this.velocity.x, this.velocity.y);
+      const spin = Math.hypot(
+        this.rollModule.angularVelocity.x,
+        this.rollModule.angularVelocity.y,
+        this.rollModule.angularVelocity.z
+      );
+      if (spin <= 0.25 && (!this.isRestingOnSurface || speed <= 0.25)) {
+        stance.isAutoBrakingFromRoll = false;
+        this.isBraking = false;
+        this.rollModule.angularVelocity.x = 0;
+        this.rollModule.angularVelocity.y = 0;
+        this.rollModule.angularVelocity.z = 0;
+        this.rollMovementModule.isRolling = false;
+        this.rollMovementModule.isBraking = false;
+        const freeResistance = this.rollMovementModule.freeRollResistanceProp.get(this.properties);
+        this.rollModule.rollResistanceProp.literalValue = freeResistance;
+        this.rollModule.rollResistanceProp.set(freeResistance, this.properties);
+        this.properties?.set("rollResistance", freeResistance);
+      } else {
+        this.isBraking = true;
+        RollMovementCapability.actuate(this, { x: 0, y: 0 }, true, false, dt, arena);
       }
     }
 

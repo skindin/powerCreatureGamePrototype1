@@ -5867,10 +5867,11 @@ class LocomotionCapability {
             char.rollModule.angularVelocity.z
           ) : 0;
           if (speed > 0.25 || spin > 0.25) {
-            if (!stance.canWalkWhileRolling) {
+            if (stance.isAutoBrakingFromRoll || !stance.canWalkWhileRolling) {
               return false;
             }
           } else {
+            stance.isAutoBrakingFromRoll = false;
             stance.isRollDisabledByWalkStance = true;
             if (char.rollModule) {
               char.rollModule.enabled = false;
@@ -5884,6 +5885,7 @@ class LocomotionCapability {
             }
           }
         } else {
+          stance.isAutoBrakingFromRoll = false;
           if (char.rollModule && char.rollModule.enabled) {
             char.rollModule.enabled = false;
             char.rollModule.angularVelocity.x = 0;
@@ -7294,7 +7296,7 @@ class RollMovementCapability {
     return true;
   }
   static actuate(char, movementInput, isBraking, isSprinting, dt, _arena, hasAuthoredFacingAngle = false) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d;
     if (!RollMovementCapability.canRoll(char) || !char.rollMovementModule || !char.rollModule) return;
     char.isActivelyWalking = false;
     if (Boolean(char.telekinesedBy) && char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05) {
@@ -7310,13 +7312,31 @@ class RollMovementCapability {
       roll.rollResistanceProp.literalValue = brakeResistance;
       roll.rollResistanceProp.set(brakeResistance, char.properties);
       (_a = char.properties) == null ? void 0 : _a.set("rollResistance", brakeResistance);
+      const spinDecel = brakeResistance / R * dt;
+      if (Math.abs(roll.angularVelocity.z) <= spinDecel) {
+        roll.angularVelocity.z = 0;
+      } else {
+        roll.angularVelocity.z -= Math.sign(roll.angularVelocity.z) * spinDecel;
+      }
+      if (((_b = char.locomotionStanceModule) == null ? void 0 : _b.isAutoBrakingFromRoll) && !char.isRestingOnSurface) {
+        const horizSpin = Math.hypot(roll.angularVelocity.x, roll.angularVelocity.y);
+        if (horizSpin <= spinDecel) {
+          roll.angularVelocity.x = 0;
+          roll.angularVelocity.y = 0;
+        } else {
+          const scale = (horizSpin - spinDecel) / horizSpin;
+          roll.angularVelocity.x *= scale;
+          roll.angularVelocity.y *= scale;
+        }
+      }
       const curSpeed = Math.hypot(char.velocity.x, char.velocity.y);
-      const spinSpeed = Math.hypot(roll.angularVelocity.x, roll.angularVelocity.y);
+      const spinSpeed = Math.hypot(roll.angularVelocity.x, roll.angularVelocity.y, roll.angularVelocity.z);
       if (curSpeed <= 0.01 && spinSpeed <= 0.01) {
         char.velocity.x = 0;
         char.velocity.y = 0;
         roll.angularVelocity.x = 0;
         roll.angularVelocity.y = 0;
+        roll.angularVelocity.z = 0;
         return;
       }
       if (char.isRestingOnSurface && curSpeed < 0.05 && spinSpeed < 0.05) {
@@ -7324,6 +7344,7 @@ class RollMovementCapability {
         char.velocity.y = 0;
         roll.angularVelocity.x = 0;
         roll.angularVelocity.y = 0;
+        roll.angularVelocity.z = 0;
       }
       return;
     }
@@ -7331,13 +7352,13 @@ class RollMovementCapability {
     const freeResistance = mod.freeRollResistanceProp.get(char.properties);
     roll.rollResistanceProp.literalValue = freeResistance;
     roll.rollResistanceProp.set(freeResistance, char.properties);
-    (_b = char.properties) == null ? void 0 : _b.set("rollResistance", freeResistance);
+    (_c = char.properties) == null ? void 0 : _c.set("rollResistance", freeResistance);
     const inputMag = Math.hypot(movementInput.x, movementInput.y);
     if (inputMag > 0.05) {
       mod.isRolling = true;
       const dirX = movementInput.x / inputMag;
       const dirY = movementInput.y / inputMag;
-      const sprintingNow = isSprinting && !((_c = char.energyPool) == null ? void 0 : _c.isExhausted);
+      const sprintingNow = isSprinting && !((_d = char.energyPool) == null ? void 0 : _d.isExhausted);
       const accel = sprintingNow ? mod.sprintAccelerationProp.get(char.properties) : mod.baseAccelerationProp.get(char.properties);
       const maxSpeed = sprintingNow ? mod.maxSprintSpeedProp.get(char.properties) : mod.maxRollSpeedProp.get(char.properties);
       const enforceMax = sprintingNow ? mod.enforceMaxSprintSpeed : mod.enforceMaxRollSpeed;
@@ -11464,6 +11485,7 @@ class Character extends GameObject {
     }
     if (this.locomotionStanceModule) {
       this.locomotionStanceModule.isRollDisabledByWalkStance = false;
+      this.locomotionStanceModule.isAutoBrakingFromRoll = false;
     }
   }
   /**
@@ -11522,6 +11544,7 @@ class Character extends GameObject {
    * Orchestrates 1-to-1 capability slices in a fixed deterministic order.
    */
   updateCharacter(dt, movementInput, isAimingInput, aimTargetPos, arena2, isClimbInput = false, entities, autoLock = false, lockedAimPos = null, aimLockDelta = 0, hasAuthoredFacingAngle = false) {
+    var _a;
     if (this.isDying) {
       this.velocity.x = 0;
       this.velocity.y = 0;
@@ -11587,6 +11610,7 @@ class Character extends GameObject {
       this.isActivelyWalking = false;
       if (this.locomotionStanceModule) {
         this.locomotionStanceModule.isRollDisabledByWalkStance = false;
+        this.locomotionStanceModule.isAutoBrakingFromRoll = false;
       }
       if (this.rollModule && !this.rollModule.enabled) {
         this.rollModule.enabled = true;
@@ -11622,15 +11646,48 @@ class Character extends GameObject {
     if (isClimbInput && !this.isClimbing && canJump) {
       this.jump(arena2, movementInput);
     }
+    const stance = this.locomotionStanceModule;
+    const isAutoBrakingFromRoll = Boolean(stance && stance.enabled && stance.isAutoBrakingFromRoll);
     if (mode === "walk") {
       LocomotionCapability.actuate(this, canWalk, movementInput, dt, arena2);
-      if (!canWalk && this.locomotionStanceModule && !this.locomotionStanceModule.isRollDisabledByWalkStance && this.rollMovementModule) {
-        RollMovementCapability.actuate(this, { x: 0, y: 0 }, this.isBraking, false, dt, arena2);
+      if (!canWalk && stance && !stance.isRollDisabledByWalkStance && this.rollMovementModule) {
+        const applyBrake = this.isBraking || isAutoBrakingFromRoll;
+        if (isAutoBrakingFromRoll) {
+          this.isBraking = true;
+        }
+        RollMovementCapability.actuate(this, { x: 0, y: 0 }, applyBrake, false, dt, arena2);
+      } else if (isAutoBrakingFromRoll && canWalk && stance) {
+        stance.isAutoBrakingFromRoll = false;
+        this.isBraking = false;
       }
     } else if (mode === "roll") {
       this.isActivelyWalking = false;
       if (this.rollMovementModule) {
         RollMovementCapability.actuate(this, movementInput, this.isBraking, this.isSprinting, dt, arena2, hasAuthoredFacingAngle);
+      }
+    } else if (isAutoBrakingFromRoll && stance && this.rollMovementModule && this.rollModule) {
+      this.isActivelyWalking = false;
+      const speed = Math.hypot(this.velocity.x, this.velocity.y);
+      const spin = Math.hypot(
+        this.rollModule.angularVelocity.x,
+        this.rollModule.angularVelocity.y,
+        this.rollModule.angularVelocity.z
+      );
+      if (spin <= 0.25 && (!this.isRestingOnSurface || speed <= 0.25)) {
+        stance.isAutoBrakingFromRoll = false;
+        this.isBraking = false;
+        this.rollModule.angularVelocity.x = 0;
+        this.rollModule.angularVelocity.y = 0;
+        this.rollModule.angularVelocity.z = 0;
+        this.rollMovementModule.isRolling = false;
+        this.rollMovementModule.isBraking = false;
+        const freeResistance = this.rollMovementModule.freeRollResistanceProp.get(this.properties);
+        this.rollModule.rollResistanceProp.literalValue = freeResistance;
+        this.rollModule.rollResistanceProp.set(freeResistance, this.properties);
+        (_a = this.properties) == null ? void 0 : _a.set("rollResistance", freeResistance);
+      } else {
+        this.isBraking = true;
+        RollMovementCapability.actuate(this, { x: 0, y: 0 }, true, false, dt, arena2);
       }
     }
     const isVomitPreviewActive = Boolean(
@@ -14499,6 +14556,11 @@ class LocomotionStanceModule {
      * keeping RollModule disabled until switching back out of walk mode.
      */
     __publicField(this, "isRollDisabledByWalkStance", false);
+    /**
+     * Runtime flag: true when switching away from "roll" mode while spinning/rolling,
+     * engaging the roll brake automatically until rolling/spinning stops.
+     */
+    __publicField(this, "isAutoBrakingFromRoll", false);
     if ((options == null ? void 0 : options.enabled) !== void 0) this.enabled = options.enabled;
     if (options == null ? void 0 : options.activeMode) this.activeMode = options.activeMode;
     if (options == null ? void 0 : options.supportedModes) this.supportedModes = [...options.supportedModes];
@@ -14508,12 +14570,21 @@ class LocomotionStanceModule {
    * Sets the active locomotion mode.
    */
   setMode(mode) {
+    const prevMode = this.activeMode;
     if (!this.supportedModes.includes(mode)) {
       this.supportedModes.push(mode);
     }
     this.activeMode = mode;
-    if (mode !== "walk") {
+    if (mode === "roll") {
       this.isRollDisabledByWalkStance = false;
+      this.isAutoBrakingFromRoll = false;
+    } else {
+      if (mode !== "walk") {
+        this.isRollDisabledByWalkStance = false;
+      }
+      if (prevMode === "roll") {
+        this.isAutoBrakingFromRoll = true;
+      }
     }
     return true;
   }
@@ -14524,10 +14595,7 @@ class LocomotionStanceModule {
     if (this.supportedModes.length <= 1) return this.activeMode;
     const curIdx = this.supportedModes.indexOf(this.activeMode);
     const nextIdx = (curIdx + 1) % this.supportedModes.length;
-    this.activeMode = this.supportedModes[nextIdx];
-    if (this.activeMode !== "walk") {
-      this.isRollDisabledByWalkStance = false;
-    }
+    this.setMode(this.supportedModes[nextIdx]);
     return this.activeMode;
   }
 }

@@ -22,11 +22,12 @@ export class LocomotionCapability {
             )
             : 0;
           if (speed > 0.25 || spin > 0.25) {
-            if (!stance.canWalkWhileRolling) {
+            if (stance.isAutoBrakingFromRoll || !stance.canWalkWhileRolling) {
               return false;
             }
           } else {
             // Fully stopped rolling and in walk mode: disable roll entirely until switching back out of walk mode
+            stance.isAutoBrakingFromRoll = false;
             stance.isRollDisabledByWalkStance = true;
             if (char.rollModule) {
               char.rollModule.enabled = false;
@@ -40,6 +41,7 @@ export class LocomotionCapability {
             }
           }
         } else {
+          stance.isAutoBrakingFromRoll = false;
           if (char.rollModule && char.rollModule.enabled) {
             char.rollModule.enabled = false;
             char.rollModule.angularVelocity.x = 0;
