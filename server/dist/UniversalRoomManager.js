@@ -11814,6 +11814,10 @@ class Character extends GameObject {
       this.isDying = true;
       this.isAwaitingCharacterSelect = true;
       this.isAwaitingRespawn = true;
+      this.awaitingSpawnConfirmation = true;
+      this.isRespawnLocked = true;
+      this.authoritativeSpawnPos = null;
+      this.spawnEpoch = (this.spawnEpoch || 1) + 1;
       if (this.healthModule) {
         this.healthModule.currentHpProp.set(0, this.properties);
       }
@@ -11839,6 +11843,8 @@ class Character extends GameObject {
     if (isLocalControlled) {
       this.isDying = true;
       this.isAwaitingCharacterSelect = true;
+      this.isAwaitingRespawn = true;
+      this.awaitingServerSpawnConfirm = true;
       if (this.healthModule) {
         this.healthModule.currentHpProp.set(0, this.properties);
       }
@@ -11849,6 +11855,7 @@ class Character extends GameObject {
       const persistentName = this.name;
       const persistentHasCustomName = this.hasCustomName;
       setTimeout(async () => {
+        var _a2;
         try {
           const { CharacterSelectModal } = await import("./assets/CharacterSelectModal-4a96fWo4.js");
           const { prefabManager: prefabManager2 } = await Promise.resolve().then(() => PrefabManager$1);
@@ -11858,7 +11865,7 @@ class Character extends GameObject {
             playerId: this.playerId,
             initialPrefabId: this.prefabId ?? void 0,
             onSelect: (chosenPrefabId) => {
-              var _a2;
+              var _a3, _b;
               this.resetTransientControlState();
               const prefab = prefabManager2.get(chosenPrefabId);
               if (prefab && prefab.archetype instanceof Character) {
@@ -11876,15 +11883,27 @@ class Character extends GameObject {
               }
               this.name = persistentHasCustomName && persistentName ? persistentName : `Player ${this.playerNumber || 1}`;
               this.hasCustomName = persistentHasCustomName;
-              this.isDying = false;
-              this.isAwaitingCharacterSelect = false;
-              this._respawnChosenAtMs = performance.now();
-              this.performRespawn(_arena, explicitPos);
-              (_a2 = this.onRespawnPrefabSelected) == null ? void 0 : _a2.call(this, chosenPrefabId, {
-                x: this.position.x,
-                y: this.position.y,
-                z: this.position.z
-              });
+              if (this._isInOnlineMode) {
+                this.isDying = true;
+                this.isAwaitingCharacterSelect = false;
+                this.isAwaitingRespawn = true;
+                this.awaitingServerSpawnConfirm = true;
+                this.velocity.x = 0;
+                this.velocity.y = 0;
+                if (this.hasVerticalVelocity) this.verticalVelocity = 0;
+                (_a3 = this.onRespawnPrefabSelected) == null ? void 0 : _a3.call(this, chosenPrefabId);
+              } else {
+                this.isDying = false;
+                this.isAwaitingCharacterSelect = false;
+                this.awaitingServerSpawnConfirm = false;
+                this._respawnChosenAtMs = performance.now();
+                this.performRespawn(_arena, explicitPos);
+                (_b = this.onRespawnPrefabSelected) == null ? void 0 : _b.call(this, chosenPrefabId, {
+                  x: this.position.x,
+                  y: this.position.y,
+                  z: this.position.z
+                });
+              }
             }
           });
         } catch {
@@ -11892,10 +11911,19 @@ class Character extends GameObject {
             this.color = persistentColor;
             this.playerColor = persistentColor;
           }
-          this.isDying = false;
-          this.isAwaitingCharacterSelect = false;
-          this._respawnChosenAtMs = performance.now();
-          this.performRespawn(_arena, explicitPos);
+          if (this._isInOnlineMode) {
+            this.isDying = true;
+            this.isAwaitingCharacterSelect = false;
+            this.isAwaitingRespawn = true;
+            this.awaitingServerSpawnConfirm = true;
+            (_a2 = this.onRespawnPrefabSelected) == null ? void 0 : _a2.call(this, this.prefabId || "prefab_player");
+          } else {
+            this.isDying = false;
+            this.isAwaitingCharacterSelect = false;
+            this.awaitingServerSpawnConfirm = false;
+            this._respawnChosenAtMs = performance.now();
+            this.performRespawn(_arena, explicitPos);
+          }
         }
       }, 1200);
       return;
@@ -21933,6 +21961,7 @@ class ServerTelemetryBroadcaster {
       facingAngle: primaryChar ? Number(primaryChar.facingAngle.toFixed(4)) : 0,
       prefabId: (primaryChar == null ? void 0 : primaryChar.prefabId) ?? void 0,
       isDying: primaryChar ? Boolean(primaryChar.isDying) : false,
+      spawnEpoch: primaryChar ? primaryChar.spawnEpoch ?? 0 : 0,
       locomotionMode: primaryChar ? primaryChar.locomotionMode : void 0,
       isActivelyFlying: primaryChar ? Boolean((_a = primaryChar.flightModule) == null ? void 0 : _a.isActivelyFlying) : false,
       flightEnabled: primaryChar ? Boolean((_b = primaryChar.flightModule) == null ? void 0 : _b.enabled) : false
@@ -22116,6 +22145,7 @@ class ServerTelemetryBroadcaster {
         locomotionMode: c.locomotionMode,
         isBraking: Boolean(c.isBraking),
         isDying: Boolean(c.isDying),
+        spawnEpoch: c.spawnEpoch ?? 0,
         isActivelyFlying: Boolean((_a2 = c.flightModule) == null ? void 0 : _a2.isActivelyFlying),
         flightEnabled: Boolean((_b2 = c.flightModule) == null ? void 0 : _b2.enabled),
         angX: c.rollModule ? Number(c.rollModule.angularVelocity.x.toFixed(3)) : void 0,
@@ -23404,21 +23434,34 @@ class ServerCharacterSync {
     if (!sChar) {
       return;
     }
-    if (sChar.isDying && sChar.isAwaitingCharacterSelect) {
+    if (sChar.isDying || sChar.isAwaitingCharacterSelect) {
       sChar.velocity.x = 0;
       sChar.velocity.y = 0;
       if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
       return;
     }
-    if (sChar.isRespawnLocked && sChar.authoritativeRespawnPos) {
-      const respawnPos = sChar.authoritativeRespawnPos;
-      const distToRespawn = Math.hypot(clientChar.x - respawnPos.x, clientChar.y - respawnPos.y);
-      if (distToRespawn <= 1.5) {
+    const serverEpoch = sChar.spawnEpoch ?? 0;
+    const clientEpoch = clientChar.spawnEpoch;
+    if (clientEpoch !== void 0 && serverEpoch > 0 && clientEpoch < serverEpoch) {
+      return;
+    }
+    if (sChar.awaitingSpawnConfirmation || sChar.isRespawnLocked) {
+      const authPos = sChar.authoritativeSpawnPos || sChar.authoritativeRespawnPos;
+      let isConfirmed = false;
+      if (clientEpoch !== void 0 && serverEpoch > 0) {
+        isConfirmed = clientEpoch === serverEpoch;
+      } else if (authPos) {
+        isConfirmed = Math.hypot(clientChar.x - authPos.x, clientChar.y - authPos.y) <= 1.5;
+      }
+      if (isConfirmed) {
+        sChar.awaitingSpawnConfirmation = false;
         sChar.isRespawnLocked = false;
       } else {
-        sChar.position.x = respawnPos.x;
-        sChar.position.y = respawnPos.y;
-        sChar.position.z = respawnPos.z;
+        if (authPos) {
+          sChar.position.x = authPos.x;
+          sChar.position.y = authPos.y;
+          sChar.position.z = authPos.z ?? 0;
+        }
         sChar.velocity.x = 0;
         sChar.velocity.y = 0;
         if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
@@ -23445,8 +23488,6 @@ class ServerCharacterSync {
       sChar.velocity.y = 0;
       if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
       return;
-    } else if (clientChar.isDying === false) {
-      sChar.isDying = false;
     }
     if (sChar.telekinesisModule) {
       if (clientChar.tkIsGroundedHold !== void 0) {
@@ -34869,6 +34910,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     const savedName = character.name;
     const savedHasCustom = character.hasCustomName;
     const savedPos = { ...character.position };
+    const savedSpawnEpoch = character.spawnEpoch ?? 1;
     character.releaseAllGrabs(this.simulation.arena);
     character.resetTransientControlState();
     if (prefab && prefab.archetype instanceof Character) {
@@ -34898,6 +34940,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     character.isAwaitingRespawn = false;
     character.isAwaitingCharacterSelect = false;
     character.isRespawnLocked = false;
+    character.spawnEpoch = savedSpawnEpoch;
     character.isServerEntity = true;
     character.lastCollisionTime = 0;
     character.knockbackUntilTime = 0;
@@ -35112,6 +35155,11 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     character.position.z = spawnZ;
     character.serverCharId = serverCharId;
     this.applyPrefabToServerCharacter(character, requestedPrefabId);
+    character.spawnEpoch = 1;
+    character.awaitingSpawnConfirmation = true;
+    character.isRespawnLocked = true;
+    character.authoritativeSpawnPos = { x: character.position.x, y: character.position.y, z: character.position.z };
+    character.authoritativeRespawnPos = { x: character.position.x, y: character.position.y, z: character.position.z };
     const otherEntities = [
       ...this.simulation.allCharacters,
       ...this.simulation.objects
@@ -35155,7 +35203,8 @@ const _UniversalRoomManager = class _UniversalRoomManager {
       color,
       name: charName,
       prefabId: requestedPrefabId,
-      spawnPos: { x: character.position.x, y: character.position.y, z: character.position.z }
+      spawnPos: { x: character.position.x, y: character.position.y, z: character.position.z },
+      spawnEpoch: 1
     };
     client.characters.set(localPlayerId, entry);
     console.log(
@@ -35295,7 +35344,8 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             color: entry.color,
             name: entry.name,
             prefabId: entry.prefabId,
-            spawnPos: entry.spawnPos
+            spawnPos: entry.spawnPos,
+            spawnEpoch: entry.spawnEpoch ?? 1
           }));
           return;
         }
@@ -35308,11 +35358,11 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             const sChar = this.simulation.characters.get(charEntry.serverCharId);
             if (sChar) {
               const wasDying = Boolean(sChar.isDying || sChar.isAwaitingCharacterSelect);
+              const nextEpoch = (sChar.spawnEpoch ?? charEntry.spawnEpoch ?? 1) + 1;
               this.applyPrefabToServerCharacter(sChar, newPrefabId);
               sChar.isDying = false;
               sChar.isAwaitingCharacterSelect = false;
               sChar.isAwaitingRespawn = false;
-              sChar.isRespawnLocked = false;
               for (const [evId, rec] of this.simulation.pendingDeathRespawnEvents.entries()) {
                 if (rec.event.targetEntityId === charEntry.serverCharId || rec.event.targetEntityId === sChar.id || rec.event.targetEntityId === sChar.playerId) {
                   this.simulation.pendingDeathRespawnEvents.delete(evId);
@@ -35330,7 +35380,6 @@ const _UniversalRoomManager = class _UniversalRoomManager {
                   sChar.position.y = newSpawn.y;
                   sChar.position.z = typeof newSpawn.z === "number" ? newSpawn.z : 0;
                   sChar.supportingSurfaceHeight = sChar.position.z;
-                  sChar.isRespawnLocked = false;
                 }
               } else if (wasDying) {
                 const picked = HealthModule.getRandomSpawnPosition({
@@ -35341,6 +35390,30 @@ const _UniversalRoomManager = class _UniversalRoomManager {
                 sChar.position.y = picked.y;
                 sChar.position.z = picked.z ?? 0;
                 sChar.supportingSurfaceHeight = sChar.position.z;
+              }
+              const confirmedPos = { x: sChar.position.x, y: sChar.position.y, z: sChar.position.z };
+              sChar.spawnEpoch = nextEpoch;
+              sChar.awaitingSpawnConfirmation = true;
+              sChar.isRespawnLocked = true;
+              sChar.authoritativeSpawnPos = confirmedPos;
+              sChar.authoritativeRespawnPos = confirmedPos;
+              charEntry.spawnPos = confirmedPos;
+              charEntry.spawnEpoch = nextEpoch;
+              if (ws.readyState === WebSocket.OPEN) {
+                try {
+                  ws.send(JSON.stringify({
+                    type: "spawn_confirmed",
+                    localPlayerId: charEntry.localPlayerId,
+                    serverCharId: charEntry.serverCharId,
+                    playerNumber: charEntry.playerNumber,
+                    color: charEntry.color,
+                    name: charEntry.name,
+                    prefabId: charEntry.prefabId,
+                    spawnPos: confirmedPos,
+                    spawnEpoch: nextEpoch
+                  }));
+                } catch (_) {
+                }
               }
             }
             this.simulation.syncGrappleTransitions();
@@ -35402,6 +35475,11 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             newChar.serverCharId = serverCharId;
             newChar.position.z = spawnZ;
             this.applyPrefabToServerCharacter(newChar, charEntry.prefabId);
+            newChar.spawnEpoch = charEntry.spawnEpoch ?? 1;
+            newChar.awaitingSpawnConfirmation = true;
+            newChar.isRespawnLocked = true;
+            newChar.authoritativeSpawnPos = { x: spawnX, y: spawnY, z: spawnZ };
+            newChar.authoritativeRespawnPos = { x: spawnX, y: spawnY, z: spawnZ };
             this.simulation.characters.set(serverCharId, newChar);
             this.simulation.registerPlayerForLeaderboard(serverCharId);
             this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];

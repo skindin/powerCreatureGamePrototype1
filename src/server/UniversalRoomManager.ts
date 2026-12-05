@@ -27,6 +27,7 @@ export interface ClientCharacterEntry {
   prefabId?: string;
   isDefaultPlaceholder?: boolean;
   spawnPos?: { x: number; y: number; z: number };
+  spawnEpoch?: number;
 }
 
 export interface ConnectedRoomClient {
@@ -331,6 +332,7 @@ export class UniversalRoomManager {
     const savedName = character.name;
     const savedHasCustom = character.hasCustomName;
     const savedPos = { ...character.position };
+    const savedSpawnEpoch = (character as any).spawnEpoch ?? 1;
 
     character.releaseAllGrabs(this.simulation.arena);
     character.resetTransientControlState();
@@ -363,6 +365,7 @@ export class UniversalRoomManager {
     (character as any).isAwaitingRespawn = false;
     (character as any).isAwaitingCharacterSelect = false;
     (character as any).isRespawnLocked = false;
+    (character as any).spawnEpoch = savedSpawnEpoch;
     (character as any).isServerEntity = true;
     character.lastCollisionTime = 0;
     character.knockbackUntilTime = 0;
@@ -631,6 +634,11 @@ export class UniversalRoomManager {
     character.serverCharId = serverCharId;
 
     this.applyPrefabToServerCharacter(character, requestedPrefabId);
+    (character as any).spawnEpoch = 1;
+    (character as any).awaitingSpawnConfirmation = true;
+    (character as any).isRespawnLocked = true;
+    (character as any).authoritativeSpawnPos = { x: character.position.x, y: character.position.y, z: character.position.z };
+    (character as any).authoritativeRespawnPos = { x: character.position.x, y: character.position.y, z: character.position.z };
 
     // Gentle overlap resolution on spawn: if character overlaps an existing creature or object,
     // gently separate them away from each other. If directly on top of each other, choose a random direction.
@@ -680,6 +688,7 @@ export class UniversalRoomManager {
       name: charName,
       prefabId: requestedPrefabId,
       spawnPos: { x: character.position.x, y: character.position.y, z: character.position.z },
+      spawnEpoch: 1,
     };
     client.characters.set(localPlayerId, entry);
 
@@ -848,6 +857,7 @@ export class UniversalRoomManager {
             name: entry.name,
             prefabId: entry.prefabId,
             spawnPos: entry.spawnPos,
+            spawnEpoch: entry.spawnEpoch ?? 1,
           }));
           return;
         }
@@ -861,11 +871,11 @@ export class UniversalRoomManager {
             const sChar = this.simulation.characters.get(charEntry.serverCharId);
             if (sChar) {
               const wasDying = Boolean(sChar.isDying || (sChar as any).isAwaitingCharacterSelect);
+              const nextEpoch = ((sChar as any).spawnEpoch ?? charEntry.spawnEpoch ?? 1) + 1;
               this.applyPrefabToServerCharacter(sChar, newPrefabId);
               sChar.isDying = false;
               (sChar as any).isAwaitingCharacterSelect = false;
               (sChar as any).isAwaitingRespawn = false;
-              (sChar as any).isRespawnLocked = false;
               for (const [evId, rec] of this.simulation.pendingDeathRespawnEvents.entries()) {
                 if (
                   rec.event.targetEntityId === charEntry.serverCharId ||
@@ -896,7 +906,6 @@ export class UniversalRoomManager {
                   sChar.position.y = newSpawn.y;
                   sChar.position.z = typeof newSpawn.z === "number" ? newSpawn.z : 0;
                   sChar.supportingSurfaceHeight = sChar.position.z;
-                  (sChar as any).isRespawnLocked = false;
                 }
               } else if (wasDying) {
                 const picked = HealthModule.getRandomSpawnPosition({
@@ -907,6 +916,29 @@ export class UniversalRoomManager {
                 sChar.position.y = picked.y;
                 sChar.position.z = picked.z ?? 0;
                 sChar.supportingSurfaceHeight = sChar.position.z;
+              }
+              const confirmedPos = { x: sChar.position.x, y: sChar.position.y, z: sChar.position.z };
+              (sChar as any).spawnEpoch = nextEpoch;
+              (sChar as any).awaitingSpawnConfirmation = true;
+              (sChar as any).isRespawnLocked = true;
+              (sChar as any).authoritativeSpawnPos = confirmedPos;
+              (sChar as any).authoritativeRespawnPos = confirmedPos;
+              charEntry.spawnPos = confirmedPos;
+              charEntry.spawnEpoch = nextEpoch;
+              if (ws.readyState === WebSocket.OPEN) {
+                try {
+                  ws.send(JSON.stringify({
+                    type: "spawn_confirmed",
+                    localPlayerId: charEntry.localPlayerId,
+                    serverCharId: charEntry.serverCharId,
+                    playerNumber: charEntry.playerNumber,
+                    color: charEntry.color,
+                    name: charEntry.name,
+                    prefabId: charEntry.prefabId,
+                    spawnPos: confirmedPos,
+                    spawnEpoch: nextEpoch,
+                  }));
+                } catch (_) {}
               }
             }
             this.simulation.syncGrappleTransitions();
@@ -976,6 +1008,11 @@ export class UniversalRoomManager {
             newChar.serverCharId = serverCharId;
             newChar.position.z = spawnZ;
             this.applyPrefabToServerCharacter(newChar, charEntry.prefabId);
+            (newChar as any).spawnEpoch = charEntry.spawnEpoch ?? 1;
+            (newChar as any).awaitingSpawnConfirmation = true;
+            (newChar as any).isRespawnLocked = true;
+            (newChar as any).authoritativeSpawnPos = { x: spawnX, y: spawnY, z: spawnZ };
+            (newChar as any).authoritativeRespawnPos = { x: spawnX, y: spawnY, z: spawnZ };
             this.simulation.characters.set(serverCharId, newChar);
             this.simulation.registerPlayerForLeaderboard(serverCharId);
             this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];

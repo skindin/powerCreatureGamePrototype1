@@ -3066,6 +3066,212 @@ async function runTest(): Promise<void> {
     await wait(60);
   }
 
+  // 9N. Spawn Confirmation Lock & Monotonic spawnEpoch (No Position Glitching on Connect or Respawn)
+  {
+    const { ServerCharacterSync } = await import("../src/server/sync/ServerCharacterSync.js");
+    const { LocalPlayerNetReconciler } = await import("../src/network/reconcilers/LocalPlayerNetReconciler.js");
+    const { PlayerManager } = await import("../src/engine/PlayerManager.js");
+    const { Arena } = await import("../src/engine/Arena.js");
+
+    // 1. Initial Connect Spawn Lock: freshly joined client starts awaitingSpawnConfirmation=true with spawnEpoch=1
+    const spawnClient = new OnlineRoomClient("SpawnTester");
+    let spawnRegInfo: any = null;
+    spawnClient.onPlayerRegistered = (info) => {
+      spawnRegInfo = info;
+    };
+    let latestConfirmedInfo: any = null;
+    spawnClient.onSpawnConfirmed = (info) => {
+      latestConfirmedInfo = info;
+    };
+    await new Promise<void>((resolve, reject) => {
+      const to = setTimeout(() => reject(new Error("9N-1: spawnClient join timeout")), 3000);
+      spawnClient.onJoined = () => {
+        clearTimeout(to);
+        resolve();
+      };
+      spawnClient.connect(wsUrl);
+    });
+
+    const sSpawnChar = sim.characters.get(spawnClient.clientId!)!;
+    assert(
+      Boolean(sSpawnChar) &&
+        (sSpawnChar as any).spawnEpoch === 1 &&
+        (sSpawnChar as any).awaitingSpawnConfirmation === true &&
+        spawnRegInfo?.spawnPos !== undefined,
+      `9N-1: Initial connect initialized server spawnEpoch=1 & awaitingSpawnConfirmation=true (epoch=${(sSpawnChar as any)?.spawnEpoch}, awaiting=${(sSpawnChar as any)?.awaitingSpawnConfirmation})`
+    );
+
+    const initialAuthX = sSpawnChar.position.x;
+    const initialAuthY = sSpawnChar.position.y;
+    // Stale/unconfirmed client packet with spawnEpoch: 0 and faraway coordinates (25, 25) MUST be rejected
+    ServerCharacterSync.syncCharacterFromPacket(sim, {
+      id: sSpawnChar.playerId,
+      x: 25.0,
+      y: 25.0,
+      z: 0,
+      vx: 3.0,
+      vy: 0,
+      spawnEpoch: 0,
+    });
+    assert(
+      Math.hypot(sSpawnChar.position.x - initialAuthX, sSpawnChar.position.y - initialAuthY) < 0.01 &&
+        (sSpawnChar as any).awaitingSpawnConfirmation === true,
+      `9N-2: Server rejected unconfirmed initial packet (epoch=0) and held authoritative spawn (${initialAuthX.toFixed(2)}, ${initialAuthY.toFixed(2)})`
+    );
+
+    // Matching confirmed spawnEpoch=1 unlocks movement authority
+    ServerCharacterSync.syncCharacterFromPacket(sim, {
+      id: sSpawnChar.playerId,
+      x: initialAuthX + 0.3,
+      y: initialAuthY,
+      z: 0,
+      vx: 2.0,
+      vy: 0,
+      spawnEpoch: 1,
+    });
+    assert(
+      (sSpawnChar as any).awaitingSpawnConfirmation === false &&
+        Math.abs(sSpawnChar.position.x - (initialAuthX + 0.3)) < 0.01,
+      `9N-3: Matching spawnEpoch=1 unlocked server position authority cleanly`
+    );
+
+    // 2. Death Revokes Position Authority Immediately & Telemetry While Dead Is Ignored
+    const preDeathX = 11.2;
+    const preDeathY = 11.2;
+    sSpawnChar.position.x = preDeathX;
+    sSpawnChar.position.y = preDeathY;
+    sSpawnChar.dieAndRespawn(sim.arena);
+    const epochAfterDeath = (sSpawnChar as any).spawnEpoch;
+    assert(
+      sSpawnChar.isDying === true &&
+        (sSpawnChar as any).awaitingSpawnConfirmation === true &&
+        epochAfterDeath > 1,
+      `9N-4: Death revoked position authority (isDying=${sSpawnChar.isDying}, epoch=${epochAfterDeath})`
+    );
+
+    // Rogue/in-flight telemetry claiming isDying=false & faraway position cannot un-kill or move dead char
+    ServerCharacterSync.syncCharacterFromPacket(sim, {
+      id: sSpawnChar.playerId,
+      x: 24.0,
+      y: 24.0,
+      z: 0,
+      vx: 5.0,
+      vy: 0,
+      isDying: false,
+      spawnEpoch: 1,
+    });
+    assert(
+      sSpawnChar.isDying === true && Math.hypot(sSpawnChar.position.x - preDeathX, sSpawnChar.position.y - preDeathY) < 0.01,
+      "9N-5: Dead character ignored client telemetry attempting to clear isDying or move"
+    );
+
+    // 3. Respawn Handshake (`spawn_confirmed`): server picks spawnPos, increments spawnEpoch, and locks until client matches new epoch
+    latestConfirmedInfo = null;
+    spawnClient.sendSwitchCharacter("keyboard", "prefab_speed_ball");
+    await waitUntil(
+      () => latestConfirmedInfo !== null && !sSpawnChar.isDying && sSpawnChar.prefabId === "prefab_speed_ball",
+      1500,
+      "9N-6: Client received spawn_confirmed and server spawned new prefab"
+    );
+
+    const confirmedEpoch = latestConfirmedInfo.spawnEpoch;
+    const confirmedPos = latestConfirmedInfo.spawnPos;
+    const serverAuthPos = (sSpawnChar as any).authoritativeSpawnPos;
+    assert(
+      confirmedEpoch > epochAfterDeath &&
+        (sSpawnChar as any).awaitingSpawnConfirmation === true &&
+        serverAuthPos &&
+        Math.hypot(confirmedPos.x - serverAuthPos.x, confirmedPos.y - serverAuthPos.y) < 0.01,
+      `9N-7: Server issued spawn_confirmed (epoch=${confirmedEpoch}, epochAfterDeath=${epochAfterDeath}, awaiting=${(sSpawnChar as any).awaitingSpawnConfirmation}, confirmed=(${confirmedPos.x.toFixed(2)},${confirmedPos.y.toFixed(2)}), serverAuth=(${serverAuthPos?.x?.toFixed(2)},${serverAuthPos?.y?.toFixed(2)}))`
+    );
+
+    // Stale packet from BEFORE respawn (with old spawnEpoch=1 and old death coordinates (11.2, 11.2)) must be rejected!
+    ServerCharacterSync.syncCharacterFromPacket(sim, {
+      id: sSpawnChar.playerId,
+      x: preDeathX,
+      y: preDeathY,
+      z: 0,
+      vx: 4.0,
+      vy: 0,
+      spawnEpoch: 1,
+    });
+    assert(
+      Math.hypot(sSpawnChar.position.x - confirmedPos.x, sSpawnChar.position.y - confirmedPos.y) < 0.5 &&
+        (sSpawnChar as any).awaitingSpawnConfirmation === true,
+      `9N-8: Server rejected stale old-epoch packet from death coordinates (still locked at (${confirmedPos.x.toFixed(2)}, ${confirmedPos.y.toFixed(2)}))`
+    );
+
+    // Client-side LocalPlayerNetReconciler rejects stale pre-respawn snapshots (spawnEpoch < confirmedSpawnEpoch)
+    const mockArena9n = new Arena(30, 30, 1.0);
+    const mockInput9n: any = {
+      isKeyboardActive: true,
+      hasGameViewFocus: true,
+      isKeyboardSuspended: false,
+      gamepadSlots: new Map(),
+      onKeyboardJoin: null,
+      onGamepadJoin: null,
+      onGamepadDisconnected: null,
+      canLockAim: null,
+      updateCanvasCursorClass: () => {},
+      pollGamepadSlots: () => {},
+    };
+    const pm9n = new PlayerManager({ arena: mockArena9n, inputManager: mockInput9n });
+    const localProbeChar = pm9n.spawnKeyboardPlayer();
+    localProbeChar.serverCharId = spawnClient.clientId!;
+    localProbeChar.position.x = confirmedPos.x;
+    localProbeChar.position.y = confirmedPos.y;
+    localProbeChar.position.z = confirmedPos.z ?? 0;
+    localProbeChar.isDying = false;
+    (localProbeChar as any).awaitingServerSpawnConfirm = false;
+    (localProbeChar as any).isAwaitingRespawn = false;
+    (localProbeChar as any).confirmedSpawnEpoch = confirmedEpoch;
+    const mockLoop9n: any = {
+      arena: mockArena9n,
+      playerManager: pm9n,
+      players: pm9n.players,
+      primaryCharacter: localProbeChar,
+      allCharacters: pm9n.allCharacters,
+      objects: [],
+      interpolator: { clearEntity: () => {} },
+      historyBuffer: { clear: () => {} },
+    };
+
+    LocalPlayerNetReconciler.reconcileLocalCharacterPushes(mockLoop9n, spawnClient, [
+      {
+        id: spawnClient.clientId!,
+        x: preDeathX,
+        y: preDeathY,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        spawnEpoch: 1,
+      },
+    ]);
+    assert(
+      Math.hypot(localProbeChar.position.x - confirmedPos.x, localProbeChar.position.y - confirmedPos.y) < 0.01,
+      "9N-9: Client LocalPlayerNetReconciler rejected stale pre-respawn snapshot (did not snap back to death spot)"
+    );
+
+    // Sending packet with matching confirmedEpoch unlocks server authority smoothly from confirmedPos
+    ServerCharacterSync.syncCharacterFromPacket(sim, {
+      id: sSpawnChar.playerId,
+      x: confirmedPos.x + 0.4,
+      y: confirmedPos.y,
+      z: 0,
+      vx: 2.5,
+      vy: 0,
+      spawnEpoch: confirmedEpoch,
+    });
+    assert(
+      (sSpawnChar as any).awaitingSpawnConfirmation === false &&
+        Math.abs(sSpawnChar.position.x - (confirmedPos.x + 0.4)) < 0.01,
+      `9N-10: Packet with confirmed spawnEpoch=${confirmedEpoch} unlocked server authority cleanly`
+    );
+
+    spawnClient.disconnect();
+    await wait(60);
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

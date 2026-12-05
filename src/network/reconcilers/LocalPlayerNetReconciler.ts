@@ -99,6 +99,15 @@ export class LocalPlayerNetReconciler {
 
         console.log(`💀 [OnlineSession] Processing authoritative death for ${targetChar.id || targetChar.name} (awaiting selection -> (${ev.respawnX}, ${ev.respawnY}, ${ev.respawnZ}))`);
         const savedColor = targetChar.playerColor || targetChar.color;
+        if (!targetChar.isDummy) {
+          const resolvedLocalPid =
+            targetChar.playerId === "keyboard" || !targetChar.playerId?.includes(":")
+              ? "keyboard"
+              : targetChar.playerId.split(":")[1];
+          (targetChar as any).isAwaitingRespawn = true;
+          (targetChar as any).awaitingServerSpawnConfirm = true;
+          client.markAwaitingSpawnConfirm(resolvedLocalPid);
+        }
         if (targetChar.isDummy || !targetChar.isDying) {
           targetChar.dieAndRespawn(gameLoop.arena, {
             x: ev.respawnX,
@@ -154,6 +163,11 @@ export class LocalPlayerNetReconciler {
       if (justChoseRespawn) {
         return;
       }
+      if (!localChar.isDummy) {
+        (localChar as any).isAwaitingRespawn = true;
+        (localChar as any).awaitingServerSpawnConfirm = true;
+        client.markAwaitingSpawnConfirm(localPlayerId);
+      }
       if (!localChar.isDying && !localChar.isDummy) {
         localChar.dieAndRespawn(gameLoop.arena);
       }
@@ -161,7 +175,11 @@ export class LocalPlayerNetReconciler {
     } else if (c.isDying === false && justChoseRespawn) {
       (localChar as any)._respawnChosenAtMs = 0;
     }
-    if (localChar.isDying) return;
+    if (localChar.isDying || (localChar as any).awaitingServerSpawnConfirm) return;
+    const localEpoch = (localChar as any).confirmedSpawnEpoch ?? 0;
+    if (c.spawnEpoch !== undefined && localEpoch > 0 && c.spawnEpoch < localEpoch) {
+      return;
+    }
 
     // Sync carrier hold / release if another player picked up or threw this local character
     if (c.isHeld && c.heldBy) {
@@ -427,7 +445,7 @@ export class LocalPlayerNetReconciler {
     }
 
     for (const { char: localChar, serverId: localServerId } of allLocalChars) {
-      if (localChar.isDying) continue;
+      if (localChar.isDying || (localChar as any).awaitingServerSpawnConfirm || (localChar as any).isAwaitingRespawn) continue;
       if (localChar.isHeld && localChar.heldBy instanceof Character) {
         const relPos = localChar.heldBy.calculateHeldObjectPosition(gameLoop.arena);
         localChar.position.x = relPos.x;
@@ -438,6 +456,11 @@ export class LocalPlayerNetReconciler {
         continue;
       }
       const myServerState = ghostChars.find((gc) => gc.id === localServerId);
+      if (myServerState && myServerState.isDying) continue;
+      const localEpoch = (localChar as any).confirmedSpawnEpoch ?? 0;
+      if (myServerState && myServerState.spawnEpoch !== undefined && localEpoch > 0 && myServerState.spawnEpoch < localEpoch) {
+        continue;
+      }
       if (myServerState) {
         const nowMs = performance.now();
         const localSpeed = Math.hypot(localChar.velocity.x, localChar.velocity.y);

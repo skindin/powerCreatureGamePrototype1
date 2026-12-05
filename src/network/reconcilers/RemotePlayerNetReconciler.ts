@@ -232,6 +232,15 @@ export class RemotePlayerNetReconciler {
     if (c.isUsingItem !== undefined) {
       remChar.isUsingItem = Boolean(c.isUsingItem);
     }
+    const prevSpawnEpoch = (remChar as any).lastSpawnEpoch as number | undefined;
+    const epochChanged =
+      c.spawnEpoch !== undefined &&
+      prevSpawnEpoch !== undefined &&
+      c.spawnEpoch > prevSpawnEpoch;
+    if (c.spawnEpoch !== undefined) {
+      (remChar as any).lastSpawnEpoch = c.spawnEpoch;
+    }
+
     if (c.isDying) {
       remChar.isDying = true;
       remChar.isLaserAiming = false;
@@ -251,7 +260,7 @@ export class RemotePlayerNetReconciler {
         remChar.healthModule.currentHpProp.set(0, remChar.properties);
       }
       return;
-    } else if (wasDying && c.isDying === false) {
+    } else if ((wasDying && c.isDying === false) || epochChanged) {
       remChar.isDying = false;
       (remChar as any).isAwaitingRespawn = false;
       if (remChar.playerId) gameLoop.interpolator.clearEntity(remChar.playerId);
@@ -439,6 +448,7 @@ export class RemotePlayerNetReconciler {
   ): void {
     const samples: any[] = [];
     for (const gc of ghostChars) {
+      if (gc.isDying) continue;
       samples.push({
         id: gc.id,
         x: gc.x,

@@ -37,27 +37,42 @@ export class ServerCharacterSync {
       return;
     }
 
-    // Hold dead server player characters stationary and dead until the client explicitly submits switch_character.
-    if (sChar.isDying && (sChar as any).isAwaitingCharacterSelect) {
+    // Hold dead server player characters stationary and dead until the server explicitly spawns them on switch_character.
+    if (sChar.isDying || (sChar as any).isAwaitingCharacterSelect) {
       sChar.velocity.x = 0;
       sChar.velocity.y = 0;
       if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
       return;
     }
 
-    // Server-authoritative death respawn lock:
-    // If character is marked respawn-locked, only unlock when incoming packet is aligned with respawn coordinates!
-    if ((sChar as any).isRespawnLocked && (sChar as any).authoritativeRespawnPos) {
-      const respawnPos = (sChar as any).authoritativeRespawnPos;
-      const distToRespawn = Math.hypot(clientChar.x - respawnPos.x, clientChar.y - respawnPos.y);
-      if (distToRespawn <= 1.5) {
-        // Incoming packet is aligned with respawn position: unlock character!
+    const serverEpoch = (sChar as any).spawnEpoch ?? 0;
+    const clientEpoch = clientChar.spawnEpoch;
+
+    // Reject stale telemetry from any earlier spawn epoch so delayed packets never pull a respawned player back
+    if (clientEpoch !== undefined && serverEpoch > 0 && clientEpoch < serverEpoch) {
+      return;
+    }
+
+    // Server-authoritative spawn confirmation lock (connect & respawn):
+    // Keep server character locked at authoritative spawn coordinates until client confirms matching spawnEpoch
+    // (or aligns within 1.5m when legacy packets omit spawnEpoch).
+    if ((sChar as any).awaitingSpawnConfirmation || (sChar as any).isRespawnLocked) {
+      const authPos = (sChar as any).authoritativeSpawnPos || (sChar as any).authoritativeRespawnPos;
+      let isConfirmed = false;
+      if (clientEpoch !== undefined && serverEpoch > 0) {
+        isConfirmed = clientEpoch === serverEpoch;
+      } else if (authPos) {
+        isConfirmed = Math.hypot(clientChar.x - authPos.x, clientChar.y - authPos.y) <= 1.5;
+      }
+      if (isConfirmed) {
+        (sChar as any).awaitingSpawnConfirmation = false;
         (sChar as any).isRespawnLocked = false;
       } else {
-        // Keep character firmly locked at respawn coordinates if packet predates respawn
-        sChar.position.x = respawnPos.x;
-        sChar.position.y = respawnPos.y;
-        sChar.position.z = respawnPos.z;
+        if (authPos) {
+          sChar.position.x = authPos.x;
+          sChar.position.y = authPos.y;
+          sChar.position.z = authPos.z ?? 0;
+        }
         sChar.velocity.x = 0;
         sChar.velocity.y = 0;
         if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
@@ -94,8 +109,6 @@ export class ServerCharacterSync {
       sChar.velocity.y = 0;
       if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
       return;
-    } else if (clientChar.isDying === false) {
-      sChar.isDying = false;
     }
 
     // Sync caster telekinetic intent fields from clientChar

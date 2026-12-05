@@ -308,7 +308,7 @@ export class Character extends GameObject {
   public onSpawnWorldObject?: (obj: GameObject) => void;
   public onVomitExecuted?: (glob: GameObject, expelledEnergy: number) => void;
   public onZeroEnergyDeath?: () => void;
-  public onRespawnPrefabSelected?: (prefabId: string, respawnPos: { x: number; y: number; z: number }) => void;
+  public onRespawnPrefabSelected?: (prefabId: string, respawnPos?: { x: number; y: number; z: number }) => void;
 
   /**
    * Currently active modal or stage state set by custom control schemes (defaults to immutable "none").
@@ -1311,6 +1311,10 @@ export class Character extends GameObject {
       this.isDying = true;
       (this as any).isAwaitingCharacterSelect = true;
       (this as any).isAwaitingRespawn = true;
+      (this as any).awaitingSpawnConfirmation = true;
+      (this as any).isRespawnLocked = true;
+      (this as any).authoritativeSpawnPos = null;
+      (this as any).spawnEpoch = ((this as any).spawnEpoch || 1) + 1;
       if (this.healthModule) {
         this.healthModule.currentHpProp.set(0, this.properties);
       }
@@ -1342,6 +1346,8 @@ export class Character extends GameObject {
     if (isLocalControlled) {
       this.isDying = true;
       (this as any).isAwaitingCharacterSelect = true;
+      (this as any).isAwaitingRespawn = true;
+      (this as any).awaitingServerSpawnConfirm = true;
       if (this.healthModule) {
         this.healthModule.currentHpProp.set(0, this.properties);
       }
@@ -1380,15 +1386,29 @@ export class Character extends GameObject {
               }
               this.name = persistentHasCustomName && persistentName ? persistentName : `Player ${this.playerNumber || 1}`;
               this.hasCustomName = persistentHasCustomName;
-              this.isDying = false;
-              (this as any).isAwaitingCharacterSelect = false;
-              (this as any)._respawnChosenAtMs = performance.now();
-              this.performRespawn(_arena, explicitPos);
-              this.onRespawnPrefabSelected?.(chosenPrefabId, {
-                x: this.position.x,
-                y: this.position.y,
-                z: this.position.z,
-              });
+
+              if ((this as any)._isInOnlineMode) {
+                // Online mode: keep local position authority revoked until the server confirms spawnPos & spawnEpoch.
+                this.isDying = true;
+                (this as any).isAwaitingCharacterSelect = false;
+                (this as any).isAwaitingRespawn = true;
+                (this as any).awaitingServerSpawnConfirm = true;
+                this.velocity.x = 0;
+                this.velocity.y = 0;
+                if (this.hasVerticalVelocity) this.verticalVelocity = 0;
+                this.onRespawnPrefabSelected?.(chosenPrefabId);
+              } else {
+                this.isDying = false;
+                (this as any).isAwaitingCharacterSelect = false;
+                (this as any).awaitingServerSpawnConfirm = false;
+                (this as any)._respawnChosenAtMs = performance.now();
+                this.performRespawn(_arena, explicitPos);
+                this.onRespawnPrefabSelected?.(chosenPrefabId, {
+                  x: this.position.x,
+                  y: this.position.y,
+                  z: this.position.z,
+                });
+              }
             },
           });
         } catch {
@@ -1396,10 +1416,19 @@ export class Character extends GameObject {
             this.color = persistentColor;
             this.playerColor = persistentColor;
           }
-          this.isDying = false;
-          (this as any).isAwaitingCharacterSelect = false;
-          (this as any)._respawnChosenAtMs = performance.now();
-          this.performRespawn(_arena, explicitPos);
+          if ((this as any)._isInOnlineMode) {
+            this.isDying = true;
+            (this as any).isAwaitingCharacterSelect = false;
+            (this as any).isAwaitingRespawn = true;
+            (this as any).awaitingServerSpawnConfirm = true;
+            this.onRespawnPrefabSelected?.(this.prefabId || "prefab_player");
+          } else {
+            this.isDying = false;
+            (this as any).isAwaitingCharacterSelect = false;
+            (this as any).awaitingServerSpawnConfirm = false;
+            (this as any)._respawnChosenAtMs = performance.now();
+            this.performRespawn(_arena, explicitPos);
+          }
         }
       }, 1200);
       return;

@@ -72,6 +72,7 @@ export interface GhostEntityState {
   locomotionMode?: "walk" | "roll" | "fly";
   isBraking?: boolean;
   isDying?: boolean;
+  spawnEpoch?: number;
   isActivelyFlying?: boolean;
   flightEnabled?: boolean;
   flightWaveVz?: number;

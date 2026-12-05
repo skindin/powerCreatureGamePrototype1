@@ -44,7 +44,7 @@ export class OnlineRoomClient {
   public unacknowledgedDeathRespawnAcks = new Set<string>();
   public unacknowledgedGrappleAcks = new Set<string>();
   public latestGhostSnapshot: GhostSnapshot | null = null;
-  public localPlayers = new Map<string, { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number } }>();
+  public localPlayers = new Map<string, { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number }; spawnEpoch?: number; awaitingSpawnConfirm?: boolean }>();
   public lastServerMessageTime: number = 0;
   public lastSentLaserFiringByPlayer = new Map<string, boolean>();
 
@@ -56,7 +56,8 @@ export class OnlineRoomClient {
     color: string;
     arena?: { width: number; height: number; wallHeight: number; tileGrid: number[][] };
   }) => void;
-  public onPlayerRegistered?: (info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number } }) => void;
+  public onPlayerRegistered?: (info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number }; spawnEpoch?: number }) => void;
+  public onSpawnConfirmed?: (info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos: { x: number; y: number; z?: number }; spawnEpoch: number }) => void;
   public onPlayerRemoved?: (localPlayerId: string) => void;
   public onPlayerLeft?: (charId: string) => void;
   public onSnapshotReceived?: (snapshot: GhostSnapshot) => void;
@@ -233,7 +234,11 @@ export class OnlineRoomClient {
 
             if (Array.isArray(msg.registeredPlayers)) {
               for (const reg of msg.registeredPlayers) {
-                this.localPlayers.set(reg.localPlayerId, reg);
+                this.localPlayers.set(reg.localPlayerId, {
+                  ...reg,
+                  spawnEpoch: reg.spawnEpoch ?? 1,
+                  awaitingSpawnConfirm: false,
+                });
                 this.onPlayerRegistered?.(reg);
               }
             } else {
@@ -243,6 +248,8 @@ export class OnlineRoomClient {
                 playerNumber: this.playerNumber,
                 color: this.assignedColor,
                 name: this.playerName,
+                spawnEpoch: 1,
+                awaitingSpawnConfirm: false,
               };
               this.localPlayers.set("keyboard", defaultReg);
               this.onPlayerRegistered?.(defaultReg);
@@ -261,8 +268,24 @@ export class OnlineRoomClient {
           }
 
           if (msg.type === "player_added") {
-            this.localPlayers.set(msg.localPlayerId, msg);
+            this.localPlayers.set(msg.localPlayerId, {
+              ...msg,
+              spawnEpoch: msg.spawnEpoch ?? 1,
+              awaitingSpawnConfirm: false,
+            });
             this.onPlayerRegistered?.(msg);
+            return;
+          }
+
+          if (msg.type === "spawn_confirmed") {
+            const prev = this.localPlayers.get(msg.localPlayerId);
+            this.localPlayers.set(msg.localPlayerId, {
+              ...(prev || {}),
+              ...msg,
+              spawnEpoch: msg.spawnEpoch ?? ((prev?.spawnEpoch ?? 1) + 1),
+              awaitingSpawnConfirm: false,
+            });
+            this.onSpawnConfirmed?.(msg);
             return;
           }
 
@@ -457,13 +480,20 @@ export class OnlineRoomClient {
     } catch (_) {}
   }
 
+  public markAwaitingSpawnConfirm(localPlayerId: string = "keyboard"): void {
+    const entry = this.localPlayers.get(localPlayerId);
+    if (entry) {
+      entry.awaitingSpawnConfirm = true;
+      entry.spawnPos = undefined;
+    }
+  }
+
   public sendSwitchCharacter(localPlayerId: string, prefabId: string, respawnPos?: { x: number; y: number; z?: number }): void {
     const entry = this.localPlayers.get(localPlayerId);
     if (entry) {
       entry.prefabId = prefabId;
-      if (respawnPos) {
-        entry.spawnPos = { ...respawnPos };
-      }
+      entry.awaitingSpawnConfirm = true;
+      entry.spawnPos = undefined;
     }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     try {
@@ -535,10 +565,14 @@ export class OnlineRoomClient {
 
       // The client must not send any position information until its position has been corrected
       // and it is fully connected and registered with an authoritative spawn position,
-      // and NOT while dead/awaiting authoritative server respawn!
+      // and NOT while dead/awaiting authoritative server spawn confirmation!
       const localReg = this.localPlayers.get(localPlayerId);
-      const isSpawnAligned = Boolean(localReg && localReg.spawnPos);
-      const isAwaitingRespawn = Boolean(character?.isAwaitingRespawn || character?.isDying);
+      const isSpawnAligned = Boolean(localReg && localReg.spawnPos && !localReg.awaitingSpawnConfirm);
+      const isAwaitingRespawn = Boolean(
+        character?.isAwaitingRespawn ||
+        character?.isDying ||
+        (character as any)?.awaitingServerSpawnConfirm
+      );
 
       const isLaserFiringNow = Boolean(character?.laserModule ? (character.laserModule.enabled && character.laserModule.isFiring) : character?.isLaserFiring);
 
@@ -566,6 +600,7 @@ export class OnlineRoomClient {
         id: serverCharId,
         prefabId: character.prefabId || "prefab_player",
         name: packet.playerName,
+        spawnEpoch: (character as any).confirmedSpawnEpoch || localReg?.spawnEpoch || undefined,
         x: Number((character.position?.x ?? 0).toFixed(3)),
         y: Number((character.position?.y ?? 0).toFixed(3)),
         z: Number((character.position?.z ?? 0).toFixed(3)),

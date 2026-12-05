@@ -97,9 +97,16 @@ export class OnlineSessionManager {
       this.gameLoop.playerManager.isOnlineMode = true;
       for (const ch of this.gameLoop.allCharacters) {
         (ch as any)._isInOnlineMode = true;
+        (ch as any).awaitingServerSpawnConfirm = true;
+        (ch as any).confirmedSpawnEpoch = 0;
         if (ch.healthModule && !(ch as any).isServerEntity) {
           ch.healthModule.isServerAuthoritativeOnly = true;
         }
+      }
+      if (this.gameLoop.playerManager.baseCharacter) {
+        (this.gameLoop.playerManager.baseCharacter as any)._isInOnlineMode = true;
+        (this.gameLoop.playerManager.baseCharacter as any).awaitingServerSpawnConfirm = true;
+        (this.gameLoop.playerManager.baseCharacter as any).confirmedSpawnEpoch = 0;
       }
       for (const p of this.gameLoop.playerManager.players.values()) {
         this.client.localPlayers.set(p.id, {
@@ -157,6 +164,7 @@ export class OnlineSessionManager {
     if (this.gameLoop) {
       for (const ch of this.gameLoop.allCharacters) {
         (ch as any)._isInOnlineMode = false;
+        (ch as any).awaitingServerSpawnConfirm = false;
         if (ch.healthModule && !(ch as any).isRemotePlayer) {
           ch.healthModule.isServerAuthoritativeOnly = false;
         }
@@ -208,8 +216,13 @@ export class OnlineSessionManager {
           isAiming: false,
         };
         // The client must not send any position information until its position has been corrected
-        // and it is fully connected and registered with an authoritative spawn position.
-        const isSpawnAligned = this.spawnAlignedPlayerIds.has(p.id);
+        // and it is fully connected and registered with an authoritative spawn position,
+        // and NOT while dead or awaiting server spawn confirmation.
+        const isSpawnAligned =
+          this.spawnAlignedPlayerIds.has(p.id) &&
+          !p.character.isDying &&
+          !(p.character as any).isAwaitingRespawn &&
+          !(p.character as any).awaitingServerSpawnConfirm;
         const charToSend = isSpawnAligned ? p.character : undefined;
         const objsToSend = isSpawnAligned ? this.gameLoop.objects : undefined;
         this.client.sendPlayerInput(p.id, pkt, charToSend, objsToSend);
@@ -251,6 +264,10 @@ export class OnlineSessionManager {
     };
     char.onRespawnPrefabSelected = (prefabId, respawnPos) => {
       if (this.gameLoop?.activeMode === "online" && this.client.status === "connected") {
+        this.spawnAlignedPlayerIds.delete(localPlayerId);
+        (char as any).awaitingServerSpawnConfirm = true;
+        (char as any).isAwaitingRespawn = true;
+        this.client.markAwaitingSpawnConfirm(localPlayerId);
         this.client.sendSwitchCharacter(localPlayerId, prefabId, respawnPos);
       }
     };
@@ -269,6 +286,8 @@ export class OnlineSessionManager {
           this.client.localPlayers.delete("keyboard");
         }
         const existingReg = this.client.localPlayers.get(player.id);
+        this.spawnAlignedPlayerIds.delete(player.id);
+        (player.character as any).awaitingServerSpawnConfirm = true;
         if (existingReg && existingReg.spawnPos) {
           player.character.serverCharId = existingReg.serverCharId;
           player.character.playerNumber = existingReg.playerNumber;
@@ -276,11 +295,16 @@ export class OnlineSessionManager {
           player.character.playerColor = existingReg.color;
           player.color = existingReg.color;
           player.playerNumber = existingReg.playerNumber;
-          this.spawnAlignedPlayerIds.add(player.id);
+          player.character.position.x = existingReg.spawnPos.x;
+          player.character.position.y = existingReg.spawnPos.y;
+          player.character.position.z = existingReg.spawnPos.z ?? 0;
+          player.character.velocity.x = 0;
+          player.character.velocity.y = 0;
+          if (player.character.hasVerticalVelocity) player.character.verticalVelocity = 0;
+          this.client.markAwaitingSpawnConfirm(player.id);
           this.client.sendSwitchCharacter(
             player.id,
-            player.character.prefabId || "prefab_player",
-            existingReg.spawnPos
+            player.character.prefabId || "prefab_player"
           );
         } else {
           this.client.addPlayer(
@@ -297,7 +321,10 @@ export class OnlineSessionManager {
       this.wireCharacterOnlineHooks(player.character, player.id);
       if (this.gameLoop?.activeMode === "online" && this.client.status === "connected") {
         const existingReg = this.client.localPlayers.get(player.id);
-        if (existingReg && existingReg.spawnPos) {
+        if (existingReg) {
+          this.spawnAlignedPlayerIds.delete(player.id);
+          (player.character as any).awaitingServerSpawnConfirm = true;
+          this.client.markAwaitingSpawnConfirm(player.id);
           this.client.sendSwitchCharacter(player.id, prefabId);
         }
       }
@@ -343,6 +370,10 @@ export class OnlineSessionManager {
 
     this.client.onPlayerRegistered = (info) => {
       this.handlePlayerRegistered(info);
+    };
+
+    this.client.onSpawnConfirmed = (info) => {
+      this.handleSpawnConfirmed(info);
     };
 
     this.client.onPlayerRemoved = (localPlayerId: string) => {
@@ -684,7 +715,7 @@ export class OnlineSessionManager {
     return undefined;
   }
 
-  private handlePlayerRegistered(info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; spawnPos?: { x: number; y: number; z?: number } }): void {
+  private handlePlayerRegistered(info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; spawnPos?: { x: number; y: number; z?: number }; spawnEpoch?: number }): void {
     console.log(`🌐 [OnlineSession] Local player ${info.localPlayerId} registered as P${info.playerNumber} (${info.color}, "${info.name}") serverId=${info.serverCharId}`);
     const p = this.gameLoop?.playerManager.players.get(info.localPlayerId);
     const targetChar = p?.character || (info.localPlayerId === "keyboard" ? this.gameLoop?.playerManager.baseCharacter : null);
@@ -712,6 +743,7 @@ export class OnlineSessionManager {
         targetChar.position.x = info.spawnPos.x;
         targetChar.position.y = info.spawnPos.y;
         targetChar.position.z = info.spawnPos.z ?? 0;
+        targetChar.supportingSurfaceHeight = info.spawnPos.z ?? 0;
         targetChar.velocity.x = 0;
         targetChar.velocity.y = 0;
         if (targetChar.hasVerticalVelocity) {
@@ -719,6 +751,9 @@ export class OnlineSessionManager {
         }
         targetChar.isActivelyWalking = false;
         targetChar.isSprinting = false;
+        (targetChar as any).confirmedSpawnEpoch = info.spawnEpoch ?? 1;
+        (targetChar as any).awaitingServerSpawnConfirm = false;
+        (targetChar as any).isAwaitingRespawn = false;
 
         // Also ensure primaryCharacter / baseCharacter stay in sync if separate
         if (this.gameLoop?.primaryCharacter && this.gameLoop.primaryCharacter !== targetChar && info.localPlayerId === "keyboard") {
@@ -727,15 +762,19 @@ export class OnlineSessionManager {
           this.gameLoop.primaryCharacter.position.z = info.spawnPos.z ?? 0;
           this.gameLoop.primaryCharacter.velocity.x = 0;
           this.gameLoop.primaryCharacter.velocity.y = 0;
+          (this.gameLoop.primaryCharacter as any).confirmedSpawnEpoch = info.spawnEpoch ?? 1;
+          (this.gameLoop.primaryCharacter as any).awaitingServerSpawnConfirm = false;
         }
 
         // Local player is now strictly aligned with server-authoritative spawn position!
         this.spawnAlignedPlayerIds.add(info.localPlayerId);
       }
 
-      // Clear any prior interpolator history for this character/id
+      // Clear any prior interpolator & prediction history for this character/id
       this.gameLoop?.interpolator.clearEntity(info.serverCharId);
       this.gameLoop?.interpolator.clearEntity(info.localPlayerId);
+      this.gameLoop?.interpolator.clearEntity(targetChar.id);
+      this.gameLoop?.historyBuffer.clear();
 
       // Release any object falsely carried over from local sandbox
       targetChar.releaseAllGrabs(this.gameLoop?.arena);
@@ -747,6 +786,62 @@ export class OnlineSessionManager {
       p.name = p.character.name;
     }
     this.gameLoop?.playerManager.onPlayersChanged?.();
+  }
+
+  private handleSpawnConfirmed(info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos: { x: number; y: number; z?: number }; spawnEpoch: number }): void {
+    if (!this.gameLoop) return;
+    const p = this.gameLoop.playerManager.players.get(info.localPlayerId);
+    const targetChar = p?.character || (info.localPlayerId === "keyboard" ? this.gameLoop.playerManager.baseCharacter : null);
+    if (!targetChar) return;
+
+    this.wireCharacterOnlineHooks(targetChar, info.localPlayerId);
+    targetChar.serverCharId = info.serverCharId;
+    targetChar.playerNumber = info.playerNumber;
+    targetChar.color = info.color;
+    targetChar.playerColor = info.color;
+
+    targetChar.releaseAllGrabs(this.gameLoop.arena);
+    targetChar.resetTransientControlState();
+    targetChar.position.x = info.spawnPos.x;
+    targetChar.position.y = info.spawnPos.y;
+    targetChar.position.z = info.spawnPos.z ?? 0;
+    targetChar.supportingSurfaceHeight = info.spawnPos.z ?? 0;
+    targetChar.velocity.x = 0;
+    targetChar.velocity.y = 0;
+    if (targetChar.hasVerticalVelocity) {
+      targetChar.verticalVelocity = 0;
+    }
+    targetChar.isClimbing = false;
+    targetChar.standingWall = null;
+    targetChar.isInFlight = false;
+    targetChar.knockbackUntilTime = 0;
+    targetChar.isDying = false;
+    (targetChar as any).isAwaitingCharacterSelect = false;
+    (targetChar as any).isAwaitingRespawn = false;
+    (targetChar as any).awaitingServerSpawnConfirm = false;
+    (targetChar as any).confirmedSpawnEpoch = info.spawnEpoch;
+    (targetChar as any)._respawnChosenAtMs = 0;
+    targetChar.hasDiedAwaitingNewPickup = true;
+    targetChar.resetDynamicValues();
+
+    if (info.localPlayerId === "keyboard" && this.gameLoop.primaryCharacter && this.gameLoop.primaryCharacter !== targetChar) {
+      const prim = this.gameLoop.primaryCharacter;
+      prim.position.x = info.spawnPos.x;
+      prim.position.y = info.spawnPos.y;
+      prim.position.z = info.spawnPos.z ?? 0;
+      prim.velocity.x = 0;
+      prim.velocity.y = 0;
+      prim.isDying = false;
+      (prim as any).isAwaitingRespawn = false;
+      (prim as any).awaitingServerSpawnConfirm = false;
+      (prim as any).confirmedSpawnEpoch = info.spawnEpoch;
+    }
+
+    this.spawnAlignedPlayerIds.add(info.localPlayerId);
+    this.gameLoop.interpolator.clearEntity(info.serverCharId);
+    this.gameLoop.interpolator.clearEntity(info.localPlayerId);
+    this.gameLoop.interpolator.clearEntity(targetChar.id);
+    this.gameLoop.historyBuffer.clear();
   }
 
   private handlePlayerLeft(charId: string): void {
