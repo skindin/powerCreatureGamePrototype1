@@ -1,6 +1,7 @@
 import type { Arena } from "../Arena.js";
 import type { GameObject } from "../GameObject.js";
 import { Character } from "../../character/Character.js";
+import { TelepunchModule } from "../../character/TelepunchModule.js";
 import { GrabIntentArbiter } from "../../character/capabilities/GrabIntentArbiter.js";
 import type { ViewSettings } from "../Renderer.js";
 
@@ -1010,8 +1011,9 @@ export class EntityPass {
 
   /**
    * Renders active Telepunch radiating psychokinetic waves using the Telepath visual language:
-   * wavy violet/fuchsia harmonic ribbons originating at a short focal point in front of the caster,
-   * 3-layer vertical echo ribbons (below, current, above), and outward streaming comet-tail particles.
+   * ease-out radiating wavy violet/fuchsia ribbons originating at a short focal point in front
+   * of the caster, uniform-radius 3-layer cylindrical echo bands (minLayer..maxLayer) connected
+   * by vertical shimmer curtains, and gently dissolving outward comet-tail particles.
    */
   public static drawTelepunchWaves(
     ctx: CanvasRenderingContext2D,
@@ -1036,34 +1038,51 @@ export class EntityPass {
       const charVy = char.visualOffset ? char.visualOffset.y : 0;
       const casterCurX = (charEffPos.x - charVx) * ppu;
       const casterCurY = (charEffPos.y - charVy - charEffPos.z * hoverScale) * ppu;
+      let hasExpiredVisualWave = false;
 
       for (const wave of mod.activeWaves) {
-        const elapsed = nowMs - wave.createdAtMs;
-        if (elapsed < 0 || elapsed >= wave.visualDurationMs) continue;
+        const ageSec = wave.isVisualOnly
+          ? Math.max(0, (nowMs - wave.createdAtMs) * 0.001)
+          : wave.ageSec;
+        const motion = TelepunchModule.evaluateWaveMotion(ageSec, wave.maxTravelDist, wave.waveSpeed);
+        if (ageSec < 0 || ageSec >= motion.totalDurationSec) {
+          if (wave.isVisualOnly) hasExpiredVisualWave = true;
+          continue;
+        }
 
-        const travelT = Math.max(0, Math.min(1, wave.currentDist / Math.max(0.1, wave.maxTravelDist)));
-        const fadeOutStart = wave.durationMs * 0.65;
-        const fadeAlpha = elapsed <= fadeOutStart
-          ? 1.0
-          : Math.max(0, 1.0 - (elapsed - fadeOutStart) / Math.max(40, wave.visualDurationMs - fadeOutStart));
-        const smoothFade = fadeAlpha * fadeAlpha * (3 - 2 * fadeAlpha);
-        if (smoothFade <= 0.01) continue;
+        // Smooth 45ms ignition fade-in and progressive ease-out dissipation starting at 30% active travel
+        const inT = Math.max(0, Math.min(1, ageSec / 0.045));
+        const fadeIn = inT * inT * (3 - 2 * inT);
+        const fadeStartSec = motion.activeDurationSec * 0.30;
+        const fadeFrac =
+          ageSec <= fadeStartSec
+            ? 0
+            : Math.max(
+                0,
+                Math.min(1, (ageSec - fadeStartSec) / Math.max(0.05, motion.totalDurationSec - fadeStartSec))
+              );
+        const fadeOut = Math.pow(1 - fadeFrac, 2.2);
+        const tailSoftFade = Math.pow(1 - fadeFrac, 2.8);
+        const smoothFade = fadeIn * fadeOut;
+        if (smoothFade <= 0.008) continue;
 
         const baseAngle = Math.atan2(wave.dirY, wave.dirX);
         const halfArc = wave.arcHalfRad;
         const ox = wave.originX * ppu;
         const oy = (wave.originY - wave.originZ * hoverScale) * ppu;
-        const frontR = Math.max(4, wave.currentDist * ppu);
+        const frontR = Math.max(4, motion.visualDist * ppu);
+        const widthTaper = 0.45 + 0.55 * smoothFade;
+        const ampSoften = 0.5 + 0.5 * (1 - fadeFrac * 0.7);
 
         ctx.save();
         ctx.lineCap = "round";
         ctx.shadowColor = "rgba(192, 132, 252, 0.85)";
-        ctx.shadowBlur = Math.max(6, 10 * (ppu / 32));
+        ctx.shadowBlur = Math.max(2, 11 * (ppu / 32) * (0.25 + 0.75 * smoothFade));
 
         // 1. Short-duration focal point ignition + caster->origin psychokinetic particle burst
-        if (elapsed < 140) {
-          const ignT = 1.0 - elapsed / 140;
-          const ignAlpha = ignT * smoothFade;
+        if (ageSec < 0.16) {
+          const ignT = 1.0 - ageSec / 0.16;
+          const ignAlpha = ignT * ignT * smoothFade;
           EntityPass.drawWavyAura(
             ctx,
             ox,
@@ -1100,19 +1119,22 @@ export class EntityPass {
           phaseOffset: number,
           alphaScale: number
         ) => {
-          if (radiusPx < 3 || alphaScale <= 0.01) return;
+          if (radiusPx < 3 || alphaScale <= 0.008) return;
           const steps = 28;
           ctx.globalAlpha = smoothFade * alphaScale;
           ctx.strokeStyle = strokeStyle;
-          ctx.lineWidth = lineWidth;
+          ctx.lineWidth = Math.max(0.6, lineWidth);
           ctx.beginPath();
           for (let i = 0; i <= steps; i++) {
             const frac = i / steps;
             const ang = baseAngle - halfArc + frac * (halfArc * 2);
             const endTaper = Math.sin(frac * Math.PI);
             const ripple =
-              Math.sin(frac * Math.PI * 5 + nowSec * 14.0 + wave.seed * 25 + phaseOffset) * 3.2 * ampScale +
-              Math.cos(frac * Math.PI * 9 - nowSec * 10.0 + phaseOffset) * 1.6 * ampScale;
+              Math.sin(frac * Math.PI * 5 + nowSec * 14.0 + wave.seed * 25 + phaseOffset) *
+                3.0 *
+                ampScale *
+                ampSoften +
+              Math.cos(frac * Math.PI * 9 - nowSec * 10.0 + phaseOffset) * 1.5 * ampScale * ampSoften;
             const r = Math.max(2, radiusPx + ripple * endTaper);
             const px = centerX + Math.cos(ang) * r;
             const py = centerY + Math.sin(ang) * r;
@@ -1122,68 +1144,155 @@ export class EntityPass {
           ctx.stroke();
         };
 
-        // 2. Leading + trailing harmonic wavy ribbons on current layer
-        drawWavyArcRibbon(ox, oy, frontR, "#e9d5ff", Math.max(2.0, 2.6 * smoothFade), 1.0, 0, 0.92);
-        drawWavyArcRibbon(ox, oy, frontR * 0.78, "rgba(192, 132, 252, 0.85)", 1.7, 0.85, 1.7, 0.72);
-        drawWavyArcRibbon(ox, oy, frontR * 0.56, "rgba(232, 121, 249, 0.65)", 1.2, 0.7, 3.1, 0.5);
+        // 2. Leading + softly dissolving trailing harmonic wavy ribbons on caster's layer
+        const trailAlphaScale = fadeIn * tailSoftFade;
+        const trailFadeRel = smoothFade > 0.001 ? trailAlphaScale / smoothFade : 0;
+        drawWavyArcRibbon(ox, oy, frontR, "#e9d5ff", 2.6 * widthTaper, 1.0, 0, 0.92);
+        drawWavyArcRibbon(
+          ox,
+          oy,
+          frontR * 0.80,
+          "rgba(192, 132, 252, 0.85)",
+          1.7 * widthTaper,
+          0.85,
+          1.7,
+          0.68 * trailFadeRel
+        );
+        drawWavyArcRibbon(
+          ox,
+          oy,
+          frontR * 0.58,
+          "rgba(232, 121, 249, 0.65)",
+          1.2 * widthTaper,
+          0.7,
+          3.1,
+          0.46 * trailFadeRel
+        );
 
-        // 3. 3-Layer Vertical Echo Ribbons (layer above & layer below)
-        if (hoverScale > 0.001 && wave.verticalLayerSpan >= 1) {
-          const lh = wave.layerHeight || arena?.wallHeight || 1.0;
-          const zAbove = wave.originZ + lh;
-          const oyAbove = (wave.originY - zAbove * hoverScale) * ppu;
-          drawWavyArcRibbon(ox, oyAbove, frontR * 0.94, "rgba(216, 180, 254, 0.75)", 1.5, 0.9, 0.9, 0.45);
+        // 3. True 3-Layer Cylindrical Bands at UNIFORM horizontal radius (frontR = 1.0x)
+        const lh = wave.layerHeight || arena?.wallHeight || 1.0;
+        const minL = wave.minLayer ?? 1;
+        const maxL = wave.maxLayer ?? minL;
+        const origL = wave.originLayer ?? minL;
+        const zBottom = (minL - 1) * lh;
+        const zTop = Math.max(wave.originZ, (maxL - 1) * lh);
 
-          const zBelow = Math.max(0, wave.originZ - lh);
-          if (Math.abs(zBelow - wave.originZ) > 0.05) {
-            const oyBelow = (wave.originY - zBelow * hoverScale) * ppu;
-            drawWavyArcRibbon(ox, oyBelow, frontR * 0.94, "rgba(168, 85, 247, 0.75)", 1.5, 0.9, 2.1, 0.42);
+        if (hoverScale > 0.001) {
+          for (let layer = minL; layer <= maxL; layer++) {
+            if (layer === origL) continue;
+            const zLayer = (layer - 1) * lh;
+            if (Math.abs(zLayer - wave.originZ) <= 0.05) continue;
+            const oyLayer = (wave.originY - zLayer * hoverScale) * ppu;
+            const isUpper = layer > origL;
+            const bandColor = isUpper ? "rgba(216, 180, 254, 0.85)" : "rgba(168, 85, 247, 0.85)";
+            const echoColor = isUpper ? "rgba(216, 180, 254, 0.45)" : "rgba(168, 85, 247, 0.45)";
+            const phase = isUpper ? 0.9 : 2.1;
+            // Leading cylinder ring matches exact frontR (no spherical shrink)
+            drawWavyArcRibbon(ox, oyLayer, frontR, bandColor, 1.65 * widthTaper, 0.85, phase, 0.58);
+            drawWavyArcRibbon(
+              ox,
+              oyLayer,
+              frontR * 0.78,
+              echoColor,
+              1.1 * widthTaper,
+              0.7,
+              phase + 1.4,
+              0.32 * trailFadeRel
+            );
+          }
+
+          // Vertical cylindrical shimmer curtain filaments across the front cylinder wall (minLayer..maxLayer)
+          if (maxL > minL && zTop - zBottom > 0.05) {
+            const filamentCount = 7;
+            const prevBlur = ctx.shadowBlur;
+            ctx.shadowBlur = Math.max(1, prevBlur * 0.55);
+            for (let f = 0; f < filamentCount; f++) {
+              const frac = f / (filamentCount - 1);
+              const ang = baseAngle - halfArc + frac * (halfArc * 2);
+              const swayX = Math.sin(nowSec * 9.0 + f * 1.3 + wave.seed * 19.0) * 1.8 * ampSoften;
+              const px = ox + Math.cos(ang) * frontR + swayX;
+              const groundYPx = wave.originY * ppu + Math.sin(ang) * frontR;
+              const topY = groundYPx - zTop * hoverScale * ppu;
+              const botY = groundYPx - zBottom * hoverScale * ppu;
+              const isEdge = f === 0 || f === filamentCount - 1;
+
+              const grad = ctx.createLinearGradient(px, topY, px, botY);
+              grad.addColorStop(0, "rgba(216, 180, 254, 0)");
+              grad.addColorStop(0.2, "rgba(216, 180, 254, 0.68)");
+              grad.addColorStop(0.5, "rgba(232, 121, 249, 0.78)");
+              grad.addColorStop(0.8, "rgba(168, 85, 247, 0.68)");
+              grad.addColorStop(1, "rgba(168, 85, 247, 0)");
+
+              ctx.globalAlpha = smoothFade * (isEdge ? 0.48 : 0.34);
+              ctx.strokeStyle = grad;
+              ctx.lineWidth = (isEdge ? 1.5 : 1.15) * widthTaper;
+              ctx.beginPath();
+              ctx.moveTo(px, topY);
+              ctx.lineTo(px, botY);
+              ctx.stroke();
+            }
+            ctx.shadowBlur = prevBlur;
           }
         }
 
-        // 4. Outward streaming comet-tail particles radiating through the cone across the active layers
-        const pCount = 18;
+        // 4. Outward streaming comet-tail particles uniformly spanning the 3-layer cylinder
+        const pCount = 20;
+        const tailScale = 1.0 - fadeFrac * 0.65;
         for (let i = 0; i < pCount; i++) {
           const h1 = EntityPass.fract(Math.sin((i + 1) * 17.13 + wave.seed * 89.3) * 43758.5453);
           const h2 = EntityPass.fract(Math.sin((i + 1) * 43.79 + wave.seed * 31.7) * 29431.1923);
           const h3 = EntityPass.fract(Math.sin((i + 1) * 79.37 + wave.seed * 59.1) * 15731.7431);
+          const hZ = EntityPass.fract(Math.sin((i + 1) * 113.51 + wave.seed * 41.9) * 31991.4271);
           const ang = baseAngle + (h1 - 0.5) * 2.0 * halfArc;
-          const uDist = Math.max(0.08, Math.min(1.0, (0.25 + 0.75 * h2) * Math.max(0.2, travelT)));
+          const uDist = Math.max(0.08, Math.min(1.0, 0.22 + 0.78 * h2));
           const rCur = frontR * uDist;
-          const rTail = Math.max(2, rCur - (5 + h3 * 9));
-          const sway = Math.sin(nowSec * 12 + h2 * 10 + i) * 3.0;
+          const tailLen = (4 + h3 * 8) * tailScale;
+          const rTail = Math.max(2, rCur - tailLen);
+          const sway = Math.sin(nowSec * 12 + h2 * 10 + i) * 2.6 * ampSoften;
           const nx = -Math.sin(ang);
           const ny = Math.cos(ang);
-          const layerOffset =
-            hoverScale > 0.001 && wave.verticalLayerSpan >= 1
-              ? (i % 3 === 0 ? 1 : i % 3 === 1 ? 0 : -1) * (wave.layerHeight || 1.0) * 0.55 * hoverScale * ppu
-              : 0;
-          const yBase = oy - layerOffset;
+
+          const pZ =
+            hoverScale > 0.001 && maxL >= minL
+              ? zBottom + hZ * Math.max(0, zTop - zBottom)
+              : wave.originZ;
+          const yBase = (wave.originY - pZ * hoverScale) * ppu;
 
           const hx = ox + Math.cos(ang) * rCur + nx * sway;
           const hy = yBase + Math.sin(ang) * rCur + ny * sway;
           const tx = ox + Math.cos(ang) * rTail + nx * sway * 0.5;
           const ty = yBase + Math.sin(ang) * rTail + ny * sway * 0.5;
-          const pRadius = 1.3 + h3 * 1.5;
+          const pRadius = (1.2 + h3 * 1.4) * (0.55 + 0.45 * smoothFade);
           const color = colors[i % colors.length];
-          const pAlpha = smoothFade * (0.45 + 0.5 * h2);
+          const pAlpha = smoothFade * (0.4 + 0.5 * h2);
 
-          ctx.globalAlpha = pAlpha * 0.5;
-          ctx.strokeStyle = color;
-          ctx.lineWidth = Math.max(1.0, pRadius * 0.9);
-          ctx.beginPath();
-          ctx.moveTo(tx, ty);
-          ctx.lineTo(hx, hy);
-          ctx.stroke();
+          if (tailLen > 1.2) {
+            ctx.globalAlpha = pAlpha * 0.45 * tailScale;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = Math.max(0.8, pRadius * 0.85);
+            ctx.beginPath();
+            ctx.moveTo(tx, ty);
+            ctx.lineTo(hx, hy);
+            ctx.stroke();
+          }
 
           ctx.globalAlpha = pAlpha;
           ctx.fillStyle = color;
           ctx.beginPath();
-          ctx.arc(hx, hy, pRadius, 0, Math.PI * 2);
+          ctx.arc(hx, hy, Math.max(0.6, pRadius), 0, Math.PI * 2);
           ctx.fill();
         }
 
         ctx.restore();
+      }
+
+      if (hasExpiredVisualWave) {
+        mod.activeWaves = mod.activeWaves.filter((w) => {
+          if (!w.isVisualOnly) return true;
+          const age = Math.max(0, (nowMs - w.createdAtMs) * 0.001);
+          const m = TelepunchModule.evaluateWaveMotion(age, w.maxTravelDist, w.waveSpeed);
+          return age < m.totalDurationSec;
+        });
       }
     }
   }

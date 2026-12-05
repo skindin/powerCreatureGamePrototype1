@@ -1018,6 +1018,9 @@ export class BulletManager {
       originY?: number;
       originZ?: number;
       verticalTolerance?: number;
+      minLayer?: number;
+      maxLayer?: number;
+      layerHeight?: number;
       alreadyDeflectedIds?: Set<string>;
     }
   ): number {
@@ -1033,6 +1036,10 @@ export class BulletManager {
     const originY = options?.originY ?? attacker.position.y;
     const originZ = options?.originZ ?? attacker.position.z;
     const verticalTol = options?.verticalTolerance ?? 1.1;
+    const useLayerBounds = options?.minLayer !== undefined && options?.maxLayer !== undefined;
+    const minLayer = options?.minLayer ?? 1;
+    const maxLayer = options?.maxLayer ?? 1;
+    const safeLayerHeight = Math.max(0.01, options?.layerHeight ?? 1.0);
     const alreadyDeflected = options?.alreadyDeflectedIds;
     const focalTol = 0.45;
 
@@ -1044,7 +1051,12 @@ export class BulletManager {
       const dy = b.y - originY;
       const dist = Math.hypot(dx, dy);
       if (dist > radius + 0.35) continue;
-      if (Math.abs(b.z - originZ) > verticalTol) continue;
+      if (useLayerBounds) {
+        const bLayer = Math.floor(Math.max(0, b.z) / safeLayerHeight) + 1;
+        if (bLayer < minLayer || bLayer > maxLayer) continue;
+      } else {
+        if (Math.abs(b.z - originZ) > verticalTol) continue;
+      }
 
       const dotDir = dist > 0.0001 ? (dx * uX + dy * uY) / dist : 1;
       const inCone =

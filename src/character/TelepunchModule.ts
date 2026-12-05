@@ -1,6 +1,7 @@
 import { DynamicProperty } from "../engine/properties/DynamicProperty.js";
 import type { ObjectPropertiesRegistry } from "../engine/properties/DynamicProperty.js";
 import type { Arena } from "../engine/Arena.js";
+import { GameObject } from "../engine/GameObject.js";
 import type { Character } from "./Character.js";
 
 export interface TelepunchModuleOptions {
@@ -40,6 +41,13 @@ export interface ActiveTelepunchWave {
   layerHeight: number;
   verticalLayerSpan: number;
   verticalTolerance: number;
+  originLayer: number;
+  minLayer: number;
+  maxLayer: number;
+  ageSec: number;
+  activeDurationSec: number;
+  fadeTailSec: number;
+  totalDurationSec: number;
   deflectBullets: boolean;
   durationMs: number;
   visualDurationMs: number;
@@ -47,6 +55,16 @@ export interface ActiveTelepunchWave {
   hitEntityIds: Set<string>;
   deflectedBulletIds: Set<string>;
   seed: number;
+}
+
+export interface TelepunchWaveMotionSample {
+  activeDurationSec: number;
+  fadeTailSec: number;
+  totalDurationSec: number;
+  physicsDist: number;
+  visualDist: number;
+  travelT: number;
+  tailT: number;
 }
 
 /**
@@ -157,6 +175,44 @@ export class TelepunchModule {
     return Math.max(0, Math.min(3.0, this.damageMultiplierProp.get(registry)));
   }
 
+  /**
+   * Smoothly evaluates ease-out radial wave kinematics: brisk launch decelerating smoothly
+   * toward maxTravelDist without an abrupt clamp, followed by a gentle fading drift tail.
+   */
+  public static evaluateWaveMotion(
+    ageSec: number,
+    maxTravelDist: number,
+    waveSpeed: number
+  ): TelepunchWaveMotionSample {
+    const safeMaxDist = Math.max(0.01, maxTravelDist);
+    const nominalSec = safeMaxDist / Math.max(1.0, waveSpeed);
+    const activeDurationSec = Math.max(0.14, nominalSec * 1.45);
+    const fadeTailSec = Math.max(0.45, nominalSec * 0.85);
+    const totalDurationSec = activeDurationSec + fadeTailSec;
+
+    const clampedAge = Math.max(0, ageSec);
+    const travelT = Math.max(0, Math.min(1, clampedAge / activeDurationSec));
+    const eased = 1 - Math.pow(1 - travelT, 2.4);
+    const physicsDist = safeMaxDist * eased;
+
+    const tailT =
+      clampedAge <= activeDurationSec
+        ? 0
+        : Math.max(0, Math.min(1, (clampedAge - activeDurationSec) / fadeTailSec));
+    const driftEase = 1 - Math.pow(1 - tailT, 2);
+    const visualDist = physicsDist + safeMaxDist * 0.08 * driftEase;
+
+    return {
+      activeDurationSec,
+      fadeTailSec,
+      totalDurationSec,
+      physicsDist,
+      visualDist,
+      travelT,
+      tailT,
+    };
+  }
+
   public isBlockedByHeldItem(char: Character): boolean {
     return Boolean(
       this.requireEmptyHanded &&
@@ -251,10 +307,17 @@ export class TelepunchModule {
     const originZ = options?.originOverride?.z ?? caster.position.z;
 
     const maxTravelDist = Math.max(0.35, maxRange - startOffset);
-    const layerHeight = arena?.wallHeight ?? 1.0;
+    const layerHeight = Math.max(0.01, arena?.wallHeight ?? 1.0);
+    const originLayer =
+      options?.originOverride?.z !== undefined
+        ? Math.floor(Math.max(0, options.originOverride.z) / layerHeight) + 1
+        : GameObject.getEntityLayer(caster, layerHeight);
+    const minLayer = Math.max(1, originLayer - this.verticalLayerSpan);
+    const maxLayer = originLayer + this.verticalLayerSpan;
     const verticalTolerance = (this.verticalLayerSpan + 0.5) * layerHeight;
-    const durationMs = (maxTravelDist / Math.max(1.0, waveSpeed)) * 1000.0;
-    const visualDurationMs = durationMs + 160;
+    const motion0 = TelepunchModule.evaluateWaveMotion(0, maxTravelDist, waveSpeed);
+    const durationMs = motion0.activeDurationSec * 1000.0;
+    const visualDurationMs = motion0.totalDurationSec * 1000.0;
 
     const wave: ActiveTelepunchWave = {
       id: `tpw-${++this._waveSeq}-${Math.round(now)}`,
@@ -277,6 +340,13 @@ export class TelepunchModule {
       layerHeight,
       verticalLayerSpan: this.verticalLayerSpan,
       verticalTolerance,
+      originLayer,
+      minLayer,
+      maxLayer,
+      ageSec: 0,
+      activeDurationSec: motion0.activeDurationSec,
+      fadeTailSec: motion0.fadeTailSec,
+      totalDurationSec: motion0.totalDurationSec,
       deflectBullets: this.deflectBullets,
       durationMs,
       visualDurationMs,

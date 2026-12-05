@@ -1,6 +1,6 @@
 {
-  "version": 591,
-  "lastSaved": "2026-12-05T20:17:08.477Z",
+  "version": 595,
+  "lastSaved": "2026-12-05T20:20:24.459Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -24809,7 +24809,7 @@
                 "name": "Telepunch (Psychokinetic Wave)",
                 "enabled": true,
                 "trigger": {
-                  "code": "KeyF",
+                  "code": "MouseRight",
                   "requireCleanPress": true
                 },
                 "punchInMovementDirection": false
@@ -25160,7 +25160,7 @@
                 "name": "Telepunch (Psychokinetic Wave)",
                 "enabled": true,
                 "trigger": {
-                  "code": "GamepadB",
+                  "code": "GamepadLB",
                   "requireCleanPress": true
                 },
                 "punchInMovementDirection": false
@@ -25619,9 +25619,9 @@
         "telepunchModule": {
           "enabled": true,
           "startOffset": 0.75,
-          "maxRange": 3.2,
+          "maxRange": 7.5,
           "waveSpeed": 13,
-          "arcAngleDeg": 125,
+          "arcAngleDeg": 100,
           "impactForce": 240,
           "maxPower": 900,
           "frequency": 2,
@@ -25706,7 +25706,7 @@
         },
         "hasFlight": true,
         "flightModule": {
-          "enabled": true,
+          "enabled": false,
           "maxPower": 2800,
           "maxHorizontalSpeed": 9.5,
           "maxAscentSpeed": 6.2,
@@ -27280,7 +27280,7 @@
               "name": "Telepunch (Psychokinetic Wave)",
               "enabled": true,
               "trigger": {
-                "code": "KeyF",
+                "code": "MouseRight",
                 "requireCleanPress": true
               },
               "punchInMovementDirection": false
@@ -27631,7 +27631,7 @@
               "name": "Telepunch (Psychokinetic Wave)",
               "enabled": true,
               "trigger": {
-                "code": "GamepadB",
+                "code": "GamepadLB",
                 "requireCleanPress": true
               },
               "punchInMovementDirection": false

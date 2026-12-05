@@ -1,8 +1,8 @@
 import type { Character } from "../Character.js";
 import type { Arena } from "../../engine/Arena.js";
-import type { GameObject } from "../../engine/GameObject.js";
+import { GameObject } from "../../engine/GameObject.js";
 import type { BulletManager } from "../../engine/bullet/BulletManager.js";
-import type { ActiveTelepunchWave } from "../TelepunchModule.js";
+import { TelepunchModule, type ActiveTelepunchWave } from "../TelepunchModule.js";
 import { getCanonicalEntityId, recordHostileImpulse } from "../../engine/KillAttribution.js";
 
 /**
@@ -61,16 +61,19 @@ export class TelepunchCapability {
     const attackerId = getCanonicalEntityId(char) || char.id || "";
     const remaining: ActiveTelepunchWave[] = [];
 
+    const stepDt = Math.max(0, Math.min(0.1, dt));
+
     for (const wave of mod.activeWaves) {
-      const elapsed = now - wave.createdAtMs;
-      if (elapsed >= wave.visualDurationMs) {
+      wave.ageSec += stepDt;
+      if (wave.ageSec >= wave.totalDurationSec) {
         continue;
       }
 
-      wave.currentDist = Math.min(wave.maxTravelDist, wave.currentDist + wave.waveSpeed * dt);
+      const motion = TelepunchModule.evaluateWaveMotion(wave.ageSec, wave.maxTravelDist, wave.waveSpeed);
+      wave.currentDist = motion.physicsDist;
 
-      if (!wave.isVisualOnly && elapsed <= wave.durationMs + 40) {
-        // 1. 3-Layer Entity Sweep across [z - verticalTolerance .. z + verticalTolerance]
+      if (!wave.isVisualOnly && wave.ageSec <= wave.activeDurationSec + stepDt * 1.5) {
+        // 1. Discrete 3-Layer Cylindrical Entity Sweep (minLayer .. maxLayer)
         for (const entity of entities) {
           if (!entity || entity === char) continue;
           if (entity.isImmovable || (entity as any).isDead || (entity as any).isDying) continue;
@@ -79,7 +82,8 @@ export class TelepunchCapability {
           const eid = entity.id || (entity as any).playerId || "";
           if (!eid || wave.hitEntityIds.has(eid)) continue;
 
-          if (Math.abs(entity.position.z - wave.originZ) > wave.verticalTolerance) continue;
+          const targetLayer = GameObject.getEntityLayer(entity, wave.layerHeight);
+          if (targetLayer < wave.minLayer || targetLayer > wave.maxLayer) continue;
 
           const dx = entity.position.x - wave.originX;
           const dy = entity.position.y - wave.originY;
@@ -88,18 +92,19 @@ export class TelepunchCapability {
 
           if (dist - r > wave.currentDist) continue;
           const forwardDot = dx * wave.dirX + dy * wave.dirY;
-          if (forwardDot < -r * 0.25) continue;
-
-          if (dist > 0.05 && wave.arcHalfRad < Math.PI - 0.01) {
-            const cosAng = Math.max(-1, Math.min(1, forwardDot / dist));
-            const ang = Math.acos(cosAng);
-            const angularAllowance = Math.asin(Math.min(1, r / Math.max(dist, 0.25)));
-            if (ang > wave.arcHalfRad + angularAllowance) continue;
+          if (dist > r + 0.05) {
+            if (forwardDot < -r) continue;
+            if (wave.arcHalfRad < Math.PI - 0.01) {
+              const cosAng = Math.max(-1, Math.min(1, forwardDot / dist));
+              const ang = Math.acos(cosAng);
+              const angularAllowance = Math.asin(Math.min(1, r / Math.max(dist, 0.25)));
+              if (ang > wave.arcHalfRad + angularAllowance) continue;
+            }
           }
 
-          // Arena wall occlusion: block ONLY if a wall between origin and entity rises above BOTH entities
-          if (arena && arena.walls.length > 0 && dist > 0.1) {
-            const topClearZ = Math.max(wave.originZ, entity.position.z) + 0.1;
+          // Arena wall occlusion: only block same-layer ground hits separated by a wall taller than both entities
+          if (wave.originLayer === 1 && targetLayer === 1 && arena && arena.walls.length > 0 && dist > 0.1) {
+            const topClearZ = Math.max(wave.originZ, entity.position.z) + 0.05;
             let blockedByTallWall = false;
             const samples = 4;
             for (let s = 1; s <= samples; s++) {
@@ -119,16 +124,30 @@ export class TelepunchCapability {
 
           wave.hitEntityIds.add(eid);
 
-          // Outward unit vector = normalized blend of 0.45 * wave.dir + 0.55 * radialFromOrigin
+          // Outward unit vector = normalized blend of wave.dir + forward radial vector (never pull backward at focal zone)
           let pX = wave.dirX;
           let pY = wave.dirY;
-          if (dist > 0.05) {
+          const forwardDotFromOrigin = dx * wave.dirX + dy * wave.dirY;
+          if (forwardDotFromOrigin > 0.05 && dist > 0.05) {
             const bx = 0.45 * wave.dirX + 0.55 * (dx / dist);
             const by = 0.45 * wave.dirY + 0.55 * (dy / dist);
             const bMag = Math.hypot(bx, by);
             if (bMag > 0.001) {
               pX = bx / bMag;
               pY = by / bMag;
+            }
+          } else {
+            const cDx = entity.position.x - wave.casterX;
+            const cDy = entity.position.y - wave.casterY;
+            const cDist = Math.hypot(cDx, cDy);
+            if (cDist > 0.05 && cDx * wave.dirX + cDy * wave.dirY > 0.05) {
+              const bx = 0.55 * wave.dirX + 0.45 * (cDx / cDist);
+              const by = 0.55 * wave.dirY + 0.45 * (cDy / cDist);
+              const bMag = Math.hypot(bx, by);
+              if (bMag > 0.001) {
+                pX = bx / bMag;
+                pY = by / bMag;
+              }
             }
           }
 
@@ -212,7 +231,7 @@ export class TelepunchCapability {
           }
         }
 
-        // 2. 3-Layer Bullet Deflection Sweep
+        // 2. 3-Layer Cylindrical Bullet Deflection Sweep
         if (wave.deflectBullets && bulletManager) {
           bulletManager.deflectBulletsInArc(
             char,
@@ -224,6 +243,9 @@ export class TelepunchCapability {
               originY: wave.originY,
               originZ: wave.originZ,
               verticalTolerance: wave.verticalTolerance,
+              minLayer: wave.minLayer,
+              maxLayer: wave.maxLayer,
+              layerHeight: wave.layerHeight,
               alreadyDeflectedIds: wave.deflectedBulletIds,
             }
           );

@@ -401,6 +401,9 @@ export class RemotePlayerNetReconciler {
               originY: wave.originY,
               originZ: wave.originZ,
               verticalTolerance: wave.verticalTolerance,
+              minLayer: wave.minLayer,
+              maxLayer: wave.maxLayer,
+              layerHeight: wave.layerHeight,
               alreadyDeflectedIds: wave.deflectedBulletIds,
             }
           );

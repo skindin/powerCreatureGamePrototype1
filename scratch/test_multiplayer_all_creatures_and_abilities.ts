@@ -97,14 +97,17 @@ async function runTest(): Promise<void> {
   assert(sCharA.locomotionMode === "roll", `Server A locomotionMode is roll (got ${sCharA.locomotionMode})`);
   assert(Boolean(sCharA.rollMovementModule?.enabled), "Server A has RollMovementModule enabled");
   assert(sCharB.prefabId === "prefab_flyer_character", `Server B joined with prefab_flyer_character (got ${sCharB.prefabId})`);
-  assert(Boolean(sCharB.flightModule?.enabled), "Server B has FlightModule enabled");
+  assert(Boolean(sCharB.flightModule), "Server B has FlightModule attached");
   assert(Boolean(sCharB.telekinesisModule?.enabled), "Server B has TelekinesisModule enabled");
 
   await waitUntil(() => Boolean(latestSnapA && latestSnapB), 1500, "initial ghost snapshots");
   const bGhostOnA = latestSnapA!.characters!.find((c) => c.id === clientB.clientId);
   const aGhostOnA = latestSnapA!.characters!.find((c) => c.id === clientA.clientId);
   assert(bGhostOnA?.prefabId === "prefab_flyer_character", "Client A ghost for B carries prefab_flyer_character");
-  assert(bGhostOnA?.flightEnabled === true, "Client A ghost for B carries flightEnabled=true");
+  assert(
+    bGhostOnA?.flightEnabled === Boolean(sCharB.flightModule?.enabled),
+    "Client A ghost for B mirrors configured flightEnabled"
+  );
   assert(
     bGhostOnA?.currentEnergyJoules === undefined && bGhostOnA?.currentStaminaSeconds === undefined,
     "Energy & stamina telemetry for remote player B is stripped (private) on Client A snapshot"
@@ -127,6 +130,9 @@ async function runTest(): Promise<void> {
   }
 
   const initialStaminaB = sCharB.getEnergyBus("bus_main")!.getCurrentStamina(sCharB.properties);
+  if (sCharB.flightModule) {
+    sCharB.flightModule.enabled = true;
+  }
   const localCharB = prefabManager.get("prefab_flyer_character")!.instantiate({ ...sCharB.position }, sim.arena) as Character;
   localCharB.playerId = clientB.clientId!;
   localCharB.position.z = 1.5;
@@ -4802,6 +4808,7 @@ async function runTest(): Promise<void> {
     const { PrefabManager } = await import("../src/engine/prefab/PrefabManager.js");
     const { BulletManager } = await import("../src/engine/bullet/BulletManager.js");
     const { TelepunchCapability } = await import("../src/character/capabilities/TelepunchCapability.js");
+    const { TelepunchModule } = await import("../src/character/TelepunchModule.js");
     const { ClientActionDispatcher } = await import("../src/network/ClientActionDispatcher.js");
     const { serializePrefab, serializeCharacter, applyCharacterConfig } = await import("../src/config/WorldConfig.js");
 
@@ -5041,6 +5048,10 @@ async function runTest(): Promise<void> {
       sCharB.position.x = 12.0;
       sCharB.position.y = 10.0;
       sCharB.position.z = 1.0; // Telepath hovering 1 layer up
+      if (sCharB.flightModule) {
+        sCharB.flightModule.enabled = true;
+        sCharB.flightModule.isActivelyFlying = true;
+      }
       sCharA.position.x = 13.6;
       sCharA.position.y = 9.3;
       sCharA.position.z = 0.0; // Opponent 1 layer below
@@ -5082,6 +5093,8 @@ async function runTest(): Promise<void> {
 
       // Release TK target, inject a server bullet on layer above (z=2.0), and dispatch Telepunch
       sCharB.releaseAllGrabs(sim.arena);
+      sCharB.position.z = 1.0;
+      sCharB.verticalVelocity = 0;
       sim.bulletManager.clear();
       sim.bulletManager.bullets.push({
         id: "srv_bullet_9x4",
@@ -5152,6 +5165,94 @@ async function runTest(): Promise<void> {
           restored.telepunchModule.requireEmptyHanded === true &&
           restored.telepunchModule.deflectBullets === true,
         "9X-5: WorldConfig serialized & restored hasTelepunch and all TelepunchModule fields"
+      );
+    }
+
+    // 9X-6: Discrete 3-layer cylinder uniformity when hovering high inside Layer 2, focal overlap, wall-clock drift resilience, and smooth ease-out deceleration
+    {
+      // 9X-6a: Telepath hovering high in Layer 2 (z=1.82 -> previously failed |0 - 1.82| <= 1.5!) pushes Layer 1, 2, and 3 targets at the SAME outer X=13.8 and spares Layer 4 (z=3.0)
+      const telepath = flyerPrefab.instantiate({ x: 10, y: 10, z: 1.82 }, sim.arena) as Character;
+      const makeRock = (id: string, x: number, y: number, z: number) =>
+        new GameObject({
+          id,
+          name: id,
+          position: { x, y, z },
+          velocity: { x: 0, y: 0 },
+          mass: 1.2,
+          colliderRadius: 0.28,
+          hasRigidbody: true,
+          hasCollider: true,
+          hasVerticalPosition: true,
+          hasGravity: true,
+        });
+
+      const rL1 = makeRock("rock_9x6_l1", 13.8, 10.0, 0.0);
+      const rL2Lo = makeRock("rock_9x6_l2lo", 13.8, 10.0, 1.0);
+      const rL2Hi = makeRock("rock_9x6_l2hi", 13.8, 10.0, 1.92);
+      const rL3Lo = makeRock("rock_9x6_l3lo", 13.8, 10.0, 2.0);
+      const rL3Hi = makeRock("rock_9x6_l3hi", 13.8, 10.0, 2.85);
+      const rL4 = makeRock("rock_9x6_l4", 13.8, 10.0, 3.0);
+
+      // Focal overlap rock on Layer 1 slightly behind focal origin (originX = 10.75, rock at 10.60, radius=0.30)
+      const rFocal = makeRock("rock_9x6_focal", 10.60, 10.0, 0.0);
+      // Distant Layer 1 rock tested under simulated +2000ms wall-clock hitch
+      const rDistant = makeRock("rock_9x6_distant", 14.2, 10.0, 0.0);
+
+      const entities9x6 = [rL1, rL2Lo, rL2Hi, rL3Lo, rL3Hi, rL4, rFocal, rDistant];
+      const tStart = performance.now();
+      const wave = telepath.telepunch({ x: 1, y: 0 }, sim.arena, tStart, { bypassCooldown: true })!;
+      assert(
+        wave.originLayer === 2 && wave.minLayer === 1 && wave.maxLayer === 3,
+        `9X-6a(meta): Hovering at z=1.82 spans discrete 3-layer cylinder L${wave.minLayer}..L${wave.maxLayer} (originLayer=${wave.originLayer})`
+      );
+
+      // Step 25 frames (~0.42s) while injecting +2000ms wall-clock jump to verify dt-driven sweep cannot miss targets
+      for (let step = 1; step <= 25; step++) {
+        TelepunchCapability.actuate(telepath, 1 / 60, entities9x6, sim.arena, null, tStart + 2000 + step * 16.67);
+      }
+
+      assert(
+        rL1.velocity.x > 1.0 &&
+          rL2Lo.velocity.x > 1.0 &&
+          rL2Hi.velocity.x > 1.0 &&
+          rL3Lo.velocity.x > 1.0 &&
+          rL3Hi.velocity.x > 1.0 &&
+          Math.abs(rL4.velocity.x) < 0.001,
+        `9X-6a: Uniform 3-layer cylinder pushed L1 (vx=${rL1.velocity.x.toFixed(2)}), L2 (vx=${rL2Lo.velocity.x.toFixed(2)}/${rL2Hi.velocity.x.toFixed(2)}), L3 (vx=${rL3Lo.velocity.x.toFixed(2)}/${rL3Hi.velocity.x.toFixed(2)}) and spared L4 (vx=${rL4.velocity.x.toFixed(2)})`
+      );
+
+      assert(
+        rFocal.velocity.x > 1.0 && rDistant.velocity.x > 1.0,
+        `9X-6b: Focal-overlap rock (vx=${rFocal.velocity.x.toFixed(2)}) and distant rock under +2000ms clock hitch (vx=${rDistant.velocity.x.toFixed(2)}) both pushed reliably`
+      );
+
+      // 9X-6c: Ease-out deceleration (strictly decreasing radial step deltas), gentle visual tail drift, and clean expiration
+      const m0 = TelepunchModule.evaluateWaveMotion(0.0, 6.75, 13.0);
+      const m1 = TelepunchModule.evaluateWaveMotion(m0.activeDurationSec * 0.25, 6.75, 13.0);
+      const m2 = TelepunchModule.evaluateWaveMotion(m0.activeDurationSec * 0.50, 6.75, 13.0);
+      const m3 = TelepunchModule.evaluateWaveMotion(m0.activeDurationSec * 0.75, 6.75, 13.0);
+      const mEnd = TelepunchModule.evaluateWaveMotion(m0.activeDurationSec, 6.75, 13.0);
+      const mTail = TelepunchModule.evaluateWaveMotion(m0.activeDurationSec + m0.fadeTailSec * 0.5, 6.75, 13.0);
+      const d1 = m1.physicsDist - m0.physicsDist;
+      const d2 = m2.physicsDist - m1.physicsDist;
+      const d3 = m3.physicsDist - m2.physicsDist;
+      const d4 = mEnd.physicsDist - m3.physicsDist;
+
+      // Advance wave to past totalDurationSec and confirm clean cleanup
+      const remainingSteps = Math.ceil((wave.totalDurationSec - wave.ageSec + 0.05) * 60);
+      for (let s = 0; s < remainingSteps; s++) {
+        TelepunchCapability.actuate(telepath, 1 / 60, entities9x6, sim.arena, null, tStart + 3000 + s * 16.67);
+      }
+
+      assert(
+        d1 > d2 &&
+          d2 > d3 &&
+          d3 > d4 &&
+          Math.abs(mEnd.physicsDist - 6.75) < 0.001 &&
+          mTail.physicsDist === mEnd.physicsDist &&
+          mTail.visualDist > mEnd.physicsDist &&
+          telepath.telepunchModule!.activeWaves.length === 0,
+        `9X-6c: Wave eased out smoothly (deltas ${d1.toFixed(2)}>${d2.toFixed(2)}>${d3.toFixed(2)}>${d4.toFixed(2)}), drifted visually in fade tail (${mTail.visualDist.toFixed(2)} > ${mEnd.physicsDist.toFixed(2)}), and cleaned up cleanly`
       );
     }
   }
