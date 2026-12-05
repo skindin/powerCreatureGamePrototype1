@@ -1288,6 +1288,14 @@ export const SkyKestrelControlBlocks: ControlBlock[] = [
     faceHeldObject: true,
   },
   {
+    type: "telepunch",
+    id: "block-kestrel-telepunch",
+    name: "Telepunch (Psychokinetic Wave)",
+    enabled: true,
+    trigger: { code: "KeyF", requireCleanPress: true },
+    punchInMovementDirection: false,
+  },
+  {
     type: "itemInteraction",
     id: "block-kestrel-items",
     name: "Item Interaction",
@@ -1318,14 +1326,6 @@ export const SkyKestrelControlBlocks: ControlBlock[] = [
     arcModulation: { source: "mouseDeltaY", autoCursorLock: true, sensitivity: 0.005 },
     enableProximityCancel: true,
     cancelRadius: 1.5,
-  },
-  {
-    type: "melee",
-    id: "block-kestrel-melee",
-    name: "Melee Combat",
-    enabled: true,
-    punch: { code: "KeyF", requireCleanPress: true },
-    punchInMovementDirection: false,
   },
   {
     type: "facing",
@@ -1396,6 +1396,14 @@ export const SkyKestrelGamepadControlBlocks: ControlBlock[] = [
     faceHeldObject: true,
   },
   {
+    type: "telepunch",
+    id: "block-kestrel-telepunch-gp",
+    name: "Telepunch (Psychokinetic Wave)",
+    enabled: true,
+    trigger: { code: "GamepadB", requireCleanPress: true },
+    punchInMovementDirection: false,
+  },
+  {
     type: "itemInteraction",
     id: "block-kestrel-items-gp",
     name: "Item Interaction",
@@ -1427,14 +1435,6 @@ export const SkyKestrelGamepadControlBlocks: ControlBlock[] = [
     arcModulation: { source: "none", autoCursorLock: false, sensitivity: 0.005 },
     enableProximityCancel: true,
     cancelRadius: 1.5,
-  },
-  {
-    type: "melee",
-    id: "block-kestrel-melee-gp",
-    name: "Melee Combat",
-    enabled: true,
-    punch: { code: "GamepadB", requireCleanPress: true },
-    punchInMovementDirection: false,
   },
   {
     type: "facing",

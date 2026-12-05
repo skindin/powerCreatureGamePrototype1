@@ -25,6 +25,7 @@ import type {
   TelekinesisControlBlock,
   GrappleControlBlock,
   MeleeControlBlock,
+  TelepunchControlBlock,
   LaserControlBlock,
   ThrowControlBlock,
   ItemInteractionControlBlock,
@@ -2569,6 +2570,31 @@ export class ControlsInspector {
         `;
       }
 
+      case "telepunch": {
+        const b = block as TelepunchControlBlock;
+        b.trigger = b.trigger || { code: this.activeTab === "gamepad" ? "GamepadB" : "KeyF" };
+        const punchInMoveDir = Boolean(b.punchInMovementDirection);
+        return `
+          <div style="display: flex; flex-direction: column; gap: 10px;">
+            <div style="display: flex; gap: 16px; align-items: start; flex-wrap: wrap;">
+              <div>
+                ${this.renderInputSlot(b.id, "trigger", b.trigger, "Telepunch Wave Trigger")}
+              </div>
+              <div style="font-size: 0.68rem; color: #64748b; padding-top: 14px;">
+                ${punchInMoveDir
+                  ? "Radiates a 3-layer psychokinetic wave from a short focal point in the latest movement direction."
+                  : "Radiates a 3-layer psychokinetic wave from a short focal point toward the aim cursor."}
+              </div>
+            </div>
+            <label style="display: flex; align-items: center; gap: 6px; font-size: 0.72rem; color: #cbd5e1; cursor: pointer;">
+              <input type="checkbox" class="telepunch-punch-in-move-dir" data-block-id="${b.id}" ${punchInMoveDir ? "checked" : ""} />
+              <span>Emit in latest movement direction (instead of cursor)</span>
+            </label>
+            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Telepunch Aim Mode")}
+          </div>
+        `;
+      }
+
       case "vomit": {
         const b = block as VomitControlBlock;
         const isGp = this.activeTab === "gamepad";
@@ -3510,6 +3536,7 @@ export class ControlsInspector {
               <option value="itemInteraction">+ Item Interaction (Pickup, Drop, Swap, Eat)</option>
               <option value="throw">+ Throwing & Ballistics</option>
               <option value="melee">+ Melee Combat</option>
+              <option value="telepunch">+ Telepunch (Psychokinetic Wave)</option>
               <option value="vomit">+ Projectile Vomit</option>
               <option value="laser">+ Laser Beam</option>
               <option value="facing">+ Heading / Facing Angle</option>
@@ -3545,6 +3572,7 @@ export class ControlsInspector {
             itemInteraction: "📦",
             throw: "🏹",
             melee: "🥊",
+            telepunch: "🔮",
             vomit: "🤮",
             laser: "⚡",
             facing: "🎯",
@@ -4487,6 +4515,22 @@ export class ControlsInspector {
               punch: { code: "KeyF" },
               punchInMovementDirection: false,
             });
+          } else if (type === "telepunch") {
+            rawBlocks.push(isGamepad ? {
+              type: "telepunch",
+              id: newId,
+              name: "Telepunch (Psychokinetic Wave)",
+              enabled: true,
+              trigger: { code: "GamepadB", requireCleanPress: true },
+              punchInMovementDirection: false,
+            } : {
+              type: "telepunch",
+              id: newId,
+              name: "Telepunch (Psychokinetic Wave)",
+              enabled: true,
+              trigger: { code: "KeyF", requireCleanPress: true },
+              punchInMovementDirection: false,
+            });
           } else if (type === "vomit") {
             rawBlocks.push(isGamepad ? {
               type: "vomit",
@@ -4847,6 +4891,18 @@ export class ControlsInspector {
         chk.addEventListener("change", (e) => {
           const bId = (chk as HTMLElement).dataset.blockId;
           const blk = blocks.find((b) => b.id === bId) as MeleeControlBlock | undefined;
+          if (blk) {
+            blk.punchInMovementDirection = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      root.querySelectorAll(".telepunch-punch-in-move-dir").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const blk = blocks.find((b) => b.id === bId) as TelepunchControlBlock | undefined;
           if (blk) {
             blk.punchInMovementDirection = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();

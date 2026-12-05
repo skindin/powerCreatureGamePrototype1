@@ -9,6 +9,7 @@ import type {
   TelekinesisControlBlock,
   GrappleControlBlock,
   MeleeControlBlock,
+  TelepunchControlBlock,
   VomitControlBlock,
   LaserControlBlock,
   ThrowControlBlock,
@@ -276,6 +277,7 @@ export class ModularBlockEvaluator {
     let isLaserAiming = false;
     let isLaserFiring = false;
     let isMeleeRequested = false;
+    let isTelepunchRequested = false;
     let isVomitAiming = false;
     let isVomitRequested = false;
     let isAimingTrajectory = false;
@@ -907,6 +909,7 @@ export class ModularBlockEvaluator {
     // Resolve controller manual aim mode (Raw Vector vs Cursor) and per-module contextual overrides
     const grappleBlockForMode = blocks.find((blk) => blk.enabled && blk.type === "grapple") as GrappleControlBlock | undefined;
     const meleeBlockForMode = blocks.find((blk) => blk.enabled && blk.type === "melee") as MeleeControlBlock | undefined;
+    const telepunchBlockForMode = blocks.find((blk) => blk.enabled && blk.type === "telepunch") as TelepunchControlBlock | undefined;
     const facingBlockForMode = blocks.find((blk) => blk.enabled && blk.type === "facing") as FacingControlBlock | undefined;
 
     const rawDefaultAimMode: ControllerAimInputMode = cursorControlBlock?.defaultAimMode ?? "rawVector";
@@ -953,6 +956,15 @@ export class ModularBlockEvaluator {
       !isLaserFiring &&
       !isVomitAiming &&
       isSlotActive(meleeBlockForMode.punch, "down", false, meleeBlockForMode.id, "check")
+    );
+    const isTelepunchPreEval = Boolean(
+      telepunchBlockForMode &&
+      char.telepunchModule?.enabled &&
+      !char.telepunchModule.isBlockedByHeldItem(char) &&
+      !isLaserAiming &&
+      !isLaserFiring &&
+      !isVomitAiming &&
+      isSlotActive(telepunchBlockForMode.trigger ?? (execCtx.gamepadStates ? { code: "GamepadB" } : { code: "KeyF" }), "down", false, telepunchBlockForMode.id, "check")
     );
     const isTkHoldingObjNow = Boolean(char.telekineticTarget && !char.heldObject && !char.grappledTarget);
     const isHoldingGunForAimPreEval = Boolean(
@@ -1028,6 +1040,10 @@ export class ModularBlockEvaluator {
         activeModeOverride = meleeBlockForMode?.aimInputModeOverride ?? "inherit";
         activeCursorPresetId = meleeBlockForMode?.cursorPresetId;
         activeRawVectorPresetId = meleeBlockForMode?.rawVectorPresetId;
+      } else if (isTelepunchPreEval) {
+        activeModeOverride = telepunchBlockForMode?.aimInputModeOverride ?? "inherit";
+        activeCursorPresetId = telepunchBlockForMode?.cursorPresetId;
+        activeRawVectorPresetId = telepunchBlockForMode?.rawVectorPresetId;
       } else {
         const itemOv = itemBlockForTk?.aimInputModeOverride ?? "inherit";
         activeModeOverride = itemOv !== "inherit" ? itemOv : (facingBlockForMode?.aimInputModeOverride ?? "inherit");
@@ -2290,7 +2306,6 @@ export class ModularBlockEvaluator {
           if (
             !char.meleeModule ||
             !char.meleeModule.enabled ||
-            char.meleeModule.isBlockedByHeldItem(char) ||
             isLaserAiming ||
             isLaserFiring ||
             isVomitAiming ||
@@ -2302,6 +2317,28 @@ export class ModularBlockEvaluator {
           if (isSlotActive(b.punch, "down", true, b.id, "melee.punch")) {
             isMeleeRequested = true;
             claimSlot(b.punch, b.id, "melee.punch", true);
+          }
+          break;
+        }
+
+        case "telepunch": {
+          const b = block as TelepunchControlBlock;
+          if (
+            !char.telepunchModule ||
+            !char.telepunchModule.enabled ||
+            char.telepunchModule.isBlockedByHeldItem(char) ||
+            isLaserAiming ||
+            isLaserFiring ||
+            isVomitAiming ||
+            (char as any).isChargingVomit ||
+            isVomitRequested
+          ) {
+            break;
+          }
+          const slot = b.trigger ?? (execCtx.gamepadStates ? { code: "GamepadB", requireCleanPress: true } : { code: "KeyF", requireCleanPress: true });
+          if (isSlotActive(slot, "down", true, b.id, "telepunch.fire")) {
+            isTelepunchRequested = true;
+            claimSlot(slot, b.id, "telepunch.fire", true);
           }
           break;
         }
@@ -3951,6 +3988,7 @@ export class ModularBlockEvaluator {
               : null;
           if (execCtx.gamepadStates) {
             const meleeBlkFacing = blocks.find((blk) => blk.enabled && blk.type === "melee") as MeleeControlBlock | undefined;
+            const tpBlkFacing = blocks.find((blk) => blk.enabled && blk.type === "telepunch") as TelepunchControlBlock | undefined;
             const canFaceAimOnGamepad = Boolean(
               isLaserAiming ||
               isLaserFiring ||
@@ -3960,7 +3998,8 @@ export class ModularBlockEvaluator {
               isGunAimFiring ||
               isFireWeaponDownPreEval ||
               char.isChargingShove ||
-              ((isMeleeRequested || isMeleePreEval) && !meleeBlkFacing?.punchInMovementDirection)
+              ((isMeleeRequested || isMeleePreEval) && !meleeBlkFacing?.punchInMovementDirection) ||
+              ((isTelepunchRequested || isTelepunchPreEval) && !tpBlkFacing?.punchInMovementDirection)
             );
             if (canFaceAimOnGamepad && effectiveAimMode === "rawVector" && rawAimProj.deflected) {
               char.facingAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
@@ -4094,6 +4133,7 @@ export class ModularBlockEvaluator {
     char.isLaserAiming = isLaserAiming;
     char.isLaserFiring = isLaserFiring;
     char.isMeleeRequested = isMeleeRequested;
+    char.isTelepunchRequested = isTelepunchRequested;
     char.isVomitAiming = isVomitAiming;
     char.isVomitRequested = isVomitRequested;
     if (wasVomitAiming && !isVomitAiming && !isVomitRequested && !isAimingTrajectory) {
@@ -4126,6 +4166,8 @@ export class ModularBlockEvaluator {
     const activeFacingBlock = blocks.find((blk) => blk.enabled && blk.type === "facing") as FacingControlBlock | undefined;
     const activeMeleeBlock = blocks.find((blk) => blk.enabled && blk.type === "melee") as MeleeControlBlock | undefined;
     const meleePunchInMovementDir = Boolean(activeMeleeBlock?.punchInMovementDirection);
+    const activeTelepunchBlock = blocks.find((blk) => blk.enabled && blk.type === "telepunch") as TelepunchControlBlock | undefined;
+    const telepunchInMovementDir = Boolean(activeTelepunchBlock?.punchInMovementDirection);
     const canFaceAimPost = Boolean(
       !execCtx.gamepadStates ||
       isLaserAiming ||
@@ -4134,7 +4176,8 @@ export class ModularBlockEvaluator {
       isAimingTrajectory ||
       isGunAimFiring ||
       char.isChargingShove ||
-      (isMeleeRequested && !meleePunchInMovementDir)
+      (isMeleeRequested && !meleePunchInMovementDir) ||
+      (isTelepunchRequested && !telepunchInMovementDir)
     );
     const isMouseWorldFacingMode = Boolean(
       activeFacingBlock?.mode === "mouseWorldPos" &&
@@ -4153,6 +4196,7 @@ export class ModularBlockEvaluator {
       isLaserFiring ||
       isVomitAiming ||
       (isMeleeRequested && !meleePunchInMovementDir) ||
+      (isTelepunchRequested && !telepunchInMovementDir) ||
       isAimingTrajectory ||
       char.isChargingShove ||
       isSteerCursorActive ||
@@ -4184,8 +4228,7 @@ export class ModularBlockEvaluator {
     }
 
     if (
-      isMeleeRequested &&
-      meleePunchInMovementDir &&
+      ((isMeleeRequested && meleePunchInMovementDir) || (isTelepunchRequested && telepunchInMovementDir)) &&
       !isLaserAiming &&
       !isLaserFiring &&
       !isVomitAiming &&
@@ -4197,10 +4240,19 @@ export class ModularBlockEvaluator {
       char.facingAngle = latestMovePunchAngle;
     }
 
-    // Face toward aim target if aiming trajectory, laser, vomit, melee, gun, or charging shove:
+    // Face toward aim target if aiming trajectory, laser, vomit, melee, telepunch, gun, or charging shove:
     // In Cursor Mode (or Mouse/Keyboard): character faces towards cursor.
     // In Raw Direction Mode on Gamepad: character strictly maintains stick-directed facing angle.
-    if (isLaserAiming || isLaserFiring || isVomitAiming || (isMeleeRequested && !meleePunchInMovementDir) || isAimingTrajectory || isGunAimFiring || char.isChargingShove) {
+    if (
+      isLaserAiming ||
+      isLaserFiring ||
+      isVomitAiming ||
+      (isMeleeRequested && !meleePunchInMovementDir) ||
+      (isTelepunchRequested && !telepunchInMovementDir) ||
+      isAimingTrajectory ||
+      isGunAimFiring ||
+      char.isChargingShove
+    ) {
       if (isGunAimFiring && !char.telekineticTarget) {
         if (gunAimFacingAngle !== null) {
           char.facingAngle = gunAimFacingAngle;
@@ -4469,6 +4521,23 @@ export class ModularBlockEvaluator {
       meleeAimDirY = meleeDy / meleeDist;
     }
 
+    let telepunchAimDirX = meleeAimDirX;
+    let telepunchAimDirY = meleeAimDirY;
+    if (telepunchInMovementDir) {
+      telepunchAimDirX = Math.cos(latestMovePunchAngle);
+      telepunchAimDirY = Math.sin(latestMovePunchAngle);
+    } else if (isRawDirectionMode) {
+      const rawAngle = char.facingAngle ?? 0;
+      telepunchAimDirX = Math.cos(rawAngle);
+      telepunchAimDirY = Math.sin(rawAngle);
+    } else {
+      const tpDx = finalAimPos.x - char.position.x;
+      const tpDy = finalAimPos.y - char.position.y;
+      const tpDist = Math.hypot(tpDx, tpDy) || 1;
+      telepunchAimDirX = tpDx / tpDist;
+      telepunchAimDirY = tpDy / tpDist;
+    }
+
     if (isDrop || isThrow || isSwap || (!char.heldObject && !char.grappledTarget && !char.telekineticTarget)) {
       (char as any)._isConsumeToggledOn = false;
       (char as any)._toggledConsumeItemId = null;
@@ -4510,6 +4579,9 @@ export class ModularBlockEvaluator {
       meleeAimDirY,
       meleeAimX,
       meleeAimY,
+      isTelepunchRequested,
+      telepunchAimDirX,
+      telepunchAimDirY,
       aimX: preExitThrowAimPos ? preExitThrowAimPos.x : finalAimPos.x,
       aimY: preExitThrowAimPos ? preExitThrowAimPos.y : finalAimPos.y,
       isAiming,

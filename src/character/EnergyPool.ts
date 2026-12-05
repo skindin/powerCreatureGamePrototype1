@@ -51,6 +51,7 @@ export const ABILITY_METADATA: Record<string, { name: string; color: string }> =
   vomit: { name: "🤮", color: "#84cc16" },
   flight: { name: "🦅", color: "#38bdf8" },
   telekinesis: { name: "🔮", color: "#a855f7" },
+  telepunch: { name: "🔮", color: "#c084fc" },
 };
 
 /**

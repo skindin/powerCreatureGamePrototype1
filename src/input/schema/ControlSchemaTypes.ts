@@ -412,6 +412,15 @@ export interface MeleeControlBlock extends ControlBlockBase {
   rawVectorPresetId?: string;
 }
 
+export interface TelepunchControlBlock extends ControlBlockBase {
+  type: "telepunch";
+  trigger?: BlockInputSlot;
+  punchInMovementDirection?: boolean;
+  aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
+}
+
 export interface VomitControlBlock extends ControlBlockBase {
   type: "vomit";
   mode?: ThrowBlockMode;          // Defaults to "holdAndRelease"
@@ -609,6 +618,7 @@ export type ControlBlock =
   | TelekinesisControlBlock
   | GrappleControlBlock
   | MeleeControlBlock
+  | TelepunchControlBlock
   | VomitControlBlock
   | LaserControlBlock
   | ThrowControlBlock

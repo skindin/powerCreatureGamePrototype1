@@ -32,6 +32,7 @@ import { ZeroEnergyDeathModule } from "../../character/ZeroEnergyDeathModule.js"
 import { FlightModule } from "../../character/FlightModule.js";
 import { TelekinesisModule } from "../../character/TelekinesisModule.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
+import { TelepunchModule } from "../../character/TelepunchModule.js";
 import type { DevPanel } from "../DevPanel.js";
 import type { GameObject } from "../../engine/GameObject.js";
 
@@ -126,11 +127,19 @@ export class EntityModuleLifecycle {
       case "melee":
         if (char?.meleeModule) char.meleeModule.enabled = !char.meleeModule.enabled;
         break;
+      case "telepunch":
+        if (char?.telepunchModule) char.telepunchModule.enabled = !char.telepunchModule.enabled;
+        break;
       case "locomotionStance":
         if (char?.locomotionStanceModule) char.locomotionStanceModule.enabled = !char.locomotionStanceModule.enabled;
         break;
       case "energyGrowth":
-        if (char?.energyGrowthModule) char.energyGrowthModule.enabled = !char.energyGrowthModule.enabled;
+        if (char?.energyGrowthModule) {
+          char.energyGrowthModule.enabled = !char.energyGrowthModule.enabled;
+          if (!char.energyGrowthModule.enabled) {
+            char.energyGrowthModule.restoreBaseValues(char);
+          }
+        }
         break;
       case "vomit":
         if (char?.vomitModule) char.vomitModule.enabled = !char.vomitModule.enabled;
@@ -287,6 +296,11 @@ export class EntityModuleLifecycle {
           (e as Character).meleeModule = null;
         }
         break;
+      case "telepunch":
+        if (e instanceof Character) {
+          (e as Character).telepunchModule = null;
+        }
+        break;
       case "locomotionStance":
         if (e instanceof Character) {
           (e as Character).locomotionStanceModule = null;
@@ -294,7 +308,9 @@ export class EntityModuleLifecycle {
         break;
       case "energyGrowth":
         if (e instanceof Character) {
-          (e as Character).energyGrowthModule = null;
+          const char = e as Character;
+          char.energyGrowthModule?.restoreBaseValues(char);
+          char.energyGrowthModule = null;
         }
         break;
       case "vomit":
@@ -500,6 +516,13 @@ export class EntityModuleLifecycle {
           (e as Character).meleeModule = new MeleeModule();
         }
         break;
+      case "telepunch":
+        if (e instanceof Character) {
+          const tp = new TelepunchModule();
+          (e as Character).telepunchModule = tp;
+          tp.registerProperties(e.properties);
+        }
+        break;
       case "locomotionStance":
         if (e instanceof Character) {
           (e as Character).locomotionStanceModule = new LocomotionStanceModule({
@@ -570,6 +593,7 @@ export class EntityModuleLifecycle {
     "health",
     "laser",
     "melee",
+    "telepunch",
     "consume",
     "consumable",
     "gun",
@@ -941,18 +965,33 @@ export class EntityModuleLifecycle {
             if (srcChar.meleeModule.widthProp && destChar.meleeModule.widthProp) {
               destChar.meleeModule.widthProp.set(srcChar.meleeModule.widthProp.get(src.properties), dest.properties);
             }
-            if (srcChar.meleeModule.pulseArcDegProp && destChar.meleeModule.pulseArcDegProp) {
-              destChar.meleeModule.pulseArcDegProp.set(srcChar.meleeModule.pulseArcDegProp.get(src.properties), dest.properties);
-            }
-            if (srcChar.meleeModule.damageMultiplierProp && destChar.meleeModule.damageMultiplierProp) {
-              destChar.meleeModule.damageMultiplierProp.set(srcChar.meleeModule.damageMultiplierProp.get(src.properties), dest.properties);
-            }
-            destChar.meleeModule.attackStyle = srcChar.meleeModule.attackStyle;
-            destChar.meleeModule.requireEmptyHanded = srcChar.meleeModule.requireEmptyHanded;
-            destChar.meleeModule.deflectBullets = srcChar.meleeModule.deflectBullets;
             destChar.meleeModule.allowPartialPower = srcChar.meleeModule.allowPartialPower;
           } else {
             destChar.meleeModule = null;
+          }
+        }
+        break;
+
+      case "telepunch":
+        if (destChar) {
+          if (srcChar?.telepunchModule) {
+            if (!destChar.telepunchModule) destChar.telepunchModule = new TelepunchModule();
+            destChar.telepunchModule.enabled = srcChar.telepunchModule.enabled;
+            destChar.telepunchModule.startOffsetProp.set(srcChar.telepunchModule.startOffsetProp.get(src.properties), dest.properties);
+            destChar.telepunchModule.maxRangeProp.set(srcChar.telepunchModule.maxRangeProp.get(src.properties), dest.properties);
+            destChar.telepunchModule.waveSpeedProp.set(srcChar.telepunchModule.waveSpeedProp.get(src.properties), dest.properties);
+            destChar.telepunchModule.arcAngleDegProp.set(srcChar.telepunchModule.arcAngleDegProp.get(src.properties), dest.properties);
+            destChar.telepunchModule.impactForceProp.set(srcChar.telepunchModule.impactForceProp.get(src.properties), dest.properties);
+            destChar.telepunchModule.maxPowerProp.set(srcChar.telepunchModule.maxPowerProp.get(src.properties), dest.properties);
+            destChar.telepunchModule.frequencyProp.set(srcChar.telepunchModule.frequencyProp.get(src.properties), dest.properties);
+            destChar.telepunchModule.damageMultiplierProp.set(srcChar.telepunchModule.damageMultiplierProp.get(src.properties), dest.properties);
+            destChar.telepunchModule.verticalLayerSpan = srcChar.telepunchModule.verticalLayerSpan;
+            destChar.telepunchModule.requireEmptyHanded = srcChar.telepunchModule.requireEmptyHanded;
+            destChar.telepunchModule.deflectBullets = srcChar.telepunchModule.deflectBullets;
+            destChar.telepunchModule.allowPartialPower = srcChar.telepunchModule.allowPartialPower;
+            destChar.telepunchModule.registerProperties(destChar.properties);
+          } else {
+            destChar.telepunchModule = null;
           }
         }
         break;
@@ -1083,8 +1122,13 @@ export class EntityModuleLifecycle {
       case "energyGrowth":
         if (destChar) {
           if (srcChar?.energyGrowthModule) {
-            destChar.energyGrowthModule = new EnergyGrowthModule(srcChar.energyGrowthModule.toConfig());
+            if (destChar.energyGrowthModule) {
+              destChar.energyGrowthModule.copyConfigFrom(srcChar.energyGrowthModule);
+            } else {
+              destChar.energyGrowthModule = new EnergyGrowthModule(srcChar.energyGrowthModule.toConfig());
+            }
           } else {
+            destChar.energyGrowthModule?.restoreBaseValues(destChar);
             destChar.energyGrowthModule = null;
           }
         }

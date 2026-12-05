@@ -1277,17 +1277,29 @@ export class DevPanel {
         for (const k of keys) {
           const baseVal = e.energyGrowthModule.baseValues[k];
           if (baseVal === undefined || !Number.isFinite(baseVal)) continue;
-          prefab.archetype.energyGrowthModule.baseValues[k] = baseVal;
+          delete prefab.archetype.energyGrowthModule.baseValues[k];
           delete prefab.archetype.energyGrowthModule.lastAppliedValues[k];
           if (k === "mass") {
             prefab.archetype.mass = baseVal;
+            prefab.archetype.rigidbodyModule?.massProp.set(baseVal, prefab.archetype.properties);
           } else if (k === "colliderRadius") {
             prefab.archetype.colliderRadius = baseVal;
-            if (prefab.archetype.colliderModule) prefab.archetype.colliderModule.radius = baseVal;
+            if (prefab.archetype.colliderModule) {
+              prefab.archetype.colliderModule.radius = baseVal;
+              prefab.archetype.colliderModule.radiusProp.set(baseVal, prefab.archetype.properties);
+            }
+          } else if (k === "pickupReach" || k === "pickup.pickupReach") {
+            prefab.archetype.pickupModule?.pickupReachProp.set(baseVal, prefab.archetype.properties);
+          } else if (k === "grappleReach" || k === "grapple.grappleReach") {
+            prefab.archetype.grappleModule?.grappleReachProp.set(baseVal, prefab.archetype.properties);
           } else {
             archPropMap.get(k)?.applyValue(prefab.archetype, baseVal);
           }
         }
+      } else if (prefab.archetype.energyPool) {
+        const startFrac = prefab.archetype.energyGrowthModule.getStartingEnergyFraction();
+        const maxE = prefab.archetype.energyPool.getMaxEnergy(prefab.archetype.properties);
+        prefab.archetype.energyPool.currentEnergyProp.set(startFrac * maxE, prefab.archetype.properties);
       }
       EnergyGrowthCapability.tick(e);
     }
@@ -1317,8 +1329,8 @@ export class DevPanel {
       }
     }
 
-    // 3. Persist updated prefab to project
-    await DevConfigPersistence.savePrefab(this, prefab);
+    // 3. Persist updated prefab to project without re-syncing unrelated modules
+    await DevConfigPersistence.savePrefab(this, prefab, { skipLiveSync: true });
     this.renderEntityModules();
     this.renderScenePrefabs();
   }

@@ -92,19 +92,46 @@ export class DevConfigPersistence {
       const allChars = getAllCharacters ? getAllCharacters() : [char];
       let valueForPrefab = value;
       if (playerPrefab) {
-        if (!char.energyGrowthModule || !char.energyGrowthModule.enabled) {
+        if (!char.energyGrowthModule) {
           EntityModuleLifecycle.syncAllModules(char, playerPrefab.archetype);
         }
         if (playerPrefab.archetype instanceof Character) {
-          valueForPrefab = EnergyGrowthModule.syncSavedPropertyToGrowthBase(
-            char,
-            playerPrefab.archetype,
-            canonicalPath,
-            value,
-            allChars
-          );
+          if (
+            canonicalPath === "energyPool.currentEnergy" &&
+            char.energyGrowthModule?.enabled &&
+            playerPrefab.archetype.energyGrowthModule
+          ) {
+            const newStartMult = char.energyGrowthModule.computeScaleMultiplierForEnergy(char, value);
+            char.energyGrowthModule.startingScaleMultiplier = newStartMult;
+            playerPrefab.archetype.energyGrowthModule.startingScaleMultiplier = newStartMult;
+            for (const c of allChars) {
+              if (c !== char && c.prefabId === targetPrefabId && c.energyGrowthModule) {
+                c.energyGrowthModule.startingScaleMultiplier = newStartMult;
+              }
+            }
+          } else {
+            valueForPrefab = EnergyGrowthModule.syncSavedPropertyToGrowthBase(
+              char,
+              playerPrefab.archetype,
+              canonicalPath,
+              value,
+              allChars
+            );
+          }
         }
         playerPrefab.setProperty(canonicalPath, valueForPrefab, allChars);
+        if (
+          canonicalPath === "energyPool.energyPoolCapacity" &&
+          playerPrefab.archetype instanceof Character &&
+          playerPrefab.archetype.energyGrowthModule?.enabled &&
+          playerPrefab.archetype.energyPool
+        ) {
+          const startFrac = playerPrefab.archetype.energyGrowthModule.getStartingEnergyFraction();
+          playerPrefab.archetype.energyPool.currentEnergyProp.set(
+            startFrac * valueForPrefab,
+            playerPrefab.archetype.properties
+          );
+        }
         for (const c of allChars) {
           if ((c === char || c.prefabId === targetPrefabId) && c.energyGrowthModule?.enabled) {
             EnergyGrowthCapability.tick(c);
@@ -117,7 +144,7 @@ export class DevConfigPersistence {
       const playerDelta = isDefaultPlayer
         ? (playerPrefab && playerPrefab.archetype instanceof Character
           ? serializeCharacter(playerPrefab.archetype as Character)
-          : PlayerDeltaBuilder.buildSinglePropertyPlayerDelta(canonicalPath, value))
+          : PlayerDeltaBuilder.buildSinglePropertyPlayerDelta(canonicalPath, valueForPrefab))
         : undefined;
       const delta: WorldConfigDelta = {
         clientVersion: (panel as any).currentConfigVersion,
@@ -235,7 +262,7 @@ export class DevConfigPersistence {
         const targetPrefabId = char.prefabId || "prefab_player";
         const playerPrefab = prefabManager.get(targetPrefabId);
         if (playerPrefab) {
-          if (!char.energyGrowthModule || !char.energyGrowthModule.enabled) {
+          if (!char.energyGrowthModule) {
             EntityModuleLifecycle.syncAllModules(char, playerPrefab.archetype);
           }
           playerPrefab.setProperty(keyPath, value, getAllCharacters ? getAllCharacters() : [char]);
@@ -362,14 +389,9 @@ export class DevConfigPersistence {
     }
 
     const allChars = getAllCharacters ? getAllCharacters() : objects.filter((o): o is Character => o instanceof Character);
-    let valueForPrefab = value;
+    const valueForPrefab = value;
     if (isChar && prefab.archetype instanceof Character && typeof value === "number") {
-      const liveSource =
-        selected instanceof Character && (selected.prefabId === prefab.id || selected === prefab.archetype)
-          ? selected
-          : prefab.archetype;
-      valueForPrefab = EnergyGrowthModule.syncSavedPropertyToGrowthBase(
-        liveSource,
+      EnergyGrowthModule.syncUnscaledArchetypePropertyToLiveInstances(
         prefab.archetype,
         propKey,
         value,
@@ -435,7 +457,11 @@ export class DevConfigPersistence {
     panel.showSaveToast(`💾 Saved ${label || propKey}: ${valDisplay} to ${prefab.name} Prefab${savedInstancesText}`);
   }
 
-  public static async savePrefab(panel: DevPanel, prefab: Prefab): Promise<void> {
+  public static async savePrefab(
+    panel: DevPanel,
+    prefab: Prefab,
+    options?: { skipLiveSync?: boolean }
+  ): Promise<void> {
     if ((panel as any).isOnlineLocked) {
       panel.showSaveToast("🔒 DevTools save disabled in online mode", true);
       return;
@@ -446,6 +472,7 @@ export class DevConfigPersistence {
 
     const selected = panel.selectedEntity;
     if (
+      !options?.skipLiveSync &&
       selected &&
       (selected.prefabId === prefab.id || selected === prefab.archetype)
     ) {

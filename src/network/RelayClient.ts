@@ -61,6 +61,13 @@ export interface GhostEntityState {
   lastVisualPunchTime?: number;
   visualPunchDirX?: number;
   visualPunchDirY?: number;
+  // Telepunch visual sync fields
+  lastTelepunchTime?: number;
+  telepunchDirX?: number;
+  telepunchDirY?: number;
+  telepunchOriginX?: number;
+  telepunchOriginY?: number;
+  telepunchOriginZ?: number;
   isUnderKnockback?: boolean;
   // Laser Blast ability sync fields
   isLaserAiming?: boolean;

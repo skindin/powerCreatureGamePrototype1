@@ -1599,14 +1599,13 @@ export class PlayerManager {
 
       // Set Melee inputs on character before physical capability update
       if (char.meleeModule) {
-        char.isMeleeRequested = Boolean((pkt as any).isMeleeRequested) && !char.meleeModule.isBlockedByHeldItem(char);
+        char.isMeleeRequested = Boolean((pkt as any).isMeleeRequested);
         char.meleeAimDir = (pkt as any).meleeAimDirX !== undefined && (pkt as any).meleeAimDirY !== undefined
           ? { x: (pkt as any).meleeAimDirX, y: (pkt as any).meleeAimDirY }
           : ((pkt as any).meleeAimX !== undefined
             ? { x: (pkt as any).meleeAimX - char.position.x, y: (pkt as any).meleeAimY - char.position.y }
             : null);
         char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...(objects || [])];
-        char.meleeBulletManager = BulletManager.getInstance();
         char.onPunchExecuted = (res, dirX, dirY) => {
           const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
           const hitTargetIds = res.hitTargets
@@ -1625,6 +1624,33 @@ export class PlayerManager {
           );
           if (this.isOnlineMode) {
             (pkt as any).isMeleeRequested = false;
+          }
+        };
+      }
+
+      // Set Telepunch inputs on character before physical capability update
+      if (char.telepunchModule) {
+        char.telepunchBulletManager = BulletManager.getInstance();
+        char.isTelepunchRequested =
+          Boolean((pkt as any).isTelepunchRequested) &&
+          !char.telepunchModule.isBlockedByHeldItem(char);
+        char.telepunchAimDir = (pkt as any).telepunchAimDirX !== undefined && (pkt as any).telepunchAimDirY !== undefined
+          ? { x: (pkt as any).telepunchAimDirX, y: (pkt as any).telepunchAimDirY }
+          : (char.meleeAimDir ? { ...char.meleeAimDir } : null);
+        char.onTelepunchExecuted = (wave) => {
+          const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
+          ClientActionDispatcher.dispatchTelepunch(
+            this.onReliableActionDispatched,
+            isReplay,
+            actPlayerId,
+            pkt.tick ?? 0,
+            char.position.x + wave.dirX * 3,
+            char.position.y + wave.dirY * 3,
+            { x: wave.dirX, y: wave.dirY },
+            { x: wave.originX, y: wave.originY, z: wave.originZ }
+          );
+          if (this.isOnlineMode) {
+            (pkt as any).isTelepunchRequested = false;
           }
         };
       }

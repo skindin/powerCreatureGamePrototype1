@@ -1009,6 +1009,186 @@ export class EntityPass {
   }
 
   /**
+   * Renders active Telepunch radiating psychokinetic waves using the Telepath visual language:
+   * wavy violet/fuchsia harmonic ribbons originating at a short focal point in front of the caster,
+   * 3-layer vertical echo ribbons (below, current, above), and outward streaming comet-tail particles.
+   */
+  public static drawTelepunchWaves(
+    ctx: CanvasRenderingContext2D,
+    characters: Character[],
+    ppu: number,
+    viewSettings: ViewSettings,
+    getEffectiveObjectPosition: (obj: GameObject) => { x: number; y: number; z: number },
+    arena?: Arena
+  ): void {
+    const useHover = viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both";
+    const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;
+    const nowMs = performance.now();
+    const nowSec = nowMs * 0.001;
+    const colors = ["#c084fc", "#a855f7", "#e879f9", "#e9d5ff"];
+
+    for (const char of characters) {
+      const mod = char.telepunchModule;
+      if (!mod || mod.activeWaves.length === 0) continue;
+
+      const charEffPos = getEffectiveObjectPosition(char);
+      const charVx = char.visualOffset ? char.visualOffset.x : 0;
+      const charVy = char.visualOffset ? char.visualOffset.y : 0;
+      const casterCurX = (charEffPos.x - charVx) * ppu;
+      const casterCurY = (charEffPos.y - charVy - charEffPos.z * hoverScale) * ppu;
+
+      for (const wave of mod.activeWaves) {
+        const elapsed = nowMs - wave.createdAtMs;
+        if (elapsed < 0 || elapsed >= wave.visualDurationMs) continue;
+
+        const travelT = Math.max(0, Math.min(1, wave.currentDist / Math.max(0.1, wave.maxTravelDist)));
+        const fadeOutStart = wave.durationMs * 0.65;
+        const fadeAlpha = elapsed <= fadeOutStart
+          ? 1.0
+          : Math.max(0, 1.0 - (elapsed - fadeOutStart) / Math.max(40, wave.visualDurationMs - fadeOutStart));
+        const smoothFade = fadeAlpha * fadeAlpha * (3 - 2 * fadeAlpha);
+        if (smoothFade <= 0.01) continue;
+
+        const baseAngle = Math.atan2(wave.dirY, wave.dirX);
+        const halfArc = wave.arcHalfRad;
+        const ox = wave.originX * ppu;
+        const oy = (wave.originY - wave.originZ * hoverScale) * ppu;
+        const frontR = Math.max(4, wave.currentDist * ppu);
+
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.shadowColor = "rgba(192, 132, 252, 0.85)";
+        ctx.shadowBlur = Math.max(6, 10 * (ppu / 32));
+
+        // 1. Short-duration focal point ignition + caster->origin psychokinetic particle burst
+        if (elapsed < 140) {
+          const ignT = 1.0 - elapsed / 140;
+          const ignAlpha = ignT * smoothFade;
+          EntityPass.drawWavyAura(
+            ctx,
+            ox,
+            oy,
+            Math.max(5, 0.24 * ppu * (0.7 + 0.5 * (1 - ignT))),
+            0.35,
+            nowSec,
+            wave.seed + 0.11,
+            ignAlpha * 0.9
+          );
+          EntityPass.drawStrayParticleStream(
+            ctx,
+            casterCurX,
+            casterCurY,
+            ox,
+            oy,
+            3,
+            5,
+            6,
+            0.25,
+            nowSec,
+            wave.seed + 0.23,
+            ignAlpha
+          );
+        }
+
+        const drawWavyArcRibbon = (
+          centerX: number,
+          centerY: number,
+          radiusPx: number,
+          strokeStyle: string,
+          lineWidth: number,
+          ampScale: number,
+          phaseOffset: number,
+          alphaScale: number
+        ) => {
+          if (radiusPx < 3 || alphaScale <= 0.01) return;
+          const steps = 28;
+          ctx.globalAlpha = smoothFade * alphaScale;
+          ctx.strokeStyle = strokeStyle;
+          ctx.lineWidth = lineWidth;
+          ctx.beginPath();
+          for (let i = 0; i <= steps; i++) {
+            const frac = i / steps;
+            const ang = baseAngle - halfArc + frac * (halfArc * 2);
+            const endTaper = Math.sin(frac * Math.PI);
+            const ripple =
+              Math.sin(frac * Math.PI * 5 + nowSec * 14.0 + wave.seed * 25 + phaseOffset) * 3.2 * ampScale +
+              Math.cos(frac * Math.PI * 9 - nowSec * 10.0 + phaseOffset) * 1.6 * ampScale;
+            const r = Math.max(2, radiusPx + ripple * endTaper);
+            const px = centerX + Math.cos(ang) * r;
+            const py = centerY + Math.sin(ang) * r;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        };
+
+        // 2. Leading + trailing harmonic wavy ribbons on current layer
+        drawWavyArcRibbon(ox, oy, frontR, "#e9d5ff", Math.max(2.0, 2.6 * smoothFade), 1.0, 0, 0.92);
+        drawWavyArcRibbon(ox, oy, frontR * 0.78, "rgba(192, 132, 252, 0.85)", 1.7, 0.85, 1.7, 0.72);
+        drawWavyArcRibbon(ox, oy, frontR * 0.56, "rgba(232, 121, 249, 0.65)", 1.2, 0.7, 3.1, 0.5);
+
+        // 3. 3-Layer Vertical Echo Ribbons (layer above & layer below)
+        if (hoverScale > 0.001 && wave.verticalLayerSpan >= 1) {
+          const lh = wave.layerHeight || arena?.wallHeight || 1.0;
+          const zAbove = wave.originZ + lh;
+          const oyAbove = (wave.originY - zAbove * hoverScale) * ppu;
+          drawWavyArcRibbon(ox, oyAbove, frontR * 0.94, "rgba(216, 180, 254, 0.75)", 1.5, 0.9, 0.9, 0.45);
+
+          const zBelow = Math.max(0, wave.originZ - lh);
+          if (Math.abs(zBelow - wave.originZ) > 0.05) {
+            const oyBelow = (wave.originY - zBelow * hoverScale) * ppu;
+            drawWavyArcRibbon(ox, oyBelow, frontR * 0.94, "rgba(168, 85, 247, 0.75)", 1.5, 0.9, 2.1, 0.42);
+          }
+        }
+
+        // 4. Outward streaming comet-tail particles radiating through the cone across the active layers
+        const pCount = 18;
+        for (let i = 0; i < pCount; i++) {
+          const h1 = EntityPass.fract(Math.sin((i + 1) * 17.13 + wave.seed * 89.3) * 43758.5453);
+          const h2 = EntityPass.fract(Math.sin((i + 1) * 43.79 + wave.seed * 31.7) * 29431.1923);
+          const h3 = EntityPass.fract(Math.sin((i + 1) * 79.37 + wave.seed * 59.1) * 15731.7431);
+          const ang = baseAngle + (h1 - 0.5) * 2.0 * halfArc;
+          const uDist = Math.max(0.08, Math.min(1.0, (0.25 + 0.75 * h2) * Math.max(0.2, travelT)));
+          const rCur = frontR * uDist;
+          const rTail = Math.max(2, rCur - (5 + h3 * 9));
+          const sway = Math.sin(nowSec * 12 + h2 * 10 + i) * 3.0;
+          const nx = -Math.sin(ang);
+          const ny = Math.cos(ang);
+          const layerOffset =
+            hoverScale > 0.001 && wave.verticalLayerSpan >= 1
+              ? (i % 3 === 0 ? 1 : i % 3 === 1 ? 0 : -1) * (wave.layerHeight || 1.0) * 0.55 * hoverScale * ppu
+              : 0;
+          const yBase = oy - layerOffset;
+
+          const hx = ox + Math.cos(ang) * rCur + nx * sway;
+          const hy = yBase + Math.sin(ang) * rCur + ny * sway;
+          const tx = ox + Math.cos(ang) * rTail + nx * sway * 0.5;
+          const ty = yBase + Math.sin(ang) * rTail + ny * sway * 0.5;
+          const pRadius = 1.3 + h3 * 1.5;
+          const color = colors[i % colors.length];
+          const pAlpha = smoothFade * (0.45 + 0.5 * h2);
+
+          ctx.globalAlpha = pAlpha * 0.5;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = Math.max(1.0, pRadius * 0.9);
+          ctx.beginPath();
+          ctx.moveTo(tx, ty);
+          ctx.lineTo(hx, hy);
+          ctx.stroke();
+
+          ctx.globalAlpha = pAlpha;
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(hx, hy, pRadius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+    }
+  }
+
+  /**
    * Illustrates 3D roll angular velocity with rotated dash stripes and directional speed indicators.
    */
   public static drawRollIndicator(

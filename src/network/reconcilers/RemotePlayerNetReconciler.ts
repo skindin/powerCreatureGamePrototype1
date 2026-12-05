@@ -361,26 +361,48 @@ export class RemotePlayerNetReconciler {
         remChar.meleeModule.lastVisualPunchTime = performance.now();
         remChar.meleeModule.lastVisualPunchReach = remChar.meleeModule.getReach(remChar.properties);
         remChar.meleeModule.lastVisualPunchWidth = remChar.meleeModule.getWidth(remChar.properties);
-        remChar.meleeModule.lastVisualAttackStyle = remChar.meleeModule.attackStyle;
-        remChar.meleeModule.lastVisualPulseArcDeg = remChar.meleeModule.getPulseArcDeg(remChar.properties);
         if (c.visualPunchDirX !== undefined && c.visualPunchDirY !== undefined) {
           remChar.meleeModule.lastVisualPunchDir = { x: c.visualPunchDirX, y: c.visualPunchDirY };
         }
-        if (remChar.meleeModule.deflectBullets) {
-          const dir = remChar.meleeModule.lastVisualPunchDir;
-          const reach = remChar.meleeModule.getReach(remChar.properties);
-          const halfArcRad = remChar.meleeModule.attackStyle === "pulse_wave"
-            ? (remChar.meleeModule.getPulseArcDeg(remChar.properties) * 0.5) * (Math.PI / 180)
-            : Math.atan2(remChar.meleeModule.getWidth(remChar.properties) * 0.5, Math.max(0.2, reach));
-          const remH = (remChar as any).height ?? (remChar.colliderRadius * 2);
+      }
+    }
+    // Sync Telepunch visual wave & client bullet deflection on remote character using local clock
+    if (remChar.telepunchModule && c.lastTelepunchTime !== undefined) {
+      const prevTpSeq = (remChar as any)._lastReceivedTelepunchSeq ?? 0;
+      if (c.lastTelepunchTime !== prevTpSeq && c.lastTelepunchTime > 0) {
+        (remChar as any)._lastReceivedTelepunchSeq = c.lastTelepunchTime;
+        const dirX = c.telepunchDirX ?? Math.cos(remChar.facingAngle ?? 0);
+        const dirY = c.telepunchDirY ?? Math.sin(remChar.facingAngle ?? 0);
+        const originOverride =
+          c.telepunchOriginX !== undefined && c.telepunchOriginY !== undefined
+            ? {
+                x: c.telepunchOriginX,
+                y: c.telepunchOriginY,
+                z: c.telepunchOriginZ ?? remChar.position.z,
+              }
+            : undefined;
+        remChar.telepunchBulletManager = BulletManager.getInstance();
+        const wave = remChar.telepunchModule.fire(
+          remChar,
+          dirX,
+          dirY,
+          gameLoop.arena,
+          performance.now(),
+          { isVisualOnly: true, bypassCooldown: true, originOverride }
+        );
+        if (wave && remChar.telepunchModule.deflectBullets) {
           BulletManager.getInstance().deflectBulletsInArc(
             remChar,
-            dir.x,
-            dir.y,
-            reach + 0.25,
-            halfArcRad,
-            remChar.position.z - 0.35,
-            remChar.position.z + remH + 0.45
+            { x: wave.dirX, y: wave.dirY },
+            wave.maxTravelDist + 0.25,
+            wave.arcAngleDeg,
+            {
+              originX: wave.originX,
+              originY: wave.originY,
+              originZ: wave.originZ,
+              verticalTolerance: wave.verticalTolerance,
+              alreadyDeflectedIds: wave.deflectedBulletIds,
+            }
           );
         }
       }

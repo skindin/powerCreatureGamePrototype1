@@ -323,7 +323,6 @@ export class ServerReliableActionProcessor {
       } else if (actType === "punch") {
         if (char.isDying || (char as any).isAwaitingRespawn) continue;
         if (char.meleeModule && char.meleeModule.enabled) {
-          if (char.meleeModule.isBlockedByHeldItem(char)) continue;
           const nowPunch = performance.now();
           const cooldownMs = 1000 / char.meleeModule.getPunchFrequency(char.properties);
           const elapsedMs = nowPunch - char.meleeModule.lastPunchTime;
@@ -382,10 +381,48 @@ export class ServerReliableActionProcessor {
             extraReach: 0.25,
             extraWidth: 0.2,
             forcedTargetIds,
-            bulletManager: sim.bulletManager,
           });
           if (hitRes) {
             (char as any)._lastServerPunchTime = nowPunch;
+          }
+        }
+      } else if (actType === "telepunch") {
+        if (char.isDying || (char as any).isAwaitingRespawn) continue;
+        if (char.telepunchModule && char.telepunchModule.enabled) {
+          if (char.telepunchModule.isBlockedByHeldItem(char)) continue;
+          const nowTp = performance.now();
+          const cooldownMs = 1000 / char.telepunchModule.getFrequency(char.properties);
+          const elapsedMs = nowTp - char.telepunchModule.lastFireTime;
+          if (elapsedMs < cooldownMs * 0.5) continue;
+          const bypassCooldown = elapsedMs >= Math.min(cooldownMs * 0.8, cooldownMs - 75);
+
+          let dirX: number;
+          let dirY: number;
+          if (
+            typeof actAny.dirX === "number" &&
+            Number.isFinite(actAny.dirX) &&
+            typeof actAny.dirY === "number" &&
+            Number.isFinite(actAny.dirY) &&
+            Math.hypot(actAny.dirX, actAny.dirY) > 0.001
+          ) {
+            dirX = actAny.dirX;
+            dirY = actAny.dirY;
+          } else {
+            const aimX = act.aimX !== undefined ? act.aimX : (char.position.x + Math.cos(char.facingAngle) * 3);
+            const aimY = act.aimY !== undefined ? act.aimY : (char.position.y + Math.sin(char.facingAngle) * 3);
+            dirX = aimX - char.position.x;
+            dirY = aimY - char.position.y;
+          }
+          const mag = Math.hypot(dirX, dirY);
+          const normDirX = mag > 0.001 ? dirX / mag : Math.cos(char.facingAngle);
+          const normDirY = mag > 0.001 ? dirY / mag : Math.sin(char.facingAngle);
+          char.facingAngle = Math.atan2(normDirY, normDirX);
+          char.telepunchBulletManager = sim.bulletManager;
+          const wave = char.telepunch({ x: normDirX, y: normDirY }, sim.arena, nowTp, {
+            bypassCooldown,
+          });
+          if (wave) {
+            (char as any)._lastServerTelepunchTime = nowTp;
           }
         }
       } else if (actType === "grapple_connect") {

@@ -98,6 +98,9 @@ export class EntityModuleCardsHtml {
     const hasMeleeModule = isChar && Boolean(char?.meleeModule);
     const meleeEnabled = isChar && Boolean(char?.meleeModule?.enabled);
 
+    const hasTelepunchModule = isChar && Boolean(char?.telepunchModule);
+    const telepunchEnabled = isChar && Boolean(char?.telepunchModule?.enabled);
+
     const hasEnergyGrowthModule = isChar && Boolean(char?.energyGrowthModule);
     const energyGrowthEnabled = isChar && Boolean(char?.energyGrowthModule?.enabled);
 
@@ -763,31 +766,58 @@ export class EntityModuleCardsHtml {
           <div id="collapse-body-mod-melee" style="display: ${isCollapsed("mod-melee") ? "none" : "block"};">
           ${!meleeEnabled ? `<div class="module-dep-warning">⚠️ Inactive: Melee attack is disabled</div>` : ""}
           <div style="font-size: 0.76rem; color: #94a3b8; margin: 4px 0 6px 0;">
-            Rapid burst melee punch or directional pulse-force shockwave with physical impact knockback, bullet deflection, recoil exchange, and force-based damage shock. Trigger: <b>Ctrl + Right Click</b> (Keyboard) or <b>X button</b> (Gamepad) in facing direction.
-          </div>
-
-          <div class="slider-group" style="margin-top: 6px; margin-bottom: 6px;">
-            <div class="slider-label" style="display: flex; align-items: center; justify-content: space-between;">
-              <span>Attack Style</span>
-              <button type="button" class="prop-save-btn" id="btn-save-melee-attack-style" title="Save Melee Attack Style to project">💾</button>
-            </div>
-            <select id="select-melee-attack-style" class="dev-select" style="width: 100%; margin-top: 3px;">
-              <option value="punch" ${mm.attackStyle === "punch" ? "selected" : ""}>Standard Punch (Narrow OBB)</option>
-              <option value="pulse_wave" ${mm.attackStyle === "pulse_wave" ? "selected" : ""}>Pulse-Force Wave (Directional Arc)</option>
-            </select>
+            Rapid burst physical punch attack with Newton's 3rd Law momentum knockback, recoil exchange, and force-based damage shock. Trigger: <b>Ctrl + Right Click</b> (Keyboard) or <b>X button</b> (Gamepad) in facing direction.
           </div>
 
           <div id="prop-socket-melee-max-force"></div>
           <div id="prop-socket-melee-frequency"></div>
           <div id="prop-socket-melee-reach"></div>
           <div id="prop-socket-melee-width"></div>
-          <div id="prop-socket-melee-arc-angle"></div>
-          <div id="prop-socket-melee-damage-mult"></div>
           <div id="prop-socket-melee-max-power"></div>
 
-          ${renderToggleRow("check-melee-require-empty-handed", "Require Empty-Handed", Boolean(mm.requireEmptyHanded), "Save Require Empty-Handed to project")}
-          ${renderToggleRow("check-melee-deflect-bullets", "Deflect Incoming Bullets", Boolean(mm.deflectBullets), "Save Deflect Incoming Bullets to project")}
           ${renderToggleRow("check-melee-partial-power", "Allow Partial Power", Boolean(mm.allowPartialPower), "Save Melee Partial Power to project")}
+          </div>
+        </div>
+      `;
+    }
+
+    // Telepunch Module
+    if (hasTelepunchModule && char && char.telepunchModule) {
+      attachedCount++;
+      const tp = char.telepunchModule;
+      html += `
+        <div class="module-card ${!telepunchEnabled ? "module-disabled" : ""}" data-module-id="telepunch">
+          ${panel.renderModuleHeader("telepunch", "🔮 Telepunch (Psychokinetic Wave)", renderToggleBtn("telepunch", telepunchEnabled))}
+          <div id="collapse-body-mod-telepunch" style="display: ${isCollapsed("mod-telepunch") ? "none" : "block"};">
+          ${!telepunchEnabled ? `<div class="module-dep-warning">⚠️ Inactive: Telepunch wave is disabled</div>` : ""}
+          <div style="font-size: 0.76rem; color: #94a3b8; margin: 4px 0 6px 0;">
+            Radiates a psychokinetic force wave originating in front of the character across vertical layers (below, current, above) to push entities and deflect bullets.
+          </div>
+
+          <div id="prop-socket-telepunch-start-offset"></div>
+          <div id="prop-socket-telepunch-max-range"></div>
+          <div id="prop-socket-telepunch-wave-speed"></div>
+          <div id="prop-socket-telepunch-arc-deg"></div>
+          <div id="prop-socket-telepunch-impact-force"></div>
+          <div id="prop-socket-telepunch-max-power"></div>
+          <div id="prop-socket-telepunch-frequency"></div>
+          <div id="prop-socket-telepunch-damage-mult"></div>
+
+          <div class="slider-group" style="margin-top: 6px; margin-bottom: 6px;">
+            <div class="slider-label" style="display: flex; align-items: center; justify-content: space-between;">
+              <span>Vertical Layer Span</span>
+              <button type="button" class="prop-save-btn" id="btn-save-telepunch-layer-span" title="Save Telepunch Layer Span to project">💾</button>
+            </div>
+            <select id="select-telepunch-layer-span" class="dev-select" style="width: 100%; margin-top: 3px;">
+              <option value="0" ${tp.verticalLayerSpan === 0 ? "selected" : ""}>0 (Current Layer Only — 1 layer)</option>
+              <option value="1" ${tp.verticalLayerSpan === 1 ? "selected" : ""}>1 (±1 Layer — 3 layers total)</option>
+              <option value="2" ${tp.verticalLayerSpan === 2 ? "selected" : ""}>2 (±2 Layers — 5 layers total)</option>
+            </select>
+          </div>
+
+          ${renderToggleRow("check-telepunch-require-empty-handed", "Require Empty-Handed", Boolean(tp.requireEmptyHanded), "Save Require Empty-Handed to project")}
+          ${renderToggleRow("check-telepunch-deflect-bullets", "Deflect Incoming Bullets", Boolean(tp.deflectBullets), "Save Deflect Incoming Bullets to project")}
+          ${renderToggleRow("check-telepunch-partial-power", "Allow Partial Power", Boolean(tp.allowPartialPower), "Save Telepunch Partial Power to project")}
           </div>
         </div>
       `;
@@ -1154,6 +1184,7 @@ export class EntityModuleCardsHtml {
         { id: "consume", name: "Consume Ability", icon: "🍴", description: "Consumes physical items matching accepted tags", isAttached: hasConsumeModule },
         { id: "laser", name: "Laser Blast", icon: "🔫", description: "Continuous straight-line laser blast ability consuming energy", isAttached: hasLaserModule },
         { id: "melee", name: "Melee Attack", icon: "🥊", description: "Physical punch with knockback, recoil, and force-based shock damage", isAttached: hasMeleeModule },
+        { id: "telepunch", name: "Telepunch (Psychokinetic Wave)", icon: "🔮", description: "Radiating 3-layer psychokinetic wave originating in front of caster", isAttached: hasTelepunchModule },
         { id: "energyPool", name: "Energy Pool & Stamina", icon: "⚡", description: "Consolidated biochemical energy reservoir (Joules) and burst stamina", isAttached: hasEnergyPool },
         { id: "energyGrowth", name: "Scale With Energy", icon: "📈", description: "Scales mass, collider, sprite, and connected ability properties with stored energy", isAttached: hasEnergyGrowthModule },
         { id: "vomit", name: "Projectile Vomit", icon: "🤮", description: "Expels stored energy as a ballistic consumable glob, shrinking the character", isAttached: hasVomitModule },

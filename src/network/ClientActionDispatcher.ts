@@ -117,6 +117,31 @@ export class ClientActionDispatcher {
     onDispatch(action);
   }
 
+  public static dispatchTelepunch(
+    onDispatch: ((action: ReliableActionCommand) => void) | undefined,
+    isReplay: boolean,
+    actPlayerId: string,
+    tick: number,
+    aimX: number,
+    aimY: number,
+    dir?: { x: number; y: number },
+    originPos?: { x: number; y: number; z?: number }
+  ): void {
+    if (isReplay || !onDispatch) return;
+    const action: ReliableActionCommand = {
+      actionId: `act-${actPlayerId}-telepunch-${this.nextSeq()}-${Date.now()}`,
+      type: "telepunch" as any,
+      tick,
+      timestamp: performance.now(),
+      playerId: actPlayerId,
+      aimX,
+      aimY,
+      ...(dir ? { dirX: dir.x, dirY: dir.y } : {}),
+      ...(originPos ? { originX: originPos.x, originY: originPos.y, originZ: originPos.z ?? 0 } : {}),
+    } as any;
+    onDispatch(action);
+  }
+
   public static dispatchPickup(
     onDispatch: ((action: ReliableActionCommand) => void) | undefined,
     isReplay: boolean,

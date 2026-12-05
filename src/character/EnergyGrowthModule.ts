@@ -338,6 +338,81 @@ export class EnergyGrowthModule {
   }
 
   /**
+   * Maps a raw caloric energy amount (Joules) into the configured [minScaleMultiplier .. maxScaleMultiplier] range.
+   */
+  public computeScaleMultiplierForEnergy(char: Character, energyJoules: number): number {
+    const pool = char.energyPool;
+    const maxEnergy = pool && pool.enabled ? Math.max(1, pool.getMaxEnergy(char.properties)) : 10000;
+    const tEnergy = Math.max(0, Math.min(1, energyJoules / maxEnergy));
+    const minM = Math.max(0.05, this.minScaleMultiplier);
+    const maxM = Math.max(minM + 0.01, this.maxScaleMultiplier);
+    return minM + tEnergy * (maxM - minM);
+  }
+
+  /**
+   * Restores all 1.0x unscaled baseValues back onto the live Character and clears scaled tracking state.
+   */
+  public restoreBaseValues(char: Character): void {
+    if (this.baseValues["mass"] !== undefined && Number.isFinite(this.baseValues["mass"])) {
+      char.mass = this.baseValues["mass"];
+      if (char.rigidbodyModule) {
+        char.rigidbodyModule.massProp.set(this.baseValues["mass"], char.properties);
+      }
+    }
+    if (this.baseValues["colliderRadius"] !== undefined && Number.isFinite(this.baseValues["colliderRadius"])) {
+      char.colliderRadius = this.baseValues["colliderRadius"];
+      if (char.colliderModule) {
+        char.colliderModule.radius = this.baseValues["colliderRadius"];
+        char.colliderModule.radiusProp.set(this.baseValues["colliderRadius"], char.properties);
+      }
+    }
+    if (
+      char.pickupModule &&
+      this.baseValues["pickupReach"] !== undefined &&
+      Number.isFinite(this.baseValues["pickupReach"])
+    ) {
+      char.pickupModule.pickupReachProp.set(this.baseValues["pickupReach"], char.properties);
+    }
+    if (
+      char.grappleModule &&
+      this.baseValues["grappleReach"] !== undefined &&
+      Number.isFinite(this.baseValues["grappleReach"])
+    ) {
+      char.grappleModule.grappleReachProp.set(this.baseValues["grappleReach"], char.properties);
+    }
+
+    const available = EnergyGrowthModule.getAvailableProperties(char);
+    const propMap = new Map(available.map((item) => [item.key, item]));
+    for (const rule of this.scaledProperties) {
+      const propKey = rule.propertyKey || rule.key || "";
+      const baseVal = this.baseValues[propKey];
+      if (baseVal !== undefined && Number.isFinite(baseVal)) {
+        propMap.get(propKey)?.applyValue(char, baseVal);
+      }
+    }
+
+    this.lastAppliedValues = {};
+    if (char.visualSpriteRadius !== undefined) {
+      delete char.visualSpriteRadius;
+    }
+  }
+
+  /**
+   * Copies ONLY configuration settings from another EnergyGrowthModule (preserving runtime baseValues/tracking state).
+   */
+  public copyConfigFrom(src: EnergyGrowthModule): void {
+    this.enabled = src.enabled;
+    this.minScaleMultiplier = src.minScaleMultiplier;
+    this.maxScaleMultiplier = src.maxScaleMultiplier;
+    this.startingScaleMultiplier = src.startingScaleMultiplier;
+    this.scaleMass = src.scaleMass;
+    this.scaleCollider = src.scaleCollider;
+    this.scaleSprite = src.scaleSprite;
+    this.autoScaleReachWithCollider = src.autoScaleReachWithCollider;
+    this.scaledProperties = src.scaledProperties.map((r) => ({ ...r }));
+  }
+
+  /**
    * Returns all `baseValues` keys governed by a DevPanel module card identifier.
    */
   public static getGrowthKeysForModuleType(moduleType: string): string[] {
@@ -382,6 +457,30 @@ export class EnergyGrowthModule {
    */
   public computeBaseValueForLiveEdit(char: Character, growthKey: string, liveValue: number): number {
     if (!this.enabled) return liveValue;
+
+    const hasAppliedMass = this.lastAppliedValues["mass"] !== undefined;
+    const hasAppliedRadius = this.lastAppliedValues["colliderRadius"] !== undefined;
+    const hasAppliedPickupReach =
+      this.lastAppliedValues["pickup.pickupReach"] !== undefined ||
+      this.lastAppliedValues["pickupReach"] !== undefined;
+    const hasAppliedGrappleReach =
+      this.lastAppliedValues["grapple.grappleReach"] !== undefined ||
+      this.lastAppliedValues["grappleReach"] !== undefined;
+    const hasAppliedKey =
+      growthKey === "mass"
+        ? hasAppliedMass
+        : growthKey === "colliderRadius"
+          ? hasAppliedRadius
+          : growthKey === "pickup.pickupReach" || growthKey === "pickupReach"
+            ? hasAppliedPickupReach
+            : growthKey === "grapple.grappleReach" || growthKey === "grappleReach"
+              ? hasAppliedGrappleReach
+              : this.lastAppliedValues[growthKey] !== undefined;
+
+    if (!hasAppliedKey) {
+      return liveValue;
+    }
+
     const pool = char.energyPool;
     const curEnergy = pool && pool.enabled ? Math.max(0, pool.getCurrentEnergy(char.properties)) : 0;
     const maxEnergy = pool && pool.enabled ? Math.max(1, pool.getMaxEnergy(char.properties)) : 10000;
@@ -426,8 +525,9 @@ export class EnergyGrowthModule {
   }
 
   /**
-   * Synchronizes a saved property edit into EnergyGrowthModule.baseValues on the live instance,
-   * prefab archetype, and any sibling instances so future growth ticks & page refreshes preserve the saved value.
+   * Synchronizes a saved property edit into EnergyGrowthModule.baseValues on the live instance
+   * and any sibling instances so future growth ticks & page refreshes preserve the saved value.
+   * Archetype itself stores the 1.0x unscaled value directly on its module property (no baseValues stored).
    * Returns the canonical 1.0x value that should be written onto the unscaled prefab archetype.
    */
   public static syncSavedPropertyToGrowthBase(
@@ -441,11 +541,11 @@ export class EnergyGrowthModule {
     if (!growthKey) return liveValue;
 
     const liveEg = liveChar.energyGrowthModule;
-    const baseVal = liveEg && liveEg.enabled
+    const baseVal = liveChar !== archetype && liveEg && liveEg.enabled
       ? liveEg.computeBaseValueForLiveEdit(liveChar, growthKey, liveValue)
       : liveValue;
 
-    const applyToModule = (eg: EnergyGrowthModule | null | undefined) => {
+    const applyToLiveModule = (eg: EnergyGrowthModule | null | undefined) => {
       if (!eg) return;
       eg.baseValues[growthKey] = baseVal;
       delete eg.lastAppliedValues[growthKey];
@@ -458,16 +558,76 @@ export class EnergyGrowthModule {
       }
     };
 
-    applyToModule(liveChar.energyGrowthModule);
-    applyToModule(archetype.energyGrowthModule);
+    const cleanArchetypeModule = (eg: EnergyGrowthModule | null | undefined) => {
+      if (!eg) return;
+      delete eg.baseValues[growthKey];
+      delete eg.lastAppliedValues[growthKey];
+      if (growthKey === "pickup.pickupReach") {
+        delete eg.baseValues["pickupReach"];
+        delete eg.lastAppliedValues["pickupReach"];
+      } else if (growthKey === "grapple.grappleReach") {
+        delete eg.baseValues["grappleReach"];
+        delete eg.lastAppliedValues["grappleReach"];
+      }
+    };
+
+    if (liveChar !== archetype) {
+      applyToLiveModule(liveChar.energyGrowthModule);
+    }
+    cleanArchetypeModule(archetype.energyGrowthModule);
+
     if (allLiveInstances) {
       for (const inst of allLiveInstances) {
         if (inst !== liveChar && inst !== archetype) {
-          applyToModule(inst.energyGrowthModule);
+          applyToLiveModule(inst.energyGrowthModule);
         }
       }
     }
     return baseVal;
+  }
+
+  /**
+   * Propagates an already-unscaled 1.0x archetype property edit to live instances' runtime baseValues
+   * without erroneously dividing by a live character's energy multiplier.
+   */
+  public static syncUnscaledArchetypePropertyToLiveInstances(
+    archetype: Character,
+    canonicalPath: string,
+    unscaledBaseVal: number,
+    allLiveInstances?: Character[]
+  ): void {
+    const growthKey = EnergyGrowthModule.resolveGrowthKeyFromCanonicalPath(canonicalPath);
+    if (!growthKey) return;
+
+    const cleanEg = archetype.energyGrowthModule;
+    if (cleanEg) {
+      delete cleanEg.baseValues[growthKey];
+      delete cleanEg.lastAppliedValues[growthKey];
+      if (growthKey === "pickup.pickupReach") {
+        delete cleanEg.baseValues["pickupReach"];
+        delete cleanEg.lastAppliedValues["pickupReach"];
+      } else if (growthKey === "grapple.grappleReach") {
+        delete cleanEg.baseValues["grappleReach"];
+        delete cleanEg.lastAppliedValues["grappleReach"];
+      }
+    }
+
+    if (allLiveInstances) {
+      for (const inst of allLiveInstances) {
+        if (inst === archetype) continue;
+        const eg = inst.energyGrowthModule;
+        if (!eg) continue;
+        eg.baseValues[growthKey] = unscaledBaseVal;
+        delete eg.lastAppliedValues[growthKey];
+        if (growthKey === "pickup.pickupReach") {
+          eg.baseValues["pickupReach"] = unscaledBaseVal;
+          delete eg.lastAppliedValues["pickupReach"];
+        } else if (growthKey === "grapple.grappleReach") {
+          eg.baseValues["grappleReach"] = unscaledBaseVal;
+          delete eg.lastAppliedValues["grappleReach"];
+        }
+      }
+    }
   }
 
   public toConfig(): EnergyGrowthModuleOptions {
@@ -484,7 +644,6 @@ export class EnergyGrowthModule {
       scaleCollider: this.scaleCollider,
       scaleSprite: this.scaleSprite,
       autoScaleReachWithCollider: this.autoScaleReachWithCollider,
-      baseValues: { ...this.baseValues },
       scaledProperties: this.scaledProperties.map((r) => ({ ...r })),
     };
   }

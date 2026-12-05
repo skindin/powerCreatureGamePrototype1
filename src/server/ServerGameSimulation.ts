@@ -806,7 +806,20 @@ export class ServerGameSimulation {
               ? { x: (pkt as any).meleeAimX - char.position.x, y: (pkt as any).meleeAimY - char.position.y }
               : null);
           char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
-          char.meleeBulletManager = this.bulletManager;
+        }
+
+        // Telepunch inputs
+        if (char.telepunchModule) {
+          char.telepunchBulletManager = this.bulletManager;
+          const recentlyTelepunchedByReliable =
+            performance.now() - ((char as any)._lastServerTelepunchTime ?? 0) < 350;
+          char.isTelepunchRequested =
+            Boolean((pkt as any).isTelepunchRequested) &&
+            !recentlyTelepunchedByReliable &&
+            !char.telepunchModule.isBlockedByHeldItem(char);
+          char.telepunchAimDir = (pkt as any).telepunchAimDirX !== undefined && (pkt as any).telepunchAimDirY !== undefined
+            ? { x: (pkt as any).telepunchAimDirX, y: (pkt as any).telepunchAimDirY }
+            : null;
         }
 
         let moveX = pkt.moveX;

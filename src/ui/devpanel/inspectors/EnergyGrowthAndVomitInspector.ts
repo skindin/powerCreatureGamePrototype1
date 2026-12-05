@@ -51,8 +51,11 @@ export class EnergyGrowthAndVomitInspector {
       <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 6px;">
         <!-- Master Scale Multipliers (Min / Starting / Max) -->
         <div style="background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 5px; padding: 8px;">
-          <div style="font-size: 0.72rem; font-weight: 700; color: #38bdf8; text-transform: uppercase; margin-bottom: 6px;">
+          <div style="font-size: 0.72rem; font-weight: 700; color: #38bdf8; text-transform: uppercase; margin-bottom: 4px;">
             Master Scale Multipliers (1.0x = Module Card Values)
+          </div>
+          <div style="font-size: 0.68rem; color: #94a3b8; margin-bottom: 6px; line-height: 1.3;">
+            Module cards show live values scaled at <strong style="color:#e2e8f0;">${eg.currentMassScale.toFixed(2)}x</strong>; saving any property persists its <strong style="color:#22c55e;">1.0x base</strong> value to the prefab.
           </div>
           <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;">
             <div>
@@ -68,9 +71,14 @@ export class EnergyGrowthAndVomitInspector {
               <input type="number" id="input-eg-max-mult" step="0.05" min="0.1" max="20" value="${eg.maxScaleMultiplier}" style="width: 100%; padding: 3px 5px; font-size: 0.78rem; background: #0f172a; color: #eab308; border: 1px solid rgba(234,179,8,0.4); border-radius: 4px;" />
             </div>
           </div>
-          <button type="button" id="btn-eg-apply-start" class="btn-secondary-action" style="width: 100%; margin-top: 6px; padding: 4px 8px; font-size: 0.72rem; color: #22c55e; border-color: rgba(34, 197, 94, 0.35);">
-            ↺ Set Current Energy to Starting Scale (${eg.startingScaleMultiplier}x)
-          </button>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px;">
+            <button type="button" id="btn-eg-apply-start" class="btn-secondary-action" style="padding: 4px 6px; font-size: 0.70rem; color: #22c55e; border-color: rgba(34, 197, 94, 0.35);">
+              ↺ Set Starting (${eg.startingScaleMultiplier}x)
+            </button>
+            <button type="button" id="btn-eg-preview-base" class="btn-secondary-action" style="padding: 4px 6px; font-size: 0.70rem; color: #38bdf8; border-color: rgba(56, 189, 248, 0.35);" title="Jump current energy so character is at exact 1.0x unscaled base stats">
+              ⚖️ Preview 1.0x Base
+            </button>
+          </div>
         </div>
 
         <!-- Automatic Body Scaling Toggles -->
@@ -110,8 +118,9 @@ export class EnergyGrowthAndVomitInspector {
                     .map((rule, idx) => {
                       const propKey = rule.propertyKey || rule.key || "";
                       const curve = rule.curveMode || rule.curve || "cross_section";
-                      const baseVal = eg.baseValues[propKey];
-                      const baseStr = baseVal !== undefined ? `1.0x Base: ${baseVal.toFixed(2)}` : "";
+                      const propDef = availableProps.find((p) => p.key === propKey);
+                      const baseVal = eg.baseValues[propKey] ?? propDef?.getCurrentValue(char);
+                      const baseStr = baseVal !== undefined && Number.isFinite(baseVal) ? `1.0x Base: ${baseVal.toFixed(2)}` : "";
                       return `
                         <div style="background: rgba(2, 6, 23, 0.65); border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 4px; padding: 6px;">
                           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
@@ -210,7 +219,7 @@ export class EnergyGrowthAndVomitInspector {
         eg.startingScaleMultiplier = val;
         const applyBtn = root.querySelector("#btn-eg-apply-start");
         if (applyBtn) {
-          applyBtn.textContent = `↺ Set Current Energy to Starting Scale (${val}x)`;
+          applyBtn.textContent = `↺ Set Starting (${val}x)`;
         }
         applyLiveGrowth();
       }
@@ -244,6 +253,20 @@ export class EnergyGrowthAndVomitInspector {
     btnApplyStart?.addEventListener("click", () => {
       if (char.energyPool) {
         const frac = eg.getStartingEnergyFraction();
+        const maxE = char.energyPool.getMaxEnergy(char.properties);
+        char.energyPool.setCurrentEnergy(frac * maxE, char.properties);
+        applyLiveGrowth();
+        panel.updateInspector();
+      }
+    });
+
+    const btnPreviewBase = root.querySelector("#btn-eg-preview-base") as HTMLButtonElement | null;
+    btnPreviewBase?.addEventListener("click", () => {
+      if (char.energyPool) {
+        const span = eg.maxScaleMultiplier - eg.minScaleMultiplier;
+        const frac = span > 0.0001
+          ? Math.max(0, Math.min(1, (1.0 - eg.minScaleMultiplier) / span))
+          : 1.0;
         const maxE = char.energyPool.getMaxEnergy(char.properties);
         char.energyPool.setCurrentEnergy(frac * maxE, char.properties);
         applyLiveGrowth();
@@ -333,6 +356,10 @@ export class EnergyGrowthAndVomitInspector {
           if (propDef) {
             propDef.applyValue(char, eg.baseValues[rKey]);
           }
+          delete eg.baseValues[rKey];
+          delete eg.lastAppliedValues[rKey];
+        } else if (rKey) {
+          delete eg.lastAppliedValues[rKey];
         }
         applyLiveGrowth();
         this.renderAndBindEnergyGrowth(panel, root, char);

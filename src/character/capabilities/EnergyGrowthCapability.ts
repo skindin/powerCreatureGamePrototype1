@@ -97,7 +97,7 @@ export class EnergyGrowthCapability {
             mod.lastAppliedValues["pickupReach"] !== undefined &&
             Math.abs(curReach - mod.lastAppliedValues["pickupReach"]) > 0.01
           ) {
-            mod.baseValues["pickupReach"] = Math.max(0.15, curReach);
+            mod.baseValues["pickupReach"] = Math.max(0.15, curReach - radiusDelta);
           }
           const targetReach = Math.max(0.15, mod.baseValues["pickupReach"] + radiusDelta);
           if (Math.abs(curReach - targetReach) > 0.002) {
@@ -120,7 +120,7 @@ export class EnergyGrowthCapability {
             mod.lastAppliedValues["grappleReach"] !== undefined &&
             Math.abs(curReach - mod.lastAppliedValues["grappleReach"]) > 0.01
           ) {
-            mod.baseValues["grappleReach"] = Math.max(0.15, curReach);
+            mod.baseValues["grappleReach"] = Math.max(0.15, curReach - radiusDelta);
           }
           const targetReach = Math.max(0.15, mod.baseValues["grappleReach"] + radiusDelta);
           if (Math.abs(curReach - targetReach) > 0.002) {

@@ -71,8 +71,16 @@ export class PlayerDeltaBuilder {
         if (prop === char.meleeModule.punchFrequencyProp) return "meleeModule.punchFrequency";
         if (prop === char.meleeModule.reachProp) return "meleeModule.reach";
         if (prop === char.meleeModule.widthProp) return "meleeModule.width";
-        if (prop === char.meleeModule.pulseArcDegProp) return "meleeModule.pulseArcDeg";
-        if (prop === char.meleeModule.damageMultiplierProp) return "meleeModule.damageMultiplier";
+      }
+      if (char.telepunchModule) {
+        if (prop === char.telepunchModule.startOffsetProp) return "telepunchModule.startOffset";
+        if (prop === char.telepunchModule.maxRangeProp) return "telepunchModule.maxRange";
+        if (prop === char.telepunchModule.waveSpeedProp) return "telepunchModule.waveSpeed";
+        if (prop === char.telepunchModule.arcAngleDegProp) return "telepunchModule.arcAngleDeg";
+        if (prop === char.telepunchModule.impactForceProp) return "telepunchModule.impactForce";
+        if (prop === char.telepunchModule.maxPowerProp) return "telepunchModule.maxPower";
+        if (prop === char.telepunchModule.frequencyProp) return "telepunchModule.frequency";
+        if (prop === char.telepunchModule.damageMultiplierProp) return "telepunchModule.damageMultiplier";
       }
       if (char.healthModule) {
         if (prop === char.healthModule.maxHpProp) return "healthModule.maxHp";
@@ -211,8 +219,14 @@ export class PlayerDeltaBuilder {
       if (l.includes("punch freq") || l.includes("attack freq")) return "meleeModule.punchFrequency";
       if (l.includes("punch reach") || l.includes("attack reach")) return "meleeModule.reach";
       if (l.includes("attack width") || l.includes("punch width")) return "meleeModule.width";
-      if (l.includes("pulse arc") || l.includes("arc angle")) return "meleeModule.pulseArcDeg";
-      if (l.includes("damage shock mult") || l.includes("damage mult")) return "meleeModule.damageMultiplier";
+      if (l.includes("focal start offset")) return "telepunchModule.startOffset";
+      if (l.includes("max wave reach")) return "telepunchModule.maxRange";
+      if (l.includes("wave speed")) return "telepunchModule.waveSpeed";
+      if (l.includes("radiating arc angle")) return "telepunchModule.arcAngleDeg";
+      if (l.includes("outward wave force")) return "telepunchModule.impactForce";
+      if (l.includes("max wave power")) return "telepunchModule.maxPower";
+      if (l.includes("wave frequency")) return "telepunchModule.frequency";
+      if (l.includes("damage shock multiplier")) return "telepunchModule.damageMultiplier";
       if (l.includes("current hp") || l.includes("current health")) return "healthModule.currentHp";
       if (l.includes("max hp") || l.includes("max health")) return "healthModule.maxHp";
       if (l.includes("heal rate") || l.includes("natural heal")) return "healthModule.naturalHealRate";
@@ -329,13 +343,14 @@ export class PlayerDeltaBuilder {
       meleePunchFrequency: "meleeModule.punchFrequency",
       meleeReach: "meleeModule.reach",
       meleeWidth: "meleeModule.width",
-      meleeAttackStyle: "meleeModule.attackStyle",
-      meleePulseArcDeg: "meleeModule.pulseArcDeg",
-      meleeDamageMultiplier: "meleeModule.damageMultiplier",
-      meleeRequireEmptyHanded: "meleeModule.requireEmptyHanded",
-      meleeDeflectBullets: "meleeModule.deflectBullets",
-      "Pulse Arc Angle (Deg)": "meleeModule.pulseArcDeg",
-      "Damage Shock Multiplier (x)": "meleeModule.damageMultiplier",
+      telepunchStartOffset: "telepunchModule.startOffset",
+      telepunchMaxRange: "telepunchModule.maxRange",
+      telepunchWaveSpeed: "telepunchModule.waveSpeed",
+      telepunchArcAngleDeg: "telepunchModule.arcAngleDeg",
+      telepunchImpactForce: "telepunchModule.impactForce",
+      telepunchMaxPower: "telepunchModule.maxPower",
+      telepunchFrequency: "telepunchModule.frequency",
+      telepunchDamageMultiplier: "telepunchModule.damageMultiplier",
       consumptionSpeedMultiplier: "consumeModule.consumptionSpeedMultiplier",
       "Consumption Speed Multiplier (x)": "consumeModule.consumptionSpeedMultiplier",
       "Consumption Speed Multiplier": "consumeModule.consumptionSpeedMultiplier",

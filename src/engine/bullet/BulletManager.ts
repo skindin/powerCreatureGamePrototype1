@@ -1005,39 +1005,51 @@ export class BulletManager {
   }
 
   /**
-   * Intercepts and deflects active bullets within a directional 3D arc outward from the caster.
-   * Used by Telepath pulse-force field and directional bullet-deflecting melee attacks.
+   * Intercepts and deflects active bullets within a directional 3D arc outward from an origin.
+   * Supports traveling wave origins, 3-layer vertical tolerances, and deduplicated sweep tracking.
    */
   public deflectBulletsInArc(
     attacker: Character,
-    dirX: number,
-    dirY: number,
+    dir: { x: number; y: number },
     radius: number,
-    halfArcRad: number,
-    zMin: number,
-    zMax: number
+    arcAngleDeg: number,
+    options?: {
+      originX?: number;
+      originY?: number;
+      originZ?: number;
+      verticalTolerance?: number;
+      alreadyDeflectedIds?: Set<string>;
+    }
   ): number {
     if (this.bullets.length === 0) return 0;
 
-    const dirMag = Math.hypot(dirX, dirY);
-    const uX = dirMag > 0.001 ? dirX / dirMag : 1;
-    const uY = dirMag > 0.001 ? dirY / dirMag : 0;
+    const dirMag = Math.hypot(dir.x, dir.y);
+    const uX = dirMag > 0.001 ? dir.x / dirMag : 1;
+    const uY = dirMag > 0.001 ? dir.y / dirMag : 0;
     const attackerId = getCanonicalEntityId(attacker) || attacker.id || "";
+    const halfArcRad = Math.max(5, Math.min(360, arcAngleDeg)) * 0.5 * (Math.PI / 180);
     const cosHalfArc = Math.cos(halfArcRad);
-    const bodyTol = (attacker.colliderRadius || 0.36) + 0.35;
+    const originX = options?.originX ?? attacker.position.x;
+    const originY = options?.originY ?? attacker.position.y;
+    const originZ = options?.originZ ?? attacker.position.z;
+    const verticalTol = options?.verticalTolerance ?? 1.1;
+    const alreadyDeflected = options?.alreadyDeflectedIds;
+    const focalTol = 0.45;
 
     let deflectedCount = 0;
     for (const b of this.bullets) {
-      const dx = b.x - attacker.position.x;
-      const dy = b.y - attacker.position.y;
+      if (alreadyDeflected?.has(b.id)) continue;
+
+      const dx = b.x - originX;
+      const dy = b.y - originY;
       const dist = Math.hypot(dx, dy);
       if (dist > radius + 0.35) continue;
-      if (b.z < zMin - 0.35 || b.z > zMax + 0.45) continue;
+      if (Math.abs(b.z - originZ) > verticalTol) continue;
 
       const dotDir = dist > 0.0001 ? (dx * uX + dy * uY) / dist : 1;
       const inCone =
         halfArcRad >= Math.PI - 0.01 ||
-        dist <= bodyTol ||
+        dist <= focalTol ||
         dotDir >= cosHalfArc - 0.15;
       if (!inCone) continue;
 
@@ -1048,8 +1060,8 @@ export class BulletManager {
       let pX = uX;
       let pY = uY;
       if (dist > 0.05) {
-        const bx = 0.65 * (dx / dist) + 0.35 * uX;
-        const by = 0.65 * (dy / dist) + 0.35 * uY;
+        const bx = 0.55 * (dx / dist) + 0.45 * uX;
+        const by = 0.55 * (dy / dist) + 0.45 * uY;
         const bMag = Math.hypot(bx, by);
         if (bMag > 0.001) {
           pX = bx / bMag;
@@ -1060,11 +1072,12 @@ export class BulletManager {
       const speed = Math.max(b.bulletSpeed || 12, Math.hypot(b.vx, b.vy));
       b.vx = pX * speed;
       b.vy = pY * speed;
-      b.vz = Math.max(b.vz, 1.2);
+      b.vz = Math.max(b.vz, 1.0);
       b.shooterId = attackerId;
       b.color = "#c084fc";
       b.lifeTime = Math.min(b.lifeTime, b.maxLifeTime * 0.45);
       b.trail.push({ x: b.x, y: b.y, z: b.z, alpha: 1.0 });
+      alreadyDeflected?.add(b.id);
       deflectedCount++;
     }
 

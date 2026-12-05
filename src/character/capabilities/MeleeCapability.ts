@@ -17,34 +17,20 @@ export class MeleeCapability {
     options?: MeleeExecuteOptions
   ): MeleeHitResult | null {
     if (!char.meleeModule || !char.meleeModule.enabled) return null;
-    if (char.meleeModule.isBlockedByHeldItem(char)) return null;
     const dx = dirX !== undefined ? dirX : Math.cos(char.facingAngle ?? 0);
     const dy = dirY !== undefined ? dirY : Math.sin(char.facingAngle ?? 0);
-    const execOptions: MeleeExecuteOptions = {
-      ...(options || {}),
-      bulletManager: options?.bulletManager ?? char.meleeBulletManager,
-    };
-    return char.meleeModule.executePunch(char, dx, dy, potentialTargets, arena, undefined, execOptions);
+    return char.meleeModule.executePunch(char, dx, dy, potentialTargets, arena, undefined, options);
   }
 
   public static actuate(char: Character, arena: Arena): void {
     if (char.meleeModule && char.meleeModule.enabled && char.isMeleeRequested) {
-      if (char.meleeModule.isBlockedByHeldItem(char)) return;
       const candidates = char.meleeCandidateEntities ?? arena.entities;
       const dirX = char.meleeAimDir ? char.meleeAimDir.x : Math.cos(char.facingAngle ?? 0);
       const dirY = char.meleeAimDir ? char.meleeAimDir.y : Math.sin(char.facingAngle ?? 0);
       const mag = Math.hypot(dirX, dirY);
       const normDirX = mag > 0.001 ? dirX / mag : Math.cos(char.facingAngle ?? 0);
       const normDirY = mag > 0.001 ? dirY / mag : Math.sin(char.facingAngle ?? 0);
-      const hitResult = char.meleeModule.executePunch(
-        char,
-        normDirX,
-        normDirY,
-        candidates,
-        arena,
-        undefined,
-        { bulletManager: char.meleeBulletManager }
-      );
+      const hitResult = char.meleeModule.executePunch(char, normDirX, normDirY, candidates, arena);
       if (hitResult && char.onPunchExecuted) {
         char.onPunchExecuted(hitResult, normDirX, normDirY);
       }

@@ -35,6 +35,8 @@ import { FlightModule } from "./FlightModule.js";
 import { FlightCapability } from "./capabilities/FlightCapability.js";
 import { TelekinesisModule } from "./TelekinesisModule.js";
 import { TelekinesisCapability } from "./capabilities/TelekinesisCapability.js";
+import { TelepunchModule, type ActiveTelepunchWave } from "./TelepunchModule.js";
+import { TelepunchCapability } from "./capabilities/TelepunchCapability.js";
 import { ZeroEnergyDeathModule } from "./ZeroEnergyDeathModule.js";
 import { ZeroEnergyDeathCapability } from "./capabilities/ZeroEnergyDeathCapability.js";
 import type { ControlSchema } from "../input/schema/ControlSchemaTypes.js";
@@ -283,8 +285,14 @@ export class Character extends GameObject {
   public isMeleeRequested: boolean = false;
   public meleeAimDir: { x: number; y: number } | null = null;
   public meleeCandidateEntities?: GameObject[];
-  public meleeBulletManager?: BulletManager | null;
   public onPunchExecuted?: (hitResult: MeleeHitResult, dirX: number, dirY: number) => void;
+
+  // Telepunch (psychokinetic radiating wave) inputs processed per tick
+  public telepunchModule: TelepunchModule | null = null;
+  public isTelepunchRequested: boolean = false;
+  public telepunchAimDir: { x: number; y: number } | null = null;
+  public telepunchBulletManager?: BulletManager | null = null;
+  public onTelepunchExecuted?: (wave: ActiveTelepunchWave) => void;
 
   // Rolling creature drive capability & braking state
   public rollMovementModule: RollMovementModule | null = null;
@@ -776,6 +784,18 @@ export class Character extends GameObject {
   }
 
   /**
+   * Emits a directional radiating Telepunch psychokinetic wave starting in front of the character.
+   */
+  public telepunch(
+    aimDir: { x: number; y: number } | undefined,
+    arena: Arena,
+    now: number = performance.now(),
+    options?: { bypassCooldown?: boolean; isVisualOnly?: boolean }
+  ): ActiveTelepunchWave | null {
+    return TelepunchCapability.execute(this, aimDir, arena, now, options);
+  }
+
+  /**
    * Safely releases any held objects, clears references, and dismounts
    * when this character is removed from the arena.
    */
@@ -849,6 +869,11 @@ export class Character extends GameObject {
 
     this.isLaserAiming = false;
     this.isLaserFiring = false;
+    this.isTelepunchRequested = false;
+    this.telepunchAimDir = null;
+    if (this.telepunchModule) {
+      this.telepunchModule.activeWaves = [];
+    }
     this.isVomitAiming = false;
     this.isVomitRequested = false;
     this.activeTrajectory = null;
@@ -1160,9 +1185,10 @@ export class Character extends GameObject {
       this.jump(arena, movementInput);
     }
 
-    // Combat abilities (Laser & Melee)
+    // Combat abilities (Laser, Melee & Telepunch)
     LaserCapability.actuate(this, dt, arena);
     MeleeCapability.actuate(this, arena);
+    TelepunchCapability.actuate(this, dt, entities ?? arena.entities, arena, this.telepunchBulletManager ?? null, performance.now());
 
     // Grapple tether & leash physics
     GrappleCapability.updateGrapple(this, dt, arena);

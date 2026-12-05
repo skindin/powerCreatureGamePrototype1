@@ -29,6 +29,7 @@ import { VomitModule, type VomitModuleConfig } from "../character/VomitModule.js
 import { ZeroEnergyDeathModule, type ZeroEnergyDeathModuleConfig } from "../character/ZeroEnergyDeathModule.js";
 import { FlightModule } from "../character/FlightModule.js";
 import { TelekinesisModule } from "../character/TelekinesisModule.js";
+import { TelepunchModule, type TelepunchModuleOptions } from "../character/TelepunchModule.js";
 import { quarryPreset, createQuarryStones } from "../engine/maps/QuarryMap.js";
 import { Character } from "../character/Character.js";
 import type { ControlSchema } from "../input/schema/ControlSchemaTypes.js";
@@ -311,18 +312,16 @@ export interface SerializedCharacterConfig {
   hasMelee?: boolean;
   meleeModule?: {
     enabled?: boolean;
-    attackStyle?: "punch" | "pulse_wave";
     impactForce?: number;
     maxPower?: number;
     punchFrequency?: number;
     reach?: number;
     width?: number;
-    pulseArcDeg?: number;
-    damageMultiplier?: number;
-    requireEmptyHanded?: boolean;
-    deflectBullets?: boolean;
     allowPartialPower?: boolean;
   };
+
+  hasTelepunch?: boolean;
+  telepunchModule?: TelepunchModuleOptions | null;
 
   hasEnergyPool?: boolean;
   energyPool?: {
@@ -694,20 +693,22 @@ export function serializeCharacter(char: Character): SerializedCharacterConfig {
     result.hasMelee = true;
     result.meleeModule = {
       enabled: char.meleeModule.enabled,
-      attackStyle: char.meleeModule.attackStyle,
       impactForce: char.meleeModule.maxForceProp?.get(char.properties) ?? 350,
       maxPower: char.meleeModule.maxPowerProp?.get(char.properties) ?? 1000,
       punchFrequency: char.meleeModule.punchFrequencyProp?.get(char.properties) ?? 2.5,
       reach: char.meleeModule.reachProp?.get(char.properties) ?? 1.2,
       width: char.meleeModule.widthProp?.get(char.properties) ?? 0.8,
-      pulseArcDeg: char.meleeModule.pulseArcDegProp?.get(char.properties) ?? 135,
-      damageMultiplier: char.meleeModule.damageMultiplierProp?.get(char.properties) ?? 1.0,
-      requireEmptyHanded: char.meleeModule.requireEmptyHanded,
-      deflectBullets: char.meleeModule.deflectBullets,
       allowPartialPower: char.meleeModule.allowPartialPower,
     };
   } else {
     result.hasMelee = false;
+  }
+
+  if (char.telepunchModule) {
+    result.hasTelepunch = true;
+    result.telepunchModule = char.telepunchModule.toConfig(char.properties);
+  } else {
+    result.hasTelepunch = false;
   }
 
   if (char.energyPool) {
@@ -1337,23 +1338,34 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
         char.meleeModule.widthProp.set(config.meleeModule.width, char.properties);
         char.properties?.set("meleeWidth", config.meleeModule.width);
       }
-      if (config.meleeModule.attackStyle === "punch" || config.meleeModule.attackStyle === "pulse_wave") {
-        char.meleeModule.attackStyle = config.meleeModule.attackStyle;
-      }
-      if (config.meleeModule.pulseArcDeg !== undefined && char.meleeModule.pulseArcDegProp) {
-        char.meleeModule.pulseArcDegProp.set(config.meleeModule.pulseArcDeg, char.properties);
-      }
-      if (config.meleeModule.damageMultiplier !== undefined && char.meleeModule.damageMultiplierProp) {
-        char.meleeModule.damageMultiplierProp.set(config.meleeModule.damageMultiplier, char.properties);
-      }
-      if (config.meleeModule.requireEmptyHanded !== undefined) {
-        char.meleeModule.requireEmptyHanded = Boolean(config.meleeModule.requireEmptyHanded);
-      }
-      if (config.meleeModule.deflectBullets !== undefined) {
-        char.meleeModule.deflectBullets = Boolean(config.meleeModule.deflectBullets);
-      }
       if (config.meleeModule.allowPartialPower !== undefined) char.meleeModule.allowPartialPower = config.meleeModule.allowPartialPower;
     }
+  }
+
+  if (config.hasTelepunch === false) {
+    char.telepunchModule = null;
+  } else if (config.telepunchModule || config.hasTelepunch === true) {
+    if (!char.telepunchModule) {
+      char.telepunchModule = new TelepunchModule(config.telepunchModule ?? { enabled: true });
+    } else if (config.telepunchModule) {
+      const cfg = config.telepunchModule;
+      if (cfg.enabled !== undefined) char.telepunchModule.enabled = cfg.enabled;
+      if (cfg.startOffset !== undefined) char.telepunchModule.startOffsetProp.set(cfg.startOffset, char.properties);
+      if (cfg.maxRange !== undefined) char.telepunchModule.maxRangeProp.set(cfg.maxRange, char.properties);
+      if (cfg.waveSpeed !== undefined) char.telepunchModule.waveSpeedProp.set(cfg.waveSpeed, char.properties);
+      if (cfg.arcAngleDeg !== undefined) char.telepunchModule.arcAngleDegProp.set(cfg.arcAngleDeg, char.properties);
+      if (cfg.impactForce !== undefined) char.telepunchModule.impactForceProp.set(cfg.impactForce, char.properties);
+      if (cfg.maxPower !== undefined) char.telepunchModule.maxPowerProp.set(cfg.maxPower, char.properties);
+      if (cfg.frequency !== undefined) char.telepunchModule.frequencyProp.set(cfg.frequency, char.properties);
+      if (cfg.damageMultiplier !== undefined) char.telepunchModule.damageMultiplierProp.set(cfg.damageMultiplier, char.properties);
+      if (cfg.verticalLayerSpan !== undefined) {
+        char.telepunchModule.verticalLayerSpan = Math.max(0, Math.min(4, Math.round(cfg.verticalLayerSpan)));
+      }
+      if (cfg.requireEmptyHanded !== undefined) char.telepunchModule.requireEmptyHanded = Boolean(cfg.requireEmptyHanded);
+      if (cfg.deflectBullets !== undefined) char.telepunchModule.deflectBullets = Boolean(cfg.deflectBullets);
+      if (cfg.allowPartialPower !== undefined) char.telepunchModule.allowPartialPower = Boolean(cfg.allowPartialPower);
+    }
+    char.telepunchModule.registerProperties(char.properties);
   }
 
   if (config.hasDamageAuraModule === false) {
@@ -1638,7 +1650,9 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
   if (config.hasEnergyGrowth === false) {
     char.energyGrowthModule = null;
   } else if (config.energyGrowthModule || config.hasEnergyGrowth === true) {
-    char.energyGrowthModule = new EnergyGrowthModule(config.energyGrowthModule ?? { enabled: true });
+    char.energyGrowthModule = new EnergyGrowthModule(
+      config.energyGrowthModule ? { ...config.energyGrowthModule, baseValues: undefined } : { enabled: true }
+    );
     if (char.energyPool && config.energyPool?.currentEnergy === undefined) {
       const startFrac = char.energyGrowthModule.getStartingEnergyFraction();
       const maxE = char.energyPool.getMaxEnergy(char.properties);

@@ -7,6 +7,7 @@ import { InteractionModulesInspector } from "./inspectors/InteractionModulesInsp
 import { HealthAndDamageInspector } from "./inspectors/HealthAndDamageInspector.js";
 import { LaserInspector } from "./inspectors/LaserInspector.js";
 import { MeleeInspector } from "./inspectors/MeleeInspector.js";
+import { TelepunchInspector } from "./inspectors/TelepunchInspector.js";
 import { EnergyPoolInspector } from "./inspectors/EnergyPoolInspector.js";
 import { EnergyGrowthAndVomitInspector } from "./inspectors/EnergyGrowthAndVomitInspector.js";
 import { ControlsInspector } from "./inspectors/ControlsInspector.js";
@@ -55,6 +56,7 @@ export class EntityModuleControlsBinder {
       LocomotionModulesInspector.bindControls(container, char, bindToggleSave);
       LaserInspector.bindControls(panel, char, bindToggleSave);
       MeleeInspector.bindControls(panel, char, bindToggleSave);
+      TelepunchInspector.bindControls(panel, char, bindToggleSave);
       EnergyPoolInspector.bindControls(panel, char);
       EnergyGrowthAndVomitInspector.bindControls(panel, container, char);
 

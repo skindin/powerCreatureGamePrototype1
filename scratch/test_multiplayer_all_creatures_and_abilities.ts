@@ -4534,6 +4534,93 @@ async function runTest(): Promise<void> {
         Math.abs(actualStartJ - expectedStartJ) < 1.0,
       `9V-2: Saved startingScaleMultiplier=1.4 persisted on reload and initialized EnergyPool (${actualStartJ.toFixed(1)}J vs ${expectedStartJ.toFixed(1)}J)`
     );
+
+    // 9V-3: Changing energy dramatically + unsaved live tweaks + syncing energyGrowth settings never leaks scaled stats or baseValues into saved JSON
+    const { EntityModuleLifecycle } = await import("../src/ui/devpanel/EntityModuleLifecycle.js");
+    const pf9v3 = pm9v.get("prefab_grower_character")!;
+    const arch9v3 = pf9v3.archetype as Character;
+    const origBaseMass = arch9v3.mass;
+    const origBaseHp = arch9v3.healthModule!.getMaxHp(arch9v3.properties);
+    const origBaseWalkForce = arch9v3.walkingModule!.maxWalkForceProp.get(arch9v3.properties);
+    const origBaseStaminaCap = arch9v3.energyPool!.maxStaminaProp.get(arch9v3.properties);
+    const live9v3 = pf9v3.instantiate({ x: 11, y: 11, z: 0 }, sim.arena) as Character;
+    live9v3.energyGrowthModule!.applyStartingScaleToEnergyPool(live9v3);
+    EnergyGrowthCapability.tick(live9v3);
+
+    // Pump energy to 100% (2.75x scale) and also modify an unrelated property without saving it
+    live9v3.energyPool!.setCurrentEnergy(live9v3.energyPool!.getMaxEnergy(live9v3.properties), live9v3.properties);
+    EnergyGrowthCapability.tick(live9v3);
+    live9v3.walkingModule!.maxWalkForceProp.set(999, live9v3.properties);
+    EnergyGrowthCapability.tick(live9v3);
+
+    // Sync ONLY energyGrowth config (as DevConfigPersistence.savePrefab / saveModuleToPrefab("energyGrowth") does)
+    live9v3.energyGrowthModule!.startingScaleMultiplier = 1.25;
+    EntityModuleLifecycle.syncModule(live9v3, arch9v3, "energyGrowth");
+    const ser9v3 = JSON.parse(JSON.stringify(serializePrefab(pf9v3)));
+    const pm9v3Reload = new PrefabManager();
+    pm9v3Reload.loadFromConfig([ser9v3]);
+    const arch9v3Reload = pm9v3Reload.get("prefab_grower_character")!.archetype as Character;
+    assert(
+      (ser9v3.archetype.energyGrowthModule as any).baseValues === undefined &&
+        Math.abs(arch9v3Reload.mass - origBaseMass) < 0.001 &&
+        Math.abs(arch9v3Reload.healthModule!.getMaxHp(arch9v3Reload.properties) - origBaseHp) < 0.01 &&
+        Math.abs(arch9v3Reload.walkingModule!.maxWalkForceProp.get(arch9v3Reload.properties) - origBaseWalkForce) < 0.01 &&
+        Math.abs(arch9v3Reload.energyPool!.maxStaminaProp.get(arch9v3Reload.properties) - origBaseStaminaCap) < 0.01 &&
+        arch9v3Reload.energyGrowthModule!.startingScaleMultiplier === 1.25,
+      `9V-3: Saving energyGrowth config at 2.75x scale never leaked scaled stats or baseValues (mass=${arch9v3Reload.mass}, hp=${arch9v3Reload.healthModule!.getMaxHp(arch9v3Reload.properties)}, walkForce=${arch9v3Reload.walkingModule!.maxWalkForceProp.get(arch9v3Reload.properties)})`
+    );
+
+    // 9V-4: Toggling energyGrowth OFF restores 1.0x unscaled base values onto the live character
+    live9v3.walkingModule!.maxWalkForceProp.set(origBaseWalkForce * Math.pow(2.75, 2 / 3), live9v3.properties);
+    live9v3.energyGrowthModule!.baseValues["walk.maxWalkForce"] = origBaseWalkForce;
+    live9v3.energyGrowthModule!.enabled = false;
+    live9v3.energyGrowthModule!.restoreBaseValues(live9v3);
+    assert(
+      Math.abs(live9v3.mass - origBaseMass) < 0.001 &&
+        Math.abs(live9v3.healthModule!.getMaxHp(live9v3.properties) - origBaseHp) < 0.05 &&
+        Math.abs(live9v3.energyPool!.maxStaminaProp.get(live9v3.properties) - origBaseStaminaCap) < 0.5 &&
+        Math.abs(live9v3.walkingModule!.maxWalkForceProp.get(live9v3.properties) - origBaseWalkForce) < 0.05,
+      `9V-4: Disabling energyGrowth restored 1.0x base stats onto live character (mass=${live9v3.mass.toFixed(2)}, hp=${live9v3.healthModule!.getMaxHp(live9v3.properties).toFixed(1)})`
+    );
+
+    // 9V-5: syncUnscaledArchetypePropertyToLiveInstances never divides an unscaled archetype edit by live character's scale
+    const live9v5 = pf9v3.instantiate({ x: 13, y: 13, z: 0 }, sim.arena) as Character;
+    EnergyGrowthCapability.tick(live9v5);
+    live9v5.energyPool!.setCurrentEnergy(live9v5.energyPool!.getMaxEnergy(live9v5.properties), live9v5.properties);
+    EnergyGrowthCapability.tick(live9v5);
+    EnergyGrowthModule.syncUnscaledArchetypePropertyToLiveInstances(arch9v3, "mass", 2.0, [live9v5]);
+    pf9v3.setProperty("mass", 2.0, [live9v5]);
+    EnergyGrowthCapability.tick(live9v5);
+    assert(
+      Math.abs(arch9v3.mass - 2.0) < 0.001 &&
+        Math.abs(live9v5.energyGrowthModule!.baseValues["mass"] - 2.0) < 0.001 &&
+        Math.abs(live9v5.mass - 2.0 * live9v5.energyGrowthModule!.maxScaleMultiplier) < 0.02,
+      `9V-5: Unscaled archetype mass edit stayed 2.0 on archetype and scaled live instance cleanly (arch=${arch9v3.mass}, live=${live9v5.mass.toFixed(2)})`
+    );
+
+    // 9V-6: Live-editing pickupReach compensates for radiusDelta so baseValues["pickupReach"] does not drift
+    const baseReachBefore = live9v5.energyGrowthModule!.baseValues["pickupReach"];
+    const scaledReachBefore = live9v5.pickupModule!.pickupReachProp.get(live9v5.properties);
+    const radiusDelta9v6 = live9v5.colliderRadius - live9v5.energyGrowthModule!.baseValues["colliderRadius"];
+    assert(
+      Math.abs(scaledReachBefore - (baseReachBefore + radiusDelta9v6)) < 0.02,
+      "9V-6a: Initial pickupReach equals baseReach + radiusDelta"
+    );
+    live9v5.pickupModule!.pickupReachProp.set(scaledReachBefore + 0.5, live9v5.properties);
+    EnergyGrowthCapability.tick(live9v5);
+    assert(
+      Math.abs(live9v5.energyGrowthModule!.baseValues["pickupReach"] - (baseReachBefore + 0.5)) < 0.02,
+      `9V-6b: Live pickupReach +0.5 edit subtracted radiusDelta cleanly (expected=${(baseReachBefore + 0.5).toFixed(2)}, got=${live9v5.energyGrowthModule!.baseValues["pickupReach"].toFixed(2)})`
+    );
+
+    // 9V-7: Pre-tick computeBaseValueForLiveEdit returns unscaled liveValue verbatim when lastAppliedValues has not ticked yet
+    const preTickChar = pf9v3.instantiate({ x: 15, y: 15, z: 0 }, sim.arena) as Character;
+    preTickChar.energyPool!.setCurrentEnergy(preTickChar.energyPool!.getMaxEnergy(preTickChar.properties), preTickChar.properties);
+    const preTickBase = preTickChar.energyGrowthModule!.computeBaseValueForLiveEdit(preTickChar, "stamina.regenRate", 300);
+    assert(
+      Math.abs(preTickBase - 300) < 0.001,
+      `9V-7: Pre-tick computeBaseValueForLiveEdit preserved unscaled 300 without dividing by live scale (got=${preTickBase})`
+    );
   }
 
   // 9W. Stamina Exhaustion Recovery Threshold, Alert Clearing & Online Max-Stamina Sync
@@ -4710,10 +4797,11 @@ async function runTest(): Promise<void> {
     }
   }
 
-  // 9X. Telepath Directional Pulse-Force Field (Empty-Handed Gate, Arc Knockback, Bullet Deflection & Online Sync)
+  // 9X. Telepath Standalone Telepunch Module (Empty-Handed Gate, Focal Offset + Outward Wave, 3-Layer Vertical Span, Bullet Deflection & Online Sync)
   {
     const { PrefabManager } = await import("../src/engine/prefab/PrefabManager.js");
     const { BulletManager } = await import("../src/engine/bullet/BulletManager.js");
+    const { TelepunchCapability } = await import("../src/character/capabilities/TelepunchCapability.js");
     const { ClientActionDispatcher } = await import("../src/network/ClientActionDispatcher.js");
     const { serializePrefab, serializeCharacter, applyCharacterConfig } = await import("../src/config/WorldConfig.js");
 
@@ -4723,13 +4811,13 @@ async function runTest(): Promise<void> {
     const flyerPrefab = pm9x.get("prefab_flyer_character")!;
     const playerPrefab = pm9x.get("prefab_player")!;
 
-    // 9X-1: Telepath starts with directional pulse_wave MeleeModule + empty-handed gate
+    // 9X-1: Telepath starts with MeleeModule disabled & standalone TelepunchModule enabled + empty-handed gate
     {
       const telepath = flyerPrefab.instantiate({ x: 10, y: 10, z: 0 }, sim.arena) as Character;
       const targetRock = new GameObject({
         id: "rock_9x1",
         name: "Rock9X1",
-        position: { x: 11.2, y: 10, z: 0 },
+        position: { x: 11.4, y: 10, z: 0 },
         velocity: { x: 0, y: 0 },
         mass: 1.5,
         colliderRadius: 0.3,
@@ -4751,23 +4839,26 @@ async function runTest(): Promise<void> {
 
       assert(
         Boolean(telepath.meleeModule) &&
-          telepath.meleeModule!.enabled === true &&
-          telepath.meleeModule!.attackStyle === "pulse_wave" &&
-          telepath.meleeModule!.requireEmptyHanded === true &&
-          telepath.meleeModule!.deflectBullets === true,
-        `9X-1a: Telepath initialized with pulse_wave MeleeModule (style=${telepath.meleeModule?.attackStyle}, requireEmpty=${telepath.meleeModule?.requireEmptyHanded}, deflect=${telepath.meleeModule?.deflectBullets})`
+          telepath.meleeModule!.enabled === false &&
+          Boolean(telepath.telepunchModule) &&
+          telepath.telepunchModule!.enabled === true &&
+          Math.abs(telepath.telepunchModule!.getStartOffset(telepath.properties) - 0.75) < 0.01 &&
+          telepath.telepunchModule!.verticalLayerSpan === 1 &&
+          telepath.telepunchModule!.requireEmptyHanded === true &&
+          telepath.telepunchModule!.deflectBullets === true,
+        `9X-1a: Telepath initialized with disabled meleeModule and standalone TelepunchModule (offset=${telepath.telepunchModule?.getStartOffset(telepath.properties)}, layers=3, requireEmpty=${telepath.telepunchModule?.requireEmptyHanded})`
       );
 
       // Gate while telekineticTarget is active
       telepath.telekineticTarget = heldApple;
       (heldApple as any).telekinesedBy = telepath;
       const stamBeforeTk = telepath.energyPool!.getCurrentStamina(telepath.properties);
-      const resTk = telepath.melee(sim.arena, [targetRock], 1, 0, { bypassCooldown: true });
+      const wTk = telepath.telepunch({ x: 1, y: 0 }, sim.arena, performance.now(), { bypassCooldown: true });
       assert(
-        resTk === null &&
-          Math.abs(targetRock.velocity.x) < 0.001 &&
+        wTk === null &&
+          telepath.telepunchModule!.activeWaves.length === 0 &&
           Math.abs(telepath.energyPool!.getCurrentStamina(telepath.properties) - stamBeforeTk) < 0.001,
-        "9X-1b: Pulse blocked and spent 0 stamina while telekineticTarget is held"
+        "9X-1b: Telepunch blocked and spent 0 stamina while telekineticTarget is held"
       );
 
       // Gate while heldObject is active
@@ -4776,30 +4867,34 @@ async function runTest(): Promise<void> {
       telepath.heldObject = heldApple;
       heldApple.isHeld = true;
       heldApple.heldBy = telepath;
-      const resHeld = telepath.melee(sim.arena, [targetRock], 1, 0, { bypassCooldown: true });
+      const wHeld = telepath.telepunch({ x: 1, y: 0 }, sim.arena, performance.now(), { bypassCooldown: true });
       assert(
-        resHeld === null && Math.abs(targetRock.velocity.x) < 0.001,
-        "9X-1c: Pulse blocked while holding an object in hands"
+        wHeld === null && telepath.telepunchModule!.activeWaves.length === 0,
+        "9X-1c: Telepunch blocked while holding an object in hands"
       );
 
       // Empty-handed releases the gate immediately
       telepath.heldObject = null;
       heldApple.isHeld = false;
       heldApple.heldBy = null;
-      const resFree = telepath.melee(sim.arena, [targetRock], 1, 0, { bypassCooldown: true });
+      const t0 = performance.now();
+      const wFree = telepath.telepunch({ x: 1, y: 0 }, sim.arena, t0, { bypassCooldown: true });
+      for (let i = 1; i <= 10; i++) {
+        TelepunchCapability.actuate(telepath, 1 / 60, [targetRock], sim.arena, null, t0 + i * 16.67);
+      }
       assert(
-        resFree !== null && resFree.hitTargets.includes(targetRock) && targetRock.velocity.x > 1.0,
-        `9X-1d: Pulse fired immediately once empty-handed (rock vx=${targetRock.velocity.x.toFixed(2)})`
+        wFree !== null && targetRock.velocity.x > 1.0,
+        `9X-1d: Telepunch fired immediately once empty-handed and pushed rock outward (rock vx=${targetRock.velocity.x.toFixed(2)})`
       );
     }
 
-    // 9X-2: Directional wide-arc knockback, incoming projectile reversal, moderate damage, and rear exclusion
+    // 9X-2: Focal offset + outward radiating propagation, projectile reversal, moderate damage, and rear exclusion
     {
       const telepath = flyerPrefab.instantiate({ x: 10, y: 10, z: 0 }, sim.arena) as Character;
       const incomingRock = new GameObject({
         id: "rock_9x2",
         name: "IncomingRock",
-        position: { x: 11.8, y: 10.7, z: 0 }, // inside +X 135 deg arc
+        position: { x: 12.2, y: 10.6, z: 0 }, // further out in +X arc
         velocity: { x: -12, y: 0 },
         mass: 1.2,
         colliderRadius: 0.28,
@@ -4808,87 +4903,136 @@ async function runTest(): Promise<void> {
         hasVerticalPosition: true,
         hasGravity: true,
       });
-      const frontEnemy = playerPrefab.instantiate({ x: 11.4, y: 11.1, z: 0 }, sim.arena) as Character;
-      const rearBystander = playerPrefab.instantiate({ x: 8.6, y: 10.0, z: 0 }, sim.arena) as Character;
-      const enemyHpBefore = frontEnemy.healthModule!.getCurrentHp(frontEnemy.properties);
+      const nearEnemy = playerPrefab.instantiate({ x: 11.4, y: 10.2, z: 0 }, sim.arena) as Character;
+      const farEnemy = playerPrefab.instantiate({ x: 12.8, y: 10.0, z: 0 }, sim.arena) as Character;
+      const rearBystander = playerPrefab.instantiate({ x: 8.8, y: 10.0, z: 0 }, sim.arena) as Character;
+      const farHpBefore = farEnemy.healthModule!.getCurrentHp(farEnemy.properties);
       const rearHpBefore = rearBystander.healthModule!.getCurrentHp(rearBystander.properties);
 
-      const res = telepath.melee(sim.arena, [incomingRock, frontEnemy, rearBystander], 1, 0, { bypassCooldown: true });
-      const enemyHpAfter = frontEnemy.healthModule!.getCurrentHp(frontEnemy.properties);
-      const damageTaken = enemyHpBefore - enemyHpAfter;
+      const tStart = performance.now();
+      const wave = telepath.telepunch({ x: 1, y: 0 }, sim.arena, tStart, { bypassCooldown: true })!;
       assert(
-        Boolean(res) &&
-          res!.hitTargets.includes(incomingRock) &&
-          res!.hitTargets.includes(frontEnemy) &&
-          !res!.hitTargets.includes(rearBystander) &&
-          incomingRock.velocity.x > 2.0 &&
-          frontEnemy.velocity.x > 2.0 &&
+        Math.abs(wave.originX - (telepath.position.x + 0.75)) < 0.01 &&
+          Math.abs(wave.originY - telepath.position.y) < 0.01 &&
+          Math.abs(farEnemy.velocity.x) < 0.001,
+        `9X-2a: Wave originated at short focal offset (${wave.originX.toFixed(2)}, ${wave.originY.toFixed(2)}) before hitting distant targets`
+      );
+
+      // Step 2 frames: hits nearEnemy (~0.65m from origin) before farEnemy (~2.05m from origin)
+      const entities9x2 = [incomingRock, nearEnemy, farEnemy, rearBystander];
+      TelepunchCapability.actuate(telepath, 1 / 60, entities9x2, sim.arena, null, tStart + 16.67);
+      TelepunchCapability.actuate(telepath, 1 / 60, entities9x2, sim.arena, null, tStart + 33.33);
+      assert(
+        nearEnemy.velocity.x > 1.0 && Math.abs(farEnemy.velocity.x) < 0.001,
+        `9X-2b: Near enemy hit as wave expands before reaching far enemy (nearVx=${nearEnemy.velocity.x.toFixed(2)}, farVx=${farEnemy.velocity.x.toFixed(2)})`
+      );
+
+      // Continue propagating wave across full travel duration
+      for (let step = 3; step <= 16; step++) {
+        TelepunchCapability.actuate(telepath, 1 / 60, entities9x2, sim.arena, null, tStart + step * 16.67);
+      }
+      const damageTaken = farHpBefore - farEnemy.healthModule!.getCurrentHp(farEnemy.properties);
+      assert(
+        incomingRock.velocity.x > 2.0 &&
+          farEnemy.velocity.x > 1.5 &&
           damageTaken > 0.5 &&
           damageTaken < 25.0 &&
           Math.abs(rearBystander.velocity.x) < 0.001 &&
           Math.abs(rearBystander.healthModule!.getCurrentHp(rearBystander.properties) - rearHpBefore) < 0.001,
-        `9X-2: Directional pulse reversed incoming rock (vx=${incomingRock.velocity.x.toFixed(2)}), knocked enemy (vx=${frontEnemy.velocity.x.toFixed(2)}, dmg=${damageTaken.toFixed(2)}), and spared rear bystander`
+        `9X-2c: Outward wave reversed rock (vx=${incomingRock.velocity.x.toFixed(2)}), pushed far enemy (vx=${farEnemy.velocity.x.toFixed(2)}, dmg=${damageTaken.toFixed(2)}), and spared rear bystander`
       );
     }
 
-    // 9X-3: Bullet arc deflection (reverses incoming bullets outward & reassigns shooterId)
+    // 9X-3: 3-Layer vertical span (layer below, current layer, layer above) + bullet deflection, excluding layer +3
     {
       const localBm = new BulletManager();
-      const telepath = flyerPrefab.instantiate({ x: 10, y: 10, z: 0 }, sim.arena) as Character;
-      localBm.bullets.push({
-        id: "b_9x3_in",
-        x: 11.5,
-        y: 10.2,
-        z: 0.4,
-        vx: -20,
-        vy: 0,
-        vz: 0,
-        damage: 12,
-        bulletMass: 0.05,
-        bulletSpeed: 20,
-        color: "#f59e0b",
-        shooterId: "enemy_shooter",
-        lifeTime: 0.1,
-        maxLifeTime: 4.0,
-        trail: [],
-      });
-      localBm.bullets.push({
-        id: "b_9x3_rear",
-        x: 8.5,
-        y: 10.0,
-        z: 0.4,
-        vx: 20,
-        vy: 0,
-        vz: 0,
-        damage: 12,
-        bulletMass: 0.05,
-        bulletSpeed: 20,
-        color: "#f59e0b",
-        shooterId: "enemy_shooter",
-        lifeTime: 0.1,
-        maxLifeTime: 4.0,
-        trail: [],
-      });
+      const telepath = flyerPrefab.instantiate({ x: 10, y: 10, z: 1.0 }, sim.arena) as Character; // hovering at layer 1
+      const layer0Target = playerPrefab.instantiate({ x: 11.7, y: 10.0, z: 0.0 }, sim.arena) as Character; // layer below
+      const layer1Target = playerPrefab.instantiate({ x: 11.7, y: 10.4, z: 1.0 }, sim.arena) as Character; // same layer
+      const layer2Target = playerPrefab.instantiate({ x: 11.7, y: 9.6, z: 2.0 }, sim.arena) as Character;  // layer above
+      const layer3Target = playerPrefab.instantiate({ x: 11.7, y: 10.0, z: 3.0 }, sim.arena) as Character; // 2 layers above (excluded)
 
-      const res = telepath.melee(sim.arena, [], 1, 0, {
-        bypassCooldown: true,
-        bulletManager: localBm,
-      });
-      const inB = localBm.bullets.find((b) => b.id === "b_9x3_in")!;
-      const rearB = localBm.bullets.find((b) => b.id === "b_9x3_rear")!;
+      localBm.bullets.push(
+        {
+          id: "b_9x3_z0",
+          x: 11.8,
+          y: 10.1,
+          z: 0.2, // layer below
+          vx: -20,
+          vy: 0,
+          vz: 0,
+          damage: 12,
+          bulletMass: 0.05,
+          bulletSpeed: 20,
+          color: "#f59e0b",
+          shooterId: "enemy_shooter",
+          lifeTime: 0.1,
+          maxLifeTime: 4.0,
+          trail: [],
+        },
+        {
+          id: "b_9x3_z2",
+          x: 11.8,
+          y: 9.9,
+          z: 2.0, // layer above
+          vx: -20,
+          vy: 0,
+          vz: 0,
+          damage: 12,
+          bulletMass: 0.05,
+          bulletSpeed: 20,
+          color: "#f59e0b",
+          shooterId: "enemy_shooter",
+          lifeTime: 0.1,
+          maxLifeTime: 4.0,
+          trail: [],
+        },
+        {
+          id: "b_9x3_z3",
+          x: 11.8,
+          y: 10.0,
+          z: 3.0, // outside 3-layer span
+          vx: -20,
+          vy: 0,
+          vz: 0,
+          damage: 12,
+          bulletMass: 0.05,
+          bulletSpeed: 20,
+          color: "#f59e0b",
+          shooterId: "enemy_shooter",
+          lifeTime: 0.1,
+          maxLifeTime: 4.0,
+          trail: [],
+        }
+      );
+
+      const tStart = performance.now();
+      telepath.telepunch({ x: 1, y: 0 }, sim.arena, tStart, { bypassCooldown: true });
+      const layerTargets = [layer0Target, layer1Target, layer2Target, layer3Target];
+      for (let step = 1; step <= 14; step++) {
+        TelepunchCapability.actuate(telepath, 1 / 60, layerTargets, sim.arena, localBm, tStart + step * 16.67);
+      }
+
+      const bZ0 = localBm.bullets.find((b) => b.id === "b_9x3_z0")!;
+      const bZ2 = localBm.bullets.find((b) => b.id === "b_9x3_z2")!;
+      const bZ3 = localBm.bullets.find((b) => b.id === "b_9x3_z3")!;
       const expectedTeleId = telepath.playerId || telepath.id;
       assert(
-        res !== null &&
-          res.deflectedBulletCount === 1 &&
-          inB.vx > 10 &&
-          inB.shooterId === expectedTeleId &&
-          inB.color === "#c084fc" &&
-          Math.abs(rearB.vx - 20) < 0.01,
-        `9X-3: Pulse deflected in-cone bullet (vx=${inB.vx.toFixed(2)}, shooter=${inB.shooterId}, count=${res?.deflectedBulletCount}) and left rear bullet untouched`
+        layer0Target.velocity.x > 1.5 &&
+          layer1Target.velocity.x > 1.5 &&
+          layer2Target.velocity.x > 1.5 &&
+          Math.abs(layer3Target.velocity.x) < 0.001 &&
+          bZ0.vx > 10 &&
+          bZ0.shooterId === expectedTeleId &&
+          bZ0.color === "#c084fc" &&
+          bZ2.vx > 10 &&
+          bZ2.shooterId === expectedTeleId &&
+          Math.abs(bZ3.vx - -20) < 0.01,
+        `9X-3: 3-layer Telepunch hit z=0 (${layer0Target.velocity.x.toFixed(2)}), z=1 (${layer1Target.velocity.x.toFixed(2)}), z=2 (${layer2Target.velocity.x.toFixed(2)}), spared z=3 (${layer3Target.velocity.x.toFixed(2)}), and deflected bullets on layers 0 & 2 while sparing z=3`
       );
     }
 
-    // 9X-4: Server authoritative pulse rejects while holding TK target and deflects server bullets when empty-handed
+    // 9X-4: Server authoritative Telepunch rejects while holding TK target and propagates wave + deflects bullets on adjacent layer when empty-handed
     {
       roomManager.applyPrefabToServerCharacter(sCharB, "prefab_flyer_character");
       roomManager.applyPrefabToServerCharacter(sCharA, "prefab_player");
@@ -4896,17 +5040,17 @@ async function runTest(): Promise<void> {
       sCharB.releaseAllGrabs(sim.arena);
       sCharB.position.x = 12.0;
       sCharB.position.y = 10.0;
-      sCharB.position.z = 0;
-      sCharA.position.x = 13.4;
-      sCharA.position.y = 9.2;
-      sCharA.position.z = 0;
+      sCharB.position.z = 1.0; // Telepath hovering 1 layer up
+      sCharA.position.x = 13.6;
+      sCharA.position.y = 9.3;
+      sCharA.position.z = 0.0; // Opponent 1 layer below
       sCharA.velocity.x = 0;
       sCharA.velocity.y = 0;
 
       const tkHeldRock = new GameObject({
         id: "rock_9x4_tk",
         name: "TkRock9X4",
-        position: { x: 11.2, y: 10.0, z: 0.5 },
+        position: { x: 11.2, y: 10.0, z: 1.0 },
         mass: 0.8,
         colliderRadius: 0.25,
         hasRigidbody: true,
@@ -4918,9 +5062,9 @@ async function runTest(): Promise<void> {
       (tkHeldRock as any).telekinesedBy = sCharB;
       sim.arena.entities = [...sim.allCharacters, ...sim.objects];
 
-      sCharB.meleeModule!.lastPunchTime = 0;
-      const punchTimeBeforeTk = sCharB.meleeModule!.lastVisualPunchTime;
-      ClientActionDispatcher.dispatchPunch(
+      sCharB.telepunchModule!.lastFireTime = -9999;
+      const tpTimeBeforeTk = sCharB.telepunchModule!.lastVisualTime;
+      ClientActionDispatcher.dispatchTelepunch(
         (act) => clientB.queueReliableAction(act),
         false,
         "keyboard",
@@ -4928,22 +5072,22 @@ async function runTest(): Promise<void> {
         14.0,
         10.0,
         { x: 1, y: 0 },
-        { x: sCharB.position.x, y: sCharB.position.y }
+        { x: sCharB.position.x + 0.75, y: sCharB.position.y, z: sCharB.position.z }
       );
       await wait(90);
       assert(
-        sCharB.meleeModule!.lastVisualPunchTime === punchTimeBeforeTk && Math.abs(sCharA.velocity.x) < 0.05,
-        "9X-4a: Server ignored Telepath pulse while holding telekinetic target"
+        sCharB.telepunchModule!.lastVisualTime === tpTimeBeforeTk && Math.abs(sCharA.velocity.x) < 0.05,
+        "9X-4a: Server ignored Telepunch while holding telekinetic target"
       );
 
-      // Release TK target, inject a server bullet inside arc, and dispatch pulse
+      // Release TK target, inject a server bullet on layer above (z=2.0), and dispatch Telepunch
       sCharB.releaseAllGrabs(sim.arena);
       sim.bulletManager.clear();
       sim.bulletManager.bullets.push({
         id: "srv_bullet_9x4",
-        x: 13.2,
-        y: 10.4,
-        z: 0.4,
+        x: 13.4,
+        y: 10.3,
+        z: 2.0,
         vx: -18,
         vy: 0,
         vz: 0,
@@ -4957,9 +5101,9 @@ async function runTest(): Promise<void> {
         trail: [],
       });
 
-      sCharB.meleeModule!.lastPunchTime = 0;
-      (sCharB as any)._lastServerPunchTime = 0;
-      ClientActionDispatcher.dispatchPunch(
+      sCharB.telepunchModule!.lastFireTime = -9999;
+      (sCharB as any)._lastServerTelepunchTime = 0;
+      ClientActionDispatcher.dispatchTelepunch(
         (act) => clientB.queueReliableAction(act),
         false,
         "keyboard",
@@ -4967,17 +5111,20 @@ async function runTest(): Promise<void> {
         14.0,
         10.0,
         { x: 1, y: 0 },
-        { x: sCharB.position.x, y: sCharB.position.y }
+        { x: sCharB.position.x + 0.75, y: sCharB.position.y, z: sCharB.position.z }
       );
       await waitUntil(
-        () => sCharB.meleeModule!.lastVisualPunchTime > punchTimeBeforeTk,
+        () =>
+          sCharB.telepunchModule!.lastVisualTime > tpTimeBeforeTk &&
+          sCharA.velocity.x > 1.0 &&
+          Boolean(sim.bulletManager.bullets.find((b) => b.id === "srv_bullet_9x4" && b.vx > 10)),
         1500,
-        "9X-4b: Server executed Telepath pulse once empty-handed"
+        "9X-4b: Server executed Telepunch once empty-handed, pushed opponent on layer below, and deflected bullet on layer above"
       );
-      const srvBullet = sim.bulletManager.bullets.find((b) => b.id === "srv_bullet_9x4");
-      assert(
-        Boolean(srvBullet) && srvBullet!.vx > 10 && sCharA.velocity.x > 1.5,
-        `9X-4c: Server Telepath pulse deflected bullet (vx=${srvBullet?.vx.toFixed(2)}) and pushed opponent (vx=${sCharA.velocity.x.toFixed(2)})`
+      await waitUntil(
+        () => Boolean(latestSnapA?.characters?.find((c) => c.id === sCharB.id && (c.lastTelepunchTime ?? 0) > tpTimeBeforeTk)),
+        1000,
+        "9X-4c: Telemetry broadcasted lastTelepunchTime to remote client"
       );
 
       sim.bulletManager.clear();
@@ -4985,22 +5132,26 @@ async function runTest(): Promise<void> {
       sim.arena.entities = [...sim.allCharacters, ...sim.objects];
     }
 
-    // 9X-5: WorldConfig serializeCharacter + applyCharacterConfig preserves all pulse-wave MeleeModule fields
+    // 9X-5: WorldConfig serializeCharacter + applyCharacterConfig preserves hasTelepunch and all TelepunchModule fields
     {
       const tele = flyerPrefab.instantiate({ x: 5, y: 5, z: 0 }, sim.arena) as Character;
-      tele.meleeModule!.pulseArcDegProp.set(160, tele.properties);
-      tele.meleeModule!.damageMultiplierProp.set(0.4, tele.properties);
+      tele.telepunchModule!.startOffsetProp.set(0.9, tele.properties);
+      tele.telepunchModule!.arcAngleDegProp.set(150, tele.properties);
+      tele.telepunchModule!.damageMultiplierProp.set(0.35, tele.properties);
+      tele.telepunchModule!.verticalLayerSpan = 2;
       const serialized = JSON.parse(JSON.stringify(serializeCharacter(tele)));
       const restored = new Character({ id: "round_9x5", x: 5, y: 5 });
       applyCharacterConfig(restored, serialized);
       assert(
-        restored.meleeModule !== null &&
-          restored.meleeModule.attackStyle === "pulse_wave" &&
-          Math.abs(restored.meleeModule.getPulseArcDeg(restored.properties) - 160) < 0.01 &&
-          Math.abs(restored.meleeModule.getDamageMultiplier(restored.properties) - 0.4) < 0.01 &&
-          restored.meleeModule.requireEmptyHanded === true &&
-          restored.meleeModule.deflectBullets === true,
-        "9X-5: WorldConfig serialized & restored all pulse_wave MeleeModule fields"
+        serialized.hasTelepunch === true &&
+          restored.telepunchModule !== null &&
+          Math.abs(restored.telepunchModule.getStartOffset(restored.properties) - 0.9) < 0.01 &&
+          Math.abs(restored.telepunchModule.getArcAngleDeg(restored.properties) - 150) < 0.01 &&
+          Math.abs(restored.telepunchModule.getDamageMultiplier(restored.properties) - 0.35) < 0.01 &&
+          restored.telepunchModule.verticalLayerSpan === 2 &&
+          restored.telepunchModule.requireEmptyHanded === true &&
+          restored.telepunchModule.deflectBullets === true,
+        "9X-5: WorldConfig serialized & restored hasTelepunch and all TelepunchModule fields"
       );
     }
   }
