@@ -3919,6 +3919,120 @@ async function runTest(): Promise<void> {
     sCharB.releaseAllGrabs(sim.arena);
   }
 
+  // 9R. Telekinesis Cursor Tracking Beyond Max Reach (Floating & Grounded Sweep Without Stalling)
+  {
+    const arena9r = new Arena(24, 24, 1.0);
+    arena9r.walls = [];
+
+    const tkChar9r = new Character({
+      id: "tk_char_9r",
+      playerId: "tk_char_9r",
+      x: 12,
+      y: 12,
+      colliderRadius: 0.4,
+    });
+    roomManager.applyPrefabToServerCharacter(tkChar9r, "prefab_flyer_character");
+    tkChar9r.position.x = 12;
+    tkChar9r.position.y = 12;
+    tkChar9r.position.z = 0;
+    tkChar9r.velocity.x = 0;
+    tkChar9r.velocity.y = 0;
+    tkChar9r.verticalVelocity = 0;
+    if (tkChar9r.energyPool) {
+      tkChar9r.energyPool.infiniteEnergy = true;
+      tkChar9r.energyPool.reset(tkChar9r.properties);
+    }
+    if (tkChar9r.telekinesisModule) {
+      tkChar9r.telekinesisModule.telekinesisReachProp.set(7.5, tkChar9r.properties);
+      tkChar9r.telekinesisModule.maxMoveSpeedProp.set(13.5, tkChar9r.properties);
+      tkChar9r.telekinesisModule.maxPowerProp.set(5000, tkChar9r.properties);
+      tkChar9r.telekinesisModule.stabilityProp.set(0.9, tkChar9r.properties);
+    }
+
+    const tkObj9r = new GameObject({
+      id: "tk_obj_9r",
+      name: "TkRock9R",
+      position: { x: 15, y: 12, z: 0 },
+      mass: 0.5,
+      colliderRadius: 0.28,
+    });
+    arena9r.entities = [tkChar9r, tkObj9r];
+
+    const dt9r = 1 / 60;
+    const expectedHoldR = 7.5 * 0.92; // 6.9m
+    const angleDiffDeg = (a: number, b: number) => {
+      let d = ((a - b + Math.PI) % (2 * Math.PI)) - Math.PI;
+      if (d < -Math.PI) d += 2 * Math.PI;
+      return (Math.abs(d) * 180) / Math.PI;
+    };
+    const stepTk9r = (cursorX: number, cursorY: number, ticks: number) => {
+      const aim = { x: cursorX, y: cursorY };
+      for (let i = 0; i < ticks; i++) {
+        TelekinesisCapability.actuate(tkChar9r, aim, dt9r, arena9r);
+        tkObj9r.updatePosition(dt9r, arena9r);
+        tkChar9r.position.x = 12;
+        tkChar9r.position.y = 12;
+        tkChar9r.position.z = 0;
+        tkChar9r.velocity.x = 0;
+        tkChar9r.velocity.y = 0;
+        tkChar9r.verticalVelocity = 0;
+      }
+    };
+
+    // 1. Floating TK cursor far outside reach (18m) swept across 0° -> 45° -> 90°
+    const grabbed9r = TelekinesisCapability.grabTarget(tkChar9r, tkObj9r);
+    assert(grabbed9r === true && tkChar9r.telekineticTarget === tkObj9r, "9R-0: Grabbed floating TK target");
+
+    stepTk9r(30, 12, 90);
+    const r0 = Math.hypot(tkObj9r.position.x - 12, tkObj9r.position.y - 12);
+    const ang0 = Math.atan2(tkObj9r.position.y - 12, tkObj9r.position.x - 12);
+    assert(
+      tkChar9r.telekineticTarget === tkObj9r &&
+        Math.abs(r0 - expectedHoldR) <= 0.6 &&
+        angleDiffDeg(ang0, 0) < 10,
+      `9R-1a: Floating TK cursor at 0° (18m > reach) clamped at r=${r0.toFixed(2)}m (expected ~${expectedHoldR.toFixed(2)}m), errDeg=${angleDiffDeg(ang0, 0).toFixed(1)}°`
+    );
+
+    const a45 = Math.PI / 4;
+    stepTk9r(12 + 18 * Math.cos(a45), 12 + 18 * Math.sin(a45), 90);
+    const r45 = Math.hypot(tkObj9r.position.x - 12, tkObj9r.position.y - 12);
+    const ang45 = Math.atan2(tkObj9r.position.y - 12, tkObj9r.position.x - 12);
+    assert(
+      tkChar9r.telekineticTarget === tkObj9r &&
+        Math.abs(r45 - expectedHoldR) <= 0.6 &&
+        angleDiffDeg(ang45, a45) < 10,
+      `9R-1b: Floating TK cursor swept outside reach to 45° followed smoothly (r=${r45.toFixed(2)}m, errDeg=${angleDiffDeg(ang45, a45).toFixed(1)}°)`
+    );
+
+    stepTk9r(12, 30, 90);
+    const r90 = Math.hypot(tkObj9r.position.x - 12, tkObj9r.position.y - 12);
+    const ang90 = Math.atan2(tkObj9r.position.y - 12, tkObj9r.position.x - 12);
+    assert(
+      tkChar9r.telekineticTarget === tkObj9r &&
+        Math.abs(r90 - expectedHoldR) <= 0.6 &&
+        angleDiffDeg(ang90, Math.PI / 2) < 10,
+      `9R-1c: Floating TK cursor swept outside reach to 90° followed smoothly (r=${r90.toFixed(2)}m, errDeg=${angleDiffDeg(ang90, Math.PI / 2).toFixed(1)}°)`
+    );
+
+    // 2. Grounded TK hold cursor far outside reach swept 0° -> 60°
+    tkChar9r.telekinesisModule!.isGroundedHold = true;
+    tkObj9r.position.z = 0;
+    tkObj9r.verticalVelocity = 0;
+    stepTk9r(30, 12, 90);
+    const a60 = Math.PI / 3;
+    stepTk9r(12 + 18 * Math.cos(a60), 12 + 18 * Math.sin(a60), 100);
+    const r60 = Math.hypot(tkObj9r.position.x - 12, tkObj9r.position.y - 12);
+    const ang60 = Math.atan2(tkObj9r.position.y - 12, tkObj9r.position.x - 12);
+    assert(
+      tkChar9r.telekineticTarget === tkObj9r &&
+        Math.abs(r60 - expectedHoldR) <= 0.8 &&
+        angleDiffDeg(ang60, a60) < 12,
+      `9R-2: Grounded TK hold swept outside reach to 60° followed smoothly (r=${r60.toFixed(2)}m, errDeg=${angleDiffDeg(ang60, a60).toFixed(1)}°)`
+    );
+
+    TelekinesisCapability.releaseTarget(tkChar9r);
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

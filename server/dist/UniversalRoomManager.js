@@ -10616,26 +10616,8 @@ class TelekinesisCapability {
     const gDist = Math.hypot(gDx, gDy);
     const maxHorizHold = Math.max(0.5, reach * 0.92);
     if (gDist > maxHorizHold) {
-      const ox = meanPosX - char.position.x;
-      const oy = meanPosY - char.position.y;
-      const oDistSq = ox * ox + oy * oy;
-      const rSq = maxHorizHold * maxHorizHold;
-      if (oDistSq < rSq) {
-        const dx = goalX - meanPosX;
-        const dy = goalY - meanPosY;
-        const a = dx * dx + dy * dy;
-        if (a > 1e-8) {
-          const b = 2 * (ox * dx + oy * dy);
-          const c = oDistSq - rSq;
-          const disc = Math.max(0, b * b - 4 * a * c);
-          const t = Math.min(1, (-b + Math.sqrt(disc)) / (2 * a));
-          goalX = meanPosX + t * dx;
-          goalY = meanPosY + t * dy;
-        }
-      } else {
-        goalX = char.position.x + gDx / gDist * maxHorizHold;
-        goalY = char.position.y + gDy / gDist * maxHorizHold;
-      }
+      goalX = char.position.x + gDx / gDist * maxHorizHold;
+      goalY = char.position.y + gDy / gDist * maxHorizHold;
     }
     goalX = Math.max(0, Math.min(arena2.width, goalX));
     goalY = Math.max(0, Math.min(arena2.height, goalY));
