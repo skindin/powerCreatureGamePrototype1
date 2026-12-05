@@ -14172,6 +14172,7 @@ class SceneSpawner {
     }
     const instance = prefabManager2.spawn(this.prefabId, pos, arena2, objects2);
     if (instance) {
+      instance.id = `spawner_${this.id}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       instance.isRuntimeSpawned = true;
     }
     return instance;

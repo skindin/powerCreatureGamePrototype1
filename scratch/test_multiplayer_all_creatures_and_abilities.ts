@@ -4347,6 +4347,134 @@ async function runTest(): Promise<void> {
     );
   }
 
+  // 9U. Online Gun Spawner Replication, Phantom Local Gun Pruning & Multi-Client Pickup
+  {
+    const { SceneSpawner } = await import("../src/engine/spawner/SceneSpawner.js");
+    const { GunModule } = await import("../src/engine/GunModule.js");
+
+    // 9U-1: Offline-spawned / phantom client guns (both spawner_-prefixed and legacy obj- IDs) are pruned on online sync
+    const arena9u = new Arena(24, 24, 1.0);
+    const localSpawner9u = new SceneSpawner({
+      id: "spawner_gun_default",
+      name: "Gun Spawner",
+      prefabId: "prefab_blaster",
+      maxCount: 2,
+    });
+    const localObjs9u: GameObject[] = [];
+    const localSpawnerGun = localSpawner9u.spawnNow(arena9u, localObjs9u, sim.prefabManager)!;
+    assert(
+      Boolean(localSpawnerGun) &&
+        localSpawnerGun.id.startsWith("spawner_spawner_gun_default_") &&
+        localSpawnerGun.isRuntimeSpawned === true,
+      `9U-1a: SceneSpawner assigned spawner_ ID prefix & isRuntimeSpawned=true (id=${localSpawnerGun?.id})`
+    );
+    const legacyPhantomGun = new GameObject({
+      id: "obj-phantom1",
+      name: "Rapid Blaster",
+      prefabId: "prefab_blaster",
+      position: { x: 8, y: 8, z: 0 },
+      mass: 0.55,
+      colliderRadius: 0.22,
+      gunModule: new GunModule({ enabled: true }),
+    });
+    localObjs9u.push(legacyPhantomGun);
+    arena9u.entities = [...localObjs9u];
+    const mockLoop9u: any = {
+      enableAuthoritativeObjectSync: true,
+      lastAppliedObjectSeq: 0,
+      deletedConsumableIds: new Set<string>(),
+      objects: localObjs9u,
+      arena: arena9u,
+      allCharacters: [],
+      players: new Map(),
+      inputManager: null,
+      devPanel: { isEditMode: false },
+      maxObjectDrift: 0,
+    };
+    ObjectBallisticsReconciler.syncAuthoritativeObjects(mockLoop9u, [], clientA.clientId!, 1);
+    assert(
+      !mockLoop9u.objects.includes(localSpawnerGun) &&
+        !mockLoop9u.objects.includes(legacyPhantomGun) &&
+        !arena9u.entities.includes(localSpawnerGun) &&
+        !arena9u.entities.includes(legacyPhantomGun),
+      "9U-1b: ObjectBallisticsReconciler pruned both spawner_-prefixed and legacy obj- phantom guns missing from server"
+    );
+
+    // 9U-2: Server-spawned gun replicates to BOTH clientA & clientB and can be picked up cleanly
+    const serverGunSpawner = sim.sceneSpawnerManager.get("spawner_gun_default")!;
+    assert(Boolean(serverGunSpawner), "9U-2a: Server has spawner_gun_default configured");
+    const prevCount9u = serverGunSpawner.getActiveCount(sim.objects);
+    if (prevCount9u >= serverGunSpawner.maxCount) {
+      serverGunSpawner.maxCount = prevCount9u + 1;
+    }
+    const serverGun = serverGunSpawner.spawnNow(sim.arena, sim.objects, sim.prefabManager)!;
+    assert(
+      Boolean(serverGun) &&
+        serverGun.id.startsWith("spawner_") &&
+        serverGun.prefabId === "prefab_blaster" &&
+        Boolean(serverGun.gunModule?.enabled),
+      `9U-2b: Server spawner created authoritative gun (${serverGun?.id}, prefab=${serverGun?.prefabId})`
+    );
+    sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+
+    await waitUntil(
+      () =>
+        Boolean(latestSnapA?.objects?.some((o) => o.id === serverGun.id)) &&
+        Boolean(latestSnapB?.objects?.some((o) => o.id === serverGun.id)),
+      2000,
+      "9U-2c: Both clientA and clientB received server-spawned gun in snapshots"
+    );
+
+    const makeClientLoop = () => {
+      const a = new Arena(sim.arena.width, sim.arena.height, sim.arena.tileSize);
+      const objs: GameObject[] = [];
+      a.entities = [];
+      return {
+        enableAuthoritativeObjectSync: true,
+        lastAppliedObjectSeq: 0,
+        deletedConsumableIds: new Set<string>(),
+        objects: objs,
+        arena: a,
+        allCharacters: [] as Character[],
+        players: new Map(),
+        inputManager: null,
+        devPanel: { isEditMode: false },
+        maxObjectDrift: 0,
+      };
+    };
+    const clientLoopA9u: any = makeClientLoop();
+    const clientLoopB9u: any = makeClientLoop();
+    ObjectBallisticsReconciler.syncAuthoritativeObjects(clientLoopA9u, latestSnapA!.objects, clientA.clientId!, 1);
+    ObjectBallisticsReconciler.syncAuthoritativeObjects(clientLoopB9u, latestSnapB!.objects, clientB.clientId!, 1);
+
+    const clientAGun = clientLoopA9u.objects.find((o: GameObject) => o.id === serverGun.id);
+    const clientBGun = clientLoopB9u.objects.find((o: GameObject) => o.id === serverGun.id);
+    assert(
+      Boolean(clientAGun && clientBGun) &&
+        clientAGun.prefabId === "prefab_blaster" &&
+        clientBGun.prefabId === "prefab_blaster" &&
+        Boolean(clientAGun.gunModule?.enabled && clientBGun.gunModule?.enabled),
+      "9U-2d: Both clients instantiated synced server gun with GunModule enabled"
+    );
+
+    // Move sCharA next to serverGun and pick it up authoritatively
+    roomManager.applyPrefabToServerCharacter(sCharA, "prefab_player");
+    sCharA.releaseAllGrabs(sim.arena);
+    (sCharA as any)._lastServerPickupTime = 0;
+    sCharA.position.x = serverGun.position.x + 0.4;
+    sCharA.position.y = serverGun.position.y;
+    sCharA.position.z = serverGun.position.z;
+    roomManager.handleAuthoritativeGrab(sCharA.playerId, serverGun.id);
+    assert(
+      sCharA.heldObject === serverGun && serverGun.isHeld === true && serverGun.heldBy === sCharA,
+      "9U-2e: Player successfully picked up server-spawned gun on server"
+    );
+
+    sCharA.releaseAllGrabs(sim.arena);
+    sim.objects = sim.objects.filter((o) => o !== serverGun);
+    sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

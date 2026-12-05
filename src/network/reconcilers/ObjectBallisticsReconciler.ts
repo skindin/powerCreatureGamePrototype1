@@ -68,6 +68,11 @@ export class ObjectBallisticsReconciler {
 
       // Strict Server-Only HP Authority for objects
       (localObj as any)._isInOnlineMode = true;
+    localObj.isRuntimeSpawned = Boolean(
+      sObj.id.startsWith("spawner_") ||
+      sObj.id.startsWith("vomit_glob_") ||
+      sObj.id.startsWith("inst_")
+    );
       if (localObj.healthModule) {
         localObj.healthModule.isServerAuthoritativeOnly = true;
         if (sObj.maxHp !== undefined) {
@@ -536,7 +541,7 @@ export class ObjectBallisticsReconciler {
       }
     }
 
-    // 10. Server-authoritative object deletion fallback
+    // 10. Server-authoritative object deletion / phantom cleanup fallback
     const serverObjIds = new Set(serverObjects.map((o) => o.id));
     for (let i = gameLoop.objects.length - 1; i >= 0; i--) {
       const obj = gameLoop.objects[i];
@@ -547,31 +552,27 @@ export class ObjectBallisticsReconciler {
         if (isFreshLocalVomitGlob) {
           continue;
         }
-        if (
-          obj.consumableModule ||
-          (obj.isHeld && (obj.heldBy as Character)?.role === "remote_player") ||
-          obj.id.startsWith("inst_") ||
-          obj.id.startsWith("spawner_") ||
-          obj.id.startsWith("vomit_glob_")
-        ) {
-          if (obj.heldBy && (obj.heldBy as Character).heldObject === obj) {
-            (obj.heldBy as Character).heldObject = null;
+        if (obj.heldBy && (obj.heldBy as Character).heldObject === obj) {
+          (obj.heldBy as Character).heldObject = null;
+        }
+        for (const c of gameLoop.allCharacters) {
+          if (c.heldObject === obj) c.heldObject = null;
+          if (c.grappledTarget === obj) {
+            GrappleCapability.releaseGrapple(c);
           }
-          for (const c of gameLoop.allCharacters) {
-            if (c.heldObject === obj) c.heldObject = null;
-            if (c.grappledTarget === obj) c.grappledTarget = null;
-            if (c.telekineticTarget === obj) c.telekineticTarget = null;
+          if (c.telekineticTarget === obj) {
+            TelekinesisCapability.releaseTarget(c);
           }
-          obj.isHeld = false;
-          obj.heldBy = null;
-          (obj as any).grappledBy = null;
-          (obj as any).telekinesedBy = null;
-          gameLoop.objects.splice(i, 1);
-          if (Array.isArray((gameLoop.arena as any).entities)) {
-            const eIdx = (gameLoop.arena as any).entities.indexOf(obj);
-            if (eIdx !== -1) {
-              (gameLoop.arena as any).entities.splice(eIdx, 1);
-            }
+        }
+        obj.isHeld = false;
+        obj.heldBy = null;
+        (obj as any).grappledBy = null;
+        (obj as any).telekinesedBy = null;
+        gameLoop.objects.splice(i, 1);
+        if (Array.isArray((gameLoop.arena as any).entities)) {
+          const eIdx = (gameLoop.arena as any).entities.indexOf(obj);
+          if (eIdx !== -1) {
+            (gameLoop.arena as any).entities.splice(eIdx, 1);
           }
         }
       }
@@ -710,6 +711,11 @@ export class ObjectBallisticsReconciler {
     }
 
     (localObj as any)._isInOnlineMode = true;
+    localObj.isRuntimeSpawned = Boolean(
+      sObj.id.startsWith("spawner_") ||
+      sObj.id.startsWith("vomit_glob_") ||
+      sObj.id.startsWith("inst_")
+    );
     if (localObj.healthModule) {
       localObj.healthModule.isServerAuthoritativeOnly = true;
       if (sObj.maxHp !== undefined) {

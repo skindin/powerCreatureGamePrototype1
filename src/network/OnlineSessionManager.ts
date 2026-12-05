@@ -14,6 +14,7 @@ import { GrappleCapability } from "../character/capabilities/GrappleCapability.j
 import { BulletManager } from "../engine/bullet/BulletManager.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "../engine/PlayerNamePolicy.js";
 import { prefabManager } from "../engine/prefab/PrefabManager.js";
+import { sceneSpawnerManager } from "../engine/spawner/SceneSpawnerManager.js";
 
 export interface OnlineSessionDOMElements {
   badgeStatus: HTMLElement | null;
@@ -121,8 +122,29 @@ export class OnlineSessionManager {
         });
       }
     }
+    sceneSpawnerManager.resetTimers();
     if (this.gameLoop?.objects) {
-      for (const obj of this.gameLoop.objects) {
+      for (let i = this.gameLoop.objects.length - 1; i >= 0; i--) {
+        const obj = this.gameLoop.objects[i];
+        if (obj.isRuntimeSpawned) {
+          for (const ch of this.gameLoop.allCharacters) {
+            if (ch.heldObject === obj) ch.heldObject = null;
+            if (ch.grappledTarget === obj) GrappleCapability.releaseGrapple(ch);
+            if (ch.telekineticTarget === obj) TelekinesisCapability.releaseTarget(ch);
+          }
+          obj.isHeld = false;
+          obj.heldBy = null;
+          (obj as any).grappledBy = null;
+          (obj as any).telekinesedBy = null;
+          this.gameLoop.objects.splice(i, 1);
+          if (Array.isArray((this.gameLoop.arena as any)?.entities)) {
+            const eIdx = (this.gameLoop.arena as any).entities.indexOf(obj);
+            if (eIdx !== -1) {
+              (this.gameLoop.arena as any).entities.splice(eIdx, 1);
+            }
+          }
+          continue;
+        }
         (obj as any)._isInOnlineMode = true;
         if (obj.healthModule && !(obj as any).isServerEntity) {
           obj.healthModule.isServerAuthoritativeOnly = true;

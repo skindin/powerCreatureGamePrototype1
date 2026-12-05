@@ -176,6 +176,10 @@ export class SpawnersPanelSection {
           panel.showSaveToast("⏸️ Spawners cannot spawn while the game is not running", true);
           return;
         }
+        if (loop.activeMode === "online" || loop.playerManager?.isOnlineMode) {
+          panel.showSaveToast("🌐 Online room spawners are server-authoritative", true);
+          return;
+        }
         const sid = (btn as HTMLElement).dataset.spawnerId!;
         const s = sceneSpawnerManager.get(sid);
         if (s) {
