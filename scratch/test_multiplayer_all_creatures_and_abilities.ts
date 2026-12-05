@@ -3583,6 +3583,147 @@ async function runTest(): Promise<void> {
     sim.objects = sim.objects.filter((o) => o !== apple9o);
   }
 
+  // 9P. Online Item Swap: Drop Held Item at Player Drop Location Without Double-Dropping Newly Swapped Item
+  {
+    roomManager.applyPrefabToServerCharacter(sCharA, "prefab_player");
+    sCharA.releaseAllGrabs(sim.arena);
+    sCharA.position.x = 10.0;
+    sCharA.position.y = 10.0;
+    sCharA.position.z = 0;
+    sCharA.velocity.x = 0;
+    sCharA.velocity.y = 0;
+    sCharA.facingAngle = Math.PI; // Facing left: drop spot is (~9.35, 10)
+    (sCharA as any).awaitingSpawnConfirmation = false;
+    (sCharA as any).isRespawnLocked = false;
+    (sCharA as any).isAwaitingCharacterSelect = false;
+    (sCharA as any)._lastServerDropTime = 0;
+    (sCharA as any)._lastServerPickupTime = 0;
+
+    const apple9p = prefabManager.spawn("prefab_apple", { x: 9.4, y: 10.0, z: 0 }, sim.arena, sim.objects)!;
+    apple9p.id = `apple_9p_${Date.now()}`;
+    const rock9p = new GameObject({
+      id: `rock_9p_${Date.now()}`,
+      name: "LightRock9P",
+      position: { x: 11.1, y: 10.0, z: 0 },
+      mass: 0.4,
+      colliderRadius: 0.25,
+      color: "#94a3b8",
+    });
+    sim.objects.push(rock9p);
+    sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+
+    // Hold apple9p initially
+    roomManager.handleAuthoritativeGrab(sCharA.playerId, apple9p.id);
+    assert(
+      sCharA.heldObject === apple9p && apple9p.isHeld,
+      "9P-0: Initial hold established on apple9p before swap"
+    );
+
+    // Client performs online swap: reliable drop(apple9p at ~9.35, 10) + grab_request(rock9p) + reliable pickup(rock9p)
+    // followed by a streamed player_input packet carrying isSwap: true
+    sim.processReliableActions([
+      {
+        actionId: `9p-drop-a-${Date.now()}`,
+        type: "drop",
+        tick: sim.currentTick,
+        timestamp: performance.now(),
+        playerId: sCharA.playerId,
+        targetObjectId: apple9p.id,
+        dropX: 9.35,
+        dropY: 10.0,
+        dropZ: 0.45,
+        dropVx: 0,
+        dropVy: 0,
+        dropVz: 0,
+      } as any,
+    ]);
+    roomManager.handleAuthoritativeGrab(sCharA.playerId, rock9p.id);
+    sim.processReliableActions([
+      {
+        actionId: `9p-pick-b-${Date.now()}`,
+        type: "pickup",
+        tick: sim.currentTick,
+        timestamp: performance.now(),
+        playerId: sCharA.playerId,
+        targetObjectId: rock9p.id,
+      },
+    ]);
+    sim.queueInput({
+      playerId: sCharA.playerId,
+      tick: sim.currentTick + 1,
+      moveX: 0,
+      moveY: 0,
+      isSprinting: false,
+      isJumpHeld: false,
+      isGrabHeld: false,
+      isLockHeld: false,
+      isAiming: false,
+      facingAngle: Math.PI,
+      isSwap: true,
+      grabTargetObjectId: rock9p.id,
+    } as any);
+
+    for (let i = 0; i < 5; i++) {
+      sim.step(1 / 60);
+    }
+
+    assert(
+      sCharA.heldObject === rock9p && rock9p.isHeld && rock9p.heldBy === sCharA,
+      "9P-1a: After online swap, server character holds new item rock9p (no double-drop by jitter-buffered isSwap)"
+    );
+    assert(
+      !apple9p.isHeld && apple9p.heldBy === null && apple9p.position.x < 10.0 && Math.abs(apple9p.position.y - 10.0) < 0.35,
+      `9P-1b: Previously held apple9p dropped cleanly near player drop location (x=${apple9p.position.x.toFixed(2)}, y=${apple9p.position.y.toFixed(2)}), NOT at rock9p's spot (11.1, 10)`
+    );
+
+    // 9P-2: Move character to (18, 10) and drop rock9p -> drops near (18, 10) instead of snapping back to (11.1, 10)
+    sCharA.position.x = 18.0;
+    sCharA.position.y = 10.0;
+    sCharA.facingAngle = 0;
+    sim.step(1 / 60);
+    sim.processReliableActions([
+      {
+        actionId: `9p-drop-b-${Date.now()}`,
+        type: "drop",
+        tick: sim.currentTick,
+        timestamp: performance.now(),
+        playerId: sCharA.playerId,
+        targetObjectId: rock9p.id,
+        dropX: 18.65,
+        dropY: 10.0,
+        dropZ: 0.45,
+        dropVx: 0,
+        dropVy: 0,
+        dropVz: 0,
+      } as any,
+    ]);
+    assert(
+      sCharA.heldObject === null && !rock9p.isHeld && rock9p.position.x > 17.5,
+      `9P-2: Dropping swapped rock9p drops at new player drop location (x=${rock9p.position.x.toFixed(2)}), not origin (11.1)`
+    );
+
+    // 9P-3: Re-grab rock9p, then send stale drop action targeting apple9p -> must NOT drop rock9p
+    (sCharA as any)._lastServerPickupTime = 0;
+    roomManager.handleAuthoritativeGrab(sCharA.playerId, rock9p.id);
+    sim.processReliableActions([
+      {
+        actionId: `9p-stale-drop-a-${Date.now()}`,
+        type: "drop",
+        tick: sim.currentTick,
+        timestamp: performance.now(),
+        playerId: sCharA.playerId,
+        targetObjectId: apple9p.id,
+      },
+    ]);
+    assert(
+      sCharA.heldObject === rock9p && rock9p.heldBy === sCharA,
+      "9P-3: Stale drop(apple9p) action does NOT drop newly swapped rock9p"
+    );
+
+    sCharA.releaseAllGrabs(sim.arena);
+    sim.objects = sim.objects.filter((o) => o !== apple9p && o !== rock9p);
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

@@ -1434,8 +1434,17 @@ export class PlayerManager {
           isReplay,
           actPlayerId,
           pkt.tick ?? 0,
-          PlayerManager.getNetworkEntityId(droppedObj) || droppedObj.id
+          PlayerManager.getNetworkEntityId(droppedObj) || droppedObj.id,
+          { x: droppedObj.position.x, y: droppedObj.position.y, z: droppedObj.position.z },
+          {
+            vx: droppedObj.velocity.x,
+            vy: droppedObj.velocity.y,
+            vz: droppedObj.hasVerticalVelocity ? droppedObj.verticalVelocity : 0,
+          }
         );
+        if (this.isOnlineMode) {
+          pkt.isDrop = false;
+        }
       }
 
       // Dedicated Telekinetic Fling (when telekinetically holding a target without hand/grapple hold)
@@ -2017,7 +2026,13 @@ export class PlayerManager {
                 isReplay,
                 actPlayerId,
                 pkt.tick ?? 0,
-                droppedNetId
+                droppedNetId,
+                { x: droppedObj.position.x, y: droppedObj.position.y, z: droppedObj.position.z },
+                {
+                  vx: droppedObj.velocity.x,
+                  vy: droppedObj.velocity.y,
+                  vz: droppedObj.hasVerticalVelocity ? droppedObj.verticalVelocity : 0,
+                }
               );
             }
           }
@@ -2057,6 +2072,7 @@ export class PlayerManager {
                   netTargetId
                 );
               }
+              (pkt as any).isSwap = false;
             } else {
               let itemToHold: GameObject = targetObj;
               if (targetObj.spawnerModule && targetObj.spawnerModule.enabled) {
@@ -2081,7 +2097,7 @@ export class PlayerManager {
                 );
               }
             }
-          } else if (aimTarget) {
+          } else if (aimTarget && !this.isOnlineMode) {
             const pickedUp = char.pickupModule ? char.pickupModule.pickupAndSwap(char, otherEntities, this.arena.wallHeight, aimTarget.x, aimTarget.y) : false;
             const held = char.heldObject as GameObject | null;
             if (pickedUp && held) {

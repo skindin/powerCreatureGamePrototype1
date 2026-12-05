@@ -16,6 +16,7 @@ import { GrabIntentArbiter } from "../../character/capabilities/GrabIntentArbite
 import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
 import { VomitCapability } from "../../character/capabilities/VomitCapability.js";
+import { ServerObjectSync } from "./ServerObjectSync.js";
 
 export class ServerReliableActionProcessor {
   /**
@@ -164,19 +165,76 @@ export class ServerReliableActionProcessor {
           }
         }
       } else if (actType === "drop") {
-        if (char.heldObject && char.pickupModule) {
+        const matchesDropTarget = (ent: GameObject | null | undefined): boolean => {
+          if (!act.targetObjectId) return true;
+          if (!ent) return false;
+          return (
+            ent.id === act.targetObjectId ||
+            (ent as any).playerId === act.targetObjectId ||
+            (ent as any).serverCharId === act.targetObjectId
+          );
+        };
+        let releasedAny = false;
+        if (char.heldObject && char.pickupModule && matchesDropTarget(char.heldObject)) {
           const held = char.heldObject;
+          const actAny = act as any;
+          const fallbackPos = char.calculateHeldObjectPosition(sim.arena);
+          let targetX = fallbackPos.x;
+          let targetY = fallbackPos.y;
+          let targetZ = fallbackPos.z;
+          if (typeof actAny.dropX === "number" && Number.isFinite(actAny.dropX) &&
+              typeof actAny.dropY === "number" && Number.isFinite(actAny.dropY)) {
+            const dx = actAny.dropX - char.position.x;
+            const dy = actAny.dropY - char.position.y;
+            const dist = Math.hypot(dx, dy);
+            const maxDropOffset = 1.6;
+            if (dist <= maxDropOffset) {
+              targetX = actAny.dropX;
+              targetY = actAny.dropY;
+            } else if (dist > 0.0001) {
+              targetX = char.position.x + (dx / dist) * maxDropOffset;
+              targetY = char.position.y + (dy / dist) * maxDropOffset;
+            }
+            if (typeof actAny.dropZ === "number" && Number.isFinite(actAny.dropZ)) {
+              targetZ = Math.max(0, Math.min(8, actAny.dropZ));
+            }
+          }
+          ServerObjectSync.applyBoundedPositionWithWallSweep(held, targetX, targetY, targetZ, sim.arena);
+          if ((held as any).hasVerticalPosition !== false) {
+            held.position.z = Math.max(0, Math.min(8, targetZ));
+          }
           char.pickupModule.drop(char);
           if (held) {
+            if (typeof actAny.dropVx === "number" && Number.isFinite(actAny.dropVx) &&
+                typeof actAny.dropVy === "number" && Number.isFinite(actAny.dropVy)) {
+              const maxSpeed = Math.max(12, Math.hypot(char.velocity.x, char.velocity.y) + 4);
+              const speed = Math.hypot(actAny.dropVx, actAny.dropVy);
+              if (speed <= maxSpeed) {
+                held.velocity.x = actAny.dropVx;
+                held.velocity.y = actAny.dropVy;
+              } else if (speed > 0.0001) {
+                held.velocity.x = (actAny.dropVx / speed) * maxSpeed;
+                held.velocity.y = (actAny.dropVy / speed) * maxSpeed;
+              }
+              if (typeof actAny.dropVz === "number" && Number.isFinite(actAny.dropVz) && (held as any).hasVerticalVelocity) {
+                held.verticalVelocity = Math.max(-maxSpeed, Math.min(maxSpeed, actAny.dropVz));
+              }
+            }
             held.isHeld = false;
             held.heldBy = null;
           }
+          releasedAny = true;
         }
-        if (char.grappledTarget) {
+        if (char.grappledTarget && matchesDropTarget(char.grappledTarget)) {
           GrappleCapability.releaseGrapple(char);
+          releasedAny = true;
         }
-        if (char.telekineticTarget) {
+        if (char.telekineticTarget && matchesDropTarget(char.telekineticTarget)) {
           TelekinesisCapability.releaseTarget(char);
+          releasedAny = true;
+        }
+        if (releasedAny) {
+          (char as any)._lastServerDropTime = performance.now();
         }
         sim.syncGrappleTransitions();
       } else if (actType === "throw") {

@@ -23042,6 +23042,354 @@ class ServerEventQueueManager {
     return active;
   }
 }
+class ServerObjectSync {
+  /**
+   * Synchronizes server simulation objects from incoming client telemetry packets.
+   */
+  static syncObjectsFromPacket(sim, clientObjects, senderClientId) {
+    var _a, _b;
+    if (!clientObjects || clientObjects.length === 0) return;
+    const now = performance.now();
+    const matchesSenderChar = (char) => {
+      if (!char) return false;
+      if (!senderClientId) return true;
+      const cid = char.playerId || char.serverCharId || char.id || "";
+      return cid === senderClientId || cid.startsWith(`${senderClientId}:`);
+    };
+    for (const cObj of clientObjects) {
+      if (sim.deletedObjectIds.has(cObj.id)) {
+        continue;
+      }
+      let sObj = sim.objects.find((o) => o.id === cObj.id);
+      if (cObj.remainingEnergyJoules !== void 0 && cObj.remainingEnergyJoules <= 1e-3) {
+        const controllerChar = sObj ? (sObj.heldBy instanceof Character ? sObj.heldBy : null) || (sObj.grappledBy instanceof Character ? sObj.grappledBy : null) || (sObj.telekinesedBy instanceof Character ? sObj.telekinesedBy : null) : null;
+        if (!senderClientId || !sObj || controllerChar && matchesSenderChar(controllerChar)) {
+          sim.triggerObjectDeletion(cObj.id);
+        }
+        continue;
+      }
+      if (!sObj) {
+        const pId = cObj.prefabId || (cObj.name === "Apple" || cObj.id.startsWith("apple-") ? "prefab_apple" : void 0);
+        const prefab = pId ? sim.prefabManager.get(pId) : void 0;
+        if (prefab) {
+          sObj = prefab.instantiate({ x: cObj.x, y: cObj.y, z: cObj.z }, sim.arena);
+          sObj.id = cObj.id;
+          sObj.velocity.x = cObj.vx;
+          sObj.velocity.y = cObj.vy;
+          sObj.verticalVelocity = cObj.vz ?? 0;
+          if (cObj.name !== void 0) sObj.name = cObj.name;
+          if (cObj.color !== void 0) sObj.color = cObj.color;
+          if (cObj.shape !== void 0) sObj.visualShape = cObj.shape;
+          if (cObj.radius !== void 0) {
+            sObj.colliderRadius = cObj.radius;
+            if (sObj.consumableModule) {
+              sObj.consumableModule.initialColliderRadius = cObj.radius;
+            }
+          }
+          if (cObj.mass !== void 0) sObj.mass = cObj.mass;
+          if (cObj.bounceMod !== void 0) sObj.bounceMod = cObj.bounceMod;
+        } else {
+          sObj = new GameObject({
+            id: cObj.id,
+            name: cObj.name || "Object",
+            position: { x: cObj.x, y: cObj.y, z: cObj.z },
+            mass: cObj.mass ?? 1,
+            bounceMod: cObj.bounceMod ?? 0,
+            color: cObj.color || "#38bdf8",
+            colliderRadius: cObj.radius || 0.35,
+            visualShape: cObj.shape || "circle",
+            consumableModule: cObj.consumableTag ? new ConsumableModule({
+              tag: cObj.consumableTag,
+              totalEnergyJoules: cObj.totalEnergyJoules ?? 4e3,
+              remainingEnergyJoules: cObj.remainingEnergyJoules ?? cObj.totalEnergyJoules ?? 4e3
+            }) : void 0
+          });
+        }
+        sim.objects.push(sObj);
+        sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+      }
+      if (cObj.gunFacingAngle !== void 0 && sObj.gunModule) {
+        const controller = (sObj.heldBy instanceof Character ? sObj.heldBy : null) || (sObj.telekinesedBy instanceof Character ? sObj.telekinesedBy : null);
+        const controllerId = controller ? controller.playerId || controller.serverCharId || controller.id : null;
+        if (!senderClientId || !controllerId || controllerId === senderClientId || controllerId.startsWith(`${senderClientId}:`)) {
+          sObj.facingAngle = cObj.gunFacingAngle;
+        }
+      }
+      const isActivelyControlledOnServer = Boolean(
+        sObj.isHeld || sObj.grappledBy || sObj.telekinesedBy
+      );
+      const serverControllerChar = (sObj.heldBy instanceof Character ? sObj.heldBy : null) || (sObj.grappledBy instanceof Character ? sObj.grappledBy : null) || (sObj.telekinesedBy instanceof Character ? sObj.telekinesedBy : null);
+      const senderOwnsController = !senderClientId || matchesSenderChar(serverControllerChar);
+      if (sObj.consumableModule && cObj.remainingEnergyJoules !== void 0 && !sObj.consumableModule.unlimited) {
+        const curServerRemaining = sObj.consumableModule.getRemainingEnergy(sObj.properties);
+        const clientRemaining = cObj.remainingEnergyJoules;
+        if (isActivelyControlledOnServer && senderOwnsController) {
+          if (clientRemaining < curServerRemaining) {
+            const energyEaten = curServerRemaining - clientRemaining;
+            const holder = serverControllerChar;
+            if (holder && holder.energyPool && holder.energyPool.enabled) {
+              const curPool = holder.energyPool.getCurrentEnergy(holder.properties);
+              const maxPool = holder.energyPool.getMaxEnergy(holder.properties);
+              holder.energyPool.currentEnergyProp.set(Math.min(maxPool, curPool + energyEaten), holder.properties);
+            }
+            const healRate = sObj.consumableModule.getHealRate(sObj.properties);
+            const consumeRate = sObj.consumableModule.getConsumeRate(sObj.properties);
+            if (healRate > 0 && consumeRate > 0 && holder && holder.healthModule && holder.healthModule.enabled) {
+              const secondsEaten = energyEaten / consumeRate;
+              holder.healthModule.heal(healRate * secondsEaten, holder.properties, {
+                id: "consumable_nutrition",
+                name: "🍎",
+                type: "continuous",
+                rate: healRate,
+                color: "#22c55e",
+                isHeal: true
+              });
+            }
+            sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
+            const currentScale = sObj.consumableModule.getScale(sObj.properties);
+            const initialRadius = sObj.consumableModule.initialColliderRadius || sObj.colliderRadius;
+            sObj.colliderRadius = Math.max(sObj.consumableModule.minRadiusFloor, initialRadius * currentScale);
+            if (sObj.colliderModule) sObj.colliderModule.radius = sObj.colliderRadius;
+          } else if (Math.abs(clientRemaining - curServerRemaining) > 100) {
+            sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
+          }
+        } else if (!senderClientId) {
+          sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
+        }
+      }
+      const serverTkCaster = sObj.telekinesedBy instanceof Character ? sObj.telekinesedBy : null;
+      if (serverTkCaster && cObj.telekinesedBy) {
+        const casterId = serverTkCaster.playerId || serverTkCaster.serverCharId || serverTkCaster.id;
+        const matchesSender = !senderClientId || casterId === senderClientId || casterId.startsWith(`${senderClientId}:`);
+        const hasPendingThrow = (serverTkCaster._pendingThrowUntilMs ?? 0) > now || now - (serverTkCaster._lastServerThrowTime ?? 0) < 250;
+        if (matchesSender && !hasPendingThrow) {
+          const maxReach = (((_a = serverTkCaster.telekinesisModule) == null ? void 0 : _a.getTelekinesisReach(serverTkCaster.properties)) ?? 6.5) * 1.4;
+          const dx = cObj.x - serverTkCaster.position.x;
+          const dy = cObj.y - serverTkCaster.position.y;
+          const dist2D = Math.hypot(dx, dy);
+          let targetX = sObj.position.x;
+          let targetY = sObj.position.y;
+          if (dist2D <= maxReach) {
+            targetX = cObj.x;
+            targetY = cObj.y;
+          } else if (dist2D > 1e-3) {
+            targetX = serverTkCaster.position.x + dx / dist2D * maxReach;
+            targetY = serverTkCaster.position.y + dy / dist2D * maxReach;
+          }
+          const targetZ = Math.max(0, Math.min(8, cObj.z));
+          sObj.velocity.x = cObj.vx;
+          sObj.velocity.y = cObj.vy;
+          if (sObj.hasVerticalVelocity && cObj.vz !== void 0) {
+            sObj.verticalVelocity = cObj.vz;
+          }
+          ServerObjectSync.applyBoundedPositionWithWallSweep(sObj, targetX, targetY, targetZ, sim.arena);
+          sObj.position.z = targetZ;
+          sObj.wakeUp();
+          continue;
+        }
+      }
+      const serverGrappler = sObj.grappledBy instanceof Character ? sObj.grappledBy : null;
+      if (serverGrappler && cObj.grappledBy && !sObj.isHeld && !serverTkCaster) {
+        const grapplerId = serverGrappler.playerId || serverGrappler.serverCharId || serverGrappler.id;
+        const matchesSender = !senderClientId || grapplerId === senderClientId || grapplerId.startsWith(`${senderClientId}:`);
+        const hasPendingThrow = (serverGrappler._pendingThrowUntilMs ?? 0) > now || now - (serverGrappler._lastServerThrowTime ?? 0) < 250;
+        const hasCompetingController = sim.allCharacters.some(
+          (other) => other !== serverGrappler && (other.heldObject === sObj || other.telekineticTarget === sObj)
+        );
+        if (matchesSender && !hasPendingThrow && !hasCompetingController) {
+          const maxGrappleReach = (((_b = serverGrappler.grappleModule) == null ? void 0 : _b.getGrappleReach(serverGrappler.properties)) ?? 1.35) * 1.35;
+          const gdx = cObj.x - serverGrappler.position.x;
+          const gdy = cObj.y - serverGrappler.position.y;
+          const gDist2D = Math.hypot(gdx, gdy);
+          let targetX = sObj.position.x;
+          let targetY = sObj.position.y;
+          if (gDist2D <= maxGrappleReach) {
+            targetX = cObj.x;
+            targetY = cObj.y;
+          } else if (gDist2D > 1e-3) {
+            targetX = serverGrappler.position.x + gdx / gDist2D * maxGrappleReach;
+            targetY = serverGrappler.position.y + gdy / gDist2D * maxGrappleReach;
+          }
+          const targetZ = cObj.z !== void 0 ? Math.max(0, Math.min(8, cObj.z)) : sObj.position.z;
+          sObj.velocity.x = cObj.vx;
+          sObj.velocity.y = cObj.vy;
+          if (sObj.hasVerticalVelocity && cObj.vz !== void 0) {
+            sObj.verticalVelocity = cObj.vz;
+          }
+          ServerObjectSync.applyBoundedPositionWithWallSweep(sObj, targetX, targetY, targetZ, sim.arena);
+          if (cObj.z !== void 0) {
+            sObj.position.z = targetZ;
+          }
+          sObj.wakeUp();
+          continue;
+        }
+      }
+      if (cObj.isHeld) {
+        const holderId = cObj.heldBy || senderClientId;
+        const sChar = holderId ? sim.characters.get(holderId) || sim.allCharacters.find((c) => c.playerId === holderId || c.serverCharId === holderId || c.id === holderId) : null;
+        if (sChar && matchesSenderChar(sChar)) {
+          if (sChar.isDying || sChar.hasDiedAwaitingNewPickup) {
+            continue;
+          }
+          if (sObj.isHeld && sObj.heldBy && sObj.heldBy !== sChar || sObj.grappledBy && sObj.grappledBy !== sChar || sObj.telekinesedBy && sObj.telekinesedBy !== sChar) {
+            continue;
+          }
+          if (sObj.isHeld && sObj.heldBy === sChar && sChar.heldObject === sObj) {
+            sChar._serverPickupConfirmedByClient = true;
+            const relPos = sChar.calculateHeldObjectPosition(sim.arena);
+            sObj.position.x = relPos.x;
+            sObj.position.y = relPos.y;
+            sObj.position.z = relPos.z;
+            sObj.velocity.x = sChar.velocity.x;
+            sObj.velocity.y = sChar.velocity.y;
+            sObj.verticalVelocity = 0;
+          }
+        }
+        continue;
+      } else if (sObj.isHeld) {
+        const holderChar = sObj.heldBy instanceof Character ? sObj.heldBy : null;
+        const holderId = holderChar ? holderChar.playerId || holderChar.id : null;
+        if (senderClientId && holderId && holderId !== senderClientId) {
+          continue;
+        }
+        if (holderChar) {
+          const hasPendingThrow = (holderChar._pendingThrowUntilMs ?? 0) > now || now - (holderChar._lastServerThrowTime ?? 0) < 250;
+          const timeSincePickup = now - (holderChar._lastServerPickupTime ?? 0);
+          const awaitingClientHoldConfirm = !holderChar._serverPickupConfirmedByClient && timeSincePickup < 1500;
+          if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500) {
+            continue;
+          }
+        }
+        sObj.isHeld = false;
+        if (sObj.heldBy && sObj.heldBy instanceof Character) {
+          sObj.heldBy.heldObject = null;
+        }
+        sObj.heldBy = null;
+        if (sObj.consumableModule && (sObj.consumableModule.isConsumed || sObj.consumableModule.getRemainingEnergy(sObj.properties) <= 1e-3)) {
+          sim.triggerObjectDeletion(sObj.id);
+          continue;
+        }
+      }
+      continue;
+    }
+  }
+  /**
+   * Settles a consumable the client reports as fully eaten.
+   */
+  static settleClientConsumedObject(sim, serverCharId, objectId) {
+    var _a, _b, _c;
+    const sChar = sim.characters.get(serverCharId);
+    const obj = sim.objects.find((o) => o.id === objectId) || (((_a = sChar == null ? void 0 : sChar.heldObject) == null ? void 0 : _a.id) === objectId ? sChar.heldObject : null) || (((_b = sChar == null ? void 0 : sChar.grappledTarget) == null ? void 0 : _b.id) === objectId ? sChar.grappledTarget : null) || (((_c = sChar == null ? void 0 : sChar.telekineticTarget) == null ? void 0 : _c.id) === objectId ? sChar.telekineticTarget : null);
+    const holder = (obj && obj.heldBy instanceof Character ? obj.heldBy : null) || (obj && obj.grappledBy instanceof Character ? obj.grappledBy : null) || (obj && obj.telekinesedBy instanceof Character ? obj.telekinesedBy : null) || sChar;
+    const isHolder = Boolean(holder && (holder === sChar || holder.id === serverCharId || holder.playerId === serverCharId || holder.serverCharId === serverCharId));
+    if (obj && holder && isHolder && obj.consumableModule) {
+      if (obj.consumableModule.unlimited) return;
+      const cm = obj.consumableModule;
+      const remaining = cm.getRemainingEnergy(obj.properties);
+      if (remaining > 1e-3) {
+        if (holder.energyPool && holder.energyPool.enabled) {
+          const pool = holder.energyPool;
+          const cur = pool.getCurrentEnergy(holder.properties);
+          const max = pool.getMaxEnergy(holder.properties);
+          pool.currentEnergyProp.set(Math.min(max, cur + remaining), holder.properties);
+        }
+        const healRate = cm.getHealRate(obj.properties);
+        if (healRate > 0 && holder.healthModule && holder.healthModule.enabled) {
+          const secondsLeft = remaining / cm.getConsumeRate(obj.properties);
+          holder.healthModule.heal(healRate * secondsLeft, holder.properties, {
+            id: "consumable_nutrition",
+            name: "🍎",
+            type: "continuous",
+            rate: healRate,
+            color: "#22c55e",
+            isHeal: true
+          });
+        }
+        cm.remainingEnergyJoulesProp.set(0, obj.properties);
+      }
+    }
+    sim.triggerObjectDeletion(objectId);
+  }
+  /**
+   * Sweeps client-driven dragged object positions (telekinesis / grapple) against arena bounds
+   * and walls so dragged objects cannot phase through solid walls on the server.
+   */
+  static applyBoundedPositionWithWallSweep(sObj, targetX, targetY, targetZ, arena2) {
+    const r = sObj.hasCollider ? sObj.colliderRadius : 0;
+    const clampedTargetX = Math.max(r, Math.min(arena2.width - r, targetX));
+    const clampedTargetY = Math.max(r, Math.min(arena2.height - r, targetY));
+    if (!sObj.hasCollider || arena2.walls.length === 0 || targetZ >= arena2.wallHeight - 0.05 || sObj.position.z >= arena2.wallHeight - 0.05) {
+      sObj.position.x = clampedTargetX;
+      sObj.position.y = clampedTargetY;
+      return;
+    }
+    const startX = sObj.position.x;
+    const startY = sObj.position.y;
+    const dx = clampedTargetX - startX;
+    const dy = clampedTargetY - startY;
+    const dist = Math.hypot(dx, dy);
+    const stepSize = Math.max(0.05, Math.min(0.12, r * 0.45));
+    const numSteps = dist > 1e-4 ? Math.min(120, Math.max(1, Math.ceil(dist / stepSize))) : 1;
+    const stepX = dx / numSteps;
+    const stepY = dy / numSteps;
+    let curX = startX;
+    let curY = startY;
+    for (let s = 1; s <= numSteps; s++) {
+      curX += stepX;
+      curY += stepY;
+      for (const wall of arena2.walls) {
+        if (targetZ >= wall.wallHeight - 0.05) continue;
+        if (curX + r <= wall.x || curX - r >= wall.x + wall.width || curY + r <= wall.y || curY - r >= wall.y + wall.height) {
+          continue;
+        }
+        const closestX = Math.max(wall.x, Math.min(curX, wall.x + wall.width));
+        const closestY = Math.max(wall.y, Math.min(curY, wall.y + wall.height));
+        const wdx = curX - closestX;
+        const wdy = curY - closestY;
+        const wDistSq = wdx * wdx + wdy * wdy;
+        if (wDistSq < r * r) {
+          const wDist = Math.sqrt(wDistSq);
+          let nx = 0;
+          let ny = 0;
+          let overlap = 0;
+          if (wDist === 0) {
+            const leftDist = Math.abs(curX - wall.x);
+            const rightDist = Math.abs(wall.x + wall.width - curX);
+            const topDist = Math.abs(curY - wall.y);
+            const bottomDist = Math.abs(wall.y + wall.height - curY);
+            const minDist = Math.min(leftDist, rightDist, topDist, bottomDist);
+            if (minDist === leftDist) {
+              nx = -1;
+              overlap = leftDist + r;
+            } else if (minDist === rightDist) {
+              nx = 1;
+              overlap = rightDist + r;
+            } else if (minDist === topDist) {
+              ny = -1;
+              overlap = topDist + r;
+            } else {
+              ny = 1;
+              overlap = bottomDist + r;
+            }
+          } else {
+            overlap = r - wDist;
+            nx = wdx / wDist;
+            ny = wdy / wDist;
+          }
+          curX += nx * overlap;
+          curY += ny * overlap;
+          const vDotN = sObj.velocity.x * nx + sObj.velocity.y * ny;
+          if (vDotN < 0) {
+            sObj.velocity.x -= vDotN * nx;
+            sObj.velocity.y -= vDotN * ny;
+          }
+        }
+      }
+    }
+    sObj.position.x = Math.max(r, Math.min(arena2.width - r, curX));
+    sObj.position.y = Math.max(r, Math.min(arena2.height - r, curY));
+  }
+}
 class ServerReliableActionProcessor {
   /**
    * Authoritatively processes high-priority reliable action commands (pickup, drop, throw, punch).
@@ -23149,19 +23497,70 @@ class ServerReliableActionProcessor {
           }
         }
       } else if (actType === "drop") {
-        if (char.heldObject && char.pickupModule) {
+        const matchesDropTarget = (ent) => {
+          if (!act.targetObjectId) return true;
+          if (!ent) return false;
+          return ent.id === act.targetObjectId || ent.playerId === act.targetObjectId || ent.serverCharId === act.targetObjectId;
+        };
+        let releasedAny = false;
+        if (char.heldObject && char.pickupModule && matchesDropTarget(char.heldObject)) {
           const held = char.heldObject;
+          const actAny = act;
+          const fallbackPos = char.calculateHeldObjectPosition(sim.arena);
+          let targetX = fallbackPos.x;
+          let targetY = fallbackPos.y;
+          let targetZ = fallbackPos.z;
+          if (typeof actAny.dropX === "number" && Number.isFinite(actAny.dropX) && typeof actAny.dropY === "number" && Number.isFinite(actAny.dropY)) {
+            const dx = actAny.dropX - char.position.x;
+            const dy = actAny.dropY - char.position.y;
+            const dist = Math.hypot(dx, dy);
+            const maxDropOffset = 1.6;
+            if (dist <= maxDropOffset) {
+              targetX = actAny.dropX;
+              targetY = actAny.dropY;
+            } else if (dist > 1e-4) {
+              targetX = char.position.x + dx / dist * maxDropOffset;
+              targetY = char.position.y + dy / dist * maxDropOffset;
+            }
+            if (typeof actAny.dropZ === "number" && Number.isFinite(actAny.dropZ)) {
+              targetZ = Math.max(0, Math.min(8, actAny.dropZ));
+            }
+          }
+          ServerObjectSync.applyBoundedPositionWithWallSweep(held, targetX, targetY, targetZ, sim.arena);
+          if (held.hasVerticalPosition !== false) {
+            held.position.z = Math.max(0, Math.min(8, targetZ));
+          }
           char.pickupModule.drop(char);
           if (held) {
+            if (typeof actAny.dropVx === "number" && Number.isFinite(actAny.dropVx) && typeof actAny.dropVy === "number" && Number.isFinite(actAny.dropVy)) {
+              const maxSpeed = Math.max(12, Math.hypot(char.velocity.x, char.velocity.y) + 4);
+              const speed = Math.hypot(actAny.dropVx, actAny.dropVy);
+              if (speed <= maxSpeed) {
+                held.velocity.x = actAny.dropVx;
+                held.velocity.y = actAny.dropVy;
+              } else if (speed > 1e-4) {
+                held.velocity.x = actAny.dropVx / speed * maxSpeed;
+                held.velocity.y = actAny.dropVy / speed * maxSpeed;
+              }
+              if (typeof actAny.dropVz === "number" && Number.isFinite(actAny.dropVz) && held.hasVerticalVelocity) {
+                held.verticalVelocity = Math.max(-maxSpeed, Math.min(maxSpeed, actAny.dropVz));
+              }
+            }
             held.isHeld = false;
             held.heldBy = null;
           }
+          releasedAny = true;
         }
-        if (char.grappledTarget) {
+        if (char.grappledTarget && matchesDropTarget(char.grappledTarget)) {
           GrappleCapability.releaseGrapple(char);
+          releasedAny = true;
         }
-        if (char.telekineticTarget) {
+        if (char.telekineticTarget && matchesDropTarget(char.telekineticTarget)) {
           TelekinesisCapability.releaseTarget(char);
+          releasedAny = true;
+        }
+        if (releasedAny) {
+          char._lastServerDropTime = performance.now();
         }
         sim.syncGrappleTransitions();
       } else if (actType === "throw") {
@@ -23828,354 +24227,6 @@ class ServerCharacterSync {
     }
   }
 }
-class ServerObjectSync {
-  /**
-   * Synchronizes server simulation objects from incoming client telemetry packets.
-   */
-  static syncObjectsFromPacket(sim, clientObjects, senderClientId) {
-    var _a, _b;
-    if (!clientObjects || clientObjects.length === 0) return;
-    const now = performance.now();
-    const matchesSenderChar = (char) => {
-      if (!char) return false;
-      if (!senderClientId) return true;
-      const cid = char.playerId || char.serverCharId || char.id || "";
-      return cid === senderClientId || cid.startsWith(`${senderClientId}:`);
-    };
-    for (const cObj of clientObjects) {
-      if (sim.deletedObjectIds.has(cObj.id)) {
-        continue;
-      }
-      let sObj = sim.objects.find((o) => o.id === cObj.id);
-      if (cObj.remainingEnergyJoules !== void 0 && cObj.remainingEnergyJoules <= 1e-3) {
-        const controllerChar = sObj ? (sObj.heldBy instanceof Character ? sObj.heldBy : null) || (sObj.grappledBy instanceof Character ? sObj.grappledBy : null) || (sObj.telekinesedBy instanceof Character ? sObj.telekinesedBy : null) : null;
-        if (!senderClientId || !sObj || controllerChar && matchesSenderChar(controllerChar)) {
-          sim.triggerObjectDeletion(cObj.id);
-        }
-        continue;
-      }
-      if (!sObj) {
-        const pId = cObj.prefabId || (cObj.name === "Apple" || cObj.id.startsWith("apple-") ? "prefab_apple" : void 0);
-        const prefab = pId ? sim.prefabManager.get(pId) : void 0;
-        if (prefab) {
-          sObj = prefab.instantiate({ x: cObj.x, y: cObj.y, z: cObj.z }, sim.arena);
-          sObj.id = cObj.id;
-          sObj.velocity.x = cObj.vx;
-          sObj.velocity.y = cObj.vy;
-          sObj.verticalVelocity = cObj.vz ?? 0;
-          if (cObj.name !== void 0) sObj.name = cObj.name;
-          if (cObj.color !== void 0) sObj.color = cObj.color;
-          if (cObj.shape !== void 0) sObj.visualShape = cObj.shape;
-          if (cObj.radius !== void 0) {
-            sObj.colliderRadius = cObj.radius;
-            if (sObj.consumableModule) {
-              sObj.consumableModule.initialColliderRadius = cObj.radius;
-            }
-          }
-          if (cObj.mass !== void 0) sObj.mass = cObj.mass;
-          if (cObj.bounceMod !== void 0) sObj.bounceMod = cObj.bounceMod;
-        } else {
-          sObj = new GameObject({
-            id: cObj.id,
-            name: cObj.name || "Object",
-            position: { x: cObj.x, y: cObj.y, z: cObj.z },
-            mass: cObj.mass ?? 1,
-            bounceMod: cObj.bounceMod ?? 0,
-            color: cObj.color || "#38bdf8",
-            colliderRadius: cObj.radius || 0.35,
-            visualShape: cObj.shape || "circle",
-            consumableModule: cObj.consumableTag ? new ConsumableModule({
-              tag: cObj.consumableTag,
-              totalEnergyJoules: cObj.totalEnergyJoules ?? 4e3,
-              remainingEnergyJoules: cObj.remainingEnergyJoules ?? cObj.totalEnergyJoules ?? 4e3
-            }) : void 0
-          });
-        }
-        sim.objects.push(sObj);
-        sim.arena.entities = [...sim.allCharacters, ...sim.objects];
-      }
-      if (cObj.gunFacingAngle !== void 0 && sObj.gunModule) {
-        const controller = (sObj.heldBy instanceof Character ? sObj.heldBy : null) || (sObj.telekinesedBy instanceof Character ? sObj.telekinesedBy : null);
-        const controllerId = controller ? controller.playerId || controller.serverCharId || controller.id : null;
-        if (!senderClientId || !controllerId || controllerId === senderClientId || controllerId.startsWith(`${senderClientId}:`)) {
-          sObj.facingAngle = cObj.gunFacingAngle;
-        }
-      }
-      const isActivelyControlledOnServer = Boolean(
-        sObj.isHeld || sObj.grappledBy || sObj.telekinesedBy
-      );
-      const serverControllerChar = (sObj.heldBy instanceof Character ? sObj.heldBy : null) || (sObj.grappledBy instanceof Character ? sObj.grappledBy : null) || (sObj.telekinesedBy instanceof Character ? sObj.telekinesedBy : null);
-      const senderOwnsController = !senderClientId || matchesSenderChar(serverControllerChar);
-      if (sObj.consumableModule && cObj.remainingEnergyJoules !== void 0 && !sObj.consumableModule.unlimited) {
-        const curServerRemaining = sObj.consumableModule.getRemainingEnergy(sObj.properties);
-        const clientRemaining = cObj.remainingEnergyJoules;
-        if (isActivelyControlledOnServer && senderOwnsController) {
-          if (clientRemaining < curServerRemaining) {
-            const energyEaten = curServerRemaining - clientRemaining;
-            const holder = serverControllerChar;
-            if (holder && holder.energyPool && holder.energyPool.enabled) {
-              const curPool = holder.energyPool.getCurrentEnergy(holder.properties);
-              const maxPool = holder.energyPool.getMaxEnergy(holder.properties);
-              holder.energyPool.currentEnergyProp.set(Math.min(maxPool, curPool + energyEaten), holder.properties);
-            }
-            const healRate = sObj.consumableModule.getHealRate(sObj.properties);
-            const consumeRate = sObj.consumableModule.getConsumeRate(sObj.properties);
-            if (healRate > 0 && consumeRate > 0 && holder && holder.healthModule && holder.healthModule.enabled) {
-              const secondsEaten = energyEaten / consumeRate;
-              holder.healthModule.heal(healRate * secondsEaten, holder.properties, {
-                id: "consumable_nutrition",
-                name: "🍎",
-                type: "continuous",
-                rate: healRate,
-                color: "#22c55e",
-                isHeal: true
-              });
-            }
-            sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
-            const currentScale = sObj.consumableModule.getScale(sObj.properties);
-            const initialRadius = sObj.consumableModule.initialColliderRadius || sObj.colliderRadius;
-            sObj.colliderRadius = Math.max(sObj.consumableModule.minRadiusFloor, initialRadius * currentScale);
-            if (sObj.colliderModule) sObj.colliderModule.radius = sObj.colliderRadius;
-          } else if (Math.abs(clientRemaining - curServerRemaining) > 100) {
-            sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
-          }
-        } else if (!senderClientId) {
-          sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
-        }
-      }
-      const serverTkCaster = sObj.telekinesedBy instanceof Character ? sObj.telekinesedBy : null;
-      if (serverTkCaster && cObj.telekinesedBy) {
-        const casterId = serverTkCaster.playerId || serverTkCaster.serverCharId || serverTkCaster.id;
-        const matchesSender = !senderClientId || casterId === senderClientId || casterId.startsWith(`${senderClientId}:`);
-        const hasPendingThrow = (serverTkCaster._pendingThrowUntilMs ?? 0) > now || now - (serverTkCaster._lastServerThrowTime ?? 0) < 250;
-        if (matchesSender && !hasPendingThrow) {
-          const maxReach = (((_a = serverTkCaster.telekinesisModule) == null ? void 0 : _a.getTelekinesisReach(serverTkCaster.properties)) ?? 6.5) * 1.4;
-          const dx = cObj.x - serverTkCaster.position.x;
-          const dy = cObj.y - serverTkCaster.position.y;
-          const dist2D = Math.hypot(dx, dy);
-          let targetX = sObj.position.x;
-          let targetY = sObj.position.y;
-          if (dist2D <= maxReach) {
-            targetX = cObj.x;
-            targetY = cObj.y;
-          } else if (dist2D > 1e-3) {
-            targetX = serverTkCaster.position.x + dx / dist2D * maxReach;
-            targetY = serverTkCaster.position.y + dy / dist2D * maxReach;
-          }
-          const targetZ = Math.max(0, Math.min(8, cObj.z));
-          sObj.velocity.x = cObj.vx;
-          sObj.velocity.y = cObj.vy;
-          if (sObj.hasVerticalVelocity && cObj.vz !== void 0) {
-            sObj.verticalVelocity = cObj.vz;
-          }
-          ServerObjectSync.applyBoundedPositionWithWallSweep(sObj, targetX, targetY, targetZ, sim.arena);
-          sObj.position.z = targetZ;
-          sObj.wakeUp();
-          continue;
-        }
-      }
-      const serverGrappler = sObj.grappledBy instanceof Character ? sObj.grappledBy : null;
-      if (serverGrappler && cObj.grappledBy && !sObj.isHeld && !serverTkCaster) {
-        const grapplerId = serverGrappler.playerId || serverGrappler.serverCharId || serverGrappler.id;
-        const matchesSender = !senderClientId || grapplerId === senderClientId || grapplerId.startsWith(`${senderClientId}:`);
-        const hasPendingThrow = (serverGrappler._pendingThrowUntilMs ?? 0) > now || now - (serverGrappler._lastServerThrowTime ?? 0) < 250;
-        const hasCompetingController = sim.allCharacters.some(
-          (other) => other !== serverGrappler && (other.heldObject === sObj || other.telekineticTarget === sObj)
-        );
-        if (matchesSender && !hasPendingThrow && !hasCompetingController) {
-          const maxGrappleReach = (((_b = serverGrappler.grappleModule) == null ? void 0 : _b.getGrappleReach(serverGrappler.properties)) ?? 1.35) * 1.35;
-          const gdx = cObj.x - serverGrappler.position.x;
-          const gdy = cObj.y - serverGrappler.position.y;
-          const gDist2D = Math.hypot(gdx, gdy);
-          let targetX = sObj.position.x;
-          let targetY = sObj.position.y;
-          if (gDist2D <= maxGrappleReach) {
-            targetX = cObj.x;
-            targetY = cObj.y;
-          } else if (gDist2D > 1e-3) {
-            targetX = serverGrappler.position.x + gdx / gDist2D * maxGrappleReach;
-            targetY = serverGrappler.position.y + gdy / gDist2D * maxGrappleReach;
-          }
-          const targetZ = cObj.z !== void 0 ? Math.max(0, Math.min(8, cObj.z)) : sObj.position.z;
-          sObj.velocity.x = cObj.vx;
-          sObj.velocity.y = cObj.vy;
-          if (sObj.hasVerticalVelocity && cObj.vz !== void 0) {
-            sObj.verticalVelocity = cObj.vz;
-          }
-          ServerObjectSync.applyBoundedPositionWithWallSweep(sObj, targetX, targetY, targetZ, sim.arena);
-          if (cObj.z !== void 0) {
-            sObj.position.z = targetZ;
-          }
-          sObj.wakeUp();
-          continue;
-        }
-      }
-      if (cObj.isHeld) {
-        const holderId = cObj.heldBy || senderClientId;
-        const sChar = holderId ? sim.characters.get(holderId) || sim.allCharacters.find((c) => c.playerId === holderId || c.serverCharId === holderId || c.id === holderId) : null;
-        if (sChar && matchesSenderChar(sChar)) {
-          if (sChar.isDying || sChar.hasDiedAwaitingNewPickup) {
-            continue;
-          }
-          if (sObj.isHeld && sObj.heldBy && sObj.heldBy !== sChar || sObj.grappledBy && sObj.grappledBy !== sChar || sObj.telekinesedBy && sObj.telekinesedBy !== sChar) {
-            continue;
-          }
-          if (sObj.isHeld && sObj.heldBy === sChar && sChar.heldObject === sObj) {
-            sChar._serverPickupConfirmedByClient = true;
-            const relPos = sChar.calculateHeldObjectPosition(sim.arena);
-            sObj.position.x = relPos.x;
-            sObj.position.y = relPos.y;
-            sObj.position.z = relPos.z;
-            sObj.velocity.x = sChar.velocity.x;
-            sObj.velocity.y = sChar.velocity.y;
-            sObj.verticalVelocity = 0;
-          }
-        }
-        continue;
-      } else if (sObj.isHeld) {
-        const holderChar = sObj.heldBy instanceof Character ? sObj.heldBy : null;
-        const holderId = holderChar ? holderChar.playerId || holderChar.id : null;
-        if (senderClientId && holderId && holderId !== senderClientId) {
-          continue;
-        }
-        if (holderChar) {
-          const hasPendingThrow = (holderChar._pendingThrowUntilMs ?? 0) > now || now - (holderChar._lastServerThrowTime ?? 0) < 250;
-          const timeSincePickup = now - (holderChar._lastServerPickupTime ?? 0);
-          const awaitingClientHoldConfirm = !holderChar._serverPickupConfirmedByClient && timeSincePickup < 1500;
-          if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500) {
-            continue;
-          }
-        }
-        sObj.isHeld = false;
-        if (sObj.heldBy && sObj.heldBy instanceof Character) {
-          sObj.heldBy.heldObject = null;
-        }
-        sObj.heldBy = null;
-        if (sObj.consumableModule && (sObj.consumableModule.isConsumed || sObj.consumableModule.getRemainingEnergy(sObj.properties) <= 1e-3)) {
-          sim.triggerObjectDeletion(sObj.id);
-          continue;
-        }
-      }
-      continue;
-    }
-  }
-  /**
-   * Settles a consumable the client reports as fully eaten.
-   */
-  static settleClientConsumedObject(sim, serverCharId, objectId) {
-    var _a, _b, _c;
-    const sChar = sim.characters.get(serverCharId);
-    const obj = sim.objects.find((o) => o.id === objectId) || (((_a = sChar == null ? void 0 : sChar.heldObject) == null ? void 0 : _a.id) === objectId ? sChar.heldObject : null) || (((_b = sChar == null ? void 0 : sChar.grappledTarget) == null ? void 0 : _b.id) === objectId ? sChar.grappledTarget : null) || (((_c = sChar == null ? void 0 : sChar.telekineticTarget) == null ? void 0 : _c.id) === objectId ? sChar.telekineticTarget : null);
-    const holder = (obj && obj.heldBy instanceof Character ? obj.heldBy : null) || (obj && obj.grappledBy instanceof Character ? obj.grappledBy : null) || (obj && obj.telekinesedBy instanceof Character ? obj.telekinesedBy : null) || sChar;
-    const isHolder = Boolean(holder && (holder === sChar || holder.id === serverCharId || holder.playerId === serverCharId || holder.serverCharId === serverCharId));
-    if (obj && holder && isHolder && obj.consumableModule) {
-      if (obj.consumableModule.unlimited) return;
-      const cm = obj.consumableModule;
-      const remaining = cm.getRemainingEnergy(obj.properties);
-      if (remaining > 1e-3) {
-        if (holder.energyPool && holder.energyPool.enabled) {
-          const pool = holder.energyPool;
-          const cur = pool.getCurrentEnergy(holder.properties);
-          const max = pool.getMaxEnergy(holder.properties);
-          pool.currentEnergyProp.set(Math.min(max, cur + remaining), holder.properties);
-        }
-        const healRate = cm.getHealRate(obj.properties);
-        if (healRate > 0 && holder.healthModule && holder.healthModule.enabled) {
-          const secondsLeft = remaining / cm.getConsumeRate(obj.properties);
-          holder.healthModule.heal(healRate * secondsLeft, holder.properties, {
-            id: "consumable_nutrition",
-            name: "🍎",
-            type: "continuous",
-            rate: healRate,
-            color: "#22c55e",
-            isHeal: true
-          });
-        }
-        cm.remainingEnergyJoulesProp.set(0, obj.properties);
-      }
-    }
-    sim.triggerObjectDeletion(objectId);
-  }
-  /**
-   * Sweeps client-driven dragged object positions (telekinesis / grapple) against arena bounds
-   * and walls so dragged objects cannot phase through solid walls on the server.
-   */
-  static applyBoundedPositionWithWallSweep(sObj, targetX, targetY, targetZ, arena2) {
-    const r = sObj.hasCollider ? sObj.colliderRadius : 0;
-    const clampedTargetX = Math.max(r, Math.min(arena2.width - r, targetX));
-    const clampedTargetY = Math.max(r, Math.min(arena2.height - r, targetY));
-    if (!sObj.hasCollider || arena2.walls.length === 0 || targetZ >= arena2.wallHeight - 0.05 || sObj.position.z >= arena2.wallHeight - 0.05) {
-      sObj.position.x = clampedTargetX;
-      sObj.position.y = clampedTargetY;
-      return;
-    }
-    const startX = sObj.position.x;
-    const startY = sObj.position.y;
-    const dx = clampedTargetX - startX;
-    const dy = clampedTargetY - startY;
-    const dist = Math.hypot(dx, dy);
-    const stepSize = Math.max(0.05, Math.min(0.12, r * 0.45));
-    const numSteps = dist > 1e-4 ? Math.min(120, Math.max(1, Math.ceil(dist / stepSize))) : 1;
-    const stepX = dx / numSteps;
-    const stepY = dy / numSteps;
-    let curX = startX;
-    let curY = startY;
-    for (let s = 1; s <= numSteps; s++) {
-      curX += stepX;
-      curY += stepY;
-      for (const wall of arena2.walls) {
-        if (targetZ >= wall.wallHeight - 0.05) continue;
-        if (curX + r <= wall.x || curX - r >= wall.x + wall.width || curY + r <= wall.y || curY - r >= wall.y + wall.height) {
-          continue;
-        }
-        const closestX = Math.max(wall.x, Math.min(curX, wall.x + wall.width));
-        const closestY = Math.max(wall.y, Math.min(curY, wall.y + wall.height));
-        const wdx = curX - closestX;
-        const wdy = curY - closestY;
-        const wDistSq = wdx * wdx + wdy * wdy;
-        if (wDistSq < r * r) {
-          const wDist = Math.sqrt(wDistSq);
-          let nx = 0;
-          let ny = 0;
-          let overlap = 0;
-          if (wDist === 0) {
-            const leftDist = Math.abs(curX - wall.x);
-            const rightDist = Math.abs(wall.x + wall.width - curX);
-            const topDist = Math.abs(curY - wall.y);
-            const bottomDist = Math.abs(wall.y + wall.height - curY);
-            const minDist = Math.min(leftDist, rightDist, topDist, bottomDist);
-            if (minDist === leftDist) {
-              nx = -1;
-              overlap = leftDist + r;
-            } else if (minDist === rightDist) {
-              nx = 1;
-              overlap = rightDist + r;
-            } else if (minDist === topDist) {
-              ny = -1;
-              overlap = topDist + r;
-            } else {
-              ny = 1;
-              overlap = bottomDist + r;
-            }
-          } else {
-            overlap = r - wDist;
-            nx = wdx / wDist;
-            ny = wdy / wDist;
-          }
-          curX += nx * overlap;
-          curY += ny * overlap;
-          const vDotN = sObj.velocity.x * nx + sObj.velocity.y * ny;
-          if (vDotN < 0) {
-            sObj.velocity.x -= vDotN * nx;
-            sObj.velocity.y -= vDotN * ny;
-          }
-        }
-      }
-    }
-    sObj.position.x = Math.max(r, Math.min(arena2.width - r, curX));
-    sObj.position.y = Math.max(r, Math.min(arena2.height - r, curY));
-  }
-}
 class ServerGameSimulation {
   constructor(config) {
     __publicField(this, "arena");
@@ -24638,12 +24689,16 @@ class ServerGameSimulation {
         }
         const aimTarget = pkt.aimX !== void 0 && pkt.aimY !== void 0 ? { x: pkt.aimX, y: pkt.aimY } : null;
         if (pkt.isDrop) {
-          if (char.heldObject && char.pickupModule) {
-            char.pickupModule.drop(char);
-          } else if (char.grappledTarget) {
-            GrappleCapability.releaseGrapple(char);
-          } else if (char.telekineticTarget) {
-            TelekinesisCapability.releaseTarget(char);
+          const nowDropMs = performance.now();
+          const recentlyHandedByReliable = nowDropMs - (char._lastServerDropTime ?? 0) < 300 || nowDropMs - (char._lastServerPickupTime ?? 0) < 300;
+          if (!recentlyHandedByReliable) {
+            if (char.heldObject && char.pickupModule) {
+              char.pickupModule.drop(char);
+            } else if (char.grappledTarget) {
+              GrappleCapability.releaseGrapple(char);
+            } else if (char.telekineticTarget) {
+              TelekinesisCapability.releaseTarget(char);
+            }
           }
         }
         if (pkt.isThrow && !char.heldObject && char.telekineticTarget) {
@@ -24754,18 +24809,26 @@ class ServerGameSimulation {
           }
         }
         if (pkt.isSwap && hasAnyGrabCapability) {
-          const dropped = char.heldObject || char.grappledTarget || char.telekineticTarget;
-          if (char.heldObject && char.pickupModule) {
-            char.pickupModule.drop(char);
-          } else if (char.grappledTarget) {
-            GrappleCapability.releaseGrapple(char);
-          } else if (char.telekineticTarget) {
-            TelekinesisCapability.releaseTarget(char);
-          }
-          const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects].filter((o) => o !== dropped);
-          const target = pkt.grabTargetObjectId && pkt.grabTargetObjectId === (dropped == null ? void 0 : dropped.id) ? null : resolveUnifiedTarget(others, pkt.grabTargetObjectId);
-          if (target && !char.isDying && (!target.isHeld || target.heldBy === char) && (!target.grappledBy || target.grappledBy === char) && (!target.telekinesedBy || target.telekinesedBy === char)) {
-            grabRequests.push({ char, target, pkt });
+          const nowSwapMs = performance.now();
+          const activeHeld = char.heldObject || char.grappledTarget || char.telekineticTarget;
+          const alreadyHoldingSwapTarget = Boolean(
+            activeHeld && pkt.grabTargetObjectId && (activeHeld.id === pkt.grabTargetObjectId || activeHeld.playerId === pkt.grabTargetObjectId || activeHeld.serverCharId === pkt.grabTargetObjectId)
+          );
+          const recentlyHandledByReliable = nowSwapMs - (char._lastServerDropTime ?? 0) < 300 || nowSwapMs - (char._lastServerPickupTime ?? 0) < 300;
+          if (!recentlyHandledByReliable && !alreadyHoldingSwapTarget) {
+            const dropped = activeHeld;
+            if (char.heldObject && char.pickupModule) {
+              char.pickupModule.drop(char);
+            } else if (char.grappledTarget) {
+              GrappleCapability.releaseGrapple(char);
+            } else if (char.telekineticTarget) {
+              TelekinesisCapability.releaseTarget(char);
+            }
+            const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects].filter((o) => o !== dropped);
+            const target = pkt.grabTargetObjectId && pkt.grabTargetObjectId === (dropped == null ? void 0 : dropped.id) ? null : resolveUnifiedTarget(others, pkt.grabTargetObjectId);
+            if (target && !char.isDying && (!target.isHeld || target.heldBy === char) && (!target.grappledBy || target.grappledBy === char) && (!target.telekinesedBy || target.telekinesedBy === char)) {
+              grabRequests.push({ char, target, pkt });
+            }
           }
         }
         if (char.laserModule) {

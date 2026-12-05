@@ -595,12 +595,18 @@ export class ServerGameSimulation {
 
         // Process dedicated Drop (Q / Y) across all grab modes
         if (pkt.isDrop) {
-          if (char.heldObject && char.pickupModule) {
-            char.pickupModule.drop(char);
-          } else if (char.grappledTarget) {
-            GrappleCapability.releaseGrapple(char);
-          } else if (char.telekineticTarget) {
-            TelekinesisCapability.releaseTarget(char);
+          const nowDropMs = performance.now();
+          const recentlyHandedByReliable =
+            nowDropMs - ((char as any)._lastServerDropTime ?? 0) < 300 ||
+            nowDropMs - ((char as any)._lastServerPickupTime ?? 0) < 300;
+          if (!recentlyHandedByReliable) {
+            if (char.heldObject && char.pickupModule) {
+              char.pickupModule.drop(char);
+            } else if (char.grappledTarget) {
+              GrappleCapability.releaseGrapple(char);
+            } else if (char.telekineticTarget) {
+              TelekinesisCapability.releaseTarget(char);
+            }
           }
         }
 
@@ -736,27 +742,41 @@ export class ServerGameSimulation {
 
         // Process Swap Item (drop held object, then arbitrate grab excluding dropped object)
         if ((pkt as any).isSwap && hasAnyGrabCapability) {
-          const dropped = char.heldObject || char.grappledTarget || char.telekineticTarget;
-          if (char.heldObject && char.pickupModule) {
-            char.pickupModule.drop(char);
-          } else if (char.grappledTarget) {
-            GrappleCapability.releaseGrapple(char);
-          } else if (char.telekineticTarget) {
-            TelekinesisCapability.releaseTarget(char);
-          }
-          const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects].filter((o) => o !== dropped);
-          const target =
-            pkt.grabTargetObjectId && pkt.grabTargetObjectId === dropped?.id
-              ? null
-              : resolveUnifiedTarget(others, pkt.grabTargetObjectId);
-          if (
-            target &&
-            !char.isDying &&
-            (!target.isHeld || target.heldBy === char) &&
-            (!(target as any).grappledBy || (target as any).grappledBy === char) &&
-            (!(target as any).telekinesedBy || (target as any).telekinesedBy === char)
-          ) {
-            grabRequests.push({ char, target, pkt });
+          const nowSwapMs = performance.now();
+          const activeHeld = char.heldObject || char.grappledTarget || char.telekineticTarget;
+          const alreadyHoldingSwapTarget = Boolean(
+            activeHeld &&
+            pkt.grabTargetObjectId &&
+            (activeHeld.id === pkt.grabTargetObjectId ||
+              (activeHeld as any).playerId === pkt.grabTargetObjectId ||
+              (activeHeld as any).serverCharId === pkt.grabTargetObjectId)
+          );
+          const recentlyHandledByReliable =
+            nowSwapMs - ((char as any)._lastServerDropTime ?? 0) < 300 ||
+            nowSwapMs - ((char as any)._lastServerPickupTime ?? 0) < 300;
+          if (!recentlyHandledByReliable && !alreadyHoldingSwapTarget) {
+            const dropped = activeHeld;
+            if (char.heldObject && char.pickupModule) {
+              char.pickupModule.drop(char);
+            } else if (char.grappledTarget) {
+              GrappleCapability.releaseGrapple(char);
+            } else if (char.telekineticTarget) {
+              TelekinesisCapability.releaseTarget(char);
+            }
+            const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects].filter((o) => o !== dropped);
+            const target =
+              pkt.grabTargetObjectId && pkt.grabTargetObjectId === dropped?.id
+                ? null
+                : resolveUnifiedTarget(others, pkt.grabTargetObjectId);
+            if (
+              target &&
+              !char.isDying &&
+              (!target.isHeld || target.heldBy === char) &&
+              (!(target as any).grappledBy || (target as any).grappledBy === char) &&
+              (!(target as any).telekinesedBy || (target as any).telekinesedBy === char)
+            ) {
+              grabRequests.push({ char, target, pkt });
+            }
           }
         }
 

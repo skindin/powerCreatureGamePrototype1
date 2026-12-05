@@ -520,6 +520,7 @@ export class OnlineSessionManager {
         if (char.heldObject && char.heldObject !== target) {
           char.heldObject.isHeld = false;
           char.heldObject.heldBy = null;
+          char.heldObject = null;
         }
         char.pickupModule?.pickup(char, target);
         char.heldObject = target;

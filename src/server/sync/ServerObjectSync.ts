@@ -365,7 +365,7 @@ export class ServerObjectSync {
    * Sweeps client-driven dragged object positions (telekinesis / grapple) against arena bounds
    * and walls so dragged objects cannot phase through solid walls on the server.
    */
-  private static applyBoundedPositionWithWallSweep(
+  public static applyBoundedPositionWithWallSweep(
     sObj: GameObject,
     targetX: number,
     targetY: number,

@@ -19,7 +19,9 @@ export class ClientActionDispatcher {
     isReplay: boolean,
     actPlayerId: string,
     tick: number,
-    targetObjectId: string
+    targetObjectId: string,
+    dropPos?: { x: number; y: number; z: number },
+    dropVel?: { vx: number; vy: number; vz: number }
   ): void {
     if (isReplay || !onDispatch) return;
     const action: ReliableActionCommand = {
@@ -29,7 +31,21 @@ export class ClientActionDispatcher {
       timestamp: performance.now(),
       playerId: actPlayerId,
       targetObjectId,
-    };
+      ...(dropPos
+        ? {
+            dropX: dropPos.x,
+            dropY: dropPos.y,
+            dropZ: dropPos.z,
+          }
+        : {}),
+      ...(dropVel
+        ? {
+            dropVx: dropVel.vx,
+            dropVy: dropVel.vy,
+            dropVz: dropVel.vz,
+          }
+        : {}),
+    } as any;
     onDispatch(action);
   }
 
