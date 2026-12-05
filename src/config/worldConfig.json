@@ -3034,7 +3034,7 @@
             "cursorSpeed": 17,
             "maxDistance": 0,
             "lockDistanceToMax": false,
-            "followCharacter": false,
+            "followCharacter": true,
             "speedBoostEnabled": true,
             "speedBoostThreshold": 0.8,
             "speedBoostMultiplier": 2,
@@ -3050,12 +3050,13 @@
                 "name": "Default Stick Cursor",
                 "controlMode": "freeCursor",
                 "maxDistance": 0,
-                "followCharacter": false,
+                "followCharacter": true,
                 "speedBoostEnabled": true,
                 "speedBoostThreshold": 0.8,
                 "speedBoostMultiplier": 2,
                 "minCursorSpeed": 0,
-                "showBoostCircle": true
+                "showBoostCircle": true,
+                "anchorMode": "player"
               },
               {
                 "id": "cursor_precision",
@@ -3063,12 +3064,13 @@
                 "controlMode": "freeCursor",
                 "cursorSpeed": 25,
                 "maxDistance": 0,
-                "followCharacter": false,
+                "followCharacter": true,
                 "speedBoostEnabled": false,
                 "speedBoostThreshold": 0,
                 "speedBoostMultiplier": 0.6,
                 "minCursorSpeed": 10,
-                "showBoostCircle": false
+                "showBoostCircle": false,
+                "anchorMode": "player"
               }
             ],
             "rawVectorPresets": [
@@ -3092,7 +3094,8 @@
               }
             ],
             "requireStickRecenterOnCursorSwitch": true,
-            "stickRecenterThreshold": 0.15
+            "stickRecenterThreshold": 0.15,
+            "anchorMode": "player"
           },
           {
             "type": "jump",
@@ -6466,7 +6469,7 @@
                 "cursorSpeed": 17,
                 "maxDistance": 0,
                 "lockDistanceToMax": false,
-                "followCharacter": false,
+                "followCharacter": true,
                 "speedBoostEnabled": true,
                 "speedBoostThreshold": 0.8,
                 "speedBoostMultiplier": 2,
@@ -6482,12 +6485,13 @@
                     "name": "Default Stick Cursor",
                     "controlMode": "freeCursor",
                     "maxDistance": 0,
-                    "followCharacter": false,
+                    "followCharacter": true,
                     "speedBoostEnabled": true,
                     "speedBoostThreshold": 0.8,
                     "speedBoostMultiplier": 2,
                     "minCursorSpeed": 0,
-                    "showBoostCircle": true
+                    "showBoostCircle": true,
+                    "anchorMode": "player"
                   },
                   {
                     "id": "cursor_precision",
@@ -6495,12 +6499,13 @@
                     "controlMode": "freeCursor",
                     "cursorSpeed": 25,
                     "maxDistance": 0,
-                    "followCharacter": false,
+                    "followCharacter": true,
                     "speedBoostEnabled": false,
                     "speedBoostThreshold": 0,
                     "speedBoostMultiplier": 0.6,
                     "minCursorSpeed": 10,
-                    "showBoostCircle": false
+                    "showBoostCircle": false,
+                    "anchorMode": "player"
                   }
                 ],
                 "rawVectorPresets": [
@@ -6524,7 +6529,8 @@
                   }
                 ],
                 "requireStickRecenterOnCursorSwitch": true,
-                "stickRecenterThreshold": 0.15
+                "stickRecenterThreshold": 0.15,
+                "anchorMode": "player"
               },
               {
                 "type": "jump",
@@ -9128,7 +9134,7 @@
               "cursorSpeed": 17,
               "maxDistance": 0,
               "lockDistanceToMax": false,
-              "followCharacter": false,
+              "followCharacter": true,
               "speedBoostEnabled": true,
               "speedBoostThreshold": 0.8,
               "speedBoostMultiplier": 2,
@@ -9144,12 +9150,13 @@
                   "name": "Default Stick Cursor",
                   "controlMode": "freeCursor",
                   "maxDistance": 0,
-                  "followCharacter": false,
+                  "followCharacter": true,
                   "speedBoostEnabled": true,
                   "speedBoostThreshold": 0.8,
                   "speedBoostMultiplier": 2,
                   "minCursorSpeed": 0,
-                  "showBoostCircle": true
+                  "showBoostCircle": true,
+                  "anchorMode": "player"
                 },
                 {
                   "id": "cursor_precision",
@@ -9157,12 +9164,13 @@
                   "controlMode": "freeCursor",
                   "cursorSpeed": 25,
                   "maxDistance": 0,
-                  "followCharacter": false,
+                  "followCharacter": true,
                   "speedBoostEnabled": false,
                   "speedBoostThreshold": 0,
                   "speedBoostMultiplier": 0.6,
                   "minCursorSpeed": 10,
-                  "showBoostCircle": false
+                  "showBoostCircle": false,
+                  "anchorMode": "player"
                 }
               ],
               "rawVectorPresets": [
@@ -9186,7 +9194,8 @@
                 }
               ],
               "requireStickRecenterOnCursorSwitch": true,
-              "stickRecenterThreshold": 0.15
+              "stickRecenterThreshold": 0.15,
+              "anchorMode": "player"
             },
             {
               "type": "jump",
@@ -14727,11 +14736,12 @@
                 "cursorSpeed": 17,
                 "maxDistance": 0,
                 "lockDistanceToMax": false,
-                "followCharacter": false,
+                "followCharacter": true,
                 "speedBoostEnabled": true,
                 "speedBoostThreshold": 0.8,
                 "speedBoostMultiplier": 2,
-                "showBoostCircle": true
+                "showBoostCircle": true,
+                "anchorMode": "player"
               },
               {
                 "type": "jump",
@@ -15596,7 +15606,7 @@
               "cursorSpeed": 17,
               "maxDistance": 0,
               "lockDistanceToMax": false,
-              "followCharacter": false,
+              "followCharacter": true,
               "speedBoostEnabled": true,
               "speedBoostThreshold": 0.8,
               "speedBoostMultiplier": 2,
@@ -15605,7 +15615,8 @@
               "modeToggleTrigger": {
                 "code": "GamepadRS",
                 "requireCleanPress": true
-              }
+              },
+              "anchorMode": "player"
             },
             {
               "type": "jump",
@@ -16688,11 +16699,12 @@
                 "cursorSpeed": 17,
                 "maxDistance": 0,
                 "lockDistanceToMax": false,
-                "followCharacter": false,
+                "followCharacter": true,
                 "speedBoostEnabled": true,
                 "speedBoostThreshold": 0.8,
                 "speedBoostMultiplier": 2,
-                "showBoostCircle": true
+                "showBoostCircle": true,
+                "anchorMode": "player"
               },
               {
                 "type": "jump",
@@ -17929,7 +17941,7 @@
               "cursorSpeed": 17,
               "maxDistance": 0,
               "lockDistanceToMax": false,
-              "followCharacter": false,
+              "followCharacter": true,
               "speedBoostEnabled": true,
               "speedBoostThreshold": 0.8,
               "speedBoostMultiplier": 2,
@@ -17938,7 +17950,8 @@
               "modeToggleTrigger": {
                 "code": "GamepadRS",
                 "requireCleanPress": true
-              }
+              },
+              "anchorMode": "player"
             },
             {
               "type": "jump",
