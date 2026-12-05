@@ -409,21 +409,50 @@ export class LocalPlayerNetReconciler {
         }
       }
     }
-    if (c.isExhausted !== undefined && localChar.energyPool) {
-      localChar.energyPool.isExhausted = c.isExhausted;
+    if (localChar.energyPool && c.maxStaminaSeconds !== undefined && c.maxStaminaSeconds > 0) {
+      const localMaxS = localChar.energyPool.getMaxStamina(localChar.properties);
+      if (Math.abs(c.maxStaminaSeconds - localMaxS) > 1.0) {
+        localChar.energyPool.maxStaminaProp.set(c.maxStaminaSeconds, localChar.properties);
+        if (localChar.energyGrowthModule?.enabled) {
+          localChar.energyGrowthModule.lastAppliedValues["stamina.maxStamina"] = c.maxStaminaSeconds;
+        }
+      }
+    }
+    if (localChar.energyPool && c.recoveryThresholdRatio !== undefined) {
+      localChar.energyPool.recoveryThresholdRatio = c.recoveryThresholdRatio;
     }
     const mainBus = localChar.getEnergyBus("bus_main") || localChar.energyBusses.values().next().value;
     if (mainBus && c.currentStaminaSeconds !== undefined) {
       const curStam = mainBus.getCurrentStamina(localChar.properties);
-      if (c.currentStaminaSeconds <= 0.01 || c.isExhausted) {
-        mainBus.setCurrentStamina(c.currentStaminaSeconds, localChar.properties);
+      const maxS = mainBus.getMaxStamina(localChar.properties);
+      if (c.currentStaminaSeconds <= 0.01) {
+        mainBus.currentStaminaProp.set(0, localChar.properties);
+      } else if (c.isExhausted) {
+        const regenW = Math.max(0, mainBus.getStaminaRegenRate(localChar.properties));
+        const recoverCap = Math.max(0, maxS * mainBus.recoveryThresholdRatio - 0.5);
+        const projected = Math.min(recoverCap, c.currentStaminaSeconds + regenW * lagSec);
+        if (Math.abs(projected - curStam) > 250) {
+          mainBus.currentStaminaProp.set(projected, localChar.properties);
+        } else {
+          mainBus.currentStaminaProp.set(curStam + (projected - curStam) * 0.35, localChar.properties);
+        }
       } else {
         const staminaDeadzone = Math.max(150.0, activeDrainWatts * Math.max(0.2, rttSec));
         const stamErr = c.currentStaminaSeconds - curStam;
         if (Math.abs(stamErr) > Math.max(1200.0, staminaDeadzone * 2.5)) {
-          mainBus.setCurrentStamina(c.currentStaminaSeconds, localChar.properties);
+          mainBus.currentStaminaProp.set(Math.max(0, Math.min(maxS, c.currentStaminaSeconds)), localChar.properties);
         } else if (Math.abs(stamErr) > staminaDeadzone) {
-          mainBus.setCurrentStamina(curStam + stamErr * 0.2, localChar.properties);
+          mainBus.currentStaminaProp.set(Math.max(0, Math.min(maxS, curStam + stamErr * 0.2)), localChar.properties);
+        }
+      }
+    }
+    if (c.isExhausted !== undefined && localChar.energyPool) {
+      const wasExhausted = localChar.energyPool.isExhausted;
+      localChar.energyPool.isExhausted = c.isExhausted;
+      if (wasExhausted && !c.isExhausted) {
+        const alert = localChar.energyPool.lastInsufficientAlert;
+        if (alert && (alert.limitingResource === "stamina" || alert.limitingResource === "both")) {
+          localChar.energyPool.lastInsufficientAlert = null;
         }
       }
     }

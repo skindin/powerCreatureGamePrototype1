@@ -1038,6 +1038,7 @@ export class EntityModuleLifecycle {
               destChar.energyPool.muscleEfficiencyProp.set(srcChar.energyPool.muscleEfficiencyProp.get(src.properties), dest.properties);
             }
             destChar.energyPool.regenStaminaWhileUsingEnergy = srcChar.energyPool.regenStaminaWhileUsingEnergy;
+            destChar.energyPool.recoveryThresholdRatio = srcChar.energyPool.recoveryThresholdRatio;
             destChar.energyPool.infiniteEnergy = srcChar.energyPool.infiniteEnergy;
             destChar.energyPool.debugAutoRefillOnEmpty = srcChar.energyPool.debugAutoRefillOnEmpty;
           } else {

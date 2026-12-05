@@ -1,6 +1,6 @@
 {
-  "version": 554,
-  "lastSaved": "2026-12-05T11:31:12.715Z",
+  "version": 575,
+  "lastSaved": "2026-12-05T11:56:31.356Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -1033,9 +1033,9 @@
     "hasEnergyPool": true,
     "energyPool": {
       "enabled": true,
-      "staminaCapacity": 9000,
-      "currentStamina": 9000,
-      "staminaRegenRate": 1200,
+      "staminaCapacity": 5000,
+      "currentStamina": 5000,
+      "staminaRegenRate": 1000,
       "regenStaminaWhileUsingEnergy": true,
       "energyPoolCapacity": 22000,
       "currentEnergy": 22000,
@@ -1057,9 +1057,9 @@
     "laserModule": {
       "enabled": true,
       "maxRange": 15,
-      "damageRate": 45,
+      "damageRate": 80,
       "thickness": 0.42,
-      "maxPower": 2500,
+      "maxPower": 3000,
       "allowPartialPower": true
     },
     "damageSolverModule": {
@@ -7087,9 +7087,9 @@
         "laserModule": {
           "enabled": true,
           "maxRange": 15,
-          "damageRate": 45,
+          "damageRate": 80,
           "thickness": 0.42,
-          "maxPower": 2500,
+          "maxPower": 3000,
           "allowPartialPower": true
         },
         "hasMelee": true,
@@ -7105,11 +7105,11 @@
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
-          "staminaCapacity": 9000,
-          "staminaRegenRate": 1200,
+          "staminaCapacity": 5000,
+          "staminaRegenRate": 1000,
           "regenStaminaWhileUsingEnergy": true,
           "energyPoolCapacity": 22000,
-          "currentStamina": 9000,
+          "currentStamina": 5000,
           "currentEnergy": 22000,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
@@ -20738,7 +20738,7 @@
         "energyPool": {
           "enabled": true,
           "staminaCapacity": 11000,
-          "staminaRegenRate": 400,
+          "staminaRegenRate": 166.23324116355087,
           "regenStaminaWhileUsingEnergy": true,
           "energyPoolCapacity": 42000,
           "currentStamina": 11000,
@@ -20831,7 +20831,7 @@
             "melee.width": 0.9,
             "health.maxHealth": 115,
             "stamina.maxStamina": 11000,
-            "stamina.regenRate": 3644.137576249208,
+            "stamina.regenRate": 166.23324116355087,
             "vomit.energyPerGlob": 2200,
             "vomit.launchSpeed": 15,
             "consume.speedMult": 3

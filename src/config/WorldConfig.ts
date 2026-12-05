@@ -325,6 +325,7 @@ export interface SerializedCharacterConfig {
     staminaCapacity?: number;
     staminaRegenRate?: number;
     regenStaminaWhileUsingEnergy?: boolean;
+    recoveryThresholdRatio?: number;
     energyPoolCapacity?: number;
     maxPowerOutput?: number;
     currentStamina?: number;
@@ -706,6 +707,7 @@ export function serializeCharacter(char: Character): SerializedCharacterConfig {
       staminaCapacity: char.energyPool.maxStaminaProp?.get(char.properties) ?? 5000,
       staminaRegenRate: char.energyPool.staminaRegenRateProp?.get(char.properties) ?? 500,
       regenStaminaWhileUsingEnergy: char.energyPool.regenStaminaWhileUsingEnergy,
+      recoveryThresholdRatio: char.energyPool.recoveryThresholdRatio,
       energyPoolCapacity: char.energyPool.maxEnergyProp?.get(char.properties) ?? 10000,
       currentStamina: char.energyPool.currentStaminaProp?.get(char.properties),
       currentEnergy: char.energyPool.currentEnergyProp?.get(char.properties),
@@ -1219,6 +1221,9 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
         }
         if (config.energyPool.regenStaminaWhileUsingEnergy !== undefined) {
           ep.regenStaminaWhileUsingEnergy = config.energyPool.regenStaminaWhileUsingEnergy;
+        }
+        if (config.energyPool.recoveryThresholdRatio !== undefined) {
+          ep.recoveryThresholdRatio = Math.max(0.05, Math.min(0.95, config.energyPool.recoveryThresholdRatio));
         }
         if (config.energyPool.energyPoolCapacity !== undefined && ep.maxEnergyProp) {
           ep.maxEnergyProp.set(config.energyPool.energyPoolCapacity, char.properties);

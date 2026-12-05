@@ -4536,6 +4536,180 @@ async function runTest(): Promise<void> {
     );
   }
 
+  // 9W. Stamina Exhaustion Recovery Threshold, Alert Clearing & Online Max-Stamina Sync
+  {
+    const { PrefabManager } = await import("../src/engine/prefab/PrefabManager.js");
+    const { EnergyPool } = await import("../src/character/EnergyPool.js");
+    const { serializePrefab, serializeCharacter, applyCharacterConfig } = await import("../src/config/WorldConfig.js");
+
+    // 9W-1: Exhaustion clears and stamina alert clears at exact recoveryThreshold across all 4 main creatures
+    const pm9w = new PrefabManager();
+    pm9w.loadFromConfig(JSON.parse(JSON.stringify(sim.prefabManager.getAll().map(serializePrefab))));
+    const dt = 1 / 60;
+
+    for (const prefabId of ["prefab_player", "prefab_speed_ball", "prefab_grower_character", "prefab_flyer_character"]) {
+      const pf = pm9w.get(prefabId)!;
+      const char = pf.instantiate({ x: 10, y: 10, z: 0 }, sim.arena) as Character;
+      const pool = char.energyPool!;
+      pool.setCurrentStamina(0, char.properties);
+      pool.isExhausted = true;
+      pool.notifyInsufficientEnergy({
+        abilityId: "flight",
+        demandedAmount: 500,
+        isBurst: false,
+        unit: "W/s",
+        registry: char.properties,
+      });
+      assert(
+        pool.isExhausted && pool.lastInsufficientAlert !== null,
+        `9W-1a (${prefabId}): Exhausted state and alert set when depleted`
+      );
+
+      const maxS = pool.getMaxStamina(char.properties);
+      const regen = pool.getStaminaRegenRate(char.properties);
+      const threshold = maxS * pool.recoveryThresholdRatio;
+      let recoveredAtStamina = -1;
+      let stayedExhaustedBelow = true;
+      for (let t = 0; t < 3600; t++) {
+        pool.beginTick();
+        pool.update(dt, char.properties);
+        const curS = pool.getCurrentStamina(char.properties);
+        if (curS < threshold - 0.001) {
+          if (!pool.isExhausted) {
+            stayedExhaustedBelow = false;
+            break;
+          }
+        } else {
+          recoveredAtStamina = curS;
+          assert(
+            stayedExhaustedBelow,
+            `9W-1b (${prefabId}): Stayed exhausted across all ticks strictly below threshold (${threshold.toFixed(2)})`
+          );
+          assert(
+            pool.isExhausted === false && pool.lastInsufficientAlert === null,
+            `9W-1c (${prefabId}): Cleared exhaustion & stale alert right at red threshold (${curS.toFixed(2)} >= ${threshold.toFixed(2)})`
+          );
+          break;
+        }
+      }
+      assert(
+        recoveredAtStamina >= threshold - 0.001 && recoveredAtStamina <= threshold + regen * dt + 0.01,
+        `9W-1d (${prefabId}): Recovered within 1 tick of threshold (at=${recoveredAtStamina.toFixed(2)}, thresh=${threshold.toFixed(2)})`
+      );
+
+      pool.beginTick();
+      const grantedAfter = pool.requestPower(100, dt, char.properties, false, "laser_blast", true);
+      assert(
+        grantedAfter > 99.0,
+        `9W-1e (${prefabId}): Ability requestPower succeeded immediately on next tick after crossing red line (granted=${grantedAfter.toFixed(1)}W)`
+      );
+    }
+
+    // 9W-2: Multi-ability same-tick requestPower does not double-subtract livePowerDraw * dt
+    {
+      const multiPool = new EnergyPool({ baseMaxStamina: 5000, maxStamina: 5000, currentStamina: 120, baseMaxEnergy: 10000, maxEnergy: 10000, currentEnergy: 10000 });
+      multiPool.beginTick();
+      const stepDt = 1 / 60;
+      const w1 = 3000; // 50 J over 1/60s
+      const w2 = 3000; // 50 J over 1/60s
+      const g1 = multiPool.requestPower(w1, stepDt, undefined, false, "flight", true);
+      const g2 = multiPool.requestPower(w2, stepDt, undefined, false, "telekinesis", true);
+      assert(
+        Math.abs(g1 - w1) < 1.0 &&
+          Math.abs(g2 - w2) < 1.0 &&
+          !multiPool.isExhausted &&
+          Math.abs(multiPool.getCurrentStamina() - 20) < 0.5,
+        `9W-2: Multi-ability same-tick requestPower drew 50J + 50J from 120J without double-subtraction (g1=${g1.toFixed(1)}, g2=${g2.toFixed(1)}, rem=${multiPool.getCurrentStamina().toFixed(2)}J, exhausted=${multiPool.isExhausted})`
+      );
+    }
+
+    // 9W-3: Online LocalPlayerNetReconciler syncs maxStaminaSeconds & recoveryThresholdRatio cleanly and clears alert when recovered
+    {
+      const pfLocal = pm9w.get("prefab_player")!;
+      const localChar = pfLocal.instantiate({ x: 10, y: 10, z: 0 }, sim.arena) as Character;
+      localChar.playerId = clientA.clientId!;
+      (localChar as any).serverCharId = clientA.clientId!;
+      localChar.energyPool!.maxStaminaProp.set(5000, localChar.properties);
+      localChar.energyPool!.setCurrentStamina(0, localChar.properties);
+      localChar.energyPool!.isExhausted = true;
+      localChar.energyPool!.notifyInsufficientEnergy({
+        abilityId: "sprint",
+        demandedAmount: 650,
+        isBurst: false,
+        unit: "W/s",
+        registry: localChar.properties,
+      });
+
+      const mockLoop9W: any = {
+        arena: sim.arena,
+        players: new Map([["keyboard", { id: "keyboard", character: localChar, color: "#f59e0b" }]]),
+        playerManager: { baseCharacter: localChar, players: new Map([["keyboard", { id: "keyboard", character: localChar, color: "#f59e0b" }]]) },
+        allCharacters: [localChar],
+        objects: [],
+      };
+
+      // Server has 9000 J max stamina, 0.20 threshold, still exhausted at 1500 J (< 1800 J)
+      LocalPlayerNetReconciler.reconcileLocalCharacterStats(mockLoop9W, clientA, {
+        id: clientA.clientId!,
+        x: 10,
+        y: 10,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        color: "#f59e0b",
+        radius: 0.44,
+        maxStaminaSeconds: 9000,
+        currentStaminaSeconds: 1500,
+        recoveryThresholdRatio: 0.20,
+        isExhausted: true,
+      } as any);
+
+      const syncedMax = localChar.energyPool!.getMaxStamina(localChar.properties);
+      const syncedCur = localChar.energyPool!.getCurrentStamina(localChar.properties);
+      assert(
+        Math.abs(syncedMax - 9000) < 1.0 &&
+          localChar.energyPool!.isExhausted === true &&
+          syncedCur < syncedMax * localChar.energyPool!.recoveryThresholdRatio,
+        `9W-3a: Local client adopted server maxStamina=9000 while staying below recovery threshold while server exhausted (max=${syncedMax}, cur=${syncedCur.toFixed(1)}, exhausted=${localChar.energyPool!.isExhausted})`
+      );
+
+      // Server crosses 1800 J threshold and sets isExhausted: false
+      LocalPlayerNetReconciler.reconcileLocalCharacterStats(mockLoop9W, clientA, {
+        id: clientA.clientId!,
+        x: 10,
+        y: 10,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        color: "#f59e0b",
+        radius: 0.44,
+        maxStaminaSeconds: 9000,
+        currentStaminaSeconds: 1850,
+        recoveryThresholdRatio: 0.20,
+        isExhausted: false,
+      } as any);
+
+      assert(
+        localChar.energyPool!.isExhausted === false && localChar.energyPool!.lastInsufficientAlert === null,
+        `9W-3b: Local client cleared exhaustion and stale alert immediately when server reported isExhausted=false`
+      );
+    }
+
+    // 9W-4: WorldConfig serializeCharacter + applyCharacterConfig round-trips recoveryThresholdRatio
+    {
+      const pfRound = pm9w.get("prefab_player")!;
+      const charA = pfRound.instantiate({ x: 5, y: 5, z: 0 }, sim.arena) as Character;
+      charA.energyPool!.recoveryThresholdRatio = 0.35;
+      const serialized = JSON.parse(JSON.stringify(serializeCharacter(charA)));
+      const charB = new Character({ id: "round_9w4", x: 5, y: 5 });
+      applyCharacterConfig(charB, serialized);
+      assert(
+        Math.abs(charB.energyPool!.recoveryThresholdRatio - 0.35) < 0.001,
+        `9W-4: WorldConfig serialized & restored recoveryThresholdRatio=${charB.energyPool!.recoveryThresholdRatio}`
+      );
+    }
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

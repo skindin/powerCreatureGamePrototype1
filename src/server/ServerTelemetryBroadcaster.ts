@@ -309,6 +309,7 @@ export class ServerTelemetryBroadcaster {
         maxStaminaSeconds: isOwnedByRecipient && mainBus ? Number(mainBus.getMaxStamina(c.properties).toFixed(2)) : undefined,
         currentWattage: isOwnedByRecipient && mainBus ? Number(mainBus.getCurrentWattage(c.properties).toFixed(1)) : undefined,
         isExhausted: isOwnedByRecipient && c.energyPool ? Boolean(c.energyPool.isExhausted) : undefined,
+        recoveryThresholdRatio: isOwnedByRecipient && c.energyPool ? Number(c.energyPool.recoveryThresholdRatio.toFixed(3)) : undefined,
         lastVisualPunchTime: c.meleeModule ? c.meleeModule.lastVisualPunchTime : undefined,
         visualPunchDirX: c.meleeModule ? Number(c.meleeModule.lastVisualPunchDir.x.toFixed(3)) : undefined,
         visualPunchDirY: c.meleeModule ? Number(c.meleeModule.lastVisualPunchDir.y.toFixed(3)) : undefined,

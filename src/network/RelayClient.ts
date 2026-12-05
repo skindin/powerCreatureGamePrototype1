@@ -56,6 +56,7 @@ export interface GhostEntityState {
   maxStaminaSeconds?: number;
   currentWattage?: number;
   isExhausted?: boolean;
+  recoveryThresholdRatio?: number;
   // Melee Attack visual sync fields
   lastVisualPunchTime?: number;
   visualPunchDirX?: number;

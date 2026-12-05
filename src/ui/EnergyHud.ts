@@ -253,6 +253,8 @@ export class SinglePlayerHud {
     const curStamina = pool ? pool.getCurrentStamina(props) : 5000;
     const maxStamina = pool ? pool.getMaxStamina(props) : 5000;
     const isExhausted = pool?.isExhausted ?? false;
+    const recoveryRatio = pool?.recoveryThresholdRatio ?? 0.20;
+    const recoveryPct = recoveryRatio * 100;
 
     const energyCap = Math.max(100, maxEnergy);
 
@@ -270,6 +272,9 @@ export class SinglePlayerHud {
     this.visualHpPct = this.smoothPct(this.visualHpPct, targetHpPct, 12.0, dt);
     this.visualEnergyPct = this.smoothPct(this.visualEnergyPct, targetEnergyPct, 12.0, dt);
     this.visualMainStaminaPct = this.smoothPct(this.visualMainStaminaPct, targetMainStaminaPct, 14.0, dt);
+    if (isExhausted) {
+      this.visualMainStaminaPct = Math.min(this.visualMainStaminaPct, Math.max(0, recoveryPct - 0.1));
+    }
 
     // 3. Render Health Modifiers & Base Fill
     this.renderHealthModBlocks(char, healthMod, maxHp, curHp, dt, this.visualHpPct);
@@ -279,7 +284,8 @@ export class SinglePlayerHud {
 
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     const alert = pool?.lastInsufficientAlert;
-    const isAlertActive = Boolean(alert && alert.expiresAt > now);
+    const isStaleExhaustionAlert = Boolean(!isExhausted && alert?.reason?.toLowerCase().includes("exhausted"));
+    const isAlertActive = Boolean(alert && alert.expiresAt > now && !isStaleExhaustionAlert);
     const flashStamina = isAlertActive && (alert?.limitingResource === "stamina" || alert?.limitingResource === "both");
     const flashEnergy = isAlertActive && (alert?.limitingResource === "energy" || alert?.limitingResource === "both");
 
@@ -324,8 +330,6 @@ export class SinglePlayerHud {
     // Exhaustion Recovery Tick Notch (Red tick indicating when player will recover from exhaustion)
     if (this.exhaustionTickEl) {
       if (isExhausted) {
-        const recoveryRatio = pool?.recoveryThresholdRatio ?? 0.20;
-        const recoveryPct = recoveryRatio * 100;
         this.exhaustionTickEl.style.left = `${recoveryPct.toFixed(2)}%`;
         this.exhaustionTickEl.style.display = "block";
       } else {
@@ -644,8 +648,10 @@ export class SinglePlayerHud {
     }
 
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const isExhausted = _char.energyPool?.isExhausted ?? false;
     const alert = _char.energyPool?.lastInsufficientAlert;
-    const isAlertActive = Boolean(alert && alert.expiresAt > now);
+    const isStaleExhaustionAlert = Boolean(!isExhausted && alert?.reason?.toLowerCase().includes("exhausted"));
+    const isAlertActive = Boolean(alert && alert.expiresAt > now && !isStaleExhaustionAlert);
     const flashEnergy = isAlertActive && (alert?.limitingResource === "energy" || alert?.limitingResource === "both");
 
     // Base energy fill and white baseline line track visualEnergyPct smoothly

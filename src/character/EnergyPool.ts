@@ -238,8 +238,9 @@ export class EnergyPool {
     this.currentStaminaProp.set(clamped, registry);
     if (clamped <= 0.0001) {
       this.isExhausted = true;
-    } else if (this.isExhausted && clamped >= max * this.recoveryThresholdRatio) {
+    } else if (this.isExhausted && clamped >= max * this.recoveryThresholdRatio - 0.0001) {
       this.isExhausted = false;
+      this.clearStaminaInsufficientAlert();
     }
   }
 
@@ -318,6 +319,16 @@ export class EnergyPool {
     this._totalDemand = 0;
   }
 
+  private clearStaminaInsufficientAlert(): void {
+    if (
+      this.lastInsufficientAlert &&
+      (this.lastInsufficientAlert.limitingResource === "stamina" ||
+        this.lastInsufficientAlert.limitingResource === "both")
+    ) {
+      this.lastInsufficientAlert = null;
+    }
+  }
+
   public notifyInsufficientEnergy(options: {
     abilityId: string;
     demandedAmount: number;
@@ -337,7 +348,7 @@ export class EnergyPool {
       this.lastInsufficientAlert.abilityId === options.abilityId &&
       now < this.lastInsufficientAlert.timestamp + 350
     ) {
-      this.lastInsufficientAlert.expiresAt = Math.max(this.lastInsufficientAlert.expiresAt, now + 1400);
+      this.lastInsufficientAlert.expiresAt = Math.max(this.lastInsufficientAlert.expiresAt, now + 350);
       return this.lastInsufficientAlert;
     }
 
@@ -402,7 +413,7 @@ export class EnergyPool {
       limitingResource,
       reason,
       timestamp: now,
-      expiresAt: now + 1600,
+      expiresAt: now + 450,
     };
 
     this.lastInsufficientAlert = alert;
@@ -590,8 +601,8 @@ export class EnergyPool {
       this.registerDemand(effectiveAbilityId, requestedPowerWatts, allowPartialPower);
     }
 
-    // Remaining stamina available this tick in Joules
-    const remainingStaminaJoules = Math.max(0, curS - (this.livePowerDraw * dt));
+    // Remaining stamina available this tick in Joules (curS already reflects earlier grants in this tick)
+    const remainingStaminaJoules = Math.max(0, curS);
     const maxWattsFromStamina = remainingStaminaJoules / dt;
 
     let targetWatts = requestedPowerWatts;
@@ -653,6 +664,8 @@ export class EnergyPool {
 
       if (nextS <= 0.0001) {
         this.isExhausted = true;
+      } else if (!this.isExhausted) {
+        this.lastInsufficientAlert = null;
       }
     }
 
@@ -757,6 +770,8 @@ export class EnergyPool {
     this.currentStaminaProp.set(nextStamina, registry);
     if (nextStamina <= 0.0001) {
       this.isExhausted = true;
+    } else if (!this.isExhausted) {
+      this.lastInsufficientAlert = null;
     }
 
     this.hadPhysicalExertion = true;
@@ -906,8 +921,9 @@ export class EnergyPool {
     const max = this.getMaxStamina(registry);
     const next = Math.min(max, cur + amount);
     this.currentStaminaProp.set(next, registry);
-    if (this.isExhausted && next >= max * this.recoveryThresholdRatio) {
+    if (this.isExhausted && next >= max * this.recoveryThresholdRatio - 0.0001) {
       this.isExhausted = false;
+      this.clearStaminaInsufficientAlert();
     }
   }
 
@@ -917,10 +933,12 @@ export class EnergyPool {
     const maxS = this.getMaxStamina(registry);
     this.currentStaminaProp.set(maxS, registry);
     this.isExhausted = false;
+    this.lastInsufficientAlert = null;
   }
 
   public reset(registry?: ObjectPropertiesRegistry): void {
     this.refill(registry);
+    this.lastInsufficientAlert = null;
     this.livePowerDraw = 0;
     this.currentWattageProp.set(0.0, registry);
     this.recentPeakWattage = 0;
@@ -991,8 +1009,9 @@ export class EnergyPool {
     // If exhausted, check if stamina recovered past the threshold
     if (this.isExhausted) {
       const recoveryThreshold = maxS * this.recoveryThresholdRatio;
-      if (curS >= recoveryThreshold) {
+      if (curS >= recoveryThreshold - 0.0001) {
         this.isExhausted = false;
+        this.clearStaminaInsufficientAlert();
       }
     }
 
