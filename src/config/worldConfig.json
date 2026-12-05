@@ -1,6 +1,6 @@
 {
-  "version": 581,
-  "lastSaved": "2026-12-05T18:44:54.818Z",
+  "version": 591,
+  "lastSaved": "2026-12-05T20:17:08.477Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -7103,6 +7103,7 @@
           "width": 0.75,
           "allowPartialPower": true
         },
+        "hasTelepunch": false,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -12052,6 +12053,7 @@
           "width": 0.7,
           "allowPartialPower": true
         },
+        "hasTelepunch": false,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -15261,6 +15263,7 @@
           "width": 0.8,
           "allowPartialPower": true
         },
+        "hasTelepunch": false,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -17225,6 +17228,7 @@
           "width": 0.8,
           "allowPartialPower": true
         },
+        "hasTelepunch": false,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -20739,16 +20743,17 @@
           "width": 0.9,
           "allowPartialPower": true
         },
+        "hasTelepunch": false,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
-          "staminaCapacity": 11000,
-          "staminaRegenRate": 166.23324116355087,
+          "staminaCapacity": 5488.958565034458,
+          "staminaRegenRate": 116.66666666666666,
           "regenStaminaWhileUsingEnergy": true,
           "recoveryThresholdRatio": 0.2,
           "energyPoolCapacity": 42000,
-          "currentStamina": 11000,
-          "currentEnergy": 12133,
+          "currentStamina": 6000,
+          "currentEnergy": 12000,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
           "debugAutoRefillOnEmpty": false
@@ -20811,7 +20816,7 @@
           "enabled": true,
           "minScaleMultiplier": 0.5,
           "maxScaleMultiplier": 2.75,
-          "startingScaleMultiplier": 1.15,
+          "startingScaleMultiplier": 1.1428571428571428,
           "scaleMass": true,
           "scaleCollider": true,
           "scaleSprite": true,
@@ -25610,6 +25615,22 @@
           "width": 0.8,
           "allowPartialPower": true
         },
+        "hasTelepunch": true,
+        "telepunchModule": {
+          "enabled": true,
+          "startOffset": 0.75,
+          "maxRange": 3.2,
+          "waveSpeed": 13,
+          "arcAngleDeg": 125,
+          "impactForce": 240,
+          "maxPower": 900,
+          "frequency": 2,
+          "damageMultiplier": 0.45,
+          "verticalLayerSpan": 1,
+          "requireEmptyHanded": true,
+          "deflectBullets": true,
+          "allowPartialPower": true
+        },
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -25706,22 +25727,6 @@
           "groundAnchorRange": 5.5,
           "stability": 0.9,
           "consumesEnergy": true,
-          "allowPartialPower": true
-        },
-        "hasTelepunch": true,
-        "telepunchModule": {
-          "enabled": true,
-          "startOffset": 0.75,
-          "maxRange": 3.2,
-          "waveSpeed": 13,
-          "arcAngleDeg": 125,
-          "impactForce": 240,
-          "maxPower": 900,
-          "frequency": 2,
-          "damageMultiplier": 0.45,
-          "verticalLayerSpan": 1,
-          "requireEmptyHanded": true,
-          "deflectBullets": true,
           "allowPartialPower": true
         }
       },
