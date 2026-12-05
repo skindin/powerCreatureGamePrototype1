@@ -13894,7 +13894,7 @@ class GrabIntentArbiter {
     if (!((_a = character.pickupModule) == null ? void 0 : _a.enabled) && !((_b = character.grappleModule) == null ? void 0 : _b.enabled) && !((_c = character.telekinesisModule) == null ? void 0 : _c.enabled)) {
       return false;
     }
-    if (character.isDying || character.isAwaitingRespawn || obj.isDying || obj.isAwaitingRespawn || obj === character || obj === character.heldObject || obj === character.grappledTarget || obj === character.telekineticTarget || obj.isHeld) {
+    if (character.isDying || character.isAwaitingRespawn || obj.isDying || obj.isAwaitingRespawn || obj === character || obj === character.heldObject || obj === character.grappledTarget || obj === character.telekineticTarget || obj.isHeld && obj.heldBy !== character || Boolean(obj.grappledBy && obj.grappledBy !== character) || Boolean(obj.telekinesedBy && obj.telekinesedBy !== character)) {
       return false;
     }
     if (obj.lastThrower === character) {
@@ -14003,7 +14003,7 @@ class GrabIntentArbiter {
    */
   static executeGrab(character, target, wallHeight = 1) {
     var _a, _b;
-    if (character.isDying || character.isAwaitingRespawn || target.isDying || target.isAwaitingRespawn || character.heldObject || character.grappledTarget || character.telekineticTarget) {
+    if (character.isDying || character.isAwaitingRespawn || target.isDying || target.isAwaitingRespawn || character.heldObject || character.grappledTarget || character.telekineticTarget || target.isHeld && target.heldBy && target.heldBy !== character || Boolean(target.grappledBy && target.grappledBy !== character) || Boolean(target.telekinesedBy && target.telekinesedBy !== character)) {
       return { success: false, mode: "none" };
     }
     const charZ = Math.max(
@@ -22559,6 +22559,10 @@ class ServerEventQueueManager {
    * Keeps active unacknowledged events in pendingContestedEvents until all involved clients acknowledge them.
    */
   static arbitrateContestedGrabs(sim, grabRequests) {
+    grabRequests = grabRequests.filter(
+      (r) => !r.char.isDying && !r.char.heldObject && !r.char.grappledTarget && !r.char.telekineticTarget && (!r.target.isHeld || r.target.heldBy === r.char) && (!r.target.grappledBy || r.target.grappledBy === r.char) && (!r.target.telekinesedBy || r.target.telekinesedBy === r.char)
+    );
+    if (grabRequests.length === 0) return;
     const emptyHandedChars = new Set(
       grabRequests.filter((r) => !r.char.heldObject && !r.char.grappledTarget && !r.char.telekineticTarget).map((r) => r.char)
     );
@@ -22653,6 +22657,9 @@ class ServerEventQueueManager {
           const mode = reArbitrateGrab(winnerChar, heldItem);
           if (mode !== "none") {
             resolvedMode = mode;
+            winnerChar.hasDiedAwaitingNewPickup = false;
+            winnerChar._lastServerPickupTime = performance.now();
+            winnerChar._serverPickupConfirmedByClient = false;
           }
           resolvedNetId = resolveNetId(heldItem);
         }
@@ -22681,6 +22688,11 @@ class ServerEventQueueManager {
       const heldItem = winnerChar.heldObject;
       if (!heldItem) continue;
       const resolvedMode = reArbitrateGrab(winnerChar, heldItem);
+      if (resolvedMode !== "none") {
+        winnerChar.hasDiedAwaitingNewPickup = false;
+        winnerChar._lastServerPickupTime = performance.now();
+        winnerChar._serverPickupConfirmedByClient = false;
+      }
       if (resolvedMode !== "none" && sim.onGrabResult) {
         sim.onGrabResult({
           type: "grab_result",
@@ -23059,7 +23071,7 @@ class ServerReliableActionProcessor {
           (c) => c.playerId === act.playerId || c.playerId.endsWith(`:${act.playerId}`) || c.serverCharId === act.playerId || c.id === act.playerId
         );
       }
-      if (!char) {
+      if (!char && !act.playerId && sim.allCharacters.length === 1) {
         char = sim.allCharacters[0];
       }
       if (!char) continue;
@@ -23071,6 +23083,7 @@ class ServerReliableActionProcessor {
       };
       const actType = act.type;
       if (actType === "pickup") {
+        if (char.isDying || char.isAwaitingRespawn) continue;
         if (!char.heldObject && !char.grappledTarget && !char.telekineticTarget && act.targetObjectId) {
           const target = findTargetById(act.targetObjectId);
           if (target && (!target.isHeld || target.heldBy === char) && (!target.grappledBy || target.grappledBy === char) && (!target.telekinesedBy || target.telekinesedBy === char)) {
@@ -23113,6 +23126,11 @@ class ServerReliableActionProcessor {
                   }
                 }
               }
+            }
+            if (mode !== "none") {
+              char.hasDiedAwaitingNewPickup = false;
+              char._lastServerPickupTime = performance.now();
+              char._serverPickupConfirmedByClient = false;
             }
             if (mode !== "none" && sim.onGrabResult) {
               const netTargetId = itemToHold instanceof Character ? itemToHold.playerId || itemToHold.serverCharId || itemToHold.id : itemToHold.id;
@@ -23704,6 +23722,7 @@ class ServerCharacterSync {
           (c) => c !== sChar && (c.id === clientChar.heldObjectId || c.playerId === clientChar.heldObjectId || c.serverCharId === clientChar.heldObjectId)
         );
         if (sObj && sObj.heldBy === sChar && sChar.heldObject === sObj) {
+          sChar._serverPickupConfirmedByClient = true;
           const relPos = sChar.calculateHeldObjectPosition(sim.arena);
           sObj.position.x = relPos.x;
           sObj.position.y = relPos.y;
@@ -23715,7 +23734,9 @@ class ServerCharacterSync {
       }
     } else if (sChar.heldObject && clientChar.isHolding === false) {
       const hasPendingThrow = (sChar._pendingThrowUntilMs ?? 0) > now || now - (sChar._lastServerThrowTime ?? 0) < 250;
-      if (hasPendingThrow) {
+      const timeSincePickup = now - (sChar._lastServerPickupTime ?? 0);
+      const awaitingClientHoldConfirm = !sChar._serverPickupConfirmedByClient && timeSincePickup < 1500;
+      if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500) {
         return;
       }
       const sObj = sChar.heldObject;
@@ -23815,15 +23836,24 @@ class ServerObjectSync {
     var _a, _b;
     if (!clientObjects || clientObjects.length === 0) return;
     const now = performance.now();
+    const matchesSenderChar = (char) => {
+      if (!char) return false;
+      if (!senderClientId) return true;
+      const cid = char.playerId || char.serverCharId || char.id || "";
+      return cid === senderClientId || cid.startsWith(`${senderClientId}:`);
+    };
     for (const cObj of clientObjects) {
       if (sim.deletedObjectIds.has(cObj.id)) {
         continue;
       }
+      let sObj = sim.objects.find((o) => o.id === cObj.id);
       if (cObj.remainingEnergyJoules !== void 0 && cObj.remainingEnergyJoules <= 1e-3) {
-        sim.triggerObjectDeletion(cObj.id);
+        const controllerChar = sObj ? (sObj.heldBy instanceof Character ? sObj.heldBy : null) || (sObj.grappledBy instanceof Character ? sObj.grappledBy : null) || (sObj.telekinesedBy instanceof Character ? sObj.telekinesedBy : null) : null;
+        if (!senderClientId || !sObj || controllerChar && matchesSenderChar(controllerChar)) {
+          sim.triggerObjectDeletion(cObj.id);
+        }
         continue;
       }
-      let sObj = sim.objects.find((o) => o.id === cObj.id);
       if (!sObj) {
         const pId = cObj.prefabId || (cObj.name === "Apple" || cObj.id.startsWith("apple-") ? "prefab_apple" : void 0);
         const prefab = pId ? sim.prefabManager.get(pId) : void 0;
@@ -23874,13 +23904,15 @@ class ServerObjectSync {
       const isActivelyControlledOnServer = Boolean(
         sObj.isHeld || sObj.grappledBy || sObj.telekinesedBy
       );
+      const serverControllerChar = (sObj.heldBy instanceof Character ? sObj.heldBy : null) || (sObj.grappledBy instanceof Character ? sObj.grappledBy : null) || (sObj.telekinesedBy instanceof Character ? sObj.telekinesedBy : null);
+      const senderOwnsController = !senderClientId || matchesSenderChar(serverControllerChar);
       if (sObj.consumableModule && cObj.remainingEnergyJoules !== void 0 && !sObj.consumableModule.unlimited) {
         const curServerRemaining = sObj.consumableModule.getRemainingEnergy(sObj.properties);
         const clientRemaining = cObj.remainingEnergyJoules;
-        if (isActivelyControlledOnServer) {
+        if (isActivelyControlledOnServer && senderOwnsController) {
           if (clientRemaining < curServerRemaining) {
             const energyEaten = curServerRemaining - clientRemaining;
-            const holder = (sObj.heldBy instanceof Character ? sObj.heldBy : null) || (sObj.grappledBy instanceof Character ? sObj.grappledBy : null) || (sObj.telekinesedBy instanceof Character ? sObj.telekinesedBy : null);
+            const holder = serverControllerChar;
             if (holder && holder.energyPool && holder.energyPool.enabled) {
               const curPool = holder.energyPool.getCurrentEnergy(holder.properties);
               const maxPool = holder.energyPool.getMaxEnergy(holder.properties);
@@ -23907,7 +23939,7 @@ class ServerObjectSync {
           } else if (Math.abs(clientRemaining - curServerRemaining) > 100) {
             sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
           }
-        } else {
+        } else if (!senderClientId) {
           sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
         }
       }
@@ -23980,24 +24012,24 @@ class ServerObjectSync {
       }
       if (cObj.isHeld) {
         const holderId = cObj.heldBy || senderClientId;
-        const sChar = holderId ? sim.characters.get(holderId) || sim.allCharacters.find((c) => c.playerId === holderId || c.id === holderId) : null;
-        if (sChar) {
-          if (sChar.hasDiedAwaitingNewPickup) {
+        const sChar = holderId ? sim.characters.get(holderId) || sim.allCharacters.find((c) => c.playerId === holderId || c.serverCharId === holderId || c.id === holderId) : null;
+        if (sChar && matchesSenderChar(sChar)) {
+          if (sChar.isDying || sChar.hasDiedAwaitingNewPickup) {
             continue;
           }
-          if (sObj.isHeld && sObj.heldBy && sObj.heldBy !== sChar) {
+          if (sObj.isHeld && sObj.heldBy && sObj.heldBy !== sChar || sObj.grappledBy && sObj.grappledBy !== sChar || sObj.telekinesedBy && sObj.telekinesedBy !== sChar) {
             continue;
           }
-          sObj.isHeld = true;
-          sObj.heldBy = sChar;
-          sChar.heldObject = sObj;
-          const relPos = sChar.calculateHeldObjectPosition(sim.arena);
-          sObj.position.x = relPos.x;
-          sObj.position.y = relPos.y;
-          sObj.position.z = relPos.z;
-          sObj.velocity.x = sChar.velocity.x;
-          sObj.velocity.y = sChar.velocity.y;
-          sObj.verticalVelocity = 0;
+          if (sObj.isHeld && sObj.heldBy === sChar && sChar.heldObject === sObj) {
+            sChar._serverPickupConfirmedByClient = true;
+            const relPos = sChar.calculateHeldObjectPosition(sim.arena);
+            sObj.position.x = relPos.x;
+            sObj.position.y = relPos.y;
+            sObj.position.z = relPos.z;
+            sObj.velocity.x = sChar.velocity.x;
+            sObj.velocity.y = sChar.velocity.y;
+            sObj.verticalVelocity = 0;
+          }
         }
         continue;
       } else if (sObj.isHeld) {
@@ -24008,7 +24040,9 @@ class ServerObjectSync {
         }
         if (holderChar) {
           const hasPendingThrow = (holderChar._pendingThrowUntilMs ?? 0) > now || now - (holderChar._lastServerThrowTime ?? 0) < 250;
-          if (hasPendingThrow) {
+          const timeSincePickup = now - (holderChar._lastServerPickupTime ?? 0);
+          const awaitingClientHoldConfirm = !holderChar._serverPickupConfirmedByClient && timeSincePickup < 1500;
+          if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500) {
             continue;
           }
         }
@@ -24715,7 +24749,7 @@ class ServerGameSimulation {
         if (pkt.isGrabHeld && !char.heldObject && !char.grappledTarget && !char.telekineticTarget && hasAnyGrabCapability) {
           const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
           const target = pkt.grabTargetObjectId === null ? null : resolveUnifiedTarget(others, pkt.grabTargetObjectId);
-          if (target && (!target.isHeld || target.heldBy === char)) {
+          if (target && !char.isDying && (!target.isHeld || target.heldBy === char) && (!target.grappledBy || target.grappledBy === char) && (!target.telekinesedBy || target.telekinesedBy === char)) {
             grabRequests.push({ char, target, pkt });
           }
         }
@@ -24730,7 +24764,7 @@ class ServerGameSimulation {
           }
           const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects].filter((o) => o !== dropped);
           const target = pkt.grabTargetObjectId && pkt.grabTargetObjectId === (dropped == null ? void 0 : dropped.id) ? null : resolveUnifiedTarget(others, pkt.grabTargetObjectId);
-          if (target && (!target.isHeld || target.heldBy === char)) {
+          if (target && !char.isDying && (!target.isHeld || target.heldBy === char) && (!target.grappledBy || target.grappledBy === char) && (!target.telekinesedBy || target.telekinesedBy === char)) {
             grabRequests.push({ char, target, pkt });
           }
         }
@@ -35005,6 +35039,9 @@ const _UniversalRoomManager = class _UniversalRoomManager {
       }
     }
     if (mode === "none") return;
+    sChar.hasDiedAwaitingNewPickup = false;
+    sChar._lastServerPickupTime = performance.now();
+    sChar._serverPickupConfirmedByClient = false;
     const netTargetId = itemToHold instanceof Character ? itemToHold.playerId || itemToHold.serverCharId || itemToHold.id : itemToHold.id;
     const resultMsg = {
       type: "grab_result",

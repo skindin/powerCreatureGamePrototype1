@@ -401,6 +401,7 @@ export class ServerCharacterSync {
                 (c as any).serverCharId === clientChar.heldObjectId)
           );
         if (sObj && sObj.heldBy === sChar && sChar.heldObject === sObj) {
+          (sChar as any)._serverPickupConfirmedByClient = true;
           // Keep synced with hands
           const relPos = sChar.calculateHeldObjectPosition(sim.arena);
           sObj.position.x = relPos.x;
@@ -413,12 +414,16 @@ export class ServerCharacterSync {
       }
     } else if (sChar.heldObject && clientChar.isHolding === false) {
       // Dual Authority Channel Guard:
-      // Never allow raw telemetry to unhold/drop an object if a throw packet is queued in the jitter buffer
-      // or if a throw was just executed within the last 250ms!
+      // 1) Never allow raw telemetry to unhold/drop an object if a throw packet is queued or just executed.
+      // 2) Never allow in-flight pre-ACK telemetry (sent before the client received grab_result) to drop
+      //    a newly granted held item out of the player's hands on the server!
       const hasPendingThrow =
         (((sChar as any)._pendingThrowUntilMs ?? 0) > now) ||
         (now - ((sChar as any)._lastServerThrowTime ?? 0) < 250);
-      if (hasPendingThrow) {
+      const timeSincePickup = now - ((sChar as any)._lastServerPickupTime ?? 0);
+      const awaitingClientHoldConfirm =
+        !(sChar as any)._serverPickupConfirmedByClient && timeSincePickup < 1500;
+      if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500) {
         return;
       }
 

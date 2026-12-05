@@ -58,7 +58,7 @@ export class ServerReliableActionProcessor {
                  c.id === act.playerId
         );
       }
-      if (!char) {
+      if (!char && !act.playerId && sim.allCharacters.length === 1) {
         char = sim.allCharacters[0];
       }
       if (!char) continue;
@@ -78,6 +78,7 @@ export class ServerReliableActionProcessor {
       const actType = act.type as string;
 
       if (actType === "pickup") {
+        if (char.isDying || (char as any).isAwaitingRespawn) continue;
         if (
           !char.heldObject &&
           !char.grappledTarget &&
@@ -137,6 +138,12 @@ export class ServerReliableActionProcessor {
                   }
                 }
               }
+            }
+
+            if (mode !== "none") {
+              char.hasDiedAwaitingNewPickup = false;
+              (char as any)._lastServerPickupTime = performance.now();
+              (char as any)._serverPickupConfirmedByClient = false;
             }
 
             if (mode !== "none" && sim.onGrabResult) {

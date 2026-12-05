@@ -3272,6 +3272,228 @@ async function runTest(): Promise<void> {
     await wait(60);
   }
 
+  // 9O. Food & Held Item Anti-Teleport / Exclusive Ownership in Online Mode
+  {
+    const { ServerCharacterSync } = await import("../src/server/sync/ServerCharacterSync.js");
+    const { ServerObjectSync } = await import("../src/server/sync/ServerObjectSync.js");
+    const { ServerReliableActionProcessor } = await import("../src/server/sync/ServerReliableActionProcessor.js");
+    const { RemotePlayerNetReconciler } = await import("../src/network/reconcilers/RemotePlayerNetReconciler.js");
+    const { ObjectBallisticsReconciler } = await import("../src/network/reconcilers/ObjectBallisticsReconciler.js");
+    const { PlayerManager } = await import("../src/engine/PlayerManager.js");
+    const { Arena } = await import("../src/engine/Arena.js");
+
+    roomManager.applyPrefabToServerCharacter(sCharA, "prefab_player");
+    roomManager.applyPrefabToServerCharacter(sCharB, "prefab_player");
+    sCharA.releaseAllGrabs(sim.arena);
+    sCharB.releaseAllGrabs(sim.arena);
+    sCharA.position.x = 12.0;
+    sCharA.position.y = 12.0;
+    sCharA.position.z = 0;
+    (sCharA as any).awaitingSpawnConfirmation = false;
+    (sCharA as any).isRespawnLocked = false;
+
+    sCharB.position.x = 12.5;
+    sCharB.position.y = 12.0;
+    sCharB.position.z = 0;
+    (sCharB as any).awaitingSpawnConfirmation = false;
+    (sCharB as any).isRespawnLocked = false;
+
+    const apple9o = prefabManager.spawn("prefab_apple", { x: 12.2, y: 12.0, z: 0 }, sim.arena, sim.objects)!;
+    apple9o.id = `apple_9o_${Date.now()}`;
+
+    // 1. Authoritative pickup by Player A + immediate trailing pre-ACK telemetry (isHolding: false) must NOT drop apple!
+    roomManager.handleAuthoritativeGrab(sCharA.playerId, apple9o.id);
+    assert(
+      sCharA.heldObject === apple9o && apple9o.heldBy === sCharA && apple9o.isHeld === true,
+      "9O-1: Server granted apple hold exclusively to Player A"
+    );
+
+    ServerCharacterSync.syncCharacterFromPacket(sim, {
+      id: sCharA.playerId,
+      x: 12.0,
+      y: 12.0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      isHolding: false,
+      heldObjectId: null,
+      spawnEpoch: (sCharA as any).spawnEpoch ?? 1,
+    });
+    assert(
+      sCharA.heldObject === apple9o && apple9o.heldBy === sCharA && apple9o.isHeld === true,
+      "9O-2: Pre-ACK trailing telemetry (isHolding=false) did NOT drop newly grabbed apple on server"
+    );
+
+    // 2. Player B cannot steal Player A's held apple via handleAuthoritativeGrab, pickup action, raw telemetry, or depletion!
+    roomManager.handleAuthoritativeGrab(sCharB.playerId, apple9o.id);
+    ServerReliableActionProcessor.processReliableActions(
+      sim,
+      [
+        {
+          actionId: `9o-steal-act-${Date.now()}`,
+          type: "pickup",
+          tick: sim.currentTick,
+          timestamp: performance.now(),
+          playerId: sCharB.playerId,
+          targetObjectId: apple9o.id,
+        },
+      ],
+      new Set(),
+      []
+    );
+    ServerObjectSync.syncObjectsFromPacket(
+      sim,
+      [
+        {
+          id: apple9o.id,
+          x: sCharB.position.x,
+          y: sCharB.position.y,
+          z: 0.9,
+          vx: 0,
+          vy: 0,
+          isHeld: true,
+          heldBy: sCharB.playerId,
+          remainingEnergyJoules: 0,
+        },
+      ],
+      sCharB.playerId
+    );
+    assert(
+      sCharA.heldObject === apple9o &&
+        sCharB.heldObject === null &&
+        apple9o.heldBy === sCharA &&
+        !sim.deletedObjectIds.has(apple9o.id),
+      "9O-3: Player B could not steal or delete Player A's held apple across grab/action/telemetry channels"
+    );
+
+    // 3. Unrecognized playerId in ServerReliableActionProcessor must NOT fall back to Player 1 (sCharA) and drop their apple!
+    ServerReliableActionProcessor.processReliableActions(
+      sim,
+      [
+        {
+          actionId: `9o-ghost-drop-${Date.now()}`,
+          type: "drop",
+          tick: sim.currentTick,
+          timestamp: performance.now(),
+          playerId: "nonexistent_stranger_id",
+          targetObjectId: apple9o.id,
+        },
+      ],
+      new Set(),
+      []
+    );
+    assert(
+      sCharA.heldObject === apple9o && apple9o.heldBy === sCharA,
+      "9O-4: Unrecognized playerId drop action did NOT hijack Player 1 or drop Player A's apple"
+    );
+
+    // 4. Even when apple rests unheld on the ground, raw object telemetry CANNOT teleport it into Player B's hand!
+    sCharA.pickupModule?.drop(sCharA);
+    assert(apple9o.isHeld === false && apple9o.heldBy === null, "9O-5a: Apple dropped cleanly onto ground");
+    ServerObjectSync.syncObjectsFromPacket(
+      sim,
+      [
+        {
+          id: apple9o.id,
+          x: sCharB.position.x,
+          y: sCharB.position.y,
+          z: 0.9,
+          vx: 0,
+          vy: 0,
+          isHeld: true,
+          heldBy: sCharB.playerId,
+        },
+      ],
+      sCharB.playerId
+    );
+    assert(
+      apple9o.isHeld === false && apple9o.heldBy === null && sCharB.heldObject === null,
+      "9O-5b: Raw object telemetry could not initiate ungranted hold on ground apple"
+    );
+
+    // 5. Client remote-holder handoff clears previous remote holder (no two-hand ghosting)
+    const arena9o = new Arena(30, 30, 1.0);
+    const mockInput9o: any = {
+      isKeyboardActive: false,
+      hasGameViewFocus: false,
+      isKeyboardSuspended: false,
+      gamepadSlots: new Map(),
+      onKeyboardJoin: null,
+      onGamepadJoin: null,
+      onGamepadDisconnected: null,
+      canLockAim: null,
+      updateCanvasCursorClass: () => {},
+      pollGamepadSlots: () => {},
+    };
+    const pm9o = new PlayerManager({ arena: arena9o, inputManager: mockInput9o });
+    const clientApple = prefabManager.spawn("prefab_apple", { x: 12.2, y: 12.0, z: 0 }, arena9o)!;
+    clientApple.id = apple9o.id;
+    const loop9o: any = {
+      arena: arena9o,
+      playerManager: pm9o,
+      players: pm9o.players,
+      allCharacters: pm9o.allCharacters,
+      objects: [clientApple],
+      deletedConsumableIds: new Set<string>(),
+      enableAuthoritativeObjectSync: true,
+      lastAppliedObjectSeq: 0,
+      devPanel: { isEditMode: false },
+      interpolator: { clearEntity: () => {} },
+      historyBuffer: { clear: () => {} },
+    };
+    const remA9o = pm9o.syncRemoteCharacter({ id: "rem_a_9o", playerNumber: 1, x: 10, y: 10, z: 0 });
+    const remB9o = pm9o.syncRemoteCharacter({ id: "rem_b_9o", playerNumber: 2, x: 16, y: 10, z: 0 });
+    loop9o.allCharacters = pm9o.allCharacters;
+
+    RemotePlayerNetReconciler.syncRemoteCharacterState(loop9o, {
+      id: "rem_a_9o",
+      x: 10,
+      y: 10,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      heldObjectId: clientApple.id,
+      isHolding: true,
+    });
+    assert(remA9o.heldObject === clientApple && clientApple.heldBy === remA9o, "9O-6a: Remote A holds apple on client");
+
+    RemotePlayerNetReconciler.syncRemoteCharacterState(loop9o, {
+      id: "rem_b_9o",
+      x: 16,
+      y: 10,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      heldObjectId: clientApple.id,
+      isHolding: true,
+    });
+    ObjectBallisticsReconciler.syncAuthoritativeObjects(
+      loop9o,
+      [
+        {
+          id: clientApple.id,
+          x: 16,
+          y: 10,
+          z: 0.9,
+          vx: 0,
+          vy: 0,
+          isHeld: true,
+          heldBy: "rem_b_9o",
+        },
+      ],
+      "local_obs",
+      10
+    );
+    assert(
+      remA9o.heldObject === null && remB9o.heldObject === clientApple && clientApple.heldBy === remB9o,
+      "9O-6b: Handoff to Remote B cleared Remote A heldObject cleanly without multi-holder tug-of-war"
+    );
+
+    sCharA.releaseAllGrabs(sim.arena);
+    sCharB.releaseAllGrabs(sim.arena);
+    sim.objects = sim.objects.filter((o) => o !== apple9o);
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

@@ -1815,22 +1815,24 @@ export class PlayerManager {
           const netTargetId = char.heldObject
             ? (PlayerManager.getNetworkEntityId(char.heldObject) || char.heldObject.id)
             : (activeHeldOrGrappled ? (PlayerManager.getNetworkEntityId(activeHeldOrGrappled) || activeHeldOrGrappled.id) : currentHeldId);
-          if (char.grappledTarget && !char.heldObject) {
-            ClientActionDispatcher.dispatchGrappleConnect(
-              this.onReliableActionDispatched,
-              isReplay,
-              actPlayerId,
-              pkt.tick ?? 0,
-              netTargetId
-            );
-          } else {
-            ClientActionDispatcher.dispatchPickup(
-              this.onReliableActionDispatched,
-              isReplay,
-              actPlayerId,
-              pkt.tick ?? 0,
-              netTargetId
-            );
+          if (!this.isOnlineMode) {
+            if (char.grappledTarget && !char.heldObject) {
+              ClientActionDispatcher.dispatchGrappleConnect(
+                this.onReliableActionDispatched,
+                isReplay,
+                actPlayerId,
+                pkt.tick ?? 0,
+                netTargetId
+              );
+            } else {
+              ClientActionDispatcher.dispatchPickup(
+                this.onReliableActionDispatched,
+                isReplay,
+                actPlayerId,
+                pkt.tick ?? 0,
+                netTargetId
+              );
+            }
           }
         }
       }
@@ -2408,7 +2410,13 @@ export class PlayerManager {
         // Unified single-object target selection via GrabIntentArbiter (suppressed during Alt Telekinetic Object Control Mode):
         if (!char.isTelekineticObjectControl && (char.pickupModule?.enabled || char.grappleModule?.enabled || char.telekinesisModule?.enabled)) {
           const candidateEntities = [...this.allCharacters.filter((c) => c !== char), ...objects].filter(
-            (o) => o !== char.heldObject && o !== (char as any).grappledTarget && o !== char.telekineticTarget && !o.isHeld
+            (o) =>
+              o !== char.heldObject &&
+              o !== (char as any).grappledTarget &&
+              o !== char.telekineticTarget &&
+              !o.isHeld &&
+              !(o as any).grappledBy &&
+              !(o as any).telekinesedBy
           );
           const target = GrabIntentArbiter.findTarget(
             char,
@@ -2478,7 +2486,13 @@ export class PlayerManager {
         // Dynamic single-object target selection via GrabIntentArbiter (adapts to Cursor vs Raw Vector mode):
         if (!char.isTelekineticObjectControl && (char.pickupModule?.enabled || char.grappleModule?.enabled || char.telekinesisModule?.enabled)) {
           const candidateEntities = [...this.allCharacters.filter((c) => c !== char), ...objects].filter(
-            (o) => o !== char.heldObject && o !== (char as any).grappledTarget && o !== char.telekineticTarget && !o.isHeld
+            (o) =>
+              o !== char.heldObject &&
+              o !== (char as any).grappledTarget &&
+              o !== char.telekineticTarget &&
+              !o.isHeld &&
+              !(o as any).grappledBy &&
+              !(o as any).telekinesedBy
           );
           const target = this.findGamepadGrabTarget(char, slot, entry.slotIndex, candidateEntities);
           if (target) {

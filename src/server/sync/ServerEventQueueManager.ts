@@ -26,6 +26,18 @@ export class ServerEventQueueManager {
     sim: ServerGameSimulation,
     grabRequests: { char: Character; target: GameObject; pkt: PlayerInputPacket }[]
   ): void {
+    grabRequests = grabRequests.filter(
+      (r) =>
+        !r.char.isDying &&
+        !r.char.heldObject &&
+        !r.char.grappledTarget &&
+        !r.char.telekineticTarget &&
+        (!r.target.isHeld || r.target.heldBy === r.char) &&
+        (!(r.target as any).grappledBy || (r.target as any).grappledBy === r.char) &&
+        (!(r.target as any).telekinesedBy || (r.target as any).telekinesedBy === r.char)
+    );
+    if (grabRequests.length === 0) return;
+
     const emptyHandedChars = new Set<Character>(
       grabRequests
         .filter((r) => !r.char.heldObject && !r.char.grappledTarget && !r.char.telekineticTarget)
@@ -131,6 +143,9 @@ export class ServerEventQueueManager {
           const mode = reArbitrateGrab(winnerChar, heldItem);
           if (mode !== "none") {
             resolvedMode = mode;
+            winnerChar.hasDiedAwaitingNewPickup = false;
+            (winnerChar as any)._lastServerPickupTime = performance.now();
+            (winnerChar as any)._serverPickupConfirmedByClient = false;
           }
           resolvedNetId = resolveNetId(heldItem);
         }
@@ -163,6 +178,11 @@ export class ServerEventQueueManager {
       if (!heldItem) continue;
 
       const resolvedMode = reArbitrateGrab(winnerChar, heldItem);
+      if (resolvedMode !== "none") {
+        winnerChar.hasDiedAwaitingNewPickup = false;
+        (winnerChar as any)._lastServerPickupTime = performance.now();
+        (winnerChar as any)._serverPickupConfirmedByClient = false;
+      }
       if (resolvedMode !== "none" && sim.onGrabResult) {
         sim.onGrabResult({
           type: "grab_result",

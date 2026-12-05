@@ -27,15 +27,29 @@ export class ServerObjectSync {
 
     const now = performance.now();
 
+    const matchesSenderChar = (char: Character | null | undefined): boolean => {
+      if (!char) return false;
+      if (!senderClientId) return true;
+      const cid = char.playerId || (char as any).serverCharId || char.id || "";
+      return cid === senderClientId || cid.startsWith(`${senderClientId}:`);
+    };
+
     for (const cObj of clientObjects) {
       if (sim.deletedObjectIds.has(cObj.id)) {
         continue;
       }
+      let sObj = sim.objects.find((o) => o.id === cObj.id);
       if (cObj.remainingEnergyJoules !== undefined && cObj.remainingEnergyJoules <= 0.001) {
-        sim.triggerObjectDeletion(cObj.id);
+        const controllerChar = sObj
+          ? ((sObj.heldBy instanceof Character ? sObj.heldBy : null) ||
+            ((sObj as any).grappledBy instanceof Character ? ((sObj as any).grappledBy as Character) : null) ||
+            ((sObj as any).telekinesedBy instanceof Character ? ((sObj as any).telekinesedBy as Character) : null))
+          : null;
+        if (!senderClientId || !sObj || (controllerChar && matchesSenderChar(controllerChar))) {
+          sim.triggerObjectDeletion(cObj.id);
+        }
         continue;
       }
-      let sObj = sim.objects.find((o) => o.id === cObj.id);
       if (!sObj) {
         const pId = cObj.prefabId || (cObj.name === "Apple" || cObj.id.startsWith("apple-") ? "prefab_apple" : undefined);
         const prefab = pId ? sim.prefabManager.get(pId) : undefined;
@@ -90,21 +104,23 @@ export class ServerObjectSync {
         }
       }
 
-      // Synchronize consumable remaining energy from client stream (adopt client's consumed energy progression
-      // whether held overhead, grappled, or telekinetically controlled)
+      // Synchronize consumable remaining energy from client stream ONLY when controlled by the sender
+      // (held overhead, grappled, or telekinetically controlled by sender's own character).
       const isActivelyControlledOnServer = Boolean(
         sObj.isHeld || (sObj as any).grappledBy || (sObj as any).telekinesedBy
       );
+      const serverControllerChar =
+        (sObj.heldBy instanceof Character ? sObj.heldBy : null) ||
+        ((sObj as any).grappledBy instanceof Character ? ((sObj as any).grappledBy as Character) : null) ||
+        ((sObj as any).telekinesedBy instanceof Character ? ((sObj as any).telekinesedBy as Character) : null);
+      const senderOwnsController = !senderClientId || matchesSenderChar(serverControllerChar);
       if (sObj.consumableModule && cObj.remainingEnergyJoules !== undefined && !sObj.consumableModule.unlimited) {
         const curServerRemaining = sObj.consumableModule.getRemainingEnergy(sObj.properties);
         const clientRemaining = cObj.remainingEnergyJoules;
-        if (isActivelyControlledOnServer) {
+        if (isActivelyControlledOnServer && senderOwnsController) {
           if (clientRemaining < curServerRemaining) {
             const energyEaten = curServerRemaining - clientRemaining;
-            const holder =
-              (sObj.heldBy instanceof Character ? sObj.heldBy : null) ||
-              ((sObj as any).grappledBy instanceof Character ? ((sObj as any).grappledBy as Character) : null) ||
-              ((sObj as any).telekinesedBy instanceof Character ? ((sObj as any).telekinesedBy as Character) : null);
+            const holder = serverControllerChar;
             if (holder && holder.energyPool && holder.energyPool.enabled) {
               const curPool = holder.energyPool.getCurrentEnergy(holder.properties);
               const maxPool = holder.energyPool.getMaxEnergy(holder.properties);
@@ -131,7 +147,7 @@ export class ServerObjectSync {
           } else if (Math.abs(clientRemaining - curServerRemaining) > 100) {
             sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
           }
-        } else {
+        } else if (!senderClientId) {
           sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
         }
       }
@@ -215,31 +231,36 @@ export class ServerObjectSync {
         }
       }
 
-      // 1. Synchronize Held State
+      // 1. Synchronize Held State (Strict Server Authority: raw telemetry can NEVER initiate a hold or steal from another player)
       if (cObj.isHeld) {
         const holderId = cObj.heldBy || senderClientId;
         const sChar = holderId
-          ? (sim.characters.get(holderId) || sim.allCharacters.find((c) => c.playerId === holderId || c.id === holderId))
+          ? (sim.characters.get(holderId) || sim.allCharacters.find((c) => c.playerId === holderId || (c as any).serverCharId === holderId || c.id === holderId))
           : null;
-        if (sChar) {
-          // If the character recently died and has not legitimately picked up a new item after dying, reject client packet attempting to hold/move it!
-          if (sChar.hasDiedAwaitingNewPickup) {
+        if (sChar && matchesSenderChar(sChar)) {
+          // If the character died or is dead, reject client packet attempting to hold/move it!
+          if (sChar.isDying || sChar.hasDiedAwaitingNewPickup) {
             continue;
           }
-          // If the object is ALREADY held by another character on the server, reject client packet attempting to steal it!
-          if (sObj.isHeld && sObj.heldBy && sObj.heldBy !== sChar) {
+          // Reject if controlled on server by ANY other player (via hold, grapple, or telekinesis)
+          if (
+            (sObj.isHeld && sObj.heldBy && sObj.heldBy !== sChar) ||
+            ((sObj as any).grappledBy && (sObj as any).grappledBy !== sChar) ||
+            ((sObj as any).telekinesedBy && (sObj as any).telekinesedBy !== sChar)
+          ) {
             continue;
           }
-          sObj.isHeld = true;
-          sObj.heldBy = sChar;
-          sChar.heldObject = sObj;
-          const relPos = sChar.calculateHeldObjectPosition(sim.arena);
-          sObj.position.x = relPos.x;
-          sObj.position.y = relPos.y;
-          sObj.position.z = relPos.z;
-          sObj.velocity.x = sChar.velocity.x;
-          sObj.velocity.y = sChar.velocity.y;
-          sObj.verticalVelocity = 0;
+          // Strictly require the server to already hold this object for sChar (authoritative grab_result / ContestedGrabArbiter only)
+          if (sObj.isHeld && sObj.heldBy === sChar && sChar.heldObject === sObj) {
+            (sChar as any)._serverPickupConfirmedByClient = true;
+            const relPos = sChar.calculateHeldObjectPosition(sim.arena);
+            sObj.position.x = relPos.x;
+            sObj.position.y = relPos.y;
+            sObj.position.z = relPos.z;
+            sObj.velocity.x = sChar.velocity.x;
+            sObj.velocity.y = sChar.velocity.y;
+            sObj.verticalVelocity = 0;
+          }
         }
         continue;
       } else if (sObj.isHeld) {
@@ -258,7 +279,10 @@ export class ServerObjectSync {
           const hasPendingThrow =
             (((holderChar as any)._pendingThrowUntilMs ?? 0) > now) ||
             (now - ((holderChar as any)._lastServerThrowTime ?? 0) < 250);
-          if (hasPendingThrow) {
+          const timeSincePickup = now - ((holderChar as any)._lastServerPickupTime ?? 0);
+          const awaitingClientHoldConfirm =
+            !(holderChar as any)._serverPickupConfirmedByClient && timeSincePickup < 1500;
+          if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500) {
             continue;
           }
         }

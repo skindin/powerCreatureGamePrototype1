@@ -453,6 +453,10 @@ export class UniversalRoomManager {
 
     if (mode === "none") return;
 
+    sChar.hasDiedAwaitingNewPickup = false;
+    (sChar as any)._lastServerPickupTime = performance.now();
+    (sChar as any)._serverPickupConfirmedByClient = false;
+
     const netTargetId = itemToHold instanceof Character
       ? (itemToHold.playerId || (itemToHold as any).serverCharId || itemToHold.id)
       : itemToHold.id;

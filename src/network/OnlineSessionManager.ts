@@ -505,6 +505,17 @@ export class OnlineSessionManager {
       if (char.heldObject === target || char.grappledTarget === target || char.telekineticTarget === target) {
         return;
       }
+      // Clear any stale exclusive references to `target` from any other character on this client
+      for (const other of this.gameLoop!.allCharacters) {
+        if (other === char) continue;
+        if (other.heldObject === target) other.heldObject = null;
+        if (other.grappledTarget === target) GrappleCapability.releaseGrapple(other);
+        if (other.telekineticTarget === target) TelekinesisCapability.releaseTarget(other);
+      }
+      if (target.isHeld && target.heldBy && target.heldBy !== char) {
+        target.isHeld = false;
+        target.heldBy = null;
+      }
       if (data.grabMode === "pickup") {
         char.pickupModule?.pickup(char, target);
         char.heldObject = target;

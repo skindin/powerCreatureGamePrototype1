@@ -367,14 +367,23 @@ export class RemotePlayerNetReconciler {
     if (c.heldObjectId) {
       const targetObj = findEntity(gameLoop, c.heldObjectId);
       if (targetObj && targetObj !== remChar) {
-        // If local character was mistakenly holding this entity, release it immediately!
+        // Detach any other local or remote character still claiming this object so two players never hold the same item
+        for (const ch of gameLoop.allCharacters) {
+          if (ch !== remChar && ch.heldObject === targetObj) {
+            ch.heldObject = null;
+          }
+        }
         for (const p of gameLoop.players.values()) {
-          if (p.character.heldObject === targetObj) {
+          if (p.character !== remChar && p.character.heldObject === targetObj) {
             p.character.heldObject = null;
           }
         }
-        if (gameLoop.playerManager.baseCharacter.heldObject === targetObj) {
+        if (gameLoop.playerManager.baseCharacter !== remChar && gameLoop.playerManager.baseCharacter.heldObject === targetObj) {
           gameLoop.playerManager.baseCharacter.heldObject = null;
+        }
+        if (remChar.heldObject && remChar.heldObject !== targetObj) {
+          remChar.heldObject.isHeld = false;
+          remChar.heldObject.heldBy = null;
         }
         remChar.heldObject = targetObj;
         targetObj.isHeld = true;

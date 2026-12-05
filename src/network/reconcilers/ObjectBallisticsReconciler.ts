@@ -338,6 +338,15 @@ export class ObjectBallisticsReconciler {
             !isLocalChar(c)
         );
         if (targetRemoteHolder && !wasHeldByMe) {
+          for (const ch of gameLoop.allCharacters) {
+            if (ch !== targetRemoteHolder && ch.heldObject === localObj) {
+              ch.heldObject = null;
+            }
+          }
+          if (targetRemoteHolder.heldObject && targetRemoteHolder.heldObject !== localObj) {
+            targetRemoteHolder.heldObject.isHeld = false;
+            targetRemoteHolder.heldObject.heldBy = null;
+          }
           localObj.isHeld = true;
           localObj.heldBy = targetRemoteHolder;
           targetRemoteHolder.heldObject = localObj;

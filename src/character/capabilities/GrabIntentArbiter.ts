@@ -44,7 +44,9 @@ export class GrabIntentArbiter {
       obj === character.heldObject ||
       obj === character.grappledTarget ||
       obj === character.telekineticTarget ||
-      obj.isHeld
+      (obj.isHeld && obj.heldBy !== character) ||
+      Boolean((obj as any).grappledBy && (obj as any).grappledBy !== character) ||
+      Boolean((obj as any).telekinesedBy && (obj as any).telekinesedBy !== character)
     ) {
       return false;
     }
@@ -202,7 +204,10 @@ export class GrabIntentArbiter {
       (target as any).isAwaitingRespawn ||
       character.heldObject ||
       character.grappledTarget ||
-      character.telekineticTarget
+      character.telekineticTarget ||
+      (target.isHeld && target.heldBy && target.heldBy !== character) ||
+      Boolean((target as any).grappledBy && (target as any).grappledBy !== character) ||
+      Boolean((target as any).telekinesedBy && (target as any).telekinesedBy !== character)
     ) {
       return { success: false, mode: "none" };
     }

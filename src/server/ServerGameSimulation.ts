@@ -539,9 +539,9 @@ export class ServerGameSimulation {
       // Fast-forward movement / aim from drained burst packets unless fresh client flight telemetry already supersedes them
       const hasFreshFlightTelemetryThisStep = Boolean(
         char.flightModule?.enabled &&
-          (char as any)._freshClientFlightState &&
-          ((char as any)._freshClientFlightState.tick === this.currentTick ||
-            (char as any)._freshClientFlightState.tick === this.currentTick - 1)
+        (char as any)._freshClientFlightState &&
+        ((char as any)._freshClientFlightState.tick === this.currentTick ||
+          (char as any)._freshClientFlightState.tick === this.currentTick - 1)
       );
       for (const catchupPkt of drainedPackets) {
         if (char.isDying) continue;
@@ -723,7 +723,13 @@ export class ServerGameSimulation {
         ) {
           const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
           const target = pkt.grabTargetObjectId === null ? null : resolveUnifiedTarget(others, pkt.grabTargetObjectId);
-          if (target && (!target.isHeld || target.heldBy === char)) {
+          if (
+            target &&
+            !char.isDying &&
+            (!target.isHeld || target.heldBy === char) &&
+            (!(target as any).grappledBy || (target as any).grappledBy === char) &&
+            (!(target as any).telekinesedBy || (target as any).telekinesedBy === char)
+          ) {
             grabRequests.push({ char, target, pkt });
           }
         }
@@ -743,7 +749,13 @@ export class ServerGameSimulation {
             pkt.grabTargetObjectId && pkt.grabTargetObjectId === dropped?.id
               ? null
               : resolveUnifiedTarget(others, pkt.grabTargetObjectId);
-          if (target && (!target.isHeld || target.heldBy === char)) {
+          if (
+            target &&
+            !char.isDying &&
+            (!target.isHeld || target.heldBy === char) &&
+            (!(target as any).grappledBy || (target as any).grappledBy === char) &&
+            (!(target as any).telekinesedBy || (target as any).telekinesedBy === char)
+          ) {
             grabRequests.push({ char, target, pkt });
           }
         }
@@ -789,13 +801,13 @@ export class ServerGameSimulation {
           const lastMove = (char as any)._lastMoveInput;
           const isFlyingMove = Boolean(
             char.flightModule?.enabled &&
-              (char.flightModule.isActivelyFlying || char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05)
+            (char.flightModule.isActivelyFlying || char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05)
           );
           const isTetheredMove = Boolean(
             (char as any).grappledBy ||
-              (char as any).telekinesedBy ||
-              char.grappledTarget instanceof Character ||
-              char.telekineticTarget instanceof Character
+            (char as any).telekinesedBy ||
+            char.grappledTarget instanceof Character ||
+            char.telekineticTarget instanceof Character
           );
           const maxStarvedGrace = isFlyingMove ? 6 : (isTetheredMove ? 4 : 0);
           if (maxStarvedGrace > 0 && lastMove && lastMove.starvedTicks < maxStarvedGrace) {
@@ -862,13 +874,13 @@ export class ServerGameSimulation {
         const lastMove = (char as any)._lastMoveInput;
         const isFlyingMove = Boolean(
           char.flightModule?.enabled &&
-            (char.flightModule.isActivelyFlying || char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05)
+          (char.flightModule.isActivelyFlying || char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05)
         );
         const isTetheredMove = Boolean(
           (char as any).grappledBy ||
-            (char as any).telekinesedBy ||
-            char.grappledTarget instanceof Character ||
-            char.telekineticTarget instanceof Character
+          (char as any).telekinesedBy ||
+          char.grappledTarget instanceof Character ||
+          char.telekineticTarget instanceof Character
         );
         const maxStarvedGrace = isFlyingMove ? 6 : (isTetheredMove ? 4 : 0);
         if (maxStarvedGrace > 0 && lastMove && lastMove.starvedTicks < maxStarvedGrace) {
