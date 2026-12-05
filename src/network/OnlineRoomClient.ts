@@ -1,5 +1,6 @@
 import type { PlayerInputPacket, ReliableActionCommand } from "../engine/physics/StateHistoryBuffer.js";
 import type { GhostSnapshot } from "./RelayClient.js";
+import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "../engine/PlayerNamePolicy.js";
 
 export type OnlineConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 
@@ -184,9 +185,11 @@ export class OnlineRoomClient {
           activeLocalPlayers = Array.from(this.localPlayers.values()).map(p => ({
             localPlayerId: p.localPlayerId,
             prefabId: p.prefabId,
-            name: (p.name && !/^Player(\s+\d+)?$/i.test(p.name.trim()) && !/^Controller\s+#\d+$/i.test(p.name.trim()))
+            name: !isReservedOrArchetypeName(p.name)
               ? p.name
-              : (p.localPlayerId === "keyboard" && this.hasCustomName ? this.playerName : undefined),
+              : (p.localPlayerId === "keyboard" && this.hasCustomName && !isReservedOrArchetypeName(this.playerName)
+                ? this.playerName.trim()
+                : undefined),
           }));
         }
 
@@ -218,7 +221,15 @@ export class OnlineRoomClient {
             this.clientId = msg.clientId;
             this.playerNumber = msg.playerNumber || 1;
             if (msg.color) this.assignedColor = msg.color;
-            if (msg.name) this.playerName = msg.name;
+            if (msg.name) {
+              const serverIsCustom = !isReservedOrArchetypeName(msg.name);
+              if (serverIsCustom) {
+                this.playerName = msg.name.trim();
+                this.hasCustomName = true;
+              } else if (!(this.hasCustomName && !isReservedOrArchetypeName(this.playerName))) {
+                this.playerName = resolvePlayerDisplayName(msg.name, this.playerNumber);
+              }
+            }
 
             if (Array.isArray(msg.registeredPlayers)) {
               for (const reg of msg.registeredPlayers) {
@@ -435,12 +446,7 @@ export class OnlineRoomClient {
   public addPlayer(localPlayerId: string, name?: string, spawnPos?: { x: number; y: number; z?: number }, prefabId?: string): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     try {
-      const isCustom = Boolean(
-        name &&
-        name.trim().length > 0 &&
-        !/^Player(\s+\d+)?$/i.test(name.trim()) &&
-        !/^Controller\s+#\d+$/i.test(name.trim())
-      );
+      const isCustom = !isReservedOrArchetypeName(name);
       this.ws.send(JSON.stringify({
         type: "add_player",
         localPlayerId,
@@ -513,14 +519,12 @@ export class OnlineRoomClient {
       const serverCharId = this.getServerCharId(localPlayerId);
       packet.playerId = serverCharId;
 
-      const isArchetypeName = (raw?: string): boolean =>
-        Boolean(raw && /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(raw.trim()));
-      const isCustomCharacter = Boolean(character?.hasCustomName && character?.name && !isArchetypeName(character.name));
+      const isCustomCharacter = Boolean(character?.hasCustomName && !isReservedOrArchetypeName(character?.name));
       const fallbackPlayerName = `Player ${character?.playerNumber || this.playerNumber || 1}`;
       if (isCustomCharacter) {
-        packet.playerName = character.name;
-      } else if (localPlayerId === "keyboard" && this.hasCustomName && this.playerName && !isArchetypeName(this.playerName)) {
-        packet.playerName = this.playerName;
+        packet.playerName = character.name.trim();
+      } else if (localPlayerId === "keyboard" && this.hasCustomName && !isReservedOrArchetypeName(this.playerName)) {
+        packet.playerName = this.playerName.trim();
       } else {
         packet.playerName = fallbackPlayerName;
       }
@@ -561,9 +565,7 @@ export class OnlineRoomClient {
       const charTelemetry = (character && isSpawnAligned && !isAwaitingRespawn) ? {
         id: serverCharId,
         prefabId: character.prefabId || "prefab_player",
-        name: isCustomCharacter
-          ? character.name
-          : (localPlayerId === "keyboard" && this.hasCustomName && !isArchetypeName(this.playerName) ? this.playerName : fallbackPlayerName),
+        name: packet.playerName,
         x: Number((character.position?.x ?? 0).toFixed(3)),
         y: Number((character.position?.y ?? 0).toFixed(3)),
         z: Number((character.position?.z ?? 0).toFixed(3)),
@@ -728,8 +730,8 @@ export class OnlineRoomClient {
     const trimmed = newName.trim();
     if (!trimmed) return;
     if (localPlayerId === "keyboard") {
-      this.playerName = trimmed;
-      this.hasCustomName = !/^Player(\s+\d+)?$/i.test(trimmed) && !/^Controller\s+#\d+$/i.test(trimmed);
+      this.hasCustomName = !isReservedOrArchetypeName(trimmed);
+      this.playerName = resolvePlayerDisplayName(trimmed, this.playerNumber);
     }
     const entry = this.localPlayers.get(localPlayerId);
     if (entry) entry.name = trimmed;

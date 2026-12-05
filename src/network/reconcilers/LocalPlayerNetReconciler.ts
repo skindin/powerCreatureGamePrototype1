@@ -16,6 +16,8 @@ import { Character } from "../../character/Character.js";
 import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
 import { shouldDeferSnapshotGrapple } from "../GrappleSyncGuard.js";
+import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "../../engine/PlayerNamePolicy.js";
+import { prefabManager } from "../../engine/prefab/PrefabManager.js";
 
 export class LocalPlayerNetReconciler {
   /**
@@ -396,8 +398,9 @@ export class LocalPlayerNetReconciler {
       if (p) p.playerNumber = c.playerNumber;
     }
     if (!localChar.hasCustomName) {
-      const authoritativeName = c.name || `Player ${localChar.playerNumber || 1}`;
+      const authoritativeName = resolvePlayerDisplayName(c.name, localChar.playerNumber || 1, prefabManager);
       localChar.name = authoritativeName;
+      localChar.hasCustomName = !isReservedOrArchetypeName(c.name, prefabManager);
       if (p) p.name = authoritativeName;
     }
   }

@@ -12,6 +12,8 @@ import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.j
 import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
 import { GrappleCapability } from "../character/capabilities/GrappleCapability.js";
 import { BulletManager } from "../engine/bullet/BulletManager.js";
+import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "../engine/PlayerNamePolicy.js";
+import { prefabManager } from "../engine/prefab/PrefabManager.js";
 
 export interface OnlineSessionDOMElements {
   badgeStatus: HTMLElement | null;
@@ -107,7 +109,7 @@ export class OnlineSessionManager {
             : `${this.client.clientId || "client"}:${p.id}`,
           playerNumber: p.playerNumber,
           color: p.color,
-          name: p.character.hasCustomName ? p.character.name : `Player ${p.playerNumber}`,
+          name: this.resolveCustomPlayerName(p.id, p.character) || `Player ${p.playerNumber}`,
           prefabId: p.character.prefabId || "prefab_player",
         });
       }
@@ -132,7 +134,7 @@ export class OnlineSessionManager {
       for (const p of this.gameLoop.playerManager.players.values()) {
         this.client.addPlayer(
           p.id,
-          p.character.hasCustomName ? p.character.name : undefined,
+          this.resolveCustomPlayerName(p.id, p.character),
           undefined,
           p.character.prefabId || "prefab_player"
         );
@@ -283,7 +285,7 @@ export class OnlineSessionManager {
         } else {
           this.client.addPlayer(
             player.id,
-            player.character.hasCustomName ? player.character.name : undefined,
+            this.resolveCustomPlayerName(player.id, player.character),
             undefined,
             player.character.prefabId || "prefab_player"
           );
@@ -323,7 +325,7 @@ export class OnlineSessionManager {
         for (const p of this.gameLoop.playerManager.players.values()) {
           list.push({
             localPlayerId: p.id,
-            name: p.character.hasCustomName ? p.character.name : undefined,
+            name: this.resolveCustomPlayerName(p.id, p.character),
             prefabId: p.character.prefabId || "prefab_player",
           });
         }
@@ -595,9 +597,22 @@ export class OnlineSessionManager {
       }
     }
     const hero = this.gameLoop?.players.get("keyboard")?.character || this.defaultCharacter;
-    const localChosenName = this.client.playerName && this.client.playerName.trim().length > 0
-      ? this.client.playerName.trim()
-      : (localStorage.getItem("pcg_player_handle") || info.name);
+    const savedHandle = (() => {
+      try {
+        return localStorage.getItem("pcg_player_handle") || "";
+      } catch {
+        return "";
+      }
+    })();
+    const candidateNames = [
+      this.client.hasCustomName ? this.client.playerName : undefined,
+      savedHandle,
+      hero?.hasCustomName ? hero.name : undefined,
+      info.name,
+    ];
+    const pickedCustom = candidateNames.find((raw) => !isReservedOrArchetypeName(raw, prefabManager));
+    const isCustom = Boolean(pickedCustom);
+    const resolvedChosenName = resolvePlayerDisplayName(pickedCustom || info.name, info.playerNumber, prefabManager);
 
     const hasKeyboardPlayer = Boolean(this.gameLoop?.playerManager?.players.has("keyboard"));
     if (hero) {
@@ -607,7 +622,8 @@ export class OnlineSessionManager {
       hero.playerNumber = info.playerNumber;
       hero.color = info.color;
       hero.playerColor = info.color;
-      hero.name = localChosenName;
+      hero.name = resolvedChosenName;
+      hero.hasCustomName = isCustom;
     }
     if (this.gameLoop?.playerManager?.baseCharacter) {
       const base = this.gameLoop.playerManager.baseCharacter;
@@ -617,15 +633,20 @@ export class OnlineSessionManager {
       base.playerNumber = info.playerNumber;
       base.color = info.color;
       base.playerColor = info.color;
-      base.name = localChosenName;
+      base.name = resolvedChosenName;
+      base.hasCustomName = isCustom;
     }
     if (this.gameLoop?.playerManager) {
       for (const p of this.gameLoop.playerManager.players.values()) {
         if (p.character === hero || p.id === "keyboard") {
           p.color = info.color;
           p.playerNumber = info.playerNumber;
+          p.name = resolvedChosenName;
         }
       }
+    }
+    if (isCustom && isReservedOrArchetypeName(info.name, prefabManager)) {
+      this.client.renamePlayer(resolvedChosenName, "keyboard");
     }
     if (this.dom.mySlot) {
       this.dom.mySlot.textContent = `P${info.playerNumber} ${info.playerNumber === 1 ? '(Host)' : ''}`;
@@ -638,8 +659,29 @@ export class OnlineSessionManager {
       this.dom.playerBadge.style.background = `${info.color}33`;
     }
     if (this.dom.myName) {
-      this.dom.myName.textContent = info.name;
+      this.dom.myName.textContent = resolvedChosenName;
     }
+    if (this.dom.nameDisplay) {
+      this.dom.nameDisplay.textContent = resolvedChosenName;
+    }
+  }
+
+  private resolveCustomPlayerName(localPlayerId: string, char?: Character | null): string | undefined {
+    if (char?.hasCustomName && !isReservedOrArchetypeName(char.name, prefabManager)) {
+      return char.name.trim();
+    }
+    if (localPlayerId === "keyboard" && this.client.hasCustomName && !isReservedOrArchetypeName(this.client.playerName, prefabManager)) {
+      return this.client.playerName.trim();
+    }
+    try {
+      if (localPlayerId === "keyboard") {
+        const saved = localStorage.getItem("pcg_player_handle");
+        if (saved && !isReservedOrArchetypeName(saved, prefabManager)) {
+          return saved.trim();
+        }
+      }
+    } catch {}
+    return undefined;
   }
 
   private handlePlayerRegistered(info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; spawnPos?: { x: number; y: number; z?: number } }): void {
@@ -653,8 +695,15 @@ export class OnlineSessionManager {
       targetChar.color = info.color;
       targetChar.playerColor = info.color;
       targetChar.serverCharId = info.serverCharId;
-      if (!targetChar.hasCustomName) {
-        targetChar.name = info.name || `Player ${info.playerNumber}`;
+      const preferredCustom = this.resolveCustomPlayerName(info.localPlayerId, targetChar);
+      if (preferredCustom) {
+        targetChar.name = preferredCustom;
+        targetChar.hasCustomName = true;
+        if (p) p.name = preferredCustom;
+      } else {
+        targetChar.name = resolvePlayerDisplayName(info.name, info.playerNumber, prefabManager);
+        targetChar.hasCustomName = !isReservedOrArchetypeName(info.name, prefabManager);
+        if (p) p.name = targetChar.name;
       }
 
       // Authoritative Spawn Positioning (Phase 5):

@@ -2,6 +2,8 @@ import type { Arena } from "../Arena.js";
 import type { GameObject } from "../GameObject.js";
 import type { Character } from "../../character/Character.js";
 import type { ViewSettings } from "../Renderer.js";
+import { resolvePlayerDisplayName } from "../PlayerNamePolicy.js";
+import { prefabManager } from "../prefab/PrefabManager.js";
 
 export class HudOverlayPass {
   /**
@@ -34,7 +36,7 @@ export class HudOverlayPass {
     if (char.playerId) {
       const badgeText = char.isDummy
         ? (char.name && char.name.trim().length > 0 ? char.name.trim() : "Sparring Dummy")
-        : `Player ${char.playerNumber || 1}`;
+        : resolvePlayerDisplayName(char.name, char.playerNumber || 1, prefabManager);
       ctx.font = isRemote ? "bold 9px monospace" : "bold 11px monospace";
       const textWidth = ctx.measureText(badgeText).width;
       const pillW = textWidth + 10;

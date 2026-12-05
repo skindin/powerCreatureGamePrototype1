@@ -13810,6 +13810,37 @@ const _BulletManager = class _BulletManager {
 };
 __publicField(_BulletManager, "instance", null);
 let BulletManager = _BulletManager;
+const RESERVED_OR_ARCHETYPE_PATTERNS = [
+  /^Player(\s+\d+)?$/i,
+  /^Controller\s+#\d+$/i,
+  /^Server\s+(Character|Player(\s+\d+)?)$/i,
+  /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i,
+  /Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i
+];
+function isReservedOrArchetypeName(rawName, prefabManager2) {
+  var _a;
+  if (!rawName) return true;
+  const trimmed = rawName.trim();
+  if (!trimmed) return true;
+  for (const pattern of RESERVED_OR_ARCHETYPE_PATTERNS) {
+    if (pattern.test(trimmed)) return true;
+  }
+  if (prefabManager2) {
+    const lower = trimmed.toLowerCase();
+    for (const pf of prefabManager2.getAll()) {
+      if (pf.name && pf.name.trim().toLowerCase() === lower) return true;
+      if (((_a = pf.archetype) == null ? void 0 : _a.name) && pf.archetype.name.trim().toLowerCase() === lower) return true;
+    }
+  }
+  return false;
+}
+function resolvePlayerDisplayName(rawName, playerNumber, prefabManager2) {
+  const num = playerNumber && playerNumber > 0 ? playerNumber : 1;
+  if (!isReservedOrArchetypeName(rawName, prefabManager2)) {
+    return rawName.trim();
+  }
+  return `Player ${num}`;
+}
 class GrabIntentArbiter {
   /**
    * Calculates whether a carrier is strong and heavy enough to lift target overhead.
@@ -24328,7 +24359,7 @@ class ServerGameSimulation {
     for (const [key, ch] of this.characters.entries()) {
       if (isDummyEntity(ch)) continue;
       const pNum = ch.playerNumber || 1;
-      const displayName = ch.hasCustomName && ch.name ? ch.name : `Player ${pNum}`;
+      const displayName = resolvePlayerDisplayName(ch.name, pNum, this.prefabManager);
       entries.push({
         id: key,
         playerNumber: pNum,
@@ -34857,8 +34888,8 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     character.playerNumber = savedPlayerNum;
     character.color = savedColor;
     character.playerColor = savedColor;
-    character.name = savedName;
-    character.hasCustomName = savedHasCustom;
+    character.name = resolvePlayerDisplayName(savedName, savedPlayerNum, this.simulation.prefabManager);
+    character.hasCustomName = savedHasCustom && !this.isReservedOrArchetypeName(character.name);
     character.prefabId = targetPrefabId;
     character.position.x = savedPos.x;
     character.position.y = savedPos.y;
@@ -34944,19 +34975,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     this.simulation.syncGrappleTransitions();
   }
   isReservedOrArchetypeName(rawName) {
-    var _a;
-    if (!rawName) return true;
-    const t = rawName.trim();
-    if (!t) return true;
-    if (/^Player(\s+\d+)?$/i.test(t) || /^Controller\s+#\d+$/i.test(t) || /^Server\s+(Character|Player(\s+\d+)?)$/i.test(t) || /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(t) || /Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(t)) {
-      return true;
-    }
-    const lower = t.toLowerCase();
-    for (const pf of this.simulation.prefabManager.getAll()) {
-      if (pf.name && pf.name.trim().toLowerCase() === lower) return true;
-      if (((_a = pf.archetype) == null ? void 0 : _a.name) && pf.archetype.name.trim().toLowerCase() === lower) return true;
-    }
-    return false;
+    return isReservedOrArchetypeName(rawName, this.simulation.prefabManager);
   }
   allocatePlayerNumber() {
     var _a;
@@ -35049,7 +35068,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     const requestedPrefabId = prefabId || "prefab_player";
     const existing = client.characters.get(localPlayerId);
     if (existing) {
-      if (name && name.trim().length > 0 && !/^Player(\s+\d+)?$/i.test(name.trim()) && !/^Controller\s+#\d+$/i.test(name.trim())) {
+      if (name && !this.isReservedOrArchetypeName(name)) {
         existing.name = name.trim();
         const sChar = this.simulation.characters.get(existing.serverCharId);
         if (sChar) {
@@ -35215,7 +35234,8 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             }
             for (const lp of data.localPlayers) {
               if (lp.localPlayerId) {
-                const reg = this.registerCharacter(client, lp.localPlayerId, lp.name, lp.spawnPos, lp.prefabId);
+                const requestedName = lp.name || (lp.localPlayerId === "keyboard" ? data.name : void 0);
+                const reg = this.registerCharacter(client, lp.localPlayerId, requestedName, lp.spawnPos, lp.prefabId);
                 if (lp.localPlayerId !== "keyboard") {
                   reg.isDefaultPlaceholder = false;
                 }
@@ -35512,18 +35532,28 @@ const _UniversalRoomManager = class _UniversalRoomManager {
         if (data.type === "rename_player") {
           if (data.name && typeof data.name === "string" && data.name.trim().length > 0) {
             const trimmed = data.name.trim();
+            const isCustom = !this.isReservedOrArchetypeName(trimmed);
             const localPlayerId = data.localPlayerId || "keyboard";
             let charEntry = client.characters.get(localPlayerId);
             if (!charEntry) {
               charEntry = client.characters.get("keyboard") || client.characters.values().next().value;
             }
             if (charEntry) {
-              charEntry.name = trimmed;
               const sChar = this.simulation.characters.get(charEntry.serverCharId);
-              if (sChar) sChar.name = trimmed;
+              const pNum = (sChar == null ? void 0 : sChar.playerNumber) || charEntry.playerNumber || 1;
+              const resolved = isCustom ? trimmed : `Player ${pNum}`;
+              charEntry.name = resolved;
+              if (sChar) {
+                sChar.name = resolved;
+                sChar.hasCustomName = isCustom;
+              }
             } else if (data.serverCharId) {
               const sChar = this.simulation.characters.get(data.serverCharId);
-              if (sChar) sChar.name = trimmed;
+              if (sChar) {
+                const pNum = sChar.playerNumber || 1;
+                sChar.name = isCustom ? trimmed : `Player ${pNum}`;
+                sChar.hasCustomName = isCustom;
+              }
             }
             this.simulation.syncGrappleTransitions();
             this.broadcastSnapshot();

@@ -11,6 +11,7 @@ import { Character } from "../character/Character.js";
 import { HealthModule } from "../character/HealthModule.js";
 import { GameObject } from "../engine/GameObject.js";
 import { PLAYER_COLORS } from "../engine/PlayerManager.js";
+import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "../engine/PlayerNamePolicy.js";
 import type { PlayerInputPacket, ReliableActionCommand } from "../engine/physics/StateHistoryBuffer.js";
 import { WorldConfig, applyCharacterConfig, serializeCharacter } from "../config/WorldConfig.js";
 import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
@@ -352,8 +353,8 @@ export class UniversalRoomManager {
     character.playerNumber = savedPlayerNum;
     character.color = savedColor;
     character.playerColor = savedColor;
-    character.name = savedName;
-    character.hasCustomName = savedHasCustom;
+    character.name = resolvePlayerDisplayName(savedName, savedPlayerNum, this.simulation.prefabManager);
+    character.hasCustomName = savedHasCustom && !this.isReservedOrArchetypeName(character.name);
     character.prefabId = targetPrefabId;
     character.position.x = savedPos.x;
     character.position.y = savedPos.y;
@@ -465,24 +466,7 @@ export class UniversalRoomManager {
   }
 
   private isReservedOrArchetypeName(rawName?: string): boolean {
-    if (!rawName) return true;
-    const t = rawName.trim();
-    if (!t) return true;
-    if (
-      /^Player(\s+\d+)?$/i.test(t) ||
-      /^Controller\s+#\d+$/i.test(t) ||
-      /^Server\s+(Character|Player(\s+\d+)?)$/i.test(t) ||
-      /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(t) ||
-      /Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(t)
-    ) {
-      return true;
-    }
-    const lower = t.toLowerCase();
-    for (const pf of this.simulation.prefabManager.getAll()) {
-      if (pf.name && pf.name.trim().toLowerCase() === lower) return true;
-      if (pf.archetype?.name && pf.archetype.name.trim().toLowerCase() === lower) return true;
-    }
-    return false;
+    return isReservedOrArchetypeName(rawName, this.simulation.prefabManager);
   }
 
   public allocatePlayerNumber(): number {
@@ -593,7 +577,7 @@ export class UniversalRoomManager {
     const requestedPrefabId = prefabId || "prefab_player";
     const existing = client.characters.get(localPlayerId);
     if (existing) {
-      if (name && name.trim().length > 0 && !/^Player(\s+\d+)?$/i.test(name.trim()) && !/^Controller\s+#\d+$/i.test(name.trim())) {
+      if (name && !this.isReservedOrArchetypeName(name)) {
         existing.name = name.trim();
         const sChar = this.simulation.characters.get(existing.serverCharId);
         if (sChar) {
@@ -787,7 +771,8 @@ export class UniversalRoomManager {
             }
             for (const lp of data.localPlayers) {
               if (lp.localPlayerId) {
-                const reg = this.registerCharacter(client, lp.localPlayerId, lp.name, lp.spawnPos, lp.prefabId);
+                const requestedName = lp.name || (lp.localPlayerId === "keyboard" ? data.name : undefined);
+                const reg = this.registerCharacter(client, lp.localPlayerId, requestedName, lp.spawnPos, lp.prefabId);
                 if (lp.localPlayerId !== "keyboard") {
                   reg.isDefaultPlaceholder = false;
                 }
@@ -1148,18 +1133,28 @@ export class UniversalRoomManager {
         if (data.type === "rename_player") {
           if (data.name && typeof data.name === "string" && data.name.trim().length > 0) {
             const trimmed = data.name.trim();
+            const isCustom = !this.isReservedOrArchetypeName(trimmed);
             const localPlayerId = data.localPlayerId || "keyboard";
             let charEntry = client.characters.get(localPlayerId);
             if (!charEntry) {
               charEntry = client.characters.get("keyboard") || client.characters.values().next().value;
             }
             if (charEntry) {
-              charEntry.name = trimmed;
               const sChar = this.simulation.characters.get(charEntry.serverCharId);
-              if (sChar) sChar.name = trimmed;
+              const pNum = sChar?.playerNumber || charEntry.playerNumber || 1;
+              const resolved = isCustom ? trimmed : `Player ${pNum}`;
+              charEntry.name = resolved;
+              if (sChar) {
+                sChar.name = resolved;
+                sChar.hasCustomName = isCustom;
+              }
             } else if (data.serverCharId) {
               const sChar = this.simulation.characters.get(data.serverCharId);
-              if (sChar) sChar.name = trimmed;
+              if (sChar) {
+                const pNum = sChar.playerNumber || 1;
+                sChar.name = isCustom ? trimmed : `Player ${pNum}`;
+                sChar.hasCustomName = isCustom;
+              }
             }
             this.simulation.syncGrappleTransitions();
             this.broadcastSnapshot();

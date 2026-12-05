@@ -17,6 +17,8 @@ import type { GameObject } from "../../engine/GameObject.js";
 import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
 import { shouldDeferSnapshotGrapple } from "../GrappleSyncGuard.js";
+import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "../../engine/PlayerNamePolicy.js";
+import { prefabManager } from "../../engine/prefab/PrefabManager.js";
 
 function findEntity(gameLoop: GameLoop, id: string | null | undefined): GameObject | null {
   if (!id) return null;
@@ -217,8 +219,12 @@ export class RemotePlayerNetReconciler {
     const remChar = gameLoop.playerManager.remotePlayers.get(c.id);
     if (!remChar) return;
 
-    if (c.name && remChar.name !== c.name) {
-      remChar.name = c.name;
+    if (c.name) {
+      const resolved = resolvePlayerDisplayName(c.name, c.playerNumber ?? remChar.playerNumber ?? 1, prefabManager);
+      if (remChar.name !== resolved) {
+        remChar.name = resolved;
+      }
+      remChar.hasCustomName = !isReservedOrArchetypeName(c.name, prefabManager);
     }
     if (c.controllerType) {
       remChar.controllerType = c.controllerType;

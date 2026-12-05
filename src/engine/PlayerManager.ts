@@ -23,6 +23,7 @@ import { applyCharacterConfig, serializeCharacter } from "../config/WorldConfig.
 import { CharacterSelectModal } from "../ui/CharacterSelectModal.js";
 import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
 import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
+import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "./PlayerNamePolicy.js";
 
 export interface PlayerEntry {
   id: string; // "keyboard" | "gamepad-0" | "gamepad-1" | ...
@@ -146,11 +147,14 @@ export class PlayerManager {
         return "Player 1";
       }
     })();
+    const initialHasCustomName = !isReservedOrArchetypeName(initialHandle, prefabManager);
+    const resolvedInitialName = resolvePlayerDisplayName(initialHandle, 1, prefabManager);
 
     // Base character that exists in the arena waiting for a device to claim it
     const initialSpawn = HealthModule.RESPAWN_SPAWNS[Math.floor(Math.random() * HealthModule.RESPAWN_SPAWNS.length)];
     this.baseCharacter = options.character || new Character({
-      name: initialHandle,
+      name: resolvedInitialName,
+      hasCustomName: initialHasCustomName,
       color: PLAYER_COLORS[0],
       x: initialSpawn.x,
       y: initialSpawn.y,
@@ -163,7 +167,8 @@ export class PlayerManager {
     this.baseCharacter.playerNumber = 1;
     this.baseCharacter.playerColor = PLAYER_COLORS[0];
     this.baseCharacter.color = PLAYER_COLORS[0];
-    this.baseCharacter.name = initialHandle;
+    this.baseCharacter.name = resolvedInitialName;
+    this.baseCharacter.hasCustomName = initialHasCustomName;
     if (!this.baseCharacter.prefabId) {
       this.baseCharacter.prefabId = "prefab_player";
     }
@@ -237,30 +242,34 @@ export class PlayerManager {
   public renamePlayer(playerId: string, newName: string): boolean {
     const trimmed = newName.trim();
     if (!trimmed) return false;
+    const isCustom = !isReservedOrArchetypeName(trimmed, prefabManager);
 
     let found = false;
     const player = this.players.get(playerId);
     if (player) {
-      player.name = trimmed;
-      player.character.name = trimmed;
-      player.character.hasCustomName = !/^Player(\s+\d+)?$/i.test(trimmed) && !/^Controller\s+#\d+$/i.test(trimmed);
+      const resolved = resolvePlayerDisplayName(trimmed, player.playerNumber || 1, prefabManager);
+      player.name = resolved;
+      player.character.name = resolved;
+      player.character.hasCustomName = isCustom;
       if (player.isKeyboard || playerId === "keyboard") {
-        try { localStorage.setItem("pcg_player_handle", trimmed); } catch (_) { }
+        try { localStorage.setItem("pcg_player_handle", resolved); } catch (_) { }
       }
       found = true;
     }
 
     if (this.baseCharacter && (this.baseCharacter.playerId === playerId || playerId === "keyboard" || this.baseCharacter.playerId === "")) {
-      this.baseCharacter.name = trimmed;
-      this.baseCharacter.hasCustomName = !/^Player(\s+\d+)?$/i.test(trimmed) && !/^Controller\s+#\d+$/i.test(trimmed);
-      try { localStorage.setItem("pcg_player_handle", trimmed); } catch (_) { }
+      const resolved = resolvePlayerDisplayName(trimmed, this.baseCharacter.playerNumber || 1, prefabManager);
+      this.baseCharacter.name = resolved;
+      this.baseCharacter.hasCustomName = isCustom;
+      try { localStorage.setItem("pcg_player_handle", resolved); } catch (_) { }
       found = true;
     }
 
     const remote = this.remotePlayers.get(playerId);
     if (remote) {
-      remote.name = trimmed;
-      remote.hasCustomName = !/^Player(\s+\d+)?$/i.test(trimmed) && !/^Controller\s+#\d+$/i.test(trimmed);
+      const resolved = resolvePlayerDisplayName(trimmed, remote.playerNumber || 1, prefabManager);
+      remote.name = resolved;
+      remote.hasCustomName = isCustom;
       found = true;
     }
 
@@ -292,15 +301,8 @@ export class PlayerManager {
     if (!char) {
       const pNum = data.playerNumber ?? (this.players.size + this.remotePlayers.size + 1);
       const color = data.color || PLAYER_COLORS[(pNum - 1) % PLAYER_COLORS.length];
-      const isArchetypeOrDefault = (raw?: string): boolean => {
-        if (!raw || !raw.trim()) return true;
-        const t = raw.trim();
-        return (
-          /^Player(\s+\d+)?$/i.test(t) ||
-          /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(t)
-        );
-      };
-      const resolvedName = isArchetypeOrDefault(data.name) ? `Player ${pNum}` : data.name!.trim();
+      const hasCustom = !isReservedOrArchetypeName(data.name, prefabManager);
+      const resolvedName = resolvePlayerDisplayName(data.name, pNum, prefabManager);
       char = new Character({
         id: data.id,
         x: data.x,
@@ -312,7 +314,7 @@ export class PlayerManager {
         playerId: data.id,
         playerNumber: pNum,
         name: resolvedName,
-        hasCustomName: !isArchetypeOrDefault(data.name),
+        hasCustomName: hasCustom,
         controllerType: "remote",
         role: "remote_player",
       });
@@ -334,7 +336,7 @@ export class PlayerManager {
       char.color = color;
       char.playerColor = color;
       char.name = resolvedName;
-      char.hasCustomName = !isArchetypeOrDefault(data.name);
+      char.hasCustomName = hasCustom;
       char.position.x = data.x;
       char.position.y = data.y;
       char.position.z = data.z;
@@ -361,7 +363,9 @@ export class PlayerManager {
           const savedPos = { x: char.position.x, y: char.position.y, z: char.position.z };
           const savedColor = data.color || char.playerColor || char.color;
           const savedPNum = data.playerNumber ?? char.playerNumber;
-          const savedName = data.name || char.name;
+          const savedRawName = data.name || char.name;
+          const savedHasCustom = !isReservedOrArchetypeName(savedRawName, prefabManager);
+          const savedName = resolvePlayerDisplayName(savedRawName, savedPNum, prefabManager);
           applyCharacterConfig(char, serializeCharacter(pf.archetype));
           char.prefabId = data.prefabId;
           char.id = data.id;
@@ -371,6 +375,7 @@ export class PlayerManager {
           char.color = savedColor;
           char.playerColor = savedColor;
           char.name = savedName;
+          char.hasCustomName = savedHasCustom;
           char.position.x = savedPos.x;
           char.position.y = savedPos.y;
           char.position.z = savedPos.z;
@@ -380,14 +385,12 @@ export class PlayerManager {
         }
       }
       if (data.name) {
-        const isArchOrDefault =
-          /^Player(\s+\d+)?$/i.test(data.name.trim()) ||
-          /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(data.name.trim());
-        const nextName = isArchOrDefault ? `Player ${data.playerNumber ?? char.playerNumber ?? 1}` : data.name.trim();
+        const hasCustom = !isReservedOrArchetypeName(data.name, prefabManager);
+        const nextName = resolvePlayerDisplayName(data.name, data.playerNumber ?? char.playerNumber ?? 1, prefabManager);
         if (char.name !== nextName) {
           char.name = nextName;
         }
-        char.hasCustomName = !isArchOrDefault;
+        char.hasCustomName = hasCustom;
       }
       if (data.color && data.color !== char.color) {
         char.color = data.color;
@@ -563,21 +566,12 @@ export class PlayerManager {
     }
 
     const resolvedNum = preservedServerIdentity?.playerNumber ?? playerNum;
-    const isReservedName = (raw: string): boolean => {
-      const t = raw.trim();
-      return (
-        !t ||
-        /^Player(\s+\d+)?$/i.test(t) ||
-        /^Controller\s+#\d+$/i.test(t) ||
-        /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(t)
-      );
-    };
-    const preservedName = preservedServerIdentity?.hasCustomName
-      ? preservedServerIdentity.name
-      : (!isReservedName(defaultHandle) ? defaultHandle : `Player ${resolvedNum}`);
     const preservedHasCustom = preservedServerIdentity
-      ? preservedServerIdentity.hasCustomName
-      : !isReservedName(defaultHandle);
+      ? (preservedServerIdentity.hasCustomName && !isReservedOrArchetypeName(preservedServerIdentity.name, prefabManager))
+      : !isReservedOrArchetypeName(defaultHandle, prefabManager);
+    const preservedName = preservedServerIdentity?.hasCustomName
+      ? resolvePlayerDisplayName(preservedServerIdentity.name, resolvedNum, prefabManager)
+      : resolvePlayerDisplayName(defaultHandle, resolvedNum, prefabManager);
 
     char.resetTransientControlState();
     if (targetPrefab && targetPrefab.archetype instanceof Character) {
@@ -664,10 +658,14 @@ export class PlayerManager {
       char.playerNumber = 1;
       char.playerColor = PLAYER_COLORS[0];
       char.color = char.playerColor;
-      if (!char.name || /^Player(\s+\d+)?$/i.test(char.name.trim())) {
-        char.name = "Player 1";
-        char.hasCustomName = false;
-      }
+      const savedHandle = (() => {
+        try { return localStorage.getItem("pcg_player_handle") || ""; } catch { return ""; }
+      })();
+      const candidate = !isReservedOrArchetypeName(char.name, prefabManager)
+        ? char.name
+        : savedHandle;
+      char.hasCustomName = !isReservedOrArchetypeName(candidate, prefabManager);
+      char.name = resolvePlayerDisplayName(candidate, 1, prefabManager);
     } else {
       const playerNum = this.getNextPlayerNumber();
       const color = PLAYER_COLORS[(playerNum - 1) % PLAYER_COLORS.length];
@@ -675,7 +673,11 @@ export class PlayerManager {
       const targetPrefabId = this.baseCharacter?.prefabId || "prefab_player";
       const targetPrefab = prefabManager.get(targetPrefabId);
 
-      const defaultName = `Player ${playerNum}`;
+      const savedHandle = (() => {
+        try { return localStorage.getItem("pcg_player_handle") || ""; } catch { return ""; }
+      })();
+      const kbHasCustom = !isReservedOrArchetypeName(savedHandle, prefabManager);
+      const defaultName = resolvePlayerDisplayName(savedHandle, playerNum, prefabManager);
       char = new Character({
         x: slotSpawn.x,
         y: slotSpawn.y,
@@ -686,7 +688,7 @@ export class PlayerManager {
         playerId: "keyboard",
         playerNumber: playerNum,
         name: defaultName,
-        hasCustomName: false,
+        hasCustomName: kbHasCustom,
       });
 
       // Synchronize all attributes from the player prefab archetype (or baseCharacter)
@@ -703,7 +705,7 @@ export class PlayerManager {
       char.playerColor = color;
       char.color = color;
       char.name = defaultName;
-      char.hasCustomName = false;
+      char.hasCustomName = kbHasCustom;
       char.prefabId = targetPrefabId;
       char.playerId = "keyboard";
 

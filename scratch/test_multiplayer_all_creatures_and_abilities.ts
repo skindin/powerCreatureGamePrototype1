@@ -2399,7 +2399,16 @@ async function runTest(): Promise<void> {
     HudOverlayPass.drawCharacterNameTag(mockCtx, remoteProbe, arena9j, 40, fakeView, () => 1, true);
     assert(
       renderedLabels[0] === "Player 1" && renderedLabels[1] === "Player 2",
-      `9J-4: HudOverlayPass rendered strictly "Player 1" and "Player 2" on local & remote name tags (got [${renderedLabels.join(", ")}])`
+      `9J-4a: HudOverlayPass blocked archetype names into "Player 1" and "Player 2" (got [${renderedLabels.join(", ")}])`
+    );
+
+    localProbe.name = "TealFox";
+    remoteProbe.name = "SkyAce";
+    HudOverlayPass.drawCharacterNameTag(mockCtx, localProbe, arena9j, 40, fakeView, () => 1, false);
+    HudOverlayPass.drawCharacterNameTag(mockCtx, remoteProbe, arena9j, 40, fakeView, () => 1, true);
+    assert(
+      renderedLabels[2] === "TealFox" && renderedLabels[3] === "SkyAce",
+      `9J-4b: HudOverlayPass rendered entered custom usernames "TealFox" and "SkyAce" on local & remote name tags (got [${renderedLabels.slice(2).join(", ")}])`
     );
   }
 
@@ -2930,6 +2939,130 @@ async function runTest(): Promise<void> {
     clientB.onGrappleStateEvents = prevOnGrappleB9L;
     clientC.disconnect();
     clientD.disconnect();
+    await wait(60);
+  }
+
+  // 9M. Custom Username End-to-End Multiplayer Sync (Join, Prefab Switch, Live Rename, Archetype Rejection, Name Tag & Leaderboard)
+  {
+    const { PlayerManager } = await import("../src/engine/PlayerManager.js");
+    const { HudOverlayPass } = await import("../src/engine/rendering/HudOverlayPass.js");
+    const { Arena } = await import("../src/engine/Arena.js");
+
+    // 1. Client joining with custom username "TealFox" preserves username through join & creature prefab switch
+    const customClient = new OnlineRoomClient("TealFox");
+    customClient.hasCustomName = true;
+    await new Promise<void>((resolve, reject) => {
+      const to = setTimeout(() => reject(new Error("9M-1: customClient join timeout")), 3000);
+      customClient.onJoined = () => {
+        clearTimeout(to);
+        resolve();
+      };
+      customClient.connect(wsUrl);
+    });
+
+    const sCustomChar = sim.characters.get(customClient.clientId!)!;
+    assert(
+      Boolean(sCustomChar) && sCustomChar.name === "TealFox" && sCustomChar.hasCustomName === true,
+      `9M-1: Joining with custom username set server char name="TealFox" & hasCustomName=true (got "${sCustomChar?.name}", hasCustomName=${sCustomChar?.hasCustomName})`
+    );
+
+    // Switch creature prefab (to Laser Goat preset prefab_player / prefab_speed_ball) -> username MUST remain "TealFox"
+    customClient.sendSwitchCharacter("keyboard", "prefab_speed_ball");
+    await waitUntil(
+      () => sCustomChar.prefabId === "prefab_speed_ball",
+      1500,
+      "9M-2a: Server applied prefab_speed_ball switch"
+    );
+    assert(
+      sCustomChar.name === "TealFox" && sCustomChar.hasCustomName === true,
+      `9M-2b: Creature prefab switch preserved custom username "TealFox" instead of Speed Ball (got "${sCustomChar.name}")`
+    );
+
+    await waitUntil(
+      () =>
+        Boolean(
+          latestSnapA?.characters?.some((c) => c.id === sCustomChar.playerId && c.name === "TealFox") &&
+            latestSnapA?.leaderboard?.some((e) => e.id === sCustomChar.playerId && e.name === "TealFox")
+        ),
+      1500,
+      "9M-3: Broadcast snapshot & leaderboard displayed custom username \"TealFox\""
+    );
+
+    // 2. Live rename_player on clientB (which started without custom name) -> updates hasCustomName=true, leaderboard, and remote name tag
+    const prevNameB = sCharB.name;
+    clientB.renamePlayer("NovaRunner", "keyboard");
+    await waitUntil(
+      () =>
+        sCharB.name === "NovaRunner" &&
+        sCharB.hasCustomName === true &&
+        Boolean(latestSnapA?.leaderboard?.some((e) => e.id === sCharB.playerId && e.name === "NovaRunner")),
+      1500,
+      `9M-4: Live rename_player updated sCharB.hasCustomName=true & leaderboard to "NovaRunner" (prev="${prevNameB}", cur="${sCharB.name}", hasCustom=${sCharB.hasCustomName})`
+    );
+
+    const arena9m = new Arena({ width: 30, height: 30, wallHeight: 1.0 });
+    const mockInput9m: any = {
+      isKeyboardActive: false,
+      hasGameViewFocus: true,
+      isKeyboardSuspended: false,
+      gamepadSlots: new Map(),
+      onKeyboardJoin: null,
+      onGamepadJoin: null,
+      onGamepadDisconnected: null,
+      canLockAim: null,
+      updateCanvasCursorClass: () => {},
+      pollGamepadSlots: () => {},
+    };
+    const pm9m = new PlayerManager({ arena: arena9m, inputManager: mockInput9m });
+    const snapCharB = latestSnapA!.characters.find((c) => c.id === sCharB.playerId)!;
+    const syncedRemoteB = pm9m.syncRemoteCharacter(snapCharB);
+    const drawnTags9m: string[] = [];
+    const mockCtx9m: any = {
+      save: () => {},
+      restore: () => {},
+      beginPath: () => {},
+      roundRect: () => {},
+      fill: () => {},
+      stroke: () => {},
+      measureText: (txt: string) => ({ width: txt.length * 7 }),
+      fillText: (txt: string) => drawnTags9m.push(txt),
+      font: "",
+      textAlign: "",
+      textBaseline: "",
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+    };
+    HudOverlayPass.drawCharacterNameTag(
+      mockCtx9m,
+      syncedRemoteB,
+      arena9m,
+      40,
+      { verticalVisuals: "hover", visualAltitudeScale: 0.5 } as any,
+      () => 1,
+      true
+    );
+    assert(
+      syncedRemoteB.name === "NovaRunner" &&
+        syncedRemoteB.hasCustomName === true &&
+        drawnTags9m[0] === "NovaRunner",
+      `9M-5: Remote sync + HudOverlayPass rendered live-renamed username "NovaRunner" (synced="${syncedRemoteB.name}", tag="${drawnTags9m[0]}")`
+    );
+
+    // 3. Attempting rename_player with creature archetype name "Laser Goat" falls back to "Player N"
+    clientB.renamePlayer("Laser Goat", "keyboard");
+    await waitUntil(
+      () => sCharB.name === `Player ${sCharB.playerNumber}` && sCharB.hasCustomName === false,
+      1500,
+      `9M-6: Server sanitized archetype rename "Laser Goat" back to "Player ${sCharB.playerNumber}" (got "${sCharB.name}", hasCustom=${sCharB.hasCustomName})`
+    );
+    await waitUntil(
+      () => Boolean(latestSnapA?.leaderboard?.some((e) => e.id === sCharB.playerId && e.name === `Player ${sCharB.playerNumber}`)),
+      1500,
+      `9M-7: Leaderboard also sanitized back to "Player ${sCharB.playerNumber}"`
+    );
+
+    customClient.disconnect();
     await wait(60);
   }
 

@@ -8,6 +8,7 @@ import { PlayerInputPacket, ReliableActionCommand } from "../engine/physics/Stat
 import { GhostSnapshot, GhostEntityState, DeathRespawnEvent, ObjectDeletionEvent, BulletShotEvent, GrappleStateEvent, LeaderboardEntry } from "../network/RelayClient.js";
 import { BulletManager } from "../engine/bullet/BulletManager.js";
 import { isDummyEntity } from "../engine/KillAttribution.js";
+import { resolvePlayerDisplayName } from "../engine/PlayerNamePolicy.js";
 import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
 import { GrappleCapability } from "../character/capabilities/GrappleCapability.js";
 import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
@@ -366,7 +367,7 @@ export class ServerGameSimulation {
     for (const [key, ch] of this.characters.entries()) {
       if (isDummyEntity(ch)) continue;
       const pNum = ch.playerNumber || 1;
-      const displayName = ch.hasCustomName && ch.name ? ch.name : `Player ${pNum}`;
+      const displayName = resolvePlayerDisplayName(ch.name, pNum, this.prefabManager);
       entries.push({
         id: key,
         playerNumber: pNum,

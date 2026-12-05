@@ -21,6 +21,7 @@ import { deserializeGameObject, applyCharacterConfig, serializeCharacter } from 
 import { prefabManager } from "./engine/prefab/PrefabManager.js";
 import { sceneSpawnerManager } from "./engine/spawner/SceneSpawnerManager.js";
 import { ControlsInspector } from "./ui/devpanel/inspectors/ControlsInspector.js";
+import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "./engine/PlayerNamePolicy.js";
 
 // Prevent Vite from triggering full browser reloads when worldConfig.json is updated on disk
 if ((import.meta as any).hot) {
@@ -538,11 +539,26 @@ async function bootstrap(): Promise<void> {
   // 7. Setup Multiplayer 3rd-Party Relay Client, Dedicated Online Room Client & 3-Tab Mode Switching
   const relayClient = new RelayClient("wss://ws.postman-echo.com/raw");
   const onlineClient = new OnlineRoomClient();
+  let restoredCustomHandle: string | null = null;
   try {
     const savedName = localStorage.getItem("pcg_player_handle");
-    if (savedName && !/^Player(\s+\d+)?$/i.test(savedName.trim()) && !/^Controller\s+#\d+$/i.test(savedName.trim())) {
-      onlineClient.playerName = savedName.trim();
+    if (savedName && !isReservedOrArchetypeName(savedName, prefabManager)) {
+      restoredCustomHandle = savedName.trim();
+      onlineClient.playerName = restoredCustomHandle;
       onlineClient.hasCustomName = true;
+      character.name = restoredCustomHandle;
+      character.hasCustomName = true;
+      if (gameLoop?.playerManager?.baseCharacter) {
+        gameLoop.playerManager.baseCharacter.name = restoredCustomHandle;
+        gameLoop.playerManager.baseCharacter.hasCustomName = true;
+      }
+      for (const p of gameLoop?.players?.values() || []) {
+        if (p.isKeyboard || p.id === "keyboard") {
+          p.name = restoredCustomHandle;
+          p.character.name = restoredCustomHandle;
+          p.character.hasCustomName = true;
+        }
+      }
     }
   } catch {}
 
@@ -599,6 +615,11 @@ async function bootstrap(): Promise<void> {
   const persistentPingVal = document.getElementById("persistent-ping-val");
   const onlineLeaderboardHud = document.getElementById("online-leaderboard-hud");
   const onlineLeaderboardBody = document.getElementById("online-leaderboard-body");
+
+  if (restoredCustomHandle) {
+    if (onlineNameDisplay) onlineNameDisplay.textContent = restoredCustomHandle;
+    if (onlineMyName) onlineMyName.textContent = restoredCustomHandle;
+  }
 
   // Encapsulated Online Session Manager
   const onlineSession = new OnlineSessionManager(onlineClient, {
@@ -722,31 +743,34 @@ async function bootstrap(): Promise<void> {
     if (!inputPlayerHandle) return;
     const trimmed = inputPlayerHandle.value.trim();
     if (trimmed) {
-      onlineClient.renamePlayer(trimmed, "keyboard");
-      try { localStorage.setItem("pcg_player_handle", trimmed); } catch (_) {}
+      const isCustom = !isReservedOrArchetypeName(trimmed, prefabManager);
+      const pNum = gameLoop?.playerManager?.primaryCharacter?.playerNumber || onlineClient.playerNumber || 1;
+      const resolved = resolvePlayerDisplayName(trimmed, pNum, prefabManager);
+      onlineClient.renamePlayer(resolved, "keyboard");
+      try { localStorage.setItem("pcg_player_handle", resolved); } catch (_) {}
       if (gameLoop) {
-        gameLoop.playerManager.renamePlayer("keyboard", trimmed);
+        gameLoop.playerManager.renamePlayer("keyboard", resolved);
         for (const p of gameLoop.players.values()) {
           if (p.isKeyboard || p.id === "keyboard") {
-            p.name = trimmed;
-            p.character.name = trimmed;
-            p.character.hasCustomName = true;
+            p.name = resolved;
+            p.character.name = resolved;
+            p.character.hasCustomName = isCustom;
           }
         }
         if (gameLoop.playerManager.baseCharacter) {
-          gameLoop.playerManager.baseCharacter.name = trimmed;
-          gameLoop.playerManager.baseCharacter.hasCustomName = true;
+          gameLoop.playerManager.baseCharacter.name = resolved;
+          gameLoop.playerManager.baseCharacter.hasCustomName = isCustom;
         }
       }
       if (character) {
-        character.name = trimmed;
-        character.hasCustomName = true;
+        character.name = resolved;
+        character.hasCustomName = isCustom;
       }
       if (onlineNameDisplay) {
-        onlineNameDisplay.textContent = trimmed;
+        onlineNameDisplay.textContent = resolved;
       }
       if (onlineMyName) {
-        onlineMyName.textContent = trimmed;
+        onlineMyName.textContent = resolved;
       }
     }
     closeNameModal();
