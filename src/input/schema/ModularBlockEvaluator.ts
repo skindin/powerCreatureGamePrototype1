@@ -1092,6 +1092,7 @@ export class ModularBlockEvaluator {
         if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
         slot.aimOffset.x = slot.aimPos.x - char.position.x;
         slot.aimOffset.y = slot.aimPos.y - char.position.y;
+        slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
         input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
       }
     }
@@ -1101,14 +1102,13 @@ export class ModularBlockEvaluator {
     let isRightStickCursorActive = false;
     let isCursorBlockLeftStickActive = false;
     const prevCursorCharPos = (char as any)._prevCursorCharPos as { x: number; y: number } | undefined;
-    const charDx = prevCursorCharPos ? (char.position.x - prevCursorCharPos.x) : 0;
-    const charDy = prevCursorCharPos ? (char.position.y - prevCursorCharPos.y) : 0;
     if (execCtx.gamepadStates) {
       const gpSlotForCursor = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
       if (gpSlotForCursor) {
         gpSlotForCursor.cursorBoostVisual = null;
         gpSlotForCursor.isTkControlActive = isTkObjectControlNow;
         gpSlotForCursor.pinToScreen = true;
+        gpSlotForCursor.stickToPlayer = false;
         gpSlotForCursor.manualAimInputMode = manualAimMode;
         gpSlotForCursor.effectiveAimInputMode = effectiveAimMode;
       }
@@ -1122,7 +1122,15 @@ export class ModularBlockEvaluator {
         ? activeCursorPreset.maxDistance
         : (cursorControlBlock.maxDistance ?? 0);
       const presetLockDistToMax = activeCursorPreset?.lockDistanceToMax ?? cursorControlBlock.lockDistanceToMax ?? false;
-      const presetFollowChar = activeCursorPreset?.followCharacter ?? (cursorControlBlock.followCharacter === true);
+      const presetAnchorMode: "screen" | "player" =
+        activeCursorPreset?.anchorMode !== undefined
+          ? activeCursorPreset.anchorMode
+          : activeCursorPreset?.followCharacter !== undefined
+            ? (activeCursorPreset.followCharacter ? "player" : "screen")
+            : cursorControlBlock.anchorMode !== undefined
+              ? cursorControlBlock.anchorMode
+              : (cursorControlBlock.followCharacter === true ? "player" : "screen");
+      const presetFollowChar = presetAnchorMode === "player";
       const toggleKey = `_cursorBlockToggle_${cursorControlBlock.id}`;
 
       if (actMode === "toggleButton" && cursorControlBlock.activationTrigger?.code) {
@@ -1166,6 +1174,7 @@ export class ModularBlockEvaluator {
           if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
           slot.aimOffset.x = slot.aimPos.x - char.position.x;
           slot.aimOffset.y = slot.aimPos.y - char.position.y;
+          slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
           input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
         }
         claimSlot(cursorControlBlock.recenterTrigger, cursorControlBlock.id, "cursor.recenter", true);
@@ -1210,6 +1219,8 @@ export class ModularBlockEvaluator {
           : (cursorControlBlock.showBoostCircle !== false)) && boostThreshold > 0.05;
 
         let clampedByMaxDist = false;
+        const isStickToPlayerActive = presetFollowChar && !isTkObjectControlNow && !isTkElevationControlNow;
+        const slotForAnchor = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
         if (controlMode === "aroundCharacter") {
           const maxDist = presetMaxDist > 0 ? presetMaxDist : 6.0;
           const minDist = Math.max(0.8, (char.colliderRadius ?? 0.35) + 0.45);
@@ -1243,9 +1254,12 @@ export class ModularBlockEvaluator {
             }
           }
         } else {
-          if (presetFollowChar && !isTkObjectControlNow && !isTkElevationControlNow) {
-            targetAimPos.x += charDx;
-            targetAimPos.y += charDy;
+          if (isStickToPlayerActive) {
+            const anchorPos = slotForAnchor?.lastPlayerAnchorPos ?? prevCursorCharPos;
+            if (anchorPos) {
+              targetAimPos.x += char.position.x - anchorPos.x;
+              targetAimPos.y += char.position.y - anchorPos.y;
+            }
           }
           if (!skipStickCursorInput && stickVec && stickMag > 0.02) {
             targetAimPos.x += stickVec.x * effectiveSpeed * execCtx.dt;
@@ -1274,6 +1288,8 @@ export class ModularBlockEvaluator {
           slot.aimOffset.x = slot.aimPos.x - char.position.x;
           slot.aimOffset.y = slot.aimPos.y - char.position.y;
           slot.pinToScreen = controlMode !== "aroundCharacter" && !presetFollowChar;
+          slot.stickToPlayer = controlMode !== "aroundCharacter" && isStickToPlayerActive;
+          slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
           if (
             controlMode === "aroundCharacter" ||
             presetFollowChar ||
@@ -1306,6 +1322,11 @@ export class ModularBlockEvaluator {
           } else {
             slot.cursorBoostVisual = null;
           }
+        }
+      } else {
+        const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+        if (slot) {
+          slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
         }
       }
     }

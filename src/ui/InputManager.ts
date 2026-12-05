@@ -56,6 +56,8 @@ export interface GamepadSlotState {
   } | null;
   aimViewportPos?: { u: number; v: number } | null;
   pinToScreen?: boolean;
+  stickToPlayer?: boolean;
+  lastPlayerAnchorPos?: { x: number; y: number } | null;
   isTkControlActive?: boolean;
   manualAimInputMode?: "rawVector" | "cursor";
   effectiveAimInputMode?: "rawVector" | "cursor";
@@ -1353,6 +1355,35 @@ export class InputManager {
     };
   }
 
+  public syncGamepadStickToPlayer(
+    slotIndex: number,
+    charPos: { x: number; y: number },
+    vp?: CanvasViewport | null,
+    arenaOverride?: Arena | null
+  ): void {
+    const slot = this.gamepadSlots.get(slotIndex);
+    if (!slot || !slot.aimPos || !slot.stickToPlayer || slot.isTkControlActive) return;
+
+    if (slot.lastPlayerAnchorPos) {
+      const dx = charPos.x - slot.lastPlayerAnchorPos.x;
+      const dy = charPos.y - slot.lastPlayerAnchorPos.y;
+      if (dx !== 0 || dy !== 0) {
+        slot.aimPos.x += dx;
+        slot.aimPos.y += dy;
+      }
+    }
+    slot.lastPlayerAnchorPos = { x: charPos.x, y: charPos.y };
+
+    const activeVp = vp !== undefined ? vp : this.getGamepadViewport(slotIndex);
+    this.clampWorldPosToView(slot.aimPos, activeVp, 10, arenaOverride);
+    if (!slot.aimOffset) {
+      slot.aimOffset = { x: 0, y: 0 };
+    }
+    slot.aimOffset.x = slot.aimPos.x - charPos.x;
+    slot.aimOffset.y = slot.aimPos.y - charPos.y;
+    this.syncGamepadViewportPosFromWorldPos(slotIndex, slot.aimPos);
+  }
+
   public recomputeGamepadAimPos(slotIndex: number): void {
     const slot = this.gamepadSlots.get(slotIndex);
     if (!slot || !slot.connected || !slot.aimPos) return;
@@ -1361,6 +1392,9 @@ export class InputManager {
     if (!slot.aimViewportPos) {
       this.clampWorldPosToView(slot.aimPos, vp, 10);
       this.syncGamepadViewportPosFromWorldPos(slotIndex, slot.aimPos);
+      return;
+    }
+    if (slot.stickToPlayer && !slot.isTkControlActive) {
       return;
     }
     if (slot.pinToScreen === false || slot.isTkControlActive) {
@@ -1723,6 +1757,7 @@ export class InputManager {
           x: slot.aimPos.x - char.position.x,
           y: slot.aimPos.y - char.position.y,
         };
+        slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
         slot.aimOffsetInitialized = true;
       }
       if (!slot.aimPos) {
@@ -1732,10 +1767,14 @@ export class InputManager {
         slot.aimOffset = { x: 0, y: 0 };
       }
 
-      // Keep aimPos bounded within visible game view and arena
-      this.clampWorldPosToView(slot.aimPos, this.getGamepadViewport(i), 10, arena);
-      if (!slot.aimViewportPos) {
-        this.syncGamepadViewportPosFromWorldPos(i, slot.aimPos);
+      // Keep aimPos anchored to player when Stick to Player is active, and bounded within visible view & arena
+      if (slot.stickToPlayer && !slot.isTkControlActive) {
+        this.syncGamepadStickToPlayer(i, char.position, this.getGamepadViewport(i), arena);
+      } else {
+        this.clampWorldPosToView(slot.aimPos, this.getGamepadViewport(i), 10, arena);
+        if (!slot.aimViewportPos) {
+          this.syncGamepadViewportPosFromWorldPos(i, slot.aimPos);
+        }
       }
 
       slot.prevButtons = slot.buttons ? [...slot.buttons] : [];

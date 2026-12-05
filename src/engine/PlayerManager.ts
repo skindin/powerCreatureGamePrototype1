@@ -2504,25 +2504,35 @@ export class PlayerManager {
             x: char.position.x + Math.cos(facing) * 3.0,
             y: char.position.y + Math.sin(facing) * 3.0,
           };
+          slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
           initializedAimPos = true;
         }
 
-        // Clamp cursor within visible camera viewport and arena boundaries
-        this.inputManager.clampWorldPosToView(
-          slot.aimPos,
-          this.inputManager.getGamepadViewport(entry.slotIndex),
-          10,
-          this.arena
-        );
-        if (initializedAimPos || !slot.aimViewportPos) {
-          this.inputManager.syncGamepadViewportPosFromWorldPos(entry.slotIndex, slot.aimPos);
-        }
+        // Keep Stick-to-Player cursor locked to character displacement even near map edges, and clamp within viewport & arena bounds
+        if (slot.stickToPlayer && !slot.isTkControlActive) {
+          this.inputManager.syncGamepadStickToPlayer(
+            entry.slotIndex,
+            char.position,
+            this.inputManager.getGamepadViewport(entry.slotIndex),
+            this.arena
+          );
+        } else {
+          this.inputManager.clampWorldPosToView(
+            slot.aimPos,
+            this.inputManager.getGamepadViewport(entry.slotIndex),
+            10,
+            this.arena
+          );
+          if (initializedAimPos || !slot.aimViewportPos) {
+            this.inputManager.syncGamepadViewportPosFromWorldPos(entry.slotIndex, slot.aimPos);
+          }
 
-        if (!slot.aimOffset) {
-          slot.aimOffset = { x: 0, y: 0 };
+          if (!slot.aimOffset) {
+            slot.aimOffset = { x: 0, y: 0 };
+          }
+          slot.aimOffset.x = slot.aimPos.x - char.position.x;
+          slot.aimOffset.y = slot.aimPos.y - char.position.y;
         }
-        slot.aimOffset.x = slot.aimPos.x - char.position.x;
-        slot.aimOffset.y = slot.aimPos.y - char.position.y;
 
         // Dynamic single-object target selection via GrabIntentArbiter (adapts to Cursor vs Raw Vector mode):
         if (!char.isTelekineticObjectControl && (char.pickupModule?.enabled || char.grappleModule?.enabled || char.telekinesisModule?.enabled)) {

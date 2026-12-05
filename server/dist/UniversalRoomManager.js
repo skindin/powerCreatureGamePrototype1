@@ -18975,6 +18975,7 @@ const DEFAULT_STICK_CURSOR_PRESETS = [
     name: "Default Stick Cursor",
     controlMode: "freeCursor",
     maxDistance: 0,
+    anchorMode: "screen",
     followCharacter: false,
     speedBoostEnabled: true,
     speedBoostThreshold: 0.8,
@@ -18988,6 +18989,7 @@ const DEFAULT_STICK_CURSOR_PRESETS = [
     controlMode: "freeCursor",
     cursorSpeed: 12,
     maxDistance: 0,
+    anchorMode: "screen",
     followCharacter: false,
     speedBoostEnabled: true,
     speedBoostThreshold: 0,
@@ -28271,6 +28273,7 @@ const _ControlsInspector = class _ControlsInspector {
           if (blk.cursorSpeed === void 0) blk.cursorSpeed = 17;
           if (blk.maxDistance === void 0) blk.maxDistance = blk.controlMode === "aroundCharacter" ? 6 : 0;
           if (blk.followCharacter === void 0) blk.followCharacter = false;
+          if (blk.anchorMode === void 0) blk.anchorMode = blk.followCharacter ? "player" : "screen";
           if (blk.speedBoostEnabled === void 0) blk.speedBoostEnabled = true;
           if (blk.speedBoostThreshold === void 0) blk.speedBoostThreshold = 0.8;
           if (blk.speedBoostMultiplier === void 0) blk.speedBoostMultiplier = 2;
@@ -28315,6 +28318,7 @@ const _ControlsInspector = class _ControlsInspector {
             cursorSpeed: 17,
             maxDistance: 0,
             lockDistanceToMax: false,
+            anchorMode: "screen",
             followCharacter: false,
             speedBoostEnabled: true,
             speedBoostThreshold: 0.8,
@@ -30840,6 +30844,8 @@ const _ControlsInspector = class _ControlsInspector {
         if (b.cursorSpeed === void 0) b.cursorSpeed = 17;
         if (b.maxDistance === void 0) b.maxDistance = b.controlMode === "aroundCharacter" ? 6 : 0;
         if (b.followCharacter === void 0) b.followCharacter = false;
+        if (b.anchorMode === void 0) b.anchorMode = b.followCharacter ? "player" : "screen";
+        const blockAnchor = b.anchorMode ?? (b.followCharacter ? "player" : "screen");
         b.speedBoostEnabled = b.speedBoostEnabled !== false;
         b.speedBoostThreshold = b.speedBoostThreshold ?? 0.8;
         b.speedBoostMultiplier = b.speedBoostMultiplier ?? 2;
@@ -30913,10 +30919,13 @@ const _ControlsInspector = class _ControlsInspector {
                     <input type="number" step="0.5" min="0" max="40" class="block-cursor-max-dist dev-input" data-block-id="${b.id}" value="${b.maxDistance ?? 0}" style="width: 60px; font-size: 0.68rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px;" />
                     <span style="font-size: 0.58rem; color: #64748b;">(0 = full arena)</span>
                   </div>
-                  <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;" title="When unchecked (default), cursor sticks to screen position like a mouse. When checked, cursor moves directly with character displacement.">
-                    <input type="checkbox" class="block-cursor-follow-char" data-block-id="${b.id}" ${b.followCharacter === true ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
-                    <span style="font-size: 0.64rem; font-weight: 600; color: #e2e8f0;">Follow Character Movement</span>
-                  </label>
+                  <div style="display: flex; align-items: center; gap: 8px;" title="Stick to Screen keeps the cursor pinned to its screen position like a mouse; Stick to Player moves the cursor with your character while still clamping to screen/map bounds.">
+                    <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">Cursor Anchor:</span>
+                    <select class="block-cursor-anchor-mode dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px;">
+                      <option value="screen" ${blockAnchor === "screen" ? "selected" : ""}>🖥️ Stick to Screen</option>
+                      <option value="player" ${blockAnchor === "player" ? "selected" : ""}>🧍 Stick to Player</option>
+                    </select>
+                  </div>
                   <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; margin-top: 4px;">
                     <input type="checkbox" class="block-cursor-boost-enabled" data-block-id="${b.id}" ${b.speedBoostEnabled ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
                     <span style="font-size: 0.64rem; font-weight: 600; color: #e2e8f0;">Outer-Zone Speed Boost (Multiplies speed past stick threshold)</span>
@@ -30986,6 +30995,7 @@ const _ControlsInspector = class _ControlsInspector {
                 ${cursorPresets.map((p, idx) => {
           const pAround = p.controlMode === "aroundCharacter";
           const pBoost = Boolean(p.speedBoostEnabled);
+          const pAnchor = p.anchorMode ?? (p.followCharacter ? "player" : "screen");
           return `
                     <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(56, 189, 248, 0.22); border-radius: 5px;">
                       <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
@@ -31016,10 +31026,13 @@ const _ControlsInspector = class _ControlsInspector {
                           <span style="font-size: 0.56rem; color: #64748b;">u</span>
                         </div>
                         ${!pAround ? `
-                          <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.60rem; color: #cbd5e1;">
-                            <input type="checkbox" class="cursor-preset-follow-char" data-block-id="${b.id}" data-preset-idx="${idx}" ${p.followCharacter ? "checked" : ""} style="cursor: pointer; accent-color: #38bdf8;" />
-                            <span>Follow Char</span>
-                          </label>
+                          <div style="display: flex; align-items: center; gap: 5px;" title="Stick to Screen keeps cursor pinned on screen like a mouse; Stick to Player preserves the character-relative offset even near map edges (clamped to screen bounds).">
+                            <span style="font-size: 0.60rem; color: #94a3b8;">Anchor:</span>
+                            <select class="cursor-preset-anchor-mode dev-select" data-block-id="${b.id}" data-preset-idx="${idx}" style="font-size: 0.65rem; padding: 2px 5px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;">
+                              <option value="screen" ${pAnchor === "screen" ? "selected" : ""}>🖥️ Stick to Screen</option>
+                              <option value="player" ${pAnchor === "player" ? "selected" : ""}>🧍 Stick to Player</option>
+                            </select>
+                          </div>
                         ` : `
                           <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.60rem; color: #cbd5e1;">
                             <input type="checkbox" class="cursor-preset-lock-max" data-block-id="${b.id}" data-preset-idx="${idx}" ${p.lockDistanceToMax ? "checked" : ""} style="cursor: pointer; accent-color: #38bdf8;" />
@@ -32264,6 +32277,7 @@ const _ControlsInspector = class _ControlsInspector {
               cursorSpeed: 17,
               maxDistance: 0,
               lockDistanceToMax: false,
+              anchorMode: "screen",
               followCharacter: false,
               speedBoostEnabled: true,
               speedBoostThreshold: 0.8,
@@ -33019,12 +33033,14 @@ const _ControlsInspector = class _ControlsInspector {
         inp.addEventListener("input", updateMaxDist);
         inp.addEventListener("change", updateMaxDist);
       });
-      root.querySelectorAll(".block-cursor-follow-char").forEach((chk) => {
-        chk.addEventListener("change", (e) => {
-          const bId = chk.dataset.blockId;
+      root.querySelectorAll(".block-cursor-anchor-mode").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = sel.dataset.blockId;
           const block = blocks.find((b) => b.id === bId);
           if (block) {
-            block.followCharacter = e.target.checked;
+            const val = e.target.value === "player" ? "player" : "screen";
+            block.anchorMode = val;
+            block.followCharacter = val === "player";
             _ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }
@@ -33205,6 +33221,7 @@ const _ControlsInspector = class _ControlsInspector {
             controlMode: "freeCursor",
             cursorSpeed: 0,
             maxDistance: 0,
+            anchorMode: "screen",
             followCharacter: false,
             speedBoostEnabled: true,
             speedBoostThreshold: 0,
@@ -33287,13 +33304,15 @@ const _ControlsInspector = class _ControlsInspector {
         el.addEventListener("input", update);
         el.addEventListener("change", update);
       });
-      root.querySelectorAll(".cursor-preset-follow-char").forEach((chk) => {
-        const el = chk;
+      root.querySelectorAll(".cursor-preset-anchor-mode").forEach((sel) => {
+        const el = sel;
         el.addEventListener("change", () => {
           const bId = el.dataset.blockId;
           const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          const val = el.value === "player" ? "player" : "screen";
           mutateCursorPreset(bId, idx, (p) => {
-            p.followCharacter = el.checked;
+            p.anchorMode = val;
+            p.followCharacter = val === "player";
           }, false);
         });
       });

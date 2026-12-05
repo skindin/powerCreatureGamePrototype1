@@ -4033,6 +4033,204 @@ async function runTest(): Promise<void> {
     TelekinesisCapability.releaseTarget(tkChar9r);
   }
 
+  // 9S. Controller Cursor Preset Anchor Mode ("Stick to Player" vs "Stick to Screen") & Edge Clamping
+  {
+    const { InputManager } = await import("../src/ui/InputManager.js");
+    const { ModularBlockEvaluator } = await import("../src/input/schema/ModularBlockEvaluator.js");
+
+    const arena9s = new Arena(24, 24, 1.0);
+    const char9s = new Character({
+      id: "char_9s",
+      playerId: "gamepad-0",
+      x: 3.0,
+      y: 10.0,
+      colliderRadius: 0.4,
+    });
+    roomManager.applyPrefabToServerCharacter(char9s, "prefab_player");
+    char9s.position.x = 3.0;
+    char9s.position.y = 10.0;
+    char9s.position.z = 0;
+
+    // Build mock InputManager backed by real InputManager prototype methods
+    const input9s = Object.create(InputManager.prototype) as InstanceType<typeof InputManager>;
+    (input9s as any).arena = arena9s;
+    (input9s as any).gamepadSlots = new Map();
+    (input9s as any).gamepadViewports = new Map();
+    (input9s as any).keyboardViewport = { x: 0, y: 0, width: 800, height: 600, scale: 50, offsetX: 0, offsetY: 0 }; // world [0, 16] x [0, 12]
+    (input9s as any).telekineticVirtualMouseActive = false;
+    (input9s as any).lockedAimPos = null;
+    (input9s as any).recordedMousePos = { x: 6, y: 10 };
+    (input9s as any).actualMousePos = { x: 6, y: 10 };
+    (input9s as any).mousePos = { x: 6, y: 10 };
+    (input9s as any).isKeyboardSprintActive = false;
+    (input9s as any).isQKeyDepressed = false;
+    (input9s as any).isEKeyDepressed = false;
+    (input9s as any).isAltHeld = false;
+    (input9s as any).isRightMouseDown = false;
+    (input9s as any).isMiddleMouseDown = false;
+    (input9s as any).isMouseDown = false;
+    (input9s as any).isTelekineticObjectControl = false;
+    (input9s as any).getActiveKeys = () => [];
+    (input9s as any).recomputeMouseWorldPos = () => {};
+    (input9s as any).endTelekineticObjectControl = () => {};
+    (input9s as any).beginTelekineticObjectControl = () => {};
+
+    const slot9s: any = {
+      connected: true,
+      index: 0,
+      id: "MockPad",
+      buttons: [],
+      buttonValues: [],
+      prevButtons: [],
+      movementVector: { x: 0, y: 0 },
+      aimStickVector: { x: 0, y: 0 },
+      aimPos: { x: 6.0, y: 10.0 },
+      aimOffset: { x: 3.0, y: 0.0 },
+      aimOffsetInitialized: true,
+      pinToScreen: false,
+      stickToPlayer: true,
+      lastPlayerAnchorPos: { x: 3.0, y: 10.0 },
+    };
+    input9s.gamepadSlots.set(0, slot9s);
+    input9s.syncGamepadViewportPosFromWorldPos(0, slot9s.aimPos);
+
+    const blocks9s: any[] = [
+      {
+        type: "cursor",
+        id: "block-cursor-9s",
+        enabled: true,
+        stick: "rightStick",
+        controlMode: "freeCursor",
+        activationMode: "always",
+        defaultAimMode: "cursor",
+        anchorMode: "screen",
+        followCharacter: false,
+        cursorSpeed: 17,
+        maxDistance: 0,
+        cursorPresets: [
+          {
+            id: "preset_player",
+            name: "Player Locked",
+            controlMode: "freeCursor",
+            anchorMode: "player",
+            followCharacter: true,
+            maxDistance: 0,
+          },
+          {
+            id: "preset_screen",
+            name: "Screen Locked",
+            controlMode: "freeCursor",
+            anchorMode: "screen",
+            followCharacter: false,
+            maxDistance: 0,
+          },
+        ],
+      },
+      {
+        type: "laser",
+        id: "block-laser-9s",
+        enabled: true,
+        aimTrigger: { code: "GamepadLT", requireCleanPress: false },
+        fireTrigger: { code: "GamepadRT", requireCleanPress: false },
+        aimInputModeOverride: "cursor",
+        cursorPresetId: "preset_player",
+      },
+    ];
+
+    const makeExecCtx9s = (aimingLaser: boolean): any => ({
+      character: char9s,
+      arena: arena9s,
+      dt: 1 / 60,
+      schema: { id: "s9s", name: "S9S", activeDevice: "gamepad", gamepad: { blocks: blocks9s }, keyboardMouse: { blocks: [] } },
+      isHoldingItem: false,
+      heldItemIsEdible: false,
+      heldItemHasPrimaryAbility: false,
+      targetInReach: null,
+      isGrounded: true,
+      isClimbing: false,
+      facingAngle: 0,
+      mouseAimPos: { ...slot9s.aimPos },
+      reticleAimPos: { ...slot9s.aimPos },
+      isKeyDown: () => false,
+      isMouseButtonDown: () => false,
+      isGamepadButtonDown: (_s: number, btn: number) => aimingLaser && btn === 6,
+      getGamepadButtonValue: (_s: number, btn: number) => (aimingLaser && btn === 6 ? 1.0 : 0.0),
+      getGamepadAxis: () => ({ x: 0, y: 0 }),
+      gamepadStates: {
+        slotIndex: 0,
+        isDown: (btn: number) => aimingLaser && btn === 6,
+        justPressed: () => false,
+        justReleased: () => false,
+        getValue: (btn: number) => (aimingLaser && btn === 6 ? 1.0 : 0.0),
+        leftStick: { x: 0, y: 0 },
+        rightStick: { x: 0, y: 0 },
+      },
+    });
+
+    // 1. Initialize in Stick to Player mode (via preset_player) and walk near map edge while camera is stationary
+    ModularBlockEvaluator.evaluateBlocks(blocks9s, makeExecCtx9s(true), input9s);
+    assert(
+      slot9s.stickToPlayer === true && slot9s.pinToScreen === false,
+      `9S-1: Preset with anchorMode="player" enabled stickToPlayer (stickToPlayer=${slot9s.stickToPlayer}, pinToScreen=${slot9s.pinToScreen})`
+    );
+
+    char9s.position.x = 5.0;
+    char9s.position.y = 11.0;
+    // Simulate render-frame viewport refresh + zero-lag cursor sync + physics evaluation
+    input9s.setKeyboardViewport({ x: 0, y: 0, width: 800, height: 600, scale: 50, offsetX: 0, offsetY: 0 });
+    input9s.syncGamepadStickToPlayer(0, char9s.position, input9s.getGamepadViewport(0), arena9s);
+    ModularBlockEvaluator.evaluateBlocks(blocks9s, makeExecCtx9s(true), input9s);
+    assert(
+      Math.hypot(slot9s.aimPos.x - 8.0, slot9s.aimPos.y - 11.0) < 0.001,
+      `9S-2: Stick to Player preserved exact relative offset (+3, 0) near stationary map edge -> (${slot9s.aimPos.x.toFixed(2)}, ${slot9s.aimPos.y.toFixed(2)})`
+    );
+
+    // 2. Walk toward the left screen/map edge so cursor hits boundary and clamps instead of leaving screen/arena
+    char9s.position.x = 2.5;
+    char9s.position.y = 10.0;
+    slot9s.aimPos = { x: 0.5, y: 10.0 };
+    slot9s.lastPlayerAnchorPos = { x: 2.5, y: 10.0 };
+    char9s.position.x = 1.0;
+    input9s.syncGamepadStickToPlayer(0, char9s.position, input9s.getGamepadViewport(0), arena9s);
+    ModularBlockEvaluator.evaluateBlocks(blocks9s, makeExecCtx9s(true), input9s);
+    assert(
+      Math.abs(slot9s.aimPos.x - 0.2) < 0.01 && slot9s.aimPos.x >= 0.1,
+      `9S-3: Stick to Player clamped cursor inside screen/map left edge (x=${slot9s.aimPos.x.toFixed(3)}) instead of going off-map`
+    );
+
+    // 3. Walk right while camera also pans right: recomputeGamepadAimPos must NOT pre-clamp & drift offset inward
+    char9s.position.x = 3.0;
+    char9s.position.y = 6.0;
+    slot9s.aimPos = { x: 1.5, y: 6.0 }; // 0.3m inside left view edge (viewMinX = 1.2m when offsetX = -50)
+    slot9s.lastPlayerAnchorPos = { x: 3.0, y: 6.0 };
+    input9s.syncGamepadViewportPosFromWorldPos(0, slot9s.aimPos);
+    // Shift camera right by 1.0m (offsetX = -100 => viewMinX = 2.2m) AND move character right by 1.0m to x=4.0
+    char9s.position.x = 4.0;
+    input9s.setKeyboardViewport({ x: 0, y: 0, width: 800, height: 600, scale: 50, offsetX: -100, offsetY: 0 });
+    input9s.syncGamepadStickToPlayer(0, char9s.position, input9s.getGamepadViewport(0), arena9s);
+    ModularBlockEvaluator.evaluateBlocks(blocks9s, makeExecCtx9s(true), input9s);
+    assert(
+      Math.hypot(slot9s.aimPos.x - 2.5, slot9s.aimPos.y - 6.0) < 0.001,
+      `9S-4: Stick to Player kept exact (-1.5, 0) relative offset across camera pan without pre-clamp drift (got ${slot9s.aimPos.x.toFixed(3)}, ${slot9s.aimPos.y.toFixed(3)})`
+    );
+
+    // 4. Switch to Stick to Screen preset (preset_screen) -> stationary camera near edge leaves cursor pinned on screen
+    blocks9s[1].cursorPresetId = "preset_screen";
+    ModularBlockEvaluator.evaluateBlocks(blocks9s, makeExecCtx9s(true), input9s);
+    const screenPinnedBefore = { x: slot9s.aimPos.x, y: slot9s.aimPos.y };
+    char9s.position.x = 6.0;
+    char9s.position.y = 7.0;
+    input9s.setKeyboardViewport({ x: 0, y: 0, width: 800, height: 600, scale: 50, offsetX: -100, offsetY: 0 });
+    input9s.syncGamepadStickToPlayer(0, char9s.position, input9s.getGamepadViewport(0), arena9s);
+    ModularBlockEvaluator.evaluateBlocks(blocks9s, makeExecCtx9s(true), input9s);
+    assert(
+      slot9s.pinToScreen === true &&
+        slot9s.stickToPlayer === false &&
+        Math.hypot(slot9s.aimPos.x - screenPinnedBefore.x, slot9s.aimPos.y - screenPinnedBefore.y) < 0.001,
+      `9S-5: Stick to Screen preset stayed pinned on stationary screen (${slot9s.aimPos.x.toFixed(2)}, ${slot9s.aimPos.y.toFixed(2)}) despite player walking`
+    );
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

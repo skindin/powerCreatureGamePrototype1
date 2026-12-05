@@ -291,6 +291,7 @@ export interface InputPipelineBinding {
 
 export type ControllerAimInputMode = "rawVector" | "cursor";
 export type ControllerAimModeOverride = "inherit" | "cursor" | "rawVector";
+export type StickCursorAnchorMode = "screen" | "player";
 
 export interface StickCursorPreset {
   id: string;
@@ -299,6 +300,7 @@ export interface StickCursorPreset {
   cursorSpeed?: number;          // Optional override in world units/sec (0 or undefined = inherit Cursor Control block base speed)
   maxDistance?: number;          // 0 = full viewport/arena; > 0 clamps radius from character
   lockDistanceToMax?: boolean;   // For aroundCharacter mode
+  anchorMode?: StickCursorAnchorMode; // "screen" (stick to screen) or "player" (stick to player relative offset)
   followCharacter?: boolean;     // Shift cursor with character movement in freeCursor mode
   speedBoostEnabled?: boolean;   // Whether a cursor speed multiplier applies (past speedBoostThreshold)
   speedBoostThreshold?: number;  // Minimum stick deflection (0.0 - 0.98) for multiplier (0.0 = always active)
@@ -522,6 +524,7 @@ export interface CursorControlBlock extends ControlBlockBase {
   cursorSpeed?: number;        // World units/sec in freeCursor mode (default 17)
   maxDistance?: number;        // Optional clamp radius around character (0 = full arena in freeCursor; default 6.0 in aroundCharacter)
   lockDistanceToMax?: boolean; // In aroundCharacter mode, lock cursor distance to maxDistance instead of scaling with stick deflection
+  anchorMode?: StickCursorAnchorMode; // "screen" (default, stick to screen) or "player" (stick to player relative offset)
   followCharacter?: boolean;   // In freeCursor mode, shift cursor with character displacement (default false; cursor stays fixed in world space)
   speedBoostEnabled?: boolean;   // Default true: multiply cursor speed when stick deflection exceeds speedBoostThreshold
   speedBoostThreshold?: number;  // Stick magnitude threshold (0.15-0.98, default 0.8) where cursor exits boost circle and speeds up
