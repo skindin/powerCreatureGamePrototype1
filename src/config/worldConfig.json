@@ -1,6 +1,6 @@
 {
-  "version": 575,
-  "lastSaved": "2026-12-05T11:56:31.356Z",
+  "version": 577,
+  "lastSaved": "2026-12-05T12:15:09.368Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -1041,7 +1041,8 @@
       "currentEnergy": 22000,
       "muscleEfficiency": 0.25,
       "infiniteEnergy": false,
-      "debugAutoRefillOnEmpty": false
+      "debugAutoRefillOnEmpty": false,
+      "recoveryThresholdRatio": 0.2
     },
     "hasMelee": true,
     "meleeModule": {
@@ -1059,7 +1060,7 @@
       "maxRange": 15,
       "damageRate": 80,
       "thickness": 0.42,
-      "maxPower": 3000,
+      "maxPower": 1500,
       "allowPartialPower": true
     },
     "damageSolverModule": {
@@ -7089,7 +7090,7 @@
           "maxRange": 15,
           "damageRate": 80,
           "thickness": 0.42,
-          "maxPower": 3000,
+          "maxPower": 1500,
           "allowPartialPower": true
         },
         "hasMelee": true,
@@ -7108,6 +7109,7 @@
           "staminaCapacity": 5000,
           "staminaRegenRate": 1000,
           "regenStaminaWhileUsingEnergy": true,
+          "recoveryThresholdRatio": 0.2,
           "energyPoolCapacity": 22000,
           "currentStamina": 5000,
           "currentEnergy": 22000,
@@ -12056,6 +12058,7 @@
           "staminaCapacity": 14000,
           "staminaRegenRate": 1350,
           "regenStaminaWhileUsingEnergy": true,
+          "recoveryThresholdRatio": 0.2,
           "energyPoolCapacity": 24000,
           "currentStamina": 14000,
           "currentEnergy": 24000,
@@ -15264,6 +15267,7 @@
           "staminaCapacity": 5000,
           "staminaRegenRate": 500,
           "regenStaminaWhileUsingEnergy": true,
+          "recoveryThresholdRatio": 0.2,
           "energyPoolCapacity": 10000,
           "currentStamina": 5000,
           "currentEnergy": 10000,
@@ -17227,6 +17231,7 @@
           "staminaCapacity": 5000,
           "staminaRegenRate": 500,
           "regenStaminaWhileUsingEnergy": true,
+          "recoveryThresholdRatio": 0.2,
           "energyPoolCapacity": 10000,
           "currentStamina": 5000,
           "currentEnergy": 10000,
@@ -20740,6 +20745,7 @@
           "staminaCapacity": 11000,
           "staminaRegenRate": 166.23324116355087,
           "regenStaminaWhileUsingEnergy": true,
+          "recoveryThresholdRatio": 0.2,
           "energyPoolCapacity": 42000,
           "currentStamina": 11000,
           "currentEnergy": 12133,
@@ -25628,6 +25634,7 @@
           "staminaCapacity": 18000,
           "staminaRegenRate": 3000,
           "regenStaminaWhileUsingEnergy": true,
+          "recoveryThresholdRatio": 0.2,
           "energyPoolCapacity": 48000,
           "currentStamina": 18000,
           "currentEnergy": 48000,
