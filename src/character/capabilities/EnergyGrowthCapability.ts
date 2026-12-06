@@ -35,6 +35,22 @@ export class EnergyGrowthCapability {
     const radiusMult = Math.cbrt(volumeMult);
     const crossSectionMult = Math.pow(volumeMult, 2 / 3);
 
+    // Load gate: keep every loaded/saved value untouched until stored energy first changes.
+    // (Only gates a module that has never applied scaling; once armed it never re-gates.)
+    if (mod.isAwaitingFirstEnergyChange) {
+      const neverScaled = Object.keys(mod.lastAppliedValues).length === 0;
+      if (!neverScaled) {
+        mod.isAwaitingFirstEnergyChange = false;
+      } else if (mod.loadedEnergyJoules === null || !Number.isFinite(mod.loadedEnergyJoules)) {
+        mod.loadedEnergyJoules = curEnergy;
+        return;
+      } else if (Math.abs(curEnergy - mod.loadedEnergyJoules) < 0.5) {
+        return;
+      } else {
+        mod.isAwaitingFirstEnergyChange = false;
+      }
+    }
+
     mod.currentVolumeMultiplier = volumeMult;
     mod.currentRadiusMultiplier = radiusMult;
     mod.currentCrossSectionMultiplier = crossSectionMult;

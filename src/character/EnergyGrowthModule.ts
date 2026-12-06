@@ -75,6 +75,13 @@ export class EnergyGrowthModule {
   // Tracks the last value written by EnergyGrowthCapability so manual DevPanel edits update baseValues cleanly
   public lastAppliedValues: Record<string, number> = {};
   public hasInitializedStartingEnergy: boolean = false;
+  /**
+   * Load gate: scaling stays dormant (live module values remain exactly the saved/loaded values)
+   * until the character's stored energy first changes away from the value it was loaded with.
+   */
+  public isAwaitingFirstEnergyChange: boolean = true;
+  /** Energy (J) captured on the first tick after load; scaling arms once energy departs from it. */
+  public loadedEnergyJoules: number | null = null;
 
   // Live computed telemetry for UI and rendering
   public currentEnergyFraction: number = 0.333;

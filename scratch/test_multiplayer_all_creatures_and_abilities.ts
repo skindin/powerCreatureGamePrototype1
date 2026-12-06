@@ -4627,6 +4627,45 @@ async function runTest(): Promise<void> {
       Math.abs(preTickBase - 300) < 0.001,
       `9V-7: Pre-tick computeBaseValueForLiveEdit preserved unscaled 300 without dividing by live scale (got=${preTickBase})`
     );
+
+    // 9V-8: Load gate — scaling stays dormant (live values == saved values) until stored energy first changes
+    {
+      const gateArch = pf9v3.archetype as Character;
+      const gateChar = pf9v3.instantiate({ x: 16, y: 16, z: 0 }, sim.arena) as Character;
+      gateChar.energyGrowthModule!.startingScaleMultiplier = 2.5; // starting energy far from 1.0x
+      const savedMass = gateArch.mass;
+      const savedHp = gateArch.healthModule!.getMaxHp(gateArch.properties);
+      const savedWalkForce = gateArch.walkingModule!.maxWalkForceProp.get(gateArch.properties);
+      const savedRegen = gateArch.energyPool!.staminaRegenRateProp.get(gateArch.properties);
+      for (let i = 0; i < 10; i++) EnergyGrowthCapability.tick(gateChar);
+      const eg8 = gateChar.energyGrowthModule!;
+      assert(
+        eg8.isAwaitingFirstEnergyChange === true &&
+          Math.abs(gateChar.mass - savedMass) < 0.001 &&
+          Math.abs(gateChar.healthModule!.getMaxHp(gateChar.properties) - savedHp) < 0.001 &&
+          Math.abs(gateChar.walkingModule!.maxWalkForceProp.get(gateChar.properties) - savedWalkForce) < 0.001 &&
+          Math.abs(gateChar.energyPool!.staminaRegenRateProp.get(gateChar.properties) - savedRegen) < 0.001 &&
+          Object.keys(eg8.lastAppliedValues).length === 0,
+        `9V-8a: Loaded values untouched while energy unchanged (mass=${gateChar.mass}, walkForce=${gateChar.walkingModule!.maxWalkForceProp.get(gateChar.properties)})`
+      );
+
+      // Saving a property while gated persists the exact edited value (no division by scale)
+      gateChar.energyPool!.staminaRegenRateProp.set(450, gateChar.properties);
+      const gatedBase = EnergyGrowthModule.syncSavedPropertyToGrowthBase(gateChar, gateArch, "energyPool.staminaRegenRate", 450, [gateChar]);
+      assert(Math.abs(gatedBase - 450) < 0.001, `9V-8b: Saving while gated persisted exact value (got=${gatedBase})`);
+
+      // First energy change arms scaling
+      const pool8 = gateChar.energyPool!;
+      pool8.setCurrentEnergy(pool8.getCurrentEnergy(gateChar.properties) - 500, gateChar.properties);
+      EnergyGrowthCapability.tick(gateChar);
+      const m8 = eg8.currentVolumeMultiplier;
+      assert(
+        eg8.isAwaitingFirstEnergyChange === false &&
+          Math.abs(m8 - 1.0) > 0.05 &&
+          Math.abs(gateChar.mass - savedMass * m8) < 0.01,
+        `9V-8c: First energy change armed scaling (M=${m8.toFixed(2)}, mass=${gateChar.mass.toFixed(2)} = ${savedMass} × M)`
+      );
+    }
   }
 
   // 9W. Stamina Exhaustion Recovery Threshold, Alert Clearing & Online Max-Stamina Sync

@@ -1,6 +1,6 @@
 {
-  "version": 595,
-  "lastSaved": "2026-12-05T20:20:24.459Z",
+  "version": 601,
+  "lastSaved": "2026-12-05T20:46:14.391Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -20747,8 +20747,8 @@
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
-          "staminaCapacity": 5488.958565034458,
-          "staminaRegenRate": 116.66666666666666,
+          "staminaCapacity": 6000,
+          "staminaRegenRate": 300,
           "regenStaminaWhileUsingEnergy": true,
           "recoveryThresholdRatio": 0.2,
           "energyPoolCapacity": 42000,
@@ -20928,24 +20928,6 @@
               "curveMode": "cross_section",
               "curve": "cross_section",
               "rateMultiplier": 1,
-              "customExponent": 0.67
-            },
-            {
-              "propertyKey": "stamina.maxStamina",
-              "key": "stamina.maxStamina",
-              "enabled": true,
-              "curveMode": "cross_section",
-              "curve": "cross_section",
-              "rateMultiplier": 1,
-              "customExponent": 0.67
-            },
-            {
-              "propertyKey": "stamina.regenRate",
-              "key": "stamina.regenRate",
-              "enabled": true,
-              "curveMode": "linear",
-              "curve": "linear",
-              "rateMultiplier": -1,
               "customExponent": 0.67
             },
             {
@@ -25621,7 +25603,7 @@
           "startOffset": 0.75,
           "maxRange": 7.5,
           "waveSpeed": 13,
-          "arcAngleDeg": 100,
+          "arcAngleDeg": 70,
           "impactForce": 240,
           "maxPower": 900,
           "frequency": 2,
@@ -25706,7 +25688,7 @@
         },
         "hasFlight": true,
         "flightModule": {
-          "enabled": false,
+          "enabled": true,
           "maxPower": 2800,
           "maxHorizontalSpeed": 9.5,
           "maxAscentSpeed": 6.2,
