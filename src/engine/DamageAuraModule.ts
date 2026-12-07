@@ -91,15 +91,28 @@ export class DamageAuraModule {
 
       if (distSq <= radiusSq) {
         const attackerId = resolveEntityOwnerId(sourceEntity, getCanonicalEntityId(target));
-        healthMod.takeDamage(damageThisFrame, target.properties, {
-          id: "damage_aura",
-          name: "☠️",
-          type: "continuous",
-          rate: rate,
-          color: "#a855f7",
-          isHeal: false,
-          attackerId,
-        });
+        if (healthMod.isServerAuthoritativeOnly) {
+          if (!(target as any).isRemotePlayer && !(target as any).isDummy) {
+            healthMod.registerContinuousModifier({
+              id: "damage_aura",
+              name: "☠️",
+              type: "continuous",
+              rate: rate,
+              color: "#a855f7",
+              isHeal: false,
+            });
+          }
+        } else {
+          healthMod.takeDamage(damageThisFrame, target.properties, {
+            id: "damage_aura",
+            name: "☠️",
+            type: "continuous",
+            rate: rate,
+            color: "#a855f7",
+            isHeal: false,
+            attackerId,
+          });
+        }
       }
     }
   }

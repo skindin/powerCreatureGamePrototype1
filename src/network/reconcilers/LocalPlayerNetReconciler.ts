@@ -318,35 +318,51 @@ export class LocalPlayerNetReconciler {
     }
     let hpDropped = false;
     if (c.currentHp !== undefined && localChar.healthModule) {
+      const nowHpMs = performance.now();
+      const prevHpSnapMs = (localChar as any)._lastServerHpSnapMs ?? (nowHpMs - 50);
+      const snapDt = Math.max(0.03, Math.min(0.25, (nowHpMs - prevHpSnapMs) / 1000));
+      (localChar as any)._lastServerHpSnapMs = nowHpMs;
+
       const curHp = localChar.healthModule.getCurrentHp(localChar.properties);
       const wasDeadOrZero = curHp <= 0.0001;
       const damageTaken = curHp - c.currentHp;
       if (damageTaken > 0.01) {
-        hpDropped = true;
-        localChar.healthModule.takeDamage(damageTaken, localChar.properties, {
-          id: "server_damage",
-          name: "💢",
-          type: "instant",
-          amount: damageTaken,
-          color: "#f87171",
-          isHeal: false,
-          fromServer: true,
-        });
+        const auraRate = localChar.healthModule.getActiveContinuousModifierRate(false, ["server_damage"]);
+        const isExplainedByContinuousAura =
+          auraRate > 0.001 && damageTaken <= auraRate * snapDt * 1.65 + 0.5;
+        if (!isExplainedByContinuousAura) {
+          hpDropped = true;
+          localChar.healthModule.takeDamage(damageTaken, localChar.properties, {
+            id: "server_damage",
+            name: "💢",
+            type: "instant",
+            amount: damageTaken,
+            color: "#f87171",
+            isHeal: false,
+            fromServer: true,
+          });
+        }
       } else if (c.currentHp - curHp > 0.01) {
         // If server restored HP from 0 (respawn occurred), reset dynamic values cleanly
         if (wasDeadOrZero && c.currentHp > 10.0) {
           localChar.resetDynamicValues();
           localChar.healthModule.reset(localChar.properties);
         } else {
-          localChar.healthModule.heal(c.currentHp - curHp, localChar.properties, {
-            id: "server_heal",
-            name: "❤️‍🩹",
-            type: "continuous",
-            rate: (c.currentHp - curHp) * 20,
-            color: "#22c55e",
-            isHeal: true,
-            fromServer: true,
-          });
+          // Only synthesize a network-smoothed server_heal bar if no local 60Hz continuous heal
+          // modifier (passive_heal or consumable_nutrition) is already actively displayed.
+          const hasLocalContinuousHeal = localChar.healthModule.hasActiveContinuousModifier(true, ["server_heal"]);
+          if (!hasLocalContinuousHeal) {
+            localChar.healthModule.heal(c.currentHp - curHp, localChar.properties, {
+              id: "server_heal",
+              name: "❤️‍🩹",
+              type: "continuous",
+              rate: (c.currentHp - curHp) / snapDt,
+              color: "#22c55e",
+              isHeal: true,
+              fromServer: true,
+              graceTicks: 8,
+            });
+          }
         }
       }
       localChar.healthModule.currentHpProp.set(c.currentHp, localChar.properties);

@@ -582,6 +582,22 @@ export class EnergyPool {
     if (this.infiniteEnergy) {
       if (effectiveAbilityId) {
         this.registerDemand(effectiveAbilityId, requestedPowerWatts, allowPartialPower);
+        const meta = ABILITY_METADATA[effectiveAbilityId] || {
+          name: effectiveAbilityId.charAt(0).toUpperCase() + effectiveAbilityId.slice(1),
+          color: "#06b6d4",
+        };
+        this._activeAllocations.set(effectiveAbilityId, {
+          id: effectiveAbilityId,
+          name: meta.name,
+          color: meta.color,
+          demandedWatts: requestedPowerWatts,
+          grantedWatts: requestedPowerWatts,
+          fraction: 1,
+          allowPartialPower,
+          order: this._demands.get(effectiveAbilityId)?.order ?? this._nextOrderId,
+          isBurst: false,
+          lastTick: this._currentTick,
+        });
       }
       this.livePowerDraw += requestedPowerWatts;
       this.recentPeakWattage = Math.max(this.recentPeakWattage, this.livePowerDraw);
@@ -732,6 +748,26 @@ export class EnergyPool {
       const peakWatts = continuousBaseline + burstWatts;
       this.recentPeakWattage = Math.max(this.recentPeakWattage, peakWatts);
       this.recentPeakHoldTimer = 0.08;
+      if (demandedJoules > 0.001) {
+        this._nextOrderId++;
+        const meta = ABILITY_METADATA[abilityId] || {
+          name: abilityId ? abilityId.charAt(0).toUpperCase() + abilityId.slice(1) : "Burst",
+          color: "#ec4899",
+        };
+        this._activeAllocations.set(abilityId, {
+          id: abilityId,
+          name: meta.name,
+          color: meta.color,
+          demandedWatts: demandedJoules,
+          grantedWatts: demandedJoules,
+          fraction: 1.0,
+          allowPartialPower,
+          order: this._nextOrderId,
+          isBurst: true,
+          burstTimer: 0.55,
+          lastTick: this._currentTick,
+        });
+      }
       return { granted: true, grantedJoules: demandedJoules, fraction: 1.0, peakWatts };
     }
 

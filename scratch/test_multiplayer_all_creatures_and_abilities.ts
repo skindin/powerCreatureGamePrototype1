@@ -5926,6 +5926,194 @@ async function runTest(): Promise<void> {
     );
   }
 
+  // 9AB. Online vs Local Parity for Healing Energy Mod & Health/Damage Mod Bars (No Missing Bars / No Flicker)
+  {
+    const { HealthRegenCapability } = await import("../src/character/capabilities/HealthRegenCapability.js");
+    const { LocalPlayerNetReconciler } = await import("../src/network/reconcilers/LocalPlayerNetReconciler.js");
+    const { ConsumableModule } = await import("../src/engine/ConsumableModule.js");
+    const { DamageAuraModule } = await import("../src/engine/DamageAuraModule.js");
+
+    const makeModTestChar = (isOnline: boolean): Character => {
+      const ch = new Character({
+        id: isOnline ? "char_9ab_online" : "char_9ab_local",
+        x: 6,
+        y: 6,
+        name: "ModTest",
+      });
+      ch.healthModule!.maxHpProp.set(100, ch.properties);
+      ch.healthModule!.currentHpProp.set(50, ch.properties);
+      ch.healthModule!.maxHealRateProp.set(5, ch.properties);
+      ch.healthModule!.joulesPerHpProp.set(25, ch.properties);
+      ch.healthModule!.consumesEnergy = true;
+      ch.healthModule!.maxPowerProp.set(300, ch.properties);
+      ch.healthModule!.allowPartialPower = true;
+      (ch as any)._isInOnlineMode = isOnline;
+      ch.healthModule!.isServerAuthoritativeOnly = isOnline;
+      return ch;
+    };
+
+    // 9AB-1: Online local player emits identical health_regen energy allocation AND non-flickering passive_heal HP mod
+    const localModChar = makeModTestChar(false);
+    const onlineModChar = makeModTestChar(true);
+    const testArena = new Arena();
+    const dt = 1 / 60;
+
+    let passiveHealMissingTicks = 0;
+    let healthRegenMissingTicks = 0;
+    const onlineMockLoop: any = {
+      allCharacters: [onlineModChar],
+      players: new Map([["keyboard", { id: "keyboard", character: onlineModChar, color: "#f59e0b", playerNumber: 1 }]]),
+      playerManager: { players: new Map([["keyboard", { id: "keyboard", character: onlineModChar }]]), baseCharacter: onlineModChar },
+      primaryCharacter: onlineModChar,
+      arena: testArena,
+      objects: [],
+    };
+
+    for (let tick = 0; tick < 12; tick++) {
+      // Simulate both local and online 60Hz ticks
+      for (const ch of [localModChar, onlineModChar]) {
+        ch.energyPool!.beginTick();
+        HealthRegenCapability.registerDemand(ch);
+        HealthRegenCapability.actuate(ch, dt, testArena);
+        ch.energyPool!.update(dt, ch.properties);
+      }
+
+      // Every 3rd tick (~20Hz), simulate authoritative server heal snapshot arriving on online client
+      if (tick % 3 === 0) {
+        LocalPlayerNetReconciler.reconcileLocalCharacterStats(onlineMockLoop, clientA, {
+          id: "char_9ab_online",
+          x: 6,
+          y: 6,
+          z: 0,
+          vx: 0,
+          vy: 0,
+          currentHp: 50 + (tick / 3 + 1) * 0.25,
+          maxHp: 100,
+        } as any);
+      }
+
+      const onlineEnergyMods = onlineModChar.energyPool!.getActiveAllocations(onlineModChar.properties);
+      const onlineHpMods = onlineModChar.healthModule!.getActiveModifiers(onlineModChar.properties);
+      if (!onlineEnergyMods.some((a) => a.id === "health_regen" && a.grantedWatts > 100)) {
+        healthRegenMissingTicks++;
+      }
+      if (!onlineHpMods.some((m) => m.id === "passive_heal" && m.isHeal && m.rateOrAmount > 4.5)) {
+        passiveHealMissingTicks++;
+      }
+    }
+
+    const localRegenAlloc = localModChar.energyPool!.getActiveAllocations(localModChar.properties).find((a) => a.id === "health_regen");
+    const onlineRegenAlloc = onlineModChar.energyPool!.getActiveAllocations(onlineModChar.properties).find((a) => a.id === "health_regen");
+    const onlineHasDupServerHeal = onlineModChar.healthModule!.getActiveModifiers(onlineModChar.properties).some((m) => m.id === "server_heal");
+
+    assert(
+      healthRegenMissingTicks === 0 &&
+        localRegenAlloc !== undefined &&
+        onlineRegenAlloc !== undefined &&
+        Math.abs(localRegenAlloc.grantedWatts - onlineRegenAlloc.grantedWatts) < 0.5,
+      `9AB-1a: Online local player shows health_regen energy mod block continuously matching local mode (missing=${healthRegenMissingTicks}, localW=${localRegenAlloc?.grantedWatts?.toFixed(1)}, onlineW=${onlineRegenAlloc?.grantedWatts?.toFixed(1)})`
+    );
+    assert(
+      passiveHealMissingTicks === 0 && !onlineHasDupServerHeal,
+      `9AB-1b: Online passive_heal HP mod stays active on every 60Hz tick without flickering or duplicate server_heal (missing=${passiveHealMissingTicks}, dupServerHeal=${onlineHasDupServerHeal})`
+    );
+
+    // Reaching full HP from server clears both passive_heal and health_regen
+    LocalPlayerNetReconciler.reconcileLocalCharacterStats(onlineMockLoop, clientA, {
+      id: "char_9ab_online",
+      x: 6,
+      y: 6,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      currentHp: 100,
+      maxHp: 100,
+    } as any);
+    onlineModChar.energyPool!.beginTick();
+    HealthRegenCapability.registerDemand(onlineModChar);
+    HealthRegenCapability.actuate(onlineModChar, dt, testArena);
+    onlineModChar.energyPool!.update(dt, onlineModChar.properties);
+    assert(
+      !onlineModChar.healthModule!.getActiveModifiers(onlineModChar.properties).some((m) => m.id === "passive_heal") &&
+        !onlineModChar.energyPool!.getActiveAllocations(onlineModChar.properties).some((a) => a.id === "health_regen"),
+      `9AB-1c: Passive heal and health_regen clear cleanly once server HP reaches maxHp`
+    );
+
+    // 9AB-2: External server_heal (when maxHealRate=0) stays steady between 20Hz snapshots via graceTicks (no flicker) and expires cleanly afterward
+    const extChar = makeModTestChar(true);
+    extChar.healthModule!.maxHealRateProp.set(0, extChar.properties);
+    extChar.healthModule!.currentHpProp.set(40, extChar.properties);
+    const extLoop: any = {
+      allCharacters: [extChar],
+      players: new Map([["keyboard", { id: "keyboard", character: extChar, color: "#f59e0b", playerNumber: 1 }]]),
+      playerManager: { players: new Map([["keyboard", { id: "keyboard", character: extChar }]]), baseCharacter: extChar },
+      primaryCharacter: extChar,
+      arena: testArena,
+      objects: [],
+    };
+    LocalPlayerNetReconciler.reconcileLocalCharacterStats(extLoop, clientA, {
+      id: "char_9ab_online",
+      x: 6,
+      y: 6,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      currentHp: 42,
+      maxHp: 100,
+    } as any);
+    let droppedBeforeNextSnap = false;
+    for (let t = 0; t < 4; t++) {
+      extChar.healthModule!.update(dt, extChar, testArena);
+      if (!extChar.healthModule!.getActiveModifiers(extChar.properties).some((m) => m.id === "server_heal")) {
+        droppedBeforeNextSnap = true;
+      }
+    }
+    for (let t = 0; t < 10; t++) {
+      extChar.healthModule!.update(dt, extChar, testArena);
+    }
+    assert(
+      !droppedBeforeNextSnap &&
+        !extChar.healthModule!.getActiveModifiers(extChar.properties).some((m) => m.id === "server_heal"),
+      `9AB-2: External server_heal persists without 20Hz flicker across intermediate frames and expires after grace window`
+    );
+
+    // 9AB-3: Online Consumable heal, DamageAura continuous damage, and Infinite Energy mod blocks all appear accurately
+    const onlineFxChar = makeModTestChar(true);
+    onlineFxChar.healthModule!.currentHpProp.set(60, onlineFxChar.properties);
+    const apple = new GameObject({
+      id: "apple_9ab",
+      name: "Apple",
+      position: { x: 6, y: 6, z: 0 },
+      consumableModule: new ConsumableModule({ remainingEnergyJoules: 1000, consumeRateWatts: 200, healRate: 8 }),
+    });
+    const auraSource = new GameObject({
+      id: "aura_9ab",
+      name: "Poison",
+      position: { x: 6.5, y: 6, z: 0 },
+      damageAuraModule: new DamageAuraModule({ damageRadius: 3.0, damageRate: 12.0 }),
+    });
+
+    onlineFxChar.energyPool!.infiniteEnergy = true;
+    onlineFxChar.energyPool!.beginTick();
+    onlineFxChar.energyPool!.requestPower(200, dt, onlineFxChar.properties, false, "sprint", true);
+    onlineFxChar.energyPool!.requestInstantBurst({ abilityId: "jump", demandedJoules: 150, registry: onlineFxChar.properties });
+    apple.consumableModule!.consume(dt, onlineFxChar, apple, [apple], testArena, 1.0);
+    auraSource.damageAuraModule!.update(dt, auraSource, [onlineFxChar]);
+    onlineFxChar.healthModule!.update(dt, onlineFxChar, testArena);
+    onlineFxChar.energyPool!.update(dt, onlineFxChar.properties);
+
+    const fxHpMods = onlineFxChar.healthModule!.getActiveModifiers(onlineFxChar.properties);
+    const fxEnergyMods = onlineFxChar.energyPool!.getActiveAllocations(onlineFxChar.properties);
+    assert(
+      Math.abs(onlineFxChar.healthModule!.getCurrentHp(onlineFxChar.properties) - 60) < 0.001 &&
+        fxHpMods.some((m) => m.id === "consumable_nutrition" && m.isHeal) &&
+        fxHpMods.some((m) => m.id === "damage_aura" && !m.isHeal) &&
+        fxEnergyMods.some((a) => a.id === "sprint" && a.grantedWatts === 200) &&
+        fxEnergyMods.some((a) => a.id === "jump" && a.isBurst),
+      `9AB-3: Online consumable heal mod, damage aura mod, and Infinite Energy mod blocks all appear without mutating authoritative HP`
+    );
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

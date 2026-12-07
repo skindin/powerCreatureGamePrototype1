@@ -13,6 +13,8 @@ export interface HealthModifierSource {
   isHeal?: boolean;
   fromServer?: boolean;
   attackerId?: string | null;
+  /** Optional tick grace period before expiring a continuous modifier (e.g. for 20Hz network updates). */
+  graceTicks?: number;
 }
 
 export interface ActiveHealthModifier {
@@ -24,6 +26,7 @@ export interface ActiveHealthModifier {
   order: number;
   rateOrAmount: number;
   duration?: number;
+  graceTicks?: number;
   lastReportedTick: number;
 }
 
@@ -199,6 +202,29 @@ export class HealthModule {
     return Array.from(this._activeModifiers.values());
   }
 
+  public hasActiveContinuousModifier(isHeal: boolean, excludeIds?: string[]): boolean {
+    for (const mod of this._activeModifiers.values()) {
+      if (mod.type === "continuous" && mod.isHeal === isHeal && mod.rateOrAmount > 0.001) {
+        if (!excludeIds || !excludeIds.includes(mod.id)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  public getActiveContinuousModifierRate(isHeal: boolean, excludeIds?: string[]): number {
+    let total = 0;
+    for (const mod of this._activeModifiers.values()) {
+      if (mod.type === "continuous" && mod.isHeal === isHeal && mod.rateOrAmount > 0.001) {
+        if (!excludeIds || !excludeIds.includes(mod.id)) {
+          total += mod.rateOrAmount;
+        }
+      }
+    }
+    return total;
+  }
+
   public registerContinuousModifier(source: HealthModifierSource): void {
     const existing = this._activeModifiers.get(source.id);
     if (!existing) {
@@ -210,11 +236,13 @@ export class HealthModule {
         isHeal: source.isHeal ?? false,
         order: this._nextModifierOrder++,
         rateOrAmount: source.rate ?? 0,
+        graceTicks: source.graceTicks ?? 0,
         lastReportedTick: this._currentTick,
       });
     } else {
       existing.rateOrAmount = source.rate ?? existing.rateOrAmount;
       existing.lastReportedTick = this._currentTick;
+      if (source.graceTicks !== undefined) existing.graceTicks = source.graceTicks;
       if (source.name) existing.name = source.name;
       if (source.color) existing.color = source.color;
     }
@@ -266,6 +294,7 @@ export class HealthModule {
         type: "continuous",
         isHeal: false,
         rate: source.rate ?? amount * 60,
+        graceTicks: source.graceTicks,
       });
     } else {
       this.registerInstantModifier({
@@ -296,6 +325,7 @@ export class HealthModule {
         type: "continuous",
         isHeal: true,
         rate: source.rate ?? amount * 60,
+        graceTicks: source.graceTicks,
       });
     } else {
       this.registerInstantModifier({
@@ -347,9 +377,14 @@ export class HealthModule {
     const current = this.getCurrentHp(registry);
     const max = this.getMaxHp(registry);
 
-    // Passive regeneration if wounded and alive (authoritative only: skip completely on online clients)
+    // Passive regeneration if wounded and alive:
+    // Run metabolic demand + HUD modifier prediction for local characters in both local and online modes,
+    // while keeping actual HP mutation guarded by !isServerAuthoritativeOnly so online HP stays server-authoritative.
     let activeHealRate = 0;
-    if (!this.isServerAuthoritativeOnly) {
+    const isRemote = Boolean((character as any).isRemotePlayer);
+    const isDummyChar = Boolean((character as any).isDummy) || (character as any).role === "dummy";
+    const shouldPredictPassiveHeal = !this.isServerAuthoritativeOnly || (!isRemote && !isDummyChar);
+    if (shouldPredictPassiveHeal) {
       if (current > 0 && current < max - 0.001) {
         const healRate = this.getMaxHealRate(registry);
         if (healRate > 0) {
@@ -382,19 +417,20 @@ export class HealthModule {
           }
           if (effectiveHealRate > 0) {
             activeHealRate = effectiveHealRate;
-            const nextHp = Math.min(max, current + effectiveHealRate * dt);
-            if (nextHp >= max - 0.001) {
-              this.currentHpProp.set(max, registry);
-            } else {
-              this.currentHpProp.set(nextHp, registry);
+            if (!this.isServerAuthoritativeOnly) {
+              const nextHp = Math.min(max, current + effectiveHealRate * dt);
+              if (nextHp >= max - 0.001) {
+                this.currentHpProp.set(max, registry);
+              } else {
+                this.currentHpProp.set(nextHp, registry);
+              }
             }
           }
         }
-      } else if (current >= max - 0.001 && current !== max) {
+      } else if (!this.isServerAuthoritativeOnly && current >= max - 0.001 && current !== max) {
         this.currentHpProp.set(max, registry);
       }
 
-      // Register or clear passive heal modifier (online clients receive server_heal modifiers via snapshots)
       if (activeHealRate > 0.001) {
         this.registerContinuousModifier({
           id: "passive_heal",
@@ -412,7 +448,8 @@ export class HealthModule {
     // Clean up expired continuous and instant modifiers
     for (const [id, mod] of this._activeModifiers.entries()) {
       if (mod.type === "continuous") {
-        if (mod.lastReportedTick !== this._currentTick) {
+        const allowedAge = mod.graceTicks ?? 0;
+        if (this._currentTick - mod.lastReportedTick > allowedAge) {
           this._activeModifiers.delete(id);
         }
       } else if (mod.type === "instant") {

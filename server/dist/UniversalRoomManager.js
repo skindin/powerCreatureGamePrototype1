@@ -3845,6 +3845,27 @@ const _HealthModule = class _HealthModule {
   getActiveModifiers(_registry) {
     return Array.from(this._activeModifiers.values());
   }
+  hasActiveContinuousModifier(isHeal, excludeIds) {
+    for (const mod of this._activeModifiers.values()) {
+      if (mod.type === "continuous" && mod.isHeal === isHeal && mod.rateOrAmount > 1e-3) {
+        if (!excludeIds || !excludeIds.includes(mod.id)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  getActiveContinuousModifierRate(isHeal, excludeIds) {
+    let total = 0;
+    for (const mod of this._activeModifiers.values()) {
+      if (mod.type === "continuous" && mod.isHeal === isHeal && mod.rateOrAmount > 1e-3) {
+        if (!excludeIds || !excludeIds.includes(mod.id)) {
+          total += mod.rateOrAmount;
+        }
+      }
+    }
+    return total;
+  }
   registerContinuousModifier(source) {
     const existing = this._activeModifiers.get(source.id);
     if (!existing) {
@@ -3856,11 +3877,13 @@ const _HealthModule = class _HealthModule {
         isHeal: source.isHeal ?? false,
         order: this._nextModifierOrder++,
         rateOrAmount: source.rate ?? 0,
+        graceTicks: source.graceTicks ?? 0,
         lastReportedTick: this._currentTick
       });
     } else {
       existing.rateOrAmount = source.rate ?? existing.rateOrAmount;
       existing.lastReportedTick = this._currentTick;
+      if (source.graceTicks !== void 0) existing.graceTicks = source.graceTicks;
       if (source.name) existing.name = source.name;
       if (source.color) existing.color = source.color;
     }
@@ -3906,7 +3929,8 @@ const _HealthModule = class _HealthModule {
         color: source.color ?? "#a855f7",
         type: "continuous",
         isHeal: false,
-        rate: source.rate ?? amount * 60
+        rate: source.rate ?? amount * 60,
+        graceTicks: source.graceTicks
       });
     } else {
       this.registerInstantModifier({
@@ -3932,7 +3956,8 @@ const _HealthModule = class _HealthModule {
         color: source.color ?? "#22c55e",
         type: "continuous",
         isHeal: true,
-        rate: source.rate ?? amount * 60
+        rate: source.rate ?? amount * 60,
+        graceTicks: source.graceTicks
       });
     } else {
       this.registerInstantModifier({
@@ -3979,7 +4004,10 @@ const _HealthModule = class _HealthModule {
     const current = this.getCurrentHp(registry);
     const max = this.getMaxHp(registry);
     let activeHealRate = 0;
-    if (!this.isServerAuthoritativeOnly) {
+    const isRemote = Boolean(character.isRemotePlayer);
+    const isDummyChar = Boolean(character.isDummy) || character.role === "dummy";
+    const shouldPredictPassiveHeal = !this.isServerAuthoritativeOnly || !isRemote && !isDummyChar;
+    if (shouldPredictPassiveHeal) {
       if (current > 0 && current < max - 1e-3) {
         const healRate = this.getMaxHealRate(registry);
         if (healRate > 0) {
@@ -4011,15 +4039,17 @@ const _HealthModule = class _HealthModule {
           }
           if (effectiveHealRate > 0) {
             activeHealRate = effectiveHealRate;
-            const nextHp = Math.min(max, current + effectiveHealRate * dt);
-            if (nextHp >= max - 1e-3) {
-              this.currentHpProp.set(max, registry);
-            } else {
-              this.currentHpProp.set(nextHp, registry);
+            if (!this.isServerAuthoritativeOnly) {
+              const nextHp = Math.min(max, current + effectiveHealRate * dt);
+              if (nextHp >= max - 1e-3) {
+                this.currentHpProp.set(max, registry);
+              } else {
+                this.currentHpProp.set(nextHp, registry);
+              }
             }
           }
         }
-      } else if (current >= max - 1e-3 && current !== max) {
+      } else if (!this.isServerAuthoritativeOnly && current >= max - 1e-3 && current !== max) {
         this.currentHpProp.set(max, registry);
       }
       if (activeHealRate > 1e-3) {
@@ -4037,7 +4067,8 @@ const _HealthModule = class _HealthModule {
     }
     for (const [id, mod] of this._activeModifiers.entries()) {
       if (mod.type === "continuous") {
-        if (mod.lastReportedTick !== this._currentTick) {
+        const allowedAge = mod.graceTicks ?? 0;
+        if (this._currentTick - mod.lastReportedTick > allowedAge) {
           this._activeModifiers.delete(id);
         }
       } else if (mod.type === "instant") {
@@ -4773,7 +4804,7 @@ class EnergyPool {
    * Drains both stamina and caloric energy pool simultaneously by (grantedWatts * dt) Joules.
    */
   requestPower(requestedPowerWatts, dt, registry, allowWhenExhausted = false, abilityId, allowPartialPower = true) {
-    var _a;
+    var _a, _b;
     if (!this.enabled || dt <= 0 || requestedPowerWatts <= 0) {
       return 0;
     }
@@ -4781,6 +4812,22 @@ class EnergyPool {
     if (this.infiniteEnergy) {
       if (effectiveAbilityId) {
         this.registerDemand(effectiveAbilityId, requestedPowerWatts, allowPartialPower);
+        const meta = ABILITY_METADATA[effectiveAbilityId] || {
+          name: effectiveAbilityId.charAt(0).toUpperCase() + effectiveAbilityId.slice(1),
+          color: "#06b6d4"
+        };
+        this._activeAllocations.set(effectiveAbilityId, {
+          id: effectiveAbilityId,
+          name: meta.name,
+          color: meta.color,
+          demandedWatts: requestedPowerWatts,
+          grantedWatts: requestedPowerWatts,
+          fraction: 1,
+          allowPartialPower,
+          order: ((_a = this._demands.get(effectiveAbilityId)) == null ? void 0 : _a.order) ?? this._nextOrderId,
+          isBurst: false,
+          lastTick: this._currentTick
+        });
       }
       this.livePowerDraw += requestedPowerWatts;
       this.recentPeakWattage = Math.max(this.recentPeakWattage, this.livePowerDraw);
@@ -4869,7 +4916,7 @@ class EnergyPool {
           grantedWatts,
           fraction: requestedPowerWatts > 0 ? grantedWatts / requestedPowerWatts : 1,
           allowPartialPower,
-          order: ((_a = this._demands.get(effectiveAbilityId)) == null ? void 0 : _a.order) ?? this._nextOrderId,
+          order: ((_b = this._demands.get(effectiveAbilityId)) == null ? void 0 : _b.order) ?? this._nextOrderId,
           isBurst: false,
           lastTick: this._currentTick
         });
@@ -4908,6 +4955,26 @@ class EnergyPool {
       const peakWatts2 = continuousBaseline2 + burstWatts2;
       this.recentPeakWattage = Math.max(this.recentPeakWattage, peakWatts2);
       this.recentPeakHoldTimer = 0.08;
+      if (demandedJoules > 1e-3) {
+        this._nextOrderId++;
+        const meta = ABILITY_METADATA[abilityId] || {
+          name: abilityId ? abilityId.charAt(0).toUpperCase() + abilityId.slice(1) : "Burst",
+          color: "#ec4899"
+        };
+        this._activeAllocations.set(abilityId, {
+          id: abilityId,
+          name: meta.name,
+          color: meta.color,
+          demandedWatts: demandedJoules,
+          grantedWatts: demandedJoules,
+          fraction: 1,
+          allowPartialPower,
+          order: this._nextOrderId,
+          isBurst: true,
+          burstTimer: 0.55,
+          lastTick: this._currentTick
+        });
+      }
       return { granted: true, grantedJoules: demandedJoules, fraction: 1, peakWatts: peakWatts2 };
     }
     const curStamina = this.getCurrentStamina(registry);
@@ -8798,14 +8865,27 @@ class ConsumableModule {
       const healHpPerSec2 = baseHealRate2 * mult;
       if (healHpPerSec2 > 0 && consumer.healthModule && consumer.healthModule.enabled) {
         const healAmt = healHpPerSec2 * dt;
-        consumer.healthModule.heal(healAmt, consumer.properties, {
-          id: "consumable_nutrition",
-          name: "🍎",
-          type: "continuous",
-          rate: healHpPerSec2,
-          color: "#ec4899",
-          isHeal: true
-        });
+        if (consumer.healthModule.isServerAuthoritativeOnly) {
+          if (!consumer.isRemotePlayer) {
+            consumer.healthModule.registerContinuousModifier({
+              id: "consumable_nutrition",
+              name: "🍎",
+              type: "continuous",
+              rate: healHpPerSec2,
+              color: "#ec4899",
+              isHeal: true
+            });
+          }
+        } else {
+          consumer.healthModule.heal(healAmt, consumer.properties, {
+            id: "consumable_nutrition",
+            name: "🍎",
+            type: "continuous",
+            rate: healHpPerSec2,
+            color: "#ec4899",
+            isHeal: true
+          });
+        }
       }
       return {
         watts: rateWatts2,
@@ -8834,14 +8914,27 @@ class ConsumableModule {
     const healHpPerSec = baseHealRate * mult;
     if (healHpPerSec > 0 && consumer.healthModule && consumer.healthModule.enabled) {
       const healAmt = healHpPerSec * dt;
-      consumer.healthModule.heal(healAmt, consumer.properties, {
-        id: "consumable_nutrition",
-        name: "🍎",
-        type: "continuous",
-        rate: healHpPerSec,
-        color: "#22c55e",
-        isHeal: true
-      });
+      if (consumer.healthModule.isServerAuthoritativeOnly) {
+        if (!consumer.isRemotePlayer) {
+          consumer.healthModule.registerContinuousModifier({
+            id: "consumable_nutrition",
+            name: "🍎",
+            type: "continuous",
+            rate: healHpPerSec,
+            color: "#22c55e",
+            isHeal: true
+          });
+        }
+      } else {
+        consumer.healthModule.heal(healAmt, consumer.properties, {
+          id: "consumable_nutrition",
+          name: "🍎",
+          type: "continuous",
+          rate: healHpPerSec,
+          color: "#22c55e",
+          isHeal: true
+        });
+      }
     }
     if (!this.initialColliderRadius || this.initialColliderRadius <= 0) {
       this.initialColliderRadius = consumableObj.colliderRadius > 0 ? consumableObj.colliderRadius : 0.26;
@@ -15846,15 +15939,28 @@ class DamageAuraModule {
       const distSq = dx * dx + dy * dy + dz * dz;
       if (distSq <= radiusSq) {
         const attackerId = resolveEntityOwnerId(sourceEntity, getCanonicalEntityId(target));
-        healthMod.takeDamage(damageThisFrame, target.properties, {
-          id: "damage_aura",
-          name: "☠️",
-          type: "continuous",
-          rate,
-          color: "#a855f7",
-          isHeal: false,
-          attackerId
-        });
+        if (healthMod.isServerAuthoritativeOnly) {
+          if (!target.isRemotePlayer && !target.isDummy) {
+            healthMod.registerContinuousModifier({
+              id: "damage_aura",
+              name: "☠️",
+              type: "continuous",
+              rate,
+              color: "#a855f7",
+              isHeal: false
+            });
+          }
+        } else {
+          healthMod.takeDamage(damageThisFrame, target.properties, {
+            id: "damage_aura",
+            name: "☠️",
+            type: "continuous",
+            rate,
+            color: "#a855f7",
+            isHeal: false,
+            attackerId
+          });
+        }
       }
     }
   }

@@ -204,14 +204,27 @@ export class ConsumableModule {
       const healHpPerSec = baseHealRate * mult;
       if (healHpPerSec > 0 && consumer.healthModule && consumer.healthModule.enabled) {
         const healAmt = healHpPerSec * dt;
-        consumer.healthModule.heal(healAmt, consumer.properties, {
-          id: "consumable_nutrition",
-          name: "🍎",
-          type: "continuous",
-          rate: healHpPerSec,
-          color: "#ec4899",
-          isHeal: true,
-        });
+        if (consumer.healthModule.isServerAuthoritativeOnly) {
+          if (!(consumer as any).isRemotePlayer) {
+            consumer.healthModule.registerContinuousModifier({
+              id: "consumable_nutrition",
+              name: "🍎",
+              type: "continuous",
+              rate: healHpPerSec,
+              color: "#ec4899",
+              isHeal: true,
+            });
+          }
+        } else {
+          consumer.healthModule.heal(healAmt, consumer.properties, {
+            id: "consumable_nutrition",
+            name: "🍎",
+            type: "continuous",
+            rate: healHpPerSec,
+            color: "#ec4899",
+            isHeal: true,
+          });
+        }
       }
 
       return {
@@ -249,14 +262,27 @@ export class ConsumableModule {
     const healHpPerSec = baseHealRate * mult;
     if (healHpPerSec > 0 && consumer.healthModule && consumer.healthModule.enabled) {
       const healAmt = healHpPerSec * dt;
-      consumer.healthModule.heal(healAmt, consumer.properties, {
-        id: "consumable_nutrition",
-        name: "🍎",
-        type: "continuous",
-        rate: healHpPerSec,
-        color: "#22c55e",
-        isHeal: true,
-      });
+      if (consumer.healthModule.isServerAuthoritativeOnly) {
+        if (!(consumer as any).isRemotePlayer) {
+          consumer.healthModule.registerContinuousModifier({
+            id: "consumable_nutrition",
+            name: "🍎",
+            type: "continuous",
+            rate: healHpPerSec,
+            color: "#22c55e",
+            isHeal: true,
+          });
+        }
+      } else {
+        consumer.healthModule.heal(healAmt, consumer.properties, {
+          id: "consumable_nutrition",
+          name: "🍎",
+          type: "continuous",
+          rate: healHpPerSec,
+          color: "#22c55e",
+          isHeal: true,
+        });
+      }
     }
 
     // 4. Dynamically shrink physical collider radius and mass (with scale floor)
