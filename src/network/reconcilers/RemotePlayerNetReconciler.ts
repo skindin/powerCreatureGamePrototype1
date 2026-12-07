@@ -288,7 +288,8 @@ export class RemotePlayerNetReconciler {
       c.y !== undefined &&
       !remChar.isHeld &&
       !(remChar as any).telekinesedBy &&
-      !gameLoop.interpolator?.getInterpolatedState?.(remChar.playerId)
+      !gameLoop.interpolator?.getInterpolatedState?.(remChar.playerId) &&
+      !(remChar.serverCharId && gameLoop.interpolator?.getInterpolatedState?.(remChar.serverCharId))
     ) {
       remChar.position.x = c.x;
       remChar.position.y = c.y;
@@ -548,10 +549,14 @@ export class RemotePlayerNetReconciler {
       });
     }
 
-    // Dynamic latency-adaptive interpolation delay:
-    // If the player has high ping, adapt interpDelayMs so buffered snapshots never starve into extrapolation stalls.
+    // Smoothly slew latency-adaptive interpolation delay to avoid renderTime jumps when RTT fluctuates
     if (client.pingMs > 0) {
-      gameLoop.interpolator.interpDelayMs = Math.max(60, Math.min(250, Math.round(client.pingMs * 0.75)));
+      const targetDelay = Math.max(60, Math.min(250, client.pingMs * 0.75));
+      const currentDelay = gameLoop.interpolator.interpDelayMs || 60;
+      const delta = targetDelay - currentDelay;
+      const maxStep = 1.5;
+      const step = Math.max(-maxStep, Math.min(maxStep, delta * 0.08));
+      gameLoop.interpolator.interpDelayMs = Number((currentDelay + step).toFixed(2));
     }
 
     gameLoop.interpolator.pushSnapshot(snapshot.seq, samples, performance.now());

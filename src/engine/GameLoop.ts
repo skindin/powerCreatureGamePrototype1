@@ -58,6 +58,7 @@ export class GameLoop {
 
   private isRunning = false;
   private lastTime = 0;
+  private lastInspectorUpdateMs = 0;
   private accumulator = 0;
   private readonly fixedDt = 1 / 60; // 60Hz fixed simulation timestep
 
@@ -600,7 +601,13 @@ export class GameLoop {
         char.lastThrower &&
         isLocalPlayerChar(char.lastThrower)
     );
-    return isRecentlyLaunchedByLocal;
+    if (isRecentlyLaunchedByLocal) return true;
+
+    // Colliding remote characters are smoothly blended in updatePhysics(); avoid snapping them back on render
+    if (char.lastCollisionTime > 0 && nowMs - char.lastCollisionTime < 200) {
+      return true;
+    }
+    return false;
   }
 
   private tick(currentTime: number): void {
@@ -612,6 +619,11 @@ export class GameLoop {
     // Prevent spiral of death on tab unfocus
     if (deltaSeconds > 0.2) {
       deltaSeconds = 0.2;
+    }
+
+    // Lock nominal 60Hz VSync jitter (~14.7ms-18.6ms) to exact fixedDt so frames don't alternate 0 and 2 ticks
+    if (Math.abs(this.timeDilation - 1.0) < 0.0001 && Math.abs(deltaSeconds - this.fixedDt) < 0.002) {
+      deltaSeconds = this.fixedDt;
     }
 
     if (!this.isPhysicsPaused) {
@@ -639,7 +651,13 @@ export class GameLoop {
     }
 
     this.renderFrame(deltaSeconds);
-    this.devPanel.updateInspector();
+    if (currentTime - this.lastInspectorUpdateMs >= 100) {
+      this.lastInspectorUpdateMs = currentTime;
+      const panelContainer = (this.devPanel as any)?.container as HTMLElement | undefined;
+      if (!panelContainer || (!panelContainer.classList.contains("collapsed") && !panelContainer.classList.contains("hidden"))) {
+        this.devPanel.updateInspector();
+      }
+    }
     this.energyHud?.update(deltaSeconds);
 
     requestAnimationFrame((t) => this.tick(t));
@@ -697,7 +715,9 @@ export class GameLoop {
           isLocalPlayerChar(rc.lastThrower)
       );
 
-      const interp = this.interpolator.getInterpolatedState(rc.playerId, nowPhys);
+      const interp =
+        this.interpolator.getInterpolatedState(rc.playerId, nowPhys) ??
+        (rc.serverCharId ? this.interpolator.getInterpolatedState(rc.serverCharId, nowPhys) : null);
 
       if (isHeldByLocal) {
         if (interp && interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;

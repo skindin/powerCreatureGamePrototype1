@@ -75,6 +75,10 @@ export class SinglePlayerHud {
   private visualBlocks: Map<string, VisualPowerBlock> = new Map();
   private visualHealthBlocks: Map<string, VisualHealthBlock> = new Map();
   private lastTargetCharacter: Character | null = null;
+  private lastHealthBlocksHtml: string = "";
+  private lastHealthTagsHtml: string = "";
+  private lastPowerBlocksHtml: string = "";
+  private lastPowerTagsHtml: string = "";
 
   constructor(index: number) {
     this.rootEl = document.createElement("div");
@@ -202,10 +206,22 @@ export class SinglePlayerHud {
     this.visualHpPct = -1;
     this.visualEnergyPct = -1;
     this.visualMainStaminaPct = -1;
-    if (this.healthBlocksContainerEl) this.healthBlocksContainerEl.innerHTML = "";
-    if (this.healthModTagsEl) this.healthModTagsEl.innerHTML = "";
-    if (this.powerBlocksContainerEl) this.powerBlocksContainerEl.innerHTML = "";
-    if (this.powerTagsEl) this.powerTagsEl.innerHTML = "";
+    if (this.lastHealthBlocksHtml !== "" && this.healthBlocksContainerEl) {
+      this.healthBlocksContainerEl.innerHTML = "";
+    }
+    if (this.lastHealthTagsHtml !== "" && this.healthModTagsEl) {
+      this.healthModTagsEl.innerHTML = "";
+    }
+    if (this.lastPowerBlocksHtml !== "" && this.powerBlocksContainerEl) {
+      this.powerBlocksContainerEl.innerHTML = "";
+    }
+    if (this.lastPowerTagsHtml !== "" && this.powerTagsEl) {
+      this.powerTagsEl.innerHTML = "";
+    }
+    this.lastHealthBlocksHtml = "";
+    this.lastHealthTagsHtml = "";
+    this.lastPowerBlocksHtml = "";
+    this.lastPowerTagsHtml = "";
   }
 
   private smoothPct(current: number, target: number, rate: number, dt: number): number {
@@ -454,8 +470,14 @@ export class SinglePlayerHud {
     const sortedBlocks = Array.from(this.visualHealthBlocks.values()).sort((a, b) => a.order - b.order);
 
     if (sortedBlocks.length === 0) {
-      this.healthBlocksContainerEl.innerHTML = "";
-      this.healthModTagsEl.innerHTML = "";
+      if (this.lastHealthBlocksHtml !== "") {
+        this.healthBlocksContainerEl.innerHTML = "";
+        this.lastHealthBlocksHtml = "";
+      }
+      if (this.lastHealthTagsHtml !== "") {
+        this.healthModTagsEl.innerHTML = "";
+        this.lastHealthTagsHtml = "";
+      }
       return;
     }
 
@@ -511,8 +533,14 @@ export class SinglePlayerHud {
       `;
     }
 
-    this.healthBlocksContainerEl.innerHTML = blocksHtml;
-    this.healthModTagsEl.innerHTML = tagsHtml;
+    if (blocksHtml !== this.lastHealthBlocksHtml) {
+      this.healthBlocksContainerEl.innerHTML = blocksHtml;
+      this.lastHealthBlocksHtml = blocksHtml;
+    }
+    if (tagsHtml !== this.lastHealthTagsHtml) {
+      this.healthModTagsEl.innerHTML = tagsHtml;
+      this.lastHealthTagsHtml = tagsHtml;
+    }
   }
 
   private renderPowerBlocks(
@@ -685,7 +713,10 @@ export class SinglePlayerHud {
     const sortedBlocks = Array.from(this.visualBlocks.values()).sort((a, b) => a.order - b.order);
 
     if (sortedBlocks.length === 0) {
-      this.powerBlocksContainerEl.innerHTML = "";
+      if (this.lastPowerBlocksHtml !== "") {
+        this.powerBlocksContainerEl.innerHTML = "";
+        this.lastPowerBlocksHtml = "";
+      }
       let emptyTagsHtml = "";
       if (isAlertActive && alert) {
         const rateSuffix = alert.isBurst ? "" : "/s";
@@ -698,7 +729,10 @@ export class SinglePlayerHud {
           </div>
         `;
       }
-      this.powerTagsEl.innerHTML = emptyTagsHtml;
+      if (emptyTagsHtml !== this.lastPowerTagsHtml) {
+        this.powerTagsEl.innerHTML = emptyTagsHtml;
+        this.lastPowerTagsHtml = emptyTagsHtml;
+      }
       return;
     }
 
@@ -781,8 +815,14 @@ export class SinglePlayerHud {
       ` + tagsHtml;
     }
 
-    this.powerBlocksContainerEl.innerHTML = blocksHtml;
-    this.powerTagsEl.innerHTML = tagsHtml;
+    if (blocksHtml !== this.lastPowerBlocksHtml) {
+      this.powerBlocksContainerEl.innerHTML = blocksHtml;
+      this.lastPowerBlocksHtml = blocksHtml;
+    }
+    if (tagsHtml !== this.lastPowerTagsHtml) {
+      this.powerTagsEl.innerHTML = tagsHtml;
+      this.lastPowerTagsHtml = tagsHtml;
+    }
   }
 }
 
@@ -797,7 +837,14 @@ export class EnergyHud {
   private miniPill: HTMLElement | null = null;
   private slots: { slotEl: HTMLElement; hud: SinglePlayerHud; legendEl: HTMLElement }[] = [];
   private lastLegendSignatures: string[] = ["", "", "", ""];
+  private lastLegendKey: string[] = ["", "", "", ""];
+  private lastLegendEvalMs: number[] = [0, 0, 0, 0];
+  private lastLegendHeights: number[] = [0, 0, 0, 0];
   private lastMobileLegendSignature: string = "";
+  private lastMobileLegendKey: string = "";
+  private lastMobileLegendEvalMs: number = 0;
+  private cachedCanvas: HTMLCanvasElement | null = null;
+  private lastOverlayRect = { left: -1, top: -1, width: -1, height: -1 };
   private gameLoop: GameLoop;
   private devPanel: DevPanel;
 
@@ -933,7 +980,9 @@ export class EnergyHud {
     slotIdx: number,
     char: Character | null,
     device: BlockDeviceChannel,
-    density: "single" | "split2" | "quad"
+    density: "single" | "split2" | "quad",
+    nowMs: number,
+    forceMeasure: boolean = false
   ): number {
     const slot = this.slots[slotIdx];
     if (!slot) return 0;
@@ -943,21 +992,37 @@ export class EnergyHud {
         legendEl.classList.add("hidden");
       }
       this.lastLegendSignatures[slotIdx] = "";
+      this.lastLegendKey[slotIdx] = "";
+      this.lastLegendHeights[slotIdx] = 0;
       return 0;
     }
 
+    const fastKey = `${char.id}|${char.prefabId ?? ""}|${device}|${density}`;
+    const cacheFresh = fastKey === this.lastLegendKey[slotIdx] && nowMs - this.lastLegendEvalMs[slotIdx] < 250;
+    if (cacheFresh && !forceMeasure) {
+      return this.lastLegendHeights[slotIdx];
+    }
+
+    this.lastLegendKey[slotIdx] = fastKey;
+    this.lastLegendEvalMs[slotIdx] = nowMs;
+
     const items = buildDynamicControlLegend(char, device);
     const sig = computeLegendSignature(items, char.id, device);
-    legendEl.dataset.density = density;
+    const densityChanged = legendEl.dataset.density !== density;
+    if (densityChanged) {
+      legendEl.dataset.density = density;
+    }
 
     if (items.length === 0) {
       if (!legendEl.classList.contains("hidden")) {
         legendEl.classList.add("hidden");
       }
       this.lastLegendSignatures[slotIdx] = sig;
+      this.lastLegendHeights[slotIdx] = 0;
       return 0;
     }
 
+    let domChanged = densityChanged || forceMeasure;
     if (sig !== this.lastLegendSignatures[slotIdx]) {
       this.lastLegendSignatures[slotIdx] = sig;
       const modeBadge =
@@ -965,19 +1030,41 @@ export class EnergyHud {
           ? `<span class="ctrl-legend-device pad" title="Gamepad Controls">🎮</span>`
           : `<span class="ctrl-legend-device kbm" title="Keyboard & Mouse Controls">⌨️</span>`;
       legendEl.innerHTML = `${modeBadge}${renderLegendItemsHtml(items, "strip")}`;
+      domChanged = true;
     }
-    legendEl.classList.remove("hidden");
-    return legendEl.offsetHeight || 22;
+    if (legendEl.classList.contains("hidden")) {
+      legendEl.classList.remove("hidden");
+      domChanged = true;
+    }
+    if (domChanged || this.lastLegendHeights[slotIdx] <= 0) {
+      this.lastLegendHeights[slotIdx] = legendEl.offsetHeight || 22;
+    }
+    return this.lastLegendHeights[slotIdx];
   }
 
-  public syncMobileLegend(char: Character | null, device: BlockDeviceChannel): void {
+  public syncMobileLegend(char: Character | null, device: BlockDeviceChannel, nowMs: number = performance.now()): void {
     const listEl = document.getElementById("mobile-dynamic-controls-list");
     if (!listEl) return;
     if (!char) {
-      listEl.innerHTML = `<div class="dynamic-controls-empty" style="font-size: 0.72rem; color: #64748b; font-style: italic; padding: 6px 4px;">No active character.</div>`;
-      this.lastMobileLegendSignature = "";
+      if (this.lastMobileLegendSignature !== "__empty__") {
+        listEl.innerHTML = `<div class="dynamic-controls-empty" style="font-size: 0.72rem; color: #64748b; font-style: italic; padding: 6px 4px;">No active character.</div>`;
+        this.lastMobileLegendSignature = "__empty__";
+        this.lastMobileLegendKey = "";
+      }
       return;
     }
+
+    const fastKey = `${char.id}|${char.prefabId ?? ""}|${device}|${char.name ?? ""}`;
+    if (fastKey === this.lastMobileLegendKey && nowMs - this.lastMobileLegendEvalMs < 250) {
+      return;
+    }
+    if (this.lastMobileLegendKey !== "" && listEl.offsetParent === null && nowMs - this.lastMobileLegendEvalMs < 1000) {
+      return;
+    }
+
+    this.lastMobileLegendKey = fastKey;
+    this.lastMobileLegendEvalMs = nowMs;
+
     const items = buildDynamicControlLegend(char, device);
     const sig = computeLegendSignature(items, char.id, device);
     if (sig === this.lastMobileLegendSignature) return;
@@ -992,22 +1079,44 @@ export class EnergyHud {
     listEl.innerHTML = renderLegendItemsHtml(items, "list");
   }
 
+  private applyStyleIfChanged(style: CSSStyleDeclaration, prop: "display" | "left" | "top" | "width" | "height" | "transform" | "bottom", value: string): void {
+    if (style[prop] !== value) {
+      style[prop] = value;
+    }
+  }
+
   /**
    * Main 60 FPS update loop.
    */
   public update(deltaSeconds?: number): void {
     if (!this.overlay) return;
 
-    // 1. Precisely align the overlay with the displayed canvas bounds
-    const canvas = document.getElementById("game-canvas") as HTMLCanvasElement | null;
-    if (canvas) {
-      this.overlay.style.left = `${canvas.offsetLeft}px`;
-      this.overlay.style.top = `${canvas.offsetTop}px`;
-      this.overlay.style.width = `${canvas.offsetWidth}px`;
-      this.overlay.style.height = `${canvas.offsetHeight}px`;
+    // 1. Align overlay with canvas only when bounds actually change (avoids 60Hz forced reflows)
+    if (!this.cachedCanvas || !this.cachedCanvas.isConnected) {
+      this.cachedCanvas = document.getElementById("game-canvas") as HTMLCanvasElement | null;
     }
-
-    const overlayW = this.overlay.offsetWidth || 1000;
+    let overlayW = this.lastOverlayRect.width > 0 ? this.lastOverlayRect.width : 1000;
+    let overlayResized = false;
+    if (this.cachedCanvas) {
+      const left = this.cachedCanvas.offsetLeft;
+      const top = this.cachedCanvas.offsetTop;
+      const width = this.cachedCanvas.offsetWidth;
+      const height = this.cachedCanvas.offsetHeight;
+      if (width > 0) overlayW = width;
+      if (
+        left !== this.lastOverlayRect.left ||
+        top !== this.lastOverlayRect.top ||
+        width !== this.lastOverlayRect.width ||
+        height !== this.lastOverlayRect.height
+      ) {
+        overlayResized = width !== this.lastOverlayRect.width;
+        this.lastOverlayRect = { left, top, width, height };
+        this.applyStyleIfChanged(this.overlay.style, "left", `${left}px`);
+        this.applyStyleIfChanged(this.overlay.style, "top", `${top}px`);
+        this.applyStyleIfChanged(this.overlay.style, "width", `${width}px`);
+        this.applyStyleIfChanged(this.overlay.style, "height", `${height}px`);
+      }
+    }
 
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     let dt =
@@ -1021,9 +1130,13 @@ export class EnergyHud {
     this.lastUpdateTime = now;
 
     if (this.isCollapsed) {
-      if (this.miniPill) this.miniPill.classList.remove("hidden");
+      if (this.miniPill && this.miniPill.classList.contains("hidden")) {
+        this.miniPill.classList.remove("hidden");
+      }
     } else {
-      if (this.miniPill) this.miniPill.classList.add("hidden");
+      if (this.miniPill && !this.miniPill.classList.contains("hidden")) {
+        this.miniPill.classList.add("hidden");
+      }
     }
 
     const isSplit = this.gameLoop.isSplitScreen && this.gameLoop.playerManager.players.size >= 2;
@@ -1040,34 +1153,37 @@ export class EnergyHud {
       const legendDevice = this.getDeviceForCharacter(legendChar);
 
       const s0 = this.slots[0];
-      s0.slotEl.style.display = "block";
-      s0.slotEl.style.left = "0px";
-      s0.slotEl.style.top = "0px";
-      s0.slotEl.style.width = "100%";
-      s0.slotEl.style.height = "100%";
+      this.applyStyleIfChanged(s0.slotEl.style, "display", "block");
+      this.applyStyleIfChanged(s0.slotEl.style, "left", "0px");
+      this.applyStyleIfChanged(s0.slotEl.style, "top", "0px");
+      this.applyStyleIfChanged(s0.slotEl.style, "width", "100%");
+      this.applyStyleIfChanged(s0.slotEl.style, "height", "100%");
 
-      const legendH = this.updateViewportLegend(0, legendChar, legendDevice, "single");
-      this.syncMobileLegend(legendChar, legendDevice);
+      const legendH = this.updateViewportLegend(0, legendChar, legendDevice, "single", now, overlayResized);
+      this.syncMobileLegend(legendChar, legendDevice, now);
 
       if (this.isCollapsed || !joinedChar) {
-        s0.hud.rootEl.style.display = "none";
+        this.applyStyleIfChanged(s0.hud.rootEl.style, "display", "none");
         if (!joinedChar) s0.hud.reset();
       } else {
-        s0.hud.rootEl.style.display = "block";
+        this.applyStyleIfChanged(s0.hud.rootEl.style, "display", "block");
         const baseW = 820;
         const availW = overlayW - 24;
         const scale = Math.min(1.0, Math.max(0.4, availW / baseW));
 
-        s0.hud.rootEl.style.transform = `translateX(-50%) scale(${scale.toFixed(3)})`;
-        s0.hud.rootEl.style.bottom = legendH > 0 ? `${legendH + 10}px` : "16px";
+        this.applyStyleIfChanged(s0.hud.rootEl.style, "transform", `translateX(-50%) scale(${scale.toFixed(3)})`);
+        this.applyStyleIfChanged(s0.hud.rootEl.style, "bottom", legendH > 0 ? `${legendH + 10}px` : "16px");
         s0.hud.update(joinedChar, dt, undefined, undefined, false);
       }
 
       // Hide remaining slots
       for (let i = 1; i < 4; i++) {
-        this.slots[i].slotEl.style.display = "none";
-        this.slots[i].legendEl.classList.add("hidden");
+        this.applyStyleIfChanged(this.slots[i].slotEl.style, "display", "none");
+        if (!this.slots[i].legendEl.classList.contains("hidden")) {
+          this.slots[i].legendEl.classList.add("hidden");
+        }
         this.lastLegendSignatures[i] = "";
+        this.lastLegendKey[i] = "";
         this.slots[i].hud.reset();
       }
     } else if (activePlayerEntries.length === 2) {
@@ -1083,20 +1199,20 @@ export class EnergyHud {
         const pe = activePlayerEntries[i];
         const s = this.slots[i];
         const dev: BlockDeviceChannel = pe.isKeyboard ? "keyboardMouse" : "gamepad";
-        s.slotEl.style.display = "block";
-        s.slotEl.style.top = "0px";
-        s.slotEl.style.height = "100%";
-        s.slotEl.style.width = "50%";
-        s.slotEl.style.left = i === 0 ? "0px" : "50%";
+        this.applyStyleIfChanged(s.slotEl.style, "display", "block");
+        this.applyStyleIfChanged(s.slotEl.style, "top", "0px");
+        this.applyStyleIfChanged(s.slotEl.style, "height", "100%");
+        this.applyStyleIfChanged(s.slotEl.style, "width", "50%");
+        this.applyStyleIfChanged(s.slotEl.style, "left", i === 0 ? "0px" : "50%");
 
-        const legendH = this.updateViewportLegend(i, pe.character, dev, "split2");
+        const legendH = this.updateViewportLegend(i, pe.character, dev, "split2", now, overlayResized);
 
         if (this.isCollapsed) {
-          s.hud.rootEl.style.display = "none";
+          this.applyStyleIfChanged(s.hud.rootEl.style, "display", "none");
         } else {
-          s.hud.rootEl.style.display = "block";
-          s.hud.rootEl.style.transform = `translateX(-50%) scale(${scale.toFixed(3)})`;
-          s.hud.rootEl.style.bottom = legendH > 0 ? `${legendH + 8}px` : "12px";
+          this.applyStyleIfChanged(s.hud.rootEl.style, "display", "block");
+          this.applyStyleIfChanged(s.hud.rootEl.style, "transform", `translateX(-50%) scale(${scale.toFixed(3)})`);
+          this.applyStyleIfChanged(s.hud.rootEl.style, "bottom", legendH > 0 ? `${legendH + 8}px` : "12px");
           const displayName = pe.character.hasCustomName && pe.character.name ? pe.character.name : `Player ${pe.playerNumber}`;
           s.hud.update(pe.character, dt, `P${pe.playerNumber}: ${displayName}`, pe.color, true);
         }
@@ -1104,14 +1220,17 @@ export class EnergyHud {
 
       const p0 = activePlayerEntries[0];
       if (p0) {
-        this.syncMobileLegend(p0.character, p0.isKeyboard ? "keyboardMouse" : "gamepad");
+        this.syncMobileLegend(p0.character, p0.isKeyboard ? "keyboardMouse" : "gamepad", now);
       }
 
       // Hide slots 2, 3
       for (let i = 2; i < 4; i++) {
-        this.slots[i].slotEl.style.display = "none";
-        this.slots[i].legendEl.classList.add("hidden");
+        this.applyStyleIfChanged(this.slots[i].slotEl.style, "display", "none");
+        if (!this.slots[i].legendEl.classList.contains("hidden")) {
+          this.slots[i].legendEl.classList.add("hidden");
+        }
         this.lastLegendSignatures[i] = "";
+        this.lastLegendKey[i] = "";
         this.slots[i].hud.reset();
       }
     } else {
@@ -1135,35 +1254,38 @@ export class EnergyHud {
         if (i < activePlayerEntries.length) {
           const pe = activePlayerEntries[i];
           const dev: BlockDeviceChannel = pe.isKeyboard ? "keyboardMouse" : "gamepad";
-          s.slotEl.style.display = "block";
-          s.slotEl.style.left = quadCoords[i].left;
-          s.slotEl.style.top = quadCoords[i].top;
-          s.slotEl.style.width = "50%";
-          s.slotEl.style.height = "50%";
+          this.applyStyleIfChanged(s.slotEl.style, "display", "block");
+          this.applyStyleIfChanged(s.slotEl.style, "left", quadCoords[i].left);
+          this.applyStyleIfChanged(s.slotEl.style, "top", quadCoords[i].top);
+          this.applyStyleIfChanged(s.slotEl.style, "width", "50%");
+          this.applyStyleIfChanged(s.slotEl.style, "height", "50%");
 
-          const legendH = this.updateViewportLegend(i, pe.character, dev, "quad");
+          const legendH = this.updateViewportLegend(i, pe.character, dev, "quad", now, overlayResized);
 
           if (this.isCollapsed) {
-            s.hud.rootEl.style.display = "none";
+            this.applyStyleIfChanged(s.hud.rootEl.style, "display", "none");
           } else {
-            s.hud.rootEl.style.display = "block";
-            s.hud.rootEl.style.transform = `translateX(-50%) scale(${scale.toFixed(3)})`;
-            s.hud.rootEl.style.bottom = legendH > 0 ? `${legendH + 6}px` : "8px";
+            this.applyStyleIfChanged(s.hud.rootEl.style, "display", "block");
+            this.applyStyleIfChanged(s.hud.rootEl.style, "transform", `translateX(-50%) scale(${scale.toFixed(3)})`);
+            this.applyStyleIfChanged(s.hud.rootEl.style, "bottom", legendH > 0 ? `${legendH + 6}px` : "8px");
             const displayName = pe.character.hasCustomName && pe.character.name ? pe.character.name : `Player ${pe.playerNumber}`;
             s.hud.update(pe.character, dt, `P${pe.playerNumber}: ${displayName}`, pe.color, true);
           }
         } else {
           // If only 3 players, Q3 is hidden so overview minimap is clean
-          s.slotEl.style.display = "none";
-          s.legendEl.classList.add("hidden");
+          this.applyStyleIfChanged(s.slotEl.style, "display", "none");
+          if (!s.legendEl.classList.contains("hidden")) {
+            s.legendEl.classList.add("hidden");
+          }
           this.lastLegendSignatures[i] = "";
+          this.lastLegendKey[i] = "";
           s.hud.reset();
         }
       }
 
       const p0 = activePlayerEntries[0];
       if (p0) {
-        this.syncMobileLegend(p0.character, p0.isKeyboard ? "keyboardMouse" : "gamepad");
+        this.syncMobileLegend(p0.character, p0.isKeyboard ? "keyboardMouse" : "gamepad", now);
       }
     }
   }

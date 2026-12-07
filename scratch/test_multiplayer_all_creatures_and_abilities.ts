@@ -6595,6 +6595,117 @@ async function runTest(): Promise<void> {
     );
   }
 
+  // 9AF. Physics & Network Jitter Prevention Guards
+  {
+    const { RemotePlayerNetReconciler } = await import("../src/network/reconcilers/RemotePlayerNetReconciler.js");
+    const { LocalPlayerNetReconciler } = await import("../src/network/reconcilers/LocalPlayerNetReconciler.js");
+    const { GameLoop } = await import("../src/engine/GameLoop.js");
+
+    // 9AF-1: Smooth interpDelayMs slewing prevents renderTime jumps when pingMs spikes
+    const mockInterpLoop = {
+      interpolator: {
+        interpDelayMs: 60,
+        pushSnapshot: () => {},
+      },
+    } as any;
+    const mockPingClient = { pingMs: 240 } as any;
+    RemotePlayerNetReconciler.pushInterpolatorSamples(
+      mockInterpLoop,
+      mockPingClient,
+      { seq: 1 } as any,
+      []
+    );
+    const delayAfter1Spike = mockInterpLoop.interpolator.interpDelayMs;
+    assert(
+      delayAfter1Spike > 60 && delayAfter1Spike <= 61.5,
+      `9AF-1: interpDelayMs slewed smoothly from 60ms -> ${delayAfter1Spike}ms on 240ms ping spike (step <= 1.5ms)`
+    );
+
+    // 9AF-2: LocalPlayerNetReconciler rejects 45ms hitch false-snap, ignores sub-0.025u idle drift, and protects coasting momentum
+    const idleChar = new Character({ id: "idle_9af", playerId: "idle_9af", x: 10.0, y: 10.0 });
+    idleChar.serverCharId = "idle_9af";
+    idleChar.isActivelyWalking = false;
+    (idleChar as any)._lastVoluntaryMoveTime = performance.now() - 2000;
+    const origDocument = (globalThis as any).document;
+    (globalThis as any).document = { hidden: false };
+    try {
+      const mockHitchLoop = {
+        playerManager: { players: new Map([["keyboard", { id: "keyboard", character: idleChar }]]) },
+        players: new Map([["keyboard", { id: "keyboard", character: idleChar }]]),
+        primaryCharacter: idleChar,
+        arena: sim.arena,
+        lastTime: performance.now() - 45,
+      } as any;
+
+      // Sub-0.025u quantization offset must not budge idle character
+      LocalPlayerNetReconciler.reconcileLocalCharacterPushes(
+        mockHitchLoop,
+        { clientId: "idle_9af", pingMs: 50 } as any,
+        [{ id: "idle_9af", x: 10.015, y: 10.015, z: 0, vx: 0, vy: 0, isGrounded: true } as any]
+      );
+      assert(
+        Math.abs(idleChar.position.x - 10.0) < 0.0001 && Math.abs(idleChar.position.y - 10.0) < 0.0001,
+        `9AF-2a: Ignored sub-0.025u idle quantization drift (pos=${idleChar.position.x.toFixed(4)}, ${idleChar.position.y.toFixed(4)})`
+      );
+
+      // 45ms frame hitch must NOT hard-snap to dist=0.8u (requires >= 250ms or hidden tab)
+      LocalPlayerNetReconciler.reconcileLocalCharacterPushes(
+        mockHitchLoop,
+        { clientId: "idle_9af", pingMs: 50 } as any,
+        [{ id: "idle_9af", x: 10.8, y: 10.0, z: 0, vx: 0, vy: 0, isGrounded: true } as any]
+      );
+      assert(
+        idleChar.position.x > 10.0 && idleChar.position.x < 10.5,
+        `9AF-2b: 45ms frame hitch used smooth blend instead of hard background snap (posX=${idleChar.position.x.toFixed(3)})`
+      );
+
+      // Coasting character after recent movement must not be yanked back
+      const coastChar = new Character({ id: "coast_9af", playerId: "coast_9af", x: 12.0, y: 10.0 });
+      coastChar.serverCharId = "coast_9af";
+      coastChar.velocity.x = 2.0;
+      (coastChar as any)._lastVoluntaryMoveTime = performance.now() - 350;
+      const mockCoastLoop = {
+        ...mockHitchLoop,
+        playerManager: { players: new Map([["keyboard", { id: "keyboard", character: coastChar }]]) },
+        players: new Map([["keyboard", { id: "keyboard", character: coastChar }]]),
+        primaryCharacter: coastChar,
+      } as any;
+      LocalPlayerNetReconciler.reconcileLocalCharacterPushes(
+        mockCoastLoop,
+        { clientId: "coast_9af", pingMs: 120 } as any,
+        [{ id: "coast_9af", x: 11.4, y: 10.0, z: 0, vx: 1.5, vy: 0, isGrounded: true } as any]
+      );
+      assert(
+        Math.abs(coastChar.position.x - 12.0) < 0.0001 && Math.abs(coastChar.velocity.x - 2.0) < 0.0001,
+        `9AF-2c: Coasting deceleration preserved without trailing server rollback (posX=${coastChar.position.x}, vx=${coastChar.velocity.x})`
+      );
+    } finally {
+      if (origDocument === undefined) {
+        delete (globalThis as any).document;
+      } else {
+        (globalThis as any).document = origDocument;
+      }
+    }
+
+    // 9AF-3: shouldSkipRemoteRenderOverride skips lagged overrides during active collision (<200ms) and resumes once clear
+    const nowCol = 5000;
+    const collidingRemote = new Character({ id: "col_rem", playerId: "col_rem", x: 8, y: 8 });
+    collidingRemote.lastCollisionTime = nowCol - 50;
+    const clearRemote = new Character({ id: "clr_rem", playerId: "clr_rem", x: 9, y: 8 });
+    clearRemote.lastCollisionTime = nowCol - 350;
+    const fakeLoop9af = {
+      players: new Map(),
+      baseCharacter: null,
+      allCharacters: [collidingRemote, clearRemote],
+    } as any;
+    const skipColliding = GameLoop.prototype.shouldSkipRemoteRenderOverride.call(fakeLoop9af, collidingRemote, nowCol);
+    const skipCleared = GameLoop.prototype.shouldSkipRemoteRenderOverride.call(fakeLoop9af, clearRemote, nowCol);
+    assert(
+      skipColliding === true && skipCleared === false,
+      `9AF-3: Skipped lagged override during active collision (${skipColliding}) and resumed after 200ms (${skipCleared})`
+    );
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();
