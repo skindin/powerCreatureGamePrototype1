@@ -14064,7 +14064,11 @@ function sweptCircleHit(x0, y0, z0, dx, dy, dz, cx, cy, cz, targetRadius, bullet
   }
   return null;
 }
+const bulletRgbCache = /* @__PURE__ */ new Map();
 function parseBulletRgb(colorStr) {
+  const cached = bulletRgbCache.get(colorStr);
+  if (cached) return cached;
+  let res = { r: 251, g: 191, b: 36 };
   if (colorStr.startsWith("#")) {
     let hex = colorStr.slice(1);
     if (hex.length === 3) {
@@ -14072,15 +14076,16 @@ function parseBulletRgb(colorStr) {
     }
     const val = parseInt(hex, 16);
     if (!isNaN(val)) {
-      return { r: val >> 16 & 255, g: val >> 8 & 255, b: val & 255 };
+      res = { r: val >> 16 & 255, g: val >> 8 & 255, b: val & 255 };
     }
   } else if (colorStr.startsWith("rgb")) {
     const match = colorStr.match(/\d+/g);
     if (match && match.length >= 3) {
-      return { r: parseInt(match[0], 10), g: parseInt(match[1], 10), b: parseInt(match[2], 10) };
+      res = { r: parseInt(match[0], 10), g: parseInt(match[1], 10), b: parseInt(match[2], 10) };
     }
   }
-  return { r: 251, g: 191, b: 36 };
+  bulletRgbCache.set(colorStr, res);
+  return res;
 }
 const _BulletManager = class _BulletManager {
   constructor() {
@@ -14473,9 +14478,19 @@ const _BulletManager = class _BulletManager {
       const stepDx = curX - prevX;
       const stepDy = curY - prevY;
       const stepDz = curZ - prevZ;
+      if (curX < -3 || curX > arena2.width + 3 || curY < -3 || curY > arena2.height + 3) {
+        break;
+      }
+      const segMinX = Math.min(prevX, curX) - 1e-3;
+      const segMaxX = Math.max(prevX, curX) + 1e-3;
+      const segMinY = Math.min(prevY, curY) - 1e-3;
+      const segMaxY = Math.max(prevY, curY) + 1e-3;
       let hitWall = false;
       let hitWallPos = null;
       for (const w of arena2.walls) {
+        if (w.x + w.width < segMinX || w.x > segMaxX || w.y + w.height < segMinY || w.y > segMaxY) {
+          continue;
+        }
         const wallHit = ElevationRaycaster.getRayWallEnterDistance(prevX, prevY, stepDx, stepDy, w);
         if (wallHit && wallHit.enterDist <= 1) {
           const tEnter = Math.max(0, wallHit.enterDist);
@@ -14625,6 +14640,9 @@ const _BulletManager = class _BulletManager {
     for (const b of this.bullets) {
       b.lifeTime += dt;
       if (b.lifeTime >= b.maxLifeTime) {
+        if (this.lingeringTrails.length >= 40) {
+          this.lingeringTrails.shift();
+        }
         this.lingeringTrails.push({
           color: b.color || "#f59e0b",
           points: [...b.trail, { x: b.x, y: b.y, z: b.z, alpha: 1 }]
@@ -14749,6 +14767,9 @@ const _BulletManager = class _BulletManager {
           ...b.trail,
           { x: hitX, y: hitY, z: hitZ, alpha: 1 }
         ];
+        if (this.lingeringTrails.length >= 40) {
+          this.lingeringTrails.shift();
+        }
         this.lingeringTrails.push({
           color: b.color || "#f59e0b",
           points: finalTrailPoints
@@ -14885,28 +14906,37 @@ const _BulletManager = class _BulletManager {
     if (this.bullets.length === 0 && this.lingeringTrails.length === 0) return;
     const useHover = viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both";
     const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;
-    const toScreen = (bx, by, bz) => ({
-      x: bx * ppu,
-      y: (by - bz * hoverScale) * ppu
-    });
     ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
     const drawStreak = (points, colorStr) => {
-      if (points.length < 2) return;
+      const len = points.length;
+      if (len < 2) return;
       const { r, g, b: colB } = parseBulletRgb(colorStr || "#fbbf24");
-      ctx.shadowColor = `rgba(${r}, ${g}, ${colB}, 0.6)`;
-      ctx.shadowBlur = 4;
-      ctx.lineCap = "round";
-      for (let i = 0; i < points.length - 1; i++) {
+      let maxAlpha = 0;
+      for (let i = 0; i < len; i++) {
+        if (points[i].alpha > maxAlpha) maxAlpha = points[i].alpha;
+      }
+      if (maxAlpha < 0.03) return;
+      ctx.strokeStyle = `rgba(${r}, ${g}, ${colB}, ${(0.18 * maxAlpha).toFixed(2)})`;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(points[0].x * ppu, (points[0].y - points[0].z * hoverScale) * ppu);
+      for (let i = 1; i < len; i++) {
+        const pt = points[i];
+        ctx.lineTo(pt.x * ppu, (pt.y - pt.z * hoverScale) * ppu);
+      }
+      ctx.stroke();
+      for (let i = 0; i < len - 1; i++) {
         const p1 = points[i];
         const p2 = points[i + 1];
-        const s1 = toScreen(p1.x, p1.y, p1.z);
-        const s2 = toScreen(p2.x, p2.y, p2.z);
         const trailAlpha = Math.max(0.01, Math.min(1, (p1.alpha + p2.alpha) * 0.5));
+        if (trailAlpha < 0.03) continue;
         ctx.strokeStyle = `rgba(${r}, ${g}, ${colB}, ${trailAlpha.toFixed(2)})`;
         ctx.lineWidth = Math.max(1.2, 2.5 * trailAlpha);
         ctx.beginPath();
-        ctx.moveTo(s1.x, s1.y);
-        ctx.lineTo(s2.x, s2.y);
+        ctx.moveTo(p1.x * ppu, (p1.y - p1.z * hoverScale) * ppu);
+        ctx.lineTo(p2.x * ppu, (p2.y - p2.z * hoverScale) * ppu);
         ctx.stroke();
       }
     };
@@ -14914,8 +14944,9 @@ const _BulletManager = class _BulletManager {
       drawStreak(lt.points, lt.color);
     }
     for (const b of this.bullets) {
-      const points = [...b.trail, { x: b.x, y: b.y, z: b.z, alpha: 1 }];
-      drawStreak(points, b.color);
+      b.trail.push({ x: b.x, y: b.y, z: b.z, alpha: 1 });
+      drawStreak(b.trail, b.color);
+      b.trail.pop();
     }
     ctx.restore();
   }

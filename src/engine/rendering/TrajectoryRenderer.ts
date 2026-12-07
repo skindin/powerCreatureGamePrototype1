@@ -996,20 +996,22 @@ export class TrajectoryRenderer {
       ctx.restore();
     }
 
-    // 2. Main elevated 3D bullet trajectory arc
+    // 2. Main elevated 3D bullet trajectory arc (crisp dark backing + foreground stroke, zero shadowBlur)
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(p0.x * ppu, (p0.y - p0.z * hoverScale) * ppu);
     for (let i = 1; i < pts.length; i++) {
       ctx.lineTo(pts[i].x * ppu, (pts[i].y - pts[i].z * hoverScale) * ppu);
     }
-    ctx.shadowColor = "rgba(0, 0, 0, 0.7)";
-    ctx.shadowBlur = 3;
+    ctx.lineCap = "round";
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+
     ctx.strokeStyle = color;
     ctx.globalAlpha = 0.65;
     ctx.lineWidth = 1.9;
-    ctx.lineCap = "round";
-    ctx.setLineDash([6, 4]);
     ctx.stroke();
     ctx.restore();
 

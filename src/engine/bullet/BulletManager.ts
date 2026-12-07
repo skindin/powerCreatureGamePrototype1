@@ -121,7 +121,13 @@ function sweptCircleHit(
  * bullet-to-character / bullet-to-object ray-swept collision, damage deduction,
  * shooter recoil kickback, target knockback momentum, and lingering vapor trails.
  */
+const bulletRgbCache = new Map<string, { r: number; g: number; b: number }>();
+
 function parseBulletRgb(colorStr: string): { r: number; g: number; b: number } {
+  const cached = bulletRgbCache.get(colorStr);
+  if (cached) return cached;
+
+  let res = { r: 251, g: 191, b: 36 };
   if (colorStr.startsWith("#")) {
     let hex = colorStr.slice(1);
     if (hex.length === 3) {
@@ -129,15 +135,16 @@ function parseBulletRgb(colorStr: string): { r: number; g: number; b: number } {
     }
     const val = parseInt(hex, 16);
     if (!isNaN(val)) {
-      return { r: (val >> 16) & 255, g: (val >> 8) & 255, b: val & 255 };
+      res = { r: (val >> 16) & 255, g: (val >> 8) & 255, b: val & 255 };
     }
   } else if (colorStr.startsWith("rgb")) {
     const match = colorStr.match(/\d+/g);
     if (match && match.length >= 3) {
-      return { r: parseInt(match[0], 10), g: parseInt(match[1], 10), b: parseInt(match[2], 10) };
+      res = { r: parseInt(match[0], 10), g: parseInt(match[1], 10), b: parseInt(match[2], 10) };
     }
   }
-  return { r: 251, g: 191, b: 36 };
+  bulletRgbCache.set(colorStr, res);
+  return res;
 }
 
 export class BulletManager {
@@ -619,10 +626,24 @@ export class BulletManager {
       const stepDy = curY - prevY;
       const stepDz = curZ - prevZ;
 
+      // Early exit if bullet trajectory already departed outer arena bounds
+      if (curX < -3 || curX > arena.width + 3 || curY < -3 || curY > arena.height + 3) {
+        break;
+      }
+
+      // Conservative AABB pre-filter before calling ray-wall intersection
+      const segMinX = Math.min(prevX, curX) - 0.001;
+      const segMaxX = Math.max(prevX, curX) + 0.001;
+      const segMinY = Math.min(prevY, curY) - 0.001;
+      const segMaxY = Math.max(prevY, curY) + 0.001;
+
       // Continuous swept check against walls (vertical faces & elevated roofs)
       let hitWall = false;
       let hitWallPos: { x: number; y: number; z: number } | null = null;
       for (const w of arena.walls) {
+        if (w.x + w.width < segMinX || w.x > segMaxX || w.y + w.height < segMinY || w.y > segMaxY) {
+          continue;
+        }
         const wallHit = ElevationRaycaster.getRayWallEnterDistance(prevX, prevY, stepDx, stepDy, w);
         if (wallHit && wallHit.enterDist <= 1) {
           const tEnter = Math.max(0, wallHit.enterDist);
@@ -788,6 +809,9 @@ export class BulletManager {
       b.lifeTime += dt;
       if (b.lifeTime >= b.maxLifeTime) {
         // Bullet expired from lifetime: keep its trail lingering all the way to its final point
+        if (this.lingeringTrails.length >= 40) {
+          this.lingeringTrails.shift();
+        }
         this.lingeringTrails.push({
           color: b.color || "#f59e0b",
           points: [...b.trail, { x: b.x, y: b.y, z: b.z, alpha: 1.0 }],
@@ -929,6 +953,9 @@ export class BulletManager {
           ...b.trail,
           { x: hitX, y: hitY, z: hitZ, alpha: 1.0 },
         ];
+        if (this.lingeringTrails.length >= 40) {
+          this.lingeringTrails.shift();
+        }
         this.lingeringTrails.push({
           color: b.color || "#f59e0b",
           points: finalTrailPoints,
@@ -1110,33 +1137,45 @@ export class BulletManager {
     const useHover = viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both";
     const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;
 
-    const toScreen = (bx: number, by: number, bz: number) => ({
-      x: bx * ppu,
-      y: (by - bz * hoverScale) * ppu,
-    });
-
     ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
 
     const drawStreak = (points: BulletTrailPoint[], colorStr: string) => {
-      if (points.length < 2) return;
+      const len = points.length;
+      if (len < 2) return;
       const { r, g, b: colB } = parseBulletRgb(colorStr || "#fbbf24");
-      ctx.shadowColor = `rgba(${r}, ${g}, ${colB}, 0.6)`;
-      ctx.shadowBlur = 4;
-      ctx.lineCap = "round";
 
-      for (let i = 0; i < points.length - 1; i++) {
+      let maxAlpha = 0;
+      for (let i = 0; i < len; i++) {
+        if (points[i].alpha > maxAlpha) maxAlpha = points[i].alpha;
+      }
+      if (maxAlpha < 0.03) return;
+
+      // 1. Single unblurred soft outer glow pass (replaces per-segment shadowBlur=4)
+      ctx.strokeStyle = `rgba(${r}, ${g}, ${colB}, ${(0.18 * maxAlpha).toFixed(2)})`;
+      ctx.lineWidth = 5.0;
+      ctx.beginPath();
+      ctx.moveTo(points[0].x * ppu, (points[0].y - points[0].z * hoverScale) * ppu);
+      for (let i = 1; i < len; i++) {
+        const pt = points[i];
+        ctx.lineTo(pt.x * ppu, (pt.y - pt.z * hoverScale) * ppu);
+      }
+      ctx.stroke();
+
+      // 2. Crisp tapered inner core segments without per-vertex object allocations
+      for (let i = 0; i < len - 1; i++) {
         const p1 = points[i];
         const p2 = points[i + 1];
-        const s1 = toScreen(p1.x, p1.y, p1.z);
-        const s2 = toScreen(p2.x, p2.y, p2.z);
-
         const trailAlpha = Math.max(0.01, Math.min(1.0, (p1.alpha + p2.alpha) * 0.5));
+        if (trailAlpha < 0.03) continue;
+
         ctx.strokeStyle = `rgba(${r}, ${g}, ${colB}, ${trailAlpha.toFixed(2)})`;
         ctx.lineWidth = Math.max(1.2, 2.5 * trailAlpha);
 
         ctx.beginPath();
-        ctx.moveTo(s1.x, s1.y);
-        ctx.lineTo(s2.x, s2.y);
+        ctx.moveTo(p1.x * ppu, (p1.y - p1.z * hoverScale) * ppu);
+        ctx.lineTo(p2.x * ppu, (p2.y - p2.z * hoverScale) * ppu);
         ctx.stroke();
       }
     };
@@ -1148,8 +1187,9 @@ export class BulletManager {
 
     // 2. Draw active flying bullet trails all the way to current bullet position
     for (const b of this.bullets) {
-      const points = [...b.trail, { x: b.x, y: b.y, z: b.z, alpha: 1.0 }];
-      drawStreak(points, b.color);
+      b.trail.push({ x: b.x, y: b.y, z: b.z, alpha: 1.0 });
+      drawStreak(b.trail, b.color);
+      b.trail.pop();
     }
 
     ctx.restore();

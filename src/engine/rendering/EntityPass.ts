@@ -260,16 +260,19 @@ export class EntityPass {
         ctx.stroke();
       }
 
-      // King of the Hill / Unlimited Consumable: radiant pulsating aura halo
+      // King of the Hill / Unlimited Consumable: radiant pulsating aura halo (two clean concentric translucent rings)
       if (obj.consumableModule?.unlimited) {
         const pulse = (Math.sin(performance.now() * 0.006) + 1) * 0.5;
+        const haloR = renderRadius + 4 + pulse * 2;
         ctx.save();
-        ctx.strokeStyle = `rgba(255, 20, 147, ${0.45 + pulse * 0.45})`;
-        ctx.lineWidth = 3.0;
-        ctx.shadowColor = "#ff1493";
-        ctx.shadowBlur = 10 + pulse * 6;
         ctx.beginPath();
-        ctx.arc(x, y, renderRadius + 4 + pulse * 2, 0, Math.PI * 2);
+        ctx.arc(x, y, haloR, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 20, 147, ${(0.18 + pulse * 0.15).toFixed(3)})`;
+        ctx.lineWidth = 7.0;
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(255, 20, 147, ${(0.45 + pulse * 0.45).toFixed(3)})`;
+        ctx.lineWidth = 3.0;
         ctx.stroke();
         ctx.restore();
       }
