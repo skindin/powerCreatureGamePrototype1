@@ -17,8 +17,8 @@
     <meta name="description" content="A top-down 2D action arena and interactive physics sandbox where creatures fight, sprint, climb, and throw dynamic freebodies across an arena with physical wall heights." />
     <meta property="og:title" content="Power Creature Game" />
     <meta property="og:description" content="A top-down 2D action arena and interactive physics sandbox where creatures fight, sprint, climb, and throw dynamic freebodies across an arena with physical wall heights." />
-    <script type="module" crossorigin src="/assets/index-CAs9e_gr.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DKyrbBqN.css">
+    <script type="module" crossorigin src="/assets/index-5C4Da_Ez.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-B4NGhqj3.css">
   </head>
   <body>
     <div id="app-layout">
@@ -98,6 +98,13 @@
         <span class="reload-text">Update Live</span>
       </button>
 
+      <!-- Floating Mobile Online Reconnect Button (immediately accessible in mobile/fullscreen Online mode) -->
+      <button id="mobile-reconnect-float-btn" class="mobile-reconnect-btn hidden" type="button" aria-label="Reconnect to Online Room" title="Reconnect to Online Room">
+        <span class="reconnect-dot"></span>
+        <span class="reconnect-icon">🔄</span>
+        <span id="mobile-reconnect-float-text" class="reconnect-text">Reconnect</span>
+      </button>
+
       <!-- Floating Fullscreen Button (Mobile Ratio & Small Screens) -->
       <button id="mobile-fullscreen-btn" class="mobile-fullscreen-btn" aria-label="Enter Fullscreen" title="Maximize Fullscreen">
         <span class="fs-icon">⛶</span>
@@ -173,6 +180,9 @@
                     <span>🌐 Online</span>
                   </button>
                 </div>
+                <button id="mobile-menu-reconnect-btn" class="mobile-menu-reconnect-btn hidden" type="button">
+                  🔄 Reconnect to Online Room
+                </button>
               </div>
 
               <div class="mobile-menu-section">
@@ -948,6 +958,7 @@
             <div id="online-connection-banner" class="online-connection-banner hidden" role="status" aria-live="polite">
               <span id="online-connection-banner-icon" class="connection-banner-icon">⚠️</span>
               <span id="online-connection-banner-text" class="connection-banner-text">Weak connection detected</span>
+              <button id="online-connection-banner-reconnect" class="connection-banner-reconnect hidden" type="button" title="Reconnect now">🔄 Reconnect</button>
               <button id="online-connection-banner-dismiss" class="connection-banner-dismiss hidden" type="button" title="Dismiss">✕</button>
             </div>
             <!-- Online Leaderboard HUD (Top-Left, strictly visible in Online Mode, top 10 players) -->

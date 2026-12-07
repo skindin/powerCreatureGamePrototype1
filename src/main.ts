@@ -619,7 +619,11 @@ async function bootstrap(): Promise<void> {
   const onlineLeaderboardBody = document.getElementById("online-leaderboard-body");
   const connectionBanner = document.getElementById("online-connection-banner");
   const connectionBannerText = document.getElementById("online-connection-banner-text");
+  const connectionBannerReconnect = document.getElementById("online-connection-banner-reconnect");
   const connectionBannerDismiss = document.getElementById("online-connection-banner-dismiss");
+  const mobileReconnectBtn = document.getElementById("mobile-reconnect-float-btn") as HTMLButtonElement | null;
+  const mobileReconnectBtnText = document.getElementById("mobile-reconnect-float-text");
+  const mobileMenuReconnectBtn = document.getElementById("mobile-menu-reconnect-btn") as HTMLButtonElement | null;
 
   if (restoredCustomHandle) {
     if (onlineNameDisplay) onlineNameDisplay.textContent = restoredCustomHandle;
@@ -645,7 +649,11 @@ async function bootstrap(): Promise<void> {
     leaderboardBody: onlineLeaderboardBody,
     connectionBanner,
     connectionBannerText,
+    connectionBannerReconnect,
     connectionBannerDismiss,
+    mobileReconnectBtn,
+    mobileReconnectBtnText,
+    mobileMenuReconnectBtn,
   });
   onlineSession.setGameLoop(gameLoop, character);
 
@@ -906,6 +914,7 @@ async function bootstrap(): Promise<void> {
 
       onlineSession.connect();
     }
+    onlineSession.refreshHud();
   };
 
   tabModeLocal?.addEventListener("click", () => setGameMode("local"));
@@ -1740,6 +1749,10 @@ async function bootstrap(): Promise<void> {
     if (e.target === mobileExpandedMenu) {
       setMobileMenuOpen(false);
     }
+  });
+
+  mobileMenuReconnectBtn?.addEventListener("click", () => {
+    setMobileMenuOpen(false);
   });
 
   mobileBtnCopyUrl?.addEventListener("click", () => {

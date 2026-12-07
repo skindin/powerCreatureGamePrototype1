@@ -34,7 +34,11 @@ export interface OnlineSessionDOMElements {
   leaderboardBody?: HTMLElement | null;
   connectionBanner?: HTMLElement | null;
   connectionBannerText?: HTMLElement | null;
+  connectionBannerReconnect?: HTMLElement | null;
   connectionBannerDismiss?: HTMLElement | null;
+  mobileReconnectBtn?: HTMLButtonElement | null;
+  mobileReconnectBtnText?: HTMLElement | null;
+  mobileMenuReconnectBtn?: HTMLButtonElement | null;
 }
 
 /**
@@ -66,6 +70,15 @@ export class OnlineSessionManager {
 
     this.dom.connectionBannerDismiss?.addEventListener("click", () => {
       this.client.clearKickNotice();
+    });
+    this.dom.connectionBannerReconnect?.addEventListener("click", () => {
+      this.reconnect();
+    });
+    this.dom.mobileReconnectBtn?.addEventListener("click", () => {
+      this.reconnect();
+    });
+    this.dom.mobileMenuReconnectBtn?.addEventListener("click", () => {
+      this.reconnect();
     });
 
     // Ensure prompt cleanup when closing the tab or navigating away
@@ -221,6 +234,19 @@ export class OnlineSessionManager {
     } else {
       this.connect();
     }
+  }
+
+  public reconnect(): void {
+    if (this.client.status === "connected" || this.client.status === "connecting") {
+      this.disconnect();
+    }
+    this.client.lastKickReason = null;
+    this.connect();
+    this.refreshHud();
+  }
+
+  public refreshHud(): void {
+    this.updateStatsUI(this.client.getStats());
   }
 
   /**

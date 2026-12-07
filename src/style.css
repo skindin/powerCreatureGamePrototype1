@@ -1243,8 +1243,32 @@ body.edit-mode #game-canvas {
   flex-shrink: 0;
 }
 
-.connection-banner-dismiss.hidden {
+.connection-banner-dismiss.hidden,
+.connection-banner-reconnect.hidden {
   display: none !important;
+}
+
+.connection-banner-reconnect {
+  background: rgba(56, 189, 248, 0.25);
+  border: 1px solid rgba(125, 211, 252, 0.75);
+  color: #f8fafc;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  min-height: 28px;
+  touch-action: manipulation;
+}
+
+.connection-banner-reconnect:hover {
+  background: rgba(56, 189, 248, 0.42);
+}
+
+.connection-banner-reconnect:active {
+  transform: scale(0.96);
 }
 
 /* Online Top-Left Kills Leaderboard HUD (Top 10 players) */
@@ -2706,6 +2730,40 @@ input[type="color"] {
   box-shadow: 0 2px 8px rgba(56, 189, 248, 0.35);
 }
 
+.mobile-menu-reconnect-btn {
+  margin-top: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.6);
+  background: rgba(14, 165, 233, 0.2);
+  color: #e0f2fe;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  touch-action: manipulation;
+}
+
+.mobile-menu-reconnect-btn.is-disconnected {
+  border-color: rgba(239, 68, 68, 0.85);
+  background: rgba(239, 68, 68, 0.25);
+  color: #fecaca;
+}
+
+.mobile-menu-reconnect-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.mobile-menu-reconnect-btn.hidden {
+  display: none !important;
+}
+
 .mobile-public-card {
   display: flex;
   flex-direction: column;
@@ -3807,7 +3865,8 @@ body.fullscreen-active .deploy-toast-notification {
        (max-width: 1000px) and (max-height: 600px),
        (max-height: 520px),
        (max-width: 768px) {
-  .mobile-reload-btn:not(.hidden) {
+  .mobile-reload-btn:not(.hidden),
+  .mobile-reconnect-btn:not(.hidden) {
     display: flex !important;
   }
 
@@ -3875,12 +3934,88 @@ body.fullscreen-active .deploy-toast-notification {
   }
 }
 
-/* Fullscreen support: ensure mobile-reload-btn is visible if not hidden */
+/* Fullscreen support: ensure mobile-reload-btn & mobile-reconnect-btn are visible if not hidden */
 :fullscreen .mobile-reload-btn:not(.hidden),
 :-webkit-full-screen .mobile-reload-btn:not(.hidden),
 html.fullscreen-active .mobile-reload-btn:not(.hidden),
-body.fullscreen-active .mobile-reload-btn:not(.hidden) {
+body.fullscreen-active .mobile-reload-btn:not(.hidden),
+:fullscreen .mobile-reconnect-btn:not(.hidden),
+:-webkit-full-screen .mobile-reconnect-btn:not(.hidden),
+html.fullscreen-active .mobile-reconnect-btn:not(.hidden),
+body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   display: flex !important;
+}
+
+/* Floating Mobile Online Reconnect Button */
+.mobile-reconnect-btn {
+  display: none;
+  position: fixed;
+  top: max(62px, calc(env(safe-area-inset-top) + 52px));
+  right: max(14px, env(safe-area-inset-right));
+  height: 44px;
+  padding: 0 14px;
+  gap: 8px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1.5px solid rgba(56, 189, 248, 0.75);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.7), 0 0 14px rgba(56, 189, 248, 0.35);
+  cursor: pointer;
+  z-index: 100000;
+  align-items: center;
+  justify-content: center;
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.mobile-reconnect-btn.hidden {
+  display: none !important;
+}
+
+.mobile-reconnect-btn .reconnect-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 8px #38bdf8;
+  flex-shrink: 0;
+}
+
+.mobile-reconnect-btn.is-disconnected {
+  border-color: #ef4444;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.75), 0 0 18px rgba(239, 68, 68, 0.5);
+}
+
+.mobile-reconnect-btn.is-disconnected .reconnect-dot {
+  background: #ef4444;
+  box-shadow: 0 0 8px #ef4444;
+}
+
+.mobile-reconnect-btn.is-poor {
+  border-color: #f59e0b;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.75), 0 0 16px rgba(245, 158, 11, 0.45);
+}
+
+.mobile-reconnect-btn.is-poor .reconnect-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 8px #f59e0b;
+}
+
+.mobile-reconnect-btn.is-connecting {
+  opacity: 0.78;
+  cursor: wait;
+}
+
+.mobile-reconnect-btn:active {
+  transform: scale(0.96);
 }
 
 @keyframes toastSlideDown {

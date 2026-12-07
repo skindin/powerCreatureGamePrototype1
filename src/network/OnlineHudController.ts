@@ -74,14 +74,25 @@ export class OnlineHudController {
       dom.persistentPingHud.classList.remove("hidden");
     }
 
+    const isOnlineMode = Boolean(gameLoop && gameLoop.activeMode === "online");
+    const isDegradedOffline = stats.status === "disconnected" || stats.status === "error";
+
     if (dom.connectionBanner) {
       const textEl = dom.connectionBannerText || dom.connectionBanner.querySelector(".connection-banner-text");
+      const reconnectEl = dom.connectionBannerReconnect || dom.connectionBanner.querySelector(".connection-banner-reconnect");
       const dismissEl = dom.connectionBannerDismiss || dom.connectionBanner.querySelector(".connection-banner-dismiss");
-      if (stats.status !== "connected" && stats.lastKickReason) {
+      if (isOnlineMode && isDegradedOffline) {
         dom.connectionBanner.className = "online-connection-banner kicked";
-        if (textEl) textEl.textContent = stats.lastKickReason;
+        if (textEl) {
+          textEl.textContent = stats.lastKickReason || "Disconnected from online room";
+        }
+        reconnectEl?.classList.remove("hidden");
         dismissEl?.classList.remove("hidden");
-      } else if (stats.status === "connected" && stats.connectionQuality !== "good") {
+      } else if (isOnlineMode && stats.status === "connecting") {
+        dom.connectionBanner.className = "online-connection-banner hidden";
+        reconnectEl?.classList.add("hidden");
+        dismissEl?.classList.add("hidden");
+      } else if (isOnlineMode && stats.status === "connected" && stats.connectionQuality !== "good") {
         dom.connectionBanner.className = `online-connection-banner ${stats.connectionQuality}`;
         if (textEl) {
           textEl.textContent =
@@ -90,10 +101,68 @@ export class OnlineHudController {
               ? `Critical connection (${stats.pingMs} ms) — may disconnect soon`
               : `Unstable connection (${stats.pingMs} ms)`);
         }
+        if (stats.connectionQuality === "critical") {
+          reconnectEl?.classList.remove("hidden");
+        } else {
+          reconnectEl?.classList.add("hidden");
+        }
         dismissEl?.classList.add("hidden");
+      } else if (stats.lastKickReason) {
+        dom.connectionBanner.className = "online-connection-banner kicked";
+        if (textEl) textEl.textContent = stats.lastKickReason;
+        reconnectEl?.classList.remove("hidden");
+        dismissEl?.classList.remove("hidden");
       } else {
         dom.connectionBanner.className = "online-connection-banner hidden";
+        reconnectEl?.classList.add("hidden");
         dismissEl?.classList.add("hidden");
+      }
+    }
+
+    if (dom.mobileReconnectBtn) {
+      const shouldShowFloatReconnect =
+        isOnlineMode &&
+        (isDegradedOffline || stats.status === "connecting" || stats.connectionQuality !== "good");
+      dom.mobileReconnectBtn.classList.remove("is-disconnected", "is-connecting", "is-poor");
+      if (shouldShowFloatReconnect) {
+        dom.mobileReconnectBtn.classList.remove("hidden");
+        if (stats.status === "connecting") {
+          dom.mobileReconnectBtn.classList.add("is-connecting");
+          dom.mobileReconnectBtn.disabled = true;
+          if (dom.mobileReconnectBtnText) dom.mobileReconnectBtnText.textContent = "Connecting…";
+        } else if (isDegradedOffline) {
+          dom.mobileReconnectBtn.classList.add("is-disconnected");
+          dom.mobileReconnectBtn.disabled = false;
+          if (dom.mobileReconnectBtnText) dom.mobileReconnectBtnText.textContent = "Reconnect";
+        } else {
+          dom.mobileReconnectBtn.classList.add("is-poor");
+          dom.mobileReconnectBtn.disabled = false;
+          if (dom.mobileReconnectBtnText) dom.mobileReconnectBtnText.textContent = "Reconnect";
+        }
+      } else {
+        dom.mobileReconnectBtn.classList.add("hidden");
+        dom.mobileReconnectBtn.disabled = false;
+      }
+    }
+
+    if (dom.mobileMenuReconnectBtn) {
+      dom.mobileMenuReconnectBtn.classList.remove("is-disconnected");
+      if (isOnlineMode) {
+        dom.mobileMenuReconnectBtn.classList.remove("hidden");
+        if (stats.status === "connecting") {
+          dom.mobileMenuReconnectBtn.disabled = true;
+          dom.mobileMenuReconnectBtn.textContent = "⏳ Connecting…";
+        } else if (isDegradedOffline) {
+          dom.mobileMenuReconnectBtn.classList.add("is-disconnected");
+          dom.mobileMenuReconnectBtn.disabled = false;
+          dom.mobileMenuReconnectBtn.textContent = "🔄 Reconnect to Online Room";
+        } else {
+          dom.mobileMenuReconnectBtn.disabled = false;
+          dom.mobileMenuReconnectBtn.textContent = "🔄 Reconnect Connection";
+        }
+      } else {
+        dom.mobileMenuReconnectBtn.classList.add("hidden");
+        dom.mobileMenuReconnectBtn.disabled = false;
       }
     }
     if (dom.leaderboardHud) {
