@@ -32,6 +32,9 @@ export interface OnlineSessionDOMElements {
   persistentPingVal?: HTMLElement | null;
   leaderboardHud?: HTMLElement | null;
   leaderboardBody?: HTMLElement | null;
+  connectionBanner?: HTMLElement | null;
+  connectionBannerText?: HTMLElement | null;
+  connectionBannerDismiss?: HTMLElement | null;
 }
 
 /**
@@ -60,6 +63,10 @@ export class OnlineSessionManager {
     this.client = client;
     this.dom = dom;
     this.bindClientCallbacks();
+
+    this.dom.connectionBannerDismiss?.addEventListener("click", () => {
+      this.client.clearKickNotice();
+    });
 
     // Ensure prompt cleanup when closing the tab or navigating away
     window.addEventListener("beforeunload", () => {
@@ -384,6 +391,33 @@ export class OnlineSessionManager {
 
     this.client.onStatsChange = (stats: OnlineRoomStats) => {
       this.updateStatsUI(stats);
+    };
+
+    this.client.onKicked = () => {
+      this.spawnAlignedPlayerIds.clear();
+      this.processedDeathRespawnEventIds.clear();
+      this.processedGrappleEventIds.clear();
+      this.latestGrappleSeqByGrappler.clear();
+      if (this.gameLoop) {
+        (this.gameLoop as any)._authoritativeGrappleEvents?.clear?.();
+        (this.gameLoop as any)._currentSnapshotSeq = 0;
+        if (this.gameLoop.playerManager) {
+          this.gameLoop.playerManager.isOnlineMode = false;
+        }
+        for (const ch of this.gameLoop.allCharacters) {
+          (ch as any)._isInOnlineMode = false;
+          (ch as any).awaitingServerSpawnConfirm = false;
+          if (ch.healthModule && !(ch as any).isRemotePlayer) {
+            ch.healthModule.isServerAuthoritativeOnly = false;
+          }
+        }
+        for (const obj of this.gameLoop.objects) {
+          (obj as any)._isInOnlineMode = false;
+          if (obj.healthModule) {
+            obj.healthModule.isServerAuthoritativeOnly = false;
+          }
+        }
+      }
     };
 
     this.client.onJoined = (info) => {

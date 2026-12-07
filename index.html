@@ -943,6 +943,12 @@
               <span class="ping-signal-icon">📶</span>
               <span id="persistent-ping-val">-- ms</span>
             </div>
+            <!-- Connection Quality Warning / Kicked Banner -->
+            <div id="online-connection-banner" class="online-connection-banner hidden" role="status" aria-live="polite">
+              <span id="online-connection-banner-icon" class="connection-banner-icon">⚠️</span>
+              <span id="online-connection-banner-text" class="connection-banner-text">Weak connection detected</span>
+              <button id="online-connection-banner-dismiss" class="connection-banner-dismiss hidden" type="button" title="Dismiss">✕</button>
+            </div>
             <!-- Online Leaderboard HUD (Top-Left, strictly visible in Online Mode, top 10 players) -->
             <div id="online-leaderboard-hud" class="online-leaderboard-hud hidden" aria-label="Online Kills Leaderboard">
               <div class="leaderboard-header">

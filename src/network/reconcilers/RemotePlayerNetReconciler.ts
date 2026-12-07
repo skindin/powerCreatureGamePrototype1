@@ -279,6 +279,26 @@ export class RemotePlayerNetReconciler {
     } else if (c.isDying !== undefined) {
       remChar.isDying = Boolean(c.isDying);
     }
+
+    // Immediate cold-buffer position fallback so newly joined or lag-stalled remote players
+    // always reflect authoritative coordinates even before 2 interpolator samples accumulate
+    if (
+      !c.isDying &&
+      c.x !== undefined &&
+      c.y !== undefined &&
+      !remChar.isHeld &&
+      !(remChar as any).telekinesedBy &&
+      !gameLoop.interpolator?.getInterpolatedState?.(remChar.playerId)
+    ) {
+      remChar.position.x = c.x;
+      remChar.position.y = c.y;
+      remChar.position.z = c.z ?? remChar.position.z;
+      if (c.vx !== undefined) remChar.velocity.x = c.vx;
+      if (c.vy !== undefined) remChar.velocity.y = c.vy;
+      if (remChar.hasVerticalVelocity && c.vz !== undefined) remChar.verticalVelocity = c.vz;
+      if (c.surfaceZ !== undefined) remChar.supportingSurfaceHeight = c.surfaceZ;
+      if (c.facingAngle !== undefined) remChar.facingAngle = c.facingAngle;
+    }
     if (c.locomotionMode) {
       remChar.locomotionMode = c.locomotionMode;
     }

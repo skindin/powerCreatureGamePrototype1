@@ -469,15 +469,21 @@ export class GameLoop {
         if (char.isDummy || char.characterModule?.role === "dummy") continue;
         const isLocalChar = Array.from(this.playerManager.players.values()).some((p) => p.character === char);
         if (isLocalChar && !this.splitClientSimsEnabled) continue;
-        const interp = this.interpolator.getInterpolatedState(char.playerId, now, rttMs);
+        const interp =
+          this.interpolator.getInterpolatedState(char.playerId, now, rttMs) ??
+          (char.serverCharId ? this.interpolator.getInterpolatedState(char.serverCharId, now, rttMs) : null);
         if (interp) {
-          remoteOverrides.set(char.playerId, {
+          const ovr = {
             x: interp.x,
             y: interp.y,
             z: interp.z,
             facingAngle: interp.facingAngle,
             isClimbing: interp.isClimbing,
-          });
+          };
+          remoteOverrides.set(char.playerId, ovr);
+          if (char.serverCharId && char.serverCharId !== char.playerId) {
+            remoteOverrides.set(char.serverCharId, ovr);
+          }
         }
       }
 
@@ -492,7 +498,8 @@ export class GameLoop {
         targetGrabEntities,
         this.devPanel.isEditMode,
         this.inputManager.hoverEntity,
-        this.inputManager.selectedCanvasEntity
+        this.inputManager.selectedCanvasEntity,
+        this.allCharacters
       );
 
       // Keyboard viewport was already set at start of frame for 0-lag cursor sync
@@ -511,15 +518,21 @@ export class GameLoop {
         if (char.isDummy || char.characterModule?.role === "dummy") continue;
         const isLocalChar = Array.from(this.playerManager.players.values()).some((p) => p.character === char);
         if (isLocalChar) continue;
-        const interp = this.interpolator.getInterpolatedState(char.playerId, now, rttMs);
+        const interp =
+          this.interpolator.getInterpolatedState(char.playerId, now, rttMs) ??
+          (char.serverCharId ? this.interpolator.getInterpolatedState(char.serverCharId, now, rttMs) : null);
         if (interp) {
-          remoteOverrides.set(char.playerId, {
+          const ovr = {
             x: interp.x,
             y: interp.y,
             z: interp.z,
             facingAngle: interp.facingAngle,
             isClimbing: interp.isClimbing,
-          });
+          };
+          remoteOverrides.set(char.playerId, ovr);
+          if (char.serverCharId && char.serverCharId !== char.playerId) {
+            remoteOverrides.set(char.serverCharId, ovr);
+          }
         }
       }
 

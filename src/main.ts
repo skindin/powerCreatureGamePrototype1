@@ -615,6 +615,9 @@ async function bootstrap(): Promise<void> {
   const persistentPingVal = document.getElementById("persistent-ping-val");
   const onlineLeaderboardHud = document.getElementById("online-leaderboard-hud");
   const onlineLeaderboardBody = document.getElementById("online-leaderboard-body");
+  const connectionBanner = document.getElementById("online-connection-banner");
+  const connectionBannerText = document.getElementById("online-connection-banner-text");
+  const connectionBannerDismiss = document.getElementById("online-connection-banner-dismiss");
 
   if (restoredCustomHandle) {
     if (onlineNameDisplay) onlineNameDisplay.textContent = restoredCustomHandle;
@@ -638,6 +641,9 @@ async function bootstrap(): Promise<void> {
     persistentPingVal,
     leaderboardHud: onlineLeaderboardHud,
     leaderboardBody: onlineLeaderboardBody,
+    connectionBanner,
+    connectionBannerText,
+    connectionBannerDismiss,
   });
   onlineSession.setGameLoop(gameLoop, character);
 

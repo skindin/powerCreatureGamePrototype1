@@ -5296,6 +5296,274 @@ async function runTest(): Promise<void> {
     }
   }
 
+  // 9Y. Split-Screen Remote Player Visibility Consistency, Authoritative RTT, Weak-Connection Warning & Server Auto-Kick
+  {
+    const { Renderer } = await import("../src/engine/Renderer.js");
+
+    // 9Y-1: Split-screen (2P & 3P quadrants) renders remote online players consistently, and cold-buffer sync updates position immediately
+    {
+      const noopGrad = () => ({ addColorStop: () => {} });
+      const fakeCtx = new Proxy(
+        {
+          canvas: { width: 1200, height: 800 },
+          measureText: (txt: string) => ({ width: (txt?.length || 1) * 7 }),
+          createLinearGradient: noopGrad,
+          createRadialGradient: noopGrad,
+        } as any,
+        {
+          get(target, prop) {
+            if (prop in target) return target[prop];
+            return () => {};
+          },
+          set(target, prop, value) {
+            target[prop] = value;
+            return true;
+          },
+        }
+      ) as CanvasRenderingContext2D;
+
+      const renderer = new Renderer(fakeCtx);
+      const localP1 = new Character({ id: "p1", playerId: "keyboard", playerNumber: 1, x: 5, y: 5 });
+      const localP2 = new Character({ id: "p2", playerId: "gamepad-0", playerNumber: 2, x: 7, y: 5 });
+      const localP3 = new Character({ id: "p3", playerId: "gamepad-1", playerNumber: 3, x: 9, y: 5 });
+      const remotePhone = new Character({
+        id: "client_phone_1",
+        playerId: "client_phone_1",
+        playerNumber: 4,
+        x: 11,
+        y: 6,
+        controllerType: "remote",
+        role: "remote_player",
+      });
+      (remotePhone as any).isRemotePlayer = true;
+      remotePhone.serverCharId = "client_phone_1";
+
+      const seenSceneCharCounts: Character[][] = [];
+      let waitingQuadrantChars: Character[] = [];
+      const origRenderScene = (renderer as any).renderArenaScene.bind(renderer);
+      (renderer as any).renderArenaScene = function (...args: any[]) {
+        seenSceneCharCounts.push([...args[1]]);
+        return origRenderScene.apply(this, args);
+      };
+      (renderer as any).drawViewportHeader = () => {};
+      (renderer as any).renderWaitingQuadrant = (_arena: any, _vp: any, chars: Character[]) => {
+        waitingQuadrantChars = [...chars];
+      };
+
+      // Mock drawFloorGrid/WallRoofPass/etc. or intercept before draw? origRenderScene runs cleanly with Proxy ctx!
+      const view1 = { playerNumber: 1, playerName: "P1", playerColor: "#f59e0b", isKeyboard: true, character: localP1 };
+      const view2 = { playerNumber: 2, playerName: "P2", playerColor: "#06b6d4", isKeyboard: false, character: localP2 };
+      const view3 = { playerNumber: 3, playerName: "P3", playerColor: "#a855f7", isKeyboard: false, character: localP3 };
+      const remoteOvr = new Map([[remotePhone.playerId, { x: 11.5, y: 6.2, z: 0, facingAngle: 0, isClimbing: false }]]);
+
+      renderer.renderSplitScreen(
+        sim.arena,
+        [view1, view2],
+        [],
+        null,
+        remoteOvr,
+        undefined,
+        false,
+        null,
+        null,
+        [localP1, localP2, remotePhone]
+      );
+      assert(
+        seenSceneCharCounts.length === 2 &&
+          seenSceneCharCounts.every((chars) => chars.includes(remotePhone) && chars.includes(localP1) && chars.includes(localP2)),
+        "9Y-1a: 2-player split-screen passed remote phone player to BOTH viewports"
+      );
+
+      seenSceneCharCounts.length = 0;
+      renderer.renderSplitScreen(
+        sim.arena,
+        [view1, view2, view3],
+        [],
+        null,
+        remoteOvr,
+        undefined,
+        false,
+        null,
+        null,
+        [localP1, localP2, localP3, remotePhone]
+      );
+      assert(
+        seenSceneCharCounts.length === 3 &&
+          seenSceneCharCounts.every((chars) => chars.includes(remotePhone)) &&
+          waitingQuadrantChars.includes(remotePhone),
+        "9Y-1b: 3-player quadrant split-screen passed remote phone player to all 3 viewports and waiting minimap"
+      );
+
+      // Cold-buffer fallback in RemotePlayerNetReconciler.syncRemoteCharacterState
+      const coldPm = new PlayerManager({
+        arena: sim.arena,
+        inputManager: { isKeyboardActive: false, isTouchActive: false } as any,
+        character: localP1,
+      });
+      const { RemoteEntityInterpolator } = await import("../src/engine/physics/RemoteEntityInterpolator.js");
+      const coldLoop: any = {
+        arena: sim.arena,
+        playerManager: coldPm,
+        interpolator: new RemoteEntityInterpolator(),
+        players: coldPm.players,
+        objects: [],
+        get allCharacters() {
+          return coldPm.allCharacters;
+        },
+      };
+      RemotePlayerNetReconciler.syncRemoteCharacterState(coldLoop, {
+        id: "client_phone_cold",
+        x: 12,
+        y: 12,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        facingAngle: 0,
+      } as any);
+      RemotePlayerNetReconciler.syncRemoteCharacterState(coldLoop, {
+        id: "client_phone_cold",
+        x: 15.25,
+        y: 13.75,
+        z: 1.0,
+        vx: 4.0,
+        vy: 1.5,
+        facingAngle: 0.4,
+      } as any);
+      const syncedColdChar = coldPm.remotePlayers.get("client_phone_cold")!;
+      assert(
+        Math.abs(syncedColdChar.position.x - 15.25) < 0.01 &&
+          Math.abs(syncedColdChar.position.y - 13.75) < 0.01 &&
+          Math.abs(syncedColdChar.position.z - 1.0) < 0.01,
+        `9Y-1c: Cold interpolator buffer updated remote player position immediately (${syncedColdChar.position.x.toFixed(2)}, ${syncedColdChar.position.y.toFixed(2)}, z=${syncedColdChar.position.z.toFixed(2)})`
+      );
+    }
+
+    // 9Y-2: Server RTT measurement ignores cross-clock clientTimestamp and uses server_ping -> server_pong
+    const srvClientB = roomManager.clients.get(clientB.clientId!)!;
+    {
+      srvClientB.lastPingMs = 0;
+      srvClientB.smoothedPingMs = 0;
+      srvClientB.pendingServerPingId = null;
+      srvClientB.pendingServerPingSentAt = null;
+      (clientB as any).ws.send(JSON.stringify({ type: "ping", clientTimestamp: 12345 }));
+      await wait(60);
+      assert(
+        srvClientB.smoothedPingMs < 1000,
+        `9Y-2a: Client ping with mismatched clock timestamp did not corrupt server RTT (smoothedPingMs=${srvClientB.smoothedPingMs})`
+      );
+
+      roomManager.evaluateClientConnections(Date.now());
+      await waitUntil(() => srvClientB.pendingServerPingId === null && srvClientB.smoothedPingMs > 0, 1000, "server_ping/server_pong RTT probe");
+      assert(
+        srvClientB.smoothedPingMs > 0 && srvClientB.smoothedPingMs < 250,
+        `9Y-2b: Server server_ping -> server_pong measured valid RTT (${srvClientB.smoothedPingMs} ms)`
+      );
+    }
+
+    // 9Y-3: Poor connection triggers warning banner state on client and recovers cleanly when connection improves
+    const savedHealthCfg = { ...roomManager.connectionHealthConfig };
+    {
+      roomManager.connectionHealthConfig = {
+        ...savedHealthCfg,
+        warnPingMs: 120,
+        kickPingMs: 350,
+        warnSilenceMs: 2500,
+        kickSilenceMs: 6000,
+        kickGraceMs: 450,
+      };
+      const t0 = Date.now();
+      srvClientB.lastSeen = t0;
+      srvClientB.smoothedPingMs = 210;
+      srvClientB.lastPingMs = 210;
+      srvClientB.pendingServerPingSentAt = null;
+      roomManager.evaluateClientConnections(t0);
+
+      await waitUntil(
+        () => clientB.connectionQuality === "poor" && Boolean(clientB.connectionWarningReason),
+        1000,
+        "9Y-3a: Client B received poor-connection warning"
+      );
+      assert(
+        clientB.status === "connected" &&
+          clientB.connectionQuality === "poor" &&
+          roomManager.clients.has(clientB.clientId!),
+        `9Y-3a: Poor connection warned Client B ("${clientB.connectionWarningReason}") without kicking`
+      );
+
+      // Connection recovers
+      srvClientB.smoothedPingMs = 25;
+      srvClientB.lastPingMs = 25;
+      srvClientB.lastSeen = Date.now();
+      roomManager.evaluateClientConnections(Date.now());
+      await waitUntil(
+        () => clientB.connectionQuality === "good" && clientB.connectionWarningReason === null,
+        1000,
+        "9Y-3b: Client B connection quality recovered to good"
+      );
+      assert(
+        clientB.connectionQuality === "good",
+        "9Y-3b: Client B recovered from poor warning back to good"
+      );
+    }
+
+    // 9Y-4: Critical connection shows countdown warning and then kicks client & evicts character from all views
+    {
+      const kickedClientBId = clientB.clientId!;
+      let kickedInfo: { code: string; reason: string; pingMs: number } | null = null;
+      let leftIdsOnA: string[] = [];
+      clientB.onKicked = (info) => { kickedInfo = info; };
+      const prevOnLeft = clientA.onPlayerLeft;
+      clientA.onPlayerLeft = (cid) => {
+        leftIdsOnA.push(cid);
+        prevOnLeft?.(cid);
+      };
+
+      const tCrit = Date.now();
+      srvClientB.lastSeen = tCrit;
+      srvClientB.smoothedPingMs = 520;
+      srvClientB.lastPingMs = 520;
+      srvClientB.pendingServerPingSentAt = null;
+      srvClientB.criticalSinceMs = null;
+
+      // 1st critical evaluation starts grace period & warns client with countdown
+      roomManager.evaluateClientConnections(tCrit);
+      await waitUntil(
+        () => clientB.connectionQuality === "critical" && (clientB.kickCountdownMs ?? 0) > 0,
+        1000,
+        "9Y-4a: Client B received critical warning with kick countdown"
+      );
+      assert(
+        clientB.connectionQuality === "critical" && roomManager.clients.has(kickedClientBId),
+        `9Y-4a: Critical warning active before grace expires ("${clientB.connectionWarningReason}")`
+      );
+
+      // Re-apply simulated high lag right before grace expires & trigger kick check
+      srvClientB.lastSeen = tCrit + 550;
+      srvClientB.smoothedPingMs = 520;
+      srvClientB.lastPingMs = 520;
+      roomManager.evaluateClientConnections(tCrit + 550);
+
+      await waitUntil(
+        () =>
+          kickedInfo !== null &&
+          clientB.status === "disconnected" &&
+          !sim.characters.has(kickedClientBId) &&
+          leftIdsOnA.some((id) => id === kickedClientBId || id.startsWith(`${kickedClientBId}:`)),
+        1500,
+        "9Y-4b: Server kicked degraded Client B, notified client with reason, and evicted character from room"
+      );
+      assert(
+        (kickedInfo as any)?.code === "poor_connection" &&
+          Boolean(clientB.lastKickReason) &&
+          !roomManager.clients.has(kickedClientBId) &&
+          !sim.characters.has(kickedClientBId),
+        `9Y-4b: Server evicted degraded Client B cleanly (reason="${(kickedInfo as any)?.reason}")`
+      );
+
+      roomManager.connectionHealthConfig = savedHealthCfg;
+    }
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

@@ -36100,7 +36100,18 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     __publicField(this, "clients", /* @__PURE__ */ new Map());
     __publicField(this, "isRunning", false);
     __publicField(this, "currentWorldConfig", null);
+    __publicField(this, "connectionHealthConfig", {
+      warnPingMs: 250,
+      kickPingMs: 600,
+      warnSilenceMs: 1500,
+      kickSilenceMs: 4500,
+      warnBackpressureBytes: 256 * 1024,
+      kickBackpressureBytes: 1024 * 1024,
+      kickGraceMs: 6e3,
+      snapshotBackpressureLimitBytes: 64 * 1024
+    });
     __publicField(this, "needsMapReload", false);
+    __publicField(this, "serverPingSeq", 0);
     __publicField(this, "loopInterval", null);
     __publicField(this, "heartbeatInterval", null);
     __publicField(this, "lastTimeHr", process.hrtime.bigint());
@@ -36225,24 +36236,144 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     }
   }
   /**
-   * Drops dead / silent clients whose connection was abruptly terminated
-   * without a clean WebSocket close frame (e.g. WiFi cut, laptop sleep, crashed tab).
+   * Evaluates each client's connection health (server-measured RTT, silence, send backpressure),
+   * sends quality warnings / kick countdown notices, and evicts severely degraded or silent sockets.
    */
   checkClientLiveness() {
-    const now = Date.now();
-    const TIMEOUT_MS = 3500;
+    this.evaluateClientConnections(Date.now());
+  }
+  evaluateClientConnections(now = Date.now()) {
+    const cfg = this.connectionHealthConfig;
     for (const [clientId, client] of Array.from(this.clients.entries())) {
-      if (now - client.lastSeen > TIMEOUT_MS) {
-        console.warn(
-          `⚠️ [UniversalRoom] Connection lost for client ${clientId} (silent for ${now - client.lastSeen}ms). Evicting character immediately.`
+      const silenceMs = now - client.lastSeen;
+      const inFlightPingMs = client.pendingServerPingSentAt !== null ? Math.max(0, now - client.pendingServerPingSentAt) : 0;
+      const measuredPingMs = client.smoothedPingMs || client.lastPingMs || 0;
+      const effectivePingMs = Math.max(measuredPingMs, inFlightPingMs > 300 ? inFlightPingMs : 0);
+      const bufferedBytes = client.ws.bufferedAmount || 0;
+      if (silenceMs > cfg.kickSilenceMs) {
+        this.kickClientForPoorConnection(
+          clientId,
+          "timeout",
+          `Connection lost (no response for ${(silenceMs / 1e3).toFixed(1)}s).`,
+          Math.round(effectivePingMs)
         );
+        continue;
+      }
+      const criticalSilenceThreshold = Math.min(Math.max(cfg.warnSilenceMs + 250, cfg.kickSilenceMs - 500), cfg.warnSilenceMs * 1.8);
+      const isCritical = effectivePingMs >= cfg.kickPingMs || bufferedBytes >= cfg.kickBackpressureBytes || silenceMs >= criticalSilenceThreshold;
+      let nextQuality = "good";
+      let reason = null;
+      let kickInMs = null;
+      if (isCritical) {
+        if (client.criticalSinceMs === null) {
+          client.criticalSinceMs = now;
+        }
+        kickInMs = Math.max(0, cfg.kickGraceMs - (now - client.criticalSinceMs));
+        if (kickInMs <= 0) {
+          const pingLabel = effectivePingMs > 0 ? `${Math.round(effectivePingMs)} ms ping` : "severe lag";
+          this.kickClientForPoorConnection(
+            clientId,
+            "poor_connection",
+            `Removed due to unstable/poor connection (${pingLabel}).`,
+            Math.round(effectivePingMs)
+          );
+          continue;
+        }
+        nextQuality = "critical";
+        const secs = Math.max(1, Math.ceil(kickInMs / 1e3));
+        if (bufferedBytes >= cfg.kickBackpressureBytes) {
+          reason = `Severe network congestion — disconnecting in ${secs}s`;
+        } else if (effectivePingMs >= cfg.kickPingMs) {
+          reason = `Critical ping (${Math.round(effectivePingMs)} ms) — disconnecting in ${secs}s`;
+        } else {
+          reason = `Connection stalled — disconnecting in ${secs}s`;
+        }
+      } else {
+        client.criticalSinceMs = null;
+        if (effectivePingMs >= cfg.warnPingMs || bufferedBytes >= cfg.warnBackpressureBytes || silenceMs >= cfg.warnSilenceMs) {
+          nextQuality = "poor";
+          if (bufferedBytes >= cfg.warnBackpressureBytes) {
+            reason = "Weak connection — network queue backed up";
+          } else if (effectivePingMs >= cfg.warnPingMs) {
+            reason = `Unstable connection (${Math.round(effectivePingMs)} ms ping)`;
+          } else {
+            reason = "Unstable connection — packets delayed";
+          }
+        }
+      }
+      const tierChanged = nextQuality !== client.connectionQuality;
+      client.connectionQuality = nextQuality;
+      const notifyInterval = nextQuality === "critical" ? 1e3 : 2e3;
+      const shouldNotify = tierChanged || nextQuality !== "good" && now - client.lastQualityNotifyMs >= notifyInterval;
+      if (shouldNotify && client.ws.readyState === WebSocket.OPEN) {
+        client.lastQualityNotifyMs = now;
         try {
-          client.ws.terminate();
+          client.ws.send(
+            JSON.stringify({
+              type: "connection_quality",
+              quality: nextQuality,
+              pingMs: Math.round(effectivePingMs),
+              reason,
+              kickInMs
+            })
+          );
         } catch (_) {
         }
-        this.handleDisconnection(clientId);
+      }
+      if (client.ws.readyState === WebSocket.OPEN && (client.pendingServerPingId === null || inFlightPingMs > 2e3)) {
+        const pingId = ++this.serverPingSeq;
+        client.pendingServerPingId = pingId;
+        client.pendingServerPingSentAt = now;
+        try {
+          client.ws.send(
+            JSON.stringify({
+              type: "server_ping",
+              pingId,
+              serverSentAt: now
+            })
+          );
+        } catch (_) {
+        }
       }
     }
+  }
+  /**
+   * Notifies a client that they are being removed due to a poor/dead connection,
+   * immediately cleans up their characters across the room, and closes the socket.
+   */
+  kickClientForPoorConnection(clientId, code, reason, pingMs = 0) {
+    const client = this.clients.get(clientId);
+    if (!client) return;
+    console.warn(`⚠️ [UniversalRoom] Kicking client ${clientId} (${code}): ${reason}`);
+    const ws = client.ws;
+    if (ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(
+          JSON.stringify({
+            type: "kicked",
+            code,
+            reason,
+            pingMs
+          })
+        );
+      } catch (_) {
+      }
+    }
+    this.handleDisconnection(clientId);
+    try {
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        ws.close(4001, reason.slice(0, 120));
+      }
+    } catch (_) {
+    }
+    setTimeout(() => {
+      try {
+        if (ws.readyState !== WebSocket.CLOSED) {
+          ws.terminate();
+        }
+      } catch (_) {
+      }
+    }, 250);
   }
   tick() {
     if (!this.isRunning) return;
@@ -36268,6 +36399,14 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     for (const [clientId, client] of this.clients) {
       if (client.ws.readyState === WebSocket.OPEN) {
         try {
+          if (client.ws.bufferedAmount > this.connectionHealthConfig.snapshotBackpressureLimitBytes) {
+            client.snapshotSkipCount += 1;
+            if (client.snapshotSkipCount % 4 !== 0) {
+              continue;
+            }
+          } else {
+            client.snapshotSkipCount = 0;
+          }
           const snapshot = this.simulation.getGhostSnapshot(client.lastPingMs || 0, clientId);
           const clockSync = this.simulation.getLatestClockSync(clientId);
           if (clockSync) {
@@ -36697,7 +36836,14 @@ const _UniversalRoomManager = class _UniversalRoomManager {
       ws,
       characters: /* @__PURE__ */ new Map(),
       lastPingMs: 0,
-      lastSeen: Date.now()
+      smoothedPingMs: 0,
+      lastSeen: Date.now(),
+      connectionQuality: "good",
+      criticalSinceMs: null,
+      lastQualityNotifyMs: 0,
+      pendingServerPingId: null,
+      pendingServerPingSentAt: null,
+      snapshotSkipCount: 0
     };
     this.clients.set(clientId, client);
     console.log(`🌐 [UniversalRoom] Client connected: ${clientId} (Total clients in room: ${this.clients.size})`);
@@ -37081,14 +37227,26 @@ const _UniversalRoomManager = class _UniversalRoomManager {
           return;
         }
         if (data.type === "ping") {
-          if (typeof data.clientTimestamp === "number") {
-            client.lastPingMs = Math.max(1, Math.round(performance.now() - data.clientTimestamp));
+          if (typeof data.reportedPingMs === "number" && Number.isFinite(data.reportedPingMs) && data.reportedPingMs > 0 && client.smoothedPingMs === 0) {
+            const clamped = Math.max(1, Math.min(1e4, Math.round(data.reportedPingMs)));
+            client.lastPingMs = clamped;
+            client.smoothedPingMs = clamped;
           }
           ws.send(JSON.stringify({
             type: "pong",
             clientTimestamp: data.clientTimestamp,
             serverTick: this.simulation.currentTick
           }));
+          return;
+        }
+        if (data.type === "server_pong") {
+          if (typeof data.serverSentAt === "number" && Number.isFinite(data.serverSentAt) && (client.pendingServerPingId === null || data.pingId === client.pendingServerPingId)) {
+            const rtt = Math.max(1, Math.min(3e4, Math.round(Date.now() - data.serverSentAt)));
+            client.lastPingMs = rtt;
+            client.smoothedPingMs = client.smoothedPingMs > 0 ? Math.round(client.smoothedPingMs * 0.6 + rtt * 0.4) : rtt;
+            client.pendingServerPingId = null;
+            client.pendingServerPingSentAt = null;
+          }
           return;
         }
       } catch (err) {

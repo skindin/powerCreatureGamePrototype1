@@ -3,6 +3,7 @@ import type { GhostSnapshot } from "./RelayClient.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "../engine/PlayerNamePolicy.js";
 
 export type OnlineConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
+export type OnlineConnectionQuality = "good" | "poor" | "critical";
 
 export interface OnlineRoomStats {
   status: OnlineConnectionStatus;
@@ -13,6 +14,10 @@ export interface OnlineRoomStats {
   playerName: string;
   color: string;
   unackedActionsCount: number;
+  connectionQuality: OnlineConnectionQuality;
+  connectionWarningReason: string | null;
+  kickCountdownMs: number | null;
+  lastKickReason: string | null;
 }
 
 /**
@@ -36,6 +41,11 @@ export class OnlineRoomClient {
   public playerName: string = "Player 1";
   public hasCustomName: boolean = false;
   public assignedColor: string = "#f59e0b";
+  public connectionQuality: OnlineConnectionQuality = "good";
+  public connectionWarningReason: string | null = null;
+  public kickCountdownMs: number | null = null;
+  public lastKickReason: string | null = null;
+  private _serverQualityOverrideUntilMs: number = 0;
 
   public unacknowledgedActions = new Map<string, ReliableActionCommand>();
   public unacknowledgedContestedAcks = new Set<string>();
@@ -77,6 +87,13 @@ export class OnlineRoomClient {
   }) => void;
   public onWorldSnapshotReceived?: (worldSnapshot: any) => void;
   public onClockSync?: (sync: any) => void;
+  public onConnectionQualityChange?: (info: {
+    quality: OnlineConnectionQuality;
+    pingMs: number;
+    reason: string | null;
+    kickInMs: number | null;
+  }) => void;
+  public onKicked?: (info: { code: string; reason: string; pingMs: number }) => void;
   public getLocalPlayers?: () => Array<{ localPlayerId: string; name?: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number } }>;
 
   constructor(initialName?: string) {
@@ -104,7 +121,21 @@ export class OnlineRoomClient {
       playerName: this.playerName,
       color: this.assignedColor,
       unackedActionsCount: this.unacknowledgedActions.size,
+      connectionQuality: this.connectionQuality,
+      connectionWarningReason: this.connectionWarningReason,
+      kickCountdownMs: this.kickCountdownMs,
+      lastKickReason: this.lastKickReason,
     };
+  }
+
+  public clearKickNotice(): void {
+    this.lastKickReason = null;
+    if (this.status === "disconnected") {
+      this.connectionQuality = "good";
+      this.connectionWarningReason = null;
+      this.kickCountdownMs = null;
+    }
+    this.notifyStats();
   }
 
   private notifyStats(): void {
@@ -166,6 +197,11 @@ export class OnlineRoomClient {
       return `${protocol}//${host}/ws`;
     })();
 
+    this.connectionQuality = "good";
+    this.connectionWarningReason = null;
+    this.kickCountdownMs = null;
+    this.lastKickReason = null;
+    this._serverQualityOverrideUntilMs = 0;
     this.status = "connecting";
     this.notifyStats();
 
@@ -313,6 +349,73 @@ export class OnlineRoomClient {
           if (msg.type === "pong") {
             const rtt = Math.round(performance.now() - msg.clientTimestamp);
             this.pingMs = Math.max(1, rtt);
+            this.notifyStats();
+            return;
+          }
+
+          if (msg.type === "server_ping") {
+            if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+              try {
+                this.ws.send(JSON.stringify({
+                  type: "server_pong",
+                  pingId: msg.pingId,
+                  serverSentAt: msg.serverSentAt,
+                  clientPingMs: this.pingMs,
+                }));
+              } catch (_) {}
+            }
+            return;
+          }
+
+          if (msg.type === "connection_quality") {
+            const q: OnlineConnectionQuality =
+              msg.quality === "critical" || msg.quality === "poor" ? msg.quality : "good";
+            this.connectionQuality = q;
+            this.connectionWarningReason = typeof msg.reason === "string" ? msg.reason : null;
+            this.kickCountdownMs = typeof msg.kickInMs === "number" ? Math.max(0, msg.kickInMs) : null;
+            this._serverQualityOverrideUntilMs = Date.now() + 3000;
+            this.onConnectionQualityChange?.({
+              quality: q,
+              pingMs: typeof msg.pingMs === "number" ? msg.pingMs : this.pingMs,
+              reason: this.connectionWarningReason,
+              kickInMs: this.kickCountdownMs,
+            });
+            this.notifyStats();
+            return;
+          }
+
+          if (msg.type === "kicked") {
+            const kickReason =
+              typeof msg.reason === "string" && msg.reason.trim().length > 0
+                ? msg.reason.trim()
+                : "Disconnected due to poor connection.";
+            const kickCode = typeof msg.code === "string" ? msg.code : "poor_connection";
+            console.warn(`🚨 [OnlineRoomClient] Kicked by server (${kickCode}): ${kickReason}`);
+            this.lastKickReason = kickReason;
+            this.connectionQuality = "critical";
+            this.connectionWarningReason = kickReason;
+            this.kickCountdownMs = null;
+            this.stopPingLoop();
+            this.stopReliableRetryLoop();
+            const wsRef = this.ws;
+            this.ws = null;
+            this.localPlayers.clear();
+            this.unacknowledgedActions.clear();
+            this.unacknowledgedGrappleAcks.clear();
+            this.clientId = null;
+            this.status = "disconnected";
+            if (wsRef) {
+              try {
+                if (wsRef.readyState === WebSocket.OPEN || wsRef.readyState === WebSocket.CONNECTING) {
+                  wsRef.close(4001, kickReason.slice(0, 120));
+                }
+              } catch (_) {}
+            }
+            this.onKicked?.({
+              code: kickCode,
+              reason: kickReason,
+              pingMs: typeof msg.pingMs === "number" ? msg.pingMs : this.pingMs,
+            });
             this.notifyStats();
             return;
           }
@@ -785,11 +888,38 @@ export class OnlineRoomClient {
   private startPingLoop(): void {
     this.stopPingLoop();
     this.pingInterval = setInterval(() => {
-      // Check for silent connection loss (4 seconds without any server message)
-      if (this.status === "connected" && this.lastServerMessageTime > 0 && Date.now() - this.lastServerMessageTime > 4000) {
+      const nowMs = Date.now();
+      const silenceMs = this.lastServerMessageTime > 0 ? nowMs - this.lastServerMessageTime : 0;
+
+      // Check for silent connection loss (4.5 seconds without any server message)
+      if (this.status === "connected" && this.lastServerMessageTime > 0 && silenceMs > 4500) {
         console.warn("⚠️ [OnlineRoomClient] Server connection lost (heartbeat timeout). Evicting room session.");
+        this.lastKickReason = "Connection lost (no response from server).";
         this.disconnect();
         return;
+      }
+
+      // Local fallback quality warning when server hasn't sent a recent quality update
+      if (this.status === "connected" && nowMs > this._serverQualityOverrideUntilMs) {
+        let localQ: OnlineConnectionQuality = "good";
+        let localReason: string | null = null;
+        if (this.pingMs >= 600 || silenceMs >= 2500) {
+          localQ = "critical";
+          localReason = silenceMs >= 2500
+            ? "Connection stalled — waiting for server"
+            : `Critical ping (${this.pingMs} ms)`;
+        } else if (this.pingMs >= 250 || silenceMs >= 1500) {
+          localQ = "poor";
+          localReason = silenceMs >= 1500
+            ? "Unstable connection — packets delayed"
+            : `Unstable connection (${this.pingMs} ms ping)`;
+        }
+        if (localQ !== this.connectionQuality || localReason !== this.connectionWarningReason) {
+          this.connectionQuality = localQ;
+          this.connectionWarningReason = localReason;
+          this.kickCountdownMs = null;
+          this.notifyStats();
+        }
       }
 
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -798,6 +928,7 @@ export class OnlineRoomClient {
           this.ws.send(JSON.stringify({
             type: "ping",
             clientTimestamp: this.lastPingSentAt,
+            reportedPingMs: this.pingMs,
           }));
         } catch (_) {}
       }

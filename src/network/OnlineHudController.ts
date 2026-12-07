@@ -58,8 +58,41 @@ export class OnlineHudController {
       else if (stats.pingMs < 140) dom.persistentPingVal.style.color = "#f59e0b";
       else dom.persistentPingVal.style.color = "#ef4444";
     }
+    if (dom.persistentPingHud) {
+      dom.persistentPingHud.classList.remove("quality-poor", "quality-critical");
+      if (stats.status === "connected") {
+        if (stats.connectionQuality === "critical") {
+          dom.persistentPingHud.classList.add("quality-critical");
+        } else if (stats.connectionQuality === "poor") {
+          dom.persistentPingHud.classList.add("quality-poor");
+        }
+      }
+    }
     if (dom.persistentPingHud && gameLoop && gameLoop.activeMode === "online") {
       dom.persistentPingHud.classList.remove("hidden");
+    }
+
+    if (dom.connectionBanner) {
+      const textEl = dom.connectionBannerText || dom.connectionBanner.querySelector(".connection-banner-text");
+      const dismissEl = dom.connectionBannerDismiss || dom.connectionBanner.querySelector(".connection-banner-dismiss");
+      if (stats.status !== "connected" && stats.lastKickReason) {
+        dom.connectionBanner.className = "online-connection-banner kicked";
+        if (textEl) textEl.textContent = stats.lastKickReason;
+        dismissEl?.classList.remove("hidden");
+      } else if (stats.status === "connected" && stats.connectionQuality !== "good") {
+        dom.connectionBanner.className = `online-connection-banner ${stats.connectionQuality}`;
+        if (textEl) {
+          textEl.textContent =
+            stats.connectionWarningReason ||
+            (stats.connectionQuality === "critical"
+              ? `Critical connection (${stats.pingMs} ms) — may disconnect soon`
+              : `Unstable connection (${stats.pingMs} ms)`);
+        }
+        dismissEl?.classList.add("hidden");
+      } else {
+        dom.connectionBanner.className = "online-connection-banner hidden";
+        dismissEl?.classList.add("hidden");
+      }
     }
     if (dom.leaderboardHud) {
       if (gameLoop?.activeMode === "online" && stats.status === "connected") {

@@ -318,7 +318,8 @@ export class Renderer {
     targetGrabEntities?: GameObject | null | Map<Character, GameObject | null> | Set<GameObject>,
     isEditMode = false,
     hoverEntity?: GameObject | null,
-    selectedEntity?: GameObject | null
+    selectedEntity?: GameObject | null,
+    allSceneCharacters?: Character[]
   ): CanvasViewport[] {
     const ctx = this.ctx;
     const canvasW = ctx.canvas.width;
@@ -331,7 +332,10 @@ export class Renderer {
 
     const isQuadrantMode = playerViews.length >= 3;
     const viewports: CanvasViewport[] = [];
-    const allCharacters = playerViews.map((pv) => pv.character);
+    const allCharacters =
+      allSceneCharacters && allSceneCharacters.length > 0
+        ? allSceneCharacters
+        : playerViews.map((pv) => pv.character);
 
     if (!isQuadrantMode) {
       // --- 2 Players: Left and Right Halves ---
@@ -723,14 +727,19 @@ export class Renderer {
 
     // Helper to evaluate if a character is an actual network-remote player (NEVER true for local split-screen players)
     const isNetworkRemote = (char: Character): boolean => {
-      if (isSplitScreenViewport) {
-        return char.controllerType === "remote" || Boolean(char.playerId && (char.playerId.startsWith("remote-") || char.playerId.startsWith("client-")));
-      }
-      return Boolean(
-        (remoteOverrides && remoteOverrides.has(char.playerId) && (char.controllerType === "remote" || char.playerId.startsWith("remote-") || char.playerId.startsWith("client-"))) ||
-        (char.playerId && (char.playerId.startsWith("remote-") || char.playerId.startsWith("client-"))) ||
-        char.controllerType === "remote"
+      const hasRemotePrefix = Boolean(
+        char.playerId &&
+        (char.playerId.startsWith("remote-") || char.playerId.startsWith("client-") || char.playerId.startsWith("client_"))
       );
+      const isFlaggedRemote = Boolean((char as any).isRemotePlayer) || char.controllerType === "remote" || hasRemotePrefix;
+      if (isSplitScreenViewport) {
+        return isFlaggedRemote;
+      }
+      const hasOverride = Boolean(
+        remoteOverrides &&
+        (remoteOverrides.has(char.playerId) || (char.serverCharId && remoteOverrides.has(char.serverCharId)))
+      );
+      return Boolean((hasOverride && isFlaggedRemote) || isFlaggedRemote);
     };
 
     // Apply remote player state overrides if present, saving original transforms
@@ -738,7 +747,9 @@ export class Renderer {
     if (remoteOverrides) {
       for (const char of characters) {
         if (localHeroCharacter && char === localHeroCharacter) continue;
-        const ovr = remoteOverrides.get(char.playerId);
+        const ovr =
+          remoteOverrides.get(char.playerId) ??
+          (char.serverCharId ? remoteOverrides.get(char.serverCharId) : undefined);
         if (ovr) {
           savedTransforms.push({
             char,
