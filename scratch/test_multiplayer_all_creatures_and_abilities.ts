@@ -5564,6 +5564,72 @@ async function runTest(): Promise<void> {
     }
   }
 
+  // 9Z. Player Display Name Policy — Reject Controller / Hardware / Remote Names & Preserve User Handles
+  {
+    const { isReservedOrArchetypeName, resolvePlayerDisplayName } = await import("../src/engine/PlayerNamePolicy.js");
+
+    // 9Z-1: Reject Backbone One, Nintendo/Xbox/DualSense controllers, "Remote ...", etc. and preserve real user handles
+    const disallowedNames = [
+      "Backbone One",
+      "Backbone One (Standard Gamep…",
+      "Nintendo Switch Pro Controller",
+      "Siri Remote",
+      "Remote Player 2",
+      "Remote",
+      "Xbox Wireless Controller (Vendor: 045e Product: 02ea)",
+      "Controller #1",
+      "8BitDo Pro 2 Gamepad",
+    ];
+    for (const bad of disallowedNames) {
+      assert(
+        isReservedOrArchetypeName(bad, prefabManager) === true &&
+          resolvePlayerDisplayName(bad, 2, prefabManager) === "Player 2",
+        `9Z-1a: Rejected hardware/remote name "${bad}" -> "Player 2"`
+      );
+    }
+    for (const good of ["Alex", "SkyWolf", "Sam99"]) {
+      assert(
+        isReservedOrArchetypeName(good, prefabManager) === false &&
+          resolvePlayerDisplayName(good, 2, prefabManager) === good,
+        `9Z-1b: Preserved genuine user-entered handle "${good}"`
+      );
+    }
+
+    // 9Z-2: PlayerManager never uses gamepad.id ("Backbone One") when spawning controller players, and server enforces it
+    const namePm = new PlayerManager({
+      arena: sim.arena,
+      inputManager: {
+        isKeyboardActive: true,
+        isKeyboardSuspended: false,
+        hasGameViewFocus: true,
+        gamepadSlots: new Map(),
+        updateCanvasCursorClass: () => {},
+      } as any,
+    });
+    namePm.spawnPlayerWithPrefab("keyboard", "prefab_player", 1);
+    const padChar1 = namePm.spawnPlayerWithPrefab("gamepad-0", "prefab_player", 2, 0, "Backbone One (Standard Gamepad)");
+    const padChar2 = namePm.spawnGamepadPlayer(1, "Backbone One");
+    const padEntry1 = namePm.players.get("gamepad-0")!;
+    const padEntry2 = namePm.players.get("gamepad-1")!;
+    assert(
+      padChar1.name === "Player 2" &&
+        padChar1.hasCustomName === false &&
+        padEntry1.name === "Player 2" &&
+        padChar2.name === "Player 3" &&
+        padChar2.hasCustomName === false &&
+        padEntry2.name === "Player 3",
+      `9Z-2a: Spawning controller players with Backbone One assigned "${padChar1.name}" & "${padChar2.name}" instead of hardware name`
+    );
+
+    const expectedSrvName = `Player ${sCharA.playerNumber || 1}`;
+    clientA.renamePlayer("Backbone One", "keyboard");
+    await waitUntil(() => sCharA.name === expectedSrvName, 1000, "9Z-2b: Server rejected Backbone One rename");
+    assert(
+      sCharA.name === expectedSrvName && sCharA.hasCustomName === false,
+      `9Z-2b: Server rejected controller name rename -> "${sCharA.name}"`
+    );
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

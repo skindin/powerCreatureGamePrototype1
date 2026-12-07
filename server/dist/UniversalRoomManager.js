@@ -11599,6 +11599,38 @@ class ZeroEnergyDeathCapability {
     return true;
   }
 }
+const RESERVED_OR_ARCHETYPE_PATTERNS = [
+  /^Player(\s+\d+)?$/i,
+  /^(Controller|Gamepad|Remote|Joystick)(\s*#?\d+)?$/i,
+  /^(Server|Remote)\s+(Character|Player(\s+\d+)?)$/i,
+  /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i,
+  /\b(Xbox|XInput|DualShock|DualSense|PlayStation|Backbone|Joy-?Con|Nintendo|Pro Controller|Wireless Controller|Standard Gamepad|Extended Gamepad|Gamepad|Joystick|Controller|Remote|8BitDo|Razer|Kishi|GameSir|SteelSeries|Nimbus|Stadia|MFi|Logitech|HID|Bluetooth)\b/i,
+  /Vendor:|Product:|\([0-9a-f]{4}[-:][0-9a-f]{4}\)|Standard Gamep|Extended Gamep|Wireless Control/i
+];
+function isReservedOrArchetypeName(rawName, prefabManager2) {
+  var _a;
+  if (!rawName) return true;
+  const trimmed = rawName.trim();
+  if (!trimmed) return true;
+  for (const pattern of RESERVED_OR_ARCHETYPE_PATTERNS) {
+    if (pattern.test(trimmed)) return true;
+  }
+  if (prefabManager2) {
+    const lower = trimmed.toLowerCase();
+    for (const pf of prefabManager2.getAll()) {
+      if (pf.name && pf.name.trim().toLowerCase() === lower) return true;
+      if (((_a = pf.archetype) == null ? void 0 : _a.name) && pf.archetype.name.trim().toLowerCase() === lower) return true;
+    }
+  }
+  return false;
+}
+function resolvePlayerDisplayName(rawName, playerNumber, prefabManager2) {
+  const num = playerNumber && playerNumber > 0 ? playerNumber : 1;
+  if (!isReservedOrArchetypeName(rawName, prefabManager2)) {
+    return rawName.trim();
+  }
+  return `Player ${num}`;
+}
 class Character extends GameObject {
   constructor(options = {}) {
     var _a;
@@ -11759,11 +11791,7 @@ class Character extends GameObject {
     this.playerId = options.playerId ?? (determinedRole === "dummy" ? "dummy-1" : "keyboard");
     this.playerNumber = options.playerNumber !== void 0 ? options.playerNumber : determinedRole === "dummy" ? 0 : 1;
     this.playerColor = initialColor;
-    const isArchetypeOrServerName = (raw) => {
-      const t = raw.trim();
-      return /^Player(\s+\d+)?$/i.test(t) || /^Controller\s+#\d+$/i.test(t) || /^Server\s+(Character|Player(\s+\d+)?)$/i.test(t) || /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(t) || /Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(t);
-    };
-    const isExplicitCustom = options.name ? !isArchetypeOrServerName(options.name) : false;
+    const isExplicitCustom = options.name ? !isReservedOrArchetypeName(options.name) : false;
     this.hasCustomName = options.hasCustomName ?? isExplicitCustom;
     this.baseMass = options.mass ?? 1.2;
     this.facingAngle = 0;
@@ -14793,37 +14821,6 @@ const _BulletManager = class _BulletManager {
 };
 __publicField(_BulletManager, "instance", null);
 let BulletManager = _BulletManager;
-const RESERVED_OR_ARCHETYPE_PATTERNS = [
-  /^Player(\s+\d+)?$/i,
-  /^Controller\s+#\d+$/i,
-  /^Server\s+(Character|Player(\s+\d+)?)$/i,
-  /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i,
-  /Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i
-];
-function isReservedOrArchetypeName(rawName, prefabManager2) {
-  var _a;
-  if (!rawName) return true;
-  const trimmed = rawName.trim();
-  if (!trimmed) return true;
-  for (const pattern of RESERVED_OR_ARCHETYPE_PATTERNS) {
-    if (pattern.test(trimmed)) return true;
-  }
-  if (prefabManager2) {
-    const lower = trimmed.toLowerCase();
-    for (const pf of prefabManager2.getAll()) {
-      if (pf.name && pf.name.trim().toLowerCase() === lower) return true;
-      if (((_a = pf.archetype) == null ? void 0 : _a.name) && pf.archetype.name.trim().toLowerCase() === lower) return true;
-    }
-  }
-  return false;
-}
-function resolvePlayerDisplayName(rawName, playerNumber, prefabManager2) {
-  const num = playerNumber && playerNumber > 0 ? playerNumber : 1;
-  if (!isReservedOrArchetypeName(rawName, prefabManager2)) {
-    return rawName.trim();
-  }
-  return `Player ${num}`;
-}
 class GrabIntentArbiter {
   /**
    * Calculates whether a carrier is strong and heavy enough to lift target overhead.

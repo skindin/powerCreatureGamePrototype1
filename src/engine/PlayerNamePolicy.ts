@@ -4,10 +4,11 @@ export interface PrefabNameLookup {
 
 const RESERVED_OR_ARCHETYPE_PATTERNS: RegExp[] = [
   /^Player(\s+\d+)?$/i,
-  /^Controller\s+#\d+$/i,
-  /^Server\s+(Character|Player(\s+\d+)?)$/i,
+  /^(Controller|Gamepad|Remote|Joystick)(\s*#?\d+)?$/i,
+  /^(Server|Remote)\s+(Character|Player(\s+\d+)?)$/i,
   /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i,
-  /Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i,
+  /\b(Xbox|XInput|DualShock|DualSense|PlayStation|Backbone|Joy-?Con|Nintendo|Pro Controller|Wireless Controller|Standard Gamepad|Extended Gamepad|Gamepad|Joystick|Controller|Remote|8BitDo|Razer|Kishi|GameSir|SteelSeries|Nimbus|Stadia|MFi|Logitech|HID|Bluetooth)\b/i,
+  /Vendor:|Product:|\([0-9a-f]{4}[-:][0-9a-f]{4}\)|Standard Gamep|Extended Gamep|Wireless Control/i,
 ];
 
 /**

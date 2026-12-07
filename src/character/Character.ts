@@ -42,6 +42,7 @@ import { ZeroEnergyDeathCapability } from "./capabilities/ZeroEnergyDeathCapabil
 import type { ControlSchema } from "../input/schema/ControlSchemaTypes.js";
 import type { BulletManager } from "../engine/bullet/BulletManager.js";
 import { clearHostileImpulse, getCanonicalEntityId, recordHostileImpulse } from "../engine/KillAttribution.js";
+import { isReservedOrArchetypeName } from "../engine/PlayerNamePolicy.js";
 
 export type CharacterControllerType = "local" | "ai" | "remote" | "none";
 export type { CharacterRole };
@@ -626,18 +627,8 @@ export class Character extends GameObject {
     this.playerId = options.playerId ?? (determinedRole === "dummy" ? "dummy-1" : "keyboard");
     this.playerNumber = options.playerNumber !== undefined ? options.playerNumber : (determinedRole === "dummy" ? 0 : 1);
     this.playerColor = initialColor;
-    const isArchetypeOrServerName = (raw: string): boolean => {
-      const t = raw.trim();
-      return (
-        /^Player(\s+\d+)?$/i.test(t) ||
-        /^Controller\s+#\d+$/i.test(t) ||
-        /^Server\s+(Character|Player(\s+\d+)?)$/i.test(t) ||
-        /^(Laser Goat|Speed Ball|Bulker|Telepath Hummingbird|Hunter|Fighter|Sky Kestrel|Default Player)$/i.test(t) ||
-        /Xbox|XInput|DualShock|DualSense|PlayStation|Wireless Controller|Gamepad|Joystick|STANDARD GAMEPAD|Vendor:|Product:/i.test(t)
-      );
-    };
     const isExplicitCustom = options.name
-      ? !isArchetypeOrServerName(options.name)
+      ? !isReservedOrArchetypeName(options.name)
       : false;
     this.hasCustomName = options.hasCustomName ?? isExplicitCustom;
 

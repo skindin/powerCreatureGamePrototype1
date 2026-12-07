@@ -1,6 +1,8 @@
 import type { OnlineRoomClient, OnlineRoomStats } from "./OnlineRoomClient.js";
 import type { GameLoop } from "../engine/GameLoop.js";
 import { PLAYER_COLORS } from "../engine/PlayerManager.js";
+import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "../engine/PlayerNamePolicy.js";
+import { prefabManager } from "../engine/prefab/PrefabManager.js";
 import type { OnlineSessionDOMElements } from "./OnlineSessionManager.js";
 import type { LeaderboardEntry } from "./RelayClient.js";
 
@@ -162,7 +164,8 @@ export class OnlineHudController {
         isMe ? `${chipColor}bb` : "rgba(148, 163, 184, 0.25)"
       }; padding: 3px 8px; border-radius: 999px; font-size: 0.76rem; font-weight: 600;`;
 
-      let displayName = c.name || `Player ${c.playerNumber || 1}`;
+      const pNum = c.playerNumber || 1;
+      let displayName = resolvePlayerDisplayName(c.name, pNum, prefabManager);
       if (isMe) {
         const localPlayerId = c.id.includes(":") ? c.id.split(":")[1] : "keyboard";
         const p = gameLoop.players.get(localPlayerId);
@@ -171,14 +174,15 @@ export class OnlineHudController {
           (localPlayerId === "keyboard"
             ? gameLoop.players.get("keyboard")?.character || gameLoop.playerManager.baseCharacter
             : null);
-        if (localChar?.hasCustomName && localChar?.name) {
-          displayName = localChar.name;
+        if (localChar?.hasCustomName && localChar?.name && !isReservedOrArchetypeName(localChar.name, prefabManager)) {
+          displayName = localChar.name.trim();
         } else if (
           localPlayerId === "keyboard" &&
           client.hasCustomName &&
-          client.playerName
+          client.playerName &&
+          !isReservedOrArchetypeName(client.playerName, prefabManager)
         ) {
-          displayName = client.playerName;
+          displayName = client.playerName.trim();
         }
       }
       chip.innerHTML = `
@@ -235,7 +239,7 @@ export class OnlineHudController {
       dot.style.background = entry.color || "#38bdf8";
       const nameSpan = document.createElement("span");
       nameSpan.className = "leaderboard-player-name";
-      nameSpan.textContent = entry.name || `Player ${entry.playerNumber || 1}`;
+      nameSpan.textContent = resolvePlayerDisplayName(entry.name, entry.playerNumber || 1, prefabManager);
       playerWrap.appendChild(dot);
       playerWrap.appendChild(nameSpan);
       tdName.appendChild(playerWrap);

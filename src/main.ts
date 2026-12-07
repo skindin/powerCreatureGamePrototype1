@@ -542,7 +542,9 @@ async function bootstrap(): Promise<void> {
   let restoredCustomHandle: string | null = null;
   try {
     const savedName = localStorage.getItem("pcg_player_handle");
-    if (savedName && !isReservedOrArchetypeName(savedName, prefabManager)) {
+    if (savedName && isReservedOrArchetypeName(savedName, prefabManager)) {
+      localStorage.removeItem("pcg_player_handle");
+    } else if (savedName && !isReservedOrArchetypeName(savedName, prefabManager)) {
       restoredCustomHandle = savedName.trim();
       onlineClient.playerName = restoredCustomHandle;
       onlineClient.hasCustomName = true;

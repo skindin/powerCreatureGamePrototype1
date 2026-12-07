@@ -464,8 +464,9 @@ export class PlayerManager {
       p.character.playerNumber = slotNum;
       p.character.playerColor = slotColor;
       p.character.color = slotColor;
-      if (!p.character.hasCustomName || /^Player(\s+\d+)?$/i.test(p.character.name.trim())) {
+      if (!p.character.hasCustomName || isReservedOrArchetypeName(p.character.name, prefabManager)) {
         p.character.name = `Player ${slotNum}`;
+        p.character.hasCustomName = false;
         p.name = `Player ${slotNum}`;
       }
     });
@@ -473,8 +474,9 @@ export class PlayerManager {
       this.baseCharacter.playerNumber = 1;
       this.baseCharacter.playerColor = PLAYER_COLORS[0];
       this.baseCharacter.color = PLAYER_COLORS[0];
-      if (!this.baseCharacter.hasCustomName || /^Player(\s+\d+)?$/i.test(this.baseCharacter.name.trim())) {
+      if (!this.baseCharacter.hasCustomName || isReservedOrArchetypeName(this.baseCharacter.name, prefabManager)) {
         this.baseCharacter.name = "Player 1";
+        this.baseCharacter.hasCustomName = false;
       }
     }
   }
@@ -501,7 +503,7 @@ export class PlayerManager {
     prefabId: string,
     playerNum: number,
     slotIndex?: number,
-    deviceName?: string
+    _deviceName?: string
   ): Character {
     const isKeyboard = playerId === "keyboard";
     const existing = this.players.get(playerId);
@@ -511,19 +513,17 @@ export class PlayerManager {
     const color = PLAYER_COLORS[(playerNum - 1) % PLAYER_COLORS.length];
     const slotSpawn = HealthModule.getRandomSpawnPosition({ existingEntities: this.allCharacters, fallbackSlotIndex: playerNum - 1 });
 
-    const defaultHandle = isKeyboard
+    const isBaseUnassigned = !Array.from(this.players.values()).some((p) => p.character === this.baseCharacter);
+    const defaultHandle = (isKeyboard || isBaseUnassigned)
       ? (() => {
         try {
           const h = localStorage.getItem("pcg_player_handle");
-          if (h && h.trim()) return h.trim();
+          if (h && !isReservedOrArchetypeName(h, prefabManager)) return h.trim();
         } catch { }
         return `Player ${playerNum}`;
       })()
-      : (deviceName
-        ? (deviceName.length > 28 ? deviceName.slice(0, 28) + "…" : deviceName)
-        : `Controller #${(slotIndex ?? 0) + 1}`);
+      : `Player ${playerNum}`;
 
-    const isBaseUnassigned = !Array.from(this.players.values()).some((p) => p.character === this.baseCharacter);
     let char: Character;
     let preservedServerIdentity: {
       serverCharId: string;
@@ -801,9 +801,13 @@ export class PlayerManager {
       char.playerNumber = 1;
       char.playerColor = PLAYER_COLORS[0];
       char.color = char.playerColor;
-      if (!char.hasCustomName || !char.name || /^Player(\s+\d+)?$/i.test(char.name.trim()) || /Xbox|Controller|Gamepad|DualShock|DualSense/i.test(char.name)) {
-        char.name = "Player 1";
-        char.hasCustomName = false;
+      if (!char.hasCustomName || isReservedOrArchetypeName(char.name, prefabManager)) {
+        const savedHandle = (() => {
+          try { return localStorage.getItem("pcg_player_handle") || ""; } catch { return ""; }
+        })();
+        const resolved = resolvePlayerDisplayName(savedHandle, 1, prefabManager);
+        char.name = resolved;
+        char.hasCustomName = !isReservedOrArchetypeName(resolved, prefabManager);
       }
     } else {
       const playerNum = this.getNextPlayerNumber();
