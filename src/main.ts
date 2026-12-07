@@ -21,6 +21,7 @@ import { deserializeGameObject, applyCharacterConfig, serializeCharacter } from 
 import { prefabManager } from "./engine/prefab/PrefabManager.js";
 import { sceneSpawnerManager } from "./engine/spawner/SceneSpawnerManager.js";
 import { ControlsInspector } from "./ui/devpanel/inspectors/ControlsInspector.js";
+import { buildDynamicControlLegend, renderLegendItemsHtml } from "./input/schema/ControlLegendBuilder.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "./engine/PlayerNamePolicy.js";
 
 // Prevent Vite from triggering full browser reloads when worldConfig.json is updated on disk
@@ -1499,6 +1500,26 @@ async function bootstrap(): Promise<void> {
   const setControlsModalOpen = (open: boolean) => {
     if (!controlsModal) return;
     if (open) {
+      const targetChar = energyHud.getTargetCharacter() || gameLoop?.character || character;
+      const subtitleEl = document.getElementById("controls-modal-creature-subtitle");
+      const kbmRowsEl = document.getElementById("controls-modal-kbm-rows");
+      const padRowsEl = document.getElementById("controls-modal-gamepad-rows");
+      if (subtitleEl && targetChar) {
+        const cName = targetChar.name && targetChar.name.trim() ? targetChar.name.trim() : "Active Character";
+        subtitleEl.textContent = `Showing active bindings for ${cName}`;
+      }
+      if (kbmRowsEl && targetChar) {
+        kbmRowsEl.innerHTML = renderLegendItemsHtml(
+          buildDynamicControlLegend(targetChar, "keyboardMouse"),
+          "modal"
+        );
+      }
+      if (padRowsEl && targetChar) {
+        padRowsEl.innerHTML = renderLegendItemsHtml(
+          buildDynamicControlLegend(targetChar, "gamepad"),
+          "modal"
+        );
+      }
       controlsModal.classList.remove("hidden");
       btnControlsGuide?.classList.add("active");
     } else {
@@ -1730,6 +1751,8 @@ async function bootstrap(): Promise<void> {
         const count = gameLoop.players.size;
         mobilePlayersBadge.textContent = `${count} Active`;
       }
+      const mobChar = energyHud.getTargetCharacter() || gameLoop?.character || character;
+      energyHud.syncMobileLegend(mobChar, energyHud.getDeviceForCharacter(mobChar));
     } else {
       mobileExpandedMenu.classList.add("hidden");
       mobileMenuBtn?.classList.remove("active");

@@ -400,7 +400,7 @@ export class Renderer {
       const cBadgeW = 140;
       const cBadgeH = 20;
       const cBadgeX = divX - cBadgeW / 2;
-      const cBadgeY = canvasH - 26;
+      const cBadgeY = 8;
 
       ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
       ctx.beginPath();

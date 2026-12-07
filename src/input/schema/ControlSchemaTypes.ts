@@ -323,6 +323,7 @@ export interface BlockInputSlot {
   code?: string | null;         // Primary button/key code (e.g. "KeyF", "MouseLeft"), or null/undefined if unassigned
   gateButtons?: string[];       // Extra buttons that must be held down (chords / modifiers)
   requireCleanPress?: boolean;  // Whether this input requires a clean press per action (releasing before triggering again)
+  showInLegend?: boolean;       // Whether to show this input in the dynamic HUD control legend (defaults true when bound, always hidden when unset)
 }
 
 export interface ControlBlockBase {
@@ -333,6 +334,8 @@ export interface ControlBlockBase {
   inheritFromPrefabId?: string | null;
   /** Top-level field keys overridden locally on this module; un-overridden fields inherit live from parent. */
   overriddenFields?: string[];
+  /** Per-control-variable visibility toggles for non-slot inputs (moveKeys, mouse, scroll, joysticks, triggerPullForce, etc.). */
+  legendVisibility?: Record<string, boolean>;
 }
 
 export interface WalkSprintControlBlock extends ControlBlockBase {

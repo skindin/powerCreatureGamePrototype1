@@ -1081,6 +1081,13 @@ body.fullscreen-active #arena-join-banner {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(56, 189, 248, 0.25);
 }
 
+.key-badge.mouse-badge {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.42);
+  color: #fcd34d;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(245, 158, 11, 0.22);
+}
+
 .controls-box-status {
   display: flex;
   align-items: center;
@@ -5122,6 +5129,120 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
 
 .hud-viewport-slot.hidden {
   display: none !important;
+}
+
+.viewport-control-legend {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 16px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 3px 6px;
+  padding: 3px 8px;
+  border-radius: 10px;
+  background: rgba(9, 13, 22, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  z-index: 54;
+  user-select: none;
+}
+
+.viewport-control-legend.hidden {
+  display: none !important;
+}
+
+.ctrl-legend-device {
+  font-size: 0.7rem;
+  line-height: 1;
+  margin-right: 2px;
+  opacity: 0.9;
+}
+
+.ctrl-legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  font-size: 0.66rem;
+  color: #e2e8f0;
+  line-height: 1.2;
+}
+
+.ctrl-legend-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.ctrl-legend-keys .key-badge {
+  font-size: 0.62rem;
+  padding: 1px 4px;
+}
+
+.ctrl-legend-action {
+  color: #cbd5e1;
+  font-weight: 500;
+}
+
+.ctrl-plus {
+  font-size: 0.58rem;
+  color: #94a3b8;
+  margin: 0 1px;
+}
+
+.viewport-control-legend[data-density="split2"] {
+  bottom: 4px;
+  gap: 2px 5px;
+  padding: 2px 7px;
+  max-width: calc(100% - 12px);
+}
+
+.viewport-control-legend[data-density="split2"] .ctrl-legend-chip {
+  font-size: 0.61rem;
+}
+
+.viewport-control-legend[data-density="split2"] .ctrl-legend-keys .key-badge {
+  font-size: 0.58rem;
+  padding: 0 3px;
+}
+
+.viewport-control-legend[data-density="quad"] {
+  bottom: 3px;
+  gap: 2px 4px;
+  padding: 2px 5px;
+  max-width: calc(100% - 10px);
+}
+
+.viewport-control-legend[data-density="quad"] .ctrl-legend-chip {
+  font-size: 0.56rem;
+}
+
+.viewport-control-legend[data-density="quad"] .ctrl-legend-keys .key-badge {
+  font-size: 0.53rem;
+  padding: 0 3px;
+}
+
+@media (max-width: 768px) {
+  .viewport-control-legend {
+    gap: 2px 4px;
+    padding: 2px 6px;
+    bottom: 4px;
+  }
+  .ctrl-legend-chip {
+    font-size: 0.58rem;
+  }
+  .ctrl-legend-keys .key-badge {
+    font-size: 0.55rem;
+    padding: 0 3px;
+  }
 }
 
 .hud-player-badge {

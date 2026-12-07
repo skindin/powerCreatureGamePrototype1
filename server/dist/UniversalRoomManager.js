@@ -28131,6 +28131,22 @@ class ControlBlockInheritance {
     });
   }
 }
+function isSlotSet(slot) {
+  return Boolean(slot && typeof slot.code === "string" && slot.code.trim().length > 0);
+}
+function isSlotVisibleInLegend(slot) {
+  return isSlotSet(slot) && slot.showInLegend !== false;
+}
+function isVarVisibleInLegend(block, varKey, isSet) {
+  var _a;
+  return isSet && ((_a = block == null ? void 0 : block.legendVisibility) == null ? void 0 : _a[varKey]) !== false;
+}
+function hasAnyMoveKeySet(moveKeys) {
+  if (!moveKeys) return false;
+  return Boolean(
+    moveKeys.upKey && moveKeys.upKey.trim() || moveKeys.downKey && moveKeys.downKey.trim() || moveKeys.leftKey && moveKeys.leftKey.trim() || moveKeys.rightKey && moveKeys.rightKey.trim()
+  );
+}
 class StateHistoryBuffer {
   // Hard clamp to prevent frame stutters
   constructor(capacity = 60, maxRollbackTicks = 30) {
@@ -30827,6 +30843,8 @@ const _ControlsInspector = class _ControlsInspector {
   static renderInputSlot(blockId, slotName, slot, labelPrefix = "") {
     const isListeningPrimary = this.listeningBlockTarget && this.listeningBlockTarget.blockId === blockId && this.listeningBlockTarget.slotName === slotName && this.listeningBlockTarget.gateIdx === void 0 && !this.listeningBlockTarget.isMoveKey;
     const code = slot == null ? void 0 : slot.code;
+    const isSet = isSlotSet(slot);
+    const showInLegend = isSlotVisibleInLegend(slot);
     const label = code ? this.formatChannelKeyLabel(code) : "None (Unassigned)";
     const gateButtons = (slot == null ? void 0 : slot.gateButtons) || [];
     const isClean = (slot == null ? void 0 : slot.requireCleanPress) !== void 0 ? Boolean(slot.requireCleanPress) : this.defaultCleanForSlot(slotName);
@@ -30907,12 +30925,47 @@ const _ControlsInspector = class _ControlsInspector {
             <input type="checkbox" class="block-slot-clean-toggle" data-block-id="${blockId}" data-slot-name="${slotName}" ${isClean ? "checked" : ""} style="cursor: pointer; width: 12px; height: 12px; accent-color: #38bdf8;" />
             <span style="font-size: 0.62rem; font-weight: 600; ${isClean ? "color: #38bdf8;" : "color: #64748b;"}">Clean</span>
           </label>
+          ${this.renderLegendToggle(blockId, slotName, showInLegend, isSet, true)}
         </div>
       </div>
     `;
   }
+  static renderLegendToggle(blockId, varKey, visible, isSet, isSlot = false) {
+    const title = !isSet ? "Hidden in control legend (input is unset)" : visible ? "Visible in control legend (click to hide)" : "Hidden in control legend (click to show)";
+    const icon = !isSet ? "🙈" : visible ? "👁️" : "🙈";
+    const border = !isSet ? "rgba(100, 116, 139, 0.25)" : visible ? "rgba(56, 189, 248, 0.45)" : "rgba(100, 116, 139, 0.35)";
+    const bg = !isSet ? "rgba(15, 23, 42, 0.35)" : visible ? "rgba(56, 189, 248, 0.14)" : "rgba(15, 23, 42, 0.55)";
+    const color = !isSet ? "#475569" : visible ? "#38bdf8" : "#64748b";
+    return `
+      <button
+        type="button"
+        class="btn-block-legend-toggle"
+        data-block-id="${blockId}"
+        data-var-key="${varKey}"
+        data-is-slot="${isSlot ? "1" : "0"}"
+        ${!isSet ? "disabled" : ""}
+        title="${title}"
+        style="
+          display: inline-flex;
+          align-items: center;
+          gap: 2px;
+          margin-left: 4px;
+          padding: 1px 5px;
+          font-size: 0.60rem;
+          font-weight: 600;
+          line-height: 1.2;
+          border-radius: 3px;
+          border: 1px solid ${border};
+          background: ${bg};
+          color: ${color};
+          cursor: ${isSet ? "pointer" : "not-allowed"};
+          opacity: ${isSet ? "1" : "0.55"};
+        "
+      >${icon}<span>${!isSet ? "Unset" : visible ? "Legend" : "Hidden"}</span></button>
+    `;
+  }
   static renderBlockBodyHtml(block) {
-    var _a, _b, _c, _d, _e, _f, _g;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
     switch (block.type) {
       case "walkSprint":
       case "locomotion": {
@@ -30938,6 +30991,7 @@ const _ControlsInspector = class _ControlsInspector {
                 font-size: 0.68rem; padding: 2px 6px; font-weight: 600; border: none; background: transparent; ${isListening ? "color: #ef4444; font-weight: 700;" : code ? "color: #fff;" : "color: #64748b; font-style: italic;"}
               ">${isListening ? "🔴 Press..." : lbl}</button>
               ${code ? `<button class="btn-block-move-key-clear" data-block-id="${b.id}" data-move-key="${keyName}" type="button" style="font-size: 0.62rem; color: #ef4444; background: transparent; border: none; cursor: pointer; padding: 0 2px;">✕</button>` : ""}
+              ${keyName === "reverseKey" || keyName === "strafeLeftKey" || keyName === "strafeRightKey" ? this.renderLegendToggle(b.id, keyName, isVarVisibleInLegend(b, keyName, Boolean(code)), Boolean(code)) : ""}
             </div>
           `;
         };
@@ -30956,8 +31010,9 @@ const _ControlsInspector = class _ControlsInspector {
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start;">
               ${b.mode === "analogStick" ? `
                 <div style="display: flex; flex-direction: column; gap: 6px;">
-                  <div style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">
-                    🕹️ Left Stick Direct Analog Movement
+                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+                    <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">🕹️ Left Stick Direct Analog Movement</span>
+                    ${this.renderLegendToggle(b.id, "analogStick", isVarVisibleInLegend(b, "analogStick", true), true)}
                   </div>
                   <div style="font-size: 0.60rem; color: #64748b; line-height: 1.3;">
                     Left stick directly accelerates the creature in full 360° analog directions. Cursor control is handled solely by the Game Cursor module (Right Stick).
@@ -30966,6 +31021,10 @@ const _ControlsInspector = class _ControlsInspector {
               ` : b.mode === "stickDirectionDriveButton" ? `
                 <div style="display: flex; flex-direction: column; gap: 10px;">
                   <div>
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px;">
+                      <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">🕹️ Left Stick Heading Direction</span>
+                      ${this.renderLegendToggle(b.id, "stickDirection", isVarVisibleInLegend(b, "stickDirection", true), true)}
+                    </div>
                     ${this.renderInputSlot(b.id, "forwardTrigger", b.forwardTrigger, "Forward Drive Button / Trigger (e.g. GamepadRT)")}
                     <div style="font-size: 0.62rem; color: #64748b; margin-top: 3px;">
                       Point left stick in desired heading; hold this button down to move forward. Left stick alone points direction without moving.
@@ -31014,6 +31073,10 @@ const _ControlsInspector = class _ControlsInspector {
                 </div>
               ` : b.mode === "walkToMouse" ? `
                 <div>
+                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px;">
+                    <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">🖱️ Mouse Heading Steering</span>
+                    ${this.renderLegendToggle(b.id, "walkToMouse", isVarVisibleInLegend(b, "walkToMouse", true), true)}
+                  </div>
                   ${this.renderInputSlot(b.id, "forwardTrigger", b.forwardTrigger, "Forward Drive Button (Toward Cursor)")}
                   <div style="font-size: 0.62rem; color: #64748b; margin-top: 3px;">
                     Hold to run directly toward cursor. Facing automatically follows the mouse.
@@ -31029,12 +31092,15 @@ const _ControlsInspector = class _ControlsInspector {
                 </div>
               ` : `
                 <div>
-                  <div style="display: flex; align-items: center; justify-content: space-between;">
+                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px;">
                     <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Directional Movement (WASD / D-Pad Buttons)</span>
-                    <label style="display: inline-flex; align-items: center; gap: 3px; cursor: pointer; user-select: none;" title="Require clean tap for movement (step-by-step)">
-                      <input type="checkbox" class="block-move-keys-clean-toggle" data-block-id="${b.id}" ${((_a = b.moveKeys) == null ? void 0 : _a.requireCleanPress) ? "checked" : ""} style="cursor: pointer; width: 11px; height: 11px; accent-color: #38bdf8;" />
-                      <span style="font-size: 0.58rem; font-weight: 600; ${((_b = b.moveKeys) == null ? void 0 : _b.requireCleanPress) ? "color: #38bdf8;" : "color: #64748b;"}">Clean Tap</span>
-                    </label>
+                    <div style="display: inline-flex; align-items: center; gap: 4px;">
+                      <label style="display: inline-flex; align-items: center; gap: 3px; cursor: pointer; user-select: none;" title="Require clean tap for movement (step-by-step)">
+                        <input type="checkbox" class="block-move-keys-clean-toggle" data-block-id="${b.id}" ${((_a = b.moveKeys) == null ? void 0 : _a.requireCleanPress) ? "checked" : ""} style="cursor: pointer; width: 11px; height: 11px; accent-color: #38bdf8;" />
+                        <span style="font-size: 0.58rem; font-weight: 600; ${((_b = b.moveKeys) == null ? void 0 : _b.requireCleanPress) ? "color: #38bdf8;" : "color: #64748b;"}">Clean Tap</span>
+                      </label>
+                      ${this.renderLegendToggle(b.id, "moveKeys", isVarVisibleInLegend(b, "moveKeys", hasAnyMoveKeySet(b.moveKeys)), hasAnyMoveKeySet(b.moveKeys))}
+                    </div>
                   </div>
                   <div style="display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap;">
                     ${renderMoveKey("↑", "upKey")}
@@ -31085,6 +31151,7 @@ const _ControlsInspector = class _ControlsInspector {
                 font-size: 0.68rem; padding: 2px 6px; font-weight: 600; border: none; background: transparent; ${isListening ? "color: #ef4444; font-weight: 700;" : code ? "color: #fff;" : "color: #64748b; font-style: italic;"}
               ">${isListening ? "🔴 Press..." : lbl}</button>
               ${code ? `<button class="btn-block-move-key-clear" data-block-id="${b.id}" data-move-key="${keyName}" type="button" style="font-size: 0.62rem; color: #ef4444; background: transparent; border: none; cursor: pointer; padding: 0 2px;">✕</button>` : ""}
+              ${keyName === "reverseKey" || keyName === "strafeLeftKey" || keyName === "strafeRightKey" ? this.renderLegendToggle(b.id, keyName, isVarVisibleInLegend(b, keyName, Boolean(code)), Boolean(code)) : ""}
             </div>
           `;
         };
@@ -31103,13 +31170,20 @@ const _ControlsInspector = class _ControlsInspector {
 
             ${b.mode === "analogStick" ? `
               <div style="display: flex; flex-direction: column; gap: 4px;">
-                <div style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">🕹️ Left Stick Direct Analog Roll</div>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+                  <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">🕹️ Left Stick Direct Analog Roll</span>
+                  ${this.renderLegendToggle(b.id, "analogStick", isVarVisibleInLegend(b, "analogStick", true), true)}
+                </div>
                 <div style="font-size: 0.60rem; color: #64748b; line-height: 1.3;">
                   Left stick exerts physical rolling torque in 360° heading. Cursor control stays independent (Right Stick). Releasing stick lets creature coast with roll resistance.
                 </div>
               </div>
             ` : b.mode === "stickDirectionDriveButton" ? `
               <div>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px;">
+                  <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">🕹️ Left Stick Roll Heading Direction</span>
+                  ${this.renderLegendToggle(b.id, "stickDirection", isVarVisibleInLegend(b, "stickDirection", true), true)}
+                </div>
                 ${this.renderInputSlot(b.id, "forwardTrigger", b.forwardTrigger, "Forward Roll Button / Trigger")}
                 <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
                   Point left stick in desired roll heading; hold this button down to apply rolling torque forward.
@@ -31117,6 +31191,10 @@ const _ControlsInspector = class _ControlsInspector {
               </div>
             ` : b.mode === "walkToMouse" ? `
               <div>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px;">
+                  <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">🖱️ Roll to Mouse Heading</span>
+                  ${this.renderLegendToggle(b.id, "walkToMouse", isVarVisibleInLegend(b, "walkToMouse", true), true)}
+                </div>
                 ${this.renderInputSlot(b.id, "forwardTrigger", b.forwardTrigger, "Forward Roll Button (Toward Cursor)")}
                 <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
                   Hold to roll directly toward cursor. Facing follows cursor when Auto-Face Roll Direction is enabled.
@@ -31136,12 +31214,15 @@ const _ControlsInspector = class _ControlsInspector {
               </div>
             ` : `
               <div>
-                <div style="display: flex; align-items: center; justify-content: space-between;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px;">
                   <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Directional Keys (WASD / D-Pad Buttons)</span>
-                  <label style="display: inline-flex; align-items: center; gap: 3px; cursor: pointer; user-select: none;" title="Require clean tap for movement">
-                    <input type="checkbox" class="block-move-keys-clean-toggle" data-block-id="${b.id}" ${((_c = b.moveKeys) == null ? void 0 : _c.requireCleanPress) ? "checked" : ""} style="cursor: pointer; width: 11px; height: 11px; accent-color: #38bdf8;" />
-                    <span style="font-size: 0.58rem; font-weight: 600; ${((_d = b.moveKeys) == null ? void 0 : _d.requireCleanPress) ? "color: #38bdf8;" : "color: #64748b;"}">Clean Tap</span>
-                  </label>
+                  <div style="display: inline-flex; align-items: center; gap: 4px;">
+                    <label style="display: inline-flex; align-items: center; gap: 3px; cursor: pointer; user-select: none;" title="Require clean tap for movement">
+                      <input type="checkbox" class="block-move-keys-clean-toggle" data-block-id="${b.id}" ${((_c = b.moveKeys) == null ? void 0 : _c.requireCleanPress) ? "checked" : ""} style="cursor: pointer; width: 11px; height: 11px; accent-color: #38bdf8;" />
+                      <span style="font-size: 0.58rem; font-weight: 600; ${((_d = b.moveKeys) == null ? void 0 : _d.requireCleanPress) ? "color: #38bdf8;" : "color: #64748b;"}">Clean Tap</span>
+                    </label>
+                    ${this.renderLegendToggle(b.id, "moveKeys", isVarVisibleInLegend(b, "moveKeys", hasAnyMoveKeySet(b.moveKeys)), hasAnyMoveKeySet(b.moveKeys))}
+                  </div>
                 </div>
                 <div style="display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap;">
                   ${renderMoveKey("↑", "upKey")}
@@ -31250,6 +31331,7 @@ const _ControlsInspector = class _ControlsInspector {
                 font-size: 0.68rem; padding: 2px 6px; font-weight: 600; border: none; background: transparent; ${isListening ? "color: #ef4444; font-weight: 700;" : code ? "color: #fff;" : "color: #64748b; font-style: italic;"}
               ">${isListening ? "🔴 Press..." : lbl}</button>
               ${code ? `<button class="btn-block-move-key-clear" data-block-id="${b.id}" data-move-key="${keyName}" type="button" style="font-size: 0.62rem; color: #ef4444; background: transparent; border: none; cursor: pointer; padding: 0 2px;">✕</button>` : ""}
+              ${keyName === "reverseKey" || keyName === "strafeLeftKey" || keyName === "strafeRightKey" ? this.renderLegendToggle(b.id, keyName, isVarVisibleInLegend(b, keyName, Boolean(code)), Boolean(code)) : ""}
             </div>
           `;
         };
@@ -31286,8 +31368,9 @@ const _ControlsInspector = class _ControlsInspector {
 
             ${b.mode === "analogStick" ? `
               <div style="display: flex; flex-direction: column; gap: 4px;">
-                <div style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">
-                  🕹️ Left Stick Direct Analog Flight
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+                  <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">🕹️ Left Stick Direct Analog Flight</span>
+                  ${this.renderLegendToggle(b.id, "analogStick", isVarVisibleInLegend(b, "analogStick", true), true)}
                 </div>
                 <div style="font-size: 0.60rem; color: #64748b; line-height: 1.3;">
                   Left stick directly accelerates the flying creature in full 360° directions. Cursor control is handled solely by the Game Cursor module (Right Stick).
@@ -31295,6 +31378,10 @@ const _ControlsInspector = class _ControlsInspector {
               </div>
             ` : b.mode === "stickDirectionDriveButton" ? `
               <div>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px;">
+                  <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">🕹️ Left Stick Flight Heading Direction</span>
+                  ${this.renderLegendToggle(b.id, "stickDirection", isVarVisibleInLegend(b, "stickDirection", true), true)}
+                </div>
                 ${this.renderInputSlot(b.id, "forwardTrigger", b.forwardTrigger, "Forward Flight Button / Trigger")}
                 <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
                   Point left stick in desired heading; hold this button down to fly forward.
@@ -31302,6 +31389,10 @@ const _ControlsInspector = class _ControlsInspector {
               </div>
             ` : b.mode === "walkToMouse" ? `
               <div>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px;">
+                  <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">🖱️ Fly to Mouse Heading</span>
+                  ${this.renderLegendToggle(b.id, "walkToMouse", isVarVisibleInLegend(b, "walkToMouse", true), true)}
+                </div>
                 ${this.renderInputSlot(b.id, "forwardTrigger", b.forwardTrigger, "Forward Flight Button (Toward Cursor)")}
                 <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
                   Hold to fly directly toward cursor. Facing automatically follows cursor when Auto-Face Flight Direction is enabled.
@@ -31321,12 +31412,15 @@ const _ControlsInspector = class _ControlsInspector {
               </div>
             ` : `
               <div>
-                <div style="display: flex; align-items: center; justify-content: space-between;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px;">
                   <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Directional Flight (WASD / D-Pad Buttons)</span>
-                  <label style="display: inline-flex; align-items: center; gap: 3px; cursor: pointer; user-select: none;" title="Require clean tap for movement">
-                    <input type="checkbox" class="block-move-keys-clean-toggle" data-block-id="${b.id}" ${((_e = b.moveKeys) == null ? void 0 : _e.requireCleanPress) ? "checked" : ""} style="cursor: pointer; width: 11px; height: 11px; accent-color: #38bdf8;" />
-                    <span style="font-size: 0.58rem; font-weight: 600; ${((_f = b.moveKeys) == null ? void 0 : _f.requireCleanPress) ? "color: #38bdf8;" : "color: #64748b;"}">Clean Tap</span>
-                  </label>
+                  <div style="display: inline-flex; align-items: center; gap: 4px;">
+                    <label style="display: inline-flex; align-items: center; gap: 3px; cursor: pointer; user-select: none;" title="Require clean tap for movement">
+                      <input type="checkbox" class="block-move-keys-clean-toggle" data-block-id="${b.id}" ${((_e = b.moveKeys) == null ? void 0 : _e.requireCleanPress) ? "checked" : ""} style="cursor: pointer; width: 11px; height: 11px; accent-color: #38bdf8;" />
+                      <span style="font-size: 0.58rem; font-weight: 600; ${((_f = b.moveKeys) == null ? void 0 : _f.requireCleanPress) ? "color: #38bdf8;" : "color: #64748b;"}">Clean Tap</span>
+                    </label>
+                    ${this.renderLegendToggle(b.id, "moveKeys", isVarVisibleInLegend(b, "moveKeys", hasAnyMoveKeySet(b.moveKeys)), hasAnyMoveKeySet(b.moveKeys))}
+                  </div>
                 </div>
                 <div style="display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap;">
                   ${renderMoveKey("↑", "upKey")}
@@ -31425,6 +31519,7 @@ const _ControlsInspector = class _ControlsInspector {
                   <option value="manualDrag" ${elevationMode === "manualDrag" ? "selected" : ""}>⬆️ Manual Elevation Drag (Hold + Vertical Drag)</option>
                   <option value="fixedSurfaceOffset" ${elevationMode === "fixedSurfaceOffset" ? "selected" : ""}>🌊 Fixed Surface Offset (Float at Set Height Above Surface)</option>
                 </select>
+                ${elevationMode === "manualDrag" ? this.renderLegendToggle(b.id, "elevationDrag", isVarVisibleInLegend(b, "elevationDrag", true), true) : ""}
               </div>
               ${elevationMode === "fixedSurfaceOffset" ? `
                 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -31611,6 +31706,7 @@ const _ControlsInspector = class _ControlsInspector {
             </div>
           `;
         } else if (b.mode === "triggerPullForce") {
+          const hasTrigger = isSlotSet(b.chargeTrigger);
           modeSpecificHtml = `
             <div style="display: flex; flex-direction: column; gap: 8px;">
               <div>
@@ -31619,10 +31715,11 @@ const _ControlsInspector = class _ControlsInspector {
                   Pull trigger to scale force & trajectory height. Releasing the trigger launches Throw Up.
                 </div>
               </div>
-              <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px;">
-                <span style="font-size: 0.68rem; color: #94a3b8;">Trigger Deadzone Margin:</span>
+              <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px; flex-wrap: wrap;">
+                <span style="font-size: 0.68rem; color: #94a3b8;">Trigger Value Input / Margin:</span>
                 <input type="number" step="0.05" min="0.0" max="0.5" class="block-throw-trigger-margin dev-input" data-block-id="${b.id}" value="${b.triggerMargin ?? 0.15}" style="width: 55px; font-size: 0.72rem; padding: 2px 4px; background: #0f172a; color: #fff; border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 4px; text-align: center;" />
-                <span style="font-size: 0.65rem; color: #64748b;">(0.0–0.5 threshold before force begins increasing)</span>
+                <span style="font-size: 0.65rem; color: #64748b;">(0.0–0.5 threshold)</span>
+                ${this.renderLegendToggle(b.id, "triggerPullForce", isVarVisibleInLegend(b, "triggerPullForce", hasTrigger), hasTrigger)}
               </div>
             </div>
           `;
@@ -31636,6 +31733,7 @@ const _ControlsInspector = class _ControlsInspector {
             </div>
           `;
         } else if (b.mode === "aimAndFire") {
+          const arcSet = (((_g = b.arcModulation) == null ? void 0 : _g.source) || "none") !== "none";
           modeSpecificHtml = `
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
               <div>
@@ -31645,7 +31743,10 @@ const _ControlsInspector = class _ControlsInspector {
                 ${this.renderInputSlot(b.id, "fireTrigger", b.fireTrigger, "Launch / Fire Throw Up Button")}
               </div>
               <div>
-                <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Arc Modulation (1D Input)</span>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px;">
+                  <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Arc Modulation (1D Input)</span>
+                  ${this.renderLegendToggle(b.id, "arcModulation", isVarVisibleInLegend(b, "arcModulation", arcSet), arcSet)}
+                </div>
                 <div style="margin-top: 4px; display: flex; align-items: center; gap: 6px;">
                   <select class="block-throw-arc-source dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
                     <option value="mouseDeltaY" ${b.arcModulation.source === "mouseDeltaY" ? "selected" : ""}>🖱️ Mouse Delta Y (Vertical Drag)</option>
@@ -31734,13 +31835,18 @@ const _ControlsInspector = class _ControlsInspector {
         b.aimTrigger = b.aimTrigger || { code: "MouseRight", gateButtons: ["AltLeft"] };
         b.fireTrigger = b.fireTrigger || { code: "MouseLeft" };
         b.powerLevel = b.powerLevel || { source: "mouseWheel", sensitivity: 1 };
+        const isMouseLaserAim = this.activeTab !== "gamepad" && b.aimMode !== "rawDirection";
+        const isPowerSet = (((_h = b.powerLevel) == null ? void 0 : _h.source) || "none") !== "none";
         return `
           <div style="display: flex; flex-direction: column; gap: 10px;">
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start;">
               <div>
                 ${this.renderInputSlot(b.id, "aimTrigger", b.aimTrigger, "Aim Feature Trigger")}
                 <div style="margin-top: 4px; display: flex; flex-direction: column; gap: 2px;">
-                  <span style="font-size: 0.62rem; color: #94a3b8;">Aim Method (2D Input):</span>
+                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px;">
+                    <span style="font-size: 0.62rem; color: #94a3b8;">Aim Method (2D Input):</span>
+                    ${this.activeTab !== "gamepad" ? this.renderLegendToggle(b.id, "mouseAim", isVarVisibleInLegend(b, "mouseAim", isMouseLaserAim), isMouseLaserAim) : ""}
+                  </div>
                   <select class="block-laser-aim-mode dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
                     <option value="mouseWorldPos" ${b.aimMode !== "rawDirection" && b.aimMode !== "mouseScreenPos" ? "selected" : ""}>🌐 Game Cursor (Mouse World Pos)</option>
                     <option value="mouseScreenPos" ${b.aimMode === "mouseScreenPos" ? "selected" : ""}>🖥️ Screen Coordinates</option>
@@ -31758,7 +31864,10 @@ const _ControlsInspector = class _ControlsInspector {
                 </div>
               </div>
               <div>
-                <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Power Level (1D Input)</span>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px;">
+                  <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Power Level (1D Input)</span>
+                  ${this.renderLegendToggle(b.id, "powerLevel", isVarVisibleInLegend(b, "powerLevel", isPowerSet), isPowerSet)}
+                </div>
                 <div style="margin-top: 4px; display: flex; align-items: center; gap: 6px;">
                   <select class="block-laser-power-source dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
                     <option value="mouseWheel" ${b.powerLevel.source === "mouseWheel" ? "selected" : ""}>🎡 Mouse Scroll Wheel</option>
@@ -31800,6 +31909,7 @@ const _ControlsInspector = class _ControlsInspector {
             </div>
           `;
         } else if (b.mode === "triggerPullForce") {
+          const hasTrigger = isSlotSet(b.chargeTrigger);
           modeSpecificHtml = `
             <div style="display: flex; flex-direction: column; gap: 8px;">
               <div>
@@ -31808,10 +31918,11 @@ const _ControlsInspector = class _ControlsInspector {
                   Pull trigger to scale throw force & trajectory height. Releasing the trigger fires the throw.
                 </div>
               </div>
-              <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px;">
-                <span style="font-size: 0.68rem; color: #94a3b8;">Trigger Deadzone Margin:</span>
+              <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px; flex-wrap: wrap;">
+                <span style="font-size: 0.68rem; color: #94a3b8;">Trigger Value Input / Margin:</span>
                 <input type="number" step="0.05" min="0.0" max="0.5" class="block-throw-trigger-margin dev-input" data-block-id="${b.id}" value="${b.triggerMargin ?? 0.15}" style="width: 55px; font-size: 0.72rem; padding: 2px 4px; background: #0f172a; color: #fff; border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 4px; text-align: center;" />
-                <span style="font-size: 0.65rem; color: #64748b;">(0.0–0.5 threshold before force begins increasing)</span>
+                <span style="font-size: 0.65rem; color: #64748b;">(0.0–0.5 threshold)</span>
+                ${this.renderLegendToggle(b.id, "triggerPullForce", isVarVisibleInLegend(b, "triggerPullForce", hasTrigger), hasTrigger)}
               </div>
             </div>
           `;
@@ -31825,6 +31936,7 @@ const _ControlsInspector = class _ControlsInspector {
             </div>
           `;
         } else if (b.mode === "aimAndFire") {
+          const arcSet = (((_i = b.arcModulation) == null ? void 0 : _i.source) || "none") !== "none";
           modeSpecificHtml = `
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
               <div>
@@ -31834,7 +31946,10 @@ const _ControlsInspector = class _ControlsInspector {
                 ${this.renderInputSlot(b.id, "fireTrigger", b.fireTrigger, "Launch / Fire Throw Button")}
               </div>
               <div>
-                <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Arc Modulation (1D Input)</span>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px;">
+                  <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Arc Modulation (1D Input)</span>
+                  ${this.renderLegendToggle(b.id, "arcModulation", isVarVisibleInLegend(b, "arcModulation", arcSet), arcSet)}
+                </div>
                 <div style="margin-top: 4px; display: flex; align-items: center; gap: 6px;">
                   <select class="block-throw-arc-source dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
                     <option value="mouseDeltaY" ${b.arcModulation.source === "mouseDeltaY" ? "selected" : ""}>🖱️ Mouse Delta Y (Vertical Drag)</option>
@@ -31928,6 +32043,7 @@ const _ControlsInspector = class _ControlsInspector {
                     <option value="throwButton" ${b.rawVectorReleaseTrigger !== "stickRelease" ? "selected" : ""}>🎮 Throw Button (Release throw button to launch)</option>
                     <option value="stickRelease" ${b.rawVectorReleaseTrigger === "stickRelease" ? "selected" : ""}>🕹️ Aim Stick Release (Throw button stages aim; push &amp; release stick to launch)</option>
                   </select>
+                  ${this.renderLegendToggle(b.id, "rawVectorStickRelease", isVarVisibleInLegend(b, "rawVectorStickRelease", b.rawVectorReleaseTrigger === "stickRelease"), b.rawVectorReleaseTrigger === "stickRelease")}
                 </div>
                 <div style="font-size: 0.58rem; color: #64748b; line-height: 1.3;">
                   Raw Vector mode only. In Aim Stick Release mode, holding the throw button stages aim, releasing the aim stick throws to where you aimed, and releasing the throw button first cancels.
@@ -31945,7 +32061,7 @@ const _ControlsInspector = class _ControlsInspector {
         b.drop = b.drop || { code: "KeyQ" };
         b.swap = b.swap || { code: "KeyF" };
         b.consume = b.consume || { code: "KeyE" };
-        b.consumeMode = b.consumeMode || ((_g = b.consume) == null ? void 0 : _g.mode) || "toggle";
+        b.consumeMode = b.consumeMode || ((_j = b.consume) == null ? void 0 : _j.mode) || "toggle";
         b.swapRequiresHolding = Boolean(b.swapRequiresHolding);
         b.triggerPickupWhenEmptyHanded = b.triggerPickupWhenEmptyHanded ?? true;
         if (b.pickupAndConsume === void 0) {
@@ -32040,14 +32156,16 @@ const _ControlsInspector = class _ControlsInspector {
       case "facing": {
         const b = block;
         b.mode = b.mode || "mouseWorldPos";
+        const isMouseFacing = this.activeTab !== "gamepad" && b.mode === "mouseWorldPos";
         return `
           <div style="display: flex; flex-direction: column; gap: 6px;">
-            <div style="display: flex; align-items: center; gap: 10px;">
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
               <span style="font-size: 0.68rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Heading / Facing Direction:</span>
               <select class="block-facing-mode dev-select" data-block-id="${b.id}" style="font-size: 0.72rem; padding: 2px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 4px;">
                 <option value="mouseWorldPos" ${b.mode === "mouseWorldPos" ? "selected" : ""}>🎯 Face Mouse Cursor / Reticle</option>
                 <option value="fromMovement" ${b.mode === "fromMovement" ? "selected" : ""}>🏃 Face Movement Vector Direction</option>
               </select>
+              ${this.activeTab !== "gamepad" ? this.renderLegendToggle(b.id, "mouseAim", isVarVisibleInLegend(b, "mouseAim", isMouseFacing), isMouseFacing) : ""}
             </div>
             ${this.activeTab === "gamepad" ? `
               <div style="font-size: 0.60rem; color: #64748b; line-height: 1.3;">
@@ -32099,7 +32217,10 @@ const _ControlsInspector = class _ControlsInspector {
                 </div>
               </div>
               <div>
-                <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Control Stick</span>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px;">
+                  <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Control Stick</span>
+                  ${this.renderLegendToggle(b.id, "cursorStick", isVarVisibleInLegend(b, "cursorStick", b.stick !== "none" && b.activationMode !== "never"), b.stick !== "none" && b.activationMode !== "never")}
+                </div>
                 <select class="block-cursor-stick dev-select" data-block-id="${b.id}" style="margin-top: 4px; font-size: 0.70rem; padding: 3px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px; width: 100%;">
                   <option value="rightStick" ${b.stick === "rightStick" ? "selected" : ""}>🕹️ Right Stick</option>
                   <option value="leftStick" ${b.stick === "leftStick" ? "selected" : ""}>🕹️ Left Stick</option>
@@ -32633,7 +32754,11 @@ const _ControlsInspector = class _ControlsInspector {
           }
         } else {
           if (slot) {
+            const wasUnset = !isSlotSet(slot);
             slot.code = code;
+            if (wasUnset && slot.showInLegend === false) {
+              delete slot.showInLegend;
+            }
           } else {
             block[slotName] = { code };
           }
@@ -33631,10 +33756,37 @@ const _ControlsInspector = class _ControlsInspector {
             const slot = block[slotName];
             if (slot) {
               slot.code = null;
+              slot.showInLegend = false;
             }
             _ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
+        });
+      });
+      root.querySelectorAll(".btn-block-legend-toggle").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const el = btn;
+          const bId = el.dataset.blockId;
+          const varKey = el.dataset.varKey;
+          const isSlot = el.dataset.isSlot === "1";
+          const block = blocks.find((b) => b.id === bId);
+          if (!block || !varKey) return;
+          if (isSlot) {
+            let slot = block[varKey];
+            if (!slot) {
+              slot = { code: null, showInLegend: false };
+              block[varKey] = slot;
+            }
+            const curVisible = slot.showInLegend !== false;
+            slot.showInLegend = !curVisible;
+          } else {
+            const nextVis = { ...block.legendVisibility || {} };
+            const curVisible = nextVis[varKey] !== false;
+            nextVis[varKey] = !curVisible;
+            block.legendVisibility = nextVis;
+          }
+          _ControlsInspector.syncLiveWorkingSchema();
+          this.renderActiveView();
         });
       });
       root.querySelectorAll(".btn-block-slot-gate-bind").forEach((btn) => {
@@ -33962,7 +34114,7 @@ const _ControlsInspector = class _ControlsInspector {
           if (block) {
             block.aimMode = e.target.value;
             _ControlsInspector.syncLiveWorkingSchema();
-            refreshInheritanceUi(bId);
+            this.renderActiveView();
           }
         });
       });
@@ -34019,7 +34171,7 @@ const _ControlsInspector = class _ControlsInspector {
             const val = e.target.value;
             block.rawVectorReleaseTrigger = val === "stickRelease" ? "stickRelease" : "throwButton";
             _ControlsInspector.syncLiveWorkingSchema();
-            refreshInheritanceUi(bId);
+            this.renderActiveView();
           }
         });
       });
@@ -34212,7 +34364,7 @@ const _ControlsInspector = class _ControlsInspector {
           if (block) {
             block.mode = e.target.value;
             _ControlsInspector.syncLiveWorkingSchema();
-            refreshInheritanceUi(bId);
+            this.renderActiveView();
           }
         });
       });

@@ -2,6 +2,12 @@ import type { Character } from "../character/Character.js";
 import type { GameLoop } from "../engine/GameLoop.js";
 import type { DevPanel } from "./DevPanel.js";
 import type { HealthModule } from "../character/HealthModule.js";
+import type { BlockDeviceChannel } from "../input/schema/ControlBlockInheritance.js";
+import {
+  buildDynamicControlLegend,
+  computeLegendSignature,
+  renderLegendItemsHtml,
+} from "../input/schema/ControlLegendBuilder.js";
 
 interface VisualPowerBlock {
   id: string;
@@ -789,11 +795,14 @@ export class SinglePlayerHud {
 export class EnergyHud {
   private overlay: HTMLElement | null = null;
   private miniPill: HTMLElement | null = null;
-  private slots: { slotEl: HTMLElement; hud: SinglePlayerHud }[] = [];
+  private slots: { slotEl: HTMLElement; hud: SinglePlayerHud; legendEl: HTMLElement }[] = [];
+  private lastLegendSignatures: string[] = ["", "", "", ""];
+  private lastMobileLegendSignature: string = "";
   private gameLoop: GameLoop;
   private devPanel: DevPanel;
 
   public isCollapsed: boolean = false;
+  public showLegends: boolean = true;
   private lastUpdateTime: number = 0;
 
   constructor(gameLoop: GameLoop, devPanel: DevPanel) {
@@ -832,10 +841,15 @@ export class EnergyHud {
       slotEl.dataset.slotIndex = i.toString();
 
       const hud = new SinglePlayerHud(i);
+      const legendEl = document.createElement("div");
+      legendEl.className = "viewport-control-legend hidden";
+      legendEl.dataset.viewportIndex = i.toString();
+
       slotEl.appendChild(hud.rootEl);
+      slotEl.appendChild(legendEl);
       overlay.appendChild(slotEl);
 
-      this.slots.push({ slotEl, hud });
+      this.slots.push({ slotEl, hud, legendEl });
     }
 
     parent.appendChild(overlay);
@@ -863,7 +877,7 @@ export class EnergyHud {
     if (this.isCollapsed) {
       this.miniPill?.classList.remove("hidden");
       for (const slot of this.slots) {
-        slot.slotEl.style.display = "none";
+        slot.hud.rootEl.style.display = "none";
       }
     } else {
       this.miniPill?.classList.add("hidden");
@@ -897,6 +911,87 @@ export class EnergyHud {
     );
   }
 
+  public getDeviceForCharacter(char: Character | null): BlockDeviceChannel {
+    const pm = this.gameLoop?.playerManager;
+    const im = this.gameLoop?.inputManager;
+    if (pm && char) {
+      for (const p of pm.players.values()) {
+        if (p.character === char) {
+          if (!p.isKeyboard) return "gamepad";
+          if (pm.players.size === 1 && im?.isUsingGamepad) return "gamepad";
+          return "keyboardMouse";
+        }
+      }
+    }
+    if (im?.isUsingGamepad || im?.activeInputDevice === "gamepad") {
+      return "gamepad";
+    }
+    return "keyboardMouse";
+  }
+
+  private updateViewportLegend(
+    slotIdx: number,
+    char: Character | null,
+    device: BlockDeviceChannel,
+    density: "single" | "split2" | "quad"
+  ): number {
+    const slot = this.slots[slotIdx];
+    if (!slot) return 0;
+    const legendEl = slot.legendEl;
+    if (!this.showLegends || !char) {
+      if (!legendEl.classList.contains("hidden")) {
+        legendEl.classList.add("hidden");
+      }
+      this.lastLegendSignatures[slotIdx] = "";
+      return 0;
+    }
+
+    const items = buildDynamicControlLegend(char, device);
+    const sig = computeLegendSignature(items, char.id, device);
+    legendEl.dataset.density = density;
+
+    if (items.length === 0) {
+      if (!legendEl.classList.contains("hidden")) {
+        legendEl.classList.add("hidden");
+      }
+      this.lastLegendSignatures[slotIdx] = sig;
+      return 0;
+    }
+
+    if (sig !== this.lastLegendSignatures[slotIdx]) {
+      this.lastLegendSignatures[slotIdx] = sig;
+      const modeBadge =
+        device === "gamepad"
+          ? `<span class="ctrl-legend-device pad" title="Gamepad Controls">🎮</span>`
+          : `<span class="ctrl-legend-device kbm" title="Keyboard & Mouse Controls">⌨️</span>`;
+      legendEl.innerHTML = `${modeBadge}${renderLegendItemsHtml(items, "strip")}`;
+    }
+    legendEl.classList.remove("hidden");
+    return legendEl.offsetHeight || 22;
+  }
+
+  public syncMobileLegend(char: Character | null, device: BlockDeviceChannel): void {
+    const listEl = document.getElementById("mobile-dynamic-controls-list");
+    if (!listEl) return;
+    if (!char) {
+      listEl.innerHTML = `<div class="dynamic-controls-empty" style="font-size: 0.72rem; color: #64748b; font-style: italic; padding: 6px 4px;">No active character.</div>`;
+      this.lastMobileLegendSignature = "";
+      return;
+    }
+    const items = buildDynamicControlLegend(char, device);
+    const sig = computeLegendSignature(items, char.id, device);
+    if (sig === this.lastMobileLegendSignature) return;
+    this.lastMobileLegendSignature = sig;
+
+    const headingEl = document.getElementById("mobile-controls-heading");
+    if (headingEl) {
+      const modeText = device === "gamepad" ? "Gamepad" : "Keyboard & Mouse";
+      const charLabel = char.name && char.name.trim() ? char.name.trim() : "Character";
+      headingEl.textContent = `${charLabel} (${modeText})`;
+    }
+    listEl.innerHTML = renderLegendItemsHtml(items, "list");
+  }
+
   /**
    * Main 60 FPS update loop.
    */
@@ -927,10 +1022,6 @@ export class EnergyHud {
 
     if (this.isCollapsed) {
       if (this.miniPill) this.miniPill.classList.remove("hidden");
-      for (const slot of this.slots) {
-        slot.slotEl.style.display = "none";
-      }
-      return;
     } else {
       if (this.miniPill) this.miniPill.classList.add("hidden");
     }
@@ -944,14 +1035,9 @@ export class EnergyHud {
       // =======================================================================
       // MODE 1: SINGLE PLAYER (Full Screen)
       // =======================================================================
-      const char = this.getTargetCharacter();
-      if (!char) {
-        for (const slot of this.slots) {
-          slot.slotEl.style.display = "none";
-          slot.hud.reset();
-        }
-        return;
-      }
+      const joinedChar = this.getTargetCharacter();
+      const legendChar = joinedChar || this.gameLoop.character || null;
+      const legendDevice = this.getDeviceForCharacter(legendChar);
 
       const s0 = this.slots[0];
       s0.slotEl.style.display = "block";
@@ -960,17 +1046,28 @@ export class EnergyHud {
       s0.slotEl.style.width = "100%";
       s0.slotEl.style.height = "100%";
 
-      const baseW = 820;
-      const availW = overlayW - 24;
-      const scale = Math.min(1.0, Math.max(0.4, availW / baseW));
+      const legendH = this.updateViewportLegend(0, legendChar, legendDevice, "single");
+      this.syncMobileLegend(legendChar, legendDevice);
 
-      s0.hud.rootEl.style.transform = `translateX(-50%) scale(${scale.toFixed(3)})`;
-      s0.hud.rootEl.style.bottom = "16px";
-      s0.hud.update(char, dt, undefined, undefined, false);
+      if (this.isCollapsed || !joinedChar) {
+        s0.hud.rootEl.style.display = "none";
+        if (!joinedChar) s0.hud.reset();
+      } else {
+        s0.hud.rootEl.style.display = "block";
+        const baseW = 820;
+        const availW = overlayW - 24;
+        const scale = Math.min(1.0, Math.max(0.4, availW / baseW));
+
+        s0.hud.rootEl.style.transform = `translateX(-50%) scale(${scale.toFixed(3)})`;
+        s0.hud.rootEl.style.bottom = legendH > 0 ? `${legendH + 10}px` : "16px";
+        s0.hud.update(joinedChar, dt, undefined, undefined, false);
+      }
 
       // Hide remaining slots
       for (let i = 1; i < 4; i++) {
         this.slots[i].slotEl.style.display = "none";
+        this.slots[i].legendEl.classList.add("hidden");
+        this.lastLegendSignatures[i] = "";
         this.slots[i].hud.reset();
       }
     } else if (activePlayerEntries.length === 2) {
@@ -985,21 +1082,36 @@ export class EnergyHud {
       for (let i = 0; i < 2; i++) {
         const pe = activePlayerEntries[i];
         const s = this.slots[i];
+        const dev: BlockDeviceChannel = pe.isKeyboard ? "keyboardMouse" : "gamepad";
         s.slotEl.style.display = "block";
         s.slotEl.style.top = "0px";
         s.slotEl.style.height = "100%";
         s.slotEl.style.width = "50%";
         s.slotEl.style.left = i === 0 ? "0px" : "50%";
 
-        s.hud.rootEl.style.transform = `translateX(-50%) scale(${scale.toFixed(3)})`;
-        s.hud.rootEl.style.bottom = "12px";
-        const displayName = pe.character.hasCustomName && pe.character.name ? pe.character.name : `Player ${pe.playerNumber}`;
-        s.hud.update(pe.character, dt, `P${pe.playerNumber}: ${displayName}`, pe.color, true);
+        const legendH = this.updateViewportLegend(i, pe.character, dev, "split2");
+
+        if (this.isCollapsed) {
+          s.hud.rootEl.style.display = "none";
+        } else {
+          s.hud.rootEl.style.display = "block";
+          s.hud.rootEl.style.transform = `translateX(-50%) scale(${scale.toFixed(3)})`;
+          s.hud.rootEl.style.bottom = legendH > 0 ? `${legendH + 8}px` : "12px";
+          const displayName = pe.character.hasCustomName && pe.character.name ? pe.character.name : `Player ${pe.playerNumber}`;
+          s.hud.update(pe.character, dt, `P${pe.playerNumber}: ${displayName}`, pe.color, true);
+        }
+      }
+
+      const p0 = activePlayerEntries[0];
+      if (p0) {
+        this.syncMobileLegend(p0.character, p0.isKeyboard ? "keyboardMouse" : "gamepad");
       }
 
       // Hide slots 2, 3
       for (let i = 2; i < 4; i++) {
         this.slots[i].slotEl.style.display = "none";
+        this.slots[i].legendEl.classList.add("hidden");
+        this.lastLegendSignatures[i] = "";
         this.slots[i].hud.reset();
       }
     } else {
@@ -1022,21 +1134,36 @@ export class EnergyHud {
         const s = this.slots[i];
         if (i < activePlayerEntries.length) {
           const pe = activePlayerEntries[i];
+          const dev: BlockDeviceChannel = pe.isKeyboard ? "keyboardMouse" : "gamepad";
           s.slotEl.style.display = "block";
           s.slotEl.style.left = quadCoords[i].left;
           s.slotEl.style.top = quadCoords[i].top;
           s.slotEl.style.width = "50%";
           s.slotEl.style.height = "50%";
 
-          s.hud.rootEl.style.transform = `translateX(-50%) scale(${scale.toFixed(3)})`;
-          s.hud.rootEl.style.bottom = "8px";
-          const displayName = pe.character.hasCustomName && pe.character.name ? pe.character.name : `Player ${pe.playerNumber}`;
-          s.hud.update(pe.character, dt, `P${pe.playerNumber}: ${displayName}`, pe.color, true);
+          const legendH = this.updateViewportLegend(i, pe.character, dev, "quad");
+
+          if (this.isCollapsed) {
+            s.hud.rootEl.style.display = "none";
+          } else {
+            s.hud.rootEl.style.display = "block";
+            s.hud.rootEl.style.transform = `translateX(-50%) scale(${scale.toFixed(3)})`;
+            s.hud.rootEl.style.bottom = legendH > 0 ? `${legendH + 6}px` : "8px";
+            const displayName = pe.character.hasCustomName && pe.character.name ? pe.character.name : `Player ${pe.playerNumber}`;
+            s.hud.update(pe.character, dt, `P${pe.playerNumber}: ${displayName}`, pe.color, true);
+          }
         } else {
           // If only 3 players, Q3 is hidden so overview minimap is clean
           s.slotEl.style.display = "none";
+          s.legendEl.classList.add("hidden");
+          this.lastLegendSignatures[i] = "";
           s.hud.reset();
         }
+      }
+
+      const p0 = activePlayerEntries[0];
+      if (p0) {
+        this.syncMobileLegend(p0.character, p0.isKeyboard ? "keyboardMouse" : "gamepad");
       }
     }
   }

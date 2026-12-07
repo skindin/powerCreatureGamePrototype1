@@ -5630,6 +5630,302 @@ async function runTest(): Promise<void> {
     );
   }
 
+  // 9AA. Dynamic Per-Viewport Control Legends, Unset Hiding, & Per-Variable Visibility Toggles
+  {
+    const {
+      buildDynamicControlLegend,
+      renderLegendItemsHtml,
+    } = await import("../src/input/schema/ControlLegendBuilder.js");
+    const { serializeCharacter, applyCharacterConfig } = await import("../src/config/WorldConfig.js");
+
+    const spawnCreatureCopy = (prefabId: string): Character => {
+      const p = prefabManager.get(prefabId);
+      assert(Boolean(p && p.archetype instanceof Character), `9AA: Prefab "${prefabId}" exists`);
+      const ch = new Character({ x: 5, y: 5, name: p!.name });
+      applyCharacterConfig(ch, serializeCharacter(p!.archetype as Character));
+      ch.prefabId = prefabId;
+      return ch;
+    };
+
+    const laserGoat = spawnCreatureCopy("prefab_player");
+    const speedBall = spawnCreatureCopy("prefab_speed_ball");
+    const telepath = spawnCreatureCopy("prefab_flyer_character");
+    const bulker = spawnCreatureCopy("prefab_grower_character");
+
+    // 9AA-1: Distinct creatures produce distinct character- & device-accurate legends
+    const goatKbm = buildDynamicControlLegend(laserGoat, "keyboardMouse");
+    const goatPad = buildDynamicControlLegend(laserGoat, "gamepad");
+    const ballKbm = buildDynamicControlLegend(speedBall, "keyboardMouse");
+    const ballPad = buildDynamicControlLegend(speedBall, "gamepad");
+    const teleKbm = buildDynamicControlLegend(telepath, "keyboardMouse");
+    const bulkKbm = buildDynamicControlLegend(bulker, "keyboardMouse");
+
+    assert(
+      goatKbm.some((i) => i.blockType === "laser" && i.varKey === "fireTrigger") &&
+        !ballKbm.some((i) => i.blockType === "laser") &&
+        !teleKbm.some((i) => i.blockType === "laser"),
+      `9AA-1a: Laser controls shown on Laser Goat but omitted on Speed Ball / Telepath`
+    );
+    assert(
+      ballKbm.some((i) => i.blockType === "rollMovement" && i.varKey === "brake") &&
+        !goatKbm.some((i) => i.blockType === "rollMovement" && i.varKey === "brake"),
+      `9AA-1b: Roll Brake shown on Speed Ball but omitted on Laser Goat`
+    );
+    assert(
+      teleKbm.some((i) => i.blockType === "telekinesis" || i.blockType === "flight" || i.blockType === "telepunch") &&
+        bulkKbm.some((i) => i.blockType === "melee" || i.blockType === "grapple"),
+      `9AA-1c: Telepath shows TK/Flight/Telepunch & Bulker shows Melee/Grapple`
+    );
+    assert(
+      goatKbm.some((i) => i.device === "keyboardMouse" && i.keys.includes("WASD")) &&
+        goatPad.some((i) => i.device === "gamepad" && (i.keys.includes("L-Stick") || i.keys.includes("R-Stick"))) &&
+        ballPad.some((i) => i.device === "gamepad"),
+      `9AA-1d: Keyboard vs Gamepad legends adapt to active device channel`
+    );
+
+    // 9AA-2: All currently unset input variables are strictly hidden
+    const unsetTestChar = spawnCreatureCopy("prefab_player");
+    unsetTestChar.controlSchema!.keyboardMouse.blocks = [
+      {
+        type: "walkSprint",
+        id: "b_walk",
+        enabled: true,
+        mode: "wasd",
+        moveKeys: { upKey: null, downKey: null, leftKey: null, rightKey: null },
+        sprint: { code: null, mode: "hold" },
+      },
+      {
+        type: "melee",
+        id: "b_melee",
+        enabled: true,
+        punch: { code: null },
+      },
+      {
+        type: "laser",
+        id: "b_laser",
+        enabled: true,
+        aimTrigger: { code: null },
+        aimMode: "rawDirection",
+        fireTrigger: { code: null },
+        powerLevel: { source: "none" },
+      },
+      {
+        type: "throw",
+        id: "b_throw",
+        enabled: true,
+        mode: "aimAndFire",
+        aimTrigger: { code: null },
+        fireTrigger: { code: null },
+        cancelTrigger: { code: null },
+        throwOverrideTrigger: { code: null },
+        arcModulation: { source: "none" },
+      },
+      {
+        type: "facing",
+        id: "b_facing",
+        enabled: true,
+        mode: "fromMovement",
+      },
+    ];
+    unsetTestChar.controlSchema!.gamepad.blocks = [
+      {
+        type: "cursor",
+        id: "gp_cursor",
+        enabled: true,
+        stick: "none",
+        activationMode: "always",
+        modeToggleTrigger: { code: null },
+        activationTrigger: { code: null },
+        recenterTrigger: { code: null },
+      },
+      {
+        type: "throw",
+        id: "gp_throw",
+        enabled: true,
+        mode: "triggerPullForce",
+        chargeTrigger: { code: null },
+      },
+    ];
+    const unsetKbmItems = buildDynamicControlLegend(unsetTestChar, "keyboardMouse");
+    const unsetPadItems = buildDynamicControlLegend(unsetTestChar, "gamepad");
+    assert(
+      unsetKbmItems.length === 0 && unsetPadItems.length === 0,
+      `9AA-2: Unset inputs (null slots, empty moveKeys, arcModulation=none, powerLevel=none, cursor.stick=none, triggerPullForce without trigger) are all hidden (kbm=${unsetKbmItems.length}, pad=${unsetPadItems.length})`
+    );
+
+    // 9AA-3: Toggling visibility per control variable (slots, moveKeys, mouse, scroll, joysticks, triggerPullForce)
+    const togChar = spawnCreatureCopy("prefab_player");
+    togChar.controlSchema!.keyboardMouse.blocks = [
+      {
+        type: "walkSprint",
+        id: "t_walk",
+        enabled: true,
+        mode: "walkToMouse",
+        forwardTrigger: { code: "MouseRight" },
+        reverseKey: "KeyS",
+        sprint: { code: "ShiftLeft", mode: "hold", showInLegend: false },
+      },
+      {
+        type: "laser",
+        id: "t_laser",
+        enabled: true,
+        aimTrigger: { code: "MouseRight", gateButtons: ["AltLeft"] },
+        aimMode: "mouseWorldPos",
+        fireTrigger: { code: "MouseLeft" },
+        powerLevel: { source: "mouseWheel" },
+      },
+      {
+        type: "throw",
+        id: "t_throw",
+        enabled: true,
+        mode: "aimAndFire",
+        aimTrigger: { code: "MouseRight" },
+        fireTrigger: { code: "MouseLeft" },
+        arcModulation: { source: "mouseWheel" },
+      },
+      {
+        type: "facing",
+        id: "t_facing",
+        enabled: true,
+        mode: "mouseWorldPos",
+      },
+    ];
+    togChar.controlSchema!.gamepad.blocks = [
+      {
+        type: "walkSprint",
+        id: "gp_t_walk",
+        enabled: true,
+        mode: "analogStick",
+      },
+      {
+        type: "cursor",
+        id: "gp_t_cursor",
+        enabled: true,
+        stick: "rightStick",
+        activationMode: "always",
+        modeToggleTrigger: { code: "GamepadRS" },
+      },
+      {
+        type: "throw",
+        id: "gp_t_throw",
+        enabled: true,
+        mode: "triggerPullForce",
+        chargeTrigger: { code: "GamepadRT" },
+      },
+    ];
+
+    const initialKbm = buildDynamicControlLegend(togChar, "keyboardMouse");
+    const initialPad = buildDynamicControlLegend(togChar, "gamepad");
+    assert(
+      !initialKbm.some((i) => i.id === "t_walk:sprint") &&
+        initialKbm.some((i) => i.id === "t_walk:walkToMouse") &&
+        initialKbm.some((i) => i.id === "t_walk:reverseKey") &&
+        initialKbm.some((i) => i.id === "t_laser:powerLevel" && i.keys.includes("Scroll")) &&
+        initialKbm.some((i) => i.id === "t_throw:arcModulation" && i.keys.includes("Scroll")) &&
+        initialKbm.some((i) => i.id === "t_facing:mouseAim" && i.keys.includes("Mouse")),
+      `9AA-3a: KBM mouse/scroll/reverseKey visible when enabled and slot showInLegend=false hidden`
+    );
+    assert(
+      initialPad.some((i) => i.id === "gp_t_walk:analogStick" && i.keys.includes("L-Stick")) &&
+        initialPad.some((i) => i.id === "gp_t_cursor:cursorStick" && i.keys.includes("R-Stick")) &&
+        initialPad.some((i) => i.id === "gp_t_throw:triggerPullForce" && i.keys.includes("RT Pull")),
+      `9AA-3b: Gamepad joysticks (L-Stick, R-Stick) and triggerPullForce appear before hiding`
+    );
+
+    // Hide mouse, scroll, joysticks, and triggerPullForce
+    (togChar.controlSchema!.keyboardMouse.blocks![0] as any).legendVisibility = { walkToMouse: false, reverseKey: false };
+    (togChar.controlSchema!.keyboardMouse.blocks![1] as any).legendVisibility = { mouseAim: false, powerLevel: false };
+    (togChar.controlSchema!.keyboardMouse.blocks![2] as any).legendVisibility = { arcModulation: false };
+    (togChar.controlSchema!.keyboardMouse.blocks![3] as any).legendVisibility = { mouseAim: false };
+    (togChar.controlSchema!.gamepad.blocks![0] as any).legendVisibility = { analogStick: false };
+    (togChar.controlSchema!.gamepad.blocks![1] as any).legendVisibility = { cursorStick: false };
+    (togChar.controlSchema!.gamepad.blocks![2] as any).legendVisibility = { triggerPullForce: false };
+
+    const hiddenKbm = buildDynamicControlLegend(togChar, "keyboardMouse");
+    const hiddenPad = buildDynamicControlLegend(togChar, "gamepad");
+    assert(
+      !hiddenKbm.some((i) =>
+        i.id === "t_walk:walkToMouse" ||
+        i.id === "t_walk:reverseKey" ||
+        i.id === "t_laser:powerLevel" ||
+        i.id === "t_throw:arcModulation" ||
+        i.id === "t_facing:mouseAim"
+      ),
+      `9AA-3c: Toggling legendVisibility=false hides mouse, reverseKey, and scroll wheel inputs`
+    );
+    assert(
+      !hiddenPad.some((i) =>
+        i.id === "gp_t_walk:analogStick" ||
+        i.id === "gp_t_cursor:cursorStick" ||
+        i.id === "gp_t_throw:triggerPullForce"
+      ),
+      `9AA-3d: Toggling legendVisibility=false hides L-Stick, R-Stick, and triggerPullForce inputs`
+    );
+
+    // 9AA-4: Serialization & ControlBlockInheritance round-trip + HTML strip rendering
+    const rehydrated = new Character({ x: 5, y: 5, name: "Roundtrip" });
+    applyCharacterConfig(rehydrated, serializeCharacter(togChar));
+    const rehydratedKbm = buildDynamicControlLegend(rehydrated, "keyboardMouse");
+    const rehydratedPad = buildDynamicControlLegend(rehydrated, "gamepad");
+    assert(
+      !rehydratedKbm.some((i) => i.id === "t_walk:sprint" || i.id === "t_throw:arcModulation") &&
+        !rehydratedPad.some((i) => i.id === "gp_t_cursor:cursorStick" || i.id === "gp_t_throw:triggerPullForce"),
+      `9AA-4a: showInLegend and legendVisibility persist cleanly across serializeCharacter -> applyCharacterConfig`
+    );
+
+    // Check inheritance from a prefab propagates legendVisibility & showInLegend
+    const { ControlBlockInheritance } = await import("../src/input/schema/ControlBlockInheritance.js");
+    const inheritedChild = new Character({ x: 5, y: 5, name: "Child" });
+    const speedBallPrefab = prefabManager.get("prefab_speed_ball")!;
+    const gpParentBlocks = ControlBlockInheritance.ensureMutablePrefabBlocksForDevice(speedBallPrefab, "gamepad");
+    const targetRollBlk = gpParentBlocks.find((b) => b.type === "rollMovement");
+    const savedRollVis = targetRollBlk?.legendVisibility ? { ...targetRollBlk.legendVisibility } : undefined;
+    if (targetRollBlk) {
+      targetRollBlk.legendVisibility = {
+        analogStick: false,
+        moveKeys: false,
+        stickDirection: false,
+        walkToMouse: false,
+      };
+    }
+    inheritedChild.controlSchema = {
+      name: "ChildInherited",
+      keyboardMouse: { ...togChar.controlSchema!.keyboardMouse, blocks: [] },
+      gamepad: {
+        ...togChar.controlSchema!.gamepad,
+        blocks: [
+          {
+            type: "rollMovement",
+            id: "child_roll",
+            enabled: true,
+            inheritFromPrefabId: "prefab_speed_ball",
+          } as any,
+        ],
+      },
+      touch: togChar.controlSchema!.touch,
+    };
+    if (speedBall.rollMovementModule) {
+      inheritedChild.rollMovementModule = speedBall.rollMovementModule;
+    }
+    const inheritedPad = buildDynamicControlLegend(inheritedChild, "gamepad");
+    assert(
+      !inheritedPad.some((i) =>
+        i.blockType === "rollMovement" &&
+        (i.varKey === "analogStick" || i.varKey === "moveKeys" || i.varKey === "stickDirection" || i.varKey === "walkToMouse")
+      ),
+      `9AA-4b: ControlBlockInheritance propagates parent legendVisibility=false to inheriting child character (got ${JSON.stringify(inheritedPad)})`
+    );
+    if (targetRollBlk) {
+      targetRollBlk.legendVisibility = savedRollVis;
+    }
+
+    const htmlStrip = renderLegendItemsHtml(goatKbm, "strip");
+    assert(
+      htmlStrip.includes("ctrl-legend-chip") && htmlStrip.includes("WASD") && !htmlStrip.includes("<script"),
+      `9AA-4c: renderLegendItemsHtml("strip") emits clean key-badge chips`
+    );
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

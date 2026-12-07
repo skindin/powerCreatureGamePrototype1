@@ -1,0 +1,663 @@
+import type { Character } from "../../character/Character.js";
+import type {
+  BlockInputSlot,
+  ControlBlock,
+  ControlBlockBase,
+  CursorControlBlock,
+  FacingControlBlock,
+  FlightControlBlock,
+  GrappleControlBlock,
+  ItemInteractionControlBlock,
+  JumpControlBlock,
+  LaserControlBlock,
+  LocomotionStanceControlBlock,
+  MeleeControlBlock,
+  RollMovementControlBlock,
+  TelekinesisControlBlock,
+  TelepunchControlBlock,
+  ThrowControlBlock,
+  VomitControlBlock,
+  WalkSprintControlBlock,
+} from "./ControlSchemaTypes.js";
+import { ControlBlockInheritance, type BlockDeviceChannel } from "./ControlBlockInheritance.js";
+import { DefaultControlBlocks, DefaultGamepadControlBlocks } from "./presets/DefaultControlSchemas.js";
+
+export type MoveKeysSlot = NonNullable<WalkSprintControlBlock["moveKeys"]>;
+
+export interface ControlLegendItem {
+  id: string;
+  blockId: string;
+  blockType: string;
+  varKey: string;
+  keys: string[];
+  action: string;
+  device: BlockDeviceChannel;
+}
+
+/**
+ * Returns true if a BlockInputSlot has a non-empty primary input code bound.
+ */
+export function isSlotSet(slot?: BlockInputSlot | null): boolean {
+  return Boolean(slot && typeof slot.code === "string" && slot.code.trim().length > 0);
+}
+
+/**
+ * Returns true if a BlockInputSlot is bound AND not explicitly hidden in the legend.
+ * Unset slots are always hidden.
+ */
+export function isSlotVisibleInLegend(slot?: BlockInputSlot | null): boolean {
+  return isSlotSet(slot) && slot!.showInLegend !== false;
+}
+
+/**
+ * Returns true if a non-slot control variable is currently set/active AND not hidden in `legendVisibility`.
+ * Unset variables are always hidden.
+ */
+export function isVarVisibleInLegend(
+  block: ControlBlockBase | undefined | null,
+  varKey: string,
+  isSet: boolean
+): boolean {
+  return isSet && block?.legendVisibility?.[varKey] !== false;
+}
+
+/**
+ * Returns true if at least one directional key is set in a MoveKeysSlot.
+ */
+export function hasAnyMoveKeySet(moveKeys?: MoveKeysSlot | null): boolean {
+  if (!moveKeys) return false;
+  return Boolean(
+    (moveKeys.upKey && moveKeys.upKey.trim()) ||
+    (moveKeys.downKey && moveKeys.downKey.trim()) ||
+    (moveKeys.leftKey && moveKeys.leftKey.trim()) ||
+    (moveKeys.rightKey && moveKeys.rightKey.trim())
+  );
+}
+
+/**
+ * Formats an input code into a concise key/button badge string for the legend.
+ */
+export function formatLegendKeyToken(code: string): string {
+  const map: Record<string, string> = {
+    MouseLeft: "LMB",
+    MouseRight: "RMB",
+    MouseMiddle: "MMB",
+    MouseWheel: "Scroll",
+    MouseMove: "Mouse",
+    MouseDragY: "Mouse ↕",
+    Space: "Space",
+    ShiftLeft: "Shift",
+    ShiftRight: "Shift",
+    ControlLeft: "Ctrl",
+    ControlRight: "Ctrl",
+    AltLeft: "Alt",
+    AltRight: "Alt",
+    Enter: "Enter",
+    Escape: "Esc",
+    Tab: "Tab",
+    ArrowUp: "↑",
+    ArrowDown: "↓",
+    ArrowLeft: "←",
+    ArrowRight: "→",
+    GamepadA: "A",
+    GamepadB: "B",
+    GamepadX: "X",
+    GamepadY: "Y",
+    GamepadLB: "LB",
+    GamepadRB: "RB",
+    GamepadLT: "LT",
+    GamepadRT: "RT",
+    GamepadLS: "L3",
+    GamepadRS: "R3",
+    GamepadStart: "Start",
+    GamepadSelect: "Back",
+    GamepadDpadUp: "D-Up",
+    GamepadDpadDown: "D-Down",
+    GamepadDpadLeft: "D-Left",
+    GamepadDpadRight: "D-Right",
+    GamepadLeftStick: "L-Stick",
+    GamepadRightStick: "R-Stick",
+  };
+  if (map[code]) return map[code];
+  if (code.startsWith("Key")) return code.slice(3);
+  if (code.startsWith("Digit")) return code.slice(5);
+  return code;
+}
+
+/**
+ * Converts a bound BlockInputSlot (including gate modifier chords) to key token labels.
+ */
+export function formatSlotKeyTokens(slot: BlockInputSlot): string[] {
+  const gates = Array.isArray(slot.gateButtons)
+    ? slot.gateButtons.filter((g): g is string => typeof g === "string" && g.trim().length > 0)
+    : [];
+  const primary = slot.code ? [slot.code] : [];
+  return [...gates, ...primary].map(formatLegendKeyToken);
+}
+
+/**
+ * Formats a directional 4-key group compactly (e.g. WASD, Arrows, D-Pad) or returns null when unset.
+ */
+export function formatMoveKeysBadge(moveKeys?: MoveKeysSlot | null): string | null {
+  if (!hasAnyMoveKeySet(moveKeys)) return null;
+  const u = moveKeys!.upKey || "";
+  const d = moveKeys!.downKey || "";
+  const l = moveKeys!.leftKey || "";
+  const r = moveKeys!.rightKey || "";
+  if (u === "KeyW" && d === "KeyS" && l === "KeyA" && r === "KeyD") return "WASD";
+  if (u === "ArrowUp" && d === "ArrowDown" && l === "ArrowLeft" && r === "ArrowRight") return "Arrows";
+  if (u === "GamepadDpadUp" && d === "GamepadDpadDown" && l === "GamepadDpadLeft" && r === "GamepadDpadRight") {
+    return "D-Pad";
+  }
+  const parts = [u, l, d, r].filter((k) => Boolean(k && k.trim())).map(formatLegendKeyToken);
+  return parts.length > 0 ? parts.join("/") : null;
+}
+
+/**
+ * Checks whether a control block maps to an active capability/module on `char` for `device`.
+ */
+export function isBlockRelevantToCharacter(
+  block: ControlBlock,
+  char: Character,
+  device: BlockDeviceChannel
+): boolean {
+  switch (block.type) {
+    case "walkSprint":
+    case "locomotion": {
+      if (char.walkingModule) return Boolean(char.walkingModule.enabled);
+      // Allow fallback if creature has no explicit locomotion modules configured yet
+      return !char.rollMovementModule && !char.flightModule;
+    }
+    case "rollMovement":
+      return Boolean(
+        char.rollMovementModule &&
+        (char.rollMovementModule.enabled || char.locomotionStanceModule?.enabled)
+      );
+    case "locomotionStance":
+      return Boolean(char.locomotionStanceModule?.enabled);
+    case "jump":
+      return Boolean(char.jumpModule?.enabled);
+    case "flight":
+      return Boolean(
+        char.flightModule &&
+        (char.flightModule.enabled || char.locomotionStanceModule?.enabled)
+      );
+    case "telekinesis":
+      return Boolean(char.telekinesisModule?.enabled);
+    case "grapple":
+      return Boolean(char.grappleModule?.enabled);
+    case "melee":
+      return Boolean(char.meleeModule?.enabled);
+    case "telepunch":
+      return Boolean(char.telepunchModule?.enabled);
+    case "vomit":
+      return Boolean(char.vomitModule?.enabled);
+    case "laser":
+      return Boolean(char.laserModule?.enabled);
+    case "throw":
+      return Boolean(
+        char.throwModule?.enabled ||
+        char.telekinesisModule?.enabled ||
+        char.grappleModule?.enabled
+      );
+    case "itemInteraction":
+      return Boolean(
+        char.pickupModule?.enabled ||
+        char.consumeModule?.enabled ||
+        char.telekinesisModule?.enabled ||
+        char.grappleModule?.enabled
+      );
+    case "facing":
+      return true;
+    case "cursor":
+      return device === "gamepad";
+    default:
+      return true;
+  }
+}
+
+function getResolvedBlocksForCharacter(char: Character, device: BlockDeviceChannel): ControlBlock[] {
+  const rawBlocks =
+    char.controlSchema?.[device]?.blocks && char.controlSchema[device].blocks.length > 0
+      ? char.controlSchema[device].blocks
+      : ((device === "gamepad" ? DefaultGamepadControlBlocks : DefaultControlBlocks) as ControlBlock[]);
+
+  const ownerPrefabId =
+    char.prefabId ||
+    (char.id && char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
+
+  return ControlBlockInheritance.resolveBlocks(rawBlocks, device, ownerPrefabId);
+}
+
+/**
+ * Builds the dynamic control legend items tailored to `char`'s modules + schema on `device`.
+ * Unset variables are strictly hidden; set variables respect `showInLegend` / `legendVisibility`.
+ */
+export function buildDynamicControlLegend(
+  char: Character,
+  device: BlockDeviceChannel
+): ControlLegendItem[] {
+  const blocks = getResolvedBlocksForCharacter(char, device);
+  const items: ControlLegendItem[] = [];
+  const seenSignatures = new Set<string>();
+
+  const pushItem = (
+    block: ControlBlock,
+    varKey: string,
+    keys: string[],
+    action: string
+  ) => {
+    const cleanKeys = keys.map((k) => k.trim()).filter(Boolean);
+    if (cleanKeys.length === 0) return;
+    const dedupeKey = `${cleanKeys.join("+").toLowerCase()}::${action.toLowerCase()}`;
+    if (seenSignatures.has(dedupeKey)) return;
+    seenSignatures.add(dedupeKey);
+    items.push({
+      id: `${block.id}:${varKey}`,
+      blockId: block.id,
+      blockType: block.type,
+      varKey,
+      keys: cleanKeys,
+      action,
+      device,
+    });
+  };
+
+  const pushSlot = (
+    block: ControlBlock,
+    slotName: string,
+    slot: BlockInputSlot | undefined | null,
+    action: string
+  ) => {
+    if (!isSlotVisibleInLegend(slot)) return;
+    pushItem(block, slotName, formatSlotKeyTokens(slot!), action);
+  };
+
+  const addMovementVars = (
+    block: WalkSprintControlBlock | RollMovementControlBlock | FlightControlBlock,
+    mode: string | undefined,
+    verb: string
+  ) => {
+    const effMode = mode || (device === "gamepad" ? "analogStick" : "wasd");
+    if (effMode === "inheritLocomotion") return;
+
+    if (effMode === "analogStick") {
+      if (isVarVisibleInLegend(block, "analogStick", true)) {
+        pushItem(block, "analogStick", ["L-Stick"], verb);
+      }
+      return;
+    }
+
+    if (effMode === "stickDirectionDriveButton") {
+      if (isVarVisibleInLegend(block, "stickDirection", true)) {
+        pushItem(block, "stickDirection", ["L-Stick"], `${verb} Dir`);
+      }
+      pushSlot(block, "forwardTrigger", block.forwardTrigger, `${verb} Fwd`);
+      if ("cursorSteerTrigger" in block) {
+        const steerMode = block.cursorSteerMode;
+        if (steerMode && steerMode !== "never") {
+          pushSlot(block, "cursorSteerTrigger", block.cursorSteerTrigger, "Cursor Steer");
+        }
+      }
+      return;
+    }
+
+    if (effMode === "walkToMouse") {
+      if (isVarVisibleInLegend(block, "walkToMouse", true)) {
+        pushItem(block, "walkToMouse", ["Mouse"], `Steer ${verb}`);
+      }
+      pushSlot(block, "forwardTrigger", block.forwardTrigger, `${verb} Fwd`);
+      const relKeys: Array<{ key: "reverseKey" | "strafeLeftKey" | "strafeRightKey"; label: string }> = [
+        { key: "reverseKey", label: "Back" },
+        { key: "strafeLeftKey", label: "Strafe L" },
+        { key: "strafeRightKey", label: "Strafe R" },
+      ];
+      for (const rel of relKeys) {
+        const code = (block as any)[rel.key] as string | null | undefined;
+        const isSet = Boolean(code && typeof code === "string" && code.trim().length > 0);
+        if (isVarVisibleInLegend(block, rel.key, isSet)) {
+          pushItem(block, rel.key, [formatLegendKeyToken(code!)], rel.label);
+        }
+      }
+      return;
+    }
+
+    // Default WASD / Directional keys mode
+    const moveBadge = formatMoveKeysBadge(block.moveKeys);
+    if (isVarVisibleInLegend(block, "moveKeys", Boolean(moveBadge))) {
+      pushItem(block, "moveKeys", [moveBadge!], verb);
+    }
+  };
+
+  for (const block of blocks) {
+    if (!block || block.enabled === false) continue;
+    if (!isBlockRelevantToCharacter(block, char, device)) continue;
+
+    switch (block.type) {
+      case "walkSprint":
+      case "locomotion": {
+        const b = block as WalkSprintControlBlock;
+        addMovementVars(b, b.mode || "wasd", "Move");
+        if (char.walkingModule?.canSprint !== false) {
+          pushSlot(b, "sprint", b.sprint, "Sprint");
+        }
+        break;
+      }
+
+      case "rollMovement": {
+        const b = block as RollMovementControlBlock;
+        const rollMode = b.mode || (device === "gamepad" ? "analogStick" : "wasd");
+        addMovementVars(b, rollMode, "Roll");
+        pushSlot(b, "sprint", b.sprint, "Fast Roll");
+        pushSlot(b, "brake", b.brake, "Brake");
+        break;
+      }
+
+      case "locomotionStance": {
+        const b = block as LocomotionStanceControlBlock;
+        pushSlot(b, "cycleTrigger", b.cycleTrigger, "Stance");
+        pushSlot(b, "walkTrigger", b.walkTrigger, "Walk Mode");
+        pushSlot(b, "rollTrigger", b.rollTrigger, "Roll Mode");
+        pushSlot(b, "flyTrigger", b.flyTrigger, "Fly Mode");
+        if (b.holdToShiftMode && b.holdToShiftMode !== "none") {
+          const shiftVerb =
+            b.holdToShiftMode === "roll"
+              ? "Shift Roll"
+              : b.holdToShiftMode === "walk"
+                ? "Shift Walk"
+                : "Shift Fly";
+          pushSlot(b, "shiftTrigger", b.shiftTrigger, shiftVerb);
+        }
+        break;
+      }
+
+      case "jump": {
+        const b = block as JumpControlBlock;
+        const jumpSlot = b.jump || b.jumpTrigger;
+        const jumpSlotName = b.jump ? "jump" : "jumpTrigger";
+        const jumpLabel = char.climbingModule?.enabled ? "Jump/Climb" : "Jump";
+        pushSlot(b, jumpSlotName, jumpSlot, jumpLabel);
+        if (char.flightModule) {
+          pushSlot(b, "descendTrigger", b.descendTrigger, "Descend");
+          pushSlot(b, "flightToggleTrigger", b.flightToggleTrigger, "Fly");
+        }
+        break;
+      }
+
+      case "flight": {
+        const b = block as FlightControlBlock;
+        const flightMode = b.mode || (device === "gamepad" ? "analogStick" : "wasd");
+        addMovementVars(b, flightMode, "Fly Move");
+        if ((b.altitudeMode || "manual") !== "fixedSurfaceOffset") {
+          pushSlot(b, "ascendTrigger", b.ascendTrigger, "Ascend");
+          pushSlot(b, "descendTrigger", b.descendTrigger, "Descend");
+        }
+        const flyLabel = b.flightActivationMode === "hold" ? "Hold Fly" : "Toggle Fly";
+        pushSlot(b, "flightToggleTrigger", b.flightToggleTrigger, flyLabel);
+        break;
+      }
+
+      case "telekinesis": {
+        const b = block as TelekinesisControlBlock;
+        pushSlot(b, "objectControlTrigger", b.objectControlTrigger, "TK Aim");
+        const elevMode = b.elevationMode || "manualDrag";
+        const elevLabel =
+          elevMode === "fixedSurfaceOffset"
+            ? (b.floatActivationMode === "hold" ? "Hold Float" : "Float")
+            : "TK Height";
+        pushSlot(b, "elevationControlTrigger", b.elevationControlTrigger, elevLabel);
+        if (elevMode === "manualDrag") {
+          if (isVarVisibleInLegend(b, "elevationDrag", true)) {
+            const dragKey = device === "gamepad" ? "R-Stick ↕" : "Mouse ↕";
+            pushItem(b, "elevationDrag", [dragKey], "TK Height");
+          }
+        }
+        pushSlot(b, "grabTrigger", b.grabTrigger, "TK Grab");
+        pushSlot(b, "releaseTrigger", b.releaseTrigger, "TK Release");
+        pushSlot(b, "flingTrigger", b.flingTrigger, "TK Fling");
+        break;
+      }
+
+      case "grapple": {
+        const b = block as GrappleControlBlock;
+        pushSlot(b, "grabTrigger", b.grabTrigger, "Grapple");
+        pushSlot(b, "releaseTrigger", b.releaseTrigger, "Release");
+        pushSlot(b, "shoveTrigger", b.shoveTrigger, "Shove");
+        break;
+      }
+
+      case "melee": {
+        const b = block as MeleeControlBlock;
+        pushSlot(b, "punch", b.punch, "Punch");
+        break;
+      }
+
+      case "telepunch": {
+        const b = block as TelepunchControlBlock;
+        pushSlot(b, "trigger", b.trigger, "Telepunch");
+        break;
+      }
+
+      case "throw": {
+        const b = block as ThrowControlBlock;
+        const mode = b.mode || "chargeAndRelease";
+        if (mode === "chargeAndRelease" || mode === "holdAndRelease") {
+          pushSlot(b, "chargeTrigger", b.chargeTrigger, "Throw");
+        } else if (mode === "triggerPullForce") {
+          pushSlot(b, "chargeTrigger", b.chargeTrigger, "Throw");
+          const hasTrigger = isSlotSet(b.chargeTrigger);
+          if (isVarVisibleInLegend(b, "triggerPullForce", hasTrigger)) {
+            const trigTok = formatLegendKeyToken(b.chargeTrigger!.code!);
+            pushItem(b, "triggerPullForce", [`${trigTok} Pull`], "Throw Force");
+          }
+        } else if (mode === "aimAndFire") {
+          pushSlot(b, "aimTrigger", b.aimTrigger, "Aim Throw");
+          pushSlot(b, "fireTrigger", b.fireTrigger, "Throw");
+          const arcSrc = b.arcModulation?.source || "none";
+          if (isVarVisibleInLegend(b, "arcModulation", arcSrc !== "none")) {
+            const arcKey = arcSrc === "mouseWheel" ? "Scroll" : "Mouse ↕";
+            pushItem(b, "arcModulation", [arcKey], "Throw Arc");
+          }
+        } else if (mode === "quickOptimal" || mode === "quickWallClear") {
+          pushSlot(b, "quickTrigger", b.quickTrigger, "Quick Throw");
+        } else if (mode === "aimWallClear") {
+          pushSlot(b, "aimTrigger", b.aimTrigger, "Aim Throw");
+        }
+        pushSlot(b, "cancelTrigger", b.cancelTrigger, "Cancel Throw");
+        pushSlot(b, "throwOverrideTrigger", b.throwOverrideTrigger, "Throw Gun");
+        if (device === "gamepad") {
+          const isStickRelease = b.rawVectorReleaseTrigger === "stickRelease";
+          if (isVarVisibleInLegend(b, "rawVectorStickRelease", isStickRelease)) {
+            pushItem(b, "rawVectorStickRelease", ["R-Stick Release"], "Launch Throw");
+          }
+        }
+        break;
+      }
+
+      case "vomit": {
+        const b = block as VomitControlBlock;
+        const mode = b.mode || "holdAndRelease";
+        if (mode === "chargeAndRelease" || mode === "holdAndRelease") {
+          pushSlot(b, "chargeTrigger", b.chargeTrigger, "Throw Up");
+        } else if (mode === "triggerPullForce") {
+          pushSlot(b, "chargeTrigger", b.chargeTrigger, "Throw Up");
+          const hasTrigger = isSlotSet(b.chargeTrigger);
+          if (isVarVisibleInLegend(b, "triggerPullForce", hasTrigger)) {
+            const trigTok = formatLegendKeyToken(b.chargeTrigger!.code!);
+            pushItem(b, "triggerPullForce", [`${trigTok} Pull`], "Throw Up Force");
+          }
+        } else if (mode === "aimAndFire") {
+          pushSlot(b, "aimTrigger", b.aimTrigger, "Aim Throw Up");
+          pushSlot(b, "fireTrigger", b.fireTrigger, "Throw Up");
+          const arcSrc = b.arcModulation?.source || "none";
+          if (isVarVisibleInLegend(b, "arcModulation", arcSrc !== "none")) {
+            const arcKey = arcSrc === "mouseWheel" ? "Scroll" : "Mouse ↕";
+            pushItem(b, "arcModulation", [arcKey], "Throw Up Arc");
+          }
+        } else if (mode === "quickOptimal" || mode === "quickWallClear") {
+          pushSlot(b, "quickTrigger", b.quickTrigger, "Throw Up");
+        } else if (mode === "aimWallClear") {
+          pushSlot(b, "aimTrigger", b.aimTrigger, "Aim Throw Up");
+        }
+        pushSlot(b, "cancelTrigger", b.cancelTrigger, "Cancel Throw Up");
+        break;
+      }
+
+      case "laser": {
+        const b = block as LaserControlBlock;
+        pushSlot(b, "aimTrigger", b.aimTrigger, "Aim Laser");
+        const isMouseLaserAim = device === "keyboardMouse" && b.aimMode !== "rawDirection";
+        if (isVarVisibleInLegend(b, "mouseAim", isMouseLaserAim)) {
+          pushItem(b, "mouseAim", ["Mouse"], "Aim Laser");
+        }
+        pushSlot(b, "fireTrigger", b.fireTrigger, "Laser");
+        const pwrSrc = b.powerLevel?.source || "none";
+        if (isVarVisibleInLegend(b, "powerLevel", pwrSrc !== "none")) {
+          const pwrKey = pwrSrc === "mouseWheel" ? "Scroll" : "Mouse ↕";
+          pushItem(b, "powerLevel", [pwrKey], "Laser Power");
+        }
+        break;
+      }
+
+      case "itemInteraction": {
+        const b = block as ItemInteractionControlBlock;
+        pushSlot(b, "pickup", b.pickup, "Pick Up");
+        pushSlot(b, "drop", b.drop, "Drop");
+        pushSlot(b, "swap", b.swap, "Swap");
+        if (char.consumeModule?.enabled) {
+          pushSlot(b, "consume", b.consume, "Eat");
+        }
+        pushSlot(b, "fireWeapon", b.fireWeapon, "Shoot");
+        if (char.consumeModule?.enabled && b.pickupAndConsumeWhenEmpty !== false) {
+          pushSlot(b, "pickupAndConsume", b.pickupAndConsume, "Grab & Eat");
+        }
+        pushSlot(b, "additionalPickup", b.additionalPickup, "Pick Up");
+        break;
+      }
+
+      case "facing": {
+        const b = block as FacingControlBlock;
+        const isMouseFacing = device === "keyboardMouse" && (b.mode || "mouseWorldPos") === "mouseWorldPos";
+        if (isVarVisibleInLegend(b, "mouseAim", isMouseFacing)) {
+          pushItem(b, "mouseAim", ["Mouse"], "Aim");
+        }
+        break;
+      }
+
+      case "cursor": {
+        const b = block as CursorControlBlock;
+        if (device === "gamepad") {
+          const stick = b.stick || "rightStick";
+          const isStickActive = stick !== "none" && b.activationMode !== "never";
+          if (isVarVisibleInLegend(b, "cursorStick", isStickActive)) {
+            const stickLabel = stick === "leftStick" ? "L-Stick" : "R-Stick";
+            pushItem(b, "cursorStick", [stickLabel], "Aim");
+          }
+          pushSlot(b, "modeToggleTrigger", b.modeToggleTrigger, "Aim Mode");
+          if (b.activationMode === "whenHoldingButton" || b.activationMode === "toggleButton") {
+            pushSlot(b, "activationTrigger", b.activationTrigger, "Cursor Aim");
+          }
+          pushSlot(b, "recenterTrigger", b.recenterTrigger, "Recenter");
+        }
+        break;
+      }
+    }
+  }
+
+  return items;
+}
+
+/**
+ * Generates a lightweight string signature so HUD callers only rewrite DOM when the legend changes.
+ */
+export function computeLegendSignature(
+  items: ControlLegendItem[],
+  charId: string,
+  device: BlockDeviceChannel
+): string {
+  return `${charId}|${device}|${items.map((it) => `${it.id}:${it.keys.join("+")}=${it.action}`).join(";")}`;
+}
+
+function escapeHtml(str: string): string {
+  return (str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function getBadgeClassForKey(token: string, device: BlockDeviceChannel): string {
+  if (device === "gamepad") return "pad-badge";
+  if (
+    token === "LMB" ||
+    token === "RMB" ||
+    token === "MMB" ||
+    token === "Scroll" ||
+    token === "Mouse" ||
+    token === "Mouse ↕"
+  ) {
+    return "mouse-badge";
+  }
+  return "kb-badge";
+}
+
+/**
+ * Renders dynamic legend items either as compact viewport chips ("strip") or rows ("list" / "modal").
+ */
+export function renderLegendItemsHtml(
+  items: ControlLegendItem[],
+  variant: "strip" | "list" | "modal"
+): string {
+  if (items.length === 0) {
+    if (variant === "strip") return "";
+    return `<div class="dynamic-controls-empty" style="font-size: 0.72rem; color: #64748b; font-style: italic; padding: 6px 4px;">No visible controls bound for this mode.</div>`;
+  }
+
+  if (variant === "list") {
+    return items
+      .map((item) => {
+        const keyHtml = item.keys
+          .map((k) => `<span class="key-badge ${getBadgeClassForKey(k, item.device)}">${escapeHtml(k)}</span>`)
+          .join(`<span class="ctrl-plus">+</span>`);
+        return `
+          <div class="mobile-ctrl-row">
+            <span class="ctrl-k">${keyHtml}</span>
+            <span class="ctrl-v">${escapeHtml(item.action)}</span>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  if (variant === "modal") {
+    return items
+      .map((item) => {
+        const keyHtml = item.keys
+          .map((k) => `<span class="key-badge ${getBadgeClassForKey(k, item.device)}">${escapeHtml(k)}</span>`)
+          .join(" + ");
+        return `
+          <div class="guide-row">
+            <span class="guide-keys">${keyHtml}</span>
+            <div class="guide-desc"><strong>${escapeHtml(item.action)}</strong></div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  // variant === "strip"
+  return items
+    .map((item) => {
+      const keyHtml = item.keys
+        .map((k) => `<span class="key-badge ${getBadgeClassForKey(k, item.device)}">${escapeHtml(k)}</span>`)
+        .join(`<span class="ctrl-plus">+</span>`);
+      return `
+        <span class="ctrl-legend-chip" title="${escapeHtml(item.keys.join(" + "))}: ${escapeHtml(item.action)}">
+          <span class="ctrl-legend-keys">${keyHtml}</span>
+          <span class="ctrl-legend-action">${escapeHtml(item.action)}</span>
+        </span>
+      `;
+    })
+    .join("");
+}
