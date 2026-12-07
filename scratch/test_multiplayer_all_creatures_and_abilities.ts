@@ -6114,6 +6114,212 @@ async function runTest(): Promise<void> {
     );
   }
 
+  // 9AC. Character Name Tag Follows Real Live Object Position (Not Lagged Incoming Snapshot Data)
+  {
+    const { Renderer } = await import("../src/engine/Renderer.js");
+    const { HudOverlayPass } = await import("../src/engine/rendering/HudOverlayPass.js");
+    const { GameLoop } = await import("../src/engine/GameLoop.js");
+
+    const drawTextCalls: Array<{ text: string; x: number; y: number }> = [];
+    const fakeCtx = new Proxy(
+      {
+        canvas: { width: 1000, height: 700 },
+        measureText: (t: string) => ({ width: t.length * 6 }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        fillText: (text: string, x: number, y: number) => {
+          drawTextCalls.push({ text: String(text), x, y });
+        },
+        save: () => {},
+        restore: () => {},
+        beginPath: () => {},
+        closePath: () => {},
+        arc: () => {},
+        rect: () => {},
+        roundRect: () => {},
+        fill: () => {},
+        stroke: () => {},
+        fillRect: () => {},
+        strokeRect: () => {},
+        clearRect: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        translate: () => {},
+        scale: () => {},
+        rotate: () => {},
+        clip: () => {},
+        setLineDash: () => {},
+      } as any,
+      {
+        get(target, prop) {
+          if (prop in target) return (target as any)[prop];
+          return () => {};
+        },
+        set(target, prop, value) {
+          (target as any)[prop] = value;
+          return true;
+        },
+      }
+    ) as CanvasRenderingContext2D;
+
+    const renderer = new Renderer(fakeCtx);
+    const ppu = 50;
+    const carrier = new Character({ id: "local_p1", playerId: "keyboard", playerNumber: 1, x: 15, y: 12, name: "Carrier" });
+    const grabbedRem = new Character({
+      id: "rem_held_1",
+      playerId: "rem_held_1",
+      playerNumber: 2,
+      x: 2,
+      y: 2,
+      name: "HeldFriend",
+      controllerType: "remote",
+      role: "remote_player",
+    });
+    (grabbedRem as any).isRemotePlayer = true;
+    grabbedRem.serverCharId = "rem_held_1";
+    carrier.heldObject = grabbedRem;
+    grabbedRem.isHeld = true;
+    grabbedRem.heldBy = carrier;
+
+    const expectedHeldPos = carrier.calculateHeldObjectPosition(sim.arena);
+    const staleRemoteOvr = new Map([
+      [grabbedRem.playerId, { x: 2.0, y: 2.0, z: 0, facingAngle: 0, isClimbing: false }],
+    ]);
+
+    const seenTagEffPos = new Map<string, { x: number; y: number; z: number } | undefined>();
+    const origDrawNameTag = HudOverlayPass.drawCharacterNameTag;
+    HudOverlayPass.drawCharacterNameTag = function (
+      ctxArg,
+      charArg,
+      arenaArg,
+      ppuArg,
+      vsArg,
+      altFnArg,
+      isRemArg,
+      effPosArg
+    ) {
+      seenTagEffPos.set(charArg.id, effPosArg ? { ...effPosArg } : undefined);
+      return origDrawNameTag.call(this, ctxArg, charArg, arenaArg, ppuArg, vsArg, altFnArg, isRemArg, effPosArg);
+    };
+
+    try {
+      renderer.renderArenaScene(
+        sim.arena,
+        [carrier, grabbedRem],
+        [],
+        ppu,
+        null,
+        false,
+        null,
+        null,
+        false,
+        null,
+        null,
+        [],
+        null,
+        false,
+        carrier,
+        staleRemoteOvr,
+        false
+      );
+
+      const tagCall = drawTextCalls.find((t) => t.text === "HeldFriend");
+      const effPassed = seenTagEffPos.get(grabbedRem.id);
+      assert(
+        effPassed !== undefined &&
+          Math.abs(effPassed.x - expectedHeldPos.x) < 0.001 &&
+          Math.abs(effPassed.y - expectedHeldPos.y) < 0.001 &&
+          Math.abs(effPassed.z - expectedHeldPos.z) < 0.001 &&
+          tagCall !== undefined &&
+          Math.abs(tagCall.x - expectedHeldPos.x * ppu) < 1.0 &&
+          Math.abs(grabbedRem.position.x - 2.0) < 0.001,
+        `9AC-1: Grabbed remote character nametag rendered at held object pos (${expectedHeldPos.x.toFixed(2)}, ${expectedHeldPos.y.toFixed(2)}, z=${expectedHeldPos.z.toFixed(2)}) instead of stale override (tagX=${tagCall?.x?.toFixed(1)}, eff=${JSON.stringify(effPassed)})`
+      );
+
+      // 9AC-2: GameLoop.shouldSkipRemoteRenderOverride skips raw interpolator overrides for held, grappled, TK'd, and recently thrown remote characters
+      const freeRem = new Character({ id: "rem_free", playerId: "rem_free", playerNumber: 3, x: 8, y: 8, controllerType: "remote", role: "remote_player" });
+      const grappledRem = new Character({ id: "rem_grap", playerId: "rem_grap", playerNumber: 4, x: 9, y: 8, controllerType: "remote", role: "remote_player" });
+      const tkRem = new Character({ id: "rem_tk", playerId: "rem_tk", playerNumber: 5, x: 10, y: 8, controllerType: "remote", role: "remote_player" });
+      const thrownRem = new Character({ id: "rem_thrown", playerId: "rem_thrown", playerNumber: 6, x: 11, y: 8, controllerType: "remote", role: "remote_player" });
+      carrier.grappledTarget = grappledRem;
+      grappledRem.grappledBy = carrier;
+      carrier.telekineticTarget = tkRem;
+      tkRem.telekinesedBy = carrier;
+      thrownRem.isInFlight = true;
+      thrownRem.lastThrower = carrier;
+
+      const fakeLoop: any = {
+        players: new Map([["keyboard", { id: "keyboard", character: carrier }]]),
+        baseCharacter: carrier,
+        allCharacters: [carrier, grabbedRem, freeRem, grappledRem, tkRem, thrownRem],
+      };
+      const skipHeld = GameLoop.prototype.shouldSkipRemoteRenderOverride.call(fakeLoop, grabbedRem, 1000);
+      const skipGrap = GameLoop.prototype.shouldSkipRemoteRenderOverride.call(fakeLoop, grappledRem, 1000);
+      const skipTk = GameLoop.prototype.shouldSkipRemoteRenderOverride.call(fakeLoop, tkRem, 1000);
+      const skipThrown = GameLoop.prototype.shouldSkipRemoteRenderOverride.call(fakeLoop, thrownRem, 1000);
+      const skipFree = GameLoop.prototype.shouldSkipRemoteRenderOverride.call(fakeLoop, freeRem, 1000);
+      assert(
+        skipHeld && skipGrap && skipTk && skipThrown && !skipFree,
+        `9AC-2: GameLoop skips lagged overrides for held=${skipHeld}, grappled=${skipGrap}, tk=${skipTk}, thrown=${skipThrown}, while keeping free=${skipFree}`
+      );
+
+      // 9AC-3: Remote carrier moved via remoteOverrides holding another character keeps victim nametag attached to carrier's rendered position
+      const remoteCarrier = new Character({ id: "rem_carrier", playerId: "rem_carrier", playerNumber: 7, x: 5, y: 5, name: "RemCarrier", controllerType: "remote", role: "remote_player" });
+      (remoteCarrier as any).isRemotePlayer = true;
+      const remoteVictim = new Character({ id: "rem_victim", playerId: "rem_victim", playerNumber: 8, x: 1, y: 1, name: "CarriedGuest", controllerType: "remote", role: "remote_player" });
+      (remoteVictim as any).isRemotePlayer = true;
+      remoteCarrier.heldObject = remoteVictim;
+      remoteVictim.isHeld = true;
+      remoteVictim.heldBy = remoteCarrier;
+
+      drawTextCalls.length = 0;
+      seenTagEffPos.clear();
+      const remOvr2 = new Map([
+        [remoteCarrier.playerId, { x: 18.0, y: 14.0, z: 0, facingAngle: 0, isClimbing: false }],
+        [remoteVictim.playerId, { x: 1.0, y: 1.0, z: 0, facingAngle: 0, isClimbing: false }],
+      ]);
+      const origPosSaved = { x: remoteCarrier.position.x, y: remoteCarrier.position.y, z: remoteCarrier.position.z };
+      remoteCarrier.position.x = 18.0;
+      remoteCarrier.position.y = 14.0;
+      const expectedRemoteCarriedPos = remoteCarrier.calculateHeldObjectPosition(sim.arena);
+      remoteCarrier.position.x = origPosSaved.x;
+      remoteCarrier.position.y = origPosSaved.y;
+
+      renderer.renderArenaScene(
+        sim.arena,
+        [remoteCarrier, remoteVictim],
+        [],
+        ppu,
+        null,
+        false,
+        null,
+        null,
+        false,
+        null,
+        null,
+        [],
+        null,
+        false,
+        null,
+        remOvr2,
+        false
+      );
+
+      const victimEff = seenTagEffPos.get(remoteVictim.id);
+      const victimTagCall = drawTextCalls.find((t) => t.text === "CarriedGuest");
+      assert(
+        victimEff !== undefined &&
+          Math.abs(victimEff.x - expectedRemoteCarriedPos.x) < 0.001 &&
+          Math.abs(victimEff.y - expectedRemoteCarriedPos.y) < 0.001 &&
+          victimTagCall !== undefined &&
+          Math.abs(victimTagCall.x - expectedRemoteCarriedPos.x * ppu) < 1.0,
+        `9AC-3: Victim held by remote carrier renders nametag at carrier's interpolated pos (${expectedRemoteCarriedPos.x.toFixed(2)}, ${expectedRemoteCarriedPos.y.toFixed(2)}) instead of raw victim pos (tagX=${victimTagCall?.x?.toFixed(1)})`
+      );
+    } finally {
+      HudOverlayPass.drawCharacterNameTag = origDrawNameTag;
+    }
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

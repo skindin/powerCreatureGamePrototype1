@@ -469,6 +469,7 @@ export class GameLoop {
         if (char.isDummy || char.characterModule?.role === "dummy") continue;
         const isLocalChar = Array.from(this.playerManager.players.values()).some((p) => p.character === char);
         if (isLocalChar && !this.splitClientSimsEnabled) continue;
+        if (this.shouldSkipRemoteRenderOverride(char, now)) continue;
         const interp =
           this.interpolator.getInterpolatedState(char.playerId, now, rttMs) ??
           (char.serverCharId ? this.interpolator.getInterpolatedState(char.serverCharId, now, rttMs) : null);
@@ -518,6 +519,7 @@ export class GameLoop {
         if (char.isDummy || char.characterModule?.role === "dummy") continue;
         const isLocalChar = Array.from(this.playerManager.players.values()).some((p) => p.character === char);
         if (isLocalChar) continue;
+        if (this.shouldSkipRemoteRenderOverride(char, now)) continue;
         const interp =
           this.interpolator.getInterpolatedState(char.playerId, now, rttMs) ??
           (char.serverCharId ? this.interpolator.getInterpolatedState(char.serverCharId, now, rttMs) : null);
@@ -557,6 +559,48 @@ export class GameLoop {
       );
       // Viewport was set at start of frame for 0-lag cursor sync
     }
+  }
+
+  /**
+   * Returns true when a remote character's real rendered position is driven directly by
+   * a carrier / local grab / telekinesis / recent throw rather than raw interpolator snapshots.
+   */
+  public shouldSkipRemoteRenderOverride(char: Character, nowMs: number = performance.now()): boolean {
+    if (
+      char.isHeld ||
+      char.heldBy !== null ||
+      this.allCharacters.some((c) => c.heldObject === char)
+    ) {
+      return true;
+    }
+
+    const isLocalPlayerChar = (c: any): boolean => {
+      if (!c) return false;
+      if (this.players.size === 0 && this.baseCharacter === c) return true;
+      for (const p of this.players.values()) {
+        if (p.character === c) return true;
+      }
+      return false;
+    };
+
+    const isGrappledByLocal =
+      (this.players.size === 0 && this.baseCharacter?.grappledTarget === char) ||
+      Array.from(this.players.values()).some((p) => p.character.grappledTarget === char) ||
+      isLocalPlayerChar((char as any).grappledBy);
+    if (isGrappledByLocal) return true;
+
+    const isTkByLocal =
+      (this.players.size === 0 && this.baseCharacter?.telekineticTarget === char) ||
+      Array.from(this.players.values()).some((p) => p.character.telekineticTarget === char) ||
+      isLocalPlayerChar((char as any).telekinesedBy);
+    if (isTkByLocal) return true;
+
+    const isRecentlyLaunchedByLocal = Boolean(
+      (char.isInFlight || nowMs < char.knockbackUntilTime) &&
+        char.lastThrower &&
+        isLocalPlayerChar(char.lastThrower)
+    );
+    return isRecentlyLaunchedByLocal;
   }
 
   private tick(currentTime: number): void {

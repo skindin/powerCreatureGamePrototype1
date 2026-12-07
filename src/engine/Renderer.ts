@@ -722,7 +722,11 @@ export class Renderer {
       if (isSplitScreenViewport) {
         return localHeroCharacter ? char !== localHeroCharacter : false;
       }
-      return Boolean(remoteOverrides && remoteOverrides.has(char.playerId));
+      const isFlaggedRemote = Boolean((char as any).isRemotePlayer) || char.controllerType === "remote";
+      return Boolean(
+        isFlaggedRemote ||
+        (remoteOverrides && (remoteOverrides.has(char.playerId) || (char.serverCharId && remoteOverrides.has(char.serverCharId))))
+      );
     };
 
     // Helper to evaluate if a character is an actual network-remote player (NEVER true for local split-screen players)
@@ -747,6 +751,13 @@ export class Renderer {
     if (remoteOverrides) {
       for (const char of characters) {
         if (localHeroCharacter && char === localHeroCharacter) continue;
+        // Held characters are physically carried by their holder; never snap them back to lagged raw overrides
+        const isHeldChar = Boolean(
+          char.isHeld ||
+          char.heldBy !== null ||
+          characters.some((c) => c.heldObject === char)
+        );
+        if (isHeldChar) continue;
         const ovr =
           remoteOverrides.get(char.playerId) ??
           (char.serverCharId ? remoteOverrides.get(char.serverCharId) : undefined);
@@ -1212,18 +1223,20 @@ export class Renderer {
       // 12. Player Name Tags & Overhead Health Bars — drawn LAST so they are always above walls, entities, and everything else
       for (const char of visibleCharacters) {
         const isRemote = isNetworkRemote(char);
-        HudOverlayPass.drawCharacterNameTag(ctx, char, arena, ppu, this.viewSettings, Renderer.getAltitudeScale, isRemote);
+        const effPos = this.getEffectiveObjectPosition(char, arena, visibleCharacters);
+        HudOverlayPass.drawCharacterNameTag(ctx, char, arena, ppu, this.viewSettings, Renderer.getAltitudeScale, isRemote, effPos);
       }
 
       // Overhead Health Bars for any non-character objects with a HealthModule
       for (const obj of objects) {
         if (obj.healthModule && obj.healthModule.enabled) {
+          const effPos = this.getEffectiveObjectPosition(obj, arena, visibleCharacters);
           const hoverScale = (this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both")
             ? this.viewSettings.visualAltitudeScale : 0;
           const altitudeScale = (this.viewSettings.verticalVisuals === "bigger" || this.viewSettings.verticalVisuals === "both")
-            ? Renderer.getAltitudeScale(obj.position.z, arena.wallHeight) : 1.0;
-          const px = obj.position.x * ppu;
-          const py = (obj.position.y - obj.position.z * hoverScale) * ppu;
+            ? Renderer.getAltitudeScale(effPos.z, arena.wallHeight) : 1.0;
+          const px = effPos.x * ppu;
+          const py = (effPos.y - effPos.z * hoverScale) * ppu;
           const r = (obj.hasCollider ? obj.colliderRadius : (obj.colliderModule?.radius ?? 0.32)) * ppu * altitudeScale;
           HudOverlayPass.drawHealthBar(ctx, obj, arena, ppu, hoverScale, altitudeScale, r, px, py);
         }

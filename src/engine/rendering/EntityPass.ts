@@ -44,7 +44,11 @@ export class EntityPass {
       if (isSplitScreenViewport) {
         return localHeroCharacter ? c !== localHeroCharacter : false;
       }
-      return Boolean(remoteOverrides && remoteOverrides.has(c.playerId));
+      const isFlaggedRemote = Boolean((c as any).isRemotePlayer) || c.controllerType === "remote";
+      return Boolean(
+        isFlaggedRemote ||
+        (remoteOverrides && (remoteOverrides.has(c.playerId) || (c.serverCharId && remoteOverrides.has(c.serverCharId))))
+      );
     };
 
     const eligibleCharacters = allCharacters.filter((c) => !isOtherClientSim(c));
@@ -384,7 +388,11 @@ export class EntityPass {
       if (isSplitScreenViewport) {
         return localHeroCharacter ? c !== localHeroCharacter : false;
       }
-      return Boolean(remoteOverrides && remoteOverrides.has(c.playerId));
+      const isFlaggedRemote = Boolean((c as any).isRemotePlayer) || c.controllerType === "remote";
+      return Boolean(
+        isFlaggedRemote ||
+        (remoteOverrides && (remoteOverrides.has(c.playerId) || (c.serverCharId && remoteOverrides.has(c.serverCharId))))
+      );
     };
 
     const eligibleCharacters = allCharacters.filter((c) => !isOtherClientSim(c));

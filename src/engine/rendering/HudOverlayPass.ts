@@ -16,18 +16,29 @@ export class HudOverlayPass {
     ppu: number,
     viewSettings: ViewSettings,
     getAltitudeScale: (z: number, wallHeight: number) => number,
-    isRemote: boolean = false
+    isRemote: boolean = false,
+    effectivePos?: { x: number; y: number; z: number }
   ): void {
+    const posX = effectivePos ? effectivePos.x : char.position.x;
+    const posY = effectivePos ? effectivePos.y : char.position.y;
+    const posZ = effectivePos ? effectivePos.z : char.position.z;
+
     const useHover = viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both";
     const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;
     const useBigger = viewSettings.verticalVisuals === "bigger" || viewSettings.verticalVisuals === "both";
-    const altitudeScale = useBigger ? getAltitudeScale(char.position.z, arena.wallHeight) : 1.0;
+    const altitudeScale = useBigger ? getAltitudeScale(posZ, arena.wallHeight) : 1.0;
 
     const vx = char.visualOffset ? char.visualOffset.x : 0;
     const vy = char.visualOffset ? char.visualOffset.y : 0;
-    const x = (char.position.x - vx) * ppu;
-    const y = (char.position.y - vy - char.position.z * hoverScale) * ppu;
-    const r = char.colliderRadius * ppu * altitudeScale;
+    const x = (posX - vx) * ppu;
+    const y = (posY - vy - posZ * hoverScale) * ppu;
+    const effectiveSpriteRadius =
+      char.energyGrowthModule && char.energyGrowthModule.enabled
+        ? char.energyGrowthModule.scaleSprite
+          ? (char.visualSpriteRadius ?? char.colliderRadius)
+          : (char.energyGrowthModule.baseValues["colliderRadius"] ?? char.colliderRadius)
+        : char.colliderRadius;
+    const r = effectiveSpriteRadius * ppu * altitudeScale;
 
     ctx.save();
     ctx.textAlign = "center";
