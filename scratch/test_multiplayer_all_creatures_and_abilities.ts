@@ -6758,6 +6758,262 @@ async function runTest(): Promise<void> {
     );
   }
 
+  // 9AG. Thrown-Object Online Jitter, Frame Accumulator Symmetry, Consumable In-Flight Guard, Backpressure & HUD Cache
+  {
+    const { GameLoop } = await import("../src/engine/GameLoop.js");
+    const { ConsumableModule } = await import("../src/engine/ConsumableModule.js");
+    const { ConsumableNetReconciler } = await import("../src/network/reconcilers/ConsumableNetReconciler.js");
+    const { OnlineHudController } = await import("../src/network/OnlineHudController.js");
+    const { OnlineSessionManager } = await import("../src/network/OnlineSessionManager.js");
+
+    // 9AG-1: Paired VSync frame deltas preserve exact accumulator budget without alternating 2-tick/0-tick drift
+    const origRaf = (globalThis as any).requestAnimationFrame;
+    (globalThis as any).requestAnimationFrame = () => 0;
+    try {
+      let physicsSteps = 0;
+      const fixedDt = 1 / 60;
+      const fakeTickLoop: any = {
+        isRunning: true,
+        isPhysicsPaused: false,
+        fixedDt,
+        timeDilation: 1.0,
+        targetTimeDilation: 1.0,
+        timeDilationLerpRate: 0.1,
+        accumulator: 0,
+        lastTime: 1000,
+        lastInspectorUpdateMs: 1000,
+        devPanel: { container: null, updateInspector: () => {} },
+        energyHud: null,
+        syncKeyboardViewport: () => {},
+        updatePhysics: () => {
+          physicsSteps++;
+        },
+        onPhysicsTick: null,
+        renderFrame: () => {},
+      };
+      let t = 1000;
+      const frameDeltasMs: number[] = [];
+      for (let i = 0; i < 6; i++) {
+        // Asymmetric jitter pattern: old ±0.8ms snap threw away +0.6ms/+0.3ms while keeping -0.9ms, losing a full tick!
+        frameDeltasMs.push(16.6667 + 0.6);
+        frameDeltasMs.push(16.6667 - 0.9);
+        frameDeltasMs.push(16.6667 + 0.3);
+        frameDeltasMs.push(16.6667 + 0.0);
+      }
+      for (const dMs of frameDeltasMs) {
+        t += dMs;
+        (GameLoop.prototype as any).tick.call(fakeTickLoop, t);
+      }
+      assert(
+        physicsSteps === 24 && fakeTickLoop.accumulator < 0.0001,
+        `9AG-1: Unsnapped accumulator conserved exact simulation time across asymmetric jitter (${physicsSteps}/24 steps, rem=${fakeTickLoop.accumulator.toFixed(6)})`
+      );
+    } finally {
+      if (origRaf === undefined) {
+        delete (globalThis as any).requestAnimationFrame;
+      } else {
+        (globalThis as any).requestAnimationFrame = origRaf;
+      }
+    }
+
+    // 9AG-2: Thrown in-flight consumable ignores lagging pre-bite energy/radius/mass rollback & skips unchanged writes
+    const apple9ag = new GameObject({
+      id: "apple_9ag",
+      name: "Apple",
+      x: 5,
+      y: 5,
+      mass: 0.4,
+      colliderRadius: 0.25,
+      consumableModule: new ConsumableModule({
+        tag: "food",
+        totalEnergyJoules: 4000,
+        remainingEnergyJoules: 1000,
+      }),
+    });
+    apple9ag.consumableModule!.initialColliderRadius = 0.25;
+    apple9ag.consumableModule!.initialMass = 0.4;
+    // Simulate having eaten 75% of the apple 3 seconds ago, then throwing it now
+    (apple9ag as any)._lastLocalConsumeMs = performance.now() - 3000;
+    const scaleAfterBite = apple9ag.consumableModule!.getScale(apple9ag.properties);
+    apple9ag.colliderRadius = 0.25 * scaleAfterBite;
+    apple9ag.mass = 0.4 * (scaleAfterBite ** 3);
+    apple9ag.isInFlight = true;
+
+    let mutSetCount = 0;
+    const origSet = apple9ag.consumableModule!.remainingEnergyJoulesProp.set.bind(
+      apple9ag.consumableModule!.remainingEnergyJoulesProp
+    );
+    apple9ag.consumableModule!.remainingEnergyJoulesProp.set = ((val: number, props: any) => {
+      mutSetCount++;
+      return origSet(val, props);
+    }) as any;
+
+    const mockLoop9ag: any = {
+      players: new Map(),
+      allCharacters: [],
+      objects: [apple9ag],
+      arena: sim.arena,
+      primaryCharacter: null,
+      deletedConsumableIds: new Set<string>(),
+    };
+    // Lagging server still reports 3500J (>1500ms after last bite, object is in flight)
+    ConsumableNetReconciler.syncConsumableObject(
+      mockLoop9ag,
+      apple9ag,
+      { id: "apple_9ag", x: 5, y: 5, z: 0.5, vx: 10, vy: 0, remainingEnergyJoules: 3500 } as any,
+      false
+    );
+    assert(
+      Math.abs(apple9ag.consumableModule!.getRemainingEnergy(apple9ag.properties) - 1000) < 0.01 &&
+        mutSetCount === 0,
+      `9AG-2a: Thrown partially-eaten consumable rejected lagging server upward rollback (${apple9ag.consumableModule!.getRemainingEnergy(apple9ag.properties)}J, sets=${mutSetCount})`
+    );
+
+    // Landed remote consumable with unchanged energy skips redundant applyEnergyAndScale writes
+    apple9ag.isInFlight = false;
+    ConsumableNetReconciler.syncConsumableObject(
+      mockLoop9ag,
+      apple9ag,
+      { id: "apple_9ag", x: 6, y: 5, z: 0, vx: 0, vy: 0, remainingEnergyJoules: 1000 } as any,
+      false
+    );
+    assert(
+      mutSetCount === 0,
+      `9AG-2b: Unchanged consumable snapshot performed 0 redundant property/mass writes (sets=${mutSetCount})`
+    );
+
+    // 9AG-3: UniversalRoomManager snapshotBackpressureLimitBytes >= 512KB avoids dropping 60Hz snapshots under high ping
+    assert(
+      roomManager.connectionHealthConfig.snapshotBackpressureLimitBytes === 512 * 1024,
+      `9AG-3a: snapshotBackpressureLimitBytes raised to 512 KB (actual=${roomManager.connectionHealthConfig.snapshotBackpressureLimitBytes})`
+    );
+    const sentAt128Kb: number[] = [];
+    const sentAt600Kb: number[] = [];
+    const testRoom = new UniversalRoomManager();
+    const mkFakeClient = (cid: string, buffered: number, sentArr: number[]): any => ({
+      id: cid,
+      ws: {
+        readyState: 1, // WebSocket.OPEN
+        bufferedAmount: buffered,
+        send: () => sentArr.push(1),
+      },
+      lastPingMs: 220,
+      snapshotSkipCount: 0,
+      connectionQuality: "good",
+      lastQualityNotifyMs: 0,
+      pendingServerPingId: null,
+      pendingServerPingSentAt: 0,
+    });
+    testRoom.clients.set("c128", mkFakeClient("c128", 128 * 1024, sentAt128Kb));
+    testRoom.clients.set("c600", mkFakeClient("c600", 600 * 1024, sentAt600Kb));
+    for (let i = 0; i < 4; i++) {
+      (testRoom as any).broadcastSnapshot();
+    }
+    assert(
+      sentAt128Kb.length === 4 && sentAt600Kb.length === 2,
+      `9AG-3b: High-ping 128KB client received 4/4 snapshots; extreme 600KB client halved cleanly to 2/4 (sent128=${sentAt128Kb.length}, sent600=${sentAt600Kb.length})`
+    );
+
+    // 9AG-4: OnlineHudController signature cache & OnlineSessionManager reset on disconnect
+    let rosterWrites = 0;
+    let rosterChildrenCount = 0;
+    const fakeRosterEl: any = {
+      _html: "",
+      get innerHTML() {
+        return this._html;
+      },
+      set innerHTML(v: string) {
+        this._html = v;
+        rosterWrites++;
+        if (v === "") rosterChildrenCount = 0;
+      },
+      appendChild: () => {
+        rosterChildrenCount++;
+      },
+    };
+    const origCreateEl = (globalThis as any).document?.createElement;
+    if (!(globalThis as any).document) {
+      (globalThis as any).document = { createElement: () => ({ style: {}, innerHTML: "" }) };
+    } else if (!origCreateEl) {
+      (globalThis as any).document.createElement = () => ({ style: {}, innerHTML: "" });
+    }
+    const fakeHudLoop: any = {
+      activeMode: "online",
+      players: new Map(),
+      playerManager: { baseCharacter: { hasCustomName: false, name: "P1" } },
+      allCharacters: [],
+      objects: [],
+      interpolator: { clearAll: () => {} },
+      lastAppliedObjectSeq: 42,
+      deletedConsumableIds: new Set(["old-1", "old-2"]),
+    };
+    const fakeClient9ag: any = {
+      clientId: "c1",
+      assignedColor: "#38bdf8",
+      hasCustomName: false,
+      playerName: "Player 1",
+      unacknowledgedActions: new Map(),
+      unacknowledgedGrappleAcks: new Set(),
+      localPlayers: new Map(),
+      disconnect: () => {},
+    };
+    const fakeDom9ag: any = {
+      rosterList: fakeRosterEl,
+      pingDisplay: { textContent: "" },
+    };
+    let pingWrites = 0;
+    let pingTextVal = "";
+    Object.defineProperty(fakeDom9ag.pingDisplay, "textContent", {
+      get: () => pingTextVal,
+      set: (v: string) => {
+        pingTextVal = v;
+        pingWrites++;
+      },
+    });
+    const chars9ag = [{ id: "c1", playerNumber: 1, name: "Alpha", playerColor: "#38bdf8" }];
+    OnlineHudController.updateRosterUI(fakeDom9ag, fakeClient9ag, fakeHudLoop, chars9ag);
+    OnlineHudController.updateRosterUI(fakeDom9ag, fakeClient9ag, fakeHudLoop, chars9ag);
+    const stats9ag: any = {
+      status: "connected",
+      pingMs: 185,
+      playerNumber: 1,
+      playerName: "Alpha",
+      color: "#38bdf8",
+      playerCount: 1,
+      connectionQuality: "good",
+    };
+    OnlineHudController.updateStatsUI(fakeDom9ag, fakeClient9ag, fakeHudLoop, stats9ag);
+    OnlineHudController.updateStatsUI(fakeDom9ag, fakeClient9ag, fakeHudLoop, stats9ag);
+
+    const fakeSession9ag: any = {
+      spawnAlignedPlayerIds: new Set(["keyboard"]),
+      processedDeathRespawnEventIds: new Set(["d1"]),
+      processedBulletIds: new Set(["b1"]),
+      processedGrappleEventIds: new Set(["g1"]),
+      latestGrappleSeqByGrappler: new Map([["c1", 5]]),
+      lastAppliedSnapshotSeq: 99,
+      dom: fakeDom9ag,
+      gameLoop: fakeHudLoop,
+      client: fakeClient9ag,
+    };
+    OnlineSessionManager.prototype.disconnect.call(fakeSession9ag);
+
+    if (origCreateEl) {
+      (globalThis as any).document.createElement = origCreateEl;
+    } else if ((globalThis as any).document) {
+      delete (globalThis as any).document;
+    }
+
+    assert(
+      rosterWrites === 1 &&
+        pingWrites === 1 &&
+        fakeHudLoop.lastAppliedObjectSeq === -1 &&
+        fakeHudLoop.deletedConsumableIds.size === 0 &&
+        fakeSession9ag.processedBulletIds.size === 0,
+      `9AG-4: Online HUD cached duplicate DOM updates (rosterWrites=${rosterWrites}, pingWrites=${pingWrites}) and disconnect reset seq=${fakeHudLoop.lastAppliedObjectSeq}/caches cleanly`
+    );
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

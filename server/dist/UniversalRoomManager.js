@@ -36446,7 +36446,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
       warnBackpressureBytes: 256 * 1024,
       kickBackpressureBytes: 1024 * 1024,
       kickGraceMs: 6e3,
-      snapshotBackpressureLimitBytes: 64 * 1024
+      snapshotBackpressureLimitBytes: 512 * 1024
     });
     __publicField(this, "needsMapReload", false);
     __publicField(this, "serverPingSeq", 0);
@@ -36739,7 +36739,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
         try {
           if (client.ws.bufferedAmount > this.connectionHealthConfig.snapshotBackpressureLimitBytes) {
             client.snapshotSkipCount += 1;
-            if (client.snapshotSkipCount % 4 !== 0) {
+            if (client.snapshotSkipCount % 2 !== 0) {
               continue;
             }
           } else {

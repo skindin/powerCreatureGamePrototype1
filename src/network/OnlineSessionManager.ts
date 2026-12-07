@@ -108,10 +108,17 @@ export class OnlineSessionManager {
    */
   public connect(): void {
     this.spawnAlignedPlayerIds.clear();
+    this.processedBulletIds.clear();
     this.processedGrappleEventIds.clear();
     this.latestGrappleSeqByGrappler.clear();
     this.lastAppliedSnapshotSeq = 0;
+    (this.dom as any)._lastStatsSig = "";
+    if (this.dom.rosterList) {
+      (this.dom.rosterList as any)._lastSig = "";
+    }
     if (this.gameLoop) {
+      this.gameLoop.lastAppliedObjectSeq = -1;
+      this.gameLoop.deletedConsumableIds?.clear();
       (this.gameLoop as any)._authoritativeGrappleEvents?.clear?.();
       (this.gameLoop as any)._currentSnapshotSeq = 0;
     }
@@ -196,10 +203,17 @@ export class OnlineSessionManager {
   public disconnect(): void {
     this.spawnAlignedPlayerIds.clear();
     this.processedDeathRespawnEventIds.clear();
+    this.processedBulletIds.clear();
     this.processedGrappleEventIds.clear();
     this.latestGrappleSeqByGrappler.clear();
     this.lastAppliedSnapshotSeq = 0;
+    (this.dom as any)._lastStatsSig = "";
+    if (this.dom.rosterList) {
+      (this.dom.rosterList as any)._lastSig = "";
+    }
     if (this.gameLoop) {
+      this.gameLoop.lastAppliedObjectSeq = -1;
+      this.gameLoop.deletedConsumableIds?.clear();
       (this.gameLoop as any)._authoritativeGrappleEvents?.clear?.();
       (this.gameLoop as any)._currentSnapshotSeq = 0;
     }
@@ -1058,6 +1072,10 @@ export class OnlineSessionManager {
         }
         (grappler as any)._localGrappleReleasedAtMs = 0;
         this.latestGrappleSeqByGrappler.set(ev.grapplerId, ev.seq);
+        if (this.latestGrappleSeqByGrappler.size > 128) {
+          const oldestKey = this.latestGrappleSeqByGrappler.keys().next().value;
+          if (oldestKey !== undefined) this.latestGrappleSeqByGrappler.delete(oldestKey);
+        }
         authMap.set(ev.grapplerId, {
           seq: ev.seq,
           tick: ev.tick,
@@ -1065,6 +1083,10 @@ export class OnlineSessionManager {
           targetId: ev.targetId,
           appliedAtMs: performance.now(),
         });
+        if (authMap.size > 128) {
+          const oldestKey = authMap.keys().next().value;
+          if (oldestKey !== undefined) authMap.delete(oldestKey);
+        }
         recordProcessed(ev.eventId);
       } else if (ev.action === "disconnect") {
         if (grappler) {
@@ -1082,6 +1104,10 @@ export class OnlineSessionManager {
           }
         }
         this.latestGrappleSeqByGrappler.set(ev.grapplerId, ev.seq);
+        if (this.latestGrappleSeqByGrappler.size > 128) {
+          const oldestKey = this.latestGrappleSeqByGrappler.keys().next().value;
+          if (oldestKey !== undefined) this.latestGrappleSeqByGrappler.delete(oldestKey);
+        }
         authMap.set(ev.grapplerId, {
           seq: ev.seq,
           tick: ev.tick,
@@ -1089,6 +1115,10 @@ export class OnlineSessionManager {
           targetId: ev.targetId,
           appliedAtMs: performance.now(),
         });
+        if (authMap.size > 128) {
+          const oldestKey = authMap.keys().next().value;
+          if (oldestKey !== undefined) authMap.delete(oldestKey);
+        }
         recordProcessed(ev.eventId);
       }
     }

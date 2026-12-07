@@ -16,6 +16,26 @@ export class OnlineHudController {
     gameLoop: GameLoop | null,
     stats: OnlineRoomStats
   ): void {
+    const isOnlineMode = Boolean(gameLoop && gameLoop.activeMode === "online");
+    const isDegradedOffline = stats.status === "disconnected" || stats.status === "error";
+    const assignedColor = stats.color || client.assignedColor || PLAYER_COLORS[0];
+    const statsSig = [
+      stats.status,
+      stats.pingMs,
+      stats.playerNumber,
+      stats.playerName,
+      assignedColor,
+      stats.playerCount,
+      stats.connectionQuality,
+      stats.connectionWarningReason ?? "",
+      stats.lastKickReason ?? "",
+      gameLoop?.activeMode ?? "",
+    ].join("|");
+    if (stats.status === "connected" && (dom as any)._lastStatsSig === statsSig) {
+      return;
+    }
+    (dom as any)._lastStatsSig = statsSig;
+
     if (dom.badgeStatus) {
       dom.badgeStatus.textContent = stats.status;
       dom.badgeStatus.className = `relay-badge-status ${stats.status}`;
@@ -30,7 +50,6 @@ export class OnlineHudController {
     if (dom.pingDisplay) {
       dom.pingDisplay.textContent = stats.status === "connected" ? `${stats.pingMs} ms` : stats.status;
     }
-    const assignedColor = stats.color || client.assignedColor || PLAYER_COLORS[0];
     if (dom.playerBadge) {
       dom.playerBadge.textContent = `P${stats.playerNumber}`;
       dom.playerBadge.style.color = assignedColor;
@@ -73,9 +92,6 @@ export class OnlineHudController {
     if (dom.persistentPingHud && gameLoop && gameLoop.activeMode === "online") {
       dom.persistentPingHud.classList.remove("hidden");
     }
-
-    const isOnlineMode = Boolean(gameLoop && gameLoop.activeMode === "online");
-    const isDegradedOffline = stats.status === "disconnected" || stats.status === "error";
 
     if (dom.connectionBanner) {
       const textEl = dom.connectionBannerText || dom.connectionBanner.querySelector(".connection-banner-text");
@@ -202,7 +218,10 @@ export class OnlineHudController {
         }
       }
       if (dom.rosterList) {
-        dom.rosterList.innerHTML = `<span style="color: #64748b; font-size: 0.78rem;">Not connected</span>`;
+        if ((dom.rosterList as any)._lastSig !== "__disconnected__") {
+          dom.rosterList.innerHTML = `<span style="color: #64748b; font-size: 0.78rem;">Not connected</span>`;
+          (dom.rosterList as any)._lastSig = "__disconnected__";
+        }
       }
       if (dom.playersCount) {
         dom.playersCount.textContent = `0 Connected`;
@@ -217,8 +236,8 @@ export class OnlineHudController {
     characters: any[]
   ): void {
     if (!dom.rosterList || !gameLoop) return;
-    dom.rosterList.innerHTML = "";
 
+    const entries: Array<{ isMe: boolean; chipColor: string; displayName: string }> = [];
     for (const c of characters) {
       if (c.isDummy || c.role === "dummy" || c.id === "dummy-1" || c.controllerType === "none") {
         continue;
@@ -228,10 +247,6 @@ export class OnlineHudController {
         (client.clientId !== null && c.id.startsWith(`${client.clientId}:`));
       const chipColor =
         c.playerColor || c.color || (isMe ? client.assignedColor : "#38bdf8") || "#38bdf8";
-      const chip = document.createElement("div");
-      chip.style.cssText = `display: flex; align-items: center; gap: 6px; background: rgba(15, 23, 42, 0.85); border: 1px solid ${
-        isMe ? `${chipColor}bb` : "rgba(148, 163, 184, 0.25)"
-      }; padding: 3px 8px; border-radius: 999px; font-size: 0.76rem; font-weight: 600;`;
 
       const pNum = c.playerNumber || 1;
       let displayName = resolvePlayerDisplayName(c.name, pNum, prefabManager);
@@ -254,11 +269,28 @@ export class OnlineHudController {
           displayName = client.playerName.trim();
         }
       }
+      entries.push({ isMe, chipColor, displayName });
+    }
+
+    const sig = entries
+      .map((e) => `${e.isMe ? 1 : 0}:${e.chipColor}:${e.displayName}`)
+      .join("|");
+    if ((dom.rosterList as any)._lastSig === sig) {
+      return;
+    }
+    (dom.rosterList as any)._lastSig = sig;
+    dom.rosterList.innerHTML = "";
+
+    for (const entry of entries) {
+      const chip = document.createElement("div");
+      chip.style.cssText = `display: flex; align-items: center; gap: 6px; background: rgba(15, 23, 42, 0.85); border: 1px solid ${
+        entry.isMe ? `${entry.chipColor}bb` : "rgba(148, 163, 184, 0.25)"
+      }; padding: 3px 8px; border-radius: 999px; font-size: 0.76rem; font-weight: 600;`;
       chip.innerHTML = `
-        <span style="width: 8px; height: 8px; border-radius: 50%; background: ${chipColor}; box-shadow: 0 0 6px ${chipColor};"></span>
-        <span style="color: ${isMe ? chipColor : "#f1f5f9"}; font-weight: ${
-        isMe ? "700" : "600"
-      };">${displayName} ${isMe ? "(You)" : ""}</span>
+        <span style="width: 8px; height: 8px; border-radius: 50%; background: ${entry.chipColor}; box-shadow: 0 0 6px ${entry.chipColor};"></span>
+        <span style="color: ${entry.isMe ? entry.chipColor : "#f1f5f9"}; font-weight: ${
+        entry.isMe ? "700" : "600"
+      };">${entry.displayName} ${entry.isMe ? "(You)" : ""}</span>
       `;
       dom.rosterList.appendChild(chip);
     }

@@ -98,9 +98,17 @@ export class ConsumableNetReconciler {
           );
           return true;
         }
-        // Prevent lagging upward rollback right after locally releasing/dropping a partially eaten item
+        // Prevent lagging upward rollback after local consumption or while an object is in ballistic flight
         const timeSinceObjConsumed = nowMs - ((localObj as any)._lastLocalConsumeMs || 0);
-        if (timeSinceObjConsumed < 1500 && sObj.remainingEnergyJoules > currentRemaining) {
+        const hasEverConsumedLocally = (localObj as any)._lastLocalConsumeMs !== undefined;
+        if (
+          sObj.remainingEnergyJoules > currentRemaining &&
+          (hasEverConsumedLocally || timeSinceObjConsumed < 1500 || localObj.isInFlight)
+        ) {
+          return false;
+        }
+        // Defer non-depleting radius/mass adjustments while thrown in flight so physics shapes don't pop mid-air
+        if (localObj.isInFlight) {
           return false;
         }
         // Remote observer: display the consumable's authoritative eat progress and shrink in real time
@@ -113,6 +121,13 @@ export class ConsumableNetReconciler {
 
   private static applyEnergyAndScale(localObj: GameObject, remainingJoules: number): void {
     if (!localObj.consumableModule) return;
+    const prevRemaining = localObj.consumableModule.getRemainingEnergy(localObj.properties);
+    if (
+      localObj.consumableModule.initialColliderRadius > 0 &&
+      Math.abs(prevRemaining - remainingJoules) < 0.05
+    ) {
+      return;
+    }
     localObj.consumableModule.remainingEnergyJoulesProp.set(remainingJoules, localObj.properties);
     const currentScale = localObj.consumableModule.getScale(localObj.properties);
     const initialRadius =
@@ -148,6 +163,10 @@ export class ConsumableNetReconciler {
     for (const del of objectDeletionEvents) {
       const objId = del.objectId;
       gameLoop.deletedConsumableIds.add(objId);
+      if (gameLoop.deletedConsumableIds.size > 500) {
+        const oldest = gameLoop.deletedConsumableIds.values().next().value;
+        if (oldest !== undefined) gameLoop.deletedConsumableIds.delete(oldest);
+      }
 
       // Acknowledge priority deletion event back to server
       client.unacknowledgedObjectDeletionAcks.add(del.eventId);

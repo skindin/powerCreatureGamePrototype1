@@ -219,6 +219,10 @@ export class GameLoop {
 
     this.playerManager.onObjectDepleted = (objectId) => {
       this.deletedConsumableIds.add(objectId);
+      if (this.deletedConsumableIds.size > 500) {
+        const oldest = this.deletedConsumableIds.values().next().value;
+        if (oldest !== undefined) this.deletedConsumableIds.delete(oldest);
+      }
     };
   }
 
@@ -623,15 +627,6 @@ export class GameLoop {
     // Prevent spiral of death on tab unfocus
     if (deltaSeconds > 0.2) {
       deltaSeconds = 0.2;
-    }
-
-    // Lock nominal 60Hz VSync jitter (~57.3-63.0Hz) to exact fixedDt only when server clock-sync dilation is inactive
-    if (
-      Math.abs(this.timeDilation - 1.0) < 0.0001 &&
-      Math.abs(this.targetTimeDilation - 1.0) < 0.0001 &&
-      Math.abs(deltaSeconds - this.fixedDt) < 0.0008
-    ) {
-      deltaSeconds = this.fixedDt;
     }
 
     if (!this.isPhysicsPaused) {
