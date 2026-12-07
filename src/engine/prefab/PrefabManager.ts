@@ -20,6 +20,44 @@ import {
   GamepadHybridSchema,
 } from "../../input/schema/presets/DefaultControlSchemas.js";
 
+export const DEFAULT_CHARACTER_ICONS: Record<string, string> = {
+  prefab_player: "☢️",
+  prefab_speed_ball: "🛞",
+  prefab_grower_character: "💪",
+  prefab_flyer_character: "🪄",
+};
+
+const LEGACY_CHARACTER_ICONS: Record<string, Set<string>> = {
+  prefab_player: new Set(["🐐"]),
+  prefab_speed_ball: new Set(["⚡"]),
+  prefab_grower_character: new Set(["🧬", "🦖"]),
+  prefab_flyer_character: new Set(["🦅"]),
+};
+
+/**
+ * Resolves the display emoji icon for a character based on its prefab or active capability modules.
+ */
+export function resolveCharacterIcon(char: Character, pm?: PrefabManager): string {
+  if (char.prefabId) {
+    const prefab = pm?.get(char.prefabId);
+    if (prefab?.icon && !LEGACY_CHARACTER_ICONS[char.prefabId]?.has(prefab.icon)) {
+      return prefab.icon;
+    }
+    if (DEFAULT_CHARACTER_ICONS[char.prefabId]) {
+      return DEFAULT_CHARACTER_ICONS[char.prefabId];
+    }
+    if (prefab?.icon) {
+      return prefab.icon;
+    }
+  }
+  if (char.rollMovementModule?.enabled) return DEFAULT_CHARACTER_ICONS.prefab_speed_ball;
+  if (char.energyGrowthModule?.enabled) return DEFAULT_CHARACTER_ICONS.prefab_grower_character;
+  if (char.flightModule?.enabled || char.telekinesisModule?.enabled) {
+    return DEFAULT_CHARACTER_ICONS.prefab_flyer_character;
+  }
+  return DEFAULT_CHARACTER_ICONS.prefab_player;
+}
+
 export class PrefabManager {
   private prefabs: Map<string, Prefab> = new Map();
   private onPrefabChangedCallbacks: Set<() => void> = new Set();
@@ -298,7 +336,7 @@ export class PrefabManager {
     const playerPrefab = new Prefab({
       id: "prefab_player",
       name: "Laser Goat",
-      icon: "🐐",
+      icon: "☢️",
       archetype: playerArchetype,
     });
 
@@ -472,7 +510,7 @@ export class PrefabManager {
     const speedBallPrefab = new Prefab({
       id: "prefab_speed_ball",
       name: "Speed Ball",
-      icon: "⚡",
+      icon: "🛞",
       archetype: speedBallArchetype,
       controlSchema: JSON.parse(JSON.stringify(SpeedBallControlSchema)),
     });
@@ -761,7 +799,7 @@ export class PrefabManager {
     const growerPrefab = new Prefab({
       id: "prefab_grower_character",
       name: "Bulker",
-      icon: "🧬",
+      icon: "💪",
       archetype: growerArchetype,
       controlSchema: JSON.parse(JSON.stringify(growerSchema)),
     });
@@ -924,7 +962,7 @@ export class PrefabManager {
     const flyerPrefab = new Prefab({
       id: "prefab_flyer_character",
       name: "Telepath Hummingbird",
-      icon: "🦅",
+      icon: "🪄",
       archetype: flyerArchetype,
       controlSchema: JSON.parse(JSON.stringify(flyerSchema)),
     });
@@ -977,10 +1015,15 @@ export class PrefabManager {
 
       const schemaToUse = cfg.controlSchema || (archetype instanceof Character ? archetype.controlSchema : undefined);
 
+      const migratedIcon =
+        cfg.icon && !LEGACY_CHARACTER_ICONS[cfg.id]?.has(cfg.icon)
+          ? cfg.icon
+          : (DEFAULT_CHARACTER_ICONS[cfg.id] || cfg.icon);
+
       const prefab = new Prefab({
         id: cfg.id,
         name: cfg.name,
-        icon: cfg.icon,
+        icon: migratedIcon,
         archetype,
         controlSchema: schemaToUse,
       });

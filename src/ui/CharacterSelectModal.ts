@@ -164,7 +164,7 @@ export class CharacterSelectModal {
           text-align: center;
           box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
         ">
-          <div style="font-size: 3.5rem; margin-bottom: 8px; filter: drop-shadow(0 2px 8px rgba(245, 158, 11, 0.4));">🐐</div>
+          <div style="font-size: 3.5rem; margin-bottom: 8px; filter: drop-shadow(0 2px 8px rgba(245, 158, 11, 0.4));">☢️</div>
           <h3 style="margin: 0 0 6px; font-size: 1.35rem; color: #fbbf24; font-weight: 700;">Laser Goat</h3>
           <div style="font-size: 0.76rem; color: #cbd5e1; margin-bottom: 14px; line-height: 1.35;">
             Agile wall-climbing skirmisher with foot grip and a sustained high-power thermal laser beam.
@@ -210,7 +210,7 @@ export class CharacterSelectModal {
           text-align: center;
           box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
         ">
-          <div style="font-size: 3.5rem; margin-bottom: 8px; filter: drop-shadow(0 2px 8px rgba(56, 189, 248, 0.4));">⚡</div>
+          <div style="font-size: 3.5rem; margin-bottom: 8px; filter: drop-shadow(0 2px 8px rgba(56, 189, 248, 0.4));">🛞</div>
           <h3 style="margin: 0 0 6px; font-size: 1.35rem; color: #38bdf8; font-weight: 700;">Speed Ball</h3>
           <div style="font-size: 0.76rem; color: #cbd5e1; margin-bottom: 14px; line-height: 1.35;">
             Heavy spherical juggernaut driven by roll torque. Slams foes at high speed and rebounds effortlessly.
@@ -256,7 +256,7 @@ export class CharacterSelectModal {
           text-align: center;
           box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
         ">
-          <div style="font-size: 3.5rem; margin-bottom: 8px; filter: drop-shadow(0 2px 8px rgba(16, 185, 129, 0.45));">🧬</div>
+          <div style="font-size: 3.5rem; margin-bottom: 8px; filter: drop-shadow(0 2px 8px rgba(16, 185, 129, 0.45));">💪</div>
           <h3 style="margin: 0 0 6px; font-size: 1.35rem; color: #34d399; font-weight: 700;">Bulker</h3>
           <div style="font-size: 0.76rem; color: #cbd5e1; margin-bottom: 14px; line-height: 1.35;">
             Metabolic creature that dynamically grows in size, mass, reach, and power as it eats and stores energy.
@@ -302,7 +302,7 @@ export class CharacterSelectModal {
           text-align: center;
           box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
         ">
-          <div style="font-size: 3.5rem; margin-bottom: 8px; filter: drop-shadow(0 2px 8px rgba(168, 85, 247, 0.45));">🦅</div>
+          <div style="font-size: 3.5rem; margin-bottom: 8px; filter: drop-shadow(0 2px 8px rgba(168, 85, 247, 0.45));">🪄</div>
           <h3 style="margin: 0 0 6px; font-size: 1.35rem; color: #c084fc; font-weight: 700;">Telepath Hummingbird</h3>
           <div style="font-size: 0.76rem; color: #cbd5e1; margin-bottom: 14px; line-height: 1.35;">
             Telekinetic flyer with remote object levitation, remote gun firing, and 0 W gravity-powered gliding.

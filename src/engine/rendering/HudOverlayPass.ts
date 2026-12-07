@@ -3,7 +3,7 @@ import type { GameObject } from "../GameObject.js";
 import type { Character } from "../../character/Character.js";
 import type { ViewSettings } from "../Renderer.js";
 import { resolvePlayerDisplayName } from "../PlayerNamePolicy.js";
-import { prefabManager } from "../prefab/PrefabManager.js";
+import { prefabManager, resolveCharacterIcon } from "../prefab/PrefabManager.js";
 
 export class HudOverlayPass {
   /**
@@ -45,13 +45,20 @@ export class HudOverlayPass {
     ctx.textBaseline = "middle";
 
     if (char.playerId) {
-      const badgeText = char.isDummy
-        ? (char.name && char.name.trim().length > 0 ? char.name.trim() : "Sparring Dummy")
-        : resolvePlayerDisplayName(char.name, char.playerNumber || 1, prefabManager);
-      ctx.font = isRemote ? "bold 9px monospace" : "bold 11px monospace";
+      let badgeText: string;
+      if (char.isDummy) {
+        badgeText = char.name && char.name.trim().length > 0 ? char.name.trim() : "Sparring Dummy";
+      } else {
+        const displayName = resolvePlayerDisplayName(char.name, char.playerNumber || 1, prefabManager);
+        const charIcon = resolveCharacterIcon(char, prefabManager);
+        badgeText = charIcon ? `${displayName} ${charIcon}` : displayName;
+      }
+      ctx.font = isRemote
+        ? "bold 9px monospace, 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji'"
+        : "bold 11px monospace, 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji'";
       const textWidth = ctx.measureText(badgeText).width;
-      const pillW = textWidth + 10;
-      const pillH = isRemote ? 14 : 16;
+      const pillW = textWidth + 12;
+      const pillH = isRemote ? 15 : 17;
       const pillX = x - pillW / 2;
       const pillY = y - r - 16;
 

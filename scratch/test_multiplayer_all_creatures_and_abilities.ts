@@ -2404,8 +2404,8 @@ async function runTest(): Promise<void> {
     HudOverlayPass.drawCharacterNameTag(mockCtx, localProbe, arena9j, 40, fakeView, () => 1, false);
     HudOverlayPass.drawCharacterNameTag(mockCtx, remoteProbe, arena9j, 40, fakeView, () => 1, true);
     assert(
-      renderedLabels[0] === "Player 1" && renderedLabels[1] === "Player 2",
-      `9J-4a: HudOverlayPass blocked archetype names into "Player 1" and "Player 2" (got [${renderedLabels.join(", ")}])`
+      renderedLabels[0] === "Player 1 ☢️" && renderedLabels[1] === "Player 2 ☢️",
+      `9J-4a: HudOverlayPass blocked archetype names into "Player 1 ☢️" and "Player 2 ☢️" (got [${renderedLabels.join(", ")}])`
     );
 
     localProbe.name = "TealFox";
@@ -2413,8 +2413,8 @@ async function runTest(): Promise<void> {
     HudOverlayPass.drawCharacterNameTag(mockCtx, localProbe, arena9j, 40, fakeView, () => 1, false);
     HudOverlayPass.drawCharacterNameTag(mockCtx, remoteProbe, arena9j, 40, fakeView, () => 1, true);
     assert(
-      renderedLabels[2] === "TealFox" && renderedLabels[3] === "SkyAce",
-      `9J-4b: HudOverlayPass rendered entered custom usernames "TealFox" and "SkyAce" on local & remote name tags (got [${renderedLabels.slice(2).join(", ")}])`
+      renderedLabels[2] === "TealFox ☢️" && renderedLabels[3] === "SkyAce ☢️",
+      `9J-4b: HudOverlayPass rendered entered custom usernames "TealFox ☢️" and "SkyAce ☢️" on local & remote name tags (got [${renderedLabels.slice(2).join(", ")}])`
     );
   }
 
@@ -3051,8 +3051,8 @@ async function runTest(): Promise<void> {
     assert(
       syncedRemoteB.name === "NovaRunner" &&
         syncedRemoteB.hasCustomName === true &&
-        drawnTags9m[0] === "NovaRunner",
-      `9M-5: Remote sync + HudOverlayPass rendered live-renamed username "NovaRunner" (synced="${syncedRemoteB.name}", tag="${drawnTags9m[0]}")`
+        drawnTags9m[0] === "NovaRunner 💪",
+      `9M-5: Remote sync + HudOverlayPass rendered live-renamed username "NovaRunner 💪" (synced="${syncedRemoteB.name}", tag="${drawnTags9m[0]}")`
     );
 
     // 3. Attempting rename_player with creature archetype name "Laser Goat" falls back to "Player N"
@@ -6223,7 +6223,7 @@ async function runTest(): Promise<void> {
         false
       );
 
-      const tagCall = drawTextCalls.find((t) => t.text === "HeldFriend");
+      const tagCall = drawTextCalls.find((t) => t.text.startsWith("HeldFriend"));
       const effPassed = seenTagEffPos.get(grabbedRem.id);
       assert(
         effPassed !== undefined &&
@@ -6306,7 +6306,7 @@ async function runTest(): Promise<void> {
       );
 
       const victimEff = seenTagEffPos.get(remoteVictim.id);
-      const victimTagCall = drawTextCalls.find((t) => t.text === "CarriedGuest");
+      const victimTagCall = drawTextCalls.find((t) => t.text.startsWith("CarriedGuest"));
       assert(
         victimEff !== undefined &&
           Math.abs(victimEff.x - expectedRemoteCarriedPos.x) < 0.001 &&
@@ -6318,6 +6318,91 @@ async function runTest(): Promise<void> {
     } finally {
       HudOverlayPass.drawCharacterNameTag = origDrawNameTag;
     }
+  }
+
+  // 9AD. Character Emojis (☢️, 🛞, 💪, 🪄) & Character Emoji Suffix in Name Tags
+  {
+    const { DEFAULT_CHARACTER_ICONS, PrefabManager, resolveCharacterIcon } = await import("../src/engine/prefab/PrefabManager.js");
+    const { HudOverlayPass } = await import("../src/engine/rendering/HudOverlayPass.js");
+    const { Renderer } = await import("../src/engine/Renderer.js");
+    const fs = await import("fs");
+
+    const freshPm = new PrefabManager();
+    const worldCfgRaw = JSON.parse(fs.readFileSync("src/config/worldConfig.json", "utf8"));
+    const cfgGoat = worldCfgRaw.prefabs.find((p: any) => p.id === "prefab_player");
+    const cfgBall = worldCfgRaw.prefabs.find((p: any) => p.id === "prefab_speed_ball");
+    const cfgBulker = worldCfgRaw.prefabs.find((p: any) => p.id === "prefab_grower_character");
+    const cfgTele = worldCfgRaw.prefabs.find((p: any) => p.id === "prefab_flyer_character");
+
+    assert(
+      DEFAULT_CHARACTER_ICONS.prefab_player === "☢️" &&
+        DEFAULT_CHARACTER_ICONS.prefab_speed_ball === "🛞" &&
+        DEFAULT_CHARACTER_ICONS.prefab_grower_character === "💪" &&
+        DEFAULT_CHARACTER_ICONS.prefab_flyer_character === "🪄" &&
+        freshPm.get("prefab_player")?.icon === "☢️" &&
+        freshPm.get("prefab_speed_ball")?.icon === "🛞" &&
+        freshPm.get("prefab_grower_character")?.icon === "💪" &&
+        freshPm.get("prefab_flyer_character")?.icon === "🪄" &&
+        cfgGoat?.icon === "☢️" &&
+        cfgBall?.icon === "🛞" &&
+        cfgBulker?.icon === "💪" &&
+        cfgTele?.icon === "🪄",
+      "9AD-1: Default prefabs and worldConfig.json use ☢️ (Goat), 🛞 (Ball), 💪 (Bulker), 🪄 (Telepath)"
+    );
+
+    const renderedTexts: string[] = [];
+    const tagCtx = new Proxy(
+      {
+        measureText: (t: string) => ({ width: t.length * 7 }),
+        fillText: (text: string) => {
+          renderedTexts.push(String(text));
+        },
+        save: () => {},
+        restore: () => {},
+        beginPath: () => {},
+        roundRect: () => {},
+        fill: () => {},
+        stroke: () => {},
+      } as any,
+      {
+        get(target, prop) {
+          if (prop in target) return (target as any)[prop];
+          return () => {};
+        },
+        set(target, prop, value) {
+          (target as any)[prop] = value;
+          return true;
+        },
+      }
+    ) as CanvasRenderingContext2D;
+
+    const cGoat = new Character({ id: "c_goat", playerId: "p1", playerNumber: 1, name: "Alex", x: 5, y: 5 });
+    cGoat.prefabId = "prefab_player";
+    const cBall = new Character({ id: "c_ball", playerId: "p2", playerNumber: 2, name: "Speed Ball", hasCustomName: false, x: 6, y: 5 });
+    cBall.prefabId = "prefab_speed_ball";
+    const cBulker = new Character({ id: "c_bulker", playerId: "p3", playerNumber: 3, name: "Bulker", hasCustomName: false, x: 7, y: 5 });
+    cBulker.prefabId = "prefab_grower_character";
+    const cTele = new Character({ id: "c_tele", playerId: "p4", playerNumber: 4, name: "Mia", x: 8, y: 5 });
+    cTele.prefabId = "prefab_flyer_character";
+    const cDummy = new Character({ id: "dummy-1", playerId: "dummy-1", role: "dummy", controllerType: "none", name: "Sparring Dummy", x: 9, y: 5 });
+
+    const vs = { verticalVisuals: "hover" as const, visualAltitudeScale: 0.7 };
+    for (const ch of [cGoat, cBall, cBulker, cTele, cDummy]) {
+      HudOverlayPass.drawCharacterNameTag(tagCtx, ch, sim.arena, 50, vs, Renderer.getAltitudeScale, false);
+    }
+
+    assert(
+      resolveCharacterIcon(cGoat, freshPm) === "☢️" &&
+        resolveCharacterIcon(cBall, freshPm) === "🛞" &&
+        resolveCharacterIcon(cBulker, freshPm) === "💪" &&
+        resolveCharacterIcon(cTele, freshPm) === "🪄" &&
+        renderedTexts.includes("Alex ☢️") &&
+        renderedTexts.includes("Player 2 🛞") &&
+        renderedTexts.includes("Player 3 💪") &&
+        renderedTexts.includes("Mia 🪄") &&
+        renderedTexts.includes("Sparring Dummy"),
+      `9AD-2: Name tags display character emoji suffix after player name (got ${JSON.stringify(renderedTexts)})`
+    );
   }
 
   clientA.disconnect();

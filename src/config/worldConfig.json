@@ -4502,7 +4502,7 @@
     {
       "id": "prefab_player",
       "name": "Laser Goat",
-      "icon": "🐐",
+      "icon": "☢️",
       "archetype": {
         "id": "obj-a0git3s",
         "name": "Laser Goat",
@@ -9671,7 +9671,7 @@
     {
       "id": "prefab_speed_ball",
       "name": "Speed Ball",
-      "icon": "⚡",
+      "icon": "🛞",
       "archetype": {
         "id": "archetype_speed_ball",
         "name": "Speed Ball",
@@ -18387,7 +18387,7 @@
     {
       "id": "prefab_grower_character",
       "name": "Bulker",
-      "icon": "🦖",
+      "icon": "💪",
       "archetype": {
         "id": "grower_archetype",
         "name": "Bulker",
@@ -23233,7 +23233,7 @@
     {
       "id": "prefab_flyer_character",
       "name": "Telepath Hummingbird",
-      "icon": "🦅",
+      "icon": "🪄",
       "archetype": {
         "id": "archetype_flyer_character",
         "name": "Telepath Hummingbird",
