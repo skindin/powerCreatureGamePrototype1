@@ -140,12 +140,19 @@ export class ServerObjectSync {
               });
             }
             sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
+            if (!sObj.consumableModule.initialColliderRadius || sObj.consumableModule.initialColliderRadius <= 0) {
+              sObj.consumableModule.initialColliderRadius = sObj.colliderRadius > 0 ? sObj.colliderRadius : 0.26;
+            }
+            if (!sObj.consumableModule.initialMass || sObj.consumableModule.initialMass <= 0) {
+              sObj.consumableModule.initialMass = sObj.mass > 0 ? sObj.mass : 1.0;
+            }
             const currentScale = sObj.consumableModule.getScale(sObj.properties);
-            const initialRadius = sObj.consumableModule.initialColliderRadius || sObj.colliderRadius;
+            const initialRadius = sObj.consumableModule.initialColliderRadius;
             sObj.colliderRadius = Math.max(sObj.consumableModule.minRadiusFloor, initialRadius * currentScale);
             if (sObj.colliderModule) sObj.colliderModule.radius = sObj.colliderRadius;
-          } else if (Math.abs(clientRemaining - curServerRemaining) > 100) {
-            sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
+            const targetMass = Math.max(0.05, sObj.consumableModule.initialMass * (currentScale ** 3));
+            sObj.mass = targetMass;
+            if (sObj.rigidbodyModule) sObj.rigidbodyModule.mass = targetMass;
           }
         } else if (!senderClientId) {
           sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);

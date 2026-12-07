@@ -8904,6 +8904,9 @@ class ConsumableModule {
     const transferJoules = Math.min(remaining, demandJoules);
     const newRemaining = Math.max(0, remaining - transferJoules);
     this.remainingEnergyJoulesProp.set(newRemaining, registry);
+    if (transferJoules > 0 && !consumableObj.isServerEntity) {
+      consumableObj._lastLocalConsumeMs = performance.now();
+    }
     if (consumer.energyPool && consumer.energyPool.enabled) {
       const curEnergy = consumer.energyPool.getCurrentEnergy(consumer.properties);
       const maxEnergy = consumer.energyPool.getMaxEnergy(consumer.properties);
@@ -8998,8 +9001,13 @@ class ConsumableModule {
     if (consumer.grappledTarget === consumableObj) {
       consumer.releaseGrapple();
     }
+    if (consumer.telekineticTarget === consumableObj) {
+      consumer.telekineticTarget = null;
+    }
     consumableObj.isHeld = false;
     consumableObj.heldBy = null;
+    consumableObj.grappledBy = null;
+    consumableObj.telekinesedBy = null;
     const isOnline = Boolean(
       consumer._isInOnlineMode || typeof window !== "undefined" && (window._isOnlineModeActive || ((_b = window.onlineSessionManager) == null ? void 0 : _b.isConnected))
     );
@@ -24397,12 +24405,19 @@ class ServerObjectSync {
               });
             }
             sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
+            if (!sObj.consumableModule.initialColliderRadius || sObj.consumableModule.initialColliderRadius <= 0) {
+              sObj.consumableModule.initialColliderRadius = sObj.colliderRadius > 0 ? sObj.colliderRadius : 0.26;
+            }
+            if (!sObj.consumableModule.initialMass || sObj.consumableModule.initialMass <= 0) {
+              sObj.consumableModule.initialMass = sObj.mass > 0 ? sObj.mass : 1;
+            }
             const currentScale = sObj.consumableModule.getScale(sObj.properties);
-            const initialRadius = sObj.consumableModule.initialColliderRadius || sObj.colliderRadius;
+            const initialRadius = sObj.consumableModule.initialColliderRadius;
             sObj.colliderRadius = Math.max(sObj.consumableModule.minRadiusFloor, initialRadius * currentScale);
             if (sObj.colliderModule) sObj.colliderModule.radius = sObj.colliderRadius;
-          } else if (Math.abs(clientRemaining - curServerRemaining) > 100) {
-            sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
+            const targetMass = Math.max(0.05, sObj.consumableModule.initialMass * currentScale ** 3);
+            sObj.mass = targetMass;
+            if (sObj.rigidbodyModule) sObj.rigidbodyModule.mass = targetMass;
           }
         } else if (!senderClientId) {
           sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);

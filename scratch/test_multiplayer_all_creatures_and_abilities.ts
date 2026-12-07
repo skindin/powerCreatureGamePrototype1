@@ -6405,6 +6405,196 @@ async function runTest(): Promise<void> {
     );
   }
 
+  // 9AE. Online Consumable Monotonic Eat Sync (No Lag Rollback / Pie Glitching Backwards)
+  {
+    const { GameObject } = await import("../src/engine/GameObject.js");
+    const { ConsumableModule } = await import("../src/engine/ConsumableModule.js");
+    const { ConsumeModule } = await import("../src/character/ConsumeModule.js");
+    const { ConsumableNetReconciler } = await import("../src/network/reconcilers/ConsumableNetReconciler.js");
+    const { ServerObjectSync } = await import("../src/server/sync/ServerObjectSync.js");
+
+    // 9AE-1: Client reconciler must never roll finite consumables backwards across overhead hold, grapple, or telekinesis
+    const modes: Array<"held" | "grapple" | "telekinesis"> = ["held", "grapple", "telekinesis"];
+    for (const mode of modes) {
+      const eater = new Character({ id: `eater_${mode}`, playerId: `eater_${mode}`, x: 5, y: 5 });
+      eater.consumeModule = new ConsumeModule({ enabled: true, consumptionSpeedMultiplier: 2, acceptedTags: ["food"] });
+      const apple = new GameObject({
+        id: `apple_9ae_${mode}`,
+        name: "Apple",
+        position: { x: 5, y: 5, z: 0 },
+        mass: 0.35,
+        colliderRadius: 0.25,
+        consumableModule: new ConsumableModule({
+          tag: "food",
+          totalEnergyJoules: 4000,
+          remainingEnergyJoules: 4000,
+          consumeRateWatts: 5000,
+          unlimited: false,
+        }),
+      });
+      apple.consumableModule!.initialMass = 0.35;
+
+      if (mode === "held") {
+        eater.heldObject = apple;
+        apple.isHeld = true;
+        apple.heldBy = eater;
+      } else if (mode === "grapple") {
+        eater.grappledTarget = apple;
+        (apple as any).grappledBy = eater;
+      } else {
+        eater.telekineticTarget = apple;
+        (apple as any).telekinesedBy = eater;
+      }
+
+      const fakeLoop9ae = {
+        players: new Map([["keyboard", { id: "keyboard", character: eater }]]),
+        allCharacters: [eater],
+        objects: [apple],
+        primaryCharacter: eater,
+        arena: sim.arena,
+        deletedConsumableIds: new Set<string>(),
+      } as any;
+
+      eater.isUsingItem = true;
+      eater.consumeModule.consume(0.1, eater, apple, fakeLoop9ae.objects, sim.arena);
+      const afterEatRem = apple.consumableModule!.getRemainingEnergy(apple.properties);
+      // Pause eating & age _lastEatTime beyond 1500ms while _lastLocalConsumeMs remains stamped
+      eater.isUsingItem = false;
+      (eater as any)._lastEatTime = performance.now() - 3000;
+
+      // Lagging higher snapshot arrives (e.g. 3800 J when client is at 3000 J): must NOT roll backwards
+      const laggingSnap = {
+        id: apple.id,
+        x: apple.position.x,
+        y: apple.position.y,
+        z: apple.position.z,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        remainingEnergyJoules: 3800,
+        unlimited: false,
+      } as any;
+      ConsumableNetReconciler.syncConsumableObject(fakeLoop9ae, apple, laggingSnap, true);
+      const afterLagRem = apple.consumableModule!.getRemainingEnergy(apple.properties);
+      assert(
+        Math.abs(afterLagRem - afterEatRem) < 0.01 && afterEatRem < 4000,
+        `9AE-1 (${mode}): Ignored lagging upward snapshot (stayed at ${afterLagRem.toFixed(1)} J, refused 3800 J)`
+      );
+
+      // Lower authoritative snapshot must still advance forward
+      ConsumableNetReconciler.syncConsumableObject(
+        fakeLoop9ae,
+        apple,
+        { ...laggingSnap, remainingEnergyJoules: 1500 },
+        true
+      );
+      const afterLowerRem = apple.consumableModule!.getRemainingEnergy(apple.properties);
+      assert(
+        Math.abs(afterLowerRem - 1500) < 0.01,
+        `9AE-1 (${mode}): Adopted lower authoritative remaining energy (got ${afterLowerRem})`
+      );
+
+      // Authoritative depletion triggers finishConsumption & clears telekinesis/grapple/hold references
+      const depleted = ConsumableNetReconciler.syncConsumableObject(
+        fakeLoop9ae,
+        apple,
+        { ...laggingSnap, remainingEnergyJoules: 0 },
+        true
+      );
+      assert(
+        depleted &&
+          eater.heldObject === null &&
+          eater.grappledTarget === null &&
+          eater.telekineticTarget === null,
+        `9AE-1 (${mode}): Depletion cleaned up controller links cleanly`
+      );
+    }
+
+    // 9AE-2: ServerObjectSync must never refill remainingEnergyJoules from lagging client packets
+    const srvClientId = "srv_9ae_client";
+    const srvChar = new Character({ id: srvClientId, playerId: srvClientId, x: 6, y: 6 });
+    const srvApple = new GameObject({
+      id: "srv_apple_9ae",
+      name: "Apple",
+      position: { x: 6, y: 6, z: 0 },
+      mass: 0.35,
+      colliderRadius: 0.25,
+      consumableModule: new ConsumableModule({
+        tag: "food",
+        totalEnergyJoules: 4000,
+        remainingEnergyJoules: 2200,
+        consumeRateWatts: 5000,
+        unlimited: false,
+      }),
+    });
+    srvApple.consumableModule!.initialMass = 0.35;
+    srvChar.telekineticTarget = srvApple;
+    (srvApple as any).telekinesedBy = srvChar;
+    const poolBefore9ae = srvChar.energyPool.getCurrentEnergy(srvChar.properties);
+    const maxPool9ae = srvChar.energyPool.getMaxEnergy(srvChar.properties);
+    srvChar.energyPool.currentEnergyProp.set(Math.max(0, maxPool9ae - 3000), srvChar.properties);
+    const reducedPoolBefore = srvChar.energyPool.getCurrentEnergy(srvChar.properties);
+
+    const fakeSim9ae = {
+      deletedObjectIds: new Set<string>(),
+      objects: [srvApple],
+      allCharacters: [srvChar],
+      characters: new Map([[srvClientId, srvChar]]),
+      arena: sim.arena,
+      prefabManager: sim.prefabManager,
+      triggerObjectDeletion: (id: string) => fakeSim9ae.deletedObjectIds.add(id),
+    } as any;
+
+    ServerObjectSync.syncObjectsFromPacket(
+      fakeSim9ae,
+      [
+        {
+          id: srvApple.id,
+          x: 6,
+          y: 6,
+          z: 0,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          telekinesedBy: srvClientId,
+          remainingEnergyJoules: 3400,
+        } as any,
+      ],
+      srvClientId
+    );
+    const remAfterStale = srvApple.consumableModule!.getRemainingEnergy(srvApple.properties);
+    assert(
+      Math.abs(remAfterStale - 2200) < 0.01,
+      `9AE-2: Server rejected lagging higher client remainingEnergyJoules=3400 (kept ${remAfterStale})`
+    );
+
+    ServerObjectSync.syncObjectsFromPacket(
+      fakeSim9ae,
+      [
+        {
+          id: srvApple.id,
+          x: 6,
+          y: 6,
+          z: 0,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          telekinesedBy: srvClientId,
+          remainingEnergyJoules: 1600,
+        } as any,
+      ],
+      srvClientId
+    );
+    const remAfterAdvance = srvApple.consumableModule!.getRemainingEnergy(srvApple.properties);
+    const poolAfterAdvance = srvChar.energyPool.getCurrentEnergy(srvChar.properties);
+    assert(
+      Math.abs(remAfterAdvance - 1600) < 0.01 &&
+        Math.abs(poolAfterAdvance - Math.min(maxPool9ae, reducedPoolBefore + 600)) < 0.5 &&
+        poolBefore9ae >= 0,
+      `9AE-2: Server accepted forward depletion (1600 J) and credited +600 J to eater energyPool`
+    );
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

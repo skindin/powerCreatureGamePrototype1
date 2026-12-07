@@ -248,6 +248,9 @@ export class ConsumableModule {
     // 1. Deduct from consumable energy
     const newRemaining = Math.max(0, remaining - transferJoules);
     this.remainingEnergyJoulesProp.set(newRemaining, registry);
+    if (transferJoules > 0 && !(consumableObj as any).isServerEntity) {
+      (consumableObj as any)._lastLocalConsumeMs = performance.now();
+    }
 
     // 2. Add to consumer's EnergyPool
     if (consumer.energyPool && consumer.energyPool.enabled) {
@@ -356,15 +359,20 @@ export class ConsumableModule {
       try { (consumableObj as any)._onConsumed(consumableObj.id); } catch (_) {}
     }
 
-    // Detach from character's hands or grapple leash
+    // Detach from character's hands, grapple leash, or telekinetic tether
     if (consumer.heldObject === consumableObj) {
       consumer.heldObject = null;
     }
     if (consumer.grappledTarget === consumableObj) {
       consumer.releaseGrapple();
     }
+    if (consumer.telekineticTarget === consumableObj) {
+      consumer.telekineticTarget = null;
+    }
     consumableObj.isHeld = false;
     consumableObj.heldBy = null;
+    (consumableObj as any).grappledBy = null;
+    (consumableObj as any).telekinesedBy = null;
 
     // CLIENTS SHOULD NEVER PREEMPTIVELY DELETE OBJECTS IN MULTIPLAYER!
     // In online mode, the authoritative server dictates object deletions via objectDeletionEvents.
