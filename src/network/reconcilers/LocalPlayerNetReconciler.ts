@@ -548,6 +548,9 @@ export class LocalPlayerNetReconciler {
           Math.hypot(localChar.movementInput?.x ?? 0, localChar.movementInput?.y ?? 0) > 0.01;
         if (isLocomoting) {
           (localChar as any)._lastVoluntaryMoveTime = nowMs;
+          (localChar as any)._hasSettledAfterMove = false;
+        } else if (localSpeed < 0.08) {
+          (localChar as any)._hasSettledAfterMove = true;
         }
         const timeSinceThrow = nowMs - ((localChar as any)._lastThrowRecoilTime ?? 0);
         const isRecoilingFromThrow =
@@ -555,7 +558,11 @@ export class LocalPlayerNetReconciler {
         const rttMs = Math.max(0, client.pingMs ?? 0);
         const settleMs = Math.max(280, Math.min(650, rttMs + 140));
         const timeSinceVoluntaryMove = nowMs - ((localChar as any)._lastVoluntaryMoveTime ?? 0);
-        const isCoastingFromMove = localSpeed > 0.15 && timeSinceVoluntaryMove < 600;
+        const isCoastingFromMove =
+          !(localChar as any)._hasSettledAfterMove &&
+          !myServerState.isUnderKnockback &&
+          localSpeed > 0.15 &&
+          timeSinceVoluntaryMove < 600;
         const isRecentlyLocomoting =
           isLocomoting ||
           isRecoilingFromThrow ||

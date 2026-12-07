@@ -6601,11 +6601,14 @@ async function runTest(): Promise<void> {
     const { LocalPlayerNetReconciler } = await import("../src/network/reconcilers/LocalPlayerNetReconciler.js");
     const { GameLoop } = await import("../src/engine/GameLoop.js");
 
-    // 9AF-1: Smooth interpDelayMs slewing prevents renderTime jumps when pingMs spikes
+    // 9AF-1: Smooth interpDelayMs slewing prevents renderTime jumps when pingMs spikes & under TCP bursts
+    const burstTimes: number[] = [];
     const mockInterpLoop = {
       interpolator: {
         interpDelayMs: 60,
-        pushSnapshot: () => {},
+        pushSnapshot: (_seq: number, _samples: any[], t: number) => {
+          burstTimes.push(t);
+        },
       },
     } as any;
     const mockPingClient = { pingMs: 240 } as any;
@@ -6619,6 +6622,26 @@ async function runTest(): Promise<void> {
     assert(
       delayAfter1Spike > 60 && delayAfter1Spike <= 61.5,
       `9AF-1: interpDelayMs slewed smoothly from 60ms -> ${delayAfter1Spike}ms on 240ms ping spike (step <= 1.5ms)`
+    );
+
+    let prevRenderTime = burstTimes[0] - mockInterpLoop.interpolator.interpDelayMs;
+    let renderTimeReversed = false;
+    for (let s = 2; s <= 6; s++) {
+      RemotePlayerNetReconciler.pushInterpolatorSamples(
+        mockInterpLoop,
+        mockPingClient,
+        { seq: s } as any,
+        []
+      );
+      const curRenderTime = burstTimes[burstTimes.length - 1] - mockInterpLoop.interpolator.interpDelayMs;
+      if (curRenderTime < prevRenderTime - 0.05) {
+        renderTimeReversed = true;
+      }
+      prevRenderTime = curRenderTime;
+    }
+    assert(
+      !renderTimeReversed,
+      `9AF-1b: Back-to-back TCP burst samples kept renderTime monotonically non-decreasing (endDelay=${mockInterpLoop.interpolator.interpDelayMs}ms)`
     );
 
     // 9AF-2: LocalPlayerNetReconciler rejects 45ms hitch false-snap, ignores sub-0.025u idle drift, and protects coasting momentum
@@ -6678,6 +6701,35 @@ async function runTest(): Promise<void> {
       assert(
         Math.abs(coastChar.position.x - 12.0) < 0.0001 && Math.abs(coastChar.velocity.x - 2.0) < 0.0001,
         `9AF-2c: Coasting deceleration preserved without trailing server rollback (posX=${coastChar.position.x}, vx=${coastChar.velocity.x})`
+      );
+
+      // 9AF-2d: Full stop -> external push within 600ms must NOT re-arm isCoastingFromMove
+      const pushedStopChar = new Character({ id: "push_9af", playerId: "push_9af", x: 10.0, y: 10.0 });
+      pushedStopChar.serverCharId = "push_9af";
+      pushedStopChar.velocity.x = 0;
+      (pushedStopChar as any)._lastVoluntaryMoveTime = performance.now() - 350;
+      const mockPushLoop = {
+        ...mockHitchLoop,
+        playerManager: { players: new Map([["keyboard", { id: "keyboard", character: pushedStopChar }]]) },
+        players: new Map([["keyboard", { id: "keyboard", character: pushedStopChar }]]),
+        primaryCharacter: pushedStopChar,
+      } as any;
+      LocalPlayerNetReconciler.reconcileLocalCharacterPushes(
+        mockPushLoop,
+        { clientId: "push_9af", pingMs: 50 } as any,
+        [{ id: "push_9af", x: 10.6, y: 10.0, z: 0, vx: 2.5, vy: 0, isGrounded: true } as any]
+      );
+      const posAfterFirstPush = pushedStopChar.position.x;
+      LocalPlayerNetReconciler.reconcileLocalCharacterPushes(
+        mockPushLoop,
+        { clientId: "push_9af", pingMs: 50 } as any,
+        [{ id: "push_9af", x: 11.2, y: 10.0, z: 0, vx: 2.5, vy: 0, isGrounded: true } as any]
+      );
+      assert(
+        (pushedStopChar as any)._hasSettledAfterMove === true &&
+          posAfterFirstPush > 10.0 &&
+          pushedStopChar.position.x > posAfterFirstPush + 0.05,
+        `9AF-2d: Stopped player pushed within 600ms continued converging cleanly (${posAfterFirstPush.toFixed(3)} -> ${pushedStopChar.position.x.toFixed(3)})`
       );
     } finally {
       if (origDocument === undefined) {

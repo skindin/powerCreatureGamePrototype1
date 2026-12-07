@@ -549,16 +549,22 @@ export class RemotePlayerNetReconciler {
       });
     }
 
-    // Smoothly slew latency-adaptive interpolation delay to avoid renderTime jumps when RTT fluctuates
+    const nowMs = performance.now();
+
+    // Smoothly slew latency-adaptive interpolation delay bounded by elapsed wall-clock time
+    // so TCP bursts never step renderTime = nowMs - interpDelayMs backwards.
     if (client.pingMs > 0) {
       const targetDelay = Math.max(60, Math.min(250, client.pingMs * 0.75));
       const currentDelay = gameLoop.interpolator.interpDelayMs || 60;
       const delta = targetDelay - currentDelay;
-      const maxStep = 1.5;
+      const prevMs = (gameLoop.interpolator as any)._lastDelaySlewMs ?? 0;
+      const dtMs = prevMs > 0 ? Math.max(0, Math.min(100, nowMs - prevMs)) : 16.67;
+      (gameLoop.interpolator as any)._lastDelaySlewMs = nowMs;
+      const maxStep = Math.min(1.5, dtMs * 0.15);
       const step = Math.max(-maxStep, Math.min(maxStep, delta * 0.08));
       gameLoop.interpolator.interpDelayMs = Number((currentDelay + step).toFixed(2));
     }
 
-    gameLoop.interpolator.pushSnapshot(snapshot.seq, samples, performance.now());
+    gameLoop.interpolator.pushSnapshot(snapshot.seq, samples, nowMs);
   }
 }

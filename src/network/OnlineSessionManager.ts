@@ -62,6 +62,7 @@ export class OnlineSessionManager {
   private processedBulletIds: Set<string> = new Set<string>();
   private processedGrappleEventIds: Set<string> = new Set<string>();
   private latestGrappleSeqByGrappler: Map<string, number> = new Map<string, number>();
+  private lastAppliedSnapshotSeq: number = 0;
 
   constructor(client: OnlineRoomClient, dom: OnlineSessionDOMElements) {
     this.client = client;
@@ -109,6 +110,7 @@ export class OnlineSessionManager {
     this.spawnAlignedPlayerIds.clear();
     this.processedGrappleEventIds.clear();
     this.latestGrappleSeqByGrappler.clear();
+    this.lastAppliedSnapshotSeq = 0;
     if (this.gameLoop) {
       (this.gameLoop as any)._authoritativeGrappleEvents?.clear?.();
       (this.gameLoop as any)._currentSnapshotSeq = 0;
@@ -196,6 +198,7 @@ export class OnlineSessionManager {
     this.processedDeathRespawnEventIds.clear();
     this.processedGrappleEventIds.clear();
     this.latestGrappleSeqByGrappler.clear();
+    this.lastAppliedSnapshotSeq = 0;
     if (this.gameLoop) {
       (this.gameLoop as any)._authoritativeGrappleEvents?.clear?.();
       (this.gameLoop as any)._currentSnapshotSeq = 0;
@@ -424,6 +427,7 @@ export class OnlineSessionManager {
       this.processedDeathRespawnEventIds.clear();
       this.processedGrappleEventIds.clear();
       this.latestGrappleSeqByGrappler.clear();
+      this.lastAppliedSnapshotSeq = 0;
       if (this.gameLoop) {
         (this.gameLoop as any)._authoritativeGrappleEvents?.clear?.();
         (this.gameLoop as any)._currentSnapshotSeq = 0;
@@ -1092,6 +1096,12 @@ export class OnlineSessionManager {
 
   private handleSnapshotReceived(snapshot: GhostSnapshot): void {
     if (!this.gameLoop) return;
+    if (snapshot.seq > 0 && snapshot.seq <= this.lastAppliedSnapshotSeq) {
+      return;
+    }
+    if (snapshot.seq > 0) {
+      this.lastAppliedSnapshotSeq = snapshot.seq;
+    }
     (this.gameLoop as any)._currentSnapshotSeq = snapshot.seq;
 
     // 0. Process authoritative server death & respawn events
