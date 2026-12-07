@@ -916,8 +916,8 @@ export class GameLoop {
    * Synchronizes freebody objects with the authoritative server simulation snapshot in a smart, smooth way.
    * Delegates to ObjectBallisticsReconciler for isolated ballistics, landing, and consumable synchronization.
    */
-  public syncAuthoritativeObjects(serverObjects: GhostEntityState[], localClientId?: string, serverSeq?: number): void {
-    ObjectBallisticsReconciler.syncAuthoritativeObjects(this, serverObjects, localClientId, serverSeq);
+  public syncAuthoritativeObjects(serverObjects: GhostEntityState[], localClientId?: string, serverSeq?: number, rttMs: number = 0): void {
+    ObjectBallisticsReconciler.syncAuthoritativeObjects(this, serverObjects, localClientId, serverSeq, rttMs);
   }
 
   /**

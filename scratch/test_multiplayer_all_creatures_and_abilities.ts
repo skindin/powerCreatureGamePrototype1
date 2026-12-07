@@ -7014,6 +7014,163 @@ async function runTest(): Promise<void> {
     );
   }
 
+  // 9AH. High-Ping Thrown-Object Ballistics Reconciliation (Flight, Wall Bounce, Landing, Rollout, & Stop)
+  {
+    const { ObjectBallisticsReconciler } = await import("../src/network/reconcilers/ObjectBallisticsReconciler.js");
+
+    const arena9ah = new Arena(30, 30, 1.0);
+    const localThrower = new Character({
+      id: "local_9ah",
+      playerId: "keyboard",
+      x: 5.0,
+      y: 10.0,
+      colliderRadius: 0.4,
+    });
+    localThrower.serverCharId = "c_local_9ah";
+
+    const rock9ah = new GameObject({
+      id: "rock_9ah",
+      name: "Stone",
+      x: 8.5,
+      y: 10.0,
+      mass: 1.5,
+      colliderRadius: 0.3,
+    });
+    const fakeLoop9ah: any = {
+      enableAuthoritativeObjectSync: true,
+      devPanel: { isEditMode: false },
+      lastAppliedObjectSeq: -1,
+      deletedConsumableIds: new Set<string>(),
+      objects: [rock9ah],
+      allCharacters: [localThrower],
+      players: new Map([["keyboard", { id: "keyboard", character: localThrower }]]),
+      character: localThrower,
+      primaryCharacter: localThrower,
+      arena: arena9ah,
+      inputManager: { draggedEntity: null },
+      maxObjectDrift: 0,
+    };
+
+    // 9AH-1: Pre-echo RTT guard protects newly thrown/shoved/flung object while server still reports stationary grounded/held
+    rock9ah.isHeld = false;
+    rock9ah.heldBy = null;
+    rock9ah.lastThrower = localThrower;
+    rock9ah.originalThrower = localThrower;
+    rock9ah.isInFlight = true;
+    (rock9ah as any)._localThrownAtMs = performance.now();
+    rock9ah.position.x = 8.5;
+    rock9ah.position.y = 10.0;
+    rock9ah.position.z = 0.85;
+    rock9ah.velocity.x = 22.0;
+    rock9ah.velocity.y = 0.0;
+    rock9ah.verticalVelocity = 3.5;
+
+    ObjectBallisticsReconciler.syncAuthoritativeObjects(
+      fakeLoop9ah,
+      [{ id: "rock_9ah", x: 5.2, y: 10.0, z: 0, vx: 0, vy: 0, vz: 0, isGrounded: true, isHeld: false, isSleeping: false } as any],
+      "c_local_9ah",
+      1,
+      380
+    );
+    assert(
+      rock9ah.isInFlight === true &&
+        Math.abs(rock9ah.position.x - 8.5) < 0.001 &&
+        Math.abs(rock9ah.velocity.x - 22.0) < 0.001,
+      `9AH-1: Pre-echo RTT guard preserved newly thrown flight (inFlight=${rock9ah.isInFlight}, x=${rock9ah.position.x}, vx=${rock9ah.velocity.x})`
+    );
+
+    // 9AH-2: High-ping mid-air throw lead (horizDist=8.5u > 4.5u) & local wall bounce reversal (velDot < -1)
+    rock9ah.position.x = 18.5;
+    rock9ah.position.z = 1.1;
+    rock9ah.velocity.x = 24.0;
+    ObjectBallisticsReconciler.syncAuthoritativeObjects(
+      fakeLoop9ah,
+      [{ id: "rock_9ah", x: 10.0, y: 10.0, z: 0.7, vx: 23.0, vy: 0, vz: 2.0, isGrounded: false, isHeld: false, isSleeping: false } as any],
+      "c_local_9ah",
+      2,
+      380
+    );
+    assert(
+      Math.abs(rock9ah.position.x - 18.5) < 0.001 && Math.abs(rock9ah.velocity.x - 24.0) < 0.001,
+      `9AH-2a: High-ping mid-air throw lead (8.5u) did not teleport backward (x=${rock9ah.position.x}, vx=${rock9ah.velocity.x})`
+    );
+
+    // Local wall bounce reversed X velocity to -14 while lagging server still moves +18 (horizDist=3.0u)
+    rock9ah.position.x = 21.0;
+    rock9ah.velocity.x = -14.0;
+    ObjectBallisticsReconciler.syncAuthoritativeObjects(
+      fakeLoop9ah,
+      [{ id: "rock_9ah", x: 18.0, y: 10.0, z: 0.8, vx: 18.0, vy: 0, vz: 1.0, isGrounded: false, isHeld: false, isSleeping: false } as any],
+      "c_local_9ah",
+      3,
+      380
+    );
+    assert(
+      Math.abs(rock9ah.position.x - 21.0) < 0.001 && Math.abs(rock9ah.velocity.x - (-14.0)) < 0.001,
+      `9AH-2b: Local wall-bounce reversal resisted lagging opposite-velocity pull (x=${rock9ah.position.x}, vx=${rock9ah.velocity.x})`
+    );
+
+    // 9AH-3: High-ping landing transition (horizDist=5.2u > 3.0u) & rollout (horizDist=3.8u > 2.5u)
+    rock9ah.position.x = 20.2;
+    rock9ah.position.z = 0;
+    rock9ah.supportingSurfaceHeight = 0;
+    rock9ah.velocity.x = 8.0;
+    rock9ah.verticalVelocity = 0;
+    ObjectBallisticsReconciler.syncAuthoritativeObjects(
+      fakeLoop9ah,
+      [{ id: "rock_9ah", x: 15.0, y: 10.0, z: 0.5, vx: 9.0, vy: 0, vz: -1.5, isGrounded: false, isHeld: false, isSleeping: false } as any],
+      "c_local_9ah",
+      4,
+      380
+    );
+    assert(
+      Math.abs(rock9ah.position.x - 20.2) < 0.001 && Math.abs(rock9ah.velocity.x - 8.0) < 0.001,
+      `9AH-3a: High-ping landing transition (5.2u) preserved local touchdown (x=${rock9ah.position.x}, vx=${rock9ah.velocity.x})`
+    );
+
+    rock9ah.position.x = 21.8;
+    rock9ah.velocity.x = 5.0;
+    ObjectBallisticsReconciler.syncAuthoritativeObjects(
+      fakeLoop9ah,
+      [{ id: "rock_9ah", x: 18.0, y: 10.0, z: 0, vx: 6.5, vy: 0, vz: 0, isGrounded: true, isHeld: false, isSleeping: false } as any],
+      "c_local_9ah",
+      5,
+      380
+    );
+    assert(
+      Math.abs(rock9ah.position.x - 21.8) < 0.001 && Math.abs(rock9ah.velocity.x - 5.0) < 0.001,
+      `9AH-3b: High-ping rollout (3.8u) rolled smoothly without 30% pull (x=${rock9ah.position.x}, vx=${rock9ah.velocity.x})`
+    );
+
+    // 9AH-4: End-of-rollout stop holds cleanly while server catches up, then glides gently when server sleeps
+    rock9ah.position.x = 16.0;
+    rock9ah.velocity.x = 0;
+    rock9ah.velocity.y = 0;
+    ObjectBallisticsReconciler.syncAuthoritativeObjects(
+      fakeLoop9ah,
+      [{ id: "rock_9ah", x: 15.4, y: 10.0, z: 0, vx: 3.0, vy: 0, vz: 0, isGrounded: true, isHeld: false, isSleeping: false } as any],
+      "c_local_9ah",
+      6,
+      380
+    );
+    assert(
+      Math.abs(rock9ah.position.x - 16.0) < 0.001 && Math.abs(rock9ah.velocity.x) < 0.001,
+      `9AH-4a: Stopped thrown object resisted trailing server catch-up pull/velocity kick (x=${rock9ah.position.x}, vx=${rock9ah.velocity.x})`
+    );
+
+    ObjectBallisticsReconciler.syncAuthoritativeObjects(
+      fakeLoop9ah,
+      [{ id: "rock_9ah", x: 15.88, y: 10.0, z: 0, vx: 0, vy: 0, vz: 0, isGrounded: true, isHeld: false, isSleeping: true } as any],
+      "c_local_9ah",
+      7,
+      380
+    );
+    assert(
+      rock9ah.position.x < 16.0 && rock9ah.position.x > 15.95 && !rock9ah.isSleeping,
+      `9AH-4b: Server sleep settled thrown object smoothly via 0.25 glide instead of 1-frame snap (x=${rock9ah.position.x.toFixed(3)})`
+    );
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

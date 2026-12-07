@@ -27,7 +27,8 @@ export class ObjectBallisticsReconciler {
     gameLoop: GameLoop,
     serverObjects: GhostEntityState[],
     localClientId?: string,
-    serverSeq?: number
+    serverSeq?: number,
+    rttMs: number = 0
   ): void {
     if (!gameLoop.enableAuthoritativeObjectSync) return;
     if (!serverObjects) return;
@@ -198,6 +199,13 @@ export class ObjectBallisticsReconciler {
         localObj.heldBy = null;
         (localObj as any).grappledBy = null;
         (localObj as any).telekinesedBy = null;
+        (localObj as any)._localThrownAtMs = 0;
+        if (matchesLocalPlayerRef(localObj.lastThrower)) {
+          localObj.lastThrower = null;
+        }
+        if (matchesLocalPlayerRef(localObj.originalThrower)) {
+          localObj.originalThrower = null;
+        }
       } else if (isHeldByAnyLocalPlayer || isTkByAnyLocalPlayer) {
         continue;
       } else if (isGrappledByAnyLocalPlayer) {
@@ -358,6 +366,7 @@ export class ObjectBallisticsReconciler {
           localObj.isHeld = true;
           localObj.heldBy = targetRemoteHolder;
           targetRemoteHolder.heldObject = localObj;
+          (localObj as any)._localThrownAtMs = 0;
           const relPos = targetRemoteHolder.calculateHeldObjectPosition(gameLoop.arena);
           localObj.position.x = relPos.x;
           localObj.position.y = relPos.y;
@@ -385,6 +394,7 @@ export class ObjectBallisticsReconciler {
           }
           localObj.isHeld = false;
           localObj.heldBy = null;
+          (localObj as any)._localThrownAtMs = 0;
 
           // INSTANT THROW HAND-OFF (Zero Hesitation):
           localObj.position.x = sObj.x;
@@ -410,20 +420,54 @@ export class ObjectBallisticsReconciler {
       }
 
       // 4. Client-Side Prediction for Thrown / Dropped / Released Objects by LOCAL player:
-      if (sObj.isHeld && !localObj.isHeld && (wasHeldByMe || localObj.isInFlight)) {
+      const nowBallisticsMs = performance.now();
+      const localThrownAtMs = (localObj as any)._localThrownAtMs ?? 0;
+      const throwRttGuardMs = Math.max(450, Math.min(2000, rttMs * 1.6 + 200));
+      const isWithinLocalThrowRtt =
+        localThrownAtMs > 0 && nowBallisticsMs - localThrownAtMs < throwRttGuardMs;
+      const isLocalThrowActive = Boolean(wasHeldByMe || isWithinLocalThrowRtt);
+
+      const serverSpeed = Math.hypot(sObj.vx, sObj.vy);
+
+      const isServerStillAttachedToMe = Boolean(
+        (sObj.isHeld && matchesLocalPlayerRef(sObj.heldBy)) ||
+        (sObj.telekinesedBy && matchesLocalPlayerRef(sObj.telekinesedBy)) ||
+        (sObj.grappledBy && matchesLocalPlayerRef(sObj.grappledBy))
+      );
+
+      if ((sObj.isHeld || isServerStillAttachedToMe) && !localObj.isHeld && (isLocalThrowActive || localObj.isInFlight)) {
+        continue;
+      }
+      if (
+        isWithinLocalThrowRtt &&
+        !localObj.isHeld &&
+        !isControlledByAnyLocalPlayer &&
+        !isServerControlledByRemote &&
+        !isServerAirborne &&
+        !sObj.isSleeping &&
+        !sObj.isInFlight &&
+        serverSpeed < 0.25
+      ) {
         continue;
       }
 
       // 5. Ballistic In-Flight & Landing Prediction for Dynamic Freebody Objects:
       const horizDist = Math.hypot(sObj.x - localObj.position.x, sObj.y - localObj.position.y);
       const localSpeed = Math.hypot(localObj.velocity.x, localObj.velocity.y);
-      const serverSpeed = Math.hypot(sObj.vx, sObj.vy);
       const velDot = localObj.velocity.x * sObj.vx + localObj.velocity.y * sObj.vy;
       const serverWallStopOrReverse =
         horizDist > 0.15 &&
         ((serverSpeed < 0.25 && localSpeed > 2.0) || (localSpeed > 1.5 && serverSpeed > 1.0 && velDot < -1.0));
+      const effectiveWallStopOrReverse = !isLocalThrowActive && serverWallStopOrReverse;
 
-      if (sObj.isGrounded) {
+      const effRttSec = Math.max(0.05, Math.min(1.5, Math.max(rttMs, isWithinLocalThrowRtt ? 200 : 0) / 1000));
+      const refSpeed = Math.max(localSpeed, serverSpeed);
+      const inFlightMaxDist = isLocalThrowActive ? Math.max(6.0, refSpeed * effRttSec * 1.65 + 4.5) : 4.5;
+      const landingMaxDist = isLocalThrowActive ? Math.max(4.5, refSpeed * effRttSec * 1.65 + 3.5) : 3.0;
+      const rolloutMaxDist = isLocalThrowActive ? Math.max(3.5, refSpeed * effRttSec * 1.65 + 2.5) : 2.5;
+      const teleportMaxDist = isLocalThrowActive ? Math.max(7.5, inFlightMaxDist + 2.0) : 4.5;
+
+      if (sObj.isGrounded && !isLocalAirborne && !isWithinLocalThrowRtt) {
         localObj.isInFlight = false;
         localObj.originalThrower = null;
       }
@@ -431,6 +475,16 @@ export class ObjectBallisticsReconciler {
       // 5a. Resting / Sleeping State Synchronization:
       if (sObj.isSleeping) {
         if (horizDist < 1.5 && localSpeed < 0.6) {
+          if (isLocalThrowActive && horizDist >= 0.025) {
+            const sleepBlend = 0.25;
+            localObj.position.x += (sObj.x - localObj.position.x) * sleepBlend;
+            localObj.position.y += (sObj.y - localObj.position.y) * sleepBlend;
+            localObj.position.z += (sObj.z - localObj.position.z) * sleepBlend;
+            localObj.velocity.x = 0;
+            localObj.velocity.y = 0;
+            localObj.verticalVelocity = 0;
+            continue;
+          }
           localObj.position.x = sObj.x;
           localObj.position.y = sObj.y;
           localObj.position.z = sObj.z;
@@ -440,27 +494,29 @@ export class ObjectBallisticsReconciler {
           localObj.putToSleep();
           localObj.isInFlight = false;
           localObj.originalThrower = null;
+          localObj.lastThrower = null;
+          (localObj as any)._localThrownAtMs = 0;
           continue;
         }
       }
 
       // 5b. In-Flight State: Object is in ballistic flight on client or server
-      if ((localObj.isInFlight || isLocalAirborne) && !sObj.isSleeping && !serverWallStopOrReverse) {
-        if (!isLocalAirborne && isServerAirborne && (wasHeldByMe || localObj.isInFlight)) {
+      if ((localObj.isInFlight || isLocalAirborne) && !sObj.isSleeping && !effectiveWallStopOrReverse) {
+        if (!isLocalAirborne && isServerAirborne && (isLocalThrowActive || localObj.isInFlight)) {
           localObj.position.z = groundZ;
           localObj.verticalVelocity = Math.min(0, localObj.verticalVelocity);
           continue;
         }
         if (localObj.isInFlight || isLocalAirborne) {
-          if (horizDist < 4.5) {
+          if (horizDist < inFlightMaxDist) {
             continue;
           }
         }
       }
 
       // 5c. Ground Landing Transition: Local has landed, but server ghost is still trailing in the air
-      if (!isLocalAirborne && isServerAirborne && !sObj.isSleeping && (wasHeldByMe || localObj.isInFlight)) {
-        if (horizDist < 3.0) {
+      if (!isLocalAirborne && isServerAirborne && !sObj.isSleeping && (isLocalThrowActive || localObj.isInFlight)) {
+        if (horizDist < landingMaxDist) {
           localObj.position.z = groundZ;
           localObj.verticalVelocity = Math.min(0, localObj.verticalVelocity);
           continue;
@@ -468,8 +524,26 @@ export class ObjectBallisticsReconciler {
       }
 
       // 5d. Ground Rollout: Both have landed and local object is rolling out under friction
-      if (!isLocalAirborne && !isServerAirborne && !sObj.isSleeping && localSpeed > 0.1 && !serverWallStopOrReverse) {
-        if (horizDist < 2.5) {
+      if (!isLocalAirborne && !isServerAirborne && !sObj.isSleeping && localSpeed > 0.1 && !effectiveWallStopOrReverse) {
+        if (horizDist < rolloutMaxDist) {
+          continue;
+        }
+      }
+
+      // 5e. End-of-Rollout Catch-Up: Local thrown object has already rolled to a stop,
+      // while the lagging server ghost is still rolling forward toward this resting spot.
+      if (
+        !isLocalAirborne &&
+        !isServerAirborne &&
+        !sObj.isSleeping &&
+        isLocalThrowActive &&
+        localSpeed <= 0.1 &&
+        serverSpeed > 0.08 &&
+        horizDist < rolloutMaxDist
+      ) {
+        const toLocalX = localObj.position.x - sObj.x;
+        const toLocalY = localObj.position.y - sObj.y;
+        if (toLocalX * sObj.vx + toLocalY * sObj.vy >= -0.05) {
           continue;
         }
       }
@@ -481,8 +555,8 @@ export class ObjectBallisticsReconciler {
       const dist = Math.hypot(dx, dy, dz);
       if (dist > maxDrift) maxDrift = dist;
 
-      // 7. Hard Teleport on Massive Divergence (> 4.5 units)
-      if (dist > 4.5) {
+      // 7. Hard Teleport on Massive Divergence (> RTT-scaled teleportMaxDist)
+      if (dist > teleportMaxDist) {
         localObj.position.x = sObj.x;
         localObj.position.y = sObj.y;
         localObj.position.z = sObj.z;

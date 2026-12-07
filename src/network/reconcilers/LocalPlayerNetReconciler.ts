@@ -552,10 +552,11 @@ export class LocalPlayerNetReconciler {
         } else if (localSpeed < 0.08) {
           (localChar as any)._hasSettledAfterMove = true;
         }
-        const timeSinceThrow = nowMs - ((localChar as any)._lastThrowRecoilTime ?? 0);
-        const isRecoilingFromThrow =
-          timeSinceThrow < 750 || (timeSinceThrow < 1500 && localSpeed > 0.15);
         const rttMs = Math.max(0, client.pingMs ?? 0);
+        const timeSinceThrow = nowMs - ((localChar as any)._lastThrowRecoilTime ?? 0);
+        const recoilGraceMs = Math.max(750, Math.min(1800, rttMs * 1.8 + 400));
+        const isRecoilingFromThrow =
+          timeSinceThrow < recoilGraceMs || (timeSinceThrow < recoilGraceMs + 750 && localSpeed > 0.15);
         const settleMs = Math.max(280, Math.min(650, rttMs + 140));
         const timeSinceVoluntaryMove = nowMs - ((localChar as any)._lastVoluntaryMoveTime ?? 0);
         const isCoastingFromMove =

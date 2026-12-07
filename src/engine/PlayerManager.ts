@@ -1471,7 +1471,13 @@ export class PlayerManager {
           char.eatRateWatts = 0;
           char.activeTrajectory = null;
           if (flung) {
+            (flung as any)._localThrownAtMs = performance.now();
             (char as any)._lastThrowRecoilTime = performance.now();
+            const executedFlingVel = clientLaunchVel ?? {
+              vx: flung.velocity.x,
+              vy: flung.velocity.y,
+              vz: flung.hasVerticalVelocity ? flung.verticalVelocity : 0,
+            };
             const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
             ClientActionDispatcher.dispatchTkFling(
               this.onReliableActionDispatched,
@@ -1482,7 +1488,7 @@ export class PlayerManager {
               throwAimX,
               throwAimY,
               1.0,
-              clientLaunchVel
+              executedFlingVel
             );
           }
         }
@@ -1528,6 +1534,7 @@ export class PlayerManager {
         if (thrown) {
           thrown.applyKnockbackWindow(2500);
           thrown.isInFlight = true;
+          (thrown as any)._localThrownAtMs = performance.now();
           thrown.wakeUp();
           (char as any)._lastThrowRecoilTime = performance.now();
           char.isUsingItem = false;
@@ -1549,6 +1556,16 @@ export class PlayerManager {
             }
           }
 
+          const executedLaunchVel = {
+            vx: thrown.velocity.x,
+            vy: thrown.velocity.y,
+            vz: thrown.hasVerticalVelocity ? thrown.verticalVelocity : 0,
+          };
+          const executedLaunchPos = {
+            x: thrown.position.x,
+            y: thrown.position.y,
+            z: thrown.position.z,
+          };
           const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
           ClientActionDispatcher.dispatchThrow(
             this.onReliableActionDispatched,
@@ -1559,8 +1576,8 @@ export class PlayerManager {
             throwAimX,
             throwAimY,
             Boolean(pkt.isLockHeld),
-            clientLaunchVel,
-            clientLaunchPos
+            executedLaunchVel,
+            executedLaunchPos
           );
         } else if (char.throwModule.consumesEnergy && char.energyPool) {
           const heldMass = thrownObj.hasMass ? Math.max(0.1, thrownObj.mass) : 1.0;
@@ -1706,9 +1723,17 @@ export class PlayerManager {
         );
       }
       if ((pkt as any).shoveExecuted) {
-        (char as any)._localGrappleReleasedAtMs = performance.now();
+        const nowShoveMs = performance.now();
+        (char as any)._localGrappleReleasedAtMs = nowShoveMs;
         (char as any)._dispatchedGrappleReleaseThisTick = true;
+        (char as any)._lastThrowRecoilTime = nowShoveMs;
         const sh = (pkt as any).shoveExecuted;
+        const shovedEnt =
+          objects.find((o) => o.id === sh.targetId || PlayerManager.getNetworkEntityId(o) === sh.targetId) ||
+          this.allCharacters.find((c) => c.id === sh.targetId || PlayerManager.getNetworkEntityId(c) === sh.targetId);
+        if (shovedEnt) {
+          (shovedEnt as any)._localThrownAtMs = nowShoveMs;
+        }
         ClientActionDispatcher.dispatchShove(
           this.onReliableActionDispatched,
           isReplay,
