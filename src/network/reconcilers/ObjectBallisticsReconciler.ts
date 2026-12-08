@@ -487,28 +487,24 @@ export class ObjectBallisticsReconciler {
 
       const inFlightMaxDist = wasHeldByMe ? 12.0 : 4.5;
       const landingMaxDist = wasHeldByMe ? 8.0 : 3.0;
-      const rolloutMaxDist = wasHeldByMe ? 6.0 : 2.5;
+      const rolloutMaxDist = wasHeldByMe ? 8.0 : 2.5;
       const teleportMaxDist = wasHeldByMe ? 12.0 : 4.5;
 
-      // 5b. In-Flight State: Object is in ballistic flight on client or server
+      // 5b. In-Flight State: Object is in ballistic flight on client or server.
+      // Never mutate localObj.position.z or localObj.verticalVelocity here: doing so kills
+      // real ground-bounce and bumpy-roll hop vertical impulses on the client, causing the
+      // client object to drag on ground friction and stop meters shorter than the server!
       if ((localObj.isInFlight || isLocalAirborne) && !sObj.isSleeping) {
-        if (!isLocalAirborne && isServerAirborne && (wasHeldByMe || localObj.isInFlight)) {
-          localObj.position.z = groundZ;
-          localObj.verticalVelocity = Math.min(0, localObj.verticalVelocity);
+        if (horizDist < inFlightMaxDist) {
           continue;
-        }
-        if (localObj.isInFlight || isLocalAirborne) {
-          if (horizDist < inFlightMaxDist) {
-            continue;
-          }
         }
       }
 
-      // 5c. Ground Landing Transition: Local has landed, but server ghost is still trailing in the air
+      // 5c. Ground Landing Transition: Local has landed (or just bounced off ground with vz > 0),
+      // while server ghost is still trailing in the air. Skip reconciliation cleanly without
+      // clamping z or verticalVelocity so client bounces and bumpy-roll hops match the server!
       if (!isLocalAirborne && isServerAirborne && !sObj.isSleeping && (wasHeldByMe || localObj.isInFlight)) {
         if (horizDist < landingMaxDist) {
-          localObj.position.z = groundZ;
-          localObj.verticalVelocity = Math.min(0, localObj.verticalVelocity);
           continue;
         }
       }

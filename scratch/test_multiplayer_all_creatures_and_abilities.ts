@@ -7390,6 +7390,96 @@ async function runTest(): Promise<void> {
         "9AI-4b: ObjectBallisticsReconciler syncs resting 3D orientation quaternion from server snapshot"
       );
     }
+
+    // 9AI-5: Live 100ms RTT snapshot stream MUST NOT clamp verticalVelocity on landing bounce or bumpy-roll hops
+    // (previously caused 3.47m post-stop slide when 5b/5c zeroed client bounce vz while server trailed in the air!)
+    {
+      const cArena = new Arena(90, 40, 1.0);
+      cArena.gravity = 30;
+      const cStone = makeBumpyStone("stone_9ai_5");
+      cStone.mass = 0.65;
+      cStone.colliderRadius = 0.18;
+      cStone.rollModule!.orientation = { x: 0.4, y: -0.3, z: 0.5, w: 0.707 };
+      const cChar = new Character({ x: 4, y: 20, playerId: "keyboard" });
+
+      const sSim = new ServerGameSimulation({ arenaWidth: 90, arenaHeight: 40 });
+      sSim.arena.gravity = 30;
+      const sStone = makeBumpyStone("stone_9ai_5");
+      sStone.mass = 0.65;
+      sStone.colliderRadius = 0.18;
+      sSim.objects = [sStone];
+      const sChar = new Character({ x: 4, y: 20, playerId: "client_9ai5" });
+      sSim.characters.set("client_9ai5", sChar);
+
+      cChar.pickupModule!.pickup(cChar, cStone);
+      sChar.pickupModule!.pickup(sChar, sStone);
+      const thrownC = cChar.throwModule!.throwHeldObject(cChar, 11, 20, cArena)!;
+      let act5: any = null;
+      ClientActionDispatcher.dispatchThrow(
+        (a) => {
+          act5 = a;
+        },
+        false,
+        "client_9ai5",
+        1,
+        cStone.id,
+        11,
+        20,
+        false,
+        { vx: thrownC.velocity.x, vy: thrownC.velocity.y, vz: thrownC.verticalVelocity },
+        { x: thrownC.position.x, y: thrownC.position.y, z: thrownC.position.z },
+        extractRoll(thrownC)
+      );
+
+      const liveLoop: any = {
+        enableAuthoritativeObjectSync: true,
+        devPanel: { isEditMode: false },
+        lastAppliedObjectSeq: 0,
+        deletedConsumableIds: new Set<string>(),
+        objects: [cStone],
+        players: new Map([["keyboard", { id: "keyboard", character: cChar }]]),
+        allCharacters: [cChar],
+        character: cChar,
+        primaryCharacter: cChar,
+        arena: cArena,
+        inputManager: { draggedEntity: null },
+      };
+
+      const snapQueue: Array<{ deliverTick: number; snap: any }> = [];
+      let killedBounces = 0;
+      let maxPostStopSlide = 0;
+      let clientFirstStopX: number | null = null;
+      let seq = 1;
+      for (let t = 0; t < 900; t++) {
+        cChar.updateCharacter(1 / 60, { x: 0, y: 0 }, false, null, cArena, false, [cChar, cStone], false);
+        cStone.updatePosition(1 / 60, cArena);
+        CollisionResolver.resolveEntityCollisions([cChar, cStone], cArena, 1 / 60, null, "dynamic");
+        if (t === 3 && act5) {
+          sSim.processReliableActions([act5]);
+        }
+        sSim.step(1 / 60);
+        if (clientFirstStopX === null && cStone.isSleeping) {
+          clientFirstStopX = cStone.position.x;
+        }
+        const snap = sSim.getGhostSnapshot(100, "client_9ai5");
+        snap.seq = seq++;
+        snapQueue.push({ deliverTick: t + 3, snap });
+        while (snapQueue.length > 0 && snapQueue[0].deliverTick <= t) {
+          const { snap: s } = snapQueue.shift()!;
+          const prevVz = cStone.verticalVelocity;
+          const prevX = cStone.position.x;
+          ObjectBallisticsReconciler.syncAuthoritativeObjects(liveLoop, s.objects!, "client_9ai5", s.seq);
+          if (prevVz > 0.1 && cStone.verticalVelocity <= 0) killedBounces++;
+          const jump = Math.abs(cStone.position.x - prevX);
+          if (jump > maxPostStopSlide) maxPostStopSlide = jump;
+        }
+      }
+      const stopDelta = Math.abs(sStone.position.x - (clientFirstStopX ?? cStone.position.x));
+      assert(
+        killedBounces === 0 && stopDelta < 0.002 && maxPostStopSlide < 0.002,
+        `9AI-5: Live 100ms RTT stream preserved bounces and finished with 0 post-stop slide (killedBounces=${killedBounces}, stopDelta=${stopDelta.toFixed(6)}m, maxJump=${maxPostStopSlide.toFixed(6)}m)`
+      );
+    }
   }
 
   // 9AJ. Character-Anchored Frozen Telekinesis (Throw Prep / Gun Shoot) on Gamepad & Mouse/Keyboard
