@@ -331,7 +331,12 @@ export class ControllerQuickMenu {
 
     const tickGamepad = () => {
       if (!this.isOpen()) return;
-      if (CharacterSelectModal.getInstance().isOpen()) {
+      if (
+        this.activeOptions &&
+        (typeof this.activeOptions.gamepadSlotIndex === "number"
+          ? CharacterSelectModal.getInstance().isOpenForGamepad(this.activeOptions.gamepadSlotIndex)
+          : CharacterSelectModal.getInstance().isOpen())
+      ) {
         this.close();
         return;
       }

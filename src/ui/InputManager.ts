@@ -174,8 +174,10 @@ export class InputManager {
   // Whether the game simulation is currently running (wired by GameLoop)
   public isGameRunning?: () => boolean;
   public onGamepadMenuPressed?: (slotIndex: number) => void;
+  public onGamepadControlMapPressed?: (slotIndex: number) => void;
   public isControllerMenuBlockingInput?: () => boolean;
   private prevMenuButtons: Map<number, boolean> = new Map();
+  private prevSelectButtons: Map<number, boolean> = new Map();
 
   // Whether the user has clicked inside the game view (canvas) and not clicked outside / pressed Escape
   public hasGameViewFocus: boolean = false;
@@ -1655,6 +1657,7 @@ export class InputManager {
       const gp = gamepads[i];
       if (!gp || !gp.connected) {
         this.prevMenuButtons.delete(i);
+        this.prevSelectButtons.delete(i);
         continue;
       }
       const b9 = gp.buttons[9];
@@ -1666,6 +1669,17 @@ export class InputManager {
       if (menuDown && !prevMenu && !blocking) {
         this.activeInputDevice = "gamepad";
         this.onGamepadMenuPressed?.(i);
+      }
+
+      const b8 = gp.buttons[8];
+      const selectDown = b8
+        ? (typeof b8 === "object" ? b8.pressed || b8.value > 0.35 : (b8 as unknown as number) > 0.35)
+        : false;
+      const prevSelect = this.prevSelectButtons.get(i) === true;
+      this.prevSelectButtons.set(i, selectDown);
+      if (selectDown && !prevSelect && !blocking) {
+        this.activeInputDevice = "gamepad";
+        this.onGamepadControlMapPressed?.(i);
       }
     }
   }
@@ -1691,6 +1705,7 @@ export class InputManager {
       const gp = gamepads[i];
       if (!gp || !gp.connected) {
         this.prevMenuButtons.delete(i);
+        this.prevSelectButtons.delete(i);
         const existingSlot = this.gamepadSlots.get(i);
         if (existingSlot && existingSlot.connected) {
           existingSlot.connected = false;
@@ -1744,10 +1759,20 @@ export class InputManager {
       const menuButtonDown = isButtonPressed(9, 0.35);
       const prevMenuButtonDown = this.prevMenuButtons.get(i) === true;
       this.prevMenuButtons.set(i, menuButtonDown);
+
+      // Controller Left Center / View / Back / Select button (Standard Gamepad API button index 8)
+      const selectButtonDown = isButtonPressed(8, 0.35);
+      const prevSelectButtonDown = this.prevSelectButtons.get(i) === true;
+      this.prevSelectButtons.set(i, selectButtonDown);
+
       const wasMenuBlocking = Boolean(this.isControllerMenuBlockingInput?.());
       if (menuButtonDown && !prevMenuButtonDown && !wasMenuBlocking) {
         this.activeInputDevice = "gamepad";
         this.onGamepadMenuPressed?.(i);
+      }
+      if (selectButtonDown && !prevSelectButtonDown && !wasMenuBlocking) {
+        this.activeInputDevice = "gamepad";
+        this.onGamepadControlMapPressed?.(i);
       }
       if (wasMenuBlocking || Boolean(this.isControllerMenuBlockingInput?.())) {
         slot.movementVector.x = 0;

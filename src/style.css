@@ -5860,3 +5860,465 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
     box-shadow: 0 0 8px rgba(239, 68, 68, 0.6), inset 0 0 3px rgba(255, 255, 255, 0.4);
   }
 }
+
+
+/* ==========================================================================
+   Per-Viewport Graphical Control Map Overlay (Tab / Gamepad View Button)
+   Scoped strictly to the owning player's split-screen viewport rectangle.
+   ========================================================================== */
+.control-map-viewport-overlay {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(6, 10, 20, 0.72);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  z-index: 940;
+  user-select: none;
+  overflow: hidden;
+  animation: fadeIn 0.14s ease-out;
+}
+
+.cm-card {
+  width: 100%;
+  height: 100%;
+  max-width: 1060px;
+  max-height: 580px;
+  display: flex;
+  flex-direction: column;
+  background: rgba(11, 17, 32, 0.94);
+  border: 1.5px solid rgba(148, 163, 184, 0.28);
+  border-top: 2.5px solid var(--cm-accent, #38bdf8);
+  border-radius: 14px;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+.cm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  background: rgba(15, 23, 42, 0.9);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  flex-shrink: 0;
+}
+
+.cm-header-left,
+.cm-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cm-player-pill {
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1.5px solid #38bdf8;
+  background: rgba(15, 23, 42, 0.85);
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.cm-title {
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cm-device-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #cbd5e1;
+  background: rgba(51, 65, 85, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cm-hint {
+  font-size: 0.72rem;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+
+.cm-hint b {
+  color: #e2e8f0;
+}
+
+.cm-close-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(30, 41, 59, 0.85);
+  color: #e2e8f0;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.cm-close-btn:hover {
+  background: rgba(239, 68, 68, 0.25);
+  border-color: rgba(239, 68, 68, 0.65);
+  color: #fff;
+}
+
+.cm-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 10px;
+  overflow: hidden;
+}
+
+.cm-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Medium density (2P split-screen / landscape mobile) */
+.control-map-viewport-overlay[data-density="medium"] {
+  padding: 8px;
+}
+
+.control-map-viewport-overlay[data-density="medium"] .cm-header {
+  padding: 6px 10px;
+}
+
+.control-map-viewport-overlay[data-density="medium"] .cm-title {
+  font-size: 0.82rem;
+}
+
+.control-map-viewport-overlay[data-density="medium"] .cm-hint {
+  display: none;
+}
+
+/* Compact density (4P quad split-screen / small phone screens) */
+.control-map-viewport-overlay[data-density="compact"] {
+  padding: 5px;
+}
+
+.control-map-viewport-overlay[data-density="compact"] .cm-card {
+  border-radius: 10px;
+}
+
+.control-map-viewport-overlay[data-density="compact"] .cm-header {
+  padding: 4px 8px;
+}
+
+.control-map-viewport-overlay[data-density="compact"] .cm-title {
+  font-size: 0.74rem;
+}
+
+.control-map-viewport-overlay[data-density="compact"] .cm-device-badge,
+.control-map-viewport-overlay[data-density="compact"] .cm-hint {
+  display: none;
+}
+
+.control-map-viewport-overlay[data-density="compact"] .cm-close-btn {
+  width: 22px;
+  height: 22px;
+  font-size: 0.72rem;
+}
+
+.control-map-viewport-overlay[data-density="compact"] .cm-body {
+  padding: 3px 4px;
+}
+
+/* ==========================================================================
+   Per-Viewport Scoped Character Select Modal (Full, 2P Split, 4P Quad, Mobile)
+   ========================================================================== */
+.char-select-viewport-overlay {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 14px;
+  background: rgba(10, 10, 20, 0.84);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  user-select: none;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  animation: fadeIn 0.16s ease-out;
+}
+
+.cs-inner {
+  width: 100%;
+  height: 100%;
+  max-width: 1180px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 0;
+}
+
+.cs-header {
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.cs-player-tag {
+  font-size: 0.8rem;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: #a855f7;
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.cs-heading {
+  margin: 0;
+  font-size: 1.65rem;
+  font-weight: 800;
+  color: #f8fafc;
+  letter-spacing: 0.4px;
+  line-height: 1.15;
+}
+
+.cs-sub {
+  margin: 4px 0 0;
+  color: #94a3b8;
+  font-size: 0.84rem;
+}
+
+.cs-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+  min-height: 0;
+}
+
+.char-select-viewport-overlay .creature-card {
+  background: rgba(30, 27, 75, 0.62);
+  border: 2px solid rgba(var(--card-accent-rgb, 148, 163, 184), 0.3);
+  border-radius: 12px;
+  padding: 16px 14px;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  min-width: 0;
+  min-height: 0;
+}
+
+.char-select-viewport-overlay .creature-card.selected {
+  transform: translateY(-3px) scale(1.02);
+}
+
+.cs-card-emoji {
+  font-size: 3rem;
+  line-height: 1;
+  margin-bottom: 8px;
+  filter: drop-shadow(0 2px 8px rgba(var(--card-accent-rgb, 148, 163, 184), 0.4));
+}
+
+.cs-card-title {
+  margin: 0 0 6px;
+  font-size: 1.2rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.cs-card-desc {
+  font-size: 0.74rem;
+  color: #cbd5e1;
+  margin-bottom: 10px;
+  line-height: 1.32;
+}
+
+.cs-card-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  margin-top: auto;
+  font-size: 0.72rem;
+  text-align: left;
+}
+
+.cs-stat-pill {
+  background: rgba(15, 23, 42, 0.62);
+  padding: 4px 7px;
+  border-radius: 6px;
+}
+
+.cs-stat-label {
+  font-weight: 600;
+}
+
+.char-select-viewport-overlay .select-btn {
+  margin-top: 12px;
+  width: 100%;
+  padding: 7px 10px;
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: 0.84rem;
+  cursor: pointer;
+  transition: filter 0.14s ease, box-shadow 0.14s ease;
+}
+
+.cs-footer-hint {
+  color: #94a3b8;
+  font-size: 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 12px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.cs-footer-hint b {
+  color: #e2e8f0;
+}
+
+/* Split-screen 2P / Mobile Landscape density: clean 2x2 grid */
+.char-select-viewport-overlay[data-density="split"] {
+  padding: 10px;
+}
+
+.char-select-viewport-overlay[data-density="split"] .cs-inner {
+  gap: 8px;
+}
+
+.char-select-viewport-overlay[data-density="split"] .cs-heading {
+  font-size: 1.15rem;
+}
+
+.char-select-viewport-overlay[data-density="split"] .cs-sub {
+  display: none;
+}
+
+.char-select-viewport-overlay[data-density="split"] .cs-cards-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.char-select-viewport-overlay[data-density="split"] .creature-card {
+  padding: 10px 8px;
+  border-radius: 10px;
+}
+
+.char-select-viewport-overlay[data-density="split"] .cs-card-emoji {
+  font-size: 2rem;
+  margin-bottom: 4px;
+}
+
+.char-select-viewport-overlay[data-density="split"] .cs-card-title {
+  font-size: 0.94rem;
+  margin-bottom: 3px;
+}
+
+.char-select-viewport-overlay[data-density="split"] .cs-card-desc {
+  font-size: 0.66rem;
+  margin-bottom: 6px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.char-select-viewport-overlay[data-density="split"] .cs-card-stats {
+  display: none;
+}
+
+.char-select-viewport-overlay[data-density="split"] .select-btn {
+  margin-top: auto;
+  padding: 5px 8px;
+  font-size: 0.74rem;
+}
+
+.char-select-viewport-overlay[data-density="split"] .cs-footer-hint {
+  font-size: 0.68rem;
+}
+
+/* Compact 4P Quad split-screen / Small phone density: ultra-crisp 2x2 grid */
+.char-select-viewport-overlay[data-density="compact"] {
+  padding: 6px;
+}
+
+.char-select-viewport-overlay[data-density="compact"] .cs-inner {
+  gap: 5px;
+}
+
+.char-select-viewport-overlay[data-density="compact"] .cs-player-tag {
+  font-size: 0.64rem;
+  letter-spacing: 1px;
+  margin-bottom: 0;
+}
+
+.char-select-viewport-overlay[data-density="compact"] .cs-heading {
+  font-size: 0.9rem;
+}
+
+.char-select-viewport-overlay[data-density="compact"] .cs-sub {
+  display: none;
+}
+
+.char-select-viewport-overlay[data-density="compact"] .cs-cards-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.char-select-viewport-overlay[data-density="compact"] .creature-card {
+  padding: 6px;
+  border-radius: 8px;
+}
+
+.char-select-viewport-overlay[data-density="compact"] .cs-card-emoji {
+  font-size: 1.45rem;
+  margin-bottom: 2px;
+}
+
+.char-select-viewport-overlay[data-density="compact"] .cs-card-title {
+  font-size: 0.78rem;
+  margin-bottom: 4px;
+}
+
+.char-select-viewport-overlay[data-density="compact"] .cs-card-desc,
+.char-select-viewport-overlay[data-density="compact"] .cs-card-stats {
+  display: none;
+}
+
+.char-select-viewport-overlay[data-density="compact"] .select-btn {
+  margin-top: auto;
+  padding: 4px 6px;
+  font-size: 0.66rem;
+}
+
+.char-select-viewport-overlay[data-density="compact"] .cs-footer-hint {
+  font-size: 0.62rem;
+  gap: 4px 8px;
+}

@@ -849,7 +849,7 @@ export class EnergyHud {
   private devPanel: DevPanel;
 
   public isCollapsed: boolean = false;
-  public showLegends: boolean = true;
+  public showLegends: boolean = false;
   private lastUpdateTime: number = 0;
 
   constructor(gameLoop: GameLoop, devPanel: DevPanel) {

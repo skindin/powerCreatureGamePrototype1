@@ -25,6 +25,8 @@ import { buildDynamicControlLegend, renderLegendItemsHtml } from "./input/schema
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "./engine/PlayerNamePolicy.js";
 import { ControllerQuickMenu } from "./ui/ControllerQuickMenu.js";
 import { CharacterSelectModal } from "./ui/CharacterSelectModal.js";
+import { ControlMapOverlay } from "./ui/ControlMapOverlay.js";
+import { registerViewportLayoutGameLoop } from "./ui/ViewportLayout.js";
 import { ClientActionDispatcher } from "./network/ClientActionDispatcher.js";
 
 // Prevent Vite from triggering full browser reloads when worldConfig.json is updated on disk
@@ -464,6 +466,7 @@ async function bootstrap(): Promise<void> {
   void feedbackPanel;
 
   // 6d. Initialize Energy & Power Bus Screen HUD (Phase 11.18)
+  registerViewportLayoutGameLoop(gameLoop);
   const energyHud = new EnergyHud(gameLoop, devPanel);
   gameLoop.energyHud = energyHud;
   (window as any).energyHud = energyHud;
@@ -933,7 +936,7 @@ async function bootstrap(): Promise<void> {
     ControllerQuickMenu.getInstance().isSuppressingGameplayInput();
   inputManager.onGamepadMenuPressed = (slotIndex: number) => {
     const quickMenu = ControllerQuickMenu.getInstance();
-    if (CharacterSelectModal.getInstance().isOpen()) return;
+    if (CharacterSelectModal.getInstance().isOpenForGamepad(slotIndex)) return;
     if (!quickMenu.canOpenNow()) return;
 
     const gpKey = `gamepad-${slotIndex}`;
@@ -941,6 +944,11 @@ async function bootstrap(): Promise<void> {
     const activePlayers = Array.from(gameLoop.playerManager.players.values());
     const targetEntry = gpEntry || (activePlayers.length === 1 ? activePlayers[0] : null);
     const targetChar = targetEntry?.character || null;
+    if (targetEntry) {
+      ControlMapOverlay.getInstance().close(targetEntry.id);
+    } else {
+      ControlMapOverlay.getInstance().close(gpKey);
+    }
     const canRespawn = Boolean(
       targetChar && !targetChar.isDying && !(targetChar as any).isAwaitingRespawn
     );
@@ -976,6 +984,74 @@ async function bootstrap(): Promise<void> {
       },
     });
   };
+
+  // Controller Left Center / View / Back button (button 8) toggles per-viewport Graphical Control Map
+  inputManager.onGamepadControlMapPressed = (slotIndex: number) => {
+    if (CharacterSelectModal.getInstance().isOpenForGamepad(slotIndex)) return;
+    const gpKey = `gamepad-${slotIndex}`;
+    const gpEntry = gameLoop.playerManager.players.get(gpKey);
+    const activePlayers = Array.from(gameLoop.playerManager.players.values());
+    const targetEntry = gpEntry || (activePlayers.length <= 1 ? activePlayers[0] || null : null);
+    const targetChar = targetEntry?.character || (activePlayers.length === 0 ? gameLoop.character || character : null);
+    if (!targetChar) return;
+    const pid = targetEntry?.id || gpKey;
+    ControlMapOverlay.getInstance().toggle({
+      playerId: pid,
+      character: targetChar,
+      device: "gamepad",
+      playerNumber: targetEntry?.playerNumber ?? targetChar.playerNumber ?? 1,
+      playerColor: targetEntry?.color ?? targetChar.playerColor ?? targetChar.color,
+    });
+  };
+
+  // Helper to toggle Graphical Control Map for the keyboard or primary single player
+  const togglePrimaryControlMap = () => {
+    const playersMap = gameLoop.playerManager.players;
+    const activePlayers = Array.from(playersMap.values());
+    const kbEntry = playersMap.get("keyboard");
+    const targetEntry = kbEntry || (activePlayers.length <= 1 ? activePlayers[0] || null : null);
+    if (!targetEntry && activePlayers.length >= 2) return;
+    const targetChar = targetEntry?.character || energyHud.getTargetCharacter() || gameLoop.character || character;
+    if (!targetChar) return;
+    const pid = targetEntry?.id || targetChar.playerId || "keyboard";
+    if (CharacterSelectModal.getInstance().isOpen(pid)) return;
+    const device = targetEntry
+      ? activePlayers.length === 1
+        ? energyHud.getDeviceForCharacter(targetChar)
+        : targetEntry.isKeyboard
+          ? "keyboardMouse"
+          : "gamepad"
+      : energyHud.getDeviceForCharacter(targetChar);
+    ControlMapOverlay.getInstance().toggle({
+      playerId: pid,
+      character: targetChar,
+      device,
+      playerNumber: targetEntry?.playerNumber ?? targetChar.playerNumber ?? 1,
+      playerColor: targetEntry?.color ?? targetChar.playerColor ?? targetChar.color,
+    });
+  };
+
+  // Keyboard Tab toggles the Graphical Control Map scoped to that player's viewport
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.code !== "Tab" || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (e.repeat) return;
+      togglePrimaryControlMap();
+    },
+    { capture: true }
+  );
 
   // Relay Client Telemetry & Callbacks (Boomerang Mode)
 
@@ -1581,8 +1657,13 @@ async function bootstrap(): Promise<void> {
   };
 
   btnControlsGuide?.addEventListener("click", () => {
-    const isOpen = !controlsModal?.classList.contains("hidden");
-    setControlsModalOpen(!isOpen);
+    togglePrimaryControlMap();
+  });
+
+  const mobileBtnControlMap = document.getElementById("mobile-btn-control-map");
+  mobileBtnControlMap?.addEventListener("click", () => {
+    setMobileMenuOpen(false);
+    togglePrimaryControlMap();
   });
 
   btnCloseControlsModal?.addEventListener("click", () => {

@@ -486,7 +486,7 @@ export class PlayerManager {
     if (this.players.size >= PlayerManager.MAX_LOCAL_PLAYERS) return;
 
     const modal = CharacterSelectModal.getInstance();
-    if (modal.isOpen()) return;
+    if (modal.isOpen(playerId)) return;
 
     const playerNum = this.getNextPlayerNumber();
     modal.open({
