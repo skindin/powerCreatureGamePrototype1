@@ -531,21 +531,19 @@ export class LocalPlayerNetReconciler {
       if (myServerState) {
         const nowMs = performance.now();
         const localSpeed = Math.hypot(localChar.velocity.x, localChar.velocity.y);
-        const isFlyingActiveOrAirborne = Boolean(
+        const hasMoveInput = Math.hypot(localChar.movementInput?.x ?? 0, localChar.movementInput?.y ?? 0) > 0.01;
+        const isVoluntarilyFlying = Boolean(
           localChar.flightModule?.enabled &&
-          (localChar.flightModule.isActivelyFlying ||
-            localChar.isFlightAscendHeld ||
+          (localChar.isFlightAscendHeld ||
             localChar.isFlightDescendHeld ||
-            localChar.position.z > (localChar.supportingSurfaceHeight ?? 0) + 0.04 ||
-            Math.abs(localChar.verticalVelocity) > 0.1 ||
-            localSpeed > 0.04)
+            (localChar.flightModule.isActivelyFlying && hasMoveInput))
         );
         const isLocomoting =
           localChar.isActivelyWalking ||
           localChar.isSprinting ||
-          isFlyingActiveOrAirborne ||
-          Boolean(localChar.locomotionMode === "roll" && (localSpeed > 0.04 || Boolean((localChar as any).isBraking))) ||
-          Math.hypot(localChar.movementInput?.x ?? 0, localChar.movementInput?.y ?? 0) > 0.01;
+          isVoluntarilyFlying ||
+          Boolean(localChar.locomotionMode === "roll" && (hasMoveInput || Boolean((localChar as any).isBraking))) ||
+          hasMoveInput;
         if (isLocomoting) {
           (localChar as any)._lastVoluntaryMoveTime = nowMs;
           (localChar as any)._hasSettledAfterMove = false;
@@ -675,12 +673,12 @@ export class LocalPlayerNetReconciler {
           localChar.velocity.x = myServerState.vx ?? 0;
           localChar.velocity.y = myServerState.vy ?? 0;
         } else if (!isRecentlyLocomoting && dist > 0.025) {
-          // Player is idle (not commanding movement): smoothly converge toward authoritative position
-          // when pushed/bumped externally while ignoring <0.025u quantization micro-jitter.
+          // Player is idle (not commanding movement): converge promptly toward authoritative position
+          // when pushed/bumped externally so stale idle coordinates are not sent back to the server.
           const isLaserOnWallTop = Boolean(
             wallUnderLocal && (localChar.isLaserAiming || localChar.isLaserFiring)
           );
-          const blend = dist > 0.5 ? 0.30 : 0.18;
+          const blend = dist > 0.6 ? 0.65 : dist > 0.2 ? 0.45 : 0.28;
           if (!(isLaserOnWallTop && dist < 0.25 && !myServerState.isUnderKnockback && !myServerState.grappledBy)) {
             localChar.position.x += dx * blend;
             localChar.position.y += dy * blend;
@@ -691,7 +689,7 @@ export class LocalPlayerNetReconciler {
           const serverVx = myServerState.vx ?? 0;
           const serverVy = myServerState.vy ?? 0;
           const serverSpeed = Math.hypot(serverVx, serverVy);
-          if (serverSpeed > 1.0 && localSpeed < 0.2) {
+          if (serverSpeed > 0.5 && localSpeed < 0.35) {
             localChar.velocity.x = serverVx;
             localChar.velocity.y = serverVy;
           } else {
@@ -699,12 +697,20 @@ export class LocalPlayerNetReconciler {
             localChar.velocity.y += (serverVy - localChar.velocity.y) * blend;
           }
         } else if (isRecentlyLocomoting) {
+          const isContactingRemoteChar = Array.from(gameLoop.playerManager?.remotePlayers?.values?.() ?? []).some((rc) => {
+            if (!rc || rc.isDying || rc === localChar) return false;
+            const touchR = (localChar.colliderRadius || 0.44) + (rc.colliderRadius || 0.44) + 0.55;
+            return Math.hypot(rc.position.x - localChar.position.x, rc.position.y - localChar.position.y) <= touchR;
+          });
           if (Boolean(myServerState.grappledBy) && dist > 0.2) {
             localChar.position.x += dx * 0.22;
             localChar.position.y += dy * 0.22;
           } else if (Boolean(myServerState.isUnderKnockback) && !isRollingRecentBounce && dist > 0.15) {
             localChar.position.x += dx * 0.15;
             localChar.position.y += dy * 0.15;
+          } else if (isContactingRemoteChar && dist > 0.25) {
+            localChar.position.x += dx * 0.25;
+            localChar.position.y += dy * 0.25;
           }
         }
       }

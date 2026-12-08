@@ -83,17 +83,30 @@ async function bootstrap(): Promise<void> {
   canvas.width = 1000;
   canvas.height = 700;
 
-  // Size the canvas CSS dimensions to exactly fit the wrapper at 20:14 ratio.
-  // This is done in JS (not CSS) so getBoundingClientRect() always matches the
-  // true arena display area — making the mouse coordinate formula pixel-perfect.
+  // Size the canvas CSS dimensions to exactly fit the visible wrapper at 20:14 ratio.
+  // Syncs --app-vw / --app-vh from visualViewport so mobile browser toolbars and bottom
+  // gesture bars never push the bottom of the arena or HUD off-screen.
   const fitCanvas = () => {
+    const vv = window.visualViewport;
+    const visibleW = Math.floor(vv ? Math.min(window.innerWidth, vv.width) : window.innerWidth);
+    const visibleH = Math.floor(vv ? Math.min(window.innerHeight, vv.height) : window.innerHeight);
+    if (visibleW > 0) {
+      document.documentElement.style.setProperty("--app-vw", `${visibleW}px`);
+    }
+    if (visibleH > 0) {
+      document.documentElement.style.setProperty("--app-vh", `${visibleH}px`);
+    }
+
     const wrapper = canvas.parentElement as HTMLElement;
     if (!wrapper) return;
     const s = getComputedStyle(wrapper);
     const padX = (parseFloat(s.paddingLeft) || 0) + (parseFloat(s.paddingRight) || 0);
     const padY = (parseFloat(s.paddingTop) || 0) + (parseFloat(s.paddingBottom) || 0);
-    const availW = Math.max(100, wrapper.clientWidth - padX);
-    const availH = Math.max(70, wrapper.clientHeight - padY);
+    const rect = wrapper.getBoundingClientRect();
+    const maxVisibleW = visibleW > 0 ? Math.max(100, visibleW - Math.max(0, rect.left) - padX) : Infinity;
+    const maxVisibleH = visibleH > 0 ? Math.max(70, visibleH - Math.max(0, rect.top) - padY) : Infinity;
+    const availW = Math.max(100, Math.min(wrapper.clientWidth - padX, maxVisibleW));
+    const availH = Math.max(70, Math.min(wrapper.clientHeight - padY, maxVisibleH));
     const scale = Math.max(0.1, Math.min(availW / canvas.width, availH / canvas.height));
     canvas.style.width  = `${Math.floor(canvas.width  * scale)}px`;
     canvas.style.height = `${Math.floor(canvas.height * scale)}px`;
@@ -101,6 +114,10 @@ async function bootstrap(): Promise<void> {
   const canvasResizeObserver = new ResizeObserver(fitCanvas);
   canvasResizeObserver.observe(canvas.parentElement!);
   window.addEventListener("resize", fitCanvas);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", fitCanvas);
+    window.visualViewport.addEventListener("scroll", fitCanvas);
+  }
   window.addEventListener("orientationchange", () => {
     setTimeout(fitCanvas, 60);
     setTimeout(fitCanvas, 250);

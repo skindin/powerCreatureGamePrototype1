@@ -303,6 +303,20 @@ export class ObjectBallisticsReconciler {
       const groundZ = localObj.supportingSurfaceHeight ?? 0;
       const isLocalAirborne = !localObj.isRestingOnSurface && localObj.position.z > groundZ + 0.05;
       const isServerAirborne = !sObj.isGrounded && sObj.z > groundZ + 0.05;
+      const localHorizSpeed = Math.hypot(localObj.velocity.x, localObj.velocity.y);
+      const isLocalPlayerPushing =
+        !localObj.isHeld &&
+        !sObj.isHeld &&
+        !isLocalAirborne &&
+        Array.from(gameLoop.players.values()).some((p) => {
+          const ch = p.character;
+          if (!ch || ch.isDying) return false;
+          const touchDist = (ch.colliderRadius || 0.44) + (localObj!.colliderRadius || 0.26) + 0.65;
+          const distToChar = Math.hypot(localObj!.position.x - ch.position.x, localObj!.position.y - ch.position.y);
+          const dzToChar = Math.abs((localObj!.position.z ?? 0) - (ch.position.z ?? 0));
+          const charSpeed = Math.hypot(ch.velocity.x, ch.velocity.y);
+          return distToChar <= touchDist && dzToChar <= 1.0 && (charSpeed > 0.1 || localHorizSpeed > 0.15);
+        });
 
       // 3b. Remote Telekinesis & Grapple Synchronization
       if (sObj.telekinesedBy && !matchesLocalPlayerRef(sObj.telekinesedBy)) {
@@ -395,11 +409,16 @@ export class ObjectBallisticsReconciler {
           continue;
         }
       } else {
-        const isServerLaunched =
+        const isServerAirborneLaunch =
           !sObj.isHeld &&
-          (isServerAirborne ||
-            (sObj.vz !== undefined && sObj.vz > 0.5) ||
-            Math.hypot(sObj.vx, sObj.vy) > 1.2);
+          (Boolean(sObj.isInFlight) || isServerAirborne || (sObj.vz !== undefined && sObj.vz > 0.5));
+        const isRemoteGroundImpulseFromRest =
+          !sObj.isHeld &&
+          !isLocalPlayerPushing &&
+          Math.hypot(sObj.vx, sObj.vy) > 1.2 &&
+          localHorizSpeed < 0.25 &&
+          Math.hypot(sObj.x - localObj.position.x, sObj.y - localObj.position.y) > 0.2;
+        const isServerLaunched = isServerAirborneLaunch || isRemoteGroundImpulseFromRest;
         if (
           remoteHolder ||
           (localObj.isHeld && localObj.heldBy && !isLocalChar(localObj.heldBy as Character)) ||
@@ -461,6 +480,9 @@ export class ObjectBallisticsReconciler {
 
       // 5a. Resting / Sleeping State Synchronization:
       if (sObj.isSleeping) {
+        if (isLocalPlayerPushing && horizDist < 2.5) {
+          continue;
+        }
         if (horizDist < 1.5 && localSpeed < 0.6) {
           localObj.position.x = sObj.x;
           localObj.position.y = sObj.y;
@@ -509,12 +531,13 @@ export class ObjectBallisticsReconciler {
         }
       }
 
-      // 5d. Ground Rollout: Both have landed and object is rolling out (or stopped locally while server finishes rolling)
+      // 5d. Ground Rollout / Active Local Push:
+      // Both have landed and object is rolling out or being actively pushed by a local player.
       if (
         !isLocalAirborne &&
         !isServerAirborne &&
         !sObj.isSleeping &&
-        (localSpeed > 0.1 || (wasHeldByMe && serverSpeed > 0.05))
+        (isLocalPlayerPushing || localSpeed > 0.1 || (wasHeldByMe && serverSpeed > 0.05))
       ) {
         if (horizDist < rolloutMaxDist) {
           continue;

@@ -40,12 +40,23 @@
   background: rgba(56, 189, 248, 0.7);
 }
 
+html {
+  height: 100%;
+  height: 100dvh;
+  height: var(--app-vh, 100dvh);
+  width: 100%;
+  overflow: hidden;
+}
+
 body {
   background-color: var(--bg-dark);
   color: var(--text-main);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  height: 100vh;
-  width: 100vw;
+  height: 100%;
+  height: 100dvh;
+  height: var(--app-vh, 100dvh);
+  width: 100%;
+  width: var(--app-vw, 100vw);
   overflow: hidden;
   display: flex;
 }
@@ -53,8 +64,9 @@ body {
 #app-layout {
   display: flex;
   flex-direction: column;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
+  max-height: var(--app-vh, 100dvh);
   position: relative;
   overflow: hidden;
 }
@@ -3026,11 +3038,11 @@ html.fullscreen-active, body.fullscreen-active, html.fullscreen-active #app-layo
 html.fullscreen-active .viewport-container, body.fullscreen-active .viewport-container,
 :fullscreen .viewport-container, :-webkit-full-screen .viewport-container {
   height: 100% !important;
-  height: 100dvh !important;
+  height: var(--app-vh, 100dvh) !important;
   width: 100% !important;
-  width: 100dvw !important;
-  max-height: 100dvh !important;
-  max-width: 100dvw !important;
+  width: var(--app-vw, 100dvw) !important;
+  max-height: var(--app-vh, 100dvh) !important;
+  max-width: var(--app-vw, 100dvw) !important;
   margin: 0 !important;
   padding: 0 !important;
   overflow: hidden !important;
@@ -3041,14 +3053,16 @@ html.fullscreen-active .viewport-container, body.fullscreen-active .viewport-con
 :-webkit-full-screen .canvas-wrapper,
 html.fullscreen-active .canvas-wrapper,
 body.fullscreen-active .canvas-wrapper {
-  padding: 0 !important;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) !important;
+  box-sizing: border-box !important;
   margin: 0 !important;
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+  min-width: 0 !important;
   width: 100% !important;
-  width: 100dvw !important;
   height: 100% !important;
-  height: 100dvh !important;
-  max-height: 100dvh !important;
-  max-width: 100dvw !important;
+  max-height: 100% !important;
+  max-width: 100% !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -3059,8 +3073,8 @@ body.fullscreen-active .canvas-wrapper {
 :-webkit-full-screen #game-canvas,
 html.fullscreen-active #game-canvas,
 body.fullscreen-active #game-canvas {
-  max-height: 100dvh !important;
-  max-width: 100dvw !important;
+  max-height: 100% !important;
+  max-width: 100% !important;
   aspect-ratio: 20 / 14 !important;
   object-fit: contain !important;
   border-radius: 0 !important;
@@ -3079,6 +3093,16 @@ body.fullscreen-active #game-canvas {
   .controls-overlay-bar {
     display: none !important;
   }
+  #arena-join-banner {
+    position: absolute !important;
+    top: max(6px, env(safe-area-inset-top)) !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    z-index: 50 !important;
+    margin: 0 !important;
+    pointer-events: none !important;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+  }
   #quick-sidebar-tab {
     display: none !important;
   }
@@ -3094,14 +3118,14 @@ body.fullscreen-active #game-canvas {
     display: flex !important;
   }
 
-  /* Full screen canvas viewport with zero wasted padding or blank bars */
+  /* Full screen canvas viewport strictly bounded to visible mobile viewport */
   html, body, #app-layout, .app-body {
     height: 100% !important;
-    height: 100dvh !important;
+    height: var(--app-vh, 100dvh) !important;
     width: 100% !important;
-    width: 100dvw !important;
-    max-height: 100dvh !important;
-    max-width: 100dvw !important;
+    width: var(--app-vw, 100dvw) !important;
+    max-height: var(--app-vh, 100dvh) !important;
+    max-width: var(--app-vw, 100dvw) !important;
     margin: 0 !important;
     padding: 0 !important;
     overflow: hidden !important;
@@ -3109,11 +3133,9 @@ body.fullscreen-active #game-canvas {
   }
   .viewport-container {
     height: 100% !important;
-    height: 100dvh !important;
     width: 100% !important;
-    width: 100dvw !important;
-    max-height: 100dvh !important;
-    max-width: 100dvw !important;
+    max-height: 100% !important;
+    max-width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
     background: #090d16 !important;
@@ -3122,22 +3144,24 @@ body.fullscreen-active #game-canvas {
     justify-content: center !important;
   }
   .canvas-wrapper {
-    padding: 0 !important;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) !important;
+    box-sizing: border-box !important;
     margin: 0 !important;
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    min-width: 0 !important;
     width: 100% !important;
-    width: 100dvw !important;
     height: 100% !important;
-    height: 100dvh !important;
-    max-height: 100dvh !important;
-    max-width: 100dvw !important;
+    max-height: 100% !important;
+    max-width: 100% !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
     background: #090d16 !important;
   }
   #game-canvas {
-    max-height: 100dvh !important;
-    max-width: 100dvw !important;
+    max-height: 100% !important;
+    max-width: 100% !important;
     aspect-ratio: 20 / 14 !important;
     object-fit: contain !important;
     border-radius: 0 !important;
