@@ -512,6 +512,7 @@ export class UniversalRoomManager {
             client.snapshotSkipCount = 0;
           }
           const snapshot = this.simulation.getGhostSnapshot(client.lastPingMs || 0, clientId);
+          (snapshot as any).lastProcessedInputTick = worldSnapshot.lastProcessedInputTick;
           const clockSync = this.simulation.getLatestClockSync(clientId);
           if (clockSync) {
             snapshot.clockSync = clockSync;
@@ -1370,7 +1371,7 @@ export class UniversalRoomManager {
                 }
               }
             }
-            this.simulation.syncCharacterFromPacket(data.character);
+            this.simulation.queueCharacterTelemetry(serverCharId, pkt.tick ?? 0, data.character);
           }
 
           if (Array.isArray(data.objects) && data.objects.length > 0) {
@@ -1553,6 +1554,7 @@ export class UniversalRoomManager {
         this.simulation.characters.delete(serverCharId);
       }
       this.simulation.jitterBuffer.clear(serverCharId);
+      this.simulation.clearCharacterTelemetry(serverCharId);
       this.simulation.latestClockSync.delete(serverCharId);
       this.simulation.clientAckedTicks.delete(serverCharId);
       this.simulation.removePlayerFromLeaderboard(serverCharId);

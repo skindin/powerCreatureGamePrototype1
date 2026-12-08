@@ -554,8 +554,8 @@ export class RemotePlayerNetReconciler {
     // Smoothly slew latency-adaptive interpolation delay bounded by elapsed wall-clock time
     // so TCP bursts never step renderTime = nowMs - interpDelayMs backwards.
     if (client.pingMs > 0) {
-      const targetDelay = Math.max(60, Math.min(250, client.pingMs * 0.75));
-      const currentDelay = gameLoop.interpolator.interpDelayMs || 60;
+      const targetDelay = Math.max(65, Math.min(220, client.pingMs * 0.6 + 45));
+      const currentDelay = gameLoop.interpolator.interpDelayMs || 65;
       const delta = targetDelay - currentDelay;
       const prevMs = (gameLoop.interpolator as any)._lastDelaySlewMs ?? 0;
       const dtMs = prevMs > 0 ? Math.max(0, Math.min(100, nowMs - prevMs)) : 16.67;
@@ -565,6 +565,35 @@ export class RemotePlayerNetReconciler {
       gameLoop.interpolator.interpDelayMs = Number((currentDelay + step).toFixed(2));
     }
 
-    gameLoop.interpolator.pushSnapshot(snapshot.seq, samples, nowMs);
+    // Chronological 60Hz server-timeline stamping:
+    // WebSocket/TCP packets at >=45ms ping often arrive in clumps (e.g. 3 snapshots within 0.4ms).
+    // Stamping samples on the server's true 60Hz seq timeline (anchored smoothly to local nowMs)
+    // preserves exact 16.67ms spacing between consecutive snapshots so remote players never
+    // alternate between slow-mo gaps and burst-teleport snaps.
+    let sampleTimestampMs = nowMs;
+    if (snapshot.seq > 0) {
+      const serverTimeMs = snapshot.seq * (1000 / 60);
+      const sampleOffsetMs = nowMs - serverTimeMs;
+      const interpAny = gameLoop.interpolator as any;
+      let clockOffsetMs: number | undefined = interpAny._serverClockOffsetMs;
+      if (clockOffsetMs === undefined || Math.abs(sampleOffsetMs - clockOffsetMs) > 500) {
+        clockOffsetMs = sampleOffsetMs;
+      } else {
+        // Track the lower-latency arrival envelope faster than delayed bursts so TCP clumps
+        // don't push the playback clock forward and starve the buffer.
+        const alpha = sampleOffsetMs < clockOffsetMs ? 0.12 : 0.015;
+        clockOffsetMs += (sampleOffsetMs - clockOffsetMs) * alpha;
+      }
+      interpAny._serverClockOffsetMs = clockOffsetMs;
+      const lastStampedMs: number = interpAny._lastStampedSnapshotMs ?? -Infinity;
+      let virtualMs = serverTimeMs + clockOffsetMs;
+      if (virtualMs <= lastStampedMs) {
+        virtualMs = lastStampedMs + 1;
+      }
+      interpAny._lastStampedSnapshotMs = virtualMs;
+      sampleTimestampMs = virtualMs;
+    }
+
+    gameLoop.interpolator.pushSnapshot(snapshot.seq, samples, sampleTimestampMs);
   }
 }

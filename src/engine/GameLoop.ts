@@ -925,9 +925,17 @@ export class GameLoop {
     serverObjects: GhostEntityState[],
     localClientId?: string,
     serverSeq?: number,
-    pingMs?: number
+    pingMs?: number,
+    ackedClientTicks?: Record<string, number>
   ): void {
-    ObjectBallisticsReconciler.syncAuthoritativeObjects(this, serverObjects, localClientId, serverSeq, pingMs);
+    ObjectBallisticsReconciler.syncAuthoritativeObjects(
+      this,
+      serverObjects,
+      localClientId,
+      serverSeq,
+      pingMs,
+      ackedClientTicks
+    );
   }
 
   /**

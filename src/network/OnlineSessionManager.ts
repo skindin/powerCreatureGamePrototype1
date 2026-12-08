@@ -1173,8 +1173,9 @@ export class OnlineSessionManager {
       : (snapshot.character ? [snapshot.character] : []);
     RemotePlayerNetReconciler.pushInterpolatorSamples(this.gameLoop, this.client, snapshot, ghostChars);
 
-    // 2b. Synchronize external server pushes & impulses on local characters
-    LocalPlayerNetReconciler.reconcileLocalCharacterPushes(this.gameLoop, this.client, ghostChars);
+    // 2b. Synchronize external server pushes & impulses on local characters (chronological tick-matched)
+    const ackedClientTicks = (snapshot as any).lastProcessedInputTick as Record<string, number> | undefined;
+    LocalPlayerNetReconciler.reconcileLocalCharacterPushes(this.gameLoop, this.client, ghostChars, ackedClientTicks);
 
     // 3. Process Authoritative Object Deletion Events (e.g. food/apple depleted)
     ConsumableNetReconciler.processObjectDeletionEvents(
@@ -1189,7 +1190,8 @@ export class OnlineSessionManager {
         snapshot.objects,
         this.client.clientId || undefined,
         snapshot.seq,
-        this.client.pingMs || 0
+        this.client.pingMs || 0,
+        ackedClientTicks
       );
     }
 

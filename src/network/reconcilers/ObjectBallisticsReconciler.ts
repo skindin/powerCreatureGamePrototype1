@@ -46,7 +46,8 @@ export class ObjectBallisticsReconciler {
     serverObjects: GhostEntityState[],
     localClientId?: string,
     serverSeq?: number,
-    pingMs?: number
+    pingMs?: number,
+    ackedClientTicks?: Record<string, number>
   ): void {
     if (!gameLoop.enableAuthoritativeObjectSync) return;
     if (!serverObjects) return;
@@ -70,6 +71,29 @@ export class ObjectBallisticsReconciler {
     if (localPlayerChars.length === 0 && gameLoop.primaryCharacter) {
       localPlayerChars.push(gameLoop.primaryCharacter);
     }
+
+    // Resolve the primary local player's authoritative acked client tick for chronological history checks
+    let localAckedTick: number | undefined;
+    if (ackedClientTicks) {
+      for (const lc of localPlayerChars) {
+        const sid =
+          lc.serverCharId ||
+          (lc.playerId === "keyboard"
+            ? localClientId || "keyboard"
+            : localClientId
+              ? `${localClientId}:${lc.playerId}`
+              : lc.playerId);
+        const t = ackedClientTicks[sid];
+        if (t !== undefined && t > 0) {
+          localAckedTick = localAckedTick === undefined ? t : Math.max(localAckedTick, t);
+        }
+      }
+      if (localAckedTick === undefined && localClientId && ackedClientTicks[localClientId] > 0) {
+        localAckedTick = ackedClientTicks[localClientId];
+      }
+    }
+    const localHistFrame =
+      localAckedTick !== undefined ? gameLoop.historyBuffer.get(localAckedTick) : null;
 
     let maxDrift = 0;
 
@@ -466,10 +490,10 @@ export class ObjectBallisticsReconciler {
         }
       }
 
-      // 6. Latency-projected authoritative server position (non-overshooting, wall-safe):
-      // Locally thrown/pushed objects lag by ~RTT on the server snapshot; free-moving objects lag by ~RTT/2.
-      // Projecting along server velocity without overshooting past localObj removes landing/sliding jitter
-      // while keeping lateral drift, wall bounces, and collisions tightly locked to the server.
+      // 6. Chronological StateHistoryBuffer Check for Locally Thrown / Locally Pushed Objects:
+      // Compare server state at `localAckedTick` against what this client simulated for this
+      // exact object at `localAckedTick` — completely eliminating landing, bounce, friction slide,
+      // and ground push jitter at high ping while immediately converging on real divergences.
       const localSpeed = Math.hypot(localObj.velocity.x, localObj.velocity.y);
       const serverSpeed = Math.hypot(sObj.vx, sObj.vy);
       const objR = localObj.hasCollider ? localObj.colliderRadius : 0.25;
@@ -484,6 +508,83 @@ export class ObjectBallisticsReconciler {
         }
       }
 
+      if ((wasThrownByLocal || isLocalPushingNow) && localHistFrame && localAckedTick !== undefined) {
+        const histObj = localHistFrame.snapshot.entities.find((e) => e.id === localObj.id);
+        if (histObj) {
+          const errX = sObj.x - histObj.x;
+          const errY = sObj.y - histObj.y;
+          const errZ = sObj.z - histObj.z;
+          const errDist = Math.hypot(errX, errY, errZ);
+          if (errDist > maxDrift) maxDrift = errDist;
+
+          if (sObj.isSleeping && errDist < 1.0 && localSpeed < 0.3) {
+            localObj.position.x = sObj.x;
+            localObj.position.y = sObj.y;
+            localObj.position.z = sObj.z;
+            this.syncRollOrientation(localObj, sObj);
+            localObj.putToSleep();
+            localObj.originalThrower = null;
+            localObj.lastThrower = null;
+            continue;
+          }
+
+          if (errDist > 3.0) {
+            localObj.position.x = sObj.x;
+            localObj.position.y = sObj.y;
+            localObj.position.z = sObj.z;
+            localObj.velocity.x = sObj.vx;
+            localObj.velocity.y = sObj.vy;
+            localObj.verticalVelocity = sObj.vz ?? 0;
+            this.syncRollOrientation(localObj, sObj);
+            continue;
+          }
+
+          if (errDist < 0.04) {
+            if (!isLocalAirborne && localSpeed < 0.05 && serverSpeed < 0.05) {
+              this.syncRollOrientation(localObj, sObj);
+            }
+            continue;
+          }
+
+          const blend = 0.25;
+          const prevX = localObj.position.x;
+          const prevY = localObj.position.y;
+          const prevZ = localObj.position.z;
+          localObj.position.x = Math.max(objR, Math.min(gameLoop.arena.width - objR, prevX + errX * blend));
+          localObj.position.y = Math.max(objR, Math.min(gameLoop.arena.height - objR, prevY + errY * blend));
+          localObj.position.z = Math.max(0, prevZ + errZ * blend);
+          const appliedX = localObj.position.x - prevX;
+          const appliedY = localObj.position.y - prevY;
+          const appliedZ = localObj.position.z - prevZ;
+
+          // Shift recorded object history [localAckedTick .. currentTick] by the exact applied delta
+          // so subsequent ticks converge monotonically with zero oscillation.
+          for (let t = localAckedTick; t <= gameLoop.currentTick; t++) {
+            const f = gameLoop.historyBuffer.get(t);
+            if (!f) continue;
+            const ent = f.snapshot.entities.find((e) => e.id === localObj.id);
+            if (ent) {
+              ent.x += appliedX;
+              ent.y += appliedY;
+              ent.z = Math.max(0, ent.z + appliedZ);
+            }
+          }
+
+          const velErrX = sObj.vx - histObj.vx;
+          const velErrY = sObj.vy - histObj.vy;
+          if (Math.hypot(velErrX, velErrY) > 0.25) {
+            localObj.velocity.x += velErrX * blend;
+            localObj.velocity.y += velErrY * blend;
+          }
+          if (sObj.vz !== undefined && Math.abs(sObj.vz - histObj.vz) > 0.35) {
+            localObj.verticalVelocity += (sObj.vz - histObj.vz) * blend;
+          }
+          continue;
+        }
+      }
+
+      // 6b. Latency-projected authoritative server position (non-overshooting, wall-safe):
+      // Used for remotely-pushed / free-rolling objects or when ackedTick is outside the history buffer.
       let targetX = sObj.x;
       let targetY = sObj.y;
       if (!sObj.isSleeping && serverSpeed > 0.05) {

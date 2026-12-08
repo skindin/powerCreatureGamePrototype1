@@ -109,6 +109,10 @@ export class ServerGameSimulation {
   // Authoritative kills leaderboard keyed by canonical serverCharId
   public playerKills: Map<string, number> = new Map();
 
+  // Chronological per-tick client character telemetry synced strictly with ServerJitterBuffer consumption
+  public pendingCharacterTelemetry: Map<string, Map<number, GhostEntityState>> = new Map();
+  public lastAppliedTelemetryTick: Map<string, number> = new Map();
+
   constructor(config?: ServerSimConfig) {
     const width = config?.arenaWidth ?? 20;
     const height = config?.arenaHeight ?? 14;
@@ -138,11 +142,82 @@ export class ServerGameSimulation {
     clientCharacters: Character[],
     clientObjects: GameObject[]
   ): void {
+    this.pendingCharacterTelemetry.clear();
+    this.lastAppliedTelemetryTick.clear();
     ServerWorldInitializer.initializeFromWorld(this, clientArena, clientCharacters, clientObjects);
   }
 
   public initializeDefaultScenario(): void {
+    this.pendingCharacterTelemetry.clear();
+    this.lastAppliedTelemetryTick.clear();
     ServerWorldInitializer.initializeDefaultScenario(this);
+  }
+
+  /**
+   * Buffers incoming client character telemetry keyed by client simulation tick so it is
+   * applied in strict chronological order when ServerJitterBuffer consumes that exact tick.
+   */
+  public queueCharacterTelemetry(serverCharId: string, clientTick: number, clientChar: GhostEntityState): void {
+    if (!serverCharId || !clientChar) return;
+    if (!Number.isFinite(clientTick) || clientTick <= 0) {
+      this.syncCharacterFromPacket(clientChar);
+      return;
+    }
+    const lastApplied = this.lastAppliedTelemetryTick.get(serverCharId) ?? 0;
+    if (lastApplied > 0 && clientTick <= lastApplied) {
+      if (lastApplied - clientTick > 120) {
+        // Client tick counter restarted (reconnect/reload): reset chronology tracker
+        this.lastAppliedTelemetryTick.delete(serverCharId);
+        this.pendingCharacterTelemetry.delete(serverCharId);
+      } else {
+        // Out-of-order or duplicate older packet: strictly reject to prevent backward rewinds
+        return;
+      }
+    }
+    let map = this.pendingCharacterTelemetry.get(serverCharId);
+    if (!map) {
+      map = new Map<number, GhostEntityState>();
+      this.pendingCharacterTelemetry.set(serverCharId, map);
+    }
+    map.set(clientTick, clientChar);
+    if (map.size > 48) {
+      let oldest = Infinity;
+      for (const t of map.keys()) {
+        if (t < oldest) oldest = t;
+      }
+      if (oldest !== Infinity) map.delete(oldest);
+    }
+  }
+
+  /**
+   * Consumes and applies the chronological character telemetry matching the tick just popped
+   * from ServerJitterBuffer, purging all older buffered entries to guarantee monotonic progression.
+   */
+  private consumeQueuedCharacterTelemetry(serverCharId: string, consumedTick: number): void {
+    const map = this.pendingCharacterTelemetry.get(serverCharId);
+    if (!map || map.size === 0) return;
+
+    const lastApplied = this.lastAppliedTelemetryTick.get(serverCharId) ?? 0;
+    let bestTick = -1;
+    let bestChar: GhostEntityState | null = null;
+    for (const [t, c] of map.entries()) {
+      if (t <= consumedTick) {
+        if (t > bestTick) {
+          bestTick = t;
+          bestChar = c;
+        }
+        map.delete(t);
+      }
+    }
+    if (bestChar && bestTick > lastApplied) {
+      this.lastAppliedTelemetryTick.set(serverCharId, bestTick);
+      this.syncCharacterFromPacket(bestChar);
+    }
+  }
+
+  public clearCharacterTelemetry(serverCharId: string): void {
+    this.pendingCharacterTelemetry.delete(serverCharId);
+    this.lastAppliedTelemetryTick.delete(serverCharId);
   }
 
   public initializeFromConfig(config: WorldConfig): void {
@@ -870,6 +945,12 @@ export class ServerGameSimulation {
           pkt.isLockHeld,
           (pkt as any).lockedAimPos ?? null
         );
+
+        // Apply matching chronological client telemetry AFTER updateCharacter for this exact consumed tick
+        // so server never double-steps ahead or rewinds backwards on network packet clumps.
+        if (!isStarved && typeof pkt.tick === "number" && pkt.tick > 0) {
+          this.consumeQueuedCharacterTelemetry(pId, pkt.tick);
+        }
 
         // Explicitly enforce facing angle sent by client packet (or locked target if active)
         if ((pkt as any).lockedAimPos) {

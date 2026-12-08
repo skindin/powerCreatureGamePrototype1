@@ -496,7 +496,8 @@ export class LocalPlayerNetReconciler {
   public static reconcileLocalCharacterPushes(
     gameLoop: GameLoop,
     client: OnlineRoomClient,
-    ghostChars: GhostEntityState[]
+    ghostChars: GhostEntityState[],
+    ackedClientTicks?: Record<string, number>
   ): void {
     const allLocalChars: Array<{ char: Character; serverId: string }> = [];
     if (gameLoop.playerManager) {
@@ -608,67 +609,127 @@ export class LocalPlayerNetReconciler {
             }
           }
         } else {
-          // Latency-compensated continuous reconciliation:
-          // myServerState echoes our own position from ~RTT ago (or ~RTT/2 for server knockback).
-          // Project myServerState forward along its own velocity — clamped so it never overshoots
-          // past localChar or into walls — so high-ping players never jitter backwards against their
-          // own movement while real pushes, blocks, and knockbacks still converge immediately.
+          // Chronological tick-matched reconciliation using StateHistoryBuffer:
+          // Compare the server's authoritative state at `ackedTick` against what this client
+          // actually predicted at that EXACT tick `ackedTick` (instead of comparing past server
+          // coordinates against present client coordinates). This makes self-jitter against own
+          // movement mathematically impossible at any ping while preserving immediate push/block sync.
           const serverVx = myServerState.vx ?? 0;
           const serverVy = myServerState.vy ?? 0;
           const serverSpeed = Math.hypot(serverVx, serverVy);
-          const rawRttMs = Math.max(0, client.pingMs ?? 0);
-          const leadSec = myServerState.isUnderKnockback
-            ? Math.min(0.12, (rawRttMs * 0.5) / 1000)
-            : Math.min(0.25, (rawRttMs + 16) / 1000);
+          const ackedTick = ackedClientTicks ? ackedClientTicks[localServerId] : undefined;
+          const prevAckedTick: number = (localChar as any)._lastReconciledAckedTick ?? 0;
 
-          let targetX = myServerState.x;
-          let targetY = myServerState.y;
-          if (serverSpeed > 0.05 && leadSec > 0 && gameLoop.arena) {
-            const dirX = serverVx / serverSpeed;
-            const dirY = serverVy / serverSpeed;
-            const maxProjDist = serverSpeed * leadSec;
-            let projDist = maxProjDist;
-            if (!myServerState.isUnderKnockback) {
-              // Non-overshooting clamp: only remove forward lag along server velocity where
-              // localChar is actually ahead of myServerState.
-              const aheadAlongVel = (-dx) * dirX + (-dy) * dirY;
-              projDist = Math.max(0, Math.min(maxProjDist, aheadAlongVel));
-            }
-            if (projDist > 0.001) {
-              const r = localChar.hasCollider ? localChar.colliderRadius : 0.35;
-              const candX = Math.max(r, Math.min(gameLoop.arena.width - r, myServerState.x + dirX * projDist));
-              const candY = Math.max(r, Math.min(gameLoop.arena.height - r, myServerState.y + dirY * projDist));
-              let hitsWall = false;
-              const sZ = myServerState.z ?? localChar.position.z;
-              if (sZ < gameLoop.arena.wallHeight - 0.05) {
-                for (const wall of gameLoop.arena.walls) {
-                  if (sZ >= wall.wallHeight - 0.05) continue;
-                  if (gameLoop.arena.testWallOverlap(candX, candY, r, wall)) {
-                    hitsWall = true;
-                    break;
-                  }
-                }
+          if (ackedTick !== undefined && ackedTick > 0) {
+            if (prevAckedTick > 0 && ackedTick < prevAckedTick) {
+              if (prevAckedTick - ackedTick > 120) {
+                (localChar as any)._lastReconciledAckedTick = ackedTick;
+              } else {
+                // Strictly reject older chronological snapshot
+                continue;
               }
-              if (!hitsWall) {
-                targetX = candX;
-                targetY = candY;
-              }
+            } else {
+              (localChar as any)._lastReconciledAckedTick = ackedTick;
             }
           }
 
-          const effDx = targetX - localChar.position.x;
-          const effDy = targetY - localChar.position.y;
-          const effDist = Math.hypot(effDx, effDy);
-          const deadzone = myServerState.isUnderKnockback
-            ? 0.06
-            : Math.min(0.18, Math.max(0.06, serverSpeed * 0.02));
-          if (effDist > deadzone) {
-            const blend = effDist > 2.0 ? 1.0 : 0.25;
-            localChar.position.x += effDx * blend;
-            localChar.position.y += effDy * blend;
-            if (serverSpeed > localSpeed) {
-              localChar.velocity.x += (serverVx - localChar.velocity.x) * blend;
-              localChar.velocity.y += (serverVy - localChar.velocity.y) * blend;
+          const histFrame =
+            ackedTick !== undefined && ackedTick > 0 ? gameLoop.historyBuffer.get(ackedTick) : null;
+          const histChar = histFrame
+            ? histFrame.snapshot.entities.find((e) => e.id === localChar.id)
+            : null;
+
+          if (histChar && ackedTick !== undefined) {
+            const errX = myServerState.x - histChar.x;
+            const errY = myServerState.y - histChar.y;
+            const errDist = Math.hypot(errX, errY);
+
+            if (errDist > 0.08) {
+              const blend = errDist > 2.5 ? 1.0 : 0.28;
+              const prevX = localChar.position.x;
+              const prevY = localChar.position.y;
+              const r = localChar.hasCollider ? localChar.colliderRadius : 0.35;
+              const candX = Math.max(r, Math.min(gameLoop.arena.width - r, prevX + errX * blend));
+              const candY = Math.max(r, Math.min(gameLoop.arena.height - r, prevY + errY * blend));
+              localChar.position.x = candX;
+              localChar.position.y = candY;
+
+              const appliedX = localChar.position.x - prevX;
+              const appliedY = localChar.position.y - prevY;
+              // Shift recorded history [ackedTick .. currentTick] by the exact applied delta
+              // so subsequent ticks never re-apply the same correction or oscillate back and forth.
+              for (let t = ackedTick; t <= gameLoop.currentTick; t++) {
+                const f = gameLoop.historyBuffer.get(t);
+                if (!f) continue;
+                const ent = f.snapshot.entities.find((e) => e.id === localChar.id);
+                if (ent) {
+                  ent.x += appliedX;
+                  ent.y += appliedY;
+                }
+              }
+
+              const histSpeed = Math.hypot(histChar.vx, histChar.vy);
+              const velErr = Math.hypot(serverVx - histChar.vx, serverVy - histChar.vy);
+              if (velErr > 0.4 && (myServerState.isUnderKnockback || serverSpeed > histSpeed)) {
+                localChar.velocity.x += (serverVx - localChar.velocity.x) * blend;
+                localChar.velocity.y += (serverVy - localChar.velocity.y) * blend;
+              }
+            }
+          } else {
+            // Fallback when ackedTick is outside the 60-tick history buffer (e.g. initial join or >1000ms lag):
+            // Wall-safe, non-overshooting latency projection along server velocity.
+            const rawRttMs = Math.max(0, client.pingMs ?? 0);
+            const leadSec = myServerState.isUnderKnockback
+              ? Math.min(0.12, (rawRttMs * 0.5) / 1000)
+              : Math.min(0.25, (rawRttMs + 16) / 1000);
+
+            let targetX = myServerState.x;
+            let targetY = myServerState.y;
+            if (serverSpeed > 0.05 && leadSec > 0 && gameLoop.arena) {
+              const dirX = serverVx / serverSpeed;
+              const dirY = serverVy / serverSpeed;
+              const maxProjDist = serverSpeed * leadSec;
+              let projDist = maxProjDist;
+              if (!myServerState.isUnderKnockback) {
+                const aheadAlongVel = (-dx) * dirX + (-dy) * dirY;
+                projDist = Math.max(0, Math.min(maxProjDist, aheadAlongVel));
+              }
+              if (projDist > 0.001) {
+                const r = localChar.hasCollider ? localChar.colliderRadius : 0.35;
+                const candX = Math.max(r, Math.min(gameLoop.arena.width - r, myServerState.x + dirX * projDist));
+                const candY = Math.max(r, Math.min(gameLoop.arena.height - r, myServerState.y + dirY * projDist));
+                let hitsWall = false;
+                const sZ = myServerState.z ?? localChar.position.z;
+                if (sZ < gameLoop.arena.wallHeight - 0.05) {
+                  for (const wall of gameLoop.arena.walls) {
+                    if (sZ >= wall.wallHeight - 0.05) continue;
+                    if (gameLoop.arena.testWallOverlap(candX, candY, r, wall)) {
+                      hitsWall = true;
+                      break;
+                    }
+                  }
+                }
+                if (!hitsWall) {
+                  targetX = candX;
+                  targetY = candY;
+                }
+              }
+            }
+
+            const effDx = targetX - localChar.position.x;
+            const effDy = targetY - localChar.position.y;
+            const effDist = Math.hypot(effDx, effDy);
+            const deadzone = myServerState.isUnderKnockback
+              ? 0.06
+              : Math.min(0.18, Math.max(0.06, serverSpeed * 0.02));
+            if (effDist > deadzone) {
+              const blend = effDist > 2.0 ? 1.0 : 0.25;
+              localChar.position.x += effDx * blend;
+              localChar.position.y += effDy * blend;
+              if (serverSpeed > localSpeed) {
+                localChar.velocity.x += (serverVx - localChar.velocity.x) * blend;
+                localChar.velocity.y += (serverVy - localChar.velocity.y) * blend;
+              }
             }
           }
         }

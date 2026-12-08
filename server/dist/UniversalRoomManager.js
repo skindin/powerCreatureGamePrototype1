@@ -25786,6 +25786,9 @@ class ServerGameSimulation {
     __publicField(this, "getConnectedClientIds");
     // Authoritative kills leaderboard keyed by canonical serverCharId
     __publicField(this, "playerKills", /* @__PURE__ */ new Map());
+    // Chronological per-tick client character telemetry synced strictly with ServerJitterBuffer consumption
+    __publicField(this, "pendingCharacterTelemetry", /* @__PURE__ */ new Map());
+    __publicField(this, "lastAppliedTelemetryTick", /* @__PURE__ */ new Map());
     const width = (config == null ? void 0 : config.arenaWidth) ?? 20;
     const height = (config == null ? void 0 : config.arenaHeight) ?? 14;
     const wallH = (config == null ? void 0 : config.wallHeight) ?? 1;
@@ -25808,10 +25811,75 @@ class ServerGameSimulation {
     return Array.from(this.characters.values());
   }
   initializeFromWorld(clientArena, clientCharacters, clientObjects) {
+    this.pendingCharacterTelemetry.clear();
+    this.lastAppliedTelemetryTick.clear();
     ServerWorldInitializer.initializeFromWorld(this, clientArena, clientCharacters, clientObjects);
   }
   initializeDefaultScenario() {
+    this.pendingCharacterTelemetry.clear();
+    this.lastAppliedTelemetryTick.clear();
     ServerWorldInitializer.initializeDefaultScenario(this);
+  }
+  /**
+   * Buffers incoming client character telemetry keyed by client simulation tick so it is
+   * applied in strict chronological order when ServerJitterBuffer consumes that exact tick.
+   */
+  queueCharacterTelemetry(serverCharId, clientTick, clientChar) {
+    if (!serverCharId || !clientChar) return;
+    if (!Number.isFinite(clientTick) || clientTick <= 0) {
+      this.syncCharacterFromPacket(clientChar);
+      return;
+    }
+    const lastApplied = this.lastAppliedTelemetryTick.get(serverCharId) ?? 0;
+    if (lastApplied > 0 && clientTick <= lastApplied) {
+      if (lastApplied - clientTick > 120) {
+        this.lastAppliedTelemetryTick.delete(serverCharId);
+        this.pendingCharacterTelemetry.delete(serverCharId);
+      } else {
+        return;
+      }
+    }
+    let map = this.pendingCharacterTelemetry.get(serverCharId);
+    if (!map) {
+      map = /* @__PURE__ */ new Map();
+      this.pendingCharacterTelemetry.set(serverCharId, map);
+    }
+    map.set(clientTick, clientChar);
+    if (map.size > 48) {
+      let oldest = Infinity;
+      for (const t of map.keys()) {
+        if (t < oldest) oldest = t;
+      }
+      if (oldest !== Infinity) map.delete(oldest);
+    }
+  }
+  /**
+   * Consumes and applies the chronological character telemetry matching the tick just popped
+   * from ServerJitterBuffer, purging all older buffered entries to guarantee monotonic progression.
+   */
+  consumeQueuedCharacterTelemetry(serverCharId, consumedTick) {
+    const map = this.pendingCharacterTelemetry.get(serverCharId);
+    if (!map || map.size === 0) return;
+    const lastApplied = this.lastAppliedTelemetryTick.get(serverCharId) ?? 0;
+    let bestTick = -1;
+    let bestChar = null;
+    for (const [t, c] of map.entries()) {
+      if (t <= consumedTick) {
+        if (t > bestTick) {
+          bestTick = t;
+          bestChar = c;
+        }
+        map.delete(t);
+      }
+    }
+    if (bestChar && bestTick > lastApplied) {
+      this.lastAppliedTelemetryTick.set(serverCharId, bestTick);
+      this.syncCharacterFromPacket(bestChar);
+    }
+  }
+  clearCharacterTelemetry(serverCharId) {
+    this.pendingCharacterTelemetry.delete(serverCharId);
+    this.lastAppliedTelemetryTick.delete(serverCharId);
   }
   initializeFromConfig(config) {
     ServerWorldInitializer.initializeFromConfig(this, config);
@@ -26408,6 +26476,9 @@ class ServerGameSimulation {
           pkt.isLockHeld,
           pkt.lockedAimPos ?? null
         );
+        if (!isStarved && typeof pkt.tick === "number" && pkt.tick > 0) {
+          this.consumeQueuedCharacterTelemetry(pId, pkt.tick);
+        }
         if (pkt.lockedAimPos) {
           const lPos = pkt.lockedAimPos;
           const dx = lPos.x - char.position.x;
@@ -37021,6 +37092,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             client.snapshotSkipCount = 0;
           }
           const snapshot = this.simulation.getGhostSnapshot(client.lastPingMs || 0, clientId);
+          snapshot.lastProcessedInputTick = worldSnapshot.lastProcessedInputTick;
           const clockSync = this.simulation.getLatestClockSync(clientId);
           if (clockSync) {
             snapshot.clockSync = clockSync;
@@ -37749,7 +37821,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
                 }
               }
             }
-            this.simulation.syncCharacterFromPacket(data.character);
+            this.simulation.queueCharacterTelemetry(serverCharId, pkt.tick ?? 0, data.character);
           }
           if (Array.isArray(data.objects) && data.objects.length > 0) {
             this.simulation.syncObjectsFromPacket(data.objects, serverCharId);
@@ -37903,6 +37975,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
         this.simulation.characters.delete(serverCharId);
       }
       this.simulation.jitterBuffer.clear(serverCharId);
+      this.simulation.clearCharacterTelemetry(serverCharId);
       this.simulation.latestClockSync.delete(serverCharId);
       this.simulation.clientAckedTicks.delete(serverCharId);
       this.simulation.removePlayerFromLeaderboard(serverCharId);
