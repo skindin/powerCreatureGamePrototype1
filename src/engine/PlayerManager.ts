@@ -1471,7 +1471,6 @@ export class PlayerManager {
           char.eatRateWatts = 0;
           char.activeTrajectory = null;
           if (flung) {
-            (flung as any)._localThrownAtMs = performance.now();
             (char as any)._lastThrowRecoilTime = performance.now();
             const executedFlingVel = clientLaunchVel ?? {
               vx: flung.velocity.x,
@@ -1490,6 +1489,9 @@ export class PlayerManager {
               1.0,
               executedFlingVel
             );
+            if (this.isOnlineMode) {
+              pkt.isThrow = false;
+            }
           }
         }
       }
@@ -1534,7 +1536,6 @@ export class PlayerManager {
         if (thrown) {
           thrown.applyKnockbackWindow(2500);
           thrown.isInFlight = true;
-          (thrown as any)._localThrownAtMs = performance.now();
           thrown.wakeUp();
           (char as any)._lastThrowRecoilTime = performance.now();
           char.isUsingItem = false;
@@ -1579,6 +1580,9 @@ export class PlayerManager {
             executedLaunchVel,
             executedLaunchPos
           );
+          if (this.isOnlineMode) {
+            pkt.isThrow = false;
+          }
         } else if (char.throwModule.consumesEnergy && char.energyPool) {
           const heldMass = thrownObj.hasMass ? Math.max(0.1, thrownObj.mass) : 1.0;
           const launchSpeed = clientLaunchVel
@@ -1728,12 +1732,6 @@ export class PlayerManager {
         (char as any)._dispatchedGrappleReleaseThisTick = true;
         (char as any)._lastThrowRecoilTime = nowShoveMs;
         const sh = (pkt as any).shoveExecuted;
-        const shovedEnt =
-          objects.find((o) => o.id === sh.targetId || PlayerManager.getNetworkEntityId(o) === sh.targetId) ||
-          this.allCharacters.find((c) => c.id === sh.targetId || PlayerManager.getNetworkEntityId(c) === sh.targetId);
-        if (shovedEnt) {
-          (shovedEnt as any)._localThrownAtMs = nowShoveMs;
-        }
         ClientActionDispatcher.dispatchShove(
           this.onReliableActionDispatched,
           isReplay,

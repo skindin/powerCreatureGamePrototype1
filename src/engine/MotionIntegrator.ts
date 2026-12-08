@@ -63,10 +63,8 @@ export class MotionIntegrator {
               });
             }
           }
-          const landingHorizSpeed = Math.hypot(entity.velocity.x, entity.velocity.y);
-          if ((entity.isInFlight || entity.originalThrower) && landingHorizSpeed < 0.25) {
+          if (entity.isInFlight) {
             entity.isInFlight = false;
-            entity.originalThrower = null;
           }
           const bounceThreshold = Math.max(0.25, 1.25 * arena.gravity * dt);
           if (
@@ -130,8 +128,7 @@ export class MotionIntegrator {
               (entity as any).climbingModule.isDismountFreefall = false;
             }
           }
-          const landingHorizSpeed2 = Math.hypot(entity.velocity.x, entity.velocity.y);
-          if (entity.isInFlight && landingHorizSpeed2 < 0.25) {
+          if (entity.isInFlight) {
             entity.isInFlight = false;
           }
           const bounceThreshold = Math.max(0.25, 1.25 * arena.gravity * dt);
@@ -165,12 +162,6 @@ export class MotionIntegrator {
       Math.abs(entity.verticalVelocity) <= restVzThreshold;
 
     if (isResting && entity.hasFriction) {
-      const horizSpeed = Math.hypot(entity.velocity.x, entity.velocity.y);
-      if (horizSpeed < 1.5) {
-        entity.isInFlight = false;
-        entity.lastThrower = null;
-        entity.originalThrower = null;
-      }
       const isActivelyWalking =
         entity.isCharacter &&
         (entity as any).locomotionMode === "walk" &&

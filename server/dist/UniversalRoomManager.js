@@ -756,10 +756,8 @@ class MotionIntegrator {
               });
             }
           }
-          const landingHorizSpeed = Math.hypot(entity.velocity.x, entity.velocity.y);
-          if ((entity.isInFlight || entity.originalThrower) && landingHorizSpeed < 0.25) {
+          if (entity.isInFlight) {
             entity.isInFlight = false;
-            entity.originalThrower = null;
           }
           const bounceThreshold = Math.max(0.25, 1.25 * arena2.gravity * dt);
           if ((!entity.isCharacter || entity.rollMovementModule) && entity.hasVerticalBounce && entity.bounceMod !== null && entity.bounceMod > 0 && Math.abs(entity.verticalVelocity) > bounceThreshold) {
@@ -807,8 +805,7 @@ class MotionIntegrator {
               entity.climbingModule.isDismountFreefall = false;
             }
           }
-          const landingHorizSpeed2 = Math.hypot(entity.velocity.x, entity.velocity.y);
-          if (entity.isInFlight && landingHorizSpeed2 < 0.25) {
+          if (entity.isInFlight) {
             entity.isInFlight = false;
           }
           const bounceThreshold = Math.max(0.25, 1.25 * arena2.gravity * dt);
@@ -829,12 +826,6 @@ class MotionIntegrator {
     const restVzThreshold = Math.max(0.05, 1.1 * arena2.gravity * dt);
     const isResting = Math.abs(entity.position.z - surfaceHeight) <= 0.02 && Math.abs(entity.verticalVelocity) <= restVzThreshold;
     if (isResting && entity.hasFriction) {
-      const horizSpeed = Math.hypot(entity.velocity.x, entity.velocity.y);
-      if (horizSpeed < 1.5) {
-        entity.isInFlight = false;
-        entity.lastThrower = null;
-        entity.originalThrower = null;
-      }
       const isActivelyWalking = entity.isCharacter && entity.locomotionMode === "walk" && ((_a = entity.walkingModule) == null ? void 0 : _a.enabled) && entity.isActivelyWalking;
       if (!isActivelyWalking) {
         if (entity.rollModule && entity.rollModule.enabled) {
@@ -1130,8 +1121,6 @@ const _GameObject = class _GameObject {
     if (this.isCharacter || this.isHeld || this.heldBy !== null) return;
     this.isSleeping = true;
     this.isInFlight = false;
-    this.lastThrower = null;
-    this.originalThrower = null;
     this.knockbackUntilTime = 0;
     this.velocity.x = 0;
     this.velocity.y = 0;
@@ -1426,14 +1415,16 @@ const _GameObject = class _GameObject {
         this.position.y - this.lastThrower.position.y,
         myZ - throwerZ
       );
-      const horizSpeed2 = Math.hypot(this.velocity.x, this.velocity.y);
-      if (dist3D > reach || this.isRestingOnSurface && horizSpeed2 < 0.25) {
+      if (dist3D > reach || this.isRestingOnSurface) {
         this.lastThrower = null;
       }
     }
-    const horizSpeed = Math.hypot(this.velocity.x, this.velocity.y);
-    if ((this.isInFlight || this.originalThrower) && (this.isRestingOnSurface && horizSpeed < 0.25 || this.isHeld)) {
+    if (this.isInFlight && (this.isRestingOnSurface || this.isHeld)) {
       this.isInFlight = false;
+      if (this.isHeld) {
+        this.originalThrower = null;
+      }
+    } else if (this.isHeld && this.originalThrower) {
       this.originalThrower = null;
     }
     if (!this.hasVerticalPosition) {

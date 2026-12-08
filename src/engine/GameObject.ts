@@ -141,8 +141,6 @@ export class GameObject {
     if (this.isCharacter || this.isHeld || this.heldBy !== null) return;
     this.isSleeping = true;
     this.isInFlight = false;
-    this.lastThrower = null;
-    this.originalThrower = null;
     this.knockbackUntilTime = 0;
     this.velocity.x = 0;
     this.velocity.y = 0;
@@ -665,15 +663,17 @@ export class GameObject {
         this.position.y - this.lastThrower.position.y,
         myZ - throwerZ
       );
-      const horizSpeed = Math.hypot(this.velocity.x, this.velocity.y);
-      if (dist3D > reach || (this.isRestingOnSurface && horizSpeed < 0.25)) {
+      if (dist3D > reach || this.isRestingOnSurface) {
         this.lastThrower = null;
       }
     }
 
-    const horizSpeed = Math.hypot(this.velocity.x, this.velocity.y);
-    if ((this.isInFlight || this.originalThrower) && ((this.isRestingOnSurface && horizSpeed < 0.25) || this.isHeld)) {
+    if (this.isInFlight && (this.isRestingOnSurface || this.isHeld)) {
       this.isInFlight = false;
+      if (this.isHeld) {
+        this.originalThrower = null;
+      }
+    } else if (this.isHeld && this.originalThrower) {
       this.originalThrower = null;
     }
 
