@@ -513,7 +513,8 @@ export class ServerGameSimulation {
           char.telekinesisModule.targetHoldZ = p.tkTargetHoldZ;
         }
       }
-      if (p.tkFrozenX !== undefined && p.tkFrozenY !== undefined) {
+      const hasExplicitFrozenPos = p.tkFrozenX !== undefined && p.tkFrozenY !== undefined;
+      if (hasExplicitFrozenPos) {
         char.telekineticFrozenPos = { x: p.tkFrozenX, y: p.tkFrozenY };
       } else if (!char.isTelekineticObjectControl && !char.isTelekineticElevationControl) {
         char.telekineticFrozenPos = null;
@@ -524,7 +525,7 @@ export class ServerGameSimulation {
           y: char.telekineticTarget.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
         };
       }
-      if ((char.isTelekineticObjectControl || char.isTelekineticElevationControl) && char.telekineticFrozenPos) {
+      if ((char.isTelekineticObjectControl || char.isTelekineticElevationControl || hasExplicitFrozenPos) && char.telekineticFrozenPos) {
         char.telekineticAimPos = { x: char.telekineticFrozenPos.x, y: char.telekineticFrozenPos.y };
       } else if (!isStarvedPkt && p.aimX !== undefined && p.aimY !== undefined) {
         char.telekineticAimPos = { x: p.aimX, y: p.aimY };

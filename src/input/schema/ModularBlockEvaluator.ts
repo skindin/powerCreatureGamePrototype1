@@ -334,14 +334,19 @@ export class ModularBlockEvaluator {
       throwBlockForTk?.mode === "holdAndRelease" ||
       throwBlockForTk?.mode === "chargeAndRelease" ||
       throwBlockForTk?.mode === "triggerPullForce";
+    const isThrowAimTriggerModeForTk =
+      throwBlockForTk?.mode === "aimAndFire" ||
+      throwBlockForTk?.mode === "aimWallClear";
     const fallbackTkObjCtrlSlot: BlockInputSlot | null =
       (isThrowHoldModeForTk && throwBlockForTk?.chargeTrigger?.code)
         ? { ...throwBlockForTk.chargeTrigger, requireCleanPress: false }
-        : (!execCtx.gamepadStates
-          ? { code: "MouseLeft", requireCleanPress: false }
-          : (itemBlockForTk?.fireWeapon?.code
-            ? itemBlockForTk.fireWeapon
-            : { code: "GamepadRT", requireCleanPress: false }));
+        : ((isThrowAimTriggerModeForTk && throwBlockForTk?.aimTrigger?.code)
+          ? { ...throwBlockForTk.aimTrigger, requireCleanPress: false }
+          : (!execCtx.gamepadStates
+            ? { code: "MouseLeft", requireCleanPress: false }
+            : (itemBlockForTk?.fireWeapon?.code
+              ? itemBlockForTk.fireWeapon
+              : { code: "GamepadRT", requireCleanPress: false })));
     const hasExplicitTkObjCtrl = Boolean(tkControlBlock?.objectControlTrigger?.code);
     const tkObjCtrlSlot: BlockInputSlot | null = hasExplicitTkObjCtrl
       ? tkControlBlock!.objectControlTrigger!
@@ -370,21 +375,59 @@ export class ModularBlockEvaluator {
       ? input.getGamepadViewport(execCtx.gamepadStates.slotIndex)
       : input.keyboardViewport;
 
+    const isPresetPlayerAnchored = (p: StickCursorPreset): boolean =>
+      p.controlMode === "aroundCharacter" ||
+      (p.anchorMode !== undefined ? p.anchorMode === "player" : Boolean(p.followCharacter));
+    const isCursorBlockPlayerAnchored = (cb: CursorControlBlock): boolean =>
+      cb.controlMode === "aroundCharacter" ||
+      (cb.anchorMode !== undefined ? cb.anchorMode === "player" : Boolean(cb.followCharacter));
+
+    const explicitFrozenAnchor = tkControlBlock?.frozenObjectAnchor;
+    const usePlayerAnchorForTkFreeze: boolean = (() => {
+      if (explicitFrozenAnchor === "player") return true;
+      if (explicitFrozenAnchor === "screen") return false;
+      if (execCtx.gamepadStates) {
+        const tkCursorPresets: StickCursorPreset[] =
+          cursorControlBlock?.cursorPresets && cursorControlBlock.cursorPresets.length > 0
+            ? cursorControlBlock.cursorPresets
+            : DEFAULT_STICK_CURSOR_PRESETS;
+        const candidatePresetIds = [
+          tkControlBlock?.objectCursorPresetId,
+          char.telekineticTarget?.gunModule?.enabled
+            ? itemBlockForTk?.gunCursorPresetId
+            : throwBlockForTk?.cursorPresetId,
+          tkControlBlock?.cursorPresetId,
+        ];
+        for (const pid of candidatePresetIds) {
+          if (!pid) continue;
+          const matched = tkCursorPresets.find((p) => p.id === pid);
+          if (matched) return isPresetPlayerAnchored(matched);
+        }
+        if (cursorControlBlock) {
+          return isCursorBlockPlayerAnchored(cursorControlBlock);
+        }
+        return false;
+      }
+      if (cursorControlBlock) {
+        return isCursorBlockPlayerAnchored(cursorControlBlock);
+      }
+      return explicitFrozenAnchor === "inherit" ? false : true;
+    })();
+
     const initTkScreenAnchor = (center: { x: number; y: number }): void => {
       char.telekineticFrozenPos = { x: center.x, y: center.y };
+      (char as any)._tkObjectControlCharOffset = {
+        dx: center.x - char.position.x,
+        dy: center.y - char.position.y,
+      };
       if (activeCursorVp) {
         const vp = activeCursorVp;
         (char as any)._tkObjectControlScreenAnchor = {
           px: center.x * vp.scale + vp.offsetX,
           py: center.y * vp.scale + vp.offsetY,
         };
-        (char as any)._tkObjectControlCharOffset = null;
       } else {
         (char as any)._tkObjectControlScreenAnchor = null;
-        (char as any)._tkObjectControlCharOffset = {
-          dx: center.x - char.position.x,
-          dy: center.y - char.position.y,
-        };
       }
     };
 
@@ -393,16 +436,40 @@ export class ModularBlockEvaluator {
       const prevY = char.telekineticFrozenPos?.y ?? fallbackPos.y;
       let nextX = prevX;
       let nextY = prevY;
-      const screenAnchor = (char as any)._tkObjectControlScreenAnchor as { px: number; py: number } | null | undefined;
-      const charOffset = (char as any)._tkObjectControlCharOffset as { dx: number; dy: number } | null | undefined;
-      if (screenAnchor && activeCursorVp) {
+      let screenAnchor = (char as any)._tkObjectControlScreenAnchor as { px: number; py: number } | null | undefined;
+      let charOffset = (char as any)._tkObjectControlCharOffset as { dx: number; dy: number } | null | undefined;
+      if (usePlayerAnchorForTkFreeze || !activeCursorVp) {
+        if (!charOffset) {
+          charOffset = {
+            dx: prevX - char.position.x,
+            dy: prevY - char.position.y,
+          };
+          (char as any)._tkObjectControlCharOffset = charOffset;
+        }
+        nextX = char.position.x + charOffset.dx;
+        nextY = char.position.y + charOffset.dy;
+        if (activeCursorVp) {
+          (char as any)._tkObjectControlScreenAnchor = {
+            px: nextX * activeCursorVp.scale + activeCursorVp.offsetX,
+            py: nextY * activeCursorVp.scale + activeCursorVp.offsetY,
+          };
+        }
+      } else {
         const vp = activeCursorVp;
+        if (!screenAnchor) {
+          screenAnchor = {
+            px: prevX * vp.scale + vp.offsetX,
+            py: prevY * vp.scale + vp.offsetY,
+          };
+          (char as any)._tkObjectControlScreenAnchor = screenAnchor;
+        }
         const invScale = 1.0 / Math.max(0.0001, vp.scale);
         nextX = (screenAnchor.px - vp.offsetX) * invScale;
         nextY = (screenAnchor.py - vp.offsetY) * invScale;
-      } else if (charOffset) {
-        nextX = char.position.x + charOffset.dx;
-        nextY = char.position.y + charOffset.dy;
+        (char as any)._tkObjectControlCharOffset = {
+          dx: nextX - char.position.x,
+          dy: nextY - char.position.y,
+        };
       }
       char.telekineticFrozenPos = { x: nextX, y: nextY };
       return { x: nextX, y: nextY, dx: nextX - prevX, dy: nextY - prevY };
@@ -427,6 +494,8 @@ export class ModularBlockEvaluator {
             input.clampWorldPosToView(slot.aimPos, activeCursorVp, 10, execCtx.arena);
             input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
             slot.isTkControlActive = true;
+            slot.pinToScreen = false;
+            slot.stickToPlayer = false;
             if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
             slot.aimOffset.x = slot.aimPos.x - char.position.x;
             slot.aimOffset.y = slot.aimPos.y - char.position.y;
@@ -736,9 +805,20 @@ export class ModularBlockEvaluator {
           input.actualMousePos.y = freezeCenter.y;
           targetAimPos.x = freezeCenter.x;
           targetAimPos.y = freezeCenter.y;
+        } else {
+          const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+          if (slot) {
+            slot.aimPos = { x: freezeCenter.x, y: freezeCenter.y };
+            input.clampWorldPosToView(slot.aimPos, activeCursorVp, 10, execCtx.arena);
+            input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+            slot.pinToScreen = false;
+            slot.stickToPlayer = false;
+            targetAimPos.x = slot.aimPos.x;
+            targetAimPos.y = slot.aimPos.y;
+          }
         }
       } else {
-        // Keep the telekinetic hold target anchored to the same screen/camera spot even as the player moves sideways
+        // Keep the telekinetic hold target anchored relative to player or screen according to cursor/telekinesis anchor mode
         const synced = syncTkScreenAnchor(char.telekineticTarget.position);
         if (!execCtx.gamepadStates) {
           input.recordedMousePos = { x: synced.x, y: synced.y };
@@ -752,6 +832,17 @@ export class ModularBlockEvaluator {
           input.actualMousePos.y = synced.y;
           targetAimPos.x = synced.x;
           targetAimPos.y = synced.y;
+        } else {
+          const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+          if (slot) {
+            slot.aimPos = { x: synced.x, y: synced.y };
+            input.clampWorldPosToView(slot.aimPos, activeCursorVp, 10, execCtx.arena);
+            input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+            slot.pinToScreen = false;
+            slot.stickToPlayer = false;
+            targetAimPos.x = slot.aimPos.x;
+            targetAimPos.y = slot.aimPos.y;
+          }
         }
       }
       if (tkElevCtrlSlot && tkControlBlock) {
@@ -1168,6 +1259,8 @@ export class ModularBlockEvaluator {
           }
         } else if (actMode === "whenAiming") {
           isBlockActiveNow = isAnyAbilityAiming;
+        } else if (actMode === "whenTelekinesis") {
+          isBlockActiveNow = isTkHoldingObjNow;
         } else if (actMode === "cursorWhenIdle") {
           const gpL = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick");
           const lMag = gpL ? Math.hypot(gpL.x, gpL.y) : 0;
@@ -1303,7 +1396,7 @@ export class ModularBlockEvaluator {
           if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
           slot.aimOffset.x = slot.aimPos.x - char.position.x;
           slot.aimOffset.y = slot.aimPos.y - char.position.y;
-          slot.pinToScreen = controlMode !== "aroundCharacter" && !presetFollowChar;
+          slot.pinToScreen = !isTkObjectControlNow && !isTkElevationControlNow && controlMode !== "aroundCharacter" && !presetFollowChar;
           slot.stickToPlayer = controlMode !== "aroundCharacter" && isStickToPlayerActive;
           slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
           if (
@@ -1344,6 +1437,112 @@ export class ModularBlockEvaluator {
         if (slot) {
           slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
         }
+      }
+    } else if (!execCtx.gamepadStates) {
+      if (cursorControlBlock) {
+        let actMode = cursorControlBlock.activationMode ?? "always";
+        const cursorToggleSlot = cursorControlBlock.activationTrigger;
+        if (actMode === "toggleButton" && cursorToggleSlot?.code) {
+          const toggleKey = `_kbmCursorBlockToggled_${cursorControlBlock.id}`;
+          if ((char as any)[toggleKey] === undefined) {
+            (char as any)[toggleKey] = true;
+          }
+          if (isSlotActive(cursorToggleSlot, "down", true, cursorControlBlock.id, "cursor.toggle")) {
+            (char as any)[toggleKey] = !Boolean((char as any)[toggleKey]);
+            claimSlot(cursorToggleSlot, cursorControlBlock.id, "cursor.toggle", true);
+          }
+          if (!Boolean((char as any)[toggleKey])) {
+            actMode = "never";
+          }
+        }
+
+        let isKbmCursorActive = false;
+        if (actMode === "always" || actMode === "toggleButton" || actMode === "cursorWhenIdle") {
+          isKbmCursorActive = true;
+        } else if (actMode === "whenHoldingButton") {
+          if (cursorControlBlock.activationTrigger?.code && isSlotActive(cursorControlBlock.activationTrigger, "hold", false, cursorControlBlock.id, "cursor.hold")) {
+            isKbmCursorActive = true;
+            claimSlot(cursorControlBlock.activationTrigger, cursorControlBlock.id, "cursor.hold", false);
+          }
+        } else if (actMode === "whenAiming") {
+          isKbmCursorActive = isAnyAbilityAiming;
+        } else if (actMode === "whenTelekinesis") {
+          isKbmCursorActive = isTkHoldingObjNow;
+        }
+
+        const kbmFollowChar = isCursorBlockPlayerAnchored(cursorControlBlock);
+        const isDevEditMode = Boolean((input as any).devPanel?.isEditMode);
+        input.setKeyboardPlayerCursorMode(
+          isKbmCursorActive && kbmFollowChar && !isDevEditMode,
+          cursorControlBlock.mouseSensitivity ?? 1.0
+        );
+
+        if (cursorControlBlock.recenterTrigger?.code && isSlotActive(cursorControlBlock.recenterTrigger, "down", true, cursorControlBlock.id, "cursor.recenter")) {
+          const facing = char.facingAngle ?? 0;
+          const maxD = cursorControlBlock.maxDistance ?? 0;
+          const recenterDist = maxD > 0 ? Math.min(maxD, 3.0) : 3.0;
+          const nextPos = {
+            x: char.position.x + Math.cos(facing) * recenterDist,
+            y: char.position.y + Math.sin(facing) * recenterDist,
+          };
+          input.clampWorldPosToView(nextPos, activeCursorVp, 10, execCtx.arena);
+          input.actualMousePos.x = nextPos.x;
+          input.actualMousePos.y = nextPos.y;
+          input.mousePos.x = nextPos.x;
+          input.mousePos.y = nextPos.y;
+          targetAimPos.x = nextPos.x;
+          targetAimPos.y = nextPos.y;
+          if (!input.keyboardPlayerCursorVirtualActive && !input.telekineticVirtualMouseActive) {
+            input.syncClientPosFromWorldPos(nextPos);
+          }
+          claimSlot(cursorControlBlock.recenterTrigger, cursorControlBlock.id, "cursor.recenter", true);
+        }
+
+        if (isKbmCursorActive) {
+          let kbmPosChanged = false;
+          if (
+            kbmFollowChar &&
+            !isTkObjectControlNow &&
+            !isTkElevationControlNow &&
+            prevCursorCharPos &&
+            (input.keyboardPlayerCursorVirtualActive || !activeCursorVp)
+          ) {
+            const cdx = char.position.x - prevCursorCharPos.x;
+            const cdy = char.position.y - prevCursorCharPos.y;
+            if (Math.abs(cdx) > 1e-9 || Math.abs(cdy) > 1e-9) {
+              input.actualMousePos.x += cdx;
+              input.actualMousePos.y += cdy;
+              targetAimPos.x = input.actualMousePos.x;
+              targetAimPos.y = input.actualMousePos.y;
+              kbmPosChanged = true;
+            }
+          }
+          const kbmMaxDist = cursorControlBlock.maxDistance ?? 0;
+          if (kbmMaxDist > 0 && !isTkObjectControlNow) {
+            const dx = input.actualMousePos.x - char.position.x;
+            const dy = input.actualMousePos.y - char.position.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > kbmMaxDist && dist > 0.001) {
+              input.actualMousePos.x = char.position.x + (dx / dist) * kbmMaxDist;
+              input.actualMousePos.y = char.position.y + (dy / dist) * kbmMaxDist;
+              targetAimPos.x = input.actualMousePos.x;
+              targetAimPos.y = input.actualMousePos.y;
+              kbmPosChanged = true;
+            }
+          }
+          if (kbmPosChanged) {
+            input.clampWorldPosToView(input.actualMousePos, activeCursorVp, 10, execCtx.arena);
+            input.mousePos.x = input.actualMousePos.x;
+            input.mousePos.y = input.actualMousePos.y;
+            targetAimPos.x = input.actualMousePos.x;
+            targetAimPos.y = input.actualMousePos.y;
+            if (!input.keyboardPlayerCursorVirtualActive && !input.telekineticVirtualMouseActive) {
+              input.syncClientPosFromWorldPos(input.actualMousePos);
+            }
+          }
+        }
+      } else if (input.wantsKeyboardPlayerCursorLock || input.keyboardPlayerCursorVirtualActive) {
+        input.setKeyboardPlayerCursorMode(false);
       }
     }
     (char as any)._prevCursorCharPos = { x: char.position.x, y: char.position.y };

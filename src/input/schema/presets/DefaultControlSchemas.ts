@@ -1286,6 +1286,7 @@ export const SkyKestrelControlBlocks: ControlBlock[] = [
     releaseTrigger: { code: null, requireCleanPress: true },
     flingTrigger: { code: null, requireCleanPress: true },
     faceHeldObject: true,
+    frozenObjectAnchor: "player",
   },
   {
     type: "telepunch",
@@ -1394,6 +1395,7 @@ export const SkyKestrelGamepadControlBlocks: ControlBlock[] = [
     releaseTrigger: { code: null, requireCleanPress: true },
     flingTrigger: { code: null, requireCleanPress: true },
     faceHeldObject: true,
+    frozenObjectAnchor: "inherit",
   },
   {
     type: "telepunch",

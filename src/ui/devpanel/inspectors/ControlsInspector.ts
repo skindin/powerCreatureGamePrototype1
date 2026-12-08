@@ -2583,11 +2583,19 @@ export class ControlsInspector {
                 </div>
               </div>
             </div>
-            <div style="display: flex; flex-wrap: wrap; gap: 16px; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.2); font-size: 0.68rem; color: #cbd5e1;">
+            <div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.2); font-size: 0.68rem; color: #cbd5e1;">
               <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
                 <input type="checkbox" class="block-tk-face-toggle" data-block-id="${b.id}" ${faceHeld ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #a855f7;" />
                 <span>Auto-Face Floating Object While Telekinesis Is Active</span>
               </label>
+              <div style="display: flex; align-items: center; gap: 8px;" title="Controls whether the floating object stays locked relative to your character or fixed to the screen while horizontal control is frozen (preparing to throw, shooting a floating gun, or adjusting elevation).">
+                <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 700; text-transform: uppercase;">Locked Object Anchor:</span>
+                <select class="block-tk-frozen-anchor dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(168,85,247,0.45); border-radius: 3px;">
+                  <option value="inherit" ${(b.frozenObjectAnchor ?? (isGp ? "inherit" : "player")) === "inherit" ? "selected" : ""}>🔄 Inherit Game Cursor Anchor</option>
+                  <option value="player" ${(b.frozenObjectAnchor ?? (isGp ? "inherit" : "player")) === "player" ? "selected" : ""}>🧍 Stick to Player (Relative to Character)</option>
+                  <option value="screen" ${(b.frozenObjectAnchor ?? (isGp ? "inherit" : "player")) === "screen" ? "selected" : ""}>🖥️ Stick to Screen (Fixed on Screen)</option>
+                </select>
+              </div>
             </div>
             ${isGp ? `
               <div style="display: flex; flex-direction: column; gap: 8px;">
@@ -3233,6 +3241,7 @@ export class ControlsInspector {
         if (b.maxDistance === undefined) b.maxDistance = b.controlMode === "aroundCharacter" ? 6.0 : 0;
         if (b.followCharacter === undefined) b.followCharacter = false;
         if (b.anchorMode === undefined) b.anchorMode = b.followCharacter ? "player" : "screen";
+        if (b.mouseSensitivity === undefined) b.mouseSensitivity = 1.0;
         const blockAnchor: "screen" | "player" = b.anchorMode ?? (b.followCharacter ? "player" : "screen");
         b.speedBoostEnabled = b.speedBoostEnabled !== false;
         b.speedBoostThreshold = b.speedBoostThreshold ?? 0.8;
@@ -3248,6 +3257,62 @@ export class ControlsInspector {
           : DEFAULT_RAW_VECTOR_PRESETS;
         const showTriggerSlot = b.activationMode === "whenHoldingButton" || b.activationMode === "toggleButton";
         const isAroundMode = b.controlMode === "aroundCharacter";
+
+        if (this.activeTab !== "gamepad") {
+          return `
+            <div style="display: flex; flex-direction: column; gap: 10px;">
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; align-items: start;">
+                <div>
+                  <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Activation Mode</span>
+                  <select class="block-cursor-activation-mode dev-select" data-block-id="${b.id}" style="margin-top: 4px; font-size: 0.70rem; padding: 3px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px; width: 100%;">
+                    <option value="always" ${b.activationMode === "always" ? "selected" : ""}>✨ Always Active</option>
+                    <option value="whenTelekinesis" ${b.activationMode === "whenTelekinesis" ? "selected" : ""}>🔮 When Using Telekinesis</option>
+                    <option value="whenAiming" ${b.activationMode === "whenAiming" ? "selected" : ""}>🎯 When Aiming / Throwing / Laser</option>
+                    <option value="whenHoldingButton" ${b.activationMode === "whenHoldingButton" ? "selected" : ""}>✋ Hold Button to Anchor Cursor</option>
+                    <option value="toggleButton" ${b.activationMode === "toggleButton" ? "selected" : ""}>🔄 Toggle Cursor Anchor</option>
+                    <option value="never" ${b.activationMode === "never" ? "selected" : ""}>🚫 Disabled</option>
+                  </select>
+                </div>
+                <div title="Stick to Screen uses standard OS mouse coordinates; Stick to Player engages virtual mouse lock so the cursor moves with your character as you walk or fly.">
+                  <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Cursor Anchor</span>
+                  <select class="block-cursor-anchor-mode dev-select" data-block-id="${b.id}" style="margin-top: 4px; font-size: 0.70rem; padding: 3px 6px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px; width: 100%;">
+                    <option value="screen" ${blockAnchor === "screen" ? "selected" : ""}>🖥️ Stick to Screen (Standard Mouse)</option>
+                    <option value="player" ${blockAnchor === "player" ? "selected" : ""}>🧍 Stick to Player (Relative to Character)</option>
+                  </select>
+                </div>
+              </div>
+
+              ${showTriggerSlot ? `
+                <div>
+                  ${this.renderInputSlot(b.id, "activationTrigger", b.activationTrigger, b.activationMode === "toggleButton" ? "Cursor Anchor Toggle Button" : "Hold Button to Anchor Cursor")}
+                </div>
+              ` : ""}
+
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: start; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
+                <div style="display: flex; flex-direction: column; gap: 6px;">
+                  ${blockAnchor === "player" ? `
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                      <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">Mouse Sensitivity:</span>
+                      <input type="number" step="0.1" min="0.1" max="5" class="block-cursor-mouse-sensitivity dev-input" data-block-id="${b.id}" value="${b.mouseSensitivity ?? 1.0}" style="width: 60px; font-size: 0.68rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px;" />
+                      <span style="font-size: 0.58rem; color: #64748b;">x</span>
+                    </div>
+                  ` : ""}
+                  <div style="display: flex; align-items: center; gap: 8px;">
+                    <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">Max Distance:</span>
+                    <input type="number" step="0.5" min="0" max="40" class="block-cursor-max-dist dev-input" data-block-id="${b.id}" value="${b.maxDistance ?? 0}" style="width: 60px; font-size: 0.68rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px;" />
+                    <span style="font-size: 0.58rem; color: #64748b;">(0 = full arena)</span>
+                  </div>
+                </div>
+                <div>
+                  ${this.renderInputSlot(b.id, "recenterTrigger", b.recenterTrigger, "Recenter Cursor Button (Optional)")}
+                </div>
+              </div>
+              <div style="font-size: 0.60rem; color: #94a3b8; line-height: 1.35;">
+                Tip: With <strong>Stick to Player</strong>, clicking the game view engages virtual mouse movement so your aim cursor moves with your character (press <strong>Esc</strong> to release pointer lock). Telekinesis <em>Locked Object Anchor = Inherit</em> automatically follows this setting.
+              </div>
+            </div>
+          `;
+        }
 
         return `
           <div style="display: flex; flex-direction: column; gap: 10px;">
@@ -3290,6 +3355,7 @@ export class ControlsInspector {
                   <option value="whenHoldingButton" ${b.activationMode === "whenHoldingButton" ? "selected" : ""}>✋ Hold Button to Control Cursor</option>
                   <option value="toggleButton" ${b.activationMode === "toggleButton" ? "selected" : ""}>🔄 Toggle Cursor Mode</option>
                   <option value="whenAiming" ${b.activationMode === "whenAiming" ? "selected" : ""}>🎯 When Aiming / Throwing / Laser</option>
+                  <option value="whenTelekinesis" ${b.activationMode === "whenTelekinesis" ? "selected" : ""}>🔮 When Using Telekinesis</option>
                   ${b.stick === "leftStick" ? `<option value="cursorWhenIdle" ${b.activationMode === "cursorWhenIdle" ? "selected" : ""}>🕹️ Active When Stopped</option>` : ""}
                   <option value="never" ${b.activationMode === "never" ? "selected" : ""}>🚫 Disabled</option>
                 </select>
@@ -3658,7 +3724,7 @@ export class ControlsInspector {
               <option value="walkSprint">+ Walk & Sprint (Movement & Speed)</option>
               <option value="rollMovement">+ Roll Movement & Brake (Spin & Torque)</option>
               <option value="locomotionStance">+ Locomotion Stance Switcher (Walk, Roll, Fly)</option>
-              <option value="cursor">+ Game Cursor / Reticle (Right Stick / Stick Cursor)</option>
+              <option value="cursor">+ Game Cursor / Reticle (Mouse / Stick Cursor)</option>
               <option value="jump">+ Jump (Vertical Leap)</option>
               <option value="flight">+ Flight & Glide (Ascend, Descend, Toggle)</option>
               <option value="telekinesis">+ Telekinesis (Object Control Mode, Grab, Fling)</option>
@@ -4790,6 +4856,7 @@ export class ControlsInspector {
               releaseTrigger: { code: null, requireCleanPress: true },
               flingTrigger: { code: null, requireCleanPress: true },
               faceHeldObject: true,
+              frozenObjectAnchor: "inherit",
               elevationMode: "manualDrag",
               floatHeight: 1.5,
               floatActivationMode: "toggle",
@@ -4804,6 +4871,7 @@ export class ControlsInspector {
               releaseTrigger: { code: null, requireCleanPress: true },
               flingTrigger: { code: null, requireCleanPress: true },
               faceHeldObject: true,
+              frozenObjectAnchor: "player",
               elevationMode: "manualDrag",
               floatHeight: 1.5,
               floatActivationMode: "toggle",
@@ -4836,6 +4904,7 @@ export class ControlsInspector {
               lockDistanceToMax: false,
               anchorMode: "player",
               followCharacter: true,
+              mouseSensitivity: 1.0,
               speedBoostEnabled: true,
               speedBoostThreshold: 0.8,
               speedBoostMultiplier: 2.0,
@@ -5361,6 +5430,20 @@ export class ControlsInspector {
         });
       });
 
+      // Telekinesis frozen object anchor mode (Throw / Shoot / Elevation lock)
+      root.querySelectorAll(".block-tk-frozen-anchor").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as TelekinesisControlBlock;
+          if (block) {
+            const val = (e.target as HTMLSelectElement).value;
+            block.frozenObjectAnchor = val === "player" || val === "screen" ? val : "inherit";
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
       // Laser aim mode
       root.querySelectorAll(".block-laser-aim-mode").forEach((sel) => {
         sel.addEventListener("change", (e) => {
@@ -5725,6 +5808,23 @@ export class ControlsInspector {
         inp.addEventListener("change", updateSpeed);
       });
 
+      root.querySelectorAll(".block-cursor-mouse-sensitivity").forEach((inp) => {
+        const updateSens = (e: Event) => {
+          const bId = (inp as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            const val = parseFloat((e.target as HTMLInputElement).value);
+            if (!isNaN(val)) {
+              block.mouseSensitivity = Math.max(0.1, Math.min(5.0, val));
+              ControlsInspector.syncLiveWorkingSchema();
+              if (e.type === "change") refreshInheritanceUi(bId);
+            }
+          }
+        };
+        inp.addEventListener("input", updateSens);
+        inp.addEventListener("change", updateSens);
+      });
+
       root.querySelectorAll(".block-cursor-max-dist").forEach((inp) => {
         const updateMaxDist = (e: Event) => {
           const bId = (inp as HTMLElement).dataset.blockId;
@@ -5752,7 +5852,11 @@ export class ControlsInspector {
             block.anchorMode = val;
             block.followCharacter = val === "player";
             ControlsInspector.syncLiveWorkingSchema();
-            refreshInheritanceUi(bId);
+            if (this.activeTab !== "gamepad") {
+              this.renderActiveView();
+            } else {
+              refreshInheritanceUi(bId);
+            }
           }
         });
       });

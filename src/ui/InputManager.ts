@@ -255,10 +255,61 @@ export class InputManager {
   public rawDragDy: number = 0;
   public rawDragConsumer?: ((dx: number, dy: number) => void) | null = null;
   public isTelekineticObjectControl: boolean = false;
-  private telekineticVirtualMouseActive: boolean = false;
+  public telekineticVirtualMouseActive: boolean = false;
   private telekineticLastRawClientX: number | null = null;
   private telekineticLastRawClientY: number | null = null;
   private telekineticSkipNextLockJump: boolean = false;
+  public wantsKeyboardPlayerCursorLock: boolean = false;
+  public keyboardPlayerCursorVirtualActive: boolean = false;
+  public keyboardCursorSensitivity: number = 1.0;
+
+  public setKeyboardPlayerCursorMode(active: boolean, sensitivity: number = 1.0): void {
+    this.wantsKeyboardPlayerCursorLock = active;
+    this.keyboardCursorSensitivity = Math.max(0.1, Math.min(5.0, Number.isFinite(sensitivity) ? sensitivity : 1.0));
+    const canEngage = active && this.hasGameViewFocus && !this.isKeyboardSuspended && !this.devPanel?.isEditMode;
+    if (canEngage) {
+      if (!this.keyboardPlayerCursorVirtualActive) {
+        this.keyboardPlayerCursorVirtualActive = true;
+        this.telekineticSkipNextLockJump = false;
+        this.telekineticLastRawClientX = this.lastClientX;
+        this.telekineticLastRawClientY = this.lastClientY;
+        this.isAwaitingUnlock = false;
+        if (this.unlockTimeoutId) {
+          clearTimeout(this.unlockTimeoutId);
+          this.unlockTimeoutId = null;
+        }
+        this.hideCursor();
+        this.requestPointerLock();
+        if (typeof document !== "undefined") {
+          document.body.classList.add("pointer-locked");
+          this.canvas?.classList.add("pointer-locked");
+        }
+      }
+    } else if (this.keyboardPlayerCursorVirtualActive) {
+      this.keyboardPlayerCursorVirtualActive = false;
+      if (!this.telekineticVirtualMouseActive && !this.isRawDragging && !this.lockedAimPos) {
+        this.recordedMousePos = { x: this.actualMousePos.x, y: this.actualMousePos.y };
+        this.syncClientPosFromWorldPos(this.recordedMousePos);
+        const wasLocked = Boolean(this.isPointerLocked || (typeof document !== "undefined" && document.pointerLockElement));
+        if (wasLocked) {
+          this.isAwaitingUnlock = true;
+          this.exitPointerLock();
+          if (this.unlockTimeoutId) clearTimeout(this.unlockTimeoutId);
+          this.unlockTimeoutId = window.setTimeout(() => {
+            if (this.isAwaitingUnlock) {
+              this.completeUnlock();
+            }
+          }, 80);
+        } else {
+          this.unhideCursor();
+          if (typeof document !== "undefined") {
+            document.body.classList.remove("pointer-locked");
+            this.canvas?.classList.remove("pointer-locked");
+          }
+        }
+      }
+    }
+  }
 
   public beginTelekineticObjectControl(anchorWorldPos: { x: number; y: number }): void {
     this.isTelekineticObjectControl = true;
@@ -302,6 +353,12 @@ export class InputManager {
       this.actualMousePos.y = restoreWorldPos.y;
       // Keep screen coordinates synced to restoreWorldPos so moving the camera keeps the cursor pinned to screen position
       this.syncClientPosFromWorldPos(restoreWorldPos);
+    }
+
+    if (this.keyboardPlayerCursorVirtualActive) {
+      this.telekineticLastRawClientX = this.lastClientX;
+      this.telekineticLastRawClientY = this.lastClientY;
+      return;
     }
 
     const wasLocked = Boolean(this.isPointerLocked || (typeof document !== "undefined" && document.pointerLockElement));
@@ -459,6 +516,7 @@ export class InputManager {
     if (typeof (e as any).getModifierState !== "function") return;
     const isVirtualOrLockedMouseMove = fromMouseMove && (
       this.telekineticVirtualMouseActive ||
+      this.keyboardPlayerCursorVirtualActive ||
       Boolean(this.lockedAimPos) ||
       this.isAwaitingUnlock ||
       (typeof document !== "undefined" && Boolean(document.pointerLockElement))
@@ -853,7 +911,7 @@ export class InputManager {
         this.canvas.style.cursor = "grabbing";
         return;
       }
-      if (this.telekineticVirtualMouseActive) {
+      if (this.telekineticVirtualMouseActive || this.keyboardPlayerCursorVirtualActive) {
         if (this.isKeyboardSuspended) {
           return;
         }
@@ -883,10 +941,13 @@ export class InputManager {
         const scaleX = rect.width > 0 ? this.canvas.width / rect.width : 1;
         const scaleY = rect.height > 0 ? this.canvas.height / rect.height : 1;
         const ppu = Math.max(1, this.pixelsPerUnit);
+        const sens = (!this.telekineticVirtualMouseActive && this.keyboardPlayerCursorVirtualActive)
+          ? this.keyboardCursorSensitivity
+          : 1.0;
         const nextPos = this.clampWorldPosToView(
           {
-            x: this.actualMousePos.x + (movementDx * scaleX) / ppu,
-            y: this.actualMousePos.y + (movementDy * scaleY) / ppu,
+            x: this.actualMousePos.x + (movementDx * scaleX * sens) / ppu,
+            y: this.actualMousePos.y + (movementDy * scaleY * sens) / ppu,
           },
           this.keyboardViewport,
           10
@@ -972,11 +1033,25 @@ export class InputManager {
 
     document.addEventListener("pointerlockchange", () => {
       this.isPointerLocked = (document.pointerLockElement === this.canvas);
-      if (this.telekineticVirtualMouseActive) {
+      if (this.telekineticVirtualMouseActive || this.keyboardPlayerCursorVirtualActive) {
         // Absorb Chromium's single center-snap mousemove event emitted right on lock/unlock transition
         this.telekineticSkipNextLockJump = true;
         this.telekineticLastRawClientX = null;
         this.telekineticLastRawClientY = null;
+      }
+      if (
+        !this.isPointerLocked &&
+        this.keyboardPlayerCursorVirtualActive &&
+        !this.telekineticVirtualMouseActive &&
+        !this.isRawDragging &&
+        !this.isAwaitingUnlock
+      ) {
+        // User pressed Escape to release pointer lock: suspend game focus cleanly
+        this.keyboardPlayerCursorVirtualActive = false;
+        this.hasGameViewFocus = false;
+        this.isKeyboardSuspended = true;
+        this.unhideCursor();
+        this.updateCanvasCursorClass();
       }
       if (this.isRawDragging || this.lockedAimPos) {
         // Absorb Chromium's single center-snap mousemove event emitted right on lock/unlock transition
@@ -994,7 +1069,7 @@ export class InputManager {
 
     document.addEventListener("pointerlockerror", () => {
       this.isPointerLocked = false;
-      if (this.telekineticVirtualMouseActive) {
+      if (this.telekineticVirtualMouseActive || this.keyboardPlayerCursorVirtualActive) {
         // Virtual reticle continues seamlessly via raw clientX/Y deltas even if pointer lock is denied
         return;
       }
@@ -1012,7 +1087,7 @@ export class InputManager {
       const isEditMode = Boolean(this.devPanel?.isEditMode);
 
       if (!isEditMode && !gameRunning) {
-        if (!this.telekineticVirtualMouseActive) {
+        if (!this.telekineticVirtualMouseActive && !this.keyboardPlayerCursorVirtualActive) {
           this.updateMousePos(e);
         }
         return;
@@ -1025,8 +1100,11 @@ export class InputManager {
         this.isKeyboardSuspended = false;
         this.updateCanvasCursorClass();
 
-        if (!this.telekineticVirtualMouseActive) {
+        if (!this.telekineticVirtualMouseActive && !this.keyboardPlayerCursorVirtualActive) {
           this.updateMousePos(e);
+        }
+        if (this.wantsKeyboardPlayerCursorLock && !this.keyboardPlayerCursorVirtualActive) {
+          this.setKeyboardPlayerCursorMode(true, this.keyboardCursorSensitivity);
         }
 
         // On-demand join if keyboard player is not yet active (only when game is running & clicked inside game view)
@@ -1051,7 +1129,7 @@ export class InputManager {
           this.onEditPanStart?.();
           return;
         }
-        if (!this.telekineticVirtualMouseActive) {
+        if (!this.telekineticVirtualMouseActive && !this.keyboardPlayerCursorVirtualActive) {
           this.updateMousePos(e);
         }
       }
@@ -1314,7 +1392,7 @@ export class InputManager {
         this.recomputeGamepadAimPos(slotIndex);
       }
     }
-    if (this.telekineticVirtualMouseActive) {
+    if (this.telekineticVirtualMouseActive || this.keyboardPlayerCursorVirtualActive) {
       this.clampWorldPosToView(this.actualMousePos, vp, 10);
       this.mousePos.x = this.actualMousePos.x;
       this.mousePos.y = this.actualMousePos.y;

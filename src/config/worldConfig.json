@@ -27316,7 +27316,8 @@
               "faceHeldObject": true,
               "elevationMode": "fixedSurfaceOffset",
               "floatHeight": 1.5,
-              "floatActivationMode": "hold"
+              "floatActivationMode": "hold",
+              "frozenObjectAnchor": "player"
             }
           ]
         },
@@ -27677,7 +27678,8 @@
               "floatActivationMode": "hold",
               "aimInputModeOverride": "cursor",
               "objectAimModeOverride": "inherit",
-              "cursorPresetId": "cursor_precision"
+              "cursorPresetId": "cursor_precision",
+              "frozenObjectAnchor": "inherit"
             }
           ],
           "hasCursorBlockMigrated": true

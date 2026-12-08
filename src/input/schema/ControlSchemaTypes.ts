@@ -528,12 +528,13 @@ export interface CursorControlBlock extends ControlBlockBase {
   type: "cursor";
   stick?: "rightStick" | "leftStick" | "none"; // Default "rightStick"
   controlMode?: "freeCursor" | "aroundCharacter"; // "freeCursor": velocity-driven cursor across arena; "aroundCharacter": radial offset around character
-  activationMode?: "always" | "whenHoldingButton" | "toggleButton" | "whenAiming" | "cursorWhenIdle" | "never"; // Default "always"
+  activationMode?: "always" | "whenHoldingButton" | "toggleButton" | "whenAiming" | "whenTelekinesis" | "cursorWhenIdle" | "never"; // Default "always"
   defaultAimMode?: ControllerAimInputMode; // Default "rawVector": controller starts in raw vector mode vs cursor mode
   modeToggleTrigger?: BlockInputSlot; // Trigger that manually toggles between cursor mode and raw vector mode (Default: GamepadRS)
   activationTrigger?: BlockInputSlot; // Optional trigger for "whenHoldingButton" or "toggleButton"
   recenterTrigger?: BlockInputSlot;   // Optional trigger to snap cursor back in front of character (e.g. GamepadRS)
   cursorSpeed?: number;        // World units/sec in freeCursor mode (default 17)
+  mouseSensitivity?: number;   // Mouse movement multiplier on Keyboard & Mouse when virtual cursor is active (default 1.0)
   maxDistance?: number;        // Optional clamp radius around character (0 = full arena in freeCursor; default 6.0 in aroundCharacter)
   lockDistanceToMax?: boolean; // In aroundCharacter mode, lock cursor distance to maxDistance instead of scaling with stick deflection
   anchorMode?: StickCursorAnchorMode; // "screen" (default, stick to screen) or "player" (stick to player relative offset)
@@ -591,6 +592,7 @@ export interface TelekinesisControlBlock extends ControlBlockBase {
   releaseTrigger?: BlockInputSlot;       // Optional dedicated release trigger (falls back to Item Interaction drop when empty)
   flingTrigger?: BlockInputSlot;         // Optional dedicated quick fling trigger (falls back to Throwing block when empty)
   faceHeldObject?: boolean;              // Default true: automatically face the floating object while holding it
+  frozenObjectAnchor?: "inherit" | "player" | "screen"; // Anchor mode for frozen floating object when preparing throw, shooting gun, or locking elevation
   elevationMode?: "manualDrag" | "fixedSurfaceOffset"; // Default "manualDrag": hold + vertical drag; "fixedSurfaceOffset": toggle/hold floating at fixed height above highest surface below
   floatHeight?: number;                                // Default 1.5 (world units): target height above highest surface below when floating in fixedSurfaceOffset mode
   floatActivationMode?: "toggle" | "hold";             // Default "toggle": press to toggle floating on/off; "hold": float only while button held

@@ -616,7 +616,7 @@ export class TelekinesisCapability {
 
     // Desired 2D cursor goal clamped within telekinesisReach around the character (without stability wave so power cost stays constant)
     const effectiveHoldGoal =
-      (char.isTelekineticObjectControl || char.isTelekineticElevationControl) && char.telekineticFrozenPos
+      (char.isTelekineticObjectControl || char.isTelekineticElevationControl || Boolean((char as any).isHoldingTkGunFire)) && char.telekineticFrozenPos
         ? char.telekineticFrozenPos
         : aimTargetPos;
     let goalX = effectiveHoldGoal ? effectiveHoldGoal.x : char.position.x + Math.cos(char.facingAngle) * Math.min(2.2, reach * 0.6);
