@@ -969,9 +969,9 @@ async function bootstrap(): Promise<void> {
               gameLoop.currentTick
             );
           }
-          targetChar.dieAndRespawn(arena);
+          targetChar.dieAndRespawn(arena, undefined, 0);
         } else {
-          targetChar.dieAndRespawn(arena);
+          targetChar.dieAndRespawn(arena, undefined, 0);
         }
       },
     });

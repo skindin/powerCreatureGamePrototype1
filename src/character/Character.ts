@@ -1329,7 +1329,11 @@ export class Character extends GameObject {
   /**
    * Primary entry point for dying and respawning.
    */
-  public dieAndRespawn(_arena?: Arena, explicitPos?: { x: number; y: number; z?: number }): void {
+  public dieAndRespawn(
+    _arena?: Arena,
+    explicitPos?: { x: number; y: number; z?: number },
+    modalDelayMs: number = 1200
+  ): void {
     if (this.isDying) return;
 
     this.releaseAllGrabs(_arena);
@@ -1413,7 +1417,7 @@ export class Character extends GameObject {
       const persistentColor = this.playerColor || this.color;
       const persistentName = this.name;
       const persistentHasCustomName = this.hasCustomName;
-      setTimeout(async () => {
+      const openSelectModal = async () => {
         try {
           const { CharacterSelectModal } = await import("../ui/CharacterSelectModal.js");
           const { prefabManager } = await import("../engine/prefab/PrefabManager.js");
@@ -1485,7 +1489,12 @@ export class Character extends GameObject {
             this.performRespawn(_arena, explicitPos);
           }
         }
-      }, 1200);
+      };
+      if (modalDelayMs <= 0) {
+        void openSelectModal();
+      } else {
+        setTimeout(openSelectModal, modalDelayMs);
+      }
       return;
     }
 
