@@ -13,6 +13,7 @@ export interface ControlMapOpenOptions {
   device: BlockDeviceChannel;
   playerNumber: number;
   playerColor?: string;
+  gamepadSlotIndex?: number | null;
 }
 
 interface BindingEntry {
@@ -31,6 +32,10 @@ interface ActiveControlMap {
   headerTitleEl: HTMLElement;
   lastRect: PlayerViewportRect | null;
   lastSig: string;
+  openedAt: number;
+  targetGamepadIndex: number | null;
+  awaitingCancelRelease: boolean;
+  prevCancelPressed: boolean;
 }
 
 function escapeSvg(str: string): string {
@@ -980,6 +985,7 @@ function buildKeyboardMouseSvg(items: ControlLegendItem[]): string {
 export class ControlMapOverlay {
   private static instance: ControlMapOverlay | null = null;
   private activeMaps: Map<string, ActiveControlMap> = new Map();
+  private cancelSuppressUntilBySlot: Map<number, number> = new Map();
   private rafId: number | null = null;
   private escListener: ((e: KeyboardEvent) => void) | null = null;
 
@@ -993,6 +999,50 @@ export class ControlMapOverlay {
   public isOpen(playerId?: string): boolean {
     if (playerId) return this.activeMaps.has(playerId);
     return this.activeMaps.size > 0;
+  }
+
+  /**
+   * Returns true while B (button 1) on `slotIndex` should be suppressed from gameplay
+   * because the controller Control Map is open (or was just dismissed with B).
+   */
+  public isSuppressingCancelButton(slotIndex: number): boolean {
+    for (const entry of this.activeMaps.values()) {
+      if (entry.options.device !== "gamepad") continue;
+      if (entry.targetGamepadIndex === null || entry.targetGamepadIndex === slotIndex) {
+        return true;
+      }
+    }
+    const until = this.cancelSuppressUntilBySlot.get(slotIndex) ?? 0;
+    return performance.now() < until;
+  }
+
+  private resolveTargetGamepadSlot(options: ControlMapOpenOptions): number | null {
+    if (typeof options.gamepadSlotIndex === "number" && options.gamepadSlotIndex >= 0) {
+      return options.gamepadSlotIndex;
+    }
+    const m = /^gamepad-(\d+)$/.exec(options.playerId || "");
+    if (m) return parseInt(m[1], 10);
+    return null;
+  }
+
+  private isGamepadCancelPressed(targetSlot: number | null): boolean {
+    if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") {
+      return false;
+    }
+    const gps = navigator.getGamepads();
+    const check = (gp: Gamepad | null | undefined): boolean => {
+      if (!gp || !gp.connected) return false;
+      const b1 = gp.buttons[1];
+      if (!b1) return false;
+      return typeof b1 === "object" ? b1.pressed || b1.value > 0.35 : (b1 as unknown as number) > 0.35;
+    };
+    if (targetSlot !== null) {
+      return check(gps[targetSlot]);
+    }
+    for (let i = 0; i < gps.length; i++) {
+      if (check(gps[i])) return true;
+    }
+    return false;
   }
 
   public toggle(options: ControlMapOpenOptions): boolean {
@@ -1025,7 +1075,7 @@ export class ControlMapOverlay {
     const accent = options.playerColor || "#38bdf8";
     const dismissHint =
       options.device === "gamepad"
-        ? "Press <b>⧉ View</b> to close"
+        ? "Press <b>⧉ View</b> or <b>B</b> to close"
         : "Press <b>Tab</b> or <b>Esc</b> to close";
     const deviceLabel = options.device === "gamepad" ? "🎮 Controller" : "⌨️ Keyboard & Mouse";
 
@@ -1059,6 +1109,10 @@ export class ControlMapOverlay {
 
     wrapper.appendChild(rootEl);
 
+    const targetGamepadIndex = options.device === "gamepad" ? this.resolveTargetGamepadSlot(options) : null;
+    const initiallyHeldCancel =
+      options.device === "gamepad" ? this.isGamepadCancelPressed(targetGamepadIndex) : false;
+
     const entry: ActiveControlMap = {
       options,
       rootEl,
@@ -1066,6 +1120,10 @@ export class ControlMapOverlay {
       headerTitleEl: rootEl.querySelector(".cm-title") as HTMLElement,
       lastRect: null,
       lastSig: "",
+      openedAt: performance.now(),
+      targetGamepadIndex,
+      awaitingCancelRelease: initiallyHeldCancel,
+      prevCancelPressed: initiallyHeldCancel,
     };
     this.activeMaps.set(options.playerId, entry);
 
@@ -1154,11 +1212,41 @@ export class ControlMapOverlay {
           this.rafId = null;
           return;
         }
-        for (const entry of this.activeMaps.values()) {
+        const now = performance.now();
+        for (const [pid, entry] of Array.from(this.activeMaps.entries())) {
           this.syncOverlayRect(entry);
           this.renderMapContent(entry, false);
+
+          // Controller B (button 1) closes this player's controller Control Map on rising edge
+          if (entry.options.device === "gamepad") {
+            const cancelDown = this.isGamepadCancelPressed(entry.targetGamepadIndex);
+            if (entry.awaitingCancelRelease) {
+              if (!cancelDown) entry.awaitingCancelRelease = false;
+              entry.prevCancelPressed = cancelDown;
+            } else {
+              const cleanCancelEdge =
+                cancelDown && !entry.prevCancelPressed && now - entry.openedAt >= 150;
+              entry.prevCancelPressed = cancelDown;
+              if (cleanCancelEdge) {
+                const suppressUntil = now + 220;
+                if (entry.targetGamepadIndex !== null) {
+                  this.cancelSuppressUntilBySlot.set(entry.targetGamepadIndex, suppressUntil);
+                } else {
+                  for (let s = 0; s < 4; s++) {
+                    this.cancelSuppressUntilBySlot.set(s, suppressUntil);
+                  }
+                }
+                this.close(pid);
+                continue;
+              }
+            }
+          }
         }
-        this.rafId = window.requestAnimationFrame(tick);
+        if (this.activeMaps.size > 0) {
+          this.rafId = window.requestAnimationFrame(tick);
+        } else {
+          this.rafId = null;
+        }
       };
       this.rafId = window.requestAnimationFrame(tick);
     }

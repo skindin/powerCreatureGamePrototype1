@@ -934,6 +934,8 @@ async function bootstrap(): Promise<void> {
   // Controller Menu / Burger button (button 9) quick menu for Online/Local switching & Respawn
   inputManager.isControllerMenuBlockingInput = () =>
     ControllerQuickMenu.getInstance().isSuppressingGameplayInput();
+  inputManager.isGamepadCancelSuppressed = (slotIndex: number) =>
+    ControlMapOverlay.getInstance().isSuppressingCancelButton(slotIndex);
   inputManager.onGamepadMenuPressed = (slotIndex: number) => {
     const quickMenu = ControllerQuickMenu.getInstance();
     if (CharacterSelectModal.getInstance().isOpenForGamepad(slotIndex)) return;
@@ -1001,6 +1003,7 @@ async function bootstrap(): Promise<void> {
       device: "gamepad",
       playerNumber: targetEntry?.playerNumber ?? targetChar.playerNumber ?? 1,
       playerColor: targetEntry?.color ?? targetChar.playerColor ?? targetChar.color,
+      gamepadSlotIndex: slotIndex,
     });
   };
 

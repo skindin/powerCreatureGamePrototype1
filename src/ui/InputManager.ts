@@ -176,6 +176,7 @@ export class InputManager {
   public onGamepadMenuPressed?: (slotIndex: number) => void;
   public onGamepadControlMapPressed?: (slotIndex: number) => void;
   public isControllerMenuBlockingInput?: () => boolean;
+  public isGamepadCancelSuppressed?: (slotIndex: number) => boolean;
   private prevMenuButtons: Map<number, boolean> = new Map();
   private prevSelectButtons: Map<number, boolean> = new Map();
 
@@ -1865,6 +1866,10 @@ export class InputManager {
       slot.prevButtons = slot.buttons ? [...slot.buttons] : [];
       slot.buttons = gp.buttons.map((b) => (typeof b === "object" ? b.pressed || b.value > 0.3 : (b as unknown as number) > 0.3));
       slot.buttonValues = gp.buttons.map((b) => (typeof b === "object" ? (typeof b.value === "number" ? b.value : (b.pressed ? 1.0 : 0.0)) : (typeof b === "number" ? b : 0)));
+      if (this.isGamepadCancelSuppressed?.(i)) {
+        if (slot.buttons.length > 1) slot.buttons[1] = false;
+        if (slot.buttonValues.length > 1) slot.buttonValues[1] = 0;
+      }
       slot.aimStickVector = { x: rx, y: ry };
       const lMag = Math.hypot(lx, ly);
       const rMag = Math.hypot(rx, ry);
