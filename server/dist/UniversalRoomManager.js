@@ -6866,12 +6866,16 @@ class ThrowCapability {
           return;
         }
         char.isThrowCancelZone = false;
-        const mObj = Math.max(0.1, tkObj.hasMass ? tkObj.mass : 1);
+        const mObj = Math.max(0.2, tkObj.hasMass ? tkObj.mass : 1);
         const capWatts = char.telekinesisModule.getMaxPower(char.properties);
         const maxBurstJoules = Math.max(400, capWatts * 0.75);
         const eff = Math.max(0.01, char.energyPool ? char.energyPool.getMuscleEfficiency(char.properties) : 0.25);
         const availJoules = char.energyPool && !char.energyPool.infiniteEnergy ? Math.min(maxBurstJoules, char.energyPool.getCurrentEnergy(char.properties), char.energyPool.getCurrentStamina(char.properties)) : maxBurstJoules;
-        const maxTkSpeed = Math.sqrt(Math.max(0.1, 2 * availJoules * eff / mObj));
+        const maxEnergySpeed = Math.sqrt(Math.max(1, 2 * availJoules * eff / mObj));
+        const maxTkSpeed = Math.min(
+          Math.max(8, char.telekinesisModule.getMaxMoveSpeed(char.properties) * 1.45),
+          Math.max(4, maxEnergySpeed)
+        );
         const baseParams = {
           startX: tkObj.position.x,
           startY: tkObj.position.y,
