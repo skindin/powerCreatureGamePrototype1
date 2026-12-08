@@ -84,12 +84,12 @@ export class OnlineSessionManager {
 
     // Ensure prompt cleanup when closing the tab or navigating away
     window.addEventListener("beforeunload", () => {
-      if (this.client.status === "connected") {
+      if (this.client.status === "connected" || this.client.status === "connecting") {
         this.disconnect();
       }
     });
     window.addEventListener("pagehide", () => {
-      if (this.client.status === "connected") {
+      if (this.client.status === "connected" || this.client.status === "connecting") {
         this.disconnect();
       }
     });

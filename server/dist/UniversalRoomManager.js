@@ -36732,6 +36732,48 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     console.log(`🌐 [UniversalRoom] Hot-reloading world configuration (v${config.version})...`);
     this.currentWorldConfig = config;
     this.simulation.initializeFromConfig(config);
+    if (this.simulation.characters.has("player-1")) {
+      const p1 = this.simulation.characters.get("player-1");
+      p1 == null ? void 0 : p1.cleanupBeforeRemoval();
+      this.simulation.characters.delete("player-1");
+    }
+    this.sweepOrphanedCharacters();
+  }
+  /**
+   * Removes any character in `simulation.characters` that is no longer owned by an active client
+   * in `this.clients` (ignoring inert combat dummies).
+   */
+  sweepOrphanedCharacters() {
+    var _a;
+    const ownedServerCharIds = /* @__PURE__ */ new Set();
+    for (const client of this.clients.values()) {
+      for (const entry of client.characters.values()) {
+        ownedServerCharIds.add(entry.serverCharId);
+      }
+    }
+    const removedIds = [];
+    for (const [charId, char] of Array.from(this.simulation.characters.entries())) {
+      const isDummy = char.isDummy || ((_a = char.characterModule) == null ? void 0 : _a.role) === "dummy" || char.controllerType === "none" || charId === "dummy-1";
+      if (isDummy) continue;
+      if (!ownedServerCharIds.has(charId)) {
+        char.releaseAllGrabs(this.simulation.arena);
+        char.cleanupBeforeRemoval();
+        this.simulation.characters.delete(charId);
+        this.simulation.jitterBuffer.clear(charId);
+        this.simulation.latestClockSync.delete(charId);
+        this.simulation.clientAckedTicks.delete(charId);
+        this.simulation.removePlayerFromLeaderboard(charId);
+        removedIds.push(charId);
+      }
+    }
+    if (removedIds.length > 0) {
+      this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
+      console.warn(`🧹 [UniversalRoom] Swept orphaned server character(s): ${removedIds.join(", ")}`);
+      if (this.clients.size > 0) {
+        this.simulation.syncGrappleTransitions();
+        this.broadcastSnapshot();
+      }
+    }
   }
   static getInstance() {
     if (!_UniversalRoomManager.instance) {
@@ -36800,6 +36842,10 @@ const _UniversalRoomManager = class _UniversalRoomManager {
   evaluateClientConnections(now = Date.now()) {
     const cfg = this.connectionHealthConfig;
     for (const [clientId, client] of Array.from(this.clients.entries())) {
+      if (client.ws.readyState === WebSocket.CLOSING || client.ws.readyState === WebSocket.CLOSED) {
+        this.handleDisconnection(clientId);
+        continue;
+      }
       const silenceMs = now - client.lastSeen;
       const inFlightPingMs = client.pendingServerPingSentAt !== null ? Math.max(0, now - client.pendingServerPingSentAt) : 0;
       const measuredPingMs = client.smoothedPingMs || client.lastPingMs || 0;
@@ -36887,10 +36933,16 @@ const _UniversalRoomManager = class _UniversalRoomManager {
               serverSentAt: now
             })
           );
+          if (typeof client.ws.ping === "function") {
+            client.ws.ping();
+          }
         } catch (_) {
+          this.handleDisconnection(clientId);
+          continue;
         }
       }
     }
+    this.sweepOrphanedCharacters();
   }
   /**
    * Notifies a client that they are being removed due to a poor/dead connection,
@@ -36951,7 +37003,11 @@ const _UniversalRoomManager = class _UniversalRoomManager {
   broadcastSnapshot() {
     if (this.clients.size === 0) return;
     const worldSnapshot = this.simulation.getAuthoritativeWorldSnapshot();
-    for (const [clientId, client] of this.clients) {
+    for (const [clientId, client] of Array.from(this.clients.entries())) {
+      if (client.ws.readyState === WebSocket.CLOSING || client.ws.readyState === WebSocket.CLOSED) {
+        this.handleDisconnection(clientId);
+        continue;
+      }
       if (client.ws.readyState === WebSocket.OPEN) {
         try {
           if (client.ws.bufferedAmount > this.connectionHealthConfig.snapshotBackpressureLimitBytes) {
@@ -36975,7 +37031,8 @@ const _UniversalRoomManager = class _UniversalRoomManager {
           });
           client.ws.send(payload);
         } catch (err) {
-          console.warn(`[UniversalRoom] Failed to send snapshot to ${clientId}:`, err);
+          console.warn(`[UniversalRoom] Failed to send snapshot to ${clientId}, disconnecting:`, err);
+          this.handleDisconnection(clientId);
         }
       }
     }
@@ -37405,6 +37462,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     ws.on("message", (raw) => {
       var _a, _b, _c, _d, _e;
       try {
+        if (!this.clients.has(clientId)) return;
         client.lastSeen = Date.now();
         const text = raw.toString();
         const data = JSON.parse(text);
@@ -37435,7 +37493,8 @@ const _UniversalRoomManager = class _UniversalRoomManager {
             }
           } else {
             if (!client.characters.has("keyboard")) {
-              this.registerCharacter(client, "keyboard", data.name, data.spawnPos, data.prefabId);
+              const placeholderEntry = this.registerCharacter(client, "keyboard", data.name, data.spawnPos, data.prefabId);
+              placeholderEntry.isDefaultPlaceholder = true;
             } else if (data.name && typeof data.name === "string" && data.name.trim().length > 0) {
               const entry = client.characters.get("keyboard");
               if (!this.isReservedOrArchetypeName(data.name)) {
@@ -37824,19 +37883,29 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     const client = this.clients.get(clientId);
     if (!client) return;
     const removedCharIds = [];
+    const charIdsToRemove = /* @__PURE__ */ new Set();
     for (const entry of client.characters.values()) {
-      removedCharIds.push(entry.serverCharId);
-      const char = this.simulation.characters.get(entry.serverCharId);
+      charIdsToRemove.add(entry.serverCharId);
+    }
+    for (const existingId of this.simulation.characters.keys()) {
+      if (existingId === clientId || existingId.startsWith(`${clientId}:`)) {
+        charIdsToRemove.add(existingId);
+      }
+    }
+    for (const serverCharId of charIdsToRemove) {
+      removedCharIds.push(serverCharId);
+      const char = this.simulation.characters.get(serverCharId);
       if (char) {
         char.releaseAllGrabs(this.simulation.arena);
         char.cleanupBeforeRemoval();
-        this.simulation.characters.delete(entry.serverCharId);
+        this.simulation.characters.delete(serverCharId);
       }
-      this.simulation.jitterBuffer.clear(entry.serverCharId);
-      this.simulation.latestClockSync.delete(entry.serverCharId);
-      this.simulation.clientAckedTicks.delete(entry.serverCharId);
-      this.simulation.removePlayerFromLeaderboard(entry.serverCharId);
+      this.simulation.jitterBuffer.clear(serverCharId);
+      this.simulation.latestClockSync.delete(serverCharId);
+      this.simulation.clientAckedTicks.delete(serverCharId);
+      this.simulation.removePlayerFromLeaderboard(serverCharId);
     }
+    client.characters.clear();
     this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
     this.clients.delete(clientId);
     console.log(
