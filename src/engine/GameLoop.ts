@@ -607,8 +607,8 @@ export class GameLoop {
     );
     if (isRecentlyLaunchedByLocal) return true;
 
-    // Colliding remote characters are smoothly blended in updatePhysics(); avoid snapping them back on render
-    if (char.lastCollisionTime > 0 && nowMs - char.lastCollisionTime < 200) {
+    // Colliding remote characters are integrated & smoothly blended in updatePhysics(); avoid snapping them back on render
+    if (char.lastCollisionTime > 0 && nowMs - char.lastCollisionTime < 400) {
       return true;
     }
     return false;
@@ -771,15 +771,23 @@ export class GameLoop {
           rc.velocity.x = interp.vx;
           rc.velocity.y = interp.vy;
           if (rc.hasVerticalVelocity) rc.verticalVelocity = interp.vz;
-        } else if (nowPhys - rc.lastCollisionTime < 200) {
-          // Smoothly converge toward interpolated network state right after collision contact without fighting integrators
-          const alpha = Math.min(1.0, dt * 24.0);
-          rc.position.x += dx * alpha;
-          rc.position.y += dy * alpha;
-          rc.position.z += dz * alpha;
-          rc.velocity.x = interp.vx;
-          rc.velocity.y = interp.vy;
-          if (rc.hasVerticalVelocity) rc.verticalVelocity = interp.vz;
+        } else if (nowPhys - rc.lastCollisionTime < 400) {
+          // ACTIVE RECENT COLLISION (restored from clean-physics-baseline):
+          // The character was just pushed or struck! Integrate physics so the push impulse carries through
+          // instead of wiping velocity to 0 and pulling the player backward around the pusher.
+          rc.updatePosition(dt, this.arena);
+          const isInterpMoving = Math.hypot(interp.vx, interp.vy) > 0.1;
+          const blend = isInterpMoving ? 0.25 : 0.15;
+          rc.position.x += dx * blend;
+          rc.position.y += dy * blend;
+          rc.position.z += dz * blend;
+          if (isInterpMoving) {
+            rc.velocity.x += (interp.vx - rc.velocity.x) * blend;
+            rc.velocity.y += (interp.vy - rc.velocity.y) * blend;
+            if (rc.hasVerticalVelocity) {
+              rc.verticalVelocity += (interp.vz - rc.verticalVelocity) * blend;
+            }
+          }
         } else {
           // Normal state: follow interpolated network position smoothly in 3D (don't freeze vertical flight bob/ascent!)
           if (dist > 0.005 || Math.abs(dz) > 0.003) {

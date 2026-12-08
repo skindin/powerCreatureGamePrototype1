@@ -553,22 +553,17 @@ export class LocalPlayerNetReconciler {
         const timeSinceThrow = nowMs - ((localChar as any)._lastThrowRecoilTime ?? 0);
         const isRecoilingFromThrow =
           timeSinceThrow < 750 || (timeSinceThrow < 1500 && localSpeed > 0.15);
-        const rttMs = Math.max(0, client.pingMs ?? 0);
-        const settleMs = Math.max(280, Math.min(650, rttMs + 140));
         const timeSinceVoluntaryMove = nowMs - ((localChar as any)._lastVoluntaryMoveTime ?? 0);
-        const isCoastingFromMove =
-          !(localChar as any)._hasSettledAfterMove &&
-          !myServerState.isUnderKnockback &&
-          localSpeed > 0.15 &&
-          timeSinceVoluntaryMove < 600;
         const isRecentlyLocomoting =
           isLocomoting ||
           isRecoilingFromThrow ||
-          isCoastingFromMove ||
-          timeSinceVoluntaryMove < settleMs;
+          timeSinceVoluntaryMove < 220;
         const isBackgrounded =
           (typeof document !== "undefined" && document.hidden) ||
-          (nowMs - ((gameLoop as any).lastTime ?? nowMs) >= 100);
+          (nowMs - ((gameLoop as any).lastTime ?? nowMs) >= 35);
+        const hasRecentCollision =
+          Boolean(myServerState.isUnderKnockback) ||
+          (!isRecoilingFromThrow && localChar.lastCollisionTime > 0 && (nowMs - localChar.lastCollisionTime < 450));
 
         const dx = myServerState.x - localChar.position.x;
         const dy = myServerState.y - localChar.position.y;
@@ -672,7 +667,7 @@ export class LocalPlayerNetReconciler {
           }
           localChar.velocity.x = myServerState.vx ?? 0;
           localChar.velocity.y = myServerState.vy ?? 0;
-        } else if (!isRecentlyLocomoting && dist > 0.015) {
+        } else if (!isRecentlyLocomoting && dist > 0.005) {
           // Player is idle (not commanding movement): converge immediately toward authoritative position
           // when pushed/bumped externally (restoring clean-physics-baseline responsiveness).
           const isLaserOnWallTop = Boolean(
@@ -689,20 +684,15 @@ export class LocalPlayerNetReconciler {
           localChar.velocity.x = myServerState.vx ?? 0;
           localChar.velocity.y = myServerState.vy ?? 0;
         } else if (isRecentlyLocomoting) {
-          const isContactingRemoteChar = Array.from(gameLoop.playerManager?.remotePlayers?.values?.() ?? []).some((rc) => {
-            if (!rc || rc.isDying || rc === localChar) return false;
-            const touchR = (localChar.colliderRadius || 0.44) + (rc.colliderRadius || 0.44) + 0.55;
-            return Math.hypot(rc.position.x - localChar.position.x, rc.position.y - localChar.position.y) <= touchR;
-          });
           if (Boolean(myServerState.grappledBy) && dist > 0.2) {
             localChar.position.x += dx * 0.22;
             localChar.position.y += dy * 0.22;
-          } else if (Boolean(myServerState.isUnderKnockback) && !isRollingRecentBounce && dist > 0.15) {
-            localChar.position.x += dx * 0.15;
-            localChar.position.y += dy * 0.15;
-          } else if (isContactingRemoteChar && dist > 0.25) {
-            localChar.position.x += dx * 0.25;
-            localChar.position.y += dy * 0.25;
+          } else if (hasRecentCollision && !isRollingRecentBounce && dist > 0.04) {
+            // Actively colliding while moving (restored from clean-physics-baseline):
+            // blend toward authoritative server contact point so pushes align smoothly.
+            const blend = 0.35;
+            localChar.position.x += dx * blend;
+            localChar.position.y += dy * blend;
           }
         }
       }
