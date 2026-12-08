@@ -45,7 +45,8 @@ export class ObjectBallisticsReconciler {
     gameLoop: GameLoop,
     serverObjects: GhostEntityState[],
     localClientId?: string,
-    serverSeq?: number
+    serverSeq?: number,
+    pingMs?: number
   ): void {
     if (!gameLoop.enableAuthoritativeObjectSync) return;
     if (!serverObjects) return;
@@ -57,6 +58,17 @@ export class ObjectBallisticsReconciler {
     }
     if (serverSeq !== undefined) {
       gameLoop.lastAppliedObjectSeq = serverSeq;
+    }
+
+    const effectivePingMs = Math.max(0, pingMs ?? 0);
+    const rttSec = Math.min(0.22, effectivePingMs / 1000);
+    const oneWaySec = Math.min(0.12, rttSec * 0.5);
+    const localPlayerChars: Character[] = [];
+    for (const p of gameLoop.players.values()) {
+      localPlayerChars.push(p.character);
+    }
+    if (localPlayerChars.length === 0 && gameLoop.primaryCharacter) {
+      localPlayerChars.push(gameLoop.primaryCharacter);
     }
 
     let maxDrift = 0;
@@ -439,7 +451,7 @@ export class ObjectBallisticsReconciler {
         continue;
       }
 
-      // 5. Ballistic In-Flight Prediction for LOCAL player's throw (exact main branch 42f81da):
+      // 5. Ballistic In-Flight Prediction for LOCAL player's throw:
       const thrower = (localObj.originalThrower || localObj.lastThrower) as Character | null;
       const wasThrownByLocal = Boolean(thrower && isLocalChar(thrower));
       if (sObj.isGrounded) {
@@ -454,32 +466,94 @@ export class ObjectBallisticsReconciler {
         }
       }
 
-      // 6. Check physical distance to authoritative server position
-      const dx = sObj.x - localObj.position.x;
-      const dy = sObj.y - localObj.position.y;
-      const dz = sObj.z - localObj.position.z;
+      // 6. Latency-projected authoritative server position (non-overshooting, wall-safe):
+      // Locally thrown/pushed objects lag by ~RTT on the server snapshot; free-moving objects lag by ~RTT/2.
+      // Projecting along server velocity without overshooting past localObj removes landing/sliding jitter
+      // while keeping lateral drift, wall bounces, and collisions tightly locked to the server.
+      const localSpeed = Math.hypot(localObj.velocity.x, localObj.velocity.y);
+      const serverSpeed = Math.hypot(sObj.vx, sObj.vy);
+      const objR = localObj.hasCollider ? localObj.colliderRadius : 0.25;
+      let isLocalPushingNow = false;
+      for (const lc of localPlayerChars) {
+        if (lc.isDying || Math.abs(lc.position.z - localObj.position.z) > 1.2) continue;
+        const pDist = Math.hypot(lc.position.x - localObj.position.x, lc.position.y - localObj.position.y);
+        const contactDist = (lc.hasCollider ? lc.colliderRadius : 0.35) + objR;
+        if (pDist <= contactDist + 0.3 && Math.hypot(lc.velocity.x, lc.velocity.y) > 0.2) {
+          isLocalPushingNow = true;
+          break;
+        }
+      }
+
+      let targetX = sObj.x;
+      let targetY = sObj.y;
+      if (!sObj.isSleeping && serverSpeed > 0.05) {
+        const leadSec =
+          wasThrownByLocal || isLocalPushingNow
+            ? Math.min(0.20, rttSec + 0.016)
+            : oneWaySec;
+        if (leadSec > 0.001) {
+          const dirX = sObj.vx / serverSpeed;
+          const dirY = sObj.vy / serverSpeed;
+          const aheadAlongVel =
+            (localObj.position.x - sObj.x) * dirX + (localObj.position.y - sObj.y) * dirY;
+          const projDist = Math.max(0, Math.min(serverSpeed * leadSec, aheadAlongVel));
+          if (projDist > 0.001) {
+            const candX = Math.max(objR, Math.min(gameLoop.arena.width - objR, sObj.x + dirX * projDist));
+            const candY = Math.max(objR, Math.min(gameLoop.arena.height - objR, sObj.y + dirY * projDist));
+            let hitsWall = false;
+            if (sObj.z < gameLoop.arena.wallHeight - 0.05) {
+              for (const wall of gameLoop.arena.walls) {
+                if (sObj.z >= wall.wallHeight - 0.05) continue;
+                if (gameLoop.arena.testWallOverlap(candX, candY, objR, wall)) {
+                  hitsWall = true;
+                  break;
+                }
+              }
+            }
+            if (!hitsWall) {
+              targetX = candX;
+              targetY = candY;
+            }
+          }
+        }
+      }
+
+      // Avoid lifting a just-landed locally thrown object back into the air while the server snapshot
+      // is still finishing the last RTT of downward descent (still apply real upward bounces).
+      const isTrailingLandingDescent = Boolean(
+        wasThrownByLocal &&
+          !isLocalAirborne &&
+          !sObj.isGrounded &&
+          sObj.z > groundZ + 0.05 &&
+          (sObj.vz ?? 0) <= 0.2 &&
+          Math.hypot(targetX - localObj.position.x, targetY - localObj.position.y) < 1.5
+      );
+
+      const dx = targetX - localObj.position.x;
+      const dy = targetY - localObj.position.y;
+      const dz = isTrailingLandingDescent ? 0 : sObj.z - localObj.position.z;
       const dist = Math.hypot(dx, dy, dz);
       if (dist > maxDrift) maxDrift = dist;
 
-      const localSpeed = Math.hypot(localObj.velocity.x, localObj.velocity.y);
-      const serverSpeed = Math.hypot(sObj.vx, sObj.vy);
-
       // 7. Server Sleeping / Resting State Synchronization (exact main branch 42f81da):
       if (sObj.isSleeping) {
-        if (dist < 1.0 && localSpeed < 0.3) {
+        const rawDist = Math.hypot(sObj.x - localObj.position.x, sObj.y - localObj.position.y, sObj.z - localObj.position.z);
+        if (rawDist < 1.0 && localSpeed < 0.3) {
           localObj.position.x = sObj.x;
           localObj.position.y = sObj.y;
           localObj.position.z = sObj.z;
           this.syncRollOrientation(localObj, sObj);
           localObj.putToSleep();
+          localObj.originalThrower = null;
+          localObj.lastThrower = null;
           continue;
         }
       }
 
       // 8. Hard Teleport on Massive Divergence (> 3.0 units, exact main branch)
       if (dist > 3.0) {
-        localObj.position.x = sObj.x;
-        localObj.position.y = sObj.y;
+        localObj.position.x = targetX;
+        localObj.position.y = targetY;
         localObj.position.z = sObj.z;
         localObj.velocity.x = sObj.vx;
         localObj.velocity.y = sObj.vy;
@@ -506,14 +580,17 @@ export class ObjectBallisticsReconciler {
         continue;
       }
 
-      // 10. Smart Smooth Convergence (exact main branch 42f81da):
-      const blend = localSpeed > 0.2 ? 0.30 : 0.25;
+      // 10. Smart Smooth Convergence toward the latency-projected server target:
+      const isSmoothLocalSlide = (wasThrownByLocal || isLocalPushingNow) && !isLocalAirborne && dist < 0.3;
+      const blend = isSmoothLocalSlide ? 0.14 : (localSpeed > 0.2 ? 0.30 : 0.25);
       localObj.position.x += dx * blend;
       localObj.position.y += dy * blend;
-      localObj.position.z += dz * blend;
+      if (!isTrailingLandingDescent) {
+        localObj.position.z += dz * blend;
+      }
       localObj.velocity.x += (sObj.vx - localObj.velocity.x) * blend;
       localObj.velocity.y += (sObj.vy - localObj.velocity.y) * blend;
-      if (sObj.vz !== undefined) {
+      if (!isTrailingLandingDescent && sObj.vz !== undefined) {
         localObj.verticalVelocity += (sObj.vz - localObj.verticalVelocity) * blend;
       }
       if (

@@ -607,18 +607,69 @@ export class LocalPlayerNetReconciler {
               localChar.velocity.y += (myServerState.vy - localChar.velocity.y) * velBlend;
             }
           }
-        } else if (dist > 0.06) {
-          // Exact main-branch (42f81da) continuous local character reconciliation:
-          // Keeps localChar in the exact same server time phase as dynamic objects and remote players
-          // so pushes never desync by v * RTT at >35ms ping.
-          const blend = dist > 2.0 ? 1.0 : 0.35;
-          localChar.position.x += dx * blend;
-          localChar.position.y += dy * blend;
+        } else {
+          // Latency-compensated continuous reconciliation:
+          // myServerState echoes our own position from ~RTT ago (or ~RTT/2 for server knockback).
+          // Project myServerState forward along its own velocity — clamped so it never overshoots
+          // past localChar or into walls — so high-ping players never jitter backwards against their
+          // own movement while real pushes, blocks, and knockbacks still converge immediately.
           const serverVx = myServerState.vx ?? 0;
           const serverVy = myServerState.vy ?? 0;
-          if (Math.hypot(serverVx, serverVy) > localSpeed) {
-            localChar.velocity.x += (serverVx - localChar.velocity.x) * blend;
-            localChar.velocity.y += (serverVy - localChar.velocity.y) * blend;
+          const serverSpeed = Math.hypot(serverVx, serverVy);
+          const rawRttMs = Math.max(0, client.pingMs ?? 0);
+          const leadSec = myServerState.isUnderKnockback
+            ? Math.min(0.12, (rawRttMs * 0.5) / 1000)
+            : Math.min(0.25, (rawRttMs + 16) / 1000);
+
+          let targetX = myServerState.x;
+          let targetY = myServerState.y;
+          if (serverSpeed > 0.05 && leadSec > 0 && gameLoop.arena) {
+            const dirX = serverVx / serverSpeed;
+            const dirY = serverVy / serverSpeed;
+            const maxProjDist = serverSpeed * leadSec;
+            let projDist = maxProjDist;
+            if (!myServerState.isUnderKnockback) {
+              // Non-overshooting clamp: only remove forward lag along server velocity where
+              // localChar is actually ahead of myServerState.
+              const aheadAlongVel = (-dx) * dirX + (-dy) * dirY;
+              projDist = Math.max(0, Math.min(maxProjDist, aheadAlongVel));
+            }
+            if (projDist > 0.001) {
+              const r = localChar.hasCollider ? localChar.colliderRadius : 0.35;
+              const candX = Math.max(r, Math.min(gameLoop.arena.width - r, myServerState.x + dirX * projDist));
+              const candY = Math.max(r, Math.min(gameLoop.arena.height - r, myServerState.y + dirY * projDist));
+              let hitsWall = false;
+              const sZ = myServerState.z ?? localChar.position.z;
+              if (sZ < gameLoop.arena.wallHeight - 0.05) {
+                for (const wall of gameLoop.arena.walls) {
+                  if (sZ >= wall.wallHeight - 0.05) continue;
+                  if (gameLoop.arena.testWallOverlap(candX, candY, r, wall)) {
+                    hitsWall = true;
+                    break;
+                  }
+                }
+              }
+              if (!hitsWall) {
+                targetX = candX;
+                targetY = candY;
+              }
+            }
+          }
+
+          const effDx = targetX - localChar.position.x;
+          const effDy = targetY - localChar.position.y;
+          const effDist = Math.hypot(effDx, effDy);
+          const deadzone = myServerState.isUnderKnockback
+            ? 0.06
+            : Math.min(0.18, Math.max(0.06, serverSpeed * 0.02));
+          if (effDist > deadzone) {
+            const blend = effDist > 2.0 ? 1.0 : 0.25;
+            localChar.position.x += effDx * blend;
+            localChar.position.y += effDy * blend;
+            if (serverSpeed > localSpeed) {
+              localChar.velocity.x += (serverVx - localChar.velocity.x) * blend;
+              localChar.velocity.y += (serverVy - localChar.velocity.y) * blend;
+            }
           }
         }
       }

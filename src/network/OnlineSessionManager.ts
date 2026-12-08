@@ -1185,7 +1185,12 @@ export class OnlineSessionManager {
 
     // 4. Sync authoritative freebody objects
     if (Array.isArray(snapshot.objects)) {
-      this.gameLoop.syncAuthoritativeObjects(snapshot.objects, this.client.clientId || undefined, snapshot.seq);
+      this.gameLoop.syncAuthoritativeObjects(
+        snapshot.objects,
+        this.client.clientId || undefined,
+        snapshot.seq,
+        this.client.pingMs || 0
+      );
     }
 
     // 4b. Spawn replicated ballistic bullets fired by remote players
