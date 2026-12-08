@@ -760,11 +760,9 @@ export class GameLoop {
         const dy = interp.y - rc.position.y;
         const dz = interp.z - rc.position.z;
         const dist = Math.hypot(dx, dy);
-        const interpSpeed = Math.hypot(interp.vx, interp.vy);
-        const snapDist = Math.max(3.5, interpSpeed * 0.25);
 
-        if (dist > snapDist) {
-          // Large difference (teleport or initial join): snap directly
+        if (dist > 2.5) {
+          // Large difference (teleport or initial join): snap directly (matching main branch)
           rc.position.x = interp.x;
           rc.position.y = interp.y;
           rc.position.z = interp.z;
@@ -772,27 +770,21 @@ export class GameLoop {
           rc.velocity.y = interp.vy;
           if (rc.hasVerticalVelocity) rc.verticalVelocity = interp.vz;
         } else if (nowPhys - rc.lastCollisionTime < 400) {
-          // ACTIVE RECENT COLLISION:
-          // The remote character was just pushed or struck locally! Integrate local physics so
-          // the push impulse carries forward smoothly. Do NOT aggressively pull `rc` backward
-          // toward a stale stationary pre-push `interp` position (which sucks them around the
-          // pusher's circular collider back to their starting spot while 1 RTT is in flight).
+          // ACTIVE RECENT COLLISION (exact main branch behavior):
+          // Integrate physics so push impulse carries through while smoothly blending (0.25) toward
+          // the authoritative interpolated position so pushed players never diverge meters away.
           rc.updatePosition(dt, this.arena);
-          const isInterpMoving = Math.hypot(interp.vx, interp.vy) > 0.15;
+          const blend = 0.25;
+          rc.position.x += dx * blend;
+          rc.position.y += dy * blend;
+          rc.position.z += dz * blend;
+          const isInterpMoving = Math.hypot(interp.vx, interp.vy) > 0.1;
           if (isInterpMoving) {
-            const blend = 0.2;
-            rc.position.x += dx * blend;
-            rc.position.y += dy * blend;
-            rc.position.z += dz * blend;
             rc.velocity.x += (interp.vx - rc.velocity.x) * blend;
             rc.velocity.y += (interp.vy - rc.velocity.y) * blend;
             if (rc.hasVerticalVelocity) {
               rc.verticalVelocity += (interp.vz - rc.verticalVelocity) * blend;
             }
-          } else if (dist > 1.8) {
-            const softTether = 0.06;
-            rc.position.x += dx * softTether;
-            rc.position.y += dy * softTether;
           }
         } else {
           // Normal state: follow interpolated network position smoothly in 3D (don't freeze vertical flight bob/ascent!)

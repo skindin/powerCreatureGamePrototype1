@@ -303,20 +303,6 @@ export class ObjectBallisticsReconciler {
       const groundZ = localObj.supportingSurfaceHeight ?? 0;
       const isLocalAirborne = !localObj.isRestingOnSurface && localObj.position.z > groundZ + 0.05;
       const isServerAirborne = !sObj.isGrounded && sObj.z > groundZ + 0.05;
-      const localHorizSpeed = Math.hypot(localObj.velocity.x, localObj.velocity.y);
-      const isLocalPlayerPushing =
-        !localObj.isHeld &&
-        !sObj.isHeld &&
-        !isLocalAirborne &&
-        Array.from(gameLoop.players.values()).some((p) => {
-          const ch = p.character;
-          if (!ch || ch.isDying) return false;
-          const touchDist = (ch.colliderRadius || 0.44) + (localObj!.colliderRadius || 0.26) + 0.65;
-          const distToChar = Math.hypot(localObj!.position.x - ch.position.x, localObj!.position.y - ch.position.y);
-          const dzToChar = Math.abs((localObj!.position.z ?? 0) - (ch.position.z ?? 0));
-          const charSpeed = Math.hypot(ch.velocity.x, ch.velocity.y);
-          return distToChar <= touchDist && dzToChar <= 1.0 && (charSpeed > 0.1 || localHorizSpeed > 0.15);
-        });
 
       // 3b. Remote Telekinesis & Grapple Synchronization
       if (sObj.telekinesedBy && !matchesLocalPlayerRef(sObj.telekinesedBy)) {
@@ -408,22 +394,10 @@ export class ObjectBallisticsReconciler {
           localObj.isInFlight = false;
           continue;
         }
-      } else {
-        const isServerAirborneLaunch =
-          !sObj.isHeld &&
-          (Boolean(sObj.isInFlight) || isServerAirborne || (sObj.vz !== undefined && sObj.vz > 0.5));
-        const isRemoteGroundImpulseFromRest =
-          !sObj.isHeld &&
-          !isLocalPlayerPushing &&
-          Math.hypot(sObj.vx, sObj.vy) > 1.2 &&
-          localHorizSpeed < 0.25 &&
-          Math.hypot(sObj.x - localObj.position.x, sObj.y - localObj.position.y) > 0.2;
-        const isServerLaunched = isServerAirborneLaunch || isRemoteGroundImpulseFromRest;
-        if (
-          remoteHolder ||
-          (localObj.isHeld && localObj.heldBy && !isLocalChar(localObj.heldBy as Character)) ||
-          (isServerLaunched && !localObj.isInFlight && !wasHeldByMe)
-        ) {
+      } else if (
+        remoteHolder ||
+        (localObj.isHeld && localObj.heldBy && !isLocalChar(localObj.heldBy as Character))
+      ) {
           const prevHolder = (localObj.heldBy as Character) || remoteHolder;
           if (prevHolder && prevHolder.heldObject === localObj) {
             prevHolder.heldObject = null;
@@ -431,7 +405,8 @@ export class ObjectBallisticsReconciler {
           localObj.isHeld = false;
           localObj.heldBy = null;
 
-          // INSTANT THROW HAND-OFF (Zero Hesitation):
+          // INSTANT THROW HAND-OFF (Zero Hesitation — matching main branch):
+          // Only triggers when a remote player actually releases/throws a held object.
           localObj.position.x = sObj.x;
           localObj.position.y = sObj.y;
           localObj.position.z = sObj.z;
@@ -452,7 +427,6 @@ export class ObjectBallisticsReconciler {
           }
           this.syncRollOrientation(localObj, sObj);
           continue;
-        }
       }
 
       // 4. Client-Side Prediction for Thrown / Dropped / Released Objects by LOCAL player:
@@ -466,24 +440,18 @@ export class ObjectBallisticsReconciler {
         continue;
       }
 
-      // 5. Ballistic In-Flight & Landing Prediction for Dynamic Freebody Objects:
+      // 5. Ballistic In-Flight Prediction & Tight Ground Convergence (matching main branch):
       const horizDist = Math.hypot(sObj.x - localObj.position.x, sObj.y - localObj.position.y);
       const localSpeed = Math.hypot(localObj.velocity.x, localObj.velocity.y);
       const serverSpeed = Math.hypot(sObj.vx, sObj.vy);
 
-      // Only clear local airborne flight state when local object has also touched down;
-      // keep originalThrower intact through rollout until the server confirms sleep so
-      // Step 3 remote launch hand-off never snaps a locally thrown rolling object backward.
       if (sObj.isGrounded && !isLocalAirborne) {
         localObj.isInFlight = false;
       }
 
       // 5a. Resting / Sleeping State Synchronization:
       if (sObj.isSleeping) {
-        if (isLocalPlayerPushing && horizDist < 2.5) {
-          continue;
-        }
-        if (horizDist < 1.5 && localSpeed < 0.6) {
+        if (horizDist < 1.0 && localSpeed < 0.35) {
           localObj.position.x = sObj.x;
           localObj.position.y = sObj.y;
           localObj.position.z = sObj.z;
@@ -507,41 +475,30 @@ export class ObjectBallisticsReconciler {
         localObj.lastThrower = null;
       }
 
-      const inFlightMaxDist = wasHeldByMe ? 12.0 : 4.5;
-      const landingMaxDist = wasHeldByMe ? 8.0 : 3.0;
-      const rolloutMaxDist = wasHeldByMe ? 8.0 : 2.5;
-      const teleportMaxDist = wasHeldByMe ? 12.0 : 4.5;
-
-      // 5b. In-Flight State: Object is in ballistic flight on client or server.
-      // Never mutate localObj.position.z or localObj.verticalVelocity here: doing so kills
-      // real ground-bounce and bumpy-roll hop vertical impulses on the client, causing the
-      // client object to drag on ground friction and stop meters shorter than the server!
-      if ((localObj.isInFlight || isLocalAirborne) && !sObj.isSleeping) {
-        if (horizDist < inFlightMaxDist) {
-          continue;
-        }
+      // 5b. Airborne Local Throw Flight Prediction:
+      // Only skip reconciliation while the object is actively airborne in flight from a local throw
+      // and staying reasonably close to the server trajectory (never skip ground pushing/rolling!).
+      if (
+        wasHeldByMe &&
+        localObj.isInFlight &&
+        isLocalAirborne &&
+        !sObj.isSleeping &&
+        !sObj.isGrounded &&
+        horizDist < 2.5
+      ) {
+        continue;
       }
 
-      // 5c. Ground Landing Transition: Local has landed (or just bounced off ground with vz > 0),
-      // while server ghost is still trailing in the air. Skip reconciliation cleanly without
-      // clamping z or verticalVelocity so client bounces and bumpy-roll hops match the server!
-      if (!isLocalAirborne && isServerAirborne && !sObj.isSleeping && (wasHeldByMe || localObj.isInFlight)) {
-        if (horizDist < landingMaxDist) {
-          continue;
-        }
-      }
-
-      // 5d. Ground Rollout / Active Local Push:
-      // Both have landed and object is rolling out or being actively pushed by a local player.
+      // 5c. Ground Landing Transition: Local just touched down/bounced while server is still trailing in air.
+      // Never clamp z or vz here so real bounces and bumpy-roll hops aren't killed.
       if (
         !isLocalAirborne &&
-        !isServerAirborne &&
+        isServerAirborne &&
         !sObj.isSleeping &&
-        (isLocalPlayerPushing || localSpeed > 0.1 || (wasHeldByMe && serverSpeed > 0.05))
+        wasHeldByMe &&
+        horizDist < 2.0
       ) {
-        if (horizDist < rolloutMaxDist) {
-          continue;
-        }
+        continue;
       }
 
       // 6. Check physical distance to authoritative server position
@@ -551,8 +508,8 @@ export class ObjectBallisticsReconciler {
       const dist = Math.hypot(dx, dy, dz);
       if (dist > maxDrift) maxDrift = dist;
 
-      // 7. Hard Teleport on Massive Divergence
-      if (dist > teleportMaxDist) {
+      // 7. Hard Teleport on Massive Divergence (> 3.0 units, matching main branch)
+      if (dist > 3.0) {
         localObj.position.x = sObj.x;
         localObj.position.y = sObj.y;
         localObj.position.z = sObj.z;
@@ -581,24 +538,17 @@ export class ObjectBallisticsReconciler {
         continue;
       }
 
-      if (localObj.isInFlight || isLocalAirborne) {
-        continue;
-      }
-
-      // 9. Smart Smooth Convergence for stationary/pushed/diverged objects
-      const blend = localSpeed > 0.2 ? 0.3 : 0.25;
+      // 9. Smart Smooth Convergence on EVERY grounded/pushed/rolling snapshot (matching main branch):
+      // Keeps pushed & rolling objects tightly synchronized with the server counterpart so they
+      // never drift meters away and teleport back.
+      const blend = localSpeed > 0.2 ? 0.30 : 0.25;
       localObj.position.x += dx * blend;
       localObj.position.y += dy * blend;
+      localObj.position.z += dz * blend;
       localObj.velocity.x += (sObj.vx - localObj.velocity.x) * blend;
       localObj.velocity.y += (sObj.vy - localObj.velocity.y) * blend;
-
-      if (!isLocalAirborne && dz > 0 && sObj.z > groundZ + 0.05) {
-        localObj.position.z = groundZ;
-      } else {
-        localObj.position.z += dz * blend;
-        if (sObj.vz !== undefined) {
-          localObj.verticalVelocity += (sObj.vz - localObj.verticalVelocity) * blend;
-        }
+      if (sObj.vz !== undefined) {
+        localObj.verticalVelocity += (sObj.vz - localObj.verticalVelocity) * blend;
       }
       if (
         localObj.rollModule &&

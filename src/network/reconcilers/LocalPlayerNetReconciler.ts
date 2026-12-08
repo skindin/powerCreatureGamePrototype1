@@ -687,17 +687,17 @@ export class LocalPlayerNetReconciler {
           if (Boolean(myServerState.grappledBy) && dist > 0.2) {
             localChar.position.x += dx * 0.22;
             localChar.position.y += dy * 0.22;
-          } else if (hasRecentCollision && !isRollingRecentBounce && dist > 0.04) {
-            // Avoid rubberbanding an actively moving pusher backward toward a 1-RTT-lagged server
-            // position directly behind their travel direction; only correct large divergence,
-            // knockback, or lateral/forward contact corrections.
-            const velDotServerDelta = dx * localChar.velocity.x + dy * localChar.velocity.y;
-            const isServerSimplyBehindTravel =
-              !myServerState.isUnderKnockback && localSpeed > 0.3 && velDotServerDelta < 0 && dist < 1.2;
-            if (!isServerSimplyBehindTravel) {
-              const blend = myServerState.isUnderKnockback ? 0.35 : 0.2;
-              localChar.position.x += dx * blend;
-              localChar.position.y += dy * blend;
+          } else if (hasRecentCollision && !isRollingRecentBounce && dist > 0.06) {
+            // Exact main-branch collision convergence: smoothly align colliding characters
+            // with the authoritative server contact point and adopt higher server impulse velocity.
+            const blend = dist > 2.0 ? 1.0 : 0.35;
+            localChar.position.x += dx * blend;
+            localChar.position.y += dy * blend;
+            const serverVx = myServerState.vx ?? 0;
+            const serverVy = myServerState.vy ?? 0;
+            if (Math.hypot(serverVx, serverVy) > localSpeed) {
+              localChar.velocity.x += (serverVx - localChar.velocity.x) * blend;
+              localChar.velocity.y += (serverVy - localChar.velocity.y) * blend;
             }
           }
         }
