@@ -302,7 +302,6 @@ export class ObjectBallisticsReconciler {
 
       const groundZ = localObj.supportingSurfaceHeight ?? 0;
       const isLocalAirborne = !localObj.isRestingOnSurface && localObj.position.z > groundZ + 0.05;
-      const isServerAirborne = !sObj.isGrounded && sObj.z > groundZ + 0.05;
 
       // 3b. Remote Telekinesis & Grapple Synchronization
       if (sObj.telekinesedBy && !matchesLocalPlayerRef(sObj.telekinesedBy)) {
@@ -440,65 +439,19 @@ export class ObjectBallisticsReconciler {
         continue;
       }
 
-      // 5. Ballistic In-Flight Prediction & Tight Ground Convergence (matching main branch):
-      const horizDist = Math.hypot(sObj.x - localObj.position.x, sObj.y - localObj.position.y);
-      const localSpeed = Math.hypot(localObj.velocity.x, localObj.velocity.y);
-      const serverSpeed = Math.hypot(sObj.vx, sObj.vy);
-
-      if (sObj.isGrounded && !isLocalAirborne) {
-        localObj.isInFlight = false;
-      }
-
-      // 5a. Resting / Sleeping State Synchronization:
-      if (sObj.isSleeping) {
-        if (horizDist < 1.0 && localSpeed < 0.35) {
-          localObj.position.x = sObj.x;
-          localObj.position.y = sObj.y;
-          localObj.position.z = sObj.z;
-          localObj.velocity.x = 0;
-          localObj.velocity.y = 0;
-          localObj.verticalVelocity = 0;
-          if (localObj.rollModule) {
-            localObj.rollModule.angularVelocity.x = 0;
-            localObj.rollModule.angularVelocity.y = 0;
-            localObj.rollModule.angularVelocity.z = 0;
-          }
-          this.syncRollOrientation(localObj, sObj);
-          localObj.putToSleep();
-          localObj.isInFlight = false;
-          localObj.originalThrower = null;
-          localObj.lastThrower = null;
-          continue;
-        }
+      // 5. Ballistic In-Flight Prediction for LOCAL player's throw (exact main branch 42f81da):
+      const thrower = (localObj.originalThrower || localObj.lastThrower) as Character | null;
+      const wasThrownByLocal = Boolean(thrower && isLocalChar(thrower));
+      if (sObj.isGrounded) {
         localObj.isInFlight = false;
         localObj.originalThrower = null;
-        localObj.lastThrower = null;
       }
-
-      // 5b. Airborne Local Throw Flight Prediction:
-      // Only skip reconciliation while the object is actively airborne in flight from a local throw
-      // and staying reasonably close to the server trajectory (never skip ground pushing/rolling!).
-      if (
-        wasHeldByMe &&
-        localObj.isInFlight &&
-        isLocalAirborne &&
-        !sObj.isSleeping &&
-        !sObj.isGrounded &&
-        horizDist < 2.5
-      ) {
-        continue;
-      }
-
-      // 5c. Ground Landing Transition: Local just touched down/bounced while server is still trailing in air.
-      // Never clamp z or vz here so real bounces and bumpy-roll hops aren't killed.
-      if (
-        !isLocalAirborne &&
-        isServerAirborne &&
-        !sObj.isSleeping &&
-        wasHeldByMe &&
-        horizDist < 2.0
-      ) {
-        continue;
+      if (wasThrownByLocal && localObj.isInFlight && isLocalAirborne && !sObj.isSleeping && !sObj.isGrounded) {
+        const flightDx = sObj.x - localObj.position.x;
+        const flightDy = sObj.y - localObj.position.y;
+        if (Math.hypot(flightDx, flightDy) < 0.6) {
+          continue;
+        }
       }
 
       // 6. Check physical distance to authoritative server position
@@ -508,7 +461,22 @@ export class ObjectBallisticsReconciler {
       const dist = Math.hypot(dx, dy, dz);
       if (dist > maxDrift) maxDrift = dist;
 
-      // 7. Hard Teleport on Massive Divergence (> 3.0 units, matching main branch)
+      const localSpeed = Math.hypot(localObj.velocity.x, localObj.velocity.y);
+      const serverSpeed = Math.hypot(sObj.vx, sObj.vy);
+
+      // 7. Server Sleeping / Resting State Synchronization (exact main branch 42f81da):
+      if (sObj.isSleeping) {
+        if (dist < 1.0 && localSpeed < 0.3) {
+          localObj.position.x = sObj.x;
+          localObj.position.y = sObj.y;
+          localObj.position.z = sObj.z;
+          this.syncRollOrientation(localObj, sObj);
+          localObj.putToSleep();
+          continue;
+        }
+      }
+
+      // 8. Hard Teleport on Massive Divergence (> 3.0 units, exact main branch)
       if (dist > 3.0) {
         localObj.position.x = sObj.x;
         localObj.position.y = sObj.y;
@@ -530,7 +498,7 @@ export class ObjectBallisticsReconciler {
         continue;
       }
 
-      // 8. Deadzone & micro-flutter filter:
+      // 9. Deadzone & micro-flutter filter:
       if (dist < 0.02) {
         if (!isLocalAirborne && localSpeed < 0.05 && serverSpeed < 0.05) {
           this.syncRollOrientation(localObj, sObj);
@@ -538,9 +506,7 @@ export class ObjectBallisticsReconciler {
         continue;
       }
 
-      // 9. Smart Smooth Convergence on EVERY grounded/pushed/rolling snapshot (matching main branch):
-      // Keeps pushed & rolling objects tightly synchronized with the server counterpart so they
-      // never drift meters away and teleport back.
+      // 10. Smart Smooth Convergence (exact main branch 42f81da):
       const blend = localSpeed > 0.2 ? 0.30 : 0.25;
       localObj.position.x += dx * blend;
       localObj.position.y += dy * blend;

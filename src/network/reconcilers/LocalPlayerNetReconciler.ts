@@ -529,42 +529,7 @@ export class LocalPlayerNetReconciler {
         continue;
       }
       if (myServerState) {
-        const nowMs = performance.now();
         const localSpeed = Math.hypot(localChar.velocity.x, localChar.velocity.y);
-        const hasMoveInput = Math.hypot(localChar.movementInput?.x ?? 0, localChar.movementInput?.y ?? 0) > 0.01;
-        const isVoluntarilyFlying = Boolean(
-          localChar.flightModule?.enabled &&
-          (localChar.isFlightAscendHeld ||
-            localChar.isFlightDescendHeld ||
-            (localChar.flightModule.isActivelyFlying && hasMoveInput))
-        );
-        const isLocomoting =
-          localChar.isActivelyWalking ||
-          localChar.isSprinting ||
-          isVoluntarilyFlying ||
-          Boolean(localChar.locomotionMode === "roll" && (hasMoveInput || Boolean((localChar as any).isBraking))) ||
-          hasMoveInput;
-        if (isLocomoting) {
-          (localChar as any)._lastVoluntaryMoveTime = nowMs;
-          (localChar as any)._hasSettledAfterMove = false;
-        } else if (localSpeed < 0.08) {
-          (localChar as any)._hasSettledAfterMove = true;
-        }
-        const timeSinceThrow = nowMs - ((localChar as any)._lastThrowRecoilTime ?? 0);
-        const isRecoilingFromThrow =
-          timeSinceThrow < 750 || (timeSinceThrow < 1500 && localSpeed > 0.15);
-        const timeSinceVoluntaryMove = nowMs - ((localChar as any)._lastVoluntaryMoveTime ?? 0);
-        const isRecentlyLocomoting =
-          isLocomoting ||
-          isRecoilingFromThrow ||
-          timeSinceVoluntaryMove < 220;
-        const isBackgrounded =
-          (typeof document !== "undefined" && document.hidden) ||
-          (nowMs - ((gameLoop as any).lastTime ?? nowMs) >= 35);
-        const hasRecentCollision =
-          Boolean(myServerState.isUnderKnockback) ||
-          (!isRecoilingFromThrow && localChar.lastCollisionTime > 0 && (nowMs - localChar.lastCollisionTime < 450));
-
         const dx = myServerState.x - localChar.position.x;
         const dy = myServerState.y - localChar.position.y;
         const dist = Math.hypot(dx, dy);
@@ -576,10 +541,6 @@ export class LocalPlayerNetReconciler {
           (localChar.grappledTarget && localChar.grappledTarget.isCharacter) ||
           (localChar.telekineticTarget && localChar.telekineticTarget.isCharacter)
         );
-        const isRollingRecentBounce =
-          localChar.locomotionMode === "roll" &&
-          localChar.lastCollisionTime > 0 &&
-          nowMs - localChar.lastCollisionTime < 350;
 
         const wallUnderLocal =
           localChar.standingWall &&
@@ -646,59 +607,18 @@ export class LocalPlayerNetReconciler {
               localChar.velocity.y += (myServerState.vy - localChar.velocity.y) * velBlend;
             }
           }
-        } else if (dist > 6.0 || (!isRecentlyLocomoting && (dist > 1.5 || isBackgrounded))) {
-          localChar.position.x = myServerState.x;
-          localChar.position.y = myServerState.y;
-          if (myServerState.z !== undefined) {
-            applySafeZ(myServerState.z, 1.0, true);
-          }
-          if (gameLoop.arena && localChar.position.z >= gameLoop.arena.wallHeight - 0.05) {
-            const w = gameLoop.arena.getSupportingWall(
-              localChar.position.x,
-              localChar.position.y,
-              localChar.colliderRadius
-            );
-            if (w) {
-              localChar.standingWall = w;
-              localChar.supportingSurfaceHeight = w.wallHeight;
-              localChar.isDismountFreefall = false;
-              if (localChar.climbingModule) localChar.climbingModule.isDismountFreefall = false;
-            }
-          }
-          localChar.velocity.x = myServerState.vx ?? 0;
-          localChar.velocity.y = myServerState.vy ?? 0;
-        } else if (!isRecentlyLocomoting && dist > 0.005) {
-          // Player is idle (not commanding movement): converge immediately toward authoritative position
-          // when pushed/bumped externally (restoring clean-physics-baseline responsiveness).
-          const isLaserOnWallTop = Boolean(
-            wallUnderLocal && (localChar.isLaserAiming || localChar.isLaserFiring)
-          );
-          const blend = 0.6;
-          if (!(isLaserOnWallTop && dist < 0.25 && !myServerState.isUnderKnockback && !myServerState.grappledBy)) {
-            localChar.position.x += dx * blend;
-            localChar.position.y += dy * blend;
-          }
-          if (myServerState.z !== undefined) {
-            applySafeZ(myServerState.z, blend);
-          }
-          localChar.velocity.x = myServerState.vx ?? 0;
-          localChar.velocity.y = myServerState.vy ?? 0;
-        } else if (isRecentlyLocomoting) {
-          if (Boolean(myServerState.grappledBy) && dist > 0.2) {
-            localChar.position.x += dx * 0.22;
-            localChar.position.y += dy * 0.22;
-          } else if (hasRecentCollision && !isRollingRecentBounce && dist > 0.06) {
-            // Exact main-branch collision convergence: smoothly align colliding characters
-            // with the authoritative server contact point and adopt higher server impulse velocity.
-            const blend = dist > 2.0 ? 1.0 : 0.35;
-            localChar.position.x += dx * blend;
-            localChar.position.y += dy * blend;
-            const serverVx = myServerState.vx ?? 0;
-            const serverVy = myServerState.vy ?? 0;
-            if (Math.hypot(serverVx, serverVy) > localSpeed) {
-              localChar.velocity.x += (serverVx - localChar.velocity.x) * blend;
-              localChar.velocity.y += (serverVy - localChar.velocity.y) * blend;
-            }
+        } else if (dist > 0.06) {
+          // Exact main-branch (42f81da) continuous local character reconciliation:
+          // Keeps localChar in the exact same server time phase as dynamic objects and remote players
+          // so pushes never desync by v * RTT at >35ms ping.
+          const blend = dist > 2.0 ? 1.0 : 0.35;
+          localChar.position.x += dx * blend;
+          localChar.position.y += dy * blend;
+          const serverVx = myServerState.vx ?? 0;
+          const serverVy = myServerState.vy ?? 0;
+          if (Math.hypot(serverVx, serverVy) > localSpeed) {
+            localChar.velocity.x += (serverVx - localChar.velocity.x) * blend;
+            localChar.velocity.y += (serverVy - localChar.velocity.y) * blend;
           }
         }
       }

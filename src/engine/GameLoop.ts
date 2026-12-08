@@ -607,10 +607,6 @@ export class GameLoop {
     );
     if (isRecentlyLaunchedByLocal) return true;
 
-    // Colliding remote characters are integrated & smoothly blended in updatePhysics(); avoid snapping them back on render
-    if (char.lastCollisionTime > 0 && nowMs - char.lastCollisionTime < 400) {
-      return true;
-    }
     return false;
   }
 
@@ -762,7 +758,7 @@ export class GameLoop {
         const dist = Math.hypot(dx, dy);
 
         if (dist > 2.5) {
-          // Large difference (teleport or initial join): snap directly (matching main branch)
+          // Large difference (teleport or initial join): snap directly (exact main branch)
           rc.position.x = interp.x;
           rc.position.y = interp.y;
           rc.position.z = interp.z;
