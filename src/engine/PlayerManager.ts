@@ -1417,6 +1417,21 @@ export class PlayerManager {
 
       const aimTarget = pkt.aimX !== undefined && pkt.aimY !== undefined ? { x: pkt.aimX, y: pkt.aimY } : null;
 
+      const extractRollLaunchState = (ent: GameObject | null | undefined) => {
+        if (!ent?.rollModule) return undefined;
+        const rm = ent.rollModule;
+        return {
+          qx: rm.orientation.x,
+          qy: rm.orientation.y,
+          qz: rm.orientation.z,
+          qw: rm.orientation.w,
+          angX: rm.angularVelocity.x,
+          angY: rm.angularVelocity.y,
+          angZ: rm.angularVelocity.z,
+          lastContactRadius: rm.lastContactRadius,
+        };
+      };
+
       // Dedicated Drop (Q / Y)
       if (pkt.isDrop && char.heldObject && char.pickupModule) {
         const droppedObj = char.heldObject;
@@ -1445,7 +1460,8 @@ export class PlayerManager {
             vx: droppedObj.velocity.x,
             vy: droppedObj.velocity.y,
             vz: droppedObj.hasVerticalVelocity ? droppedObj.verticalVelocity : 0,
-          }
+          },
+          extractRollLaunchState(droppedObj)
         );
         if (this.isOnlineMode) {
           pkt.isDrop = false;
@@ -1472,10 +1488,15 @@ export class PlayerManager {
           char.activeTrajectory = null;
           if (flung) {
             (char as any)._lastThrowRecoilTime = performance.now();
-            const executedFlingVel = clientLaunchVel ?? {
+            const executedFlingVel = {
               vx: flung.velocity.x,
               vy: flung.velocity.y,
               vz: flung.hasVerticalVelocity ? flung.verticalVelocity : 0,
+            };
+            const executedFlingPos = {
+              x: flung.position.x,
+              y: flung.position.y,
+              z: flung.position.z,
             };
             const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
             ClientActionDispatcher.dispatchTkFling(
@@ -1487,7 +1508,9 @@ export class PlayerManager {
               throwAimX,
               throwAimY,
               1.0,
-              executedFlingVel
+              executedFlingVel,
+              executedFlingPos,
+              extractRollLaunchState(flung)
             );
             if (this.isOnlineMode) {
               pkt.isThrow = false;
@@ -1578,7 +1601,8 @@ export class PlayerManager {
             throwAimY,
             Boolean(pkt.isLockHeld),
             executedLaunchVel,
-            executedLaunchPos
+            executedLaunchPos,
+            extractRollLaunchState(thrown)
           );
           if (this.isOnlineMode) {
             pkt.isThrow = false;
@@ -1707,23 +1731,45 @@ export class PlayerManager {
 
       const actPlayerIdForEvents = entry?.id || char.playerId || playerId || "keyboard";
       if ((pkt as any).releasedTkTargetId) {
+        const relId = (pkt as any).releasedTkTargetId as string;
+        const relObj = objects.find((o) => o.id === relId);
         ClientActionDispatcher.dispatchTkRelease(
           this.onReliableActionDispatched,
           isReplay,
           actPlayerIdForEvents,
           pkt.tick ?? 0,
-          (pkt as any).releasedTkTargetId
+          relId,
+          relObj ? { x: relObj.position.x, y: relObj.position.y, z: relObj.position.z } : undefined,
+          relObj
+            ? {
+                vx: relObj.velocity.x,
+                vy: relObj.velocity.y,
+                vz: relObj.hasVerticalVelocity ? relObj.verticalVelocity : 0,
+              }
+            : undefined,
+          extractRollLaunchState(relObj)
         );
       }
       if ((pkt as any).releasedGrappleTargetId) {
         (char as any)._localGrappleReleasedAtMs = performance.now();
         (char as any)._dispatchedGrappleReleaseThisTick = true;
+        const relId = (pkt as any).releasedGrappleTargetId as string;
+        const relObj = objects.find((o) => o.id === relId);
         ClientActionDispatcher.dispatchGrappleRelease(
           this.onReliableActionDispatched,
           isReplay,
           actPlayerIdForEvents,
           pkt.tick ?? 0,
-          (pkt as any).releasedGrappleTargetId
+          relId,
+          relObj ? { x: relObj.position.x, y: relObj.position.y, z: relObj.position.z } : undefined,
+          relObj
+            ? {
+                vx: relObj.velocity.x,
+                vy: relObj.velocity.y,
+                vz: relObj.hasVerticalVelocity ? relObj.verticalVelocity : 0,
+              }
+            : undefined,
+          extractRollLaunchState(relObj)
         );
       }
       if ((pkt as any).shoveExecuted) {
@@ -1732,6 +1778,7 @@ export class PlayerManager {
         (char as any)._dispatchedGrappleReleaseThisTick = true;
         (char as any)._lastThrowRecoilTime = nowShoveMs;
         const sh = (pkt as any).shoveExecuted;
+        const shovedObj = objects.find((o) => o.id === sh.targetId);
         ClientActionDispatcher.dispatchShove(
           this.onReliableActionDispatched,
           isReplay,
@@ -1739,7 +1786,18 @@ export class PlayerManager {
           pkt.tick ?? 0,
           sh.targetId,
           sh.angle,
-          sh.charge
+          sh.charge,
+          shovedObj
+            ? {
+                vx: shovedObj.velocity.x,
+                vy: shovedObj.velocity.y,
+                vz: shovedObj.hasVerticalVelocity ? shovedObj.verticalVelocity : 0,
+              }
+            : undefined,
+          shovedObj
+            ? { x: shovedObj.position.x, y: shovedObj.position.y, z: shovedObj.position.z }
+            : undefined,
+          extractRollLaunchState(shovedObj)
         );
       }
       if ((pkt as any).firedBullet) {

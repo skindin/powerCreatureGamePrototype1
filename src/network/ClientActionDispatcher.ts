@@ -1,5 +1,16 @@
 import type { ReliableActionCommand } from "../engine/physics/StateHistoryBuffer.js";
 
+export interface NetworkRollLaunchState {
+  qx: number;
+  qy: number;
+  qz: number;
+  qw: number;
+  angX: number;
+  angY: number;
+  angZ: number;
+  lastContactRadius?: number;
+}
+
 /**
  * Isolated Client Action Dispatcher (Tier 2 Protected)
  *
@@ -21,7 +32,8 @@ export class ClientActionDispatcher {
     tick: number,
     targetObjectId: string,
     dropPos?: { x: number; y: number; z: number },
-    dropVel?: { vx: number; vy: number; vz: number }
+    dropVel?: { vx: number; vy: number; vz: number },
+    rollState?: NetworkRollLaunchState
   ): void {
     if (isReplay || !onDispatch) return;
     const action: ReliableActionCommand = {
@@ -45,6 +57,7 @@ export class ClientActionDispatcher {
             dropVz: dropVel.vz,
           }
         : {}),
+      ...(rollState ? { ...rollState } : {}),
     } as any;
     onDispatch(action);
   }
@@ -59,7 +72,8 @@ export class ClientActionDispatcher {
     aimY: number,
     isLockHeld: boolean,
     launchVel?: { vx: number; vy: number; vz: number },
-    launchPos?: { x: number; y: number; z: number }
+    launchPos?: { x: number; y: number; z: number },
+    rollState?: NetworkRollLaunchState
   ): void {
     if (isReplay || !onDispatch) return;
     const action: ReliableActionCommand = {
@@ -86,6 +100,7 @@ export class ClientActionDispatcher {
             launchStartZ: launchPos.z,
           }
         : {}),
+      ...(rollState ? { ...rollState } : {}),
     } as any;
     onDispatch(action);
   }
@@ -187,7 +202,8 @@ export class ClientActionDispatcher {
     tick: number,
     targetObjectId?: string | null,
     dropPos?: { x: number; y: number; z: number },
-    dropVel?: { vx: number; vy: number; vz: number }
+    dropVel?: { vx: number; vy: number; vz: number },
+    rollState?: NetworkRollLaunchState
   ): void {
     if (isReplay || !onDispatch) return;
     const action: ReliableActionCommand = {
@@ -211,6 +227,7 @@ export class ClientActionDispatcher {
             dropVz: dropVel.vz,
           }
         : {}),
+      ...(rollState ? { ...rollState } : {}),
     } as any;
     onDispatch(action);
   }
@@ -222,7 +239,10 @@ export class ClientActionDispatcher {
     tick: number,
     targetObjectId: string,
     shoveAngle: number,
-    chargeProgress: number
+    chargeProgress: number,
+    launchVel?: { vx: number; vy: number; vz: number },
+    launchPos?: { x: number; y: number; z: number },
+    rollState?: NetworkRollLaunchState
   ): void {
     if (isReplay || !onDispatch) return;
     const action: ReliableActionCommand = {
@@ -234,6 +254,22 @@ export class ClientActionDispatcher {
       targetObjectId,
       shoveAngle,
       chargeProgress,
+      shoveCharge: chargeProgress,
+      ...(launchVel
+        ? {
+            launchVx: launchVel.vx,
+            launchVy: launchVel.vy,
+            launchVz: launchVel.vz,
+          }
+        : {}),
+      ...(launchPos
+        ? {
+            launchStartX: launchPos.x,
+            launchStartY: launchPos.y,
+            launchStartZ: launchPos.z,
+          }
+        : {}),
+      ...(rollState ? { ...rollState } : {}),
     } as any;
     onDispatch(action);
   }
@@ -243,7 +279,10 @@ export class ClientActionDispatcher {
     isReplay: boolean,
     actPlayerId: string,
     tick: number,
-    targetObjectId?: string | null
+    targetObjectId?: string | null,
+    dropPos?: { x: number; y: number; z: number },
+    dropVel?: { vx: number; vy: number; vz: number },
+    rollState?: NetworkRollLaunchState
   ): void {
     if (isReplay || !onDispatch) return;
     const action: ReliableActionCommand = {
@@ -253,7 +292,22 @@ export class ClientActionDispatcher {
       timestamp: performance.now(),
       playerId: actPlayerId,
       targetObjectId: targetObjectId ?? null,
-    };
+      ...(dropPos
+        ? {
+            dropX: dropPos.x,
+            dropY: dropPos.y,
+            dropZ: dropPos.z,
+          }
+        : {}),
+      ...(dropVel
+        ? {
+            dropVx: dropVel.vx,
+            dropVy: dropVel.vy,
+            dropVz: dropVel.vz,
+          }
+        : {}),
+      ...(rollState ? { ...rollState } : {}),
+    } as any;
     onDispatch(action);
   }
 
@@ -266,7 +320,9 @@ export class ClientActionDispatcher {
     aimX: number,
     aimY: number,
     powerScale: number,
-    launchVel?: { vx: number; vy: number; vz: number }
+    launchVel?: { vx: number; vy: number; vz: number },
+    launchPos?: { x: number; y: number; z: number },
+    rollState?: NetworkRollLaunchState
   ): void {
     if (isReplay || !onDispatch) return;
     const action: ReliableActionCommand = {
@@ -279,6 +335,7 @@ export class ClientActionDispatcher {
       aimX,
       aimY,
       powerScale,
+      tkPowerScale: powerScale,
       ...(launchVel
         ? {
             launchVx: launchVel.vx,
@@ -286,6 +343,14 @@ export class ClientActionDispatcher {
             launchVz: launchVel.vz,
           }
         : {}),
+      ...(launchPos
+        ? {
+            launchStartX: launchPos.x,
+            launchStartY: launchPos.y,
+            launchStartZ: launchPos.z,
+          }
+        : {}),
+      ...(rollState ? { ...rollState } : {}),
     } as any;
     onDispatch(action);
   }

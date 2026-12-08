@@ -1304,7 +1304,9 @@ export class ThrowModule {
     held.velocity.x = launch.vx;
     held.velocity.y = launch.vy;
     held.verticalVelocity = launch.vz;
-    held.position.z = held.hasVerticalPosition ? Math.max(startZ, held.position.z) : 0;
+    held.position.z = held.hasVerticalPosition
+      ? (launchPos ? startZ : Math.max(startZ, held.position.z))
+      : 0;
 
     // If held object is rollable and has friction, impart rolling motion along throw direction
     if (held.hasFriction && held.rollModule && held.rollModule.enabled) {

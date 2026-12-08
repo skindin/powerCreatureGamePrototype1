@@ -7164,6 +7164,400 @@ async function runTest(): Promise<void> {
     );
   }
 
+  // 9AI. Bumpy-Roll 3D Orientation Quaternion Sync & Zero Post-Stop Rollout Drift (Throw, TK Fling, Shove)
+  {
+    const { ServerGameSimulation } = await import("../src/server/ServerGameSimulation.js");
+    const { Arena } = await import("../src/engine/Arena.js");
+    const { Character } = await import("../src/character/Character.js");
+    const { GameObject } = await import("../src/engine/GameObject.js");
+    const { RollModule } = await import("../src/engine/RollModule.js");
+    const { CollisionResolver } = await import("../src/engine/physics/CollisionResolver.js");
+    const { ClientActionDispatcher } = await import("../src/network/ClientActionDispatcher.js");
+    const { TelekinesisCapability } = await import("../src/character/capabilities/TelekinesisCapability.js");
+    const { GrappleCapability } = await import("../src/character/capabilities/GrappleCapability.js");
+    const { ObjectBallisticsReconciler } = await import("../src/network/reconcilers/ObjectBallisticsReconciler.js");
+
+    const makeBumpyStone = (id: string) =>
+      new GameObject({
+        id,
+        name: "Bumpy Stone",
+        position: { x: 4, y: 20, z: 0 },
+        mass: 0.85,
+        colliderRadius: 0.22,
+        bounceMod: 0.15,
+        staticGroundFrictionMod: 1.0,
+        dynamicGroundFrictionMod: 1.0,
+        rollModule: new RollModule({
+          enabled: true,
+          rollResistance: 0.45,
+          bumpyRollEnabled: true,
+          bumpiness: 0.28,
+          seed: 100,
+        }),
+      });
+
+    const extractRoll = (ent: any) =>
+      ent?.rollModule
+        ? {
+            qx: ent.rollModule.orientation.x,
+            qy: ent.rollModule.orientation.y,
+            qz: ent.rollModule.orientation.z,
+            qw: ent.rollModule.orientation.w,
+            angX: ent.rollModule.angularVelocity.x,
+            angY: ent.rollModule.angularVelocity.y,
+            angZ: ent.rollModule.angularVelocity.z,
+            lastContactRadius: ent.rollModule.lastContactRadius,
+          }
+        : undefined;
+
+    // 9AI-1: Normal Throw with rotated 3D bumpy-roll quaternion finishes at bit-identical world coordinates
+    {
+      const cArena = new Arena(40, 40, 1.0);
+      cArena.gravity = 30;
+      const cStone = makeBumpyStone("stone_9ai_1");
+      cStone.rollModule!.orientation = { x: 0.4, y: -0.3, z: 0.5, w: 0.707 };
+      const cChar = new Character({ x: 4, y: 20, playerId: "p_9ai" });
+
+      const sSim = new ServerGameSimulation({ arenaWidth: 40, arenaHeight: 40 });
+      sSim.arena.gravity = 30;
+      const sStone = makeBumpyStone("stone_9ai_1"); // starts with identity {0,0,0,1} on server before throw!
+      sSim.objects = [sStone];
+      const sChar = new Character({ x: 4, y: 20, playerId: "p_9ai" });
+      sSim.characters.set("p_9ai", sChar);
+
+      cChar.pickupModule!.pickup(cChar, cStone);
+      sChar.pickupModule!.pickup(sChar, sStone);
+      const thrownC = cChar.throwModule!.throwHeldObject(cChar, 11, 20, cArena)!;
+      let throwAct: any = null;
+      ClientActionDispatcher.dispatchThrow(
+        (a) => {
+          throwAct = a;
+        },
+        false,
+        "p_9ai",
+        1,
+        cStone.id,
+        11,
+        20,
+        false,
+        { vx: thrownC.velocity.x, vy: thrownC.velocity.y, vz: thrownC.verticalVelocity },
+        { x: thrownC.position.x, y: thrownC.position.y, z: thrownC.position.z },
+        extractRoll(thrownC)
+      );
+      sSim.processReliableActions([throwAct]);
+
+      for (let t = 0; t < 240; t++) {
+        cChar.updateCharacter(1 / 60, { x: 0, y: 0 }, false, null, cArena, false, [cChar, cStone], false);
+        cStone.updatePosition(1 / 60, cArena);
+        CollisionResolver.resolveEntityCollisions([cChar, cStone], cArena, 1 / 60, null, "dynamic");
+        sSim.step(1 / 60);
+      }
+      const rolloutDiff = Math.hypot(cStone.position.x - sStone.position.x, cStone.position.y - sStone.position.y);
+      assert(
+        rolloutDiff < 1e-6,
+        `9AI-1: Normal throw bumpy-roll rollout converged bit-identically on client & server (diff=${rolloutDiff.toExponential(2)}, x=${cStone.position.x.toFixed(4)})`
+      );
+    }
+
+    // 9AI-2: Telepath tk_fling with stamina rationing + rotated quaternion + server offset finishes bit-identically
+    {
+      const cArena = new Arena(40, 40, 1.0);
+      cArena.gravity = 30;
+      const cStone = makeBumpyStone("stone_9ai_2");
+      cStone.position = { x: 6, y: 20, z: 1.5 };
+      cStone.rollModule!.orientation = { x: -0.25, y: 0.6, z: -0.35, w: 0.67 };
+      const cChar = prefabManager.get("prefab_flyer_character")!.instantiate({ x: 4, y: 20, z: 0 }, cArena) as any;
+      cChar.playerId = "p_9ai_tk";
+      cChar.energyPool.currentStaminaProp.set(220, cChar.properties);
+
+      const sSim = new ServerGameSimulation({ arenaWidth: 40, arenaHeight: 40 });
+      sSim.arena.gravity = 30;
+      const sStone = makeBumpyStone("stone_9ai_2");
+      sStone.position = { x: 5.7, y: 20.1, z: 1.72 };
+      sSim.objects = [sStone];
+      const sChar = prefabManager.get("prefab_flyer_character")!.instantiate({ x: 4, y: 20, z: 0 }, sSim.arena) as any;
+      sChar.playerId = "p_9ai_tk";
+      sSim.characters.set("p_9ai_tk", sChar);
+
+      TelekinesisCapability.grabTarget(cChar, cStone);
+      TelekinesisCapability.grabTarget(sChar, sStone);
+      const flungC = TelekinesisCapability.flingTarget(cChar, { x: 14, y: 20 }, cArena, 1.0, { vx: 15, vy: 0, vz: 6 })!;
+      let tkAct: any = null;
+      ClientActionDispatcher.dispatchTkFling(
+        (a) => {
+          tkAct = a;
+        },
+        false,
+        "p_9ai_tk",
+        1,
+        cStone.id,
+        14,
+        20,
+        1.0,
+        { vx: flungC.velocity.x, vy: flungC.velocity.y, vz: flungC.verticalVelocity },
+        { x: flungC.position.x, y: flungC.position.y, z: flungC.position.z },
+        extractRoll(flungC)
+      );
+      sSim.processReliableActions([tkAct]);
+
+      for (let t = 0; t < 240; t++) {
+        cChar.updateCharacter(1 / 60, { x: 0, y: 0 }, false, null, cArena, false, [cChar, cStone], false);
+        cStone.updatePosition(1 / 60, cArena);
+        CollisionResolver.resolveEntityCollisions([cChar, cStone], cArena, 1 / 60, null, "dynamic");
+        sSim.step(1 / 60);
+      }
+      const tkDiff = Math.hypot(cStone.position.x - sStone.position.x, cStone.position.y - sStone.position.y);
+      assert(
+        tkDiff < 1e-6,
+        `9AI-2: Telepath tk_fling bumpy-roll rollout converged bit-identically with stamina rationing (diff=${tkDiff.toExponential(2)})`
+      );
+    }
+
+    // 9AI-3: Partial Grapple Shove (40% charge) + rotated quaternion + server offset finishes bit-identically
+    {
+      const cArena = new Arena(40, 40, 1.0);
+      cArena.gravity = 30;
+      const cStone = makeBumpyStone("stone_9ai_3");
+      cStone.position = { x: 4.9, y: 20, z: 0 };
+      cStone.rollModule!.orientation = { x: 0.3, y: 0.4, z: -0.5, w: 0.707 };
+      const cChar = new Character({ x: 4, y: 20, playerId: "p_9ai_sh" });
+      cChar.grappledTarget = cStone;
+      (cStone as any).grappledBy = cChar;
+
+      const sSim = new ServerGameSimulation({ arenaWidth: 40, arenaHeight: 40 });
+      sSim.arena.gravity = 30;
+      const sStone = makeBumpyStone("stone_9ai_3");
+      sStone.position = { x: 4.75, y: 20.05, z: 0 };
+      sSim.objects = [sStone];
+      const sChar = new Character({ x: 4, y: 20, playerId: "p_9ai_sh" });
+      sChar.grappledTarget = sStone;
+      (sStone as any).grappledBy = sChar;
+      sSim.characters.set("p_9ai_sh", sChar);
+
+      GrappleCapability.executeShove(cChar, 0, 0.4);
+      let shoveAct: any = null;
+      ClientActionDispatcher.dispatchShove(
+        (a) => {
+          shoveAct = a;
+        },
+        false,
+        "p_9ai_sh",
+        1,
+        cStone.id,
+        0,
+        0.4,
+        { vx: cStone.velocity.x, vy: cStone.velocity.y, vz: cStone.verticalVelocity },
+        { x: cStone.position.x, y: cStone.position.y, z: cStone.position.z },
+        extractRoll(cStone)
+      );
+      sSim.processReliableActions([shoveAct]);
+
+      for (let t = 0; t < 240; t++) {
+        cChar.updateCharacter(1 / 60, { x: 0, y: 0 }, false, null, cArena, false, [cChar, cStone], false);
+        cStone.updatePosition(1 / 60, cArena);
+        CollisionResolver.resolveEntityCollisions([cChar, cStone], cArena, 1 / 60, null, "dynamic");
+        sSim.step(1 / 60);
+      }
+      const shDiff = Math.hypot(cStone.position.x - sStone.position.x, cStone.position.y - sStone.position.y);
+      assert(
+        shDiff < 1e-6,
+        `9AI-3: Partial grapple shove (40%) bumpy-roll rollout converged bit-identically (diff=${shDiff.toExponential(2)})`
+      );
+
+      // Verify ServerTelemetryBroadcaster & ObjectBallisticsReconciler sync resting orientation quaternion
+      const snap9ai = sSim.getGhostSnapshot();
+      const sGhostStone = snap9ai.objects!.find((o) => o.id === "stone_9ai_3")!;
+      assert(
+        sGhostStone.qx !== undefined && sGhostStone.qw !== undefined,
+        "9AI-4a: Server GhostSnapshot broadcasts 3D orientation quaternion (qx..qw) for rollable objects"
+      );
+      const clientObserverStone = makeBumpyStone("stone_9ai_3");
+      clientObserverStone.position = { ...sStone.position };
+      const obsLoop: any = {
+        enableAuthoritativeObjectSync: true,
+        devPanel: { isEditMode: false },
+        lastAppliedObjectSeq: 0,
+        deletedConsumableIds: new Set<string>(),
+        objects: [clientObserverStone],
+        players: new Map(),
+        allCharacters: [],
+        arena: sSim.arena,
+      };
+      ObjectBallisticsReconciler.syncAuthoritativeObjects(obsLoop, [sGhostStone], "c_obs", 10);
+      assert(
+        Math.abs(clientObserverStone.rollModule!.orientation.x - sGhostStone.qx!) < 0.002 &&
+          Math.abs(clientObserverStone.rollModule!.orientation.w - sGhostStone.qw!) < 0.002,
+        "9AI-4b: ObjectBallisticsReconciler syncs resting 3D orientation quaternion from server snapshot"
+      );
+    }
+  }
+
+  // 9AJ. Character-Anchored Frozen Telekinesis (Throw Prep / Gun Shoot) on Gamepad & Mouse/Keyboard
+  {
+    const { ModularBlockEvaluator } = await import("../src/input/schema/ModularBlockEvaluator.js");
+    const { Arena } = await import("../src/engine/Arena.js");
+    const { GameObject } = await import("../src/engine/GameObject.js");
+    const { GunModule } = await import("../src/engine/GunModule.js");
+    const { TelekinesisCapability } = await import("../src/character/capabilities/TelekinesisCapability.js");
+
+    const arena9aj = new Arena(24, 16, 1.0);
+    const flyer9aj = prefabManager.get("prefab_flyer_character")!.instantiate({ x: 8, y: 8, z: 0 }, arena9aj) as any;
+    flyer9aj.playerId = "p_9aj";
+    const blaster9aj = new GameObject({
+      id: "blaster_9aj",
+      name: "Blaster",
+      position: { x: 11, y: 8, z: 1.5 },
+      gunModule: new GunModule({ enabled: true, fireRate: 6 }),
+    });
+    TelekinesisCapability.grabTarget(flyer9aj, blaster9aj);
+
+    // 1. Gamepad with player-anchored cursor + camera clamped (lagging/edge viewport offset fixed while character moves +2.0m):
+    // Freezing object control / shooting floating gun (GamepadRT = button index 7) MUST move telekineticFrozenPos by +2.0m with character!
+    const gpVp = { x: 0, y: 0, width: 1000, height: 700, scale: 40, offsetX: 100, offsetY: 100 };
+    const gpSlot: any = {
+      aimPos: { x: 11, y: 8 },
+      aimOffset: { x: 3, y: 0 },
+      aimViewportPos: { x: 540, y: 420 },
+      isActive: true,
+    };
+    const fakeInputGp: any = {
+      gamepadSlots: new Map([[0, gpSlot]]),
+      getGamepadViewport: () => gpVp,
+      clampWorldPosToView: (p: any) => p,
+      syncGamepadViewportPosFromWorldPos: () => {},
+      getActiveKeys: () => [],
+      actualMousePos: { x: 11, y: 8 },
+      mousePos: { x: 11, y: 8 },
+    };
+    const gpBlocks = JSON.parse(JSON.stringify(flyer9aj.controlSchema.gamepad.blocks));
+    let rtDown = true;
+    let rtJustPressed = true;
+    let rtJustReleased = false;
+    const makeGpCtx = (): any => ({
+      character: flyer9aj,
+      arena: arena9aj,
+      candidateEntities: [blaster9aj],
+      dt: 1 / 60,
+      isEditMode: false,
+      isMouseButtonDown: () => false,
+      gamepadStates: {
+        slotIndex: 0,
+        leftStick: { x: 0, y: 0 },
+        rightStick: { x: 0, y: 0 },
+        isDown: (b: number) => b === 7 && rtDown,
+        justPressed: (b: number) => b === 7 && rtJustPressed,
+        justReleased: (b: number) => b === 7 && rtJustReleased,
+        getValue: (b: number) => (b === 7 && rtDown ? 1.0 : 0.0),
+      },
+      getGamepadAxis: () => ({ x: 0, y: 0 }),
+      getGamepadButtonValue: (_s: number, b: number) => (b === 7 && rtDown ? 1.0 : 0.0),
+      reticleAimPos: { ...gpSlot.aimPos },
+      mouseAimPos: { ...gpSlot.aimPos },
+    });
+
+    ModularBlockEvaluator.evaluateBlocks(gpBlocks, makeGpCtx(), fakeInputGp);
+    assert(
+      flyer9aj.isTelekineticObjectControl === true &&
+        Math.abs((flyer9aj.telekineticFrozenPos?.x ?? 0) - 11.0) < 0.01,
+      `9AJ-1a: Gamepad RT engaged frozen telekinetic control at x=11.0 (got ${flyer9aj.telekineticFrozenPos?.x})`
+    );
+    // Character moves +2.0m while camera viewport offset stays clamped at 100px:
+    flyer9aj.position.x = 10.0;
+    rtJustPressed = false;
+    ModularBlockEvaluator.evaluateBlocks(gpBlocks, makeGpCtx(), fakeInputGp);
+    assert(
+      Math.abs((flyer9aj.telekineticFrozenPos?.x ?? 0) - 13.0) < 0.01 &&
+        Math.abs(gpSlot.aimPos.x - 13.0) < 0.01,
+      `9AJ-1b: Gamepad player-anchored frozen TK target moved 1:1 with character (+2.0m -> x=13.0) despite clamped screen camera (got frozen=${flyer9aj.telekineticFrozenPos?.x}, aim=${gpSlot.aimPos.x})`
+    );
+
+    // 2. Keyboard & Mouse with frozenObjectAnchor = "player" (default on Telepath KBM):
+    flyer9aj.isTelekineticObjectControl = false;
+    flyer9aj.telekineticFrozenPos = null;
+    flyer9aj.position.x = 8.0;
+    blaster9aj.position.x = 11.0;
+    let lmbDown = true;
+    let lmbJustPressed = true;
+    let lmbJustReleased = false;
+    const fakeInputKbm: any = {
+      keyboardViewport: gpVp,
+      actualMousePos: { x: 11, y: 8 },
+      mousePos: { x: 11, y: 8 },
+      wantsKeyboardPlayerCursorLock: false,
+      keyboardPlayerCursorVirtualActive: false,
+      telekineticVirtualMouseActive: false,
+      getActiveKeys: () => [],
+      beginTelekineticObjectControl(pos: any) {
+        this.telekineticVirtualMouseActive = true;
+        this.actualMousePos = { ...pos };
+        this.mousePos = { ...pos };
+      },
+      endTelekineticObjectControl() {
+        this.telekineticVirtualMouseActive = false;
+      },
+      setKeyboardPlayerCursorMode(active: boolean) {
+        this.wantsKeyboardPlayerCursorLock = active;
+        this.keyboardPlayerCursorVirtualActive = active;
+      },
+      clampWorldPosToView: (p: any) => p,
+      syncClientPosFromWorldPos: () => {},
+    };
+    const kbmBlocks = JSON.parse(JSON.stringify(flyer9aj.controlSchema.keyboardMouse.blocks));
+    const makeKbmCtx = (): any => ({
+      character: flyer9aj,
+      arena: arena9aj,
+      candidateEntities: [blaster9aj],
+      dt: 1 / 60,
+      isEditMode: false,
+      isMouseButtonDown: (b: number) => b === 0 && lmbDown,
+      mouseStates: {
+        isDown: (b: number) => b === 0 && lmbDown,
+        justPressed: (b: number) => b === 0 && lmbJustPressed,
+        justReleased: (b: number) => b === 0 && lmbJustReleased,
+      },
+      getGamepadAxis: () => ({ x: 0, y: 0 }),
+      mouseAimPos: { ...fakeInputKbm.actualMousePos },
+    });
+    ModularBlockEvaluator.evaluateBlocks(kbmBlocks, makeKbmCtx(), fakeInputKbm);
+    flyer9aj.position.x = 10.5; // character moves +2.5m while camera gpVp stays clamped!
+    lmbJustPressed = false;
+    ModularBlockEvaluator.evaluateBlocks(kbmBlocks, makeKbmCtx(), fakeInputKbm);
+    assert(
+      Math.abs((flyer9aj.telekineticFrozenPos?.x ?? 0) - 13.5) < 0.01 &&
+        Math.abs(fakeInputKbm.actualMousePos.x - 13.5) < 0.01,
+      `9AJ-2a: KBM frozenObjectAnchor='player' locked frozen TK target & virtual reticle relative to character (+2.5m -> x=13.5, got frozen=${flyer9aj.telekineticFrozenPos?.x})`
+    );
+
+    // 3. KBM with Game Cursor module (anchorMode: "player") + frozenObjectAnchor: "inherit" shifts KBM cursor with character even outside freeze!
+    lmbDown = false;
+    lmbJustReleased = true;
+    ModularBlockEvaluator.evaluateBlocks(kbmBlocks, makeKbmCtx(), fakeInputKbm);
+    lmbJustReleased = false;
+    const kbmTkBlk = kbmBlocks.find((b: any) => b.type === "telekinesis");
+    kbmTkBlk.frozenObjectAnchor = "inherit";
+    kbmBlocks.unshift({
+      type: "cursor",
+      id: "kbm_cursor_test",
+      name: "Game Cursor",
+      enabled: true,
+      stick: "none",
+      controlMode: "freeCursor",
+      activationMode: "whenTelekinesis",
+      anchorMode: "player",
+      followCharacter: true,
+      mouseSensitivity: 1.0,
+    });
+    fakeInputKbm.actualMousePos = { x: 13.5, y: 8.0 };
+    ModularBlockEvaluator.evaluateBlocks(kbmBlocks, makeKbmCtx(), fakeInputKbm); // initializes _prevCursorCharPos at x=10.5
+    flyer9aj.position.x = 12.0; // character moves +1.5m during free horizontal telekinesis!
+    ModularBlockEvaluator.evaluateBlocks(kbmBlocks, makeKbmCtx(), fakeInputKbm);
+    assert(
+      fakeInputKbm.keyboardPlayerCursorVirtualActive === true &&
+        Math.abs(fakeInputKbm.actualMousePos.x - 15.0) < 0.01,
+      `9AJ-2b: KBM Game Cursor (anchorMode='player', whenTelekinesis) shifted KBM cursor +1.5m with character (got ${fakeInputKbm.actualMousePos.x})`
+    );
+  }
+
   clientA.disconnect();
   clientB.disconnect();
   roomManager.stop();

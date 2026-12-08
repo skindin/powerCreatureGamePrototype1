@@ -3591,7 +3591,7 @@ class ThrowModule {
     held.velocity.x = launch.vx;
     held.velocity.y = launch.vy;
     held.verticalVelocity = launch.vz;
-    held.position.z = held.hasVerticalPosition ? Math.max(startZ, held.position.z) : 0;
+    held.position.z = held.hasVerticalPosition ? launchPos ? startZ : Math.max(startZ, held.position.z) : 0;
     if (held.hasFriction && held.rollModule && held.rollModule.enabled) {
       const R = held.colliderRadius > 0 ? held.colliderRadius : 0.3;
       held.rollModule.angularVelocity.y = launch.vx / R;
@@ -10183,6 +10183,7 @@ class GrappleCapability {
     }
     target.velocity.x += dirX * effShoveSpeed;
     target.velocity.y += dirY * effShoveSpeed;
+    target.lastThrower = character;
     target.originalThrower = character;
     recordHostileImpulse(target, getCanonicalEntityId(character));
     target.wakeUp();
@@ -10802,15 +10803,17 @@ class TelekinesisCapability {
    * Executes a telekinetic fling/throw impulse on the telekinetically held object toward aimTargetPos,
    * respecting power cap and equal-and-opposite reaction.
    */
-  static flingTarget(char, aimTargetPos, arena2, powerScale = 1, explicitLaunchVel) {
+  static flingTarget(char, aimTargetPos, arena2, powerScale = 1, explicitLaunchVel, explicitLaunchPos, preserveExplicitVelScale = false) {
     const target = char.telekineticTarget;
     const mod = char.telekinesisModule;
     if (!target || !mod || !mod.enabled) return null;
     const reg = char.properties;
     const mObj = Math.max(0.2, target.hasMass ? target.mass : 1);
     const effMass = mObj;
-    const dx = aimTargetPos.x - target.position.x;
-    const dy = aimTargetPos.y - target.position.y;
+    const refX = explicitLaunchPos ? explicitLaunchPos.x : target.position.x;
+    const refY = explicitLaunchPos ? explicitLaunchPos.y : target.position.y;
+    const dx = aimTargetPos.x - refX;
+    const dy = aimTargetPos.y - refY;
     const dist = Math.hypot(dx, dy);
     const dirX = dist > 0.05 ? dx / dist : Math.cos(char.facingAngle);
     const dirY = dist > 0.05 ? dy / dist : Math.sin(char.facingAngle);
@@ -10824,26 +10827,40 @@ class TelekinesisCapability {
     const requestedJoules = Math.min(demandedJoules, maxBurstJoules);
     let speedScale = 1;
     if (mod.consumesEnergy && char.energyPool && char.energyPool.enabled) {
-      if (char.energyPool.isExhausted || requestedJoules <= 0) {
-        char.energyPool.notifyInsufficientEnergy({
+      if (preserveExplicitVelScale && explicitLaunchVel) {
+        char.energyPool.isExhausted = false;
+        const curStam = char.energyPool.getCurrentStamina(reg);
+        if (curStam > 0.5 && requestedJoules > 0) {
+          char.energyPool.requestInstantBurst({
+            abilityId: "telekinesis",
+            demandedJoules: Math.min(requestedJoules, curStam),
+            allowPartialPower: true,
+            registry: reg
+          });
+        }
+        speedScale = 1;
+      } else {
+        if (char.energyPool.isExhausted || requestedJoules <= 0) {
+          char.energyPool.notifyInsufficientEnergy({
+            abilityId: "telekinesis",
+            demandedAmount: demandedJoules,
+            isBurst: true,
+            unit: "J",
+            registry: reg
+          });
+          return null;
+        }
+        const res = char.energyPool.requestInstantBurst({
           abilityId: "telekinesis",
-          demandedAmount: demandedJoules,
-          isBurst: true,
-          unit: "J",
+          demandedJoules: requestedJoules,
+          allowPartialPower: true,
           registry: reg
         });
-        return null;
+        if (!res.granted || res.grantedJoules <= 1e-3) {
+          return null;
+        }
+        speedScale = Math.sqrt(Math.max(0, res.grantedJoules / Math.max(1, demandedJoules)));
       }
-      const res = char.energyPool.requestInstantBurst({
-        abilityId: "telekinesis",
-        demandedJoules: requestedJoules,
-        allowPartialPower: true,
-        registry: reg
-      });
-      if (!res.granted || res.grantedJoules <= 1e-3) {
-        return null;
-      }
-      speedScale = Math.sqrt(Math.max(0, res.grantedJoules / Math.max(1, demandedJoules)));
     }
     const vxOut = explicitLaunchVel ? explicitLaunchVel.vx * speedScale : dirX * desiredSpeed * speedScale;
     const vyOut = explicitLaunchVel ? explicitLaunchVel.vy * speedScale : dirY * desiredSpeed * speedScale;
@@ -10854,11 +10871,18 @@ class TelekinesisCapability {
     char.isTelekineticObjectControl = false;
     char.telekineticFrozenPos = null;
     TelekinesisCapability.releaseTarget(char);
+    if (explicitLaunchPos) {
+      target.position.x = explicitLaunchPos.x;
+      target.position.y = explicitLaunchPos.y;
+      if (target.hasVerticalPosition) {
+        target.position.z = explicitLaunchPos.z;
+      }
+    }
     target.velocity.x = vxOut;
     target.velocity.y = vyOut;
     if (target.hasVerticalVelocity) {
       target.verticalVelocity = vzOut;
-      if (vzOut > 0.05) {
+      if (!explicitLaunchPos && vzOut > 0.05) {
         const wallAtTarget = arena2.getWallAt(target.position.x, target.position.y);
         const surfZ = Math.max(
           0,
@@ -10869,6 +10893,11 @@ class TelekinesisCapability {
           target.position.z = surfZ + 0.035;
         }
       }
+    }
+    if (target.hasFriction && target.rollModule && target.rollModule.enabled) {
+      const R = target.colliderRadius > 0 ? target.colliderRadius : 0.3;
+      target.rollModule.angularVelocity.y = vxOut / R;
+      target.rollModule.angularVelocity.x = -vyOut / R;
     }
     target.isInFlight = true;
     target.lastThrower = char;
@@ -23287,6 +23316,10 @@ class ServerTelemetryBroadcaster {
         angX: obj.rollModule ? Number(obj.rollModule.angularVelocity.x.toFixed(3)) : void 0,
         angY: obj.rollModule ? Number(obj.rollModule.angularVelocity.y.toFixed(3)) : void 0,
         angZ: obj.rollModule ? Number(obj.rollModule.angularVelocity.z.toFixed(3)) : void 0,
+        qx: obj.rollModule ? Number(obj.rollModule.orientation.x.toFixed(4)) : void 0,
+        qy: obj.rollModule ? Number(obj.rollModule.orientation.y.toFixed(4)) : void 0,
+        qz: obj.rollModule ? Number(obj.rollModule.orientation.z.toFixed(4)) : void 0,
+        qw: obj.rollModule ? Number(obj.rollModule.orientation.w.toFixed(4)) : void 0,
         isSleeping: obj.isSleeping
       };
       if (obj.gunModule && obj.gunModule.enabled) {
@@ -24685,7 +24718,7 @@ class ServerReliableActionProcessor {
    * Authoritatively processes high-priority reliable action commands (pickup, drop, throw, punch).
    */
   static processReliableActions(sim, actions, processedActionIds, recentAckedActionIds) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s;
     const newlyAcked = [];
     for (const act of actions) {
       newlyAcked.push(act.actionId);
@@ -24763,6 +24796,29 @@ class ServerReliableActionProcessor {
             ent.verticalVelocity = Math.max(-maxSpeed, Math.min(maxSpeed, actAny.dropVz));
           }
         }
+      };
+      const applyRollStateFromAction = (ent) => {
+        if (!ent.rollModule) return;
+        if (typeof actAny.qx === "number" && Number.isFinite(actAny.qx) && typeof actAny.qy === "number" && Number.isFinite(actAny.qy) && typeof actAny.qz === "number" && Number.isFinite(actAny.qz) && typeof actAny.qw === "number" && Number.isFinite(actAny.qw)) {
+          const qMag = Math.hypot(actAny.qx, actAny.qy, actAny.qz, actAny.qw);
+          if (qMag > 1e-5) {
+            ent.rollModule.orientation.x = actAny.qx / qMag;
+            ent.rollModule.orientation.y = actAny.qy / qMag;
+            ent.rollModule.orientation.z = actAny.qz / qMag;
+            ent.rollModule.orientation.w = actAny.qw / qMag;
+          }
+        }
+        if (typeof actAny.angX === "number" && Number.isFinite(actAny.angX) && typeof actAny.angY === "number" && Number.isFinite(actAny.angY) && typeof actAny.angZ === "number" && Number.isFinite(actAny.angZ)) {
+          ent.rollModule.angularVelocity.x = actAny.angX;
+          ent.rollModule.angularVelocity.y = actAny.angY;
+          ent.rollModule.angularVelocity.z = actAny.angZ;
+        }
+        ent.rollModule.lastContactRadius = typeof actAny.lastContactRadius === "number" && Number.isFinite(actAny.lastContactRadius) ? actAny.lastContactRadius : ent.rollModule.getContactRadius(ent.colliderRadius, ent.properties);
+      };
+      const syncSurfaceHeightAtPos = (ent) => {
+        const r = ent.hasCollider ? ent.colliderRadius : 0.35;
+        const supWall = sim.arena.getSupportingWall(ent.position.x, ent.position.y, r);
+        ent.supportingSurfaceHeight = supWall && ent.position.z >= supWall.wallHeight - 0.05 ? supWall.wallHeight : 0;
       };
       if (actType === "pickup") {
         if (char.isDying || char.isAwaitingRespawn) continue;
@@ -24843,6 +24899,8 @@ class ServerReliableActionProcessor {
           char.pickupModule.drop(char);
           if (held) {
             applyBoundedReleaseVel(held);
+            applyRollStateFromAction(held);
+            syncSurfaceHeightAtPos(held);
             held.isHeld = false;
             held.heldBy = null;
           }
@@ -24855,6 +24913,8 @@ class ServerReliableActionProcessor {
             const maxGrOffset = Math.max(2.2, (((_j = char.grappleModule) == null ? void 0 : _j.getGrappleReach(char.properties)) ?? 1.35) * 1.45);
             applyBoundedReleasePos(gr, maxGrOffset, false);
             applyBoundedReleaseVel(gr);
+            applyRollStateFromAction(gr);
+            syncSurfaceHeightAtPos(gr);
           }
           releasedAny = true;
         }
@@ -24865,6 +24925,8 @@ class ServerReliableActionProcessor {
             const maxTkOffset = Math.max(2.5, (((_k = char.telekinesisModule) == null ? void 0 : _k.getTelekinesisReach(char.properties)) ?? 6.5) * 1.45);
             applyBoundedReleasePos(tk, maxTkOffset, false);
             applyBoundedReleaseVel(tk);
+            applyRollStateFromAction(tk);
+            syncSurfaceHeightAtPos(tk);
           }
           releasedAny = true;
         }
@@ -24927,6 +24989,8 @@ class ServerReliableActionProcessor {
           if (thrown) {
             throwTarget.isHeld = false;
             throwTarget.heldBy = null;
+            applyRollStateFromAction(thrown);
+            syncSurfaceHeightAtPos(thrown);
             char._lastServerThrowTime = performance.now();
             char._pendingThrowUntilMs = 0;
           }
@@ -25063,6 +25127,8 @@ class ServerReliableActionProcessor {
           const maxGrOffset = Math.max(2.2, (((_m = char.grappleModule) == null ? void 0 : _m.getGrappleReach(char.properties)) ?? 1.35) * 1.45);
           applyBoundedReleasePos(prevTarget, maxGrOffset, false);
           applyBoundedReleaseVel(prevTarget);
+          applyRollStateFromAction(prevTarget);
+          syncSurfaceHeightAtPos(prevTarget);
         }
         char._lastServerDropTime = performance.now();
         for (const ent of [...sim.objects, ...sim.allCharacters]) {
@@ -25090,8 +25156,9 @@ class ServerReliableActionProcessor {
           }
         }
         if (char.grappledTarget) {
+          const shoveTarget = char.grappledTarget;
           const shoveAngle = act.shoveAngle ?? act.aimX ?? char.facingAngle;
-          const shoveCharge = act.shoveCharge ?? 1;
+          const shoveCharge = act.shoveCharge ?? act.chargeProgress ?? 1;
           if (char.energyPool) {
             char.energyPool.isExhausted = false;
             const curStam = char.energyPool.getCurrentStamina(char.properties);
@@ -25100,12 +25167,51 @@ class ServerReliableActionProcessor {
               char.energyPool.currentStaminaProp.set(maxStam, char.properties);
             }
           }
-          GrappleCapability.executeShove(char, shoveAngle, shoveCharge);
+          const shoved = GrappleCapability.executeShove(char, shoveAngle, shoveCharge);
+          if (shoved && !shoveTarget.isCharacter) {
+            if (typeof actAny.launchStartX === "number" && Number.isFinite(actAny.launchStartX) && typeof actAny.launchStartY === "number" && Number.isFinite(actAny.launchStartY)) {
+              const maxGrOffset = Math.max(2.5, (((_n = char.grappleModule) == null ? void 0 : _n.getGrappleReach(char.properties)) ?? 1.35) * 1.55);
+              const dx = actAny.launchStartX - char.position.x;
+              const dy = actAny.launchStartY - char.position.y;
+              const dist = Math.hypot(dx, dy);
+              const targetX = dist <= maxGrOffset || dist <= 1e-4 ? actAny.launchStartX : char.position.x + dx / dist * maxGrOffset;
+              const targetY = dist <= maxGrOffset || dist <= 1e-4 ? actAny.launchStartY : char.position.y + dy / dist * maxGrOffset;
+              const targetZ = typeof actAny.launchStartZ === "number" && Number.isFinite(actAny.launchStartZ) ? Math.max(0, Math.min(8, actAny.launchStartZ)) : shoveTarget.position.z;
+              ServerObjectSync.applyBoundedPositionWithWallSweep(shoveTarget, targetX, targetY, targetZ, sim.arena);
+              if (shoveTarget.hasVerticalPosition) {
+                shoveTarget.position.z = targetZ;
+              }
+            }
+            if (typeof actAny.launchVx === "number" && Number.isFinite(actAny.launchVx) && typeof actAny.launchVy === "number" && Number.isFinite(actAny.launchVy)) {
+              const maxShoveSpeed = 45;
+              const sp = Math.hypot(actAny.launchVx, actAny.launchVy);
+              if (sp <= maxShoveSpeed) {
+                shoveTarget.velocity.x = actAny.launchVx;
+                shoveTarget.velocity.y = actAny.launchVy;
+              } else if (sp > 1e-4) {
+                shoveTarget.velocity.x = actAny.launchVx / sp * maxShoveSpeed;
+                shoveTarget.velocity.y = actAny.launchVy / sp * maxShoveSpeed;
+              }
+              if (typeof actAny.launchVz === "number" && Number.isFinite(actAny.launchVz) && shoveTarget.hasVerticalVelocity) {
+                shoveTarget.verticalVelocity = actAny.launchVz;
+              }
+            }
+            applyRollStateFromAction(shoveTarget);
+            syncSurfaceHeightAtPos(shoveTarget);
+          }
           char._lastServerThrowTime = performance.now();
           sim.syncGrappleTransitions();
         }
       } else if (actType === "tk_release") {
+        const prevTk = char.telekineticTarget;
         TelekinesisCapability.releaseTarget(char);
+        if (prevTk && !prevTk.isCharacter) {
+          const maxTkOffset = Math.max(2.5, (((_o = char.telekinesisModule) == null ? void 0 : _o.getTelekinesisReach(char.properties)) ?? 6.5) * 1.45);
+          applyBoundedReleasePos(prevTk, maxTkOffset, false);
+          applyBoundedReleaseVel(prevTk);
+          applyRollStateFromAction(prevTk);
+          syncSurfaceHeightAtPos(prevTk);
+        }
       } else if (actType === "tk_fling") {
         if (!char.telekineticTarget && act.targetObjectId) {
           const t = findTargetById(act.targetObjectId);
@@ -25121,14 +25227,32 @@ class ServerReliableActionProcessor {
             vy: act.launchVy,
             vz: act.launchVz ?? 0
           } : void 0;
+          let explicitPos;
+          if (typeof actAny.launchStartX === "number" && Number.isFinite(actAny.launchStartX) && typeof actAny.launchStartY === "number" && Number.isFinite(actAny.launchStartY)) {
+            const maxTkOffset = Math.max(2.5, (((_p = char.telekinesisModule) == null ? void 0 : _p.getTelekinesisReach(char.properties)) ?? 6.5) * 1.55);
+            const dx = actAny.launchStartX - char.position.x;
+            const dy = actAny.launchStartY - char.position.y;
+            const dist = Math.hypot(dx, dy);
+            explicitPos = {
+              x: dist <= maxTkOffset || dist <= 1e-4 ? actAny.launchStartX : char.position.x + dx / dist * maxTkOffset,
+              y: dist <= maxTkOffset || dist <= 1e-4 ? actAny.launchStartY : char.position.y + dy / dist * maxTkOffset,
+              z: typeof actAny.launchStartZ === "number" && Number.isFinite(actAny.launchStartZ) ? Math.max(0, Math.min(8, actAny.launchStartZ)) : char.telekineticTarget.position.z
+            };
+          }
           const flung = TelekinesisCapability.flingTarget(
             char,
             { x: aimX, y: aimY },
             sim.arena,
-            act.tkPowerScale ?? 1,
-            explicitVel
+            act.tkPowerScale ?? act.powerScale ?? 1,
+            explicitVel,
+            explicitPos,
+            Boolean(explicitVel)
           );
           if (flung) {
+            if (!flung.isCharacter) {
+              applyRollStateFromAction(flung);
+              syncSurfaceHeightAtPos(flung);
+            }
             char._lastServerThrowTime = performance.now();
             char._pendingThrowUntilMs = 0;
           }
@@ -25160,7 +25284,7 @@ class ServerReliableActionProcessor {
         }
       } else if (actType === "fire_bullet") {
         const aAny = act;
-        const gunEntity = aAny.gunId ? findTargetById(aAny.gunId) : ((_n = char.heldObject) == null ? void 0 : _n.gunModule) && char.heldObject || ((_o = char.grappledTarget) == null ? void 0 : _o.gunModule) && char.grappledTarget || ((_p = char.telekineticTarget) == null ? void 0 : _p.gunModule) && char.telekineticTarget || void 0;
+        const gunEntity = aAny.gunId ? findTargetById(aAny.gunId) : ((_q = char.heldObject) == null ? void 0 : _q.gunModule) && char.heldObject || ((_r = char.grappledTarget) == null ? void 0 : _r.gunModule) && char.grappledTarget || ((_s = char.telekineticTarget) == null ? void 0 : _s.gunModule) && char.telekineticTarget || void 0;
         const gunMod = (gunEntity == null ? void 0 : gunEntity.gunModule) || char.gunModule;
         if (gunMod && gunMod.enabled) {
           if (!gunMod.canFire()) {

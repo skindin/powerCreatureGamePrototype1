@@ -35,6 +35,10 @@ export interface GhostEntityState {
   angX?: number;
   angY?: number;
   angZ?: number;
+  qx?: number;
+  qy?: number;
+  qz?: number;
+  qw?: number;
   isSleeping?: boolean;
   currentHp?: number;
   maxHp?: number;

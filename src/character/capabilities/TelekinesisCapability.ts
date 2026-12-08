@@ -235,7 +235,9 @@ export class TelekinesisCapability {
     aimTargetPos: Vector2D,
     arena: Arena,
     powerScale: number = 1.0,
-    explicitLaunchVel?: { vx: number; vy: number; vz: number }
+    explicitLaunchVel?: { vx: number; vy: number; vz: number },
+    explicitLaunchPos?: { x: number; y: number; z: number },
+    preserveExplicitVelScale: boolean = false
   ): GameObject | null {
     const target = char.telekineticTarget;
     const mod = char.telekinesisModule;
@@ -245,8 +247,10 @@ export class TelekinesisCapability {
     const mObj = Math.max(0.2, target.hasMass ? target.mass : 1.0);
     const effMass = mObj;
 
-    const dx = aimTargetPos.x - target.position.x;
-    const dy = aimTargetPos.y - target.position.y;
+    const refX = explicitLaunchPos ? explicitLaunchPos.x : target.position.x;
+    const refY = explicitLaunchPos ? explicitLaunchPos.y : target.position.y;
+    const dx = aimTargetPos.x - refX;
+    const dy = aimTargetPos.y - refY;
     const dist = Math.hypot(dx, dy);
     const dirX = dist > 0.05 ? dx / dist : Math.cos(char.facingAngle);
     const dirY = dist > 0.05 ? dy / dist : Math.sin(char.facingAngle);
@@ -268,26 +272,42 @@ export class TelekinesisCapability {
 
     let speedScale = 1.0;
     if (mod.consumesEnergy && char.energyPool && char.energyPool.enabled) {
-      if (char.energyPool.isExhausted || requestedJoules <= 0) {
-        char.energyPool.notifyInsufficientEnergy({
+      if (preserveExplicitVelScale && explicitLaunchVel) {
+        // Explicit velocity from authoritative client packet is already post-rationed:
+        // deduct up to available energy without rejecting or double-scaling launch velocity.
+        char.energyPool.isExhausted = false;
+        const curStam = char.energyPool.getCurrentStamina(reg);
+        if (curStam > 0.5 && requestedJoules > 0) {
+          char.energyPool.requestInstantBurst({
+            abilityId: "telekinesis",
+            demandedJoules: Math.min(requestedJoules, curStam),
+            allowPartialPower: true,
+            registry: reg,
+          });
+        }
+        speedScale = 1.0;
+      } else {
+        if (char.energyPool.isExhausted || requestedJoules <= 0) {
+          char.energyPool.notifyInsufficientEnergy({
+            abilityId: "telekinesis",
+            demandedAmount: demandedJoules,
+            isBurst: true,
+            unit: "J",
+            registry: reg,
+          });
+          return null;
+        }
+        const res = char.energyPool.requestInstantBurst({
           abilityId: "telekinesis",
-          demandedAmount: demandedJoules,
-          isBurst: true,
-          unit: "J",
+          demandedJoules: requestedJoules,
+          allowPartialPower: true,
           registry: reg,
         });
-        return null;
+        if (!res.granted || res.grantedJoules <= 0.001) {
+          return null;
+        }
+        speedScale = Math.sqrt(Math.max(0, res.grantedJoules / Math.max(1, demandedJoules)));
       }
-      const res = char.energyPool.requestInstantBurst({
-        abilityId: "telekinesis",
-        demandedJoules: requestedJoules,
-        allowPartialPower: true,
-        registry: reg,
-      });
-      if (!res.granted || res.grantedJoules <= 0.001) {
-        return null;
-      }
-      speedScale = Math.sqrt(Math.max(0, res.grantedJoules / Math.max(1, demandedJoules)));
     }
 
     const vxOut = explicitLaunchVel ? explicitLaunchVel.vx * speedScale : dirX * desiredSpeed * speedScale;
@@ -302,11 +322,19 @@ export class TelekinesisCapability {
     char.telekineticFrozenPos = null;
     TelekinesisCapability.releaseTarget(char);
 
+    if (explicitLaunchPos) {
+      target.position.x = explicitLaunchPos.x;
+      target.position.y = explicitLaunchPos.y;
+      if (target.hasVerticalPosition) {
+        target.position.z = explicitLaunchPos.z;
+      }
+    }
+
     target.velocity.x = vxOut;
     target.velocity.y = vyOut;
     if (target.hasVerticalVelocity) {
       target.verticalVelocity = vzOut;
-      if (vzOut > 0.05) {
+      if (!explicitLaunchPos && vzOut > 0.05) {
         const wallAtTarget = arena.getWallAt(target.position.x, target.position.y);
         const surfZ = Math.max(
           0,
@@ -317,6 +345,11 @@ export class TelekinesisCapability {
           target.position.z = surfZ + 0.035;
         }
       }
+    }
+    if (target.hasFriction && target.rollModule && target.rollModule.enabled) {
+      const R = target.colliderRadius > 0 ? target.colliderRadius : 0.3;
+      target.rollModule.angularVelocity.y = vxOut / R;
+      target.rollModule.angularVelocity.x = -vyOut / R;
     }
     target.isInFlight = true;
     target.lastThrower = char;

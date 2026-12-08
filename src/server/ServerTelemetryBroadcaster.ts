@@ -128,6 +128,10 @@ export class ServerTelemetryBroadcaster {
         angX: obj.rollModule ? Number(obj.rollModule.angularVelocity.x.toFixed(3)) : undefined,
         angY: obj.rollModule ? Number(obj.rollModule.angularVelocity.y.toFixed(3)) : undefined,
         angZ: obj.rollModule ? Number(obj.rollModule.angularVelocity.z.toFixed(3)) : undefined,
+        qx: obj.rollModule ? Number(obj.rollModule.orientation.x.toFixed(4)) : undefined,
+        qy: obj.rollModule ? Number(obj.rollModule.orientation.y.toFixed(4)) : undefined,
+        qz: obj.rollModule ? Number(obj.rollModule.orientation.z.toFixed(4)) : undefined,
+        qw: obj.rollModule ? Number(obj.rollModule.orientation.w.toFixed(4)) : undefined,
         isSleeping: obj.isSleeping,
       };
       if (obj.gunModule && obj.gunModule.enabled) {

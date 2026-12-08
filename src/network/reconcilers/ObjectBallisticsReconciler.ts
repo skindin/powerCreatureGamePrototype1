@@ -23,6 +23,24 @@ import { shouldDeferSnapshotGrapple } from "../GrappleSyncGuard.js";
  * - Sleeping body snapping and smooth convergence
  */
 export class ObjectBallisticsReconciler {
+  private static syncRollOrientation(localObj: GameObject, sObj: GhostEntityState): void {
+    if (
+      localObj.rollModule &&
+      sObj.qx !== undefined &&
+      sObj.qy !== undefined &&
+      sObj.qz !== undefined &&
+      sObj.qw !== undefined
+    ) {
+      const qMag = Math.hypot(sObj.qx, sObj.qy, sObj.qz, sObj.qw);
+      if (qMag > 1e-5) {
+        localObj.rollModule.orientation.x = sObj.qx / qMag;
+        localObj.rollModule.orientation.y = sObj.qy / qMag;
+        localObj.rollModule.orientation.z = sObj.qz / qMag;
+        localObj.rollModule.orientation.w = sObj.qw / qMag;
+      }
+    }
+  }
+
   public static syncAuthoritativeObjects(
     gameLoop: GameLoop,
     serverObjects: GhostEntityState[],
@@ -413,6 +431,7 @@ export class ObjectBallisticsReconciler {
             localObj.rollModule.angularVelocity.y = sObj.angY;
             localObj.rollModule.angularVelocity.z = sObj.angZ;
           }
+          this.syncRollOrientation(localObj, sObj);
           continue;
         }
       }
@@ -449,6 +468,12 @@ export class ObjectBallisticsReconciler {
           localObj.velocity.x = 0;
           localObj.velocity.y = 0;
           localObj.verticalVelocity = 0;
+          if (localObj.rollModule) {
+            localObj.rollModule.angularVelocity.x = 0;
+            localObj.rollModule.angularVelocity.y = 0;
+            localObj.rollModule.angularVelocity.z = 0;
+          }
+          this.syncRollOrientation(localObj, sObj);
           localObj.putToSleep();
           localObj.isInFlight = false;
           localObj.originalThrower = null;
@@ -525,11 +550,15 @@ export class ObjectBallisticsReconciler {
           localObj.rollModule.angularVelocity.y = sObj.angY;
           localObj.rollModule.angularVelocity.z = sObj.angZ;
         }
+        this.syncRollOrientation(localObj, sObj);
         continue;
       }
 
       // 8. Deadzone & micro-flutter filter:
       if (dist < 0.02) {
+        if (!isLocalAirborne && localSpeed < 0.05 && serverSpeed < 0.05) {
+          this.syncRollOrientation(localObj, sObj);
+        }
         continue;
       }
 
@@ -735,6 +764,7 @@ export class ObjectBallisticsReconciler {
       if (sObj.gunOverheated !== undefined) localObj.gunModule.isOverheated = sObj.gunOverheated;
       if (sObj.gunFacingAngle !== undefined) (localObj as any).facingAngle = sObj.gunFacingAngle;
     }
+    this.syncRollOrientation(localObj, sObj);
 
     (localObj as any)._isInOnlineMode = true;
     localObj.isRuntimeSpawned = Boolean(

@@ -127,6 +127,42 @@ export class ServerReliableActionProcessor {
           }
         }
       };
+      const applyRollStateFromAction = (ent: GameObject): void => {
+        if (!ent.rollModule) return;
+        if (
+          typeof actAny.qx === "number" && Number.isFinite(actAny.qx) &&
+          typeof actAny.qy === "number" && Number.isFinite(actAny.qy) &&
+          typeof actAny.qz === "number" && Number.isFinite(actAny.qz) &&
+          typeof actAny.qw === "number" && Number.isFinite(actAny.qw)
+        ) {
+          const qMag = Math.hypot(actAny.qx, actAny.qy, actAny.qz, actAny.qw);
+          if (qMag > 1e-5) {
+            ent.rollModule.orientation.x = actAny.qx / qMag;
+            ent.rollModule.orientation.y = actAny.qy / qMag;
+            ent.rollModule.orientation.z = actAny.qz / qMag;
+            ent.rollModule.orientation.w = actAny.qw / qMag;
+          }
+        }
+        if (
+          typeof actAny.angX === "number" && Number.isFinite(actAny.angX) &&
+          typeof actAny.angY === "number" && Number.isFinite(actAny.angY) &&
+          typeof actAny.angZ === "number" && Number.isFinite(actAny.angZ)
+        ) {
+          ent.rollModule.angularVelocity.x = actAny.angX;
+          ent.rollModule.angularVelocity.y = actAny.angY;
+          ent.rollModule.angularVelocity.z = actAny.angZ;
+        }
+        ent.rollModule.lastContactRadius =
+          typeof actAny.lastContactRadius === "number" && Number.isFinite(actAny.lastContactRadius)
+            ? actAny.lastContactRadius
+            : ent.rollModule.getContactRadius(ent.colliderRadius, ent.properties);
+      };
+      const syncSurfaceHeightAtPos = (ent: GameObject): void => {
+        const r = ent.hasCollider ? ent.colliderRadius : 0.35;
+        const supWall = sim.arena.getSupportingWall(ent.position.x, ent.position.y, r);
+        ent.supportingSurfaceHeight =
+          supWall && ent.position.z >= supWall.wallHeight - 0.05 ? supWall.wallHeight : 0;
+      };
 
       if (actType === "pickup") {
         if (char.isDying || (char as any).isAwaitingRespawn) continue;
@@ -232,6 +268,8 @@ export class ServerReliableActionProcessor {
           char.pickupModule.drop(char);
           if (held) {
             applyBoundedReleaseVel(held);
+            applyRollStateFromAction(held);
+            syncSurfaceHeightAtPos(held);
             held.isHeld = false;
             held.heldBy = null;
           }
@@ -244,6 +282,8 @@ export class ServerReliableActionProcessor {
             const maxGrOffset = Math.max(2.2, (char.grappleModule?.getGrappleReach(char.properties) ?? 1.35) * 1.45);
             applyBoundedReleasePos(gr, maxGrOffset, false);
             applyBoundedReleaseVel(gr);
+            applyRollStateFromAction(gr);
+            syncSurfaceHeightAtPos(gr);
           }
           releasedAny = true;
         }
@@ -254,6 +294,8 @@ export class ServerReliableActionProcessor {
             const maxTkOffset = Math.max(2.5, (char.telekinesisModule?.getTelekinesisReach(char.properties) ?? 6.5) * 1.45);
             applyBoundedReleasePos(tk, maxTkOffset, false);
             applyBoundedReleaseVel(tk);
+            applyRollStateFromAction(tk);
+            syncSurfaceHeightAtPos(tk);
           }
           releasedAny = true;
         }
@@ -316,6 +358,8 @@ export class ServerReliableActionProcessor {
           if (thrown) {
             throwTarget.isHeld = false;
             throwTarget.heldBy = null;
+            applyRollStateFromAction(thrown);
+            syncSurfaceHeightAtPos(thrown);
             (char as any)._lastServerThrowTime = performance.now();
             (char as any)._pendingThrowUntilMs = 0;
           }
@@ -488,6 +532,8 @@ export class ServerReliableActionProcessor {
           const maxGrOffset = Math.max(2.2, (char.grappleModule?.getGrappleReach(char.properties) ?? 1.35) * 1.45);
           applyBoundedReleasePos(prevTarget, maxGrOffset, false);
           applyBoundedReleaseVel(prevTarget);
+          applyRollStateFromAction(prevTarget);
+          syncSurfaceHeightAtPos(prevTarget);
         }
         (char as any)._lastServerDropTime = performance.now();
         for (const ent of [...sim.objects, ...sim.allCharacters]) {
@@ -515,8 +561,9 @@ export class ServerReliableActionProcessor {
           }
         }
         if (char.grappledTarget) {
+          const shoveTarget = char.grappledTarget;
           const shoveAngle = (act as any).shoveAngle ?? act.aimX ?? char.facingAngle;
-          const shoveCharge = (act as any).shoveCharge ?? 1.0;
+          const shoveCharge = (act as any).shoveCharge ?? (act as any).chargeProgress ?? 1.0;
           if (char.energyPool) {
             char.energyPool.isExhausted = false;
             const curStam = char.energyPool.getCurrentStamina(char.properties);
@@ -525,12 +572,63 @@ export class ServerReliableActionProcessor {
               char.energyPool.currentStaminaProp.set(maxStam, char.properties);
             }
           }
-          GrappleCapability.executeShove(char, shoveAngle, shoveCharge);
+          const shoved = GrappleCapability.executeShove(char, shoveAngle, shoveCharge);
+          if (shoved && !shoveTarget.isCharacter) {
+            if (
+              typeof actAny.launchStartX === "number" && Number.isFinite(actAny.launchStartX) &&
+              typeof actAny.launchStartY === "number" && Number.isFinite(actAny.launchStartY)
+            ) {
+              const maxGrOffset = Math.max(2.5, (char.grappleModule?.getGrappleReach(char.properties) ?? 1.35) * 1.55);
+              const dx = actAny.launchStartX - char.position.x;
+              const dy = actAny.launchStartY - char.position.y;
+              const dist = Math.hypot(dx, dy);
+              const targetX = dist <= maxGrOffset || dist <= 1e-4
+                ? actAny.launchStartX
+                : char.position.x + (dx / dist) * maxGrOffset;
+              const targetY = dist <= maxGrOffset || dist <= 1e-4
+                ? actAny.launchStartY
+                : char.position.y + (dy / dist) * maxGrOffset;
+              const targetZ = typeof actAny.launchStartZ === "number" && Number.isFinite(actAny.launchStartZ)
+                ? Math.max(0, Math.min(8, actAny.launchStartZ))
+                : shoveTarget.position.z;
+              ServerObjectSync.applyBoundedPositionWithWallSweep(shoveTarget, targetX, targetY, targetZ, sim.arena);
+              if (shoveTarget.hasVerticalPosition) {
+                shoveTarget.position.z = targetZ;
+              }
+            }
+            if (
+              typeof actAny.launchVx === "number" && Number.isFinite(actAny.launchVx) &&
+              typeof actAny.launchVy === "number" && Number.isFinite(actAny.launchVy)
+            ) {
+              const maxShoveSpeed = 45.0;
+              const sp = Math.hypot(actAny.launchVx, actAny.launchVy);
+              if (sp <= maxShoveSpeed) {
+                shoveTarget.velocity.x = actAny.launchVx;
+                shoveTarget.velocity.y = actAny.launchVy;
+              } else if (sp > 1e-4) {
+                shoveTarget.velocity.x = (actAny.launchVx / sp) * maxShoveSpeed;
+                shoveTarget.velocity.y = (actAny.launchVy / sp) * maxShoveSpeed;
+              }
+              if (typeof actAny.launchVz === "number" && Number.isFinite(actAny.launchVz) && shoveTarget.hasVerticalVelocity) {
+                shoveTarget.verticalVelocity = actAny.launchVz;
+              }
+            }
+            applyRollStateFromAction(shoveTarget);
+            syncSurfaceHeightAtPos(shoveTarget);
+          }
           (char as any)._lastServerThrowTime = performance.now();
           sim.syncGrappleTransitions();
         }
       } else if (actType === "tk_release") {
+        const prevTk = char.telekineticTarget;
         TelekinesisCapability.releaseTarget(char);
+        if (prevTk && !prevTk.isCharacter) {
+          const maxTkOffset = Math.max(2.5, (char.telekinesisModule?.getTelekinesisReach(char.properties) ?? 6.5) * 1.45);
+          applyBoundedReleasePos(prevTk, maxTkOffset, false);
+          applyBoundedReleaseVel(prevTk);
+          applyRollStateFromAction(prevTk);
+          syncSurfaceHeightAtPos(prevTk);
+        }
       } else if (actType === "tk_fling") {
         if (!char.telekineticTarget && act.targetObjectId) {
           const t = findTargetById(act.targetObjectId);
@@ -546,14 +644,37 @@ export class ServerReliableActionProcessor {
             vy: (act as any).launchVy,
             vz: (act as any).launchVz ?? 0,
           } : undefined;
+          let explicitPos: { x: number; y: number; z: number } | undefined;
+          if (
+            typeof actAny.launchStartX === "number" && Number.isFinite(actAny.launchStartX) &&
+            typeof actAny.launchStartY === "number" && Number.isFinite(actAny.launchStartY)
+          ) {
+            const maxTkOffset = Math.max(2.5, (char.telekinesisModule?.getTelekinesisReach(char.properties) ?? 6.5) * 1.55);
+            const dx = actAny.launchStartX - char.position.x;
+            const dy = actAny.launchStartY - char.position.y;
+            const dist = Math.hypot(dx, dy);
+            explicitPos = {
+              x: dist <= maxTkOffset || dist <= 1e-4 ? actAny.launchStartX : char.position.x + (dx / dist) * maxTkOffset,
+              y: dist <= maxTkOffset || dist <= 1e-4 ? actAny.launchStartY : char.position.y + (dy / dist) * maxTkOffset,
+              z: typeof actAny.launchStartZ === "number" && Number.isFinite(actAny.launchStartZ)
+                ? Math.max(0, Math.min(8, actAny.launchStartZ))
+                : char.telekineticTarget.position.z,
+            };
+          }
           const flung = TelekinesisCapability.flingTarget(
             char,
             { x: aimX, y: aimY },
             sim.arena,
-            (act as any).tkPowerScale ?? 1.0,
-            explicitVel
+            (act as any).tkPowerScale ?? (act as any).powerScale ?? 1.0,
+            explicitVel,
+            explicitPos,
+            Boolean(explicitVel)
           );
           if (flung) {
+            if (!flung.isCharacter) {
+              applyRollStateFromAction(flung);
+              syncSurfaceHeightAtPos(flung);
+            }
             (char as any)._lastServerThrowTime = performance.now();
             (char as any)._pendingThrowUntilMs = 0;
           }

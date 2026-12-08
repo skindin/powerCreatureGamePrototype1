@@ -425,6 +425,7 @@ export class GrappleCapability {
     // Accelerate target forward
     target.velocity.x += dirX * effShoveSpeed;
     target.velocity.y += dirY * effShoveSpeed;
+    target.lastThrower = character;
     target.originalThrower = character;
     recordHostileImpulse(target, getCanonicalEntityId(character));
     target.wakeUp();
