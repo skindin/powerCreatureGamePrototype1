@@ -61,7 +61,7 @@ async function bootstrap(): Promise<void> {
     if (resp.ok) {
       worldConfig = await resp.json();
     }
-  } catch {}
+  } catch { }
 
   // 1. Initialize Arena from worldConfig (or fallback to default Quarry map)
   const arenaW = worldConfig.arena?.width ?? 20;
@@ -108,7 +108,7 @@ async function bootstrap(): Promise<void> {
     const availW = Math.max(100, Math.min(wrapper.clientWidth - padX, maxVisibleW));
     const availH = Math.max(70, Math.min(wrapper.clientHeight - padY, maxVisibleH));
     const scale = Math.max(0.1, Math.min(availW / canvas.width, availH / canvas.height));
-    canvas.style.width  = `${Math.floor(canvas.width  * scale)}px`;
+    canvas.style.width = `${Math.floor(canvas.width * scale)}px`;
     canvas.style.height = `${Math.floor(canvas.height * scale)}px`;
   };
   const canvasResizeObserver = new ResizeObserver(fitCanvas);
@@ -142,7 +142,7 @@ async function bootstrap(): Promise<void> {
     window.addEventListener("popstate", () => {
       history.pushState(null, "", window.location.href);
     });
-  } catch {}
+  } catch { }
 
   window.addEventListener(
     "keydown",
@@ -236,7 +236,7 @@ async function bootstrap(): Promise<void> {
       setTimeout(() => window.scrollTo(0, 0), 100);
 
       if (screen.orientation && (screen.orientation as any).lock) {
-        (screen.orientation as any).lock("landscape").catch(() => {});
+        (screen.orientation as any).lock("landscape").catch(() => { });
       }
     } else {
       const exit = document.exitFullscreen || (document as any).webkitExitFullscreen || (document as any).mozCancelFullScreen || (document as any).msExitFullscreen;
@@ -333,10 +333,10 @@ async function bootstrap(): Promise<void> {
   // 3. Initialize Initial Freebody Objects in unit coordinates (from worldConfig.json or createQuarryStones fallback)
   const objects: GameObject[] = Array.isArray(worldConfig.objects)
     ? worldConfig.objects.map((o: any) => {
-        const obj = deserializeGameObject(o);
-        obj.isRuntimeSpawned = false;
-        return obj;
-      })
+      const obj = deserializeGameObject(o);
+      obj.isRuntimeSpawned = false;
+      return obj;
+    })
     : createQuarryStones();
 
   // Synchronize initial entities with the arena walls so any entity placed on a wall starts at wall elevation (Layer 2)
@@ -586,7 +586,7 @@ async function bootstrap(): Promise<void> {
         }
       }
     }
-  } catch {}
+  } catch { }
 
   type GameModeType = "local" | "boomerang" | "online";
   let activeGameMode: GameModeType = "local";
@@ -787,7 +787,7 @@ async function bootstrap(): Promise<void> {
       const pNum = gameLoop?.playerManager?.primaryCharacter?.playerNumber || onlineClient.playerNumber || 1;
       const resolved = resolvePlayerDisplayName(trimmed, pNum, prefabManager);
       onlineClient.renamePlayer(resolved, "keyboard");
-      try { localStorage.setItem("pcg_player_handle", resolved); } catch (_) {}
+      try { localStorage.setItem("pcg_player_handle", resolved); } catch (_) { }
       if (gameLoop) {
         gameLoop.playerManager.renamePlayer("keyboard", resolved);
         for (const p of gameLoop.players.values()) {
@@ -877,7 +877,7 @@ async function bootstrap(): Promise<void> {
 
     try {
       (window as any).chrome?.webview?.postMessage(JSON.stringify({ type: "gameMode", mode }));
-    } catch {}
+    } catch { }
   };
 
   const setGameMode = (mode: GameModeType) => {
@@ -1230,7 +1230,7 @@ async function bootstrap(): Promise<void> {
     } else {
       relayClient.ghostLerpRatePercent = 35.0;
     }
-  } catch {}
+  } catch { }
 
   const updateLerpUi = () => {
     if (relayToggleLerpBtn) {
@@ -1254,7 +1254,7 @@ async function bootstrap(): Promise<void> {
     updateLerpUi();
     try {
       localStorage.setItem("pcg_ghost_lerp", relayClient.lerpGhosts ? "true" : "false");
-    } catch {}
+    } catch { }
   });
 
   const handleRateChange = () => {
@@ -1265,7 +1265,7 @@ async function bootstrap(): Promise<void> {
       relayClient.ghostLerpRatePercent = clamped;
       try {
         localStorage.setItem("pcg_ghost_lerp_rate", clamped.toString());
-      } catch {}
+      } catch { }
     }
   };
 
@@ -1281,7 +1281,7 @@ async function bootstrap(): Promise<void> {
     if (savedSplit !== null && gameLoop) {
       gameLoop.splitClientSimsEnabled = savedSplit === "true";
     }
-  } catch {}
+  } catch { }
 
   const updateSplitSimsUi = () => {
     const enabled = gameLoop?.splitClientSimsEnabled ?? false;
@@ -1307,7 +1307,7 @@ async function bootstrap(): Promise<void> {
     updateSplitSimsUi();
     try {
       localStorage.setItem("pcg_split_client_sims", gameLoop.splitClientSimsEnabled ? "true" : "false");
-    } catch {}
+    } catch { }
   };
 
   relayToggleSplitSimsBtn?.addEventListener("click", handleToggleSplitSims);

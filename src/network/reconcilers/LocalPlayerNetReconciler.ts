@@ -568,7 +568,7 @@ export class LocalPlayerNetReconciler {
           timeSinceVoluntaryMove < settleMs;
         const isBackgrounded =
           (typeof document !== "undefined" && document.hidden) ||
-          (nowMs - ((gameLoop as any).lastTime ?? nowMs) >= 250);
+          (nowMs - ((gameLoop as any).lastTime ?? nowMs) >= 100);
 
         const dx = myServerState.x - localChar.position.x;
         const dy = myServerState.y - localChar.position.y;
@@ -672,13 +672,13 @@ export class LocalPlayerNetReconciler {
           }
           localChar.velocity.x = myServerState.vx ?? 0;
           localChar.velocity.y = myServerState.vy ?? 0;
-        } else if (!isRecentlyLocomoting && dist > 0.025) {
-          // Player is idle (not commanding movement): converge promptly toward authoritative position
-          // when pushed/bumped externally so stale idle coordinates are not sent back to the server.
+        } else if (!isRecentlyLocomoting && dist > 0.015) {
+          // Player is idle (not commanding movement): converge immediately toward authoritative position
+          // when pushed/bumped externally (restoring clean-physics-baseline responsiveness).
           const isLaserOnWallTop = Boolean(
             wallUnderLocal && (localChar.isLaserAiming || localChar.isLaserFiring)
           );
-          const blend = dist > 0.6 ? 0.65 : dist > 0.2 ? 0.45 : 0.28;
+          const blend = 0.6;
           if (!(isLaserOnWallTop && dist < 0.25 && !myServerState.isUnderKnockback && !myServerState.grappledBy)) {
             localChar.position.x += dx * blend;
             localChar.position.y += dy * blend;
@@ -686,16 +686,8 @@ export class LocalPlayerNetReconciler {
           if (myServerState.z !== undefined) {
             applySafeZ(myServerState.z, blend);
           }
-          const serverVx = myServerState.vx ?? 0;
-          const serverVy = myServerState.vy ?? 0;
-          const serverSpeed = Math.hypot(serverVx, serverVy);
-          if (serverSpeed > 0.5 && localSpeed < 0.35) {
-            localChar.velocity.x = serverVx;
-            localChar.velocity.y = serverVy;
-          } else {
-            localChar.velocity.x += (serverVx - localChar.velocity.x) * blend;
-            localChar.velocity.y += (serverVy - localChar.velocity.y) * blend;
-          }
+          localChar.velocity.x = myServerState.vx ?? 0;
+          localChar.velocity.y = myServerState.vy ?? 0;
         } else if (isRecentlyLocomoting) {
           const isContactingRemoteChar = Array.from(gameLoop.playerManager?.remotePlayers?.values?.() ?? []).some((rc) => {
             if (!rc || rc.isDying || rc === localChar) return false;
