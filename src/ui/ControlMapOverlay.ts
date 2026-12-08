@@ -50,7 +50,7 @@ function getCategoryStyle(blockType: string): { color: string; bg: string } {
     case "flight":
     case "locomotionStance":
     case "jump":
-      return { color: "#34d399", bg: "rgba(16, 185, 129, 0.22)" };
+      return { color: "#34d399", bg: "rgba(16, 185, 129, 0.20)" };
     case "laser":
     case "melee":
     case "telepunch":
@@ -58,60 +58,67 @@ function getCategoryStyle(blockType: string): { color: string; bg: string } {
       return { color: "#fbbf24", bg: "rgba(245, 158, 11, 0.22)" };
     case "telekinesis":
     case "grapple":
-      return { color: "#c084fc", bg: "rgba(168, 85, 247, 0.24)" };
+      return { color: "#c084fc", bg: "rgba(168, 85, 247, 0.22)" };
     case "throw":
     case "itemInteraction":
-      return { color: "#38bdf8", bg: "rgba(56, 189, 248, 0.22)" };
+      return { color: "#38bdf8", bg: "rgba(56, 189, 248, 0.20)" };
     case "facing":
     case "cursor":
       return { color: "#7dd3fc", bg: "rgba(14, 165, 233, 0.20)" };
     default:
-      return { color: "#94a3b8", bg: "rgba(148, 163, 184, 0.16)" };
+      return { color: "#60a5fa", bg: "rgba(59, 130, 246, 0.18)" };
   }
 }
 
-function formatActionLines(entries: BindingEntry[], maxChars = 22): string[] {
+function dedupeActionTexts(entries: BindingEntry[]): string[] {
   const seen = new Set<string>();
-  const lines: string[] = [];
+  const out: string[] = [];
   for (const e of entries) {
-    const prefix = e.chordPrefix ? `${e.chordPrefix}+ ` : e.subLabel ? `${e.subLabel}: ` : "";
+    const prefix = e.chordPrefix ? `${e.chordPrefix}+ ` : e.subLabel ? `${e.subLabel} ` : "";
     const text = `${prefix}${e.action}`.trim();
     const key = text.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    lines.push(text.length > maxChars ? text.slice(0, maxChars - 1) + "…" : text);
+    out.push(text);
   }
-  return lines;
+  return out;
+}
+
+/**
+ * Word-wraps a list of action labels to fit cleanly inside a box/keycap width.
+ */
+function wrapActionLines(texts: string[], maxCharsPerLine: number, maxLines: number): string[] {
+  const lines: string[] = [];
+  for (const raw of texts) {
+    if (lines.length >= maxLines) break;
+    if (raw.length <= maxCharsPerLine) {
+      lines.push(raw);
+      continue;
+    }
+    const words = raw.split(/\s+/);
+    let cur = "";
+    for (const w of words) {
+      const candidate = cur ? `${cur} ${w}` : w;
+      if (candidate.length <= maxCharsPerLine) {
+        cur = candidate;
+      } else {
+        if (cur) {
+          lines.push(cur);
+          if (lines.length >= maxLines) break;
+        }
+        cur = w.length > maxCharsPerLine ? w.slice(0, maxCharsPerLine - 1) + "…" : w;
+      }
+    }
+    if (cur && lines.length < maxLines) {
+      lines.push(cur);
+    }
+  }
+  return lines.slice(0, maxLines);
 }
 
 // ============================================================================
-// GAMEPAD GRAPHICAL SVG BUILDER
+// GAMEPAD GRAPHICAL SVG BUILDER (Zero-Crossing Layout)
 // ============================================================================
-
-interface GamepadAnchorDef {
-  id: string;
-  label: string;
-  side: "left" | "right";
-  x: number;
-  y: number;
-}
-
-const GAMEPAD_ANCHORS: GamepadAnchorDef[] = [
-  { id: "LT", label: "LT", side: "left", x: 356, y: 84 },
-  { id: "LB", label: "LB", side: "left", x: 344, y: 120 },
-  { id: "L-Stick", label: "L-Stick", side: "left", x: 368, y: 204 },
-  { id: "D-Pad", label: "D-Pad", side: "left", x: 406, y: 274 },
-  { id: "Back", label: "View ⧉", side: "left", x: 444, y: 196 },
-
-  { id: "RT", label: "RT", side: "right", x: 584, y: 84 },
-  { id: "RB", label: "RB", side: "right", x: 596, y: 120 },
-  { id: "Y", label: "Y", side: "right", x: 582, y: 170 },
-  { id: "B", label: "B", side: "right", x: 610, y: 198 },
-  { id: "X", label: "X", side: "right", x: 554, y: 198 },
-  { id: "A", label: "A", side: "right", x: 582, y: 226 },
-  { id: "R-Stick", label: "R-Stick", side: "right", x: 534, y: 274 },
-  { id: "Start", label: "Menu ☰", side: "right", x: 496, y: 196 },
-];
 
 function resolveGamepadAnchor(token: string): { anchorId: string; subLabel?: string } {
   const t = token.trim();
@@ -120,8 +127,8 @@ function resolveGamepadAnchor(token: string): { anchorId: string; subLabel?: str
   if (t === "LB") return { anchorId: "LB" };
   if (t === "RB") return { anchorId: "RB" };
   if (t === "A" || t === "B" || t === "X" || t === "Y") return { anchorId: t };
-  if (t === "L3") return { anchorId: "L-Stick", subLabel: "L3 Click" };
-  if (t === "R3") return { anchorId: "R-Stick", subLabel: "R3 Click" };
+  if (t === "L3") return { anchorId: "L-Stick", subLabel: "L3:" };
+  if (t === "R3") return { anchorId: "R-Stick", subLabel: "R3:" };
   if (t.startsWith("L-Stick")) {
     const rest = t.slice("L-Stick".length).trim();
     return { anchorId: "L-Stick", subLabel: rest || undefined };
@@ -164,7 +171,7 @@ function buildGamepadSvg(items: ControlLegendItem[]): string {
     });
   }
 
-  // Always document the two system center buttons
+  // Always show center system buttons
   addBinding("Back", {
     action: "Control Map",
     color: "#38bdf8",
@@ -178,188 +185,246 @@ function buildGamepadSvg(items: ControlLegendItem[]): string {
     blockType: "system",
   });
 
-  const activeColor = (id: string, fallback = "#475569"): string => {
-    const list = bindings.get(id);
-    if (!list || list.length === 0) return fallback;
-    return list[0].color;
-  };
   const isBound = (id: string): boolean => (bindings.get(id)?.length ?? 0) > 0;
+  const activeColor = (id: string, fallback = "#475569"): string =>
+    bindings.get(id)?.[0]?.color || fallback;
 
-  // Prepare side callout lists
-  const leftAnchors = GAMEPAD_ANCHORS.filter((a) => a.side === "left" && isBound(a.id));
-  const rightAnchors = GAMEPAD_ANCHORS.filter((a) => a.side === "right" && isBound(a.id));
-
-  const renderCalloutColumn = (anchors: GamepadAnchorDef[], side: "left" | "right"): string => {
-    if (anchors.length === 0) return "";
-    const topY = 22;
-    const bottomY = 446;
-    const boxW = 222;
-    const boxX = side === "left" ? 14 : 940 - 14 - boxW;
-    const totalAvail = bottomY - topY;
-    const slotStep = totalAvail / Math.max(1, anchors.length);
-
-    return anchors
-      .map((anchor, idx) => {
-        const entries = bindings.get(anchor.id) || [];
-        const lines = formatActionLines(entries, 21).slice(0, 3);
-        const accent = entries[0]?.color || "#38bdf8";
-        const boxH = Math.min(slotStep - 8, 22 + lines.length * 15);
-        const centerY = topY + slotStep * (idx + 0.5);
-        const boxY = Math.round(centerY - boxH / 2);
-
-        const lineStartX = side === "left" ? boxX + boxW : boxX;
-        const elbowX =
-          side === "left"
-            ? Math.min(anchor.x - 14, boxX + boxW + 24 + (idx % 2) * 14)
-            : Math.max(anchor.x + 14, boxX - 24 - (idx % 2) * 14);
-
-        const textLinesSvg = lines
-          .map(
-            (ln, li) =>
-              `<text x="${boxX + 10}" y="${boxY + 32 + li * 14}" fill="#e2e8f0" font-size="11.5" font-weight="600" font-family="system-ui,-apple-system,sans-serif">${escapeSvg(ln)}</text>`
-          )
-          .join("");
-
-        return `
-          <g class="cm-callout">
-            <polyline points="${lineStartX},${Math.round(centerY)} ${elbowX},${Math.round(centerY)} ${anchor.x},${anchor.y}"
-              fill="none" stroke="${accent}" stroke-width="1.8" stroke-opacity="0.82" stroke-linecap="round" stroke-linejoin="round" />
-            <circle cx="${anchor.x}" cy="${anchor.y}" r="3.6" fill="${accent}" stroke="#0b1120" stroke-width="1.4" />
-            <rect x="${boxX}" y="${boxY}" width="${boxW}" height="${Math.round(boxH)}" rx="8"
-              fill="rgba(15, 23, 42, 0.92)" stroke="${accent}" stroke-width="1.5" />
-            <rect x="${boxX}" y="${boxY}" width="5" height="${Math.round(boxH)}" rx="2.5" fill="${accent}" />
-            <text x="${boxX + 10}" y="${boxY + 15}" fill="${accent}" font-size="11" font-weight="800" letter-spacing="0.4" font-family="system-ui,-apple-system,sans-serif">${escapeSvg(anchor.label.toUpperCase())}</text>
-            ${textLinesSvg}
-          </g>
-        `;
-      })
-      .join("");
+  const faceColors: Record<"A" | "B" | "X" | "Y", string> = {
+    A: "#22c55e",
+    B: "#ef4444",
+    X: "#3b82f6",
+    Y: "#f59e0b",
   };
 
-  // Classic Xbox-inspired face button tints when bound
-  const faceTint = (btn: "A" | "B" | "X" | "Y"): { fill: string; stroke: string; text: string } => {
+  const faceStyle = (btn: "A" | "B" | "X" | "Y") => {
     const active = isBound(btn);
-    if (!active) return { fill: "#1e293b", stroke: "#475569", text: "#64748b" };
-    const palette: Record<string, string> = {
-      A: "#22c55e",
-      B: "#ef4444",
-      X: "#3b82f6",
-      Y: "#f59e0b",
-    };
-    const c = palette[btn];
+    if (!active) return { fill: "#182235", stroke: "#475569", text: "#64748b" };
+    const c = faceColors[btn];
     return { fill: `${c}33`, stroke: c, text: "#f8fafc" };
   };
 
-  const aStyle = faceTint("A");
-  const bStyle = faceTint("B");
-  const xStyle = faceTint("X");
-  const yStyle = faceTint("Y");
+  const renderSideBox = (
+    boxX: number,
+    centerY: number,
+    boxW: number,
+    title: string,
+    entries: BindingEntry[],
+    anchorX: number,
+    anchorY: number,
+    side: "left" | "right"
+  ): string => {
+    const accent = entries[0]?.color || "#38bdf8";
+    const lines = wrapActionLines(dedupeActionTexts(entries), 21, 3);
+    const boxH = 26 + Math.max(1, lines.length) * 15;
+    const boxY = Math.round(centerY - boxH / 2);
+    const startX = side === "left" ? boxX + boxW : boxX;
+    const midX = side === "left" ? startX + 26 : startX - 26;
 
-  const ltColor = activeColor("LT");
-  const lbColor = activeColor("LB");
-  const rtColor = activeColor("RT");
-  const rbColor = activeColor("RB");
-  const lsColor = activeColor("L-Stick");
-  const rsColor = activeColor("R-Stick");
-  const dpadColor = activeColor("D-Pad");
+    const textSvg = lines
+      .map(
+        (ln, i) =>
+          `<text x="${boxX + 12}" y="${boxY + 35 + i * 15}" fill="#f1f5f9" font-size="12" font-weight="600" font-family="system-ui,-apple-system,sans-serif">${escapeSvg(ln)}</text>`
+      )
+      .join("");
+
+    return `
+      <g>
+        <polyline points="${startX},${Math.round(centerY)} ${midX},${Math.round(centerY)} ${anchorX},${anchorY}"
+          fill="none" stroke="${accent}" stroke-width="2" stroke-opacity="0.85" stroke-linecap="round" stroke-linejoin="round" />
+        <circle cx="${anchorX}" cy="${anchorY}" r="3.8" fill="${accent}" stroke="#0b1120" stroke-width="1.5" />
+        <rect x="${boxX}" y="${boxY}" width="${boxW}" height="${boxH}" rx="9"
+          fill="rgba(15, 23, 42, 0.94)" stroke="${accent}" stroke-width="1.5" />
+        <rect x="${boxX}" y="${boxY}" width="5" height="${boxH}" rx="2.5" fill="${accent}" />
+        <text x="${boxX + 12}" y="${boxY + 17}" fill="${accent}" font-size="11" font-weight="800" letter-spacing="0.5" font-family="system-ui,-apple-system,sans-serif">${escapeSvg(title)}</text>
+        ${textSvg}
+      </g>
+    `;
+  };
+
+  // Left side callouts (strictly aligned with physical Y -> ZERO crossings)
+  const leftParts: string[] = [];
+  if (isBound("LT")) {
+    leftParts.push(renderSideBox(14, 72, 224, "LT TRIGGER", bindings.get("LT")!, 354, 96, "left"));
+  }
+  if (isBound("LB")) {
+    leftParts.push(renderSideBox(14, 152, 224, "LB BUMPER", bindings.get("LB")!, 332, 144, "left"));
+  }
+  if (isBound("L-Stick")) {
+    leftParts.push(renderSideBox(14, 240, 224, "LEFT STICK", bindings.get("L-Stick")!, 344, 226, "left"));
+  }
+  if (isBound("D-Pad")) {
+    leftParts.push(renderSideBox(14, 336, 224, "D-PAD", bindings.get("D-Pad")!, 388, 298, "left"));
+  }
+
+  // Right side callouts: RT, RB, unified Face Buttons card (ZERO crossing between X/Y/A/B!), and R-Stick
+  const rightParts: string[] = [];
+  if (isBound("RT")) {
+    rightParts.push(renderSideBox(702, 72, 224, "RT TRIGGER", bindings.get("RT")!, 586, 96, "right"));
+  }
+  if (isBound("RB")) {
+    rightParts.push(renderSideBox(702, 146, 224, "RB BUMPER", bindings.get("RB")!, 608, 144, "right"));
+  }
+
+  // Unified Face Buttons card (Y / X / B / A) — no tangled lines crossing the diamond!
+  const activeFaceButtons = (["Y", "B", "X", "A"] as const).filter((btn) => isBound(btn));
+  if (activeFaceButtons.length > 0) {
+    const boxX = 702;
+    const boxW = 224;
+    const rowH = 24;
+    const boxH = 26 + activeFaceButtons.length * rowH;
+    const centerY = 242;
+    const boxY = Math.round(centerY - boxH / 2);
+
+    const rowsSvg = activeFaceButtons
+      .map((btn, idx) => {
+        const y = boxY + 26 + idx * rowH;
+        const c = faceColors[btn];
+        const label = dedupeActionTexts(bindings.get(btn)!).join(" / ");
+        const clipped = label.length > 19 ? label.slice(0, 18) + "…" : label;
+        return `
+          <circle cx="${boxX + 20}" cy="${y + 7}" r="8.5" fill="${c}33" stroke="${c}" stroke-width="1.6" />
+          <text x="${boxX + 20}" y="${y + 11}" text-anchor="middle" fill="#f8fafc" font-size="10" font-weight="800" font-family="system-ui,sans-serif">${btn}</text>
+          <text x="${boxX + 36}" y="${y + 11}" fill="#f1f5f9" font-size="12" font-weight="600" font-family="system-ui,-apple-system,sans-serif">${escapeSvg(clipped)}</text>
+        `;
+      })
+      .join("");
+
+    rightParts.push(`
+      <g>
+        <polyline points="${boxX},${centerY} 662,${centerY} 628,220"
+          fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-opacity="0.8" stroke-linecap="round" stroke-linejoin="round" />
+        <circle cx="628" cy="220" r="3.6" fill="#e2e8f0" stroke="#0b1120" stroke-width="1.4" />
+        <rect x="${boxX}" y="${boxY}" width="${boxW}" height="${boxH}" rx="9"
+          fill="rgba(15, 23, 42, 0.94)" stroke="#64748b" stroke-width="1.5" />
+        <text x="${boxX + 12}" y="${boxY + 16}" fill="#cbd5e1" font-size="10.5" font-weight="800" letter-spacing="0.5" font-family="system-ui,-apple-system,sans-serif">FACE BUTTONS</text>
+        ${rowsSvg}
+      </g>
+    `);
+  }
+
+  if (isBound("R-Stick")) {
+    rightParts.push(renderSideBox(702, 356, 224, "RIGHT STICK", bindings.get("R-Stick")!, 556, 298, "right"));
+  }
+
+  // Top-center View & Menu pills with short vertical lines straight down (ZERO crossings!)
+  const topCenterSvg = `
+    <g>
+      <line x1="444" y1="60" x2="444" y2="206" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="3 3" stroke-opacity="0.7" />
+      <circle cx="444" cy="206" r="3.2" fill="#38bdf8" />
+      <rect x="336" y="18" width="124" height="42" rx="8" fill="rgba(15, 23, 42, 0.94)" stroke="#38bdf8" stroke-width="1.4" />
+      <text x="398" y="34" text-anchor="middle" fill="#38bdf8" font-size="10" font-weight="800" font-family="system-ui,sans-serif">⧉ VIEW (LEFT)</text>
+      <text x="398" y="50" text-anchor="middle" fill="#f1f5f9" font-size="11.5" font-weight="600" font-family="system-ui,sans-serif">Control Map</text>
+
+      <line x1="496" y1="60" x2="496" y2="206" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="3 3" stroke-opacity="0.7" />
+      <circle cx="496" cy="206" r="3.2" fill="#94a3b8" />
+      <rect x="480" y="18" width="124" height="42" rx="8" fill="rgba(15, 23, 42, 0.94)" stroke="#94a3b8" stroke-width="1.4" />
+      <text x="542" y="34" text-anchor="middle" fill="#cbd5e1" font-size="10" font-weight="800" font-family="system-ui,sans-serif">☰ MENU (RIGHT)</text>
+      <text x="542" y="50" text-anchor="middle" fill="#f1f5f9" font-size="11.5" font-weight="600" font-family="system-ui,sans-serif">Quick Menu</text>
+    </g>
+  `;
+
+  const aStyle = faceStyle("A");
+  const bStyle = faceStyle("B");
+  const xStyle = faceStyle("X");
+  const yStyle = faceStyle("Y");
 
   return `
-    <svg class="cm-svg" viewBox="0 0 940 468" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Controller Control Map">
+    <svg class="cm-svg" viewBox="0 0 940 436" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Controller Control Map">
       <defs>
         <linearGradient id="cmPadBody" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="#1e293b" />
           <stop offset="100%" stop-color="#0f172a" />
         </linearGradient>
-        <filter id="cmGlow" x="-20%" y="-20%" width="140%" height="140%">
-          <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#000000" flood-opacity="0.55" />
+        <filter id="cmPadShadow" x="-15%" y="-15%" width="130%" height="130%">
+          <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.55" />
         </filter>
       </defs>
 
       <!-- Triggers (LT / RT) -->
-      <path d="M 326 106 L 340 66 Q 345 58 358 58 L 386 58 Q 396 58 398 70 L 404 106 Z"
-        fill="${isBound("LT") ? "rgba(56,189,248,0.18)" : "#131c2e"}" stroke="${ltColor}" stroke-width="${isBound("LT") ? 2.2 : 1.4}" />
-      <text x="366" y="87" text-anchor="middle" fill="${isBound("LT") ? "#f8fafc" : "#64748b"}" font-size="12" font-weight="800" font-family="system-ui,sans-serif">LT</text>
+      <path d="M 326 128 L 340 86 Q 346 76 358 76 L 386 76 Q 396 76 398 88 L 404 128 Z"
+        fill="${isBound("LT") ? "rgba(56,189,248,0.18)" : "#131c2e"}" stroke="${activeColor("LT")}" stroke-width="${isBound("LT") ? 2.2 : 1.4}" />
+      <text x="366" y="108" text-anchor="middle" fill="${isBound("LT") ? "#f8fafc" : "#64748b"}" font-size="12" font-weight="800" font-family="system-ui,sans-serif">LT</text>
 
-      <path d="M 536 106 L 542 70 Q 544 58 554 58 L 582 58 Q 595 58 600 66 L 614 106 Z"
-        fill="${isBound("RT") ? "rgba(56,189,248,0.18)" : "#131c2e"}" stroke="${rtColor}" stroke-width="${isBound("RT") ? 2.2 : 1.4}" />
-      <text x="574" y="87" text-anchor="middle" fill="${isBound("RT") ? "#f8fafc" : "#64748b"}" font-size="12" font-weight="800" font-family="system-ui,sans-serif">RT</text>
+      <path d="M 536 128 L 542 88 Q 544 76 554 76 L 582 76 Q 594 76 600 86 L 614 128 Z"
+        fill="${isBound("RT") ? "rgba(56,189,248,0.18)" : "#131c2e"}" stroke="${activeColor("RT")}" stroke-width="${isBound("RT") ? 2.2 : 1.4}" />
+      <text x="574" y="108" text-anchor="middle" fill="${isBound("RT") ? "#f8fafc" : "#64748b"}" font-size="12" font-weight="800" font-family="system-ui,sans-serif">RT</text>
 
       <!-- Bumpers (LB / RB) -->
-      <path d="M 310 132 Q 320 108 352 106 L 406 106 Q 416 106 416 118 L 416 130 L 312 138 Z"
-        fill="${isBound("LB") ? "rgba(168,85,247,0.22)" : "#182235"}" stroke="${lbColor}" stroke-width="${isBound("LB") ? 2.2 : 1.4}" />
-      <text x="364" y="124" text-anchor="middle" fill="${isBound("LB") ? "#f8fafc" : "#64748b"}" font-size="11.5" font-weight="800" font-family="system-ui,sans-serif">LB</text>
+      <path d="M 310 156 Q 320 130 352 128 L 406 128 Q 416 128 416 140 L 416 154 L 312 162 Z"
+        fill="${isBound("LB") ? "rgba(168,85,247,0.22)" : "#182235"}" stroke="${activeColor("LB")}" stroke-width="${isBound("LB") ? 2.2 : 1.4}" />
+      <text x="364" y="146" text-anchor="middle" fill="${isBound("LB") ? "#f8fafc" : "#64748b"}" font-size="11.5" font-weight="800" font-family="system-ui,sans-serif">LB</text>
 
-      <path d="M 524 130 L 524 118 Q 524 106 534 106 L 588 106 Q 620 108 630 132 L 628 138 L 524 130 Z"
-        fill="${isBound("RB") ? "rgba(168,85,247,0.22)" : "#182235"}" stroke="${rbColor}" stroke-width="${isBound("RB") ? 2.2 : 1.4}" />
-      <text x="576" y="124" text-anchor="middle" fill="${isBound("RB") ? "#f8fafc" : "#64748b"}" font-size="11.5" font-weight="800" font-family="system-ui,sans-serif">RB</text>
+      <path d="M 524 154 L 524 140 Q 524 128 534 128 L 588 128 Q 620 130 630 156 L 628 162 L 524 154 Z"
+        fill="${isBound("RB") ? "rgba(168,85,247,0.22)" : "#182235"}" stroke="${activeColor("RB")}" stroke-width="${isBound("RB") ? 2.2 : 1.4}" />
+      <text x="576" y="146" text-anchor="middle" fill="${isBound("RB") ? "#f8fafc" : "#64748b"}" font-size="11.5" font-weight="800" font-family="system-ui,sans-serif">RB</text>
 
-      <!-- Main Gamepad Chassis -->
-      <path d="M 326 132
-               Q 362 124 416 132
-               L 524 132
-               Q 578 124 614 132
-               Q 652 144 664 198
-               L 682 326
-               Q 686 368 654 384
-               Q 624 398 598 370
-               L 562 322
-               Q 546 304 520 304
-               L 420 304
-               Q 394 304 378 322
-               L 342 370
-               Q 316 398 286 384
-               Q 254 368 258 326
-               L 276 198
-               Q 288 144 326 132 Z"
-        fill="url(#cmPadBody)" stroke="#475569" stroke-width="2.2" filter="url(#cmGlow)" />
+      <!-- Main Gamepad Body -->
+      <path d="M 326 156
+               Q 362 148 416 156
+               L 524 156
+               Q 578 148 614 156
+               Q 652 168 664 222
+               L 682 350
+               Q 686 392 654 408
+               Q 624 422 598 394
+               L 562 346
+               Q 546 328 520 328
+               L 420 328
+               Q 394 328 378 346
+               L 342 394
+               Q 316 422 286 408
+               Q 254 392 258 350
+               L 276 222
+               Q 288 168 326 156 Z"
+        fill="url(#cmPadBody)" stroke="#475569" stroke-width="2.2" filter="url(#cmPadShadow)" />
 
       <!-- Center Emblem -->
-      <circle cx="470" cy="162" r="14" fill="#0f172a" stroke="#334155" stroke-width="1.6" />
-      <circle cx="470" cy="162" r="6" fill="#38bdf8" fill-opacity="0.35" />
+      <circle cx="470" cy="184" r="13" fill="#0f172a" stroke="#334155" stroke-width="1.5" />
+      <circle cx="470" cy="184" r="5" fill="#38bdf8" fill-opacity="0.4" />
 
-      <!-- Center Buttons: View (Back) & Menu (Start) -->
-      <circle cx="444" cy="196" r="11" fill="rgba(56, 189, 248, 0.25)" stroke="#38bdf8" stroke-width="2" />
-      <text x="444" y="200" text-anchor="middle" fill="#e0f2fe" font-size="10" font-weight="800" font-family="system-ui,sans-serif">⧉</text>
+      <!-- Center Buttons: View (Left) & Menu (Right) -->
+      <circle cx="444" cy="218" r="11" fill="rgba(56, 189, 248, 0.25)" stroke="#38bdf8" stroke-width="2" />
+      <text x="444" y="222" text-anchor="middle" fill="#e0f2fe" font-size="10" font-weight="800" font-family="system-ui,sans-serif">⧉</text>
 
-      <circle cx="496" cy="196" r="11" fill="rgba(148, 163, 184, 0.2)" stroke="#94a3b8" stroke-width="1.8" />
-      <text x="496" y="200" text-anchor="middle" fill="#f1f5f9" font-size="10" font-weight="800" font-family="system-ui,sans-serif">☰</text>
+      <circle cx="496" cy="218" r="11" fill="rgba(148, 163, 184, 0.22)" stroke="#94a3b8" stroke-width="1.8" />
+      <text x="496" y="222" text-anchor="middle" fill="#f1f5f9" font-size="10" font-weight="800" font-family="system-ui,sans-serif">☰</text>
 
       <!-- Left Analog Stick -->
-      <circle cx="368" cy="204" r="30" fill="#0b1120" stroke="${lsColor}" stroke-width="${isBound("L-Stick") ? 2.5 : 1.5}" />
-      <circle cx="368" cy="204" r="19" fill="${isBound("L-Stick") ? "rgba(52,211,153,0.18)" : "#1e293b"}" stroke="${lsColor}" stroke-width="1.6" />
-      <text x="368" y="208" text-anchor="middle" fill="${isBound("L-Stick") ? "#f8fafc" : "#64748b"}" font-size="11.5" font-weight="800" font-family="system-ui,sans-serif">L</text>
+      <circle cx="368" cy="226" r="30" fill="#0b1120" stroke="${activeColor("L-Stick")}" stroke-width="${isBound("L-Stick") ? 2.5 : 1.5}" />
+      <circle cx="368" cy="226" r="19" fill="${isBound("L-Stick") ? "rgba(52,211,153,0.18)" : "#1e293b"}" stroke="${activeColor("L-Stick")}" stroke-width="1.6" />
+      <text x="368" y="230" text-anchor="middle" fill="${isBound("L-Stick") ? "#f8fafc" : "#64748b"}" font-size="11.5" font-weight="800" font-family="system-ui,sans-serif">L</text>
 
       <!-- D-Pad -->
-      <path d="M 398 248 L 414 248 L 414 266 L 432 266 L 432 282 L 414 282 L 414 300 L 398 300 L 398 282 L 380 282 L 380 266 L 398 266 Z"
-        fill="${isBound("D-Pad") ? "rgba(56,189,248,0.18)" : "#131c2e"}" stroke="${dpadColor}" stroke-width="${isBound("D-Pad") ? 2.2 : 1.4}" stroke-linejoin="round" />
+      <path d="M 398 272 L 414 272 L 414 290 L 432 290 L 432 306 L 414 306 L 414 324 L 398 324 L 398 306 L 380 306 L 380 290 L 398 290 Z"
+        fill="${isBound("D-Pad") ? "rgba(56,189,248,0.18)" : "#131c2e"}" stroke="${activeColor("D-Pad")}" stroke-width="${isBound("D-Pad") ? 2.2 : 1.4}" stroke-linejoin="round" />
 
       <!-- Right Analog Stick -->
-      <circle cx="534" cy="274" r="28" fill="#0b1120" stroke="${rsColor}" stroke-width="${isBound("R-Stick") ? 2.5 : 1.5}" />
-      <circle cx="534" cy="274" r="17" fill="${isBound("R-Stick") ? "rgba(56,189,248,0.18)" : "#1e293b"}" stroke="${rsColor}" stroke-width="1.6" />
-      <text x="534" y="278" text-anchor="middle" fill="${isBound("R-Stick") ? "#f8fafc" : "#64748b"}" font-size="11.5" font-weight="800" font-family="system-ui,sans-serif">R</text>
+      <circle cx="534" cy="298" r="28" fill="#0b1120" stroke="${activeColor("R-Stick")}" stroke-width="${isBound("R-Stick") ? 2.5 : 1.5}" />
+      <circle cx="534" cy="298" r="17" fill="${isBound("R-Stick") ? "rgba(56,189,248,0.18)" : "#1e293b"}" stroke="${activeColor("R-Stick")}" stroke-width="1.6" />
+      <text x="534" y="302" text-anchor="middle" fill="${isBound("R-Stick") ? "#f8fafc" : "#64748b"}" font-size="11.5" font-weight="800" font-family="system-ui,sans-serif">R</text>
 
-      <!-- Face Buttons (Y, X, B, A) -->
-      <circle cx="582" cy="170" r="14" fill="${yStyle.fill}" stroke="${yStyle.stroke}" stroke-width="2" />
-      <text x="582" y="175" text-anchor="middle" fill="${yStyle.text}" font-size="12" font-weight="800" font-family="system-ui,sans-serif">Y</text>
+      <!-- Face Buttons -->
+      <circle cx="582" cy="192" r="14.5" fill="${yStyle.fill}" stroke="${yStyle.stroke}" stroke-width="2" />
+      <text x="582" y="197" text-anchor="middle" fill="${yStyle.text}" font-size="12" font-weight="800" font-family="system-ui,sans-serif">Y</text>
 
-      <circle cx="554" cy="198" r="14" fill="${xStyle.fill}" stroke="${xStyle.stroke}" stroke-width="2" />
-      <text x="554" y="203" text-anchor="middle" fill="${xStyle.text}" font-size="12" font-weight="800" font-family="system-ui,sans-serif">X</text>
+      <circle cx="554" cy="220" r="14.5" fill="${xStyle.fill}" stroke="${xStyle.stroke}" stroke-width="2" />
+      <text x="554" y="225" text-anchor="middle" fill="${xStyle.text}" font-size="12" font-weight="800" font-family="system-ui,sans-serif">X</text>
 
-      <circle cx="610" cy="198" r="14" fill="${bStyle.fill}" stroke="${bStyle.stroke}" stroke-width="2" />
-      <text x="610" y="203" text-anchor="middle" fill="${bStyle.text}" font-size="12" font-weight="800" font-family="system-ui,sans-serif">B</text>
+      <circle cx="610" cy="220" r="14.5" fill="${bStyle.fill}" stroke="${bStyle.stroke}" stroke-width="2" />
+      <text x="610" y="225" text-anchor="middle" fill="${bStyle.text}" font-size="12" font-weight="800" font-family="system-ui,sans-serif">B</text>
 
-      <circle cx="582" cy="226" r="14" fill="${aStyle.fill}" stroke="${aStyle.stroke}" stroke-width="2" />
-      <text x="582" y="231" text-anchor="middle" fill="${aStyle.text}" font-size="12" font-weight="800" font-family="system-ui,sans-serif">A</text>
+      <circle cx="582" cy="248" r="14.5" fill="${aStyle.fill}" stroke="${aStyle.stroke}" stroke-width="2" />
+      <text x="582" y="253" text-anchor="middle" fill="${aStyle.text}" font-size="12" font-weight="800" font-family="system-ui,sans-serif">A</text>
 
-      <!-- Callout Cards & Leader Lines -->
-      ${renderCalloutColumn(leftAnchors, "left")}
-      ${renderCalloutColumn(rightAnchors, "right")}
+      ${topCenterSvg}
+      ${leftParts.join("")}
+      ${rightParts.join("")}
     </svg>
   `;
 }
 
 // ============================================================================
-// KEYBOARD & MOUSE GRAPHICAL SVG BUILDER
+// KEYBOARD & MOUSE GRAPHICAL SVG BUILDER (On-Keycap Labels, Zero Spaghetti!)
 // ============================================================================
 
 interface KeycapDef {
@@ -369,28 +434,109 @@ interface KeycapDef {
   y: number;
   w: number;
   h: number;
-  band: "top" | "bottom";
 }
 
-function createKeyboardLayout(): KeycapDef[] {
+const LEFT_CLUSTER_KEYS = new Set([
+  "ESC", "1", "2", "3", "4", "5", "6",
+  "TAB", "Q", "W", "E", "R", "T",
+  "CAPS", "A", "S", "D", "F", "G",
+  "SHIFT", "Z", "X", "C", "V", "B",
+  "CTRL", "ALT", "SPACE",
+  "WASD",
+]);
+
+function buildLeftGamingKeypad(): KeycapDef[] {
   const keys: KeycapDef[] = [];
   const startX = 28;
-  const startY = 152;
-  const unit = 42;
-  const gap = 5;
-  const h = 36;
+  const startY = 38;
+  const h = 68;
+  const gap = 8;
 
-  const addRow = (
+  const pushRow = (rowIdx: number, items: Array<{ id: string; label?: string; w: number }>) => {
+    let curX = startX;
+    const y = startY + rowIdx * (h + gap);
+    for (const it of items) {
+      keys.push({
+        id: it.id,
+        label: it.label ?? it.id,
+        x: Math.round(curX),
+        y: Math.round(y),
+        w: Math.round(it.w),
+        h,
+      });
+      curX += it.w + gap;
+    }
+  };
+
+  // Row 0: Esc 1 2 3 4 5 6 (total width = 616px)
+  pushRow(0, [
+    { id: "Esc", w: 81 },
+    { id: "1", w: 81 },
+    { id: "2", w: 81 },
+    { id: "3", w: 81 },
+    { id: "4", w: 81 },
+    { id: "5", w: 81 },
+    { id: "6", w: 82 },
+  ]);
+
+  // Row 1: Tab Q W E R T (total width = 616px)
+  pushRow(1, [
+    { id: "Tab", w: 121 },
+    { id: "Q", w: 91 },
+    { id: "W", w: 91 },
+    { id: "E", w: 91 },
+    { id: "R", w: 91 },
+    { id: "T", w: 91 },
+  ]);
+
+  // Row 2: Caps A S D F G (total width = 616px)
+  pushRow(2, [
+    { id: "Caps", w: 136 },
+    { id: "A", w: 88 },
+    { id: "S", w: 88 },
+    { id: "D", w: 88 },
+    { id: "F", w: 88 },
+    { id: "G", w: 88 },
+  ]);
+
+  // Row 3: Shift Z X C V B (total width = 616px)
+  pushRow(3, [
+    { id: "Shift", w: 156 },
+    { id: "Z", w: 84 },
+    { id: "X", w: 84 },
+    { id: "C", w: 84 },
+    { id: "V", w: 84 },
+    { id: "B", w: 84 },
+  ]);
+
+  // Row 4: Ctrl Alt Space (total width = 616px)
+  pushRow(4, [
+    { id: "Ctrl", w: 108 },
+    { id: "Alt", w: 108 },
+    { id: "Space", w: 384 },
+  ]);
+
+  return keys;
+}
+
+function buildCompactFullKeyboard(): KeycapDef[] {
+  const keys: KeycapDef[] = [];
+  const startX = 24;
+  const startY = 44;
+  const u = 48;
+  const h = 64;
+  const gap = 5;
+
+  const pushRow = (
     rowIdx: number,
-    specs: Array<{ id: string; label?: string; units?: number; xOffsetUnits?: number }>,
-    band: "top" | "bottom"
+    specs: Array<{ id: string; label?: string; units?: number; xOffsetUnits?: number }>
   ) => {
     let curX = startX;
     const y = startY + rowIdx * (h + gap);
     for (const s of specs) {
-      if (s.xOffsetUnits) curX += s.xOffsetUnits * (unit + gap);
-      const u = s.units ?? 1;
-      const w = u * unit + (u - 1) * gap;
+      if (s.xOffsetUnits) curX += s.xOffsetUnits * (u + gap);
+      const units = s.units ?? 1;
+      const w = units * u + (units - 1) * gap;
       keys.push({
         id: s.id,
         label: s.label ?? s.id,
@@ -398,105 +544,38 @@ function createKeyboardLayout(): KeycapDef[] {
         y: Math.round(y),
         w: Math.round(w),
         h,
-        band,
       });
       curX += w + gap;
     }
   };
 
-  // Row 0 (Numbers)
-  addRow(
-    0,
-    [
-      { id: "Esc" },
-      { id: "1" },
-      { id: "2" },
-      { id: "3" },
-      { id: "4" },
-      { id: "5" },
-      { id: "6" },
-      { id: "7" },
-      { id: "8" },
-      { id: "9" },
-      { id: "0" },
-    ],
-    "top"
-  );
-
-  // Row 1 (Tab + QWERTY)
-  addRow(
-    1,
-    [
-      { id: "Tab", units: 1.4 },
-      { id: "Q" },
-      { id: "W" },
-      { id: "E" },
-      { id: "R" },
-      { id: "T" },
-      { id: "Y" },
-      { id: "U" },
-      { id: "I" },
-      { id: "O" },
-      { id: "P" },
-    ],
-    "top"
-  );
-
-  // Row 2 (Caps + ASDF + Enter)
-  addRow(
-    2,
-    [
-      { id: "Caps", units: 1.65 },
-      { id: "A" },
-      { id: "S" },
-      { id: "D" },
-      { id: "F" },
-      { id: "G" },
-      { id: "H" },
-      { id: "J" },
-      { id: "K" },
-      { id: "L" },
-      { id: "Enter", units: 1.45 },
-    ],
-    "bottom"
-  );
-
-  // Row 3 (Shift + ZXCV + Up)
-  addRow(
-    3,
-    [
-      { id: "Shift", units: 2.0 },
-      { id: "Z" },
-      { id: "X" },
-      { id: "C" },
-      { id: "V" },
-      { id: "B" },
-      { id: "N" },
-      { id: "M" },
-      { id: "↑", xOffsetUnits: 1.1 },
-    ],
-    "bottom"
-  );
-
-  // Row 4 (Ctrl, Alt, Space, Arrows)
-  addRow(
-    4,
-    [
-      { id: "Ctrl", units: 1.35 },
-      { id: "Alt", units: 1.25 },
-      { id: "Space", units: 5.5 },
-      { id: "←", xOffsetUnits: 0.1 },
-      { id: "↓" },
-      { id: "→" },
-    ],
-    "bottom"
-  );
+  pushRow(0, [
+    { id: "Esc" }, { id: "1" }, { id: "2" }, { id: "3" }, { id: "4" }, { id: "5" },
+    { id: "6" }, { id: "7" }, { id: "8" }, { id: "9" }, { id: "0" },
+  ]);
+  pushRow(1, [
+    { id: "Tab", units: 1.4 }, { id: "Q" }, { id: "W" }, { id: "E" }, { id: "R" }, { id: "T" },
+    { id: "Y" }, { id: "U" }, { id: "I" }, { id: "O" }, { id: "P" },
+  ]);
+  pushRow(2, [
+    { id: "Caps", units: 1.65 }, { id: "A" }, { id: "S" }, { id: "D" }, { id: "F" }, { id: "G" },
+    { id: "H" }, { id: "J" }, { id: "K" }, { id: "L" }, { id: "Enter", units: 1.45 },
+  ]);
+  pushRow(3, [
+    { id: "Shift", units: 2.0 }, { id: "Z" }, { id: "X" }, { id: "C" }, { id: "V" }, { id: "B" },
+    { id: "N" }, { id: "M" }, { id: "↑", xOffsetUnits: 1.1 },
+  ]);
+  pushRow(4, [
+    { id: "Ctrl", units: 1.35 }, { id: "Alt", units: 1.25 }, { id: "Space", units: 5.5 },
+    { id: "←", xOffsetUnits: 0.1 }, { id: "↓" }, { id: "→" },
+  ]);
 
   return keys;
 }
 
-const KEYBOARD_KEYS = createKeyboardLayout();
-const KEYBOARD_KEY_MAP = new Map<string, KeycapDef>(KEYBOARD_KEYS.map((k) => [k.id.toUpperCase(), k]));
+const LEFT_KEYPAD = buildLeftGamingKeypad();
+const FULL_KEYBOARD = buildCompactFullKeyboard();
+const ALL_KNOWN_KEYS = new Set(FULL_KEYBOARD.map((k) => k.id.toUpperCase()));
 
 function normalizeKbmToken(token: string): string {
   const t = token.trim();
@@ -506,8 +585,8 @@ function normalizeKbmToken(token: string): string {
     return t;
   }
   const upper = t.toUpperCase();
-  if (KEYBOARD_KEY_MAP.has(upper)) return KEYBOARD_KEY_MAP.get(upper)!.id;
-  return t;
+  const match = FULL_KEYBOARD.find((k) => k.id.toUpperCase() === upper);
+  return match ? match.id : t;
 }
 
 function buildKeyboardMouseSvg(items: ControlLegendItem[]): string {
@@ -520,6 +599,8 @@ function buildKeyboardMouseSvg(items: ControlLegendItem[]): string {
     arr.push(entry);
     map.set(k, arr);
   };
+
+  let needsFullBoard = false;
 
   for (const item of items) {
     if (!item.keys.length) continue;
@@ -540,279 +621,353 @@ function buildKeyboardMouseSvg(items: ControlLegendItem[]): string {
     } else if (norm === "Scroll" || norm === "MMB") {
       pushTo(mouseBindings, "Scroll", {
         ...entry,
-        subLabel: norm === "MMB" ? "MMB" : undefined,
+        subLabel: norm === "MMB" ? "MMB:" : undefined,
       });
     } else if (norm === "Mouse" || norm === "Mouse ↕") {
       pushTo(mouseBindings, "Mouse", {
         ...entry,
-        subLabel: norm === "Mouse ↕" ? "↕ Drag" : undefined,
+        subLabel: norm === "Mouse ↕" ? "↕" : undefined,
       });
-    } else if (norm === "WASD" || norm === "ARROWS" || KEYBOARD_KEY_MAP.has(norm.toUpperCase())) {
+    } else if (norm === "WASD") {
+      pushTo(keyBindings, "WASD", entry);
+    } else if (norm === "ARROWS") {
+      needsFullBoard = true;
+      pushTo(keyBindings, "ARROWS", entry);
+    } else if (ALL_KNOWN_KEYS.has(norm.toUpperCase())) {
+      if (!LEFT_CLUSTER_KEYS.has(norm.toUpperCase())) {
+        needsFullBoard = true;
+      }
       pushTo(keyBindings, norm, entry);
     } else {
       extraBindings.push({ token: primaryRaw, entry });
     }
   }
 
-  // Always show Tab = Control Map on the keyboard
+  // Always show Tab = Control Map
   pushTo(keyBindings, "Tab", {
     action: "Control Map",
     color: "#38bdf8",
-    bg: "rgba(56, 189, 248, 0.22)",
+    bg: "rgba(56, 189, 248, 0.20)",
     blockType: "system",
   });
 
-  // Highlighted individual keys (including WASD / ARROWS group highlights)
+  const keysLayout = needsFullBoard ? FULL_KEYBOARD : LEFT_KEYPAD;
+  const kbRight = Math.max(...keysLayout.map((k) => k.x + k.w)) + 14;
+  const kbBottom = Math.max(...keysLayout.map((k) => k.y + k.h)) + 14;
+  const kbLeft = Math.min(...keysLayout.map((k) => k.x)) - 14;
+  const kbTop = Math.min(...keysLayout.map((k) => k.y)) - 14;
+
   const wasdEntries = keyBindings.get("WASD");
   const arrowsEntries = keyBindings.get("ARROWS");
+  const wasdDirArrows: Record<string, string> = { W: "▲", A: "◀", S: "▼", D: "▶" };
 
-  const getKeyVisual = (k: KeycapDef): { active: boolean; color: string; bg: string } => {
-    const direct = keyBindings.get(k.id);
-    if (direct && direct.length > 0) {
-      return { active: true, color: direct[0].color, bg: direct[0].bg };
-    }
-    if (wasdEntries && (k.id === "W" || k.id === "A" || k.id === "S" || k.id === "D")) {
-      return { active: true, color: wasdEntries[0].color, bg: wasdEntries[0].bg };
-    }
-    if (arrowsEntries && (k.id === "↑" || k.id === "↓" || k.id === "←" || k.id === "→")) {
-      return { active: true, color: arrowsEntries[0].color, bg: arrowsEntries[0].bg };
-    }
-    return { active: false, color: "#334155", bg: "#131c2e" };
-  };
+  // Render tactile 3D keycaps with labels directly inside each bound keycap!
+  const keycapsSvg = keysLayout
+    .map((k) => {
+      const direct = keyBindings.get(k.id);
+      const isWasdKey = Boolean(wasdEntries && (k.id === "W" || k.id === "A" || k.id === "S" || k.id === "D"));
+      const isArrowGroup = Boolean(arrowsEntries && (k.id === "↑" || k.id === "↓" || k.id === "←" || k.id === "→"));
+      const activeEntries = direct && direct.length > 0 ? direct : isWasdKey ? wasdEntries : isArrowGroup ? arrowsEntries : undefined;
+      const isActive = Boolean(activeEntries && activeEntries.length > 0);
+      const color = isActive ? activeEntries![0].color : "#2d3b52";
+      const fill = isActive ? activeEntries![0].bg : "#11192b";
 
-  // Build keyboard keycaps SVG
-  const keycapsSvg = KEYBOARD_KEYS.map((k) => {
-    const vis = getKeyVisual(k);
-    const fontSize = k.label.length > 3 ? 10 : k.label.length > 1 ? 11 : 12.5;
+      // Subtle bottom bevel for tactile keycap feel
+      const bevel = `
+        <rect x="${k.x}" y="${k.y + 3}" width="${k.w}" height="${k.h}" rx="9" fill="#070c17" />
+        <rect x="${k.x}" y="${k.y}" width="${k.w}" height="${k.h}" rx="9"
+          fill="${fill}" stroke="${color}" stroke-width="${isActive ? 2 : 1.15}" />
+        <line x1="${k.x + 8}" y1="${k.y + 1.5}" x2="${k.x + k.w - 8}" y2="${k.y + 1.5}"
+          stroke="${isActive ? color : "#475569"}" stroke-opacity="${isActive ? 0.55 : 0.22}" stroke-width="1.2" stroke-linecap="round" />
+      `;
+
+      if (!isActive) {
+        return `
+          <g>
+            ${bevel}
+            <text x="${k.x + k.w / 2}" y="${k.y + k.h / 2 + 5}" text-anchor="middle"
+              fill="#4b5c77" font-size="${k.label.length > 2 ? 12 : 14}" font-weight="600"
+              font-family="system-ui,-apple-system,sans-serif">${escapeSvg(k.label)}</text>
+          </g>
+        `;
+      }
+
+      // WASD cluster keys: bold key letter + directional arrow + action badge on S key
+      if (isWasdKey && (!direct || direct.length === 0)) {
+        const moveVerb = dedupeActionTexts(wasdEntries!)[0] || "Move";
+        const dirGlyph = wasdDirArrows[k.id] || "";
+        const subText = k.id === "S" ? moveVerb : dirGlyph;
+        const subColor = k.id === "S" ? "#f8fafc" : color;
+        const subSize = k.id === "S" ? (needsFullBoard ? 10 : 12.5) : 11;
+        return `
+          <g>
+            ${bevel}
+            <text x="${k.x + k.w / 2}" y="${k.y + 26}" text-anchor="middle"
+              fill="#f8fafc" font-size="${needsFullBoard ? 14 : 18}" font-weight="800"
+              font-family="system-ui,-apple-system,sans-serif">${escapeSvg(k.label)}</text>
+            <text x="${k.x + k.w / 2}" y="${k.y + k.h - 14}" text-anchor="middle"
+              fill="${subColor}" font-size="${subSize}" font-weight="700"
+              font-family="system-ui,-apple-system,sans-serif">${escapeSvg(subText)}</text>
+          </g>
+        `;
+      }
+
+      // Arrow group keys
+      if (isArrowGroup && (!direct || direct.length === 0)) {
+        const moveVerb = dedupeActionTexts(arrowsEntries!)[0] || "Move";
+        return `
+          <g>
+            ${bevel}
+            <text x="${k.x + k.w / 2}" y="${k.y + 27}" text-anchor="middle"
+              fill="#f8fafc" font-size="16" font-weight="800"
+              font-family="system-ui,-apple-system,sans-serif">${escapeSvg(k.label)}</text>
+            ${
+              k.id === "↓"
+                ? `<text x="${k.x + k.w / 2}" y="${k.y + k.h - 12}" text-anchor="middle" fill="${color}" font-size="9.5" font-weight="700" font-family="system-ui,sans-serif">${escapeSvg(moveVerb)}</text>`
+                : ""
+            }
+          </g>
+        `;
+      }
+
+      // Wide keys (Space, Shift, Tab, Ctrl, Alt): crisp inline/centered layout
+      const actions = dedupeActionTexts(activeEntries!);
+      if (k.w >= 140) {
+        const joined = actions.join("  •  ");
+        const fontSize = joined.length > 26 ? 12 : 14;
+        return `
+          <g>
+            ${bevel}
+            <text x="${k.x + 12}" y="${k.y + 20}" fill="${color}" font-size="11.5" font-weight="800" letter-spacing="0.6"
+              font-family="system-ui,-apple-system,sans-serif">${escapeSvg(k.label.toUpperCase())}</text>
+            <text x="${k.x + k.w / 2}" y="${k.y + k.h / 2 + 11}" text-anchor="middle"
+              fill="#f8fafc" font-size="${fontSize}" font-weight="700"
+              font-family="system-ui,-apple-system,sans-serif">${escapeSvg(joined)}</text>
+          </g>
+        `;
+      }
+
+      // Standard & medium bound keycaps: key badge top-left, crisp wrapped function lines centered
+      const maxChars = Math.max(7, Math.floor((k.w - 10) / 6.7));
+      const lines = wrapActionLines(actions, maxChars, 2);
+      const actionFontSize = k.w < 60 ? 9.5 : lines.some((l) => l.length > 10) ? 11 : 12;
+      const lineStep = actionFontSize + 2.5;
+      const baseTextY = lines.length === 1 ? k.y + k.h - 17 : k.y + k.h - 24;
+
+      const linesSvg = lines
+        .map(
+          (ln, li) =>
+            `<text x="${k.x + k.w / 2}" y="${Math.round(baseTextY + li * lineStep)}" text-anchor="middle"
+              fill="#f8fafc" font-size="${actionFontSize}" font-weight="700"
+              font-family="system-ui,-apple-system,sans-serif">${escapeSvg(ln)}</text>`
+        )
+        .join("");
+
+      return `
+        <g>
+          ${bevel}
+          <text x="${k.x + 9}" y="${k.y + 18}" fill="${color}" font-size="${k.w < 60 ? 10 : 12}" font-weight="800"
+            font-family="system-ui,-apple-system,sans-serif">${escapeSvg(k.label)}</text>
+          ${linesSvg}
+        </g>
+      `;
+    })
+    .join("");
+
+  // ========================================================================
+  // MOUSE DIAGRAM (Cleanly positioned to the right of keyboard, ZERO crossings)
+  // ========================================================================
+  const mousePanelX = kbRight + 22;
+  const mousePanelW = 304;
+  const mouseCx = mousePanelX + mousePanelW / 2;
+  const mouseW = 148;
+  const mouseH = 216;
+  const mouseX = Math.round(mouseCx - mouseW / 2);
+  const mouseY = 110;
+
+  const lmbEntries = mouseBindings.get("LMB") || [];
+  const rmbEntries = mouseBindings.get("RMB") || [];
+  const scrollEntries = mouseBindings.get("Scroll") || [];
+  const moveEntries = mouseBindings.get("Mouse") || [];
+
+  const lmbActive = lmbEntries.length > 0;
+  const rmbActive = rmbEntries.length > 0;
+  const scrollActive = scrollEntries.length > 0;
+  const moveActive = moveEntries.length > 0;
+
+  const lmbColor = lmbEntries[0]?.color || "#475569";
+  const rmbColor = rmbEntries[0]?.color || "#475569";
+  const scrollColor = scrollEntries[0]?.color || "#475569";
+  const moveColor = moveEntries[0]?.color || "#475569";
+
+  const renderMousePill = (
+    x: number,
+    y: number,
+    w: number,
+    title: string,
+    entries: BindingEntry[],
+    anchorX: number,
+    anchorY: number,
+    lineFromBottom: boolean
+  ): string => {
+    if (entries.length === 0) return "";
+    const accent = entries[0].color;
+    const lines = wrapActionLines(dedupeActionTexts(entries), Math.floor((w - 16) / 6.8), 2);
+    const h = 24 + Math.max(1, lines.length) * 14;
+    const boxY = lineFromBottom ? y - h : y;
+    const lineStartY = lineFromBottom ? boxY + h : boxY;
+    const lineX = Math.max(x + 16, Math.min(x + w - 16, anchorX));
+
+    const textSvg = lines
+      .map(
+        (ln, i) =>
+          `<text x="${x + w / 2}" y="${boxY + 33 + i * 14}" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700" font-family="system-ui,-apple-system,sans-serif">${escapeSvg(ln)}</text>`
+      )
+      .join("");
+
     return `
       <g>
-        <rect x="${k.x}" y="${k.y}" width="${k.w}" height="${k.h}" rx="6"
-          fill="${vis.bg}" stroke="${vis.color}" stroke-width="${vis.active ? 2 : 1.1}" />
-        <text x="${k.x + k.w / 2}" y="${k.y + k.h / 2 + 4.5}" text-anchor="middle"
-          fill="${vis.active ? "#f8fafc" : "#64748b"}" font-size="${fontSize}" font-weight="${vis.active ? 800 : 600}"
-          font-family="system-ui,-apple-system,sans-serif">${escapeSvg(k.label)}</text>
+        <line x1="${lineX}" y1="${lineStartY}" x2="${anchorX}" y2="${anchorY}"
+          stroke="${accent}" stroke-width="2" stroke-opacity="0.85" stroke-linecap="round" />
+        <circle cx="${anchorX}" cy="${anchorY}" r="3.6" fill="${accent}" stroke="#0b1120" stroke-width="1.4" />
+        <rect x="${x}" y="${boxY}" width="${w}" height="${h}" rx="9"
+          fill="rgba(15, 23, 42, 0.95)" stroke="${accent}" stroke-width="1.6" />
+        <text x="${x + w / 2}" y="${boxY + 16}" text-anchor="middle" fill="${accent}" font-size="10.5" font-weight="800" letter-spacing="0.5" font-family="system-ui,-apple-system,sans-serif">${escapeSvg(title)}</text>
+        ${textSvg}
       </g>
     `;
-  }).join("");
-
-  // Build top & bottom keyboard callout groups
-  interface KbCallout {
-    id: string;
-    label: string;
-    anchorX: number;
-    anchorY: number;
-    band: "top" | "bottom";
-    entries: BindingEntry[];
-  }
-
-  const topCallouts: KbCallout[] = [];
-  const bottomCallouts: KbCallout[] = [];
-
-  for (const [id, entries] of keyBindings.entries()) {
-    if (entries.length === 0) continue;
-    if (id === "WASD") {
-      const wKey = KEYBOARD_KEY_MAP.get("W")!;
-      topCallouts.push({
-        id,
-        label: "WASD",
-        anchorX: wKey.x + wKey.w / 2,
-        anchorY: wKey.y,
-        band: "top",
-        entries,
-      });
-    } else if (id === "ARROWS") {
-      const downKey = KEYBOARD_KEY_MAP.get("↓")!;
-      bottomCallouts.push({
-        id,
-        label: "Arrows",
-        anchorX: downKey.x + downKey.w / 2,
-        anchorY: downKey.y + downKey.h,
-        band: "bottom",
-        entries,
-      });
-    } else {
-      const kd = KEYBOARD_KEY_MAP.get(id.toUpperCase());
-      if (!kd) continue;
-      const band = kd.band;
-      const target = band === "top" ? topCallouts : bottomCallouts;
-      target.push({
-        id: kd.id,
-        label: kd.label,
-        anchorX: kd.x + kd.w / 2,
-        anchorY: band === "top" ? kd.y : kd.y + kd.h,
-        band,
-        entries,
-      });
-    }
-  }
-
-  topCallouts.sort((a, b) => a.anchorX - b.anchorX);
-  bottomCallouts.sort((a, b) => a.anchorX - b.anchorX);
-
-  const renderHorizontalBand = (callouts: KbCallout[], band: "top" | "bottom"): string => {
-    if (callouts.length === 0) return "";
-    const minX = 16;
-    const maxX = 640;
-    const totalW = maxX - minX;
-    const gapX = 8;
-    const n = callouts.length;
-    const boxW = Math.min(138, Math.floor((totalW - gapX * Math.max(0, n - 1)) / n));
-    const usedW = boxW * n + gapX * Math.max(0, n - 1);
-    const startX = minX + Math.round((totalW - usedW) / 2);
-
-    return callouts
-      .map((c, idx) => {
-        const lines = formatActionLines(c.entries, boxW < 105 ? 12 : 16).slice(0, 3);
-        const accent = c.entries[0]?.color || "#38bdf8";
-        const boxH = 22 + lines.length * 14;
-        const boxX = startX + idx * (boxW + gapX);
-        const boxY = band === "top" ? Math.max(8, 126 - boxH) : 384;
-        const boxCenterX = Math.round(boxX + boxW / 2);
-        const edgeY = band === "top" ? boxY + boxH : boxY;
-        const midY = band === "top" ? edgeY + 12 : edgeY - 12;
-
-        const textSvg = lines
-          .map(
-            (ln, li) =>
-              `<text x="${boxX + 9}" y="${boxY + 31 + li * 13.5}" fill="#e2e8f0" font-size="${boxW < 105 ? 10 : 11}" font-weight="600" font-family="system-ui,-apple-system,sans-serif">${escapeSvg(ln)}</text>`
-          )
-          .join("");
-
-        return `
-          <g class="cm-callout">
-            <polyline points="${boxCenterX},${edgeY} ${boxCenterX},${midY} ${Math.round(c.anchorX)},${midY} ${Math.round(c.anchorX)},${Math.round(c.anchorY)}"
-              fill="none" stroke="${accent}" stroke-width="1.7" stroke-opacity="0.82" stroke-linecap="round" stroke-linejoin="round" />
-            <circle cx="${Math.round(c.anchorX)}" cy="${Math.round(c.anchorY)}" r="3.4" fill="${accent}" stroke="#0b1120" stroke-width="1.3" />
-            <rect x="${boxX}" y="${boxY}" width="${boxW}" height="${boxH}" rx="7"
-              fill="rgba(15, 23, 42, 0.92)" stroke="${accent}" stroke-width="1.4" />
-            <rect x="${boxX}" y="${boxY}" width="4" height="${boxH}" rx="2" fill="${accent}" />
-            <text x="${boxX + 9}" y="${boxY + 15}" fill="${accent}" font-size="10.5" font-weight="800" font-family="system-ui,-apple-system,sans-serif">${escapeSvg(c.label.toUpperCase())}</text>
-            ${textSvg}
-          </g>
-        `;
-      })
-      .join("");
   };
 
-  // Mouse silhouette at x=668..768, y=168..346
-  const mouseCx = 718;
-  const lmbActive = (mouseBindings.get("LMB")?.length ?? 0) > 0;
-  const rmbActive = (mouseBindings.get("RMB")?.length ?? 0) > 0;
-  const scrollActive = (mouseBindings.get("Scroll")?.length ?? 0) > 0;
-  const moveActive = (mouseBindings.get("Mouse")?.length ?? 0) > 0;
+  // Top-left above LMB, Top-right above RMB — straight vertical ticks, ZERO crossings!
+  const lmbPillSvg = renderMousePill(
+    mousePanelX + 6,
+    84,
+    138,
+    "LEFT CLICK",
+    lmbEntries,
+    mouseX + 36,
+    mouseY + 46,
+    true
+  );
+  const rmbPillSvg = renderMousePill(
+    mousePanelX + mousePanelW - 144,
+    84,
+    138,
+    "RIGHT CLICK",
+    rmbEntries,
+    mouseX + mouseW - 36,
+    mouseY + 46,
+    true
+  );
 
-  const lmbColor = mouseBindings.get("LMB")?.[0]?.color || "#475569";
-  const rmbColor = mouseBindings.get("RMB")?.[0]?.color || "#475569";
-  const scrollColor = mouseBindings.get("Scroll")?.[0]?.color || "#475569";
-  const moveColor = mouseBindings.get("Mouse")?.[0]?.color || "#475569";
-
-  const mouseSlots: Array<{ id: string; label: string; anchorX: number; anchorY: number }> = [
-    { id: "LMB", label: "Left Click", anchorX: 694, anchorY: 204 },
-    { id: "Scroll", label: "Scroll / MMB", anchorX: 718, anchorY: 208 },
-    { id: "RMB", label: "Right Click", anchorX: 744, anchorY: 204 },
-    { id: "Mouse", label: "Mouse Move", anchorX: 744, anchorY: 298 },
-  ].filter((s) => (mouseBindings.get(s.id)?.length ?? 0) > 0);
-
-  const renderMouseCallouts = (): string => {
-    if (mouseSlots.length === 0) return "";
-    const boxX = 796;
-    const boxW = 188;
-    const topY = 92;
-    const bottomY = 396;
-    const step = (bottomY - topY) / Math.max(1, mouseSlots.length);
-
-    return mouseSlots
-      .map((s, idx) => {
-        const entries = mouseBindings.get(s.id) || [];
-        const lines = formatActionLines(entries, 20).slice(0, 3);
-        const accent = entries[0]?.color || "#38bdf8";
-        const boxH = Math.min(step - 10, 22 + lines.length * 14.5);
-        const centerY = topY + step * (idx + 0.5);
-        const boxY = Math.round(centerY - boxH / 2);
-
-        let polyPoints = "";
-        if (s.id === "LMB") {
-          // Route neatly over top of mouse so it never crosses Scroll/RMB
-          polyPoints = `${boxX},${Math.round(centerY)} 780,${Math.round(centerY)} 780,152 694,152 ${s.anchorX},${s.anchorY}`;
-        } else if (s.id === "Scroll") {
-          polyPoints = `${boxX},${Math.round(centerY)} 774,${Math.round(centerY)} 774,160 718,160 ${s.anchorX},${s.anchorY}`;
-        } else {
-          const elbowX = 776;
-          polyPoints = `${boxX},${Math.round(centerY)} ${elbowX},${Math.round(centerY)} ${s.anchorX},${s.anchorY}`;
-        }
-
-        const textSvg = lines
+  // Scroll wheel pill neatly centered inside upper palm directly below wheel (short straight vertical tick)
+  let scrollPillSvg = "";
+  if (scrollActive) {
+    const lines = wrapActionLines(dedupeActionTexts(scrollEntries), 15, 2);
+    const pillW = 122;
+    const pillH = 22 + lines.length * 13;
+    const pillX = Math.round(mouseCx - pillW / 2);
+    const pillY = mouseY + 114;
+    scrollPillSvg = `
+      <g>
+        <line x1="${mouseCx}" y1="${mouseY + 86}" x2="${mouseCx}" y2="${pillY}" stroke="${scrollColor}" stroke-width="1.8" />
+        <rect x="${pillX}" y="${pillY}" width="${pillW}" height="${pillH}" rx="7"
+          fill="rgba(11, 17, 32, 0.95)" stroke="${scrollColor}" stroke-width="1.5" />
+        <text x="${mouseCx}" y="${pillY + 14}" text-anchor="middle" fill="${scrollColor}" font-size="9.5" font-weight="800" font-family="system-ui,sans-serif">SCROLL / MMB</text>
+        ${lines
           .map(
-            (ln, li) =>
-              `<text x="${boxX + 10}" y="${boxY + 32 + li * 14}" fill="#e2e8f0" font-size="11.5" font-weight="600" font-family="system-ui,-apple-system,sans-serif">${escapeSvg(ln)}</text>`
+            (ln, i) =>
+              `<text x="${mouseCx}" y="${pillY + 28 + i * 13}" text-anchor="middle" fill="#f8fafc" font-size="11" font-weight="700" font-family="system-ui,sans-serif">${escapeSvg(ln)}</text>`
           )
-          .join("");
+          .join("")}
+      </g>
+    `;
+  }
 
-        return `
-          <g class="cm-callout">
-            <polyline points="${polyPoints}"
-              fill="none" stroke="${accent}" stroke-width="1.7" stroke-opacity="0.85" stroke-linecap="round" stroke-linejoin="round" />
-            <circle cx="${s.anchorX}" cy="${s.anchorY}" r="3.5" fill="${accent}" stroke="#0b1120" stroke-width="1.3" />
-            <rect x="${boxX}" y="${boxY}" width="${boxW}" height="${Math.round(boxH)}" rx="8"
-              fill="rgba(15, 23, 42, 0.92)" stroke="${accent}" stroke-width="1.4" />
-            <rect x="${boxX}" y="${boxY}" width="4" height="${Math.round(boxH)}" rx="2" fill="${accent}" />
-            <text x="${boxX + 10}" y="${boxY + 15}" fill="${accent}" font-size="10.5" font-weight="800" font-family="system-ui,-apple-system,sans-serif">${escapeSvg(s.label.toUpperCase())}</text>
-            ${textSvg}
-          </g>
-        `;
-      })
-      .join("");
-  };
+  // Mouse Move / Drag pill cleanly centered BELOW the mouse (short straight vertical tick)
+  const movePillSvg = renderMousePill(
+    Math.round(mouseCx - 110),
+    mouseY + mouseH + 22,
+    220,
+    "MOUSE MOVE",
+    moveEntries,
+    mouseCx,
+    mouseY + mouseH - 18,
+    false
+  );
 
-  // Optional extra bindings strip if a custom schema uses keys outside the 65% board
+  const totalW = mousePanelX + mousePanelW + 18;
+  const totalH = Math.max(kbBottom + 18, mouseY + mouseH + 86);
+
   const extraStripSvg =
     extraBindings.length > 0
-      ? `<text x="718" y="446" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="system-ui,sans-serif">${escapeSvg(
+      ? `<text x="${Math.round(totalW / 2)}" y="${totalH - 6}" text-anchor="middle" fill="#94a3b8" font-size="11.5" font-weight="600" font-family="system-ui,sans-serif">${escapeSvg(
           extraBindings.map((b) => `${b.token}: ${b.entry.action}`).join("  •  ")
         )}</text>`
       : "";
 
   return `
-    <svg class="cm-svg" viewBox="0 0 1000 472" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Keyboard and Mouse Control Map">
+    <svg class="cm-svg" viewBox="0 0 ${totalW} ${totalH}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Keyboard and Mouse Control Map">
       <defs>
         <linearGradient id="cmBoardBg" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#182235" />
+          <stop offset="0%" stop-color="#172134" />
+          <stop offset="100%" stop-color="#0d1424" />
+        </linearGradient>
+        <linearGradient id="cmMouseBody" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1e293b" />
           <stop offset="100%" stop-color="#0f172a" />
         </linearGradient>
       </defs>
 
       <!-- Keyboard Chassis -->
-      <rect x="18" y="140" width="618" height="232" rx="14"
+      <rect x="${kbLeft}" y="${kbTop}" width="${kbRight - kbLeft}" height="${kbBottom - kbTop}" rx="16"
         fill="url(#cmBoardBg)" stroke="#334155" stroke-width="2" />
 
-      <!-- Keyboard Keys -->
+      <!-- Tactile Keycaps with On-Key Function Labels -->
       ${keycapsSvg}
 
-      <!-- Mouse Chassis -->
+      <!-- Mouse Section Subtle Divider Panel -->
+      <rect x="${mousePanelX}" y="${kbTop}" width="${mousePanelW}" height="${kbBottom - kbTop}" rx="16"
+        fill="rgba(15, 23, 42, 0.45)" stroke="rgba(51, 65, 85, 0.6)" stroke-width="1.4" />
+
+      <!-- Mouse Silhouette -->
       <g>
-        <!-- Mouse body lower half -->
-        <rect x="668" y="170" width="100" height="176" rx="48"
-          fill="url(#cmBoardBg)" stroke="${moveActive ? moveColor : "#475569"}" stroke-width="${moveActive ? 2.2 : 1.8}" />
-        <!-- LMB sector -->
-        <path d="M 718 170 L 718 242 L 668 242 L 668 218 Q 668 170 718 170 Z"
-          fill="${lmbActive ? "rgba(56,189,248,0.22)" : "#131c2e"}" stroke="${lmbColor}" stroke-width="${lmbActive ? 2 : 1.2}" />
-        <!-- RMB sector -->
-        <path d="M 718 170 Q 768 170 768 218 L 768 242 L 718 242 Z"
-          fill="${rmbActive ? "rgba(245,158,11,0.22)" : "#131c2e"}" stroke="${rmbColor}" stroke-width="${rmbActive ? 2 : 1.2}" />
+        <rect x="${mouseX}" y="${mouseY + 4}" width="${mouseW}" height="${mouseH}" rx="72" fill="#060a14" />
+        <rect x="${mouseX}" y="${mouseY}" width="${mouseW}" height="${mouseH}" rx="72"
+          fill="url(#cmMouseBody)" stroke="${moveActive ? moveColor : "#475569"}" stroke-width="${moveActive ? 2.2 : 1.8}" />
+
+        <!-- LMB Sector -->
+        <path d="M ${mouseCx} ${mouseY} L ${mouseCx} ${mouseY + 94} L ${mouseX} ${mouseY + 94} L ${mouseX} ${mouseY + 72} Q ${mouseX} ${mouseY} ${mouseCx} ${mouseY} Z"
+          fill="${lmbActive ? lmbEntries[0].bg : "#121b2d"}" stroke="${lmbColor}" stroke-width="${lmbActive ? 2 : 1.2}" />
+
+        <!-- RMB Sector -->
+        <path d="M ${mouseCx} ${mouseY} Q ${mouseX + mouseW} ${mouseY} ${mouseX + mouseW} ${mouseY + 72} L ${mouseX + mouseW} ${mouseY + 94} L ${mouseCx} ${mouseY + 94} Z"
+          fill="${rmbActive ? rmbEntries[0].bg : "#121b2d"}" stroke="${rmbColor}" stroke-width="${rmbActive ? 2 : 1.2}" />
+
         <!-- Scroll Wheel -->
-        <rect x="711" y="188" width="14" height="36" rx="7"
-          fill="${scrollActive ? "rgba(168,85,247,0.3)" : "#0b1120"}" stroke="${scrollColor}" stroke-width="${scrollActive ? 2 : 1.4}" />
-        <!-- Mouse button labels -->
-        <text x="692" y="226" text-anchor="middle" fill="${lmbActive ? "#f8fafc" : "#64748b"}" font-size="10.5" font-weight="800" font-family="system-ui,sans-serif">LMB</text>
-        <text x="744" y="226" text-anchor="middle" fill="${rmbActive ? "#f8fafc" : "#64748b"}" font-size="10.5" font-weight="800" font-family="system-ui,sans-serif">RMB</text>
-        <!-- Mouse movement indicator on palm area -->
-        <text x="${mouseCx}" y="302" text-anchor="middle" fill="${moveActive ? moveColor : "#475569"}" font-size="16" font-weight="700" font-family="system-ui,sans-serif">✥</text>
+        <rect x="${mouseCx - 10}" y="${mouseY + 28}" width="20" height="52" rx="10"
+          fill="${scrollActive ? scrollEntries[0].bg : "#090f1d"}" stroke="${scrollColor}" stroke-width="${scrollActive ? 2.2 : 1.5}" />
+        <line x1="${mouseCx}" y1="${mouseY + 38}" x2="${mouseCx}" y2="${mouseY + 70}"
+          stroke="${scrollActive ? scrollColor : "#475569"}" stroke-width="2" stroke-dasharray="3 4" stroke-linecap="round" />
+
+        <!-- LMB / RMB badges -->
+        <text x="${mouseX + 36}" y="${mouseY + 78}" text-anchor="middle"
+          fill="${lmbActive ? "#f8fafc" : "#64748b"}" font-size="12" font-weight="800" font-family="system-ui,sans-serif">LMB</text>
+        <text x="${mouseX + mouseW - 36}" y="${mouseY + 78}" text-anchor="middle"
+          fill="${rmbActive ? "#f8fafc" : "#64748b"}" font-size="12" font-weight="800" font-family="system-ui,sans-serif">RMB</text>
+
+        <!-- Palm icon when scroll pill isn't occupying palm -->
+        ${
+          !scrollActive
+            ? `<text x="${mouseCx}" y="${mouseY + 162}" text-anchor="middle" fill="${moveActive ? moveColor : "#334155"}" font-size="22" font-weight="700" font-family="system-ui,sans-serif">✥</text>`
+            : ""
+        }
       </g>
 
-      <!-- Callouts & Leader Lines -->
-      ${renderHorizontalBand(topCallouts, "top")}
-      ${renderHorizontalBand(bottomCallouts, "bottom")}
-      ${renderMouseCallouts()}
+      ${lmbPillSvg}
+      ${rmbPillSvg}
+      ${scrollPillSvg}
+      ${movePillSvg}
       ${extraStripSvg}
     </svg>
   `;
@@ -981,7 +1136,6 @@ export class ControlMapOverlay {
     if (!this.escListener) {
       this.escListener = (e: KeyboardEvent) => {
         if (e.code === "Escape") {
-          // Close keyboard player's control map (or any single-player KBM map)
           for (const [pid, entry] of Array.from(this.activeMaps.entries())) {
             if (pid === "keyboard" || entry.options.device === "keyboardMouse") {
               e.preventDefault();
