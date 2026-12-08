@@ -941,15 +941,20 @@ export class ServerGameSimulation {
       }
 
       // Anchor fresh client flight telemetry after server energy/ability integration so server
-      // never double-steps or introduces sawtooth jitter relative to the flying client's motion
+      // never double-steps or introduces sawtooth jitter relative to the flying client's motion.
+      // Never overwrite position/velocity during an active collision push window (< 400ms).
       const freshFlight = (char as any)._freshClientFlightState;
       (char as any)._freshClientFlightState = null;
+      const nowFlightMs = performance.now();
+      const hasRecentFlightCollision =
+        char.lastCollisionTime > 0 && nowFlightMs - char.lastCollisionTime < 400;
       if (
         freshFlight &&
         (freshFlight.tick === this.currentTick || freshFlight.tick === this.currentTick - 1) &&
         char.flightModule?.enabled &&
         (char.flightModule.isActivelyFlying || freshFlight.z > (freshFlight.surfaceZ ?? 0) + 0.03) &&
         !char.isUnderKnockback &&
+        !hasRecentFlightCollision &&
         !char.isHeld &&
         !char.isInFlight &&
         !(char as any).grappledBy &&

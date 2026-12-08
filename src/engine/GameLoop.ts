@@ -772,21 +772,27 @@ export class GameLoop {
           rc.velocity.y = interp.vy;
           if (rc.hasVerticalVelocity) rc.verticalVelocity = interp.vz;
         } else if (nowPhys - rc.lastCollisionTime < 400) {
-          // ACTIVE RECENT COLLISION (restored from clean-physics-baseline):
-          // The character was just pushed or struck! Integrate physics so the push impulse carries through
-          // instead of wiping velocity to 0 and pulling the player backward around the pusher.
+          // ACTIVE RECENT COLLISION:
+          // The remote character was just pushed or struck locally! Integrate local physics so
+          // the push impulse carries forward smoothly. Do NOT aggressively pull `rc` backward
+          // toward a stale stationary pre-push `interp` position (which sucks them around the
+          // pusher's circular collider back to their starting spot while 1 RTT is in flight).
           rc.updatePosition(dt, this.arena);
-          const isInterpMoving = Math.hypot(interp.vx, interp.vy) > 0.1;
-          const blend = isInterpMoving ? 0.25 : 0.15;
-          rc.position.x += dx * blend;
-          rc.position.y += dy * blend;
-          rc.position.z += dz * blend;
+          const isInterpMoving = Math.hypot(interp.vx, interp.vy) > 0.15;
           if (isInterpMoving) {
+            const blend = 0.2;
+            rc.position.x += dx * blend;
+            rc.position.y += dy * blend;
+            rc.position.z += dz * blend;
             rc.velocity.x += (interp.vx - rc.velocity.x) * blend;
             rc.velocity.y += (interp.vy - rc.velocity.y) * blend;
             if (rc.hasVerticalVelocity) {
               rc.verticalVelocity += (interp.vz - rc.verticalVelocity) * blend;
             }
+          } else if (dist > 1.8) {
+            const softTether = 0.06;
+            rc.position.x += dx * softTether;
+            rc.position.y += dy * softTether;
           }
         } else {
           // Normal state: follow interpolated network position smoothly in 3D (don't freeze vertical flight bob/ascent!)

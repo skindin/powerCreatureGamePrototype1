@@ -26472,7 +26472,9 @@ class ServerGameSimulation {
       }
       const freshFlight = char._freshClientFlightState;
       char._freshClientFlightState = null;
-      if (freshFlight && (freshFlight.tick === this.currentTick || freshFlight.tick === this.currentTick - 1) && ((_g = char.flightModule) == null ? void 0 : _g.enabled) && (char.flightModule.isActivelyFlying || freshFlight.z > (freshFlight.surfaceZ ?? 0) + 0.03) && !char.isUnderKnockback && !char.isHeld && !char.isInFlight && !char.grappledBy && !char.telekinesedBy && !(char.grappledTarget instanceof Character) && !(char.telekineticTarget instanceof Character) && !char.isDying && !char.isAwaitingRespawn) {
+      const nowFlightMs = performance.now();
+      const hasRecentFlightCollision = char.lastCollisionTime > 0 && nowFlightMs - char.lastCollisionTime < 400;
+      if (freshFlight && (freshFlight.tick === this.currentTick || freshFlight.tick === this.currentTick - 1) && ((_g = char.flightModule) == null ? void 0 : _g.enabled) && (char.flightModule.isActivelyFlying || freshFlight.z > (freshFlight.surfaceZ ?? 0) + 0.03) && !char.isUnderKnockback && !hasRecentFlightCollision && !char.isHeld && !char.isInFlight && !char.grappledBy && !char.telekinesedBy && !(char.grappledTarget instanceof Character) && !(char.telekineticTarget instanceof Character) && !char.isDying && !char.isAwaitingRespawn) {
         char.position.x = freshFlight.x;
         char.position.y = freshFlight.y;
         char.position.z = freshFlight.z;

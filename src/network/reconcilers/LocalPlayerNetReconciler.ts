@@ -688,11 +688,17 @@ export class LocalPlayerNetReconciler {
             localChar.position.x += dx * 0.22;
             localChar.position.y += dy * 0.22;
           } else if (hasRecentCollision && !isRollingRecentBounce && dist > 0.04) {
-            // Actively colliding while moving (restored from clean-physics-baseline):
-            // blend toward authoritative server contact point so pushes align smoothly.
-            const blend = 0.35;
-            localChar.position.x += dx * blend;
-            localChar.position.y += dy * blend;
+            // Avoid rubberbanding an actively moving pusher backward toward a 1-RTT-lagged server
+            // position directly behind their travel direction; only correct large divergence,
+            // knockback, or lateral/forward contact corrections.
+            const velDotServerDelta = dx * localChar.velocity.x + dy * localChar.velocity.y;
+            const isServerSimplyBehindTravel =
+              !myServerState.isUnderKnockback && localSpeed > 0.3 && velDotServerDelta < 0 && dist < 1.2;
+            if (!isServerSimplyBehindTravel) {
+              const blend = myServerState.isUnderKnockback ? 0.35 : 0.2;
+              localChar.position.x += dx * blend;
+              localChar.position.y += dy * blend;
+            }
           }
         }
       }
