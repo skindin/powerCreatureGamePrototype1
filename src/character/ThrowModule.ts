@@ -98,7 +98,7 @@ export class ThrowModule {
   }) {
     const initialSpeed = options?.maxThrowSpeed ?? options?.baseThrowForce ?? 100.0;
     this.maxThrowSpeedProp = new DynamicProperty(initialSpeed);
-    this.maxThrowAimDistanceProp = new DynamicProperty(options?.maxThrowAimDistance ?? 13.0);
+    this.maxThrowAimDistanceProp = new DynamicProperty(options?.maxThrowAimDistance ?? 0);
     this.maxThrowHeightProp = new DynamicProperty(options?.maxThrowHeight ?? 5.0);
     this.maxPowerProp = new DynamicProperty(options?.maxPower ?? options?.throwPowerCapacity ?? 1000.0);
     if (options?.consumesEnergy !== undefined) this.consumesEnergy = options.consumesEnergy;
@@ -682,14 +682,6 @@ export class ThrowModule {
         finalTargetX = startX + dirX * dist;
         finalTargetY = startY + dirY * dist;
       }
-    }
-
-    // Clamp aim distance to character reach if configured
-    const maxThrowAimDistance = this.maxThrowAimDistanceProp.get(thrower?.properties);
-    if (maxThrowAimDistance !== undefined && maxThrowAimDistance > 0 && dist > maxThrowAimDistance) {
-      dist = maxThrowAimDistance;
-      finalTargetX = startX + dirX * dist;
-      finalTargetY = startY + dirY * dist;
     }
 
     dx = finalTargetX - startX;

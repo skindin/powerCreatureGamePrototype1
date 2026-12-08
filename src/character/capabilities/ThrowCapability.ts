@@ -130,19 +130,15 @@ export class ThrowCapability {
         }
         char.isThrowCancelZone = false;
 
-        // Compute power-capped telekinetic launch speed matching TelekinesisCapability.flingTarget
-        const mObj = Math.max(0.2, tkObj.hasMass ? tkObj.mass : 1.0);
+        // Compute pure energy-and-mass-limited telekinetic launch speed matching ThrowModule & TelekinesisCapability.flingTarget
+        const mObj = Math.max(0.1, tkObj.hasMass ? tkObj.mass : 1.0);
         const capWatts = char.telekinesisModule.getMaxPower(char.properties);
         const maxBurstJoules = Math.max(400, capWatts * 0.75);
         const eff = Math.max(0.01, char.energyPool ? char.energyPool.getMuscleEfficiency(char.properties) : 0.25);
         const availJoules = char.energyPool && !char.energyPool.infiniteEnergy
           ? Math.min(maxBurstJoules, char.energyPool.getCurrentEnergy(char.properties), char.energyPool.getCurrentStamina(char.properties))
           : maxBurstJoules;
-        const maxEnergySpeed = Math.sqrt(Math.max(1.0, (2.0 * availJoules * eff) / mObj));
-        const maxTkSpeed = Math.min(
-          Math.max(8.0, char.telekinesisModule.getMaxMoveSpeed(char.properties) * 1.45),
-          Math.max(4.0, maxEnergySpeed)
-        );
+        const maxTkSpeed = Math.sqrt(Math.max(0.1, (2.0 * availJoules * eff) / mObj));
 
         const baseParams = {
           startX: tkObj.position.x,

@@ -2667,7 +2667,7 @@ class ThrowModule {
     __publicField(this, "hasUserSetArcRatio", false);
     const initialSpeed = (options == null ? void 0 : options.maxThrowSpeed) ?? (options == null ? void 0 : options.baseThrowForce) ?? 100;
     this.maxThrowSpeedProp = new DynamicProperty(initialSpeed);
-    this.maxThrowAimDistanceProp = new DynamicProperty((options == null ? void 0 : options.maxThrowAimDistance) ?? 13);
+    this.maxThrowAimDistanceProp = new DynamicProperty((options == null ? void 0 : options.maxThrowAimDistance) ?? 0);
     this.maxThrowHeightProp = new DynamicProperty((options == null ? void 0 : options.maxThrowHeight) ?? 5);
     this.maxPowerProp = new DynamicProperty((options == null ? void 0 : options.maxPower) ?? (options == null ? void 0 : options.throwPowerCapacity) ?? 1e3);
     if ((options == null ? void 0 : options.consumesEnergy) !== void 0) this.consumesEnergy = options.consumesEnergy;
@@ -3107,12 +3107,6 @@ class ThrowModule {
         finalTargetX = startX + dirX * dist;
         finalTargetY = startY + dirY * dist;
       }
-    }
-    const maxThrowAimDistance = this.maxThrowAimDistanceProp.get(thrower == null ? void 0 : thrower.properties);
-    if (maxThrowAimDistance !== void 0 && maxThrowAimDistance > 0 && dist > maxThrowAimDistance) {
-      dist = maxThrowAimDistance;
-      finalTargetX = startX + dirX * dist;
-      finalTargetY = startY + dirY * dist;
     }
     dx = finalTargetX - startX;
     dy = finalTargetY - startY;
@@ -6872,16 +6866,12 @@ class ThrowCapability {
           return;
         }
         char.isThrowCancelZone = false;
-        const mObj = Math.max(0.2, tkObj.hasMass ? tkObj.mass : 1);
+        const mObj = Math.max(0.1, tkObj.hasMass ? tkObj.mass : 1);
         const capWatts = char.telekinesisModule.getMaxPower(char.properties);
         const maxBurstJoules = Math.max(400, capWatts * 0.75);
         const eff = Math.max(0.01, char.energyPool ? char.energyPool.getMuscleEfficiency(char.properties) : 0.25);
         const availJoules = char.energyPool && !char.energyPool.infiniteEnergy ? Math.min(maxBurstJoules, char.energyPool.getCurrentEnergy(char.properties), char.energyPool.getCurrentStamina(char.properties)) : maxBurstJoules;
-        const maxEnergySpeed = Math.sqrt(Math.max(1, 2 * availJoules * eff / mObj));
-        const maxTkSpeed = Math.min(
-          Math.max(8, char.telekinesisModule.getMaxMoveSpeed(char.properties) * 1.45),
-          Math.max(4, maxEnergySpeed)
-        );
+        const maxTkSpeed = Math.sqrt(Math.max(0.1, 2 * availJoules * eff / mObj));
         const baseParams = {
           startX: tkObj.position.x,
           startY: tkObj.position.y,
