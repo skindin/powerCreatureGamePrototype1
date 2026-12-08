@@ -23,6 +23,9 @@ import { sceneSpawnerManager } from "./engine/spawner/SceneSpawnerManager.js";
 import { ControlsInspector } from "./ui/devpanel/inspectors/ControlsInspector.js";
 import { buildDynamicControlLegend, renderLegendItemsHtml } from "./input/schema/ControlLegendBuilder.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "./engine/PlayerNamePolicy.js";
+import { ControllerQuickMenu } from "./ui/ControllerQuickMenu.js";
+import { CharacterSelectModal } from "./ui/CharacterSelectModal.js";
+import { ClientActionDispatcher } from "./network/ClientActionDispatcher.js";
 
 // Prevent Vite from triggering full browser reloads when worldConfig.json is updated on disk
 if ((import.meta as any).hot) {
@@ -924,6 +927,55 @@ async function bootstrap(): Promise<void> {
   mobileModeLocalBtn?.addEventListener("click", () => setGameMode("local"));
   mobileModeBoomerangBtn?.addEventListener("click", () => setGameMode("boomerang"));
   mobileModeOnlineBtn?.addEventListener("click", () => setGameMode("online"));
+
+  // Controller Menu / Burger button (button 9) quick menu for Online/Local switching & Respawn
+  inputManager.isControllerMenuBlockingInput = () =>
+    ControllerQuickMenu.getInstance().isSuppressingGameplayInput();
+  inputManager.onGamepadMenuPressed = (slotIndex: number) => {
+    const quickMenu = ControllerQuickMenu.getInstance();
+    if (CharacterSelectModal.getInstance().isOpen()) return;
+    if (!quickMenu.canOpenNow()) return;
+
+    const gpKey = `gamepad-${slotIndex}`;
+    const gpEntry = gameLoop.playerManager.players.get(gpKey);
+    const activePlayers = Array.from(gameLoop.playerManager.players.values());
+    const targetEntry = gpEntry || (activePlayers.length === 1 ? activePlayers[0] : null);
+    const targetChar = targetEntry?.character || null;
+    const canRespawn = Boolean(
+      targetChar && !targetChar.isDying && !(targetChar as any).isAwaitingRespawn
+    );
+    const playerLabel = targetEntry
+      ? `${targetEntry.name} (Controller #${slotIndex + 1})`
+      : `Controller #${slotIndex + 1}`;
+
+    quickMenu.open({
+      gamepadSlotIndex: slotIndex,
+      currentMode: activeGameMode,
+      canRespawn,
+      playerLabel,
+      onSwitchMode: (targetMode) => {
+        setGameMode(targetMode);
+      },
+      onRespawn: () => {
+        if (!targetChar || targetChar.isDying || (targetChar as any).isAwaitingRespawn) return;
+        if (activeGameMode === "online" && onlineClient.status === "connected") {
+          if (targetChar.onZeroEnergyDeath) {
+            targetChar.onZeroEnergyDeath();
+          } else {
+            ClientActionDispatcher.dispatchZeroEnergyDeath(
+              (act) => onlineClient.queueReliableAction(act),
+              false,
+              targetEntry?.id || targetChar.playerId || gpKey,
+              gameLoop.currentTick
+            );
+          }
+          targetChar.dieAndRespawn(arena);
+        } else {
+          targetChar.dieAndRespawn(arena);
+        }
+      },
+    });
+  };
 
   // Relay Client Telemetry & Callbacks (Boomerang Mode)
 

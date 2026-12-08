@@ -651,6 +651,9 @@ export class GameLoop {
         }
         this.accumulator -= this.fixedDt;
       }
+    } else {
+      // Allow controller Menu / Burger button (button 9) to open quick menu even while paused
+      this.inputManager.pollGamepadMenuButton();
     }
 
     this.renderFrame(deltaSeconds);

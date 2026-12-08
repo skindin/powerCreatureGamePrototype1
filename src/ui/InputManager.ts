@@ -173,6 +173,9 @@ export class InputManager {
 
   // Whether the game simulation is currently running (wired by GameLoop)
   public isGameRunning?: () => boolean;
+  public onGamepadMenuPressed?: (slotIndex: number) => void;
+  public isControllerMenuBlockingInput?: () => boolean;
+  private prevMenuButtons: Map<number, boolean> = new Map();
 
   // Whether the user has clicked inside the game view (canvas) and not clicked outside / pressed Escape
   public hasGameViewFocus: boolean = false;
@@ -1642,6 +1645,32 @@ export class InputManager {
   }
 
   /**
+   * Lightweight poll for the controller Menu / Burger button (button 9) while physics is paused.
+   */
+  public pollGamepadMenuButton(): void {
+    if (!navigator.getGamepads) return;
+    const gamepads = navigator.getGamepads();
+    const blocking = Boolean(this.isControllerMenuBlockingInput?.());
+    for (let i = 0; i < gamepads.length; i++) {
+      const gp = gamepads[i];
+      if (!gp || !gp.connected) {
+        this.prevMenuButtons.delete(i);
+        continue;
+      }
+      const b9 = gp.buttons[9];
+      const menuDown = b9
+        ? (typeof b9 === "object" ? b9.pressed || b9.value > 0.35 : (b9 as unknown as number) > 0.35)
+        : false;
+      const prevMenu = this.prevMenuButtons.get(i) === true;
+      this.prevMenuButtons.set(i, menuDown);
+      if (menuDown && !prevMenu && !blocking) {
+        this.activeInputDevice = "gamepad";
+        this.onGamepadMenuPressed?.(i);
+      }
+    }
+  }
+
+  /**
    * Polls all connected Gamepad slots deterministically.
    * If a connected gamepad's character was removed, pressing the 'A' button (button 0) adds their character back.
    * If a gamepad is active, processes analog movement, virtual aim reticle travel, climbing, sprint, grab, and throw.
@@ -1661,6 +1690,7 @@ export class InputManager {
     for (let i = 0; i < gamepads.length; i++) {
       const gp = gamepads[i];
       if (!gp || !gp.connected) {
+        this.prevMenuButtons.delete(i);
         const existingSlot = this.gamepadSlots.get(i);
         if (existingSlot && existingSlot.connected) {
           existingSlot.connected = false;
@@ -1709,6 +1739,25 @@ export class InputManager {
       };
 
       const isPrevPressed = (btnIndex: number): boolean => slot.prevButtons[btnIndex] === true;
+
+      // Controller Menu / Burger / Start button (Standard Gamepad API button index 9)
+      const menuButtonDown = isButtonPressed(9, 0.35);
+      const prevMenuButtonDown = this.prevMenuButtons.get(i) === true;
+      this.prevMenuButtons.set(i, menuButtonDown);
+      const wasMenuBlocking = Boolean(this.isControllerMenuBlockingInput?.());
+      if (menuButtonDown && !prevMenuButtonDown && !wasMenuBlocking) {
+        this.activeInputDevice = "gamepad";
+        this.onGamepadMenuPressed?.(i);
+      }
+      if (wasMenuBlocking || Boolean(this.isControllerMenuBlockingInput?.())) {
+        slot.movementVector.x = 0;
+        slot.movementVector.y = 0;
+        slot.aimStickVector = { x: 0, y: 0 };
+        slot.prevButtons = slot.buttons ? slot.buttons.map(() => false) : [];
+        slot.buttons = gp.buttons.map(() => false);
+        slot.buttonValues = gp.buttons.map(() => 0);
+        continue;
+      }
 
       // Check if this controller currently has an active character in arena
       const playerEntry = playersMap.get(`gamepad-${i}`);
