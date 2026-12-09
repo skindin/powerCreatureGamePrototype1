@@ -1,8 +1,13 @@
 import type { Character } from "../character/Character.js";
 import type { GameLoop } from "../engine/GameLoop.js";
 import type { DevPanel } from "./DevPanel.js";
-import type { EnergyBus } from "../character/EnergyBus.js";
 import type { HealthModule } from "../character/HealthModule.js";
+import type { BlockDeviceChannel } from "../input/schema/ControlBlockInheritance.js";
+import {
+  buildDynamicControlLegend,
+  computeLegendSignature,
+  renderLegendItemsHtml,
+} from "../input/schema/ControlLegendBuilder.js";
 
 interface VisualPowerBlock {
   id: string;
@@ -30,196 +35,364 @@ interface VisualHealthBlock {
   stableUnits: number;
 }
 
-export class EnergyHud {
-  private container: HTMLElement | null = null;
-  private gameLoop: GameLoop;
-  private devPanel: DevPanel;
+/**
+ * SinglePlayerHud encapsulates one dual-column HTML status display:
+ * - Left column: Health bar, smooth damage/heal blocks, baseline divider line, mod tags.
+ * - Right column: Stamina bar (emerald/crimson), Energy reservoir (amber), power blocks, baseline divider line, ability tags.
+ * - Optional player header badge for split-screen identification.
+ */
+export class SinglePlayerHud {
+  public rootEl: HTMLElement;
+  public badgeEl: HTMLElement | null = null;
+  public badgeNameEl: HTMLElement | null = null;
+  public badgeDotEl: HTMLElement | null = null;
 
   // DOM Elements - Left Column: Health System
   private healthModTagsEl: HTMLElement | null = null;
   private healthBlocksContainerEl: HTMLElement | null = null;
   private healthFillEl: HTMLElement | null = null;
+  private healthBaselineLineEl: HTMLElement | null = null;
 
   // DOM Elements - Right Column: Energy & Power System
   private powerTagsEl: HTMLElement | null = null;
   private powerBlocksContainerEl: HTMLElement | null = null;
   private energyFillEl: HTMLElement | null = null;
   private lowerStaminaFillEl: HTMLElement | null = null;
+  private flashStaminaEl: HTMLElement | null = null;
+  private flashEnergyEl: HTMLElement | null = null;
   private staminaCapTickEl: HTMLElement | null = null;
   private exhaustionTickEl: HTMLElement | null = null;
+  private energyBaselineLineEl: HTMLElement | null = null;
+  private gunTrackWrapperEl: HTMLElement | null = null;
+  private gunFillEl: HTMLElement | null = null;
 
-  public isCollapsed: boolean = false;
-  private lastUpdateTime: number = 0;
-  private lastTargetCharacter: Character | null = null;
+  // Smooth visual state tracking for status bars (never snaps instantly, lerps down/up smoothly over frames)
+  private visualHpPct: number = -1;
+  private visualEnergyPct: number = -1;
+  private visualMainStaminaPct: number = -1;
 
   // Smooth interpolation tracking: blocks smoothly grow from 0 and shrink back to 0
   private visualBlocks: Map<string, VisualPowerBlock> = new Map();
   private visualHealthBlocks: Map<string, VisualHealthBlock> = new Map();
+  private lastTargetCharacter: Character | null = null;
+  private lastHealthBlocksHtml: string = "";
+  private lastHealthTagsHtml: string = "";
+  private lastPowerBlocksHtml: string = "";
+  private lastPowerTagsHtml: string = "";
 
-  constructor(gameLoop: GameLoop, devPanel: DevPanel) {
-    this.gameLoop = gameLoop;
-    this.devPanel = devPanel;
+  constructor(index: number) {
+    this.rootEl = document.createElement("div");
+    this.rootEl.className = "energy-hud-container";
+    this.rootEl.dataset.viewportIndex = index.toString();
+    this.rootEl.innerHTML = this.getTemplateHtml();
 
-    this.mount();
-    this.setupListeners();
+    this.bindDom();
   }
 
-  private mount(): void {
-    const parent = document.querySelector(".canvas-wrapper");
-    if (!parent) return;
-
-    const hudWrapper = document.createElement("div");
-    hudWrapper.id = "energy-hud";
-    hudWrapper.className = "energy-hud-container";
-    hudWrapper.innerHTML = `
-      <!-- Collapsed Mini Pill -->
-      <div id="energy-hud-mini" class="energy-hud-mini hidden" title="Click or press 'U' to expand HUD">
-        <span class="hud-mini-icon" style="color: #ef4444; margin-right: 2px;">❤</span>
-        <span class="hud-mini-icon" style="color: #fbbf24;">⚡</span>
-        <span style="font-size: 0.72rem; font-weight: 700; margin-left: 2px;">Status</span>
-        <button id="btn-energy-hud-expand" class="hud-mini-expand-btn" title="Expand HUD">▲</button>
+  private getTemplateHtml(): string {
+    return `
+      <!-- Player Header Badge (Shown in split screen modes) -->
+      <div class="hud-player-badge hidden">
+        <span class="hud-player-dot"></span>
+        <span class="hud-player-name">P1</span>
       </div>
 
       <!-- Main Game HUD (Dual Column: Health on Left, Energy & Power on Right) -->
-      <div id="energy-hud-body" class="energy-hud-body">
+      <div class="energy-hud-body">
         <div class="hud-columns-container">
           <!-- LEFT COLUMN: HEALTH SYSTEM -->
           <div class="hud-column hud-column-health" title="Health & Modifiers">
-            <!-- Preserved Mod List: Active Health Modifier Tags Row (Shows HP/s for continuous, HP for instant) -->
-            <div id="health-hud-mod-tags" class="hud-power-tags-layer hud-health-tags-layer"></div>
+            <!-- Active Health Modifier Tags Row (Shows HP/s for continuous, HP for instant) -->
+            <div class="hud-power-tags-layer hud-health-tags-layer"></div>
 
-            <!-- Upper Track: Health Bar Fill vs Max HP with Heart Symbol -->
+            <!-- Unified Track: Health Bar Fill with Heart Symbol & Embedded Modifiers -->
             <div class="energy-hud-track-wrapper hud-track-row" title="Health (HP)">
               <div class="hud-bar-icon-wrap" title="Health">
                 <span class="hud-bar-icon hud-icon-health">❤</span>
               </div>
-              <div class="energy-hud-track energy-hud-track-main energy-hud-track-health" id="health-hud-track-bar">
+              <div class="energy-hud-track energy-hud-track-main energy-hud-track-health">
                 <!-- Current Health Fill (Ruby / Crimson Gradient) -->
-                <div id="bar-hud-health-fill" class="hud-bar-layer hud-bar-health" title="Health"></div>
-              </div>
-            </div>
-
-            <!-- Lower Track: Health Modifiers Bar with Heart Modifier Symbol -->
-            <div class="energy-hud-track-wrapper hud-track-row" title="Health Modifiers (Damage & Healing Rates)">
-              <div class="hud-bar-icon-wrap" title="Health Modifiers">
-                <span class="hud-bar-icon hud-icon-health-mod">❤<small class="hud-sub-plus">±</small></span>
-              </div>
-              <div class="energy-hud-track energy-hud-track-mods energy-hud-track-health-mods" id="health-hud-track-mods">
-                <div id="hud-health-mods-container" class="hud-power-blocks-container"></div>
+                <div class="hud-bar-layer hud-bar-health" title="Health"></div>
+                <!-- Embedded Active Health Modifiers Container -->
+                <div class="hud-power-blocks-container hud-health-blocks"></div>
+                <!-- Clear White Line for Current Health Threshold -->
+                <div class="hud-baseline-line hud-health-baseline" style="left: 100%;" title="Current Health Threshold"></div>
               </div>
             </div>
           </div>
 
           <!-- RIGHT COLUMN: ENERGY & POWER SYSTEM -->
           <div class="hud-column hud-column-energy" title="Energy & Power">
-            <!-- Preserved Mod List: Active Ability Tags Row (Shows energy amount with /s for time-based abilities) -->
-            <div id="energy-hud-power-tags" class="hud-power-tags-layer"></div>
+            <!-- Active Ability Tags Row (Shows energy amount with /s for time-based abilities) -->
+            <div class="hud-power-tags-layer hud-energy-tags-layer"></div>
 
-            <!-- Upper Track: Energy & Stamina Scale with Lightning Symbol -->
+            <!-- Gun Fire Time / Overheat Cooldown Stat Bar (Visible when holding a gun, situated ABOVE the energy track) -->
+            <div class="hud-gun-track-wrapper hud-track-row" style="display: none; margin-bottom: 3px;" title="Gun Heat & Cooldown">
+              <div class="hud-bar-icon-wrap" style="width: 18px;" title="Gun Heat">
+                <span class="hud-bar-icon hud-icon-gun" style="color: #f59e0b; font-size: 10px;">🔫</span>
+              </div>
+              <div class="energy-hud-track" style="position: relative; height: 6px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 3px; overflow: hidden; flex: 1;">
+                <div class="hud-bar-gun-fill" style="position: absolute; left: 0; top: 0; height: 100%; width: 0%; background: linear-gradient(90deg, #f59e0b, #ef4444); transition: width 0.05s linear;"></div>
+              </div>
+            </div>
+
+            <!-- Unified Track: Energy, Multi-Bus Stamina, and Embedded Modifiers -->
             <div class="energy-hud-track-wrapper hud-track-row" title="Energy & Stamina">
               <div class="hud-bar-icon-wrap" title="Energy">
                 <span class="hud-bar-icon hud-icon-energy">⚡</span>
               </div>
-              <div class="energy-hud-track energy-hud-track-main energy-hud-track-reservoir" id="energy-hud-track-reservoir">
-                <!-- Current Energy Fill (Amber/Gold) -->
-                <div id="bar-hud-energy-fill" class="hud-bar-layer hud-bar-energy" title="Energy"></div>
+              <div class="energy-hud-track energy-hud-track-main energy-hud-track-reservoir">
+                <!-- Flash Overlays for Denied Actions (Stamina top 6px, Energy bottom 21px) -->
+                <div class="hud-flash-overlay hud-flash-stamina"></div>
+                <div class="hud-flash-overlay hud-flash-energy"></div>
 
-                <!-- Current Stamina Fill (Emerald) -->
-                <div id="bar-hud-lower-stamina" class="hud-bar-layer hud-bar-lower-stamina" title="Stamina"></div>
+                <!-- Row 1: Main Bus Stamina (Emerald, Joules) -->
+                <div class="hud-bar-layer hud-bar-lower-stamina" title="Main Stamina (J)"></div>
 
                 <!-- Exhaustion Recovery Tick Mark (Red notch shown when exhausted) -->
-                <div id="tick-hud-exhaustion-recovery" class="hud-cap-tick hud-cap-exhaustion" style="left: 10%; display: none;" title="Exhaustion Recovery Threshold">
+                <div class="hud-cap-tick hud-cap-exhaustion" style="left: 10%; display: none;" title="Exhaustion Recovery Threshold">
                   <div class="hud-cap-line hud-cap-exhaustion-line"></div>
                 </div>
 
                 <!-- Stamina Cap Tick Notch (Green) -->
-                <div id="tick-hud-max-stamina" class="hud-cap-tick hud-cap-stamina" style="left: 50%;">
+                <div class="hud-cap-tick hud-cap-stamina" style="left: 50%; display: none;">
                   <div class="hud-cap-line hud-cap-stamina-line"></div>
                 </div>
-              </div>
-            </div>
 
-            <!-- Lower Track: Power Bar (Energy Modifiers) with Lightning Modifier Symbol -->
-            <div class="energy-hud-track-wrapper hud-track-row" title="Power & Energy Consumption Rates">
-              <div class="hud-bar-icon-wrap" title="Energy Modifiers (Power)">
-                <span class="hud-bar-icon hud-icon-energy-mod">⚡<small class="hud-sub-plus">±</small></span>
-              </div>
-              <div class="energy-hud-track energy-hud-track-mods energy-hud-track-power" id="energy-hud-track-power">
-                <div id="hud-power-blocks-container" class="hud-power-blocks-container"></div>
+                <!-- Row 2: Energy Reservoir Fill (Amber) -->
+                <div class="hud-bar-layer hud-bar-energy" title="Energy Reservoir"></div>
+
+                <!-- Row 2 Overlay: Active Energy Modifiers Container (Embedded color-coded segments) -->
+                <div class="hud-power-blocks-container hud-energy-blocks"></div>
+
+                <!-- Clear White Line for Current Energy Threshold -->
+                <div class="hud-baseline-line hud-energy-baseline" style="left: 100%;" title="Current Energy Threshold"></div>
               </div>
             </div>
           </div>
         </div>
       </div>
     `;
-
-    parent.appendChild(hudWrapper);
-    this.container = hudWrapper;
-
-    // Grab element handles - Health System
-    this.healthModTagsEl = hudWrapper.querySelector("#health-hud-mod-tags");
-    this.healthBlocksContainerEl = hudWrapper.querySelector("#hud-health-mods-container");
-    this.healthFillEl = hudWrapper.querySelector("#bar-hud-health-fill");
-
-    // Grab element handles - Energy & Power System
-    this.powerTagsEl = hudWrapper.querySelector("#energy-hud-power-tags");
-    this.powerBlocksContainerEl = hudWrapper.querySelector("#hud-power-blocks-container");
-    this.energyFillEl = hudWrapper.querySelector("#bar-hud-energy-fill");
-    this.lowerStaminaFillEl = hudWrapper.querySelector("#bar-hud-lower-stamina");
-    this.staminaCapTickEl = hudWrapper.querySelector("#tick-hud-max-stamina");
-    this.exhaustionTickEl = hudWrapper.querySelector("#tick-hud-exhaustion-recovery");
   }
 
-  private setupListeners(): void {
-    const miniPill = this.container?.querySelector("#energy-hud-mini");
-    miniPill?.addEventListener("click", () => this.toggleCollapse());
+  private bindDom(): void {
+    this.badgeEl = this.rootEl.querySelector(".hud-player-badge");
+    this.badgeNameEl = this.rootEl.querySelector(".hud-player-name");
+    this.badgeDotEl = this.rootEl.querySelector(".hud-player-dot");
 
-    // Hotkey 'U' to toggle HUD collapse
-    window.addEventListener("keydown", (e) => {
-      if ((e.target as HTMLElement)?.tagName === "INPUT" || (e.target as HTMLElement)?.tagName === "TEXTAREA") {
-        return;
-      }
-      if (e.key === "u" || e.key === "U") {
-        e.preventDefault();
-        this.toggleCollapse();
-      }
-    });
+    this.healthModTagsEl = this.rootEl.querySelector(".hud-health-tags-layer");
+    this.healthBlocksContainerEl = this.rootEl.querySelector(".hud-health-blocks");
+    this.healthFillEl = this.rootEl.querySelector(".hud-bar-health");
+    this.healthBaselineLineEl = this.rootEl.querySelector(".hud-health-baseline");
+
+    this.powerTagsEl = this.rootEl.querySelector(".hud-energy-tags-layer");
+    this.powerBlocksContainerEl = this.rootEl.querySelector(".hud-energy-blocks");
+    this.energyFillEl = this.rootEl.querySelector(".hud-bar-energy");
+    this.lowerStaminaFillEl = this.rootEl.querySelector(".hud-bar-lower-stamina");
+    this.flashStaminaEl = this.rootEl.querySelector(".hud-flash-stamina");
+    this.flashEnergyEl = this.rootEl.querySelector(".hud-flash-energy");
+    this.staminaCapTickEl = this.rootEl.querySelector(".hud-cap-stamina");
+    this.exhaustionTickEl = this.rootEl.querySelector(".hud-cap-exhaustion");
+    this.energyBaselineLineEl = this.rootEl.querySelector(".hud-energy-baseline");
+
+    this.gunTrackWrapperEl = this.rootEl.querySelector(".hud-gun-track-wrapper");
+    this.gunFillEl = this.rootEl.querySelector(".hud-bar-gun-fill");
   }
 
-  public toggleCollapse(): void {
-    this.isCollapsed = !this.isCollapsed;
-    const bodyEl = this.container?.querySelector("#energy-hud-body");
-    const miniEl = this.container?.querySelector("#energy-hud-mini");
-    if (bodyEl && miniEl) {
-      if (this.isCollapsed) {
-        bodyEl.classList.add("hidden");
-        miniEl.classList.remove("hidden");
+  public reset(): void {
+    this.lastTargetCharacter = null;
+    this.visualBlocks.clear();
+    this.visualHealthBlocks.clear();
+    this.visualHpPct = -1;
+    this.visualEnergyPct = -1;
+    this.visualMainStaminaPct = -1;
+    if (this.lastHealthBlocksHtml !== "" && this.healthBlocksContainerEl) {
+      this.healthBlocksContainerEl.innerHTML = "";
+    }
+    if (this.lastHealthTagsHtml !== "" && this.healthModTagsEl) {
+      this.healthModTagsEl.innerHTML = "";
+    }
+    if (this.lastPowerBlocksHtml !== "" && this.powerBlocksContainerEl) {
+      this.powerBlocksContainerEl.innerHTML = "";
+    }
+    if (this.lastPowerTagsHtml !== "" && this.powerTagsEl) {
+      this.powerTagsEl.innerHTML = "";
+    }
+    this.lastHealthBlocksHtml = "";
+    this.lastHealthTagsHtml = "";
+    this.lastPowerBlocksHtml = "";
+    this.lastPowerTagsHtml = "";
+  }
+
+  private smoothPct(current: number, target: number, rate: number, dt: number): number {
+    if (current < 0) return target;
+    const diff = target - current;
+    if (Math.abs(diff) < 0.05) return target;
+    return current + diff * (1 - Math.exp(-rate * dt));
+  }
+
+  public update(
+    char: Character,
+    dt: number,
+    playerLabel?: string,
+    playerColor?: string,
+    showBadge = false
+  ): void {
+    // 1. Badge visibility
+    if (showBadge && playerLabel) {
+      if (this.badgeEl) {
+        this.badgeEl.classList.remove("hidden");
+        this.badgeEl.style.borderColor = playerColor ? `${playerColor}88` : "rgba(255,255,255,0.2)";
+        this.badgeEl.style.color = playerColor || "#f8fafc";
+      }
+      if (this.badgeNameEl) this.badgeNameEl.textContent = playerLabel;
+      if (this.badgeDotEl && playerColor) this.badgeDotEl.style.backgroundColor = playerColor;
+    } else if (this.badgeEl) {
+      this.badgeEl.classList.add("hidden");
+    }
+
+    // 2. Character change detection
+    if (char !== this.lastTargetCharacter) {
+      this.lastTargetCharacter = char;
+      this.visualBlocks.clear();
+      this.visualHealthBlocks.clear();
+      this.visualHpPct = -1;
+      this.visualEnergyPct = -1;
+      this.visualMainStaminaPct = -1;
+    }
+
+    const props = char.properties;
+    const pool = char.energyPool;
+    const healthMod = char.healthModule;
+
+    const curHp = healthMod ? healthMod.getCurrentHp(props) : 100;
+    const maxHp = healthMod ? healthMod.getMaxHp(props) : 100;
+
+    const curEnergy = pool ? pool.getCurrentEnergy(props) : 10000;
+    const maxEnergy = pool ? pool.getMaxEnergy(props) : 10000;
+    const infiniteEnergy = pool?.infiniteEnergy ?? false;
+
+    const curStamina = pool ? pool.getCurrentStamina(props) : 5000;
+    const maxStamina = pool ? pool.getMaxStamina(props) : 5000;
+    const isExhausted = pool?.isExhausted ?? false;
+    const recoveryRatio = pool?.recoveryThresholdRatio ?? 0.20;
+    const recoveryPct = recoveryRatio * 100;
+
+    const energyCap = Math.max(100, maxEnergy);
+
+    // Compute actual target percentages
+    const targetHpPct = maxHp > 0 ? Math.max(0, Math.min(100, (curHp / maxHp) * 100)) : 0;
+    const targetEnergyPct = infiniteEnergy ? 100 : Math.max(0, Math.min(100, (curEnergy / energyCap) * 100));
+    const targetMainStaminaPct = maxStamina > 0 ? Math.max(0, Math.min(100, (curStamina / maxStamina) * 100)) : 0;
+
+    // Initialize visual percentages on first load so there is no initial false lerp
+    if (this.visualHpPct < 0) this.visualHpPct = targetHpPct;
+    if (this.visualEnergyPct < 0) this.visualEnergyPct = targetEnergyPct;
+    if (this.visualMainStaminaPct < 0) this.visualMainStaminaPct = targetMainStaminaPct;
+
+    // Smooth status bar decays over a couple frames
+    this.visualHpPct = this.smoothPct(this.visualHpPct, targetHpPct, 12.0, dt);
+    this.visualEnergyPct = this.smoothPct(this.visualEnergyPct, targetEnergyPct, 12.0, dt);
+    this.visualMainStaminaPct = this.smoothPct(this.visualMainStaminaPct, targetMainStaminaPct, 14.0, dt);
+    if (isExhausted) {
+      this.visualMainStaminaPct = Math.min(this.visualMainStaminaPct, Math.max(0, recoveryPct - 0.1));
+    }
+
+    // 3. Render Health Modifiers & Base Fill
+    this.renderHealthModBlocks(char, healthMod, maxHp, curHp, dt, this.visualHpPct);
+
+    // 4. Render Power Modifiers & Base Fill
+    this.renderPowerBlocks(char, maxEnergy, curEnergy, dt, infiniteEnergy, this.visualEnergyPct);
+
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const alert = pool?.lastInsufficientAlert;
+    const isStaleExhaustionAlert = Boolean(!isExhausted && alert?.reason?.toLowerCase().includes("exhausted"));
+    const isAlertActive = Boolean(alert && alert.expiresAt > now && !isStaleExhaustionAlert);
+    const flashStamina = isAlertActive && (alert?.limitingResource === "stamina" || alert?.limitingResource === "both");
+    const flashEnergy = isAlertActive && (alert?.limitingResource === "energy" || alert?.limitingResource === "both");
+
+    if (this.flashStaminaEl) {
+      if (flashStamina) {
+        this.flashStaminaEl.classList.add("hud-flash-active");
       } else {
-        bodyEl.classList.remove("hidden");
-        miniEl.classList.add("hidden");
+        this.flashStaminaEl.classList.remove("hud-flash-active");
+      }
+    }
+    if (this.flashEnergyEl) {
+      if (flashEnergy) {
+        this.flashEnergyEl.classList.add("hud-flash-active");
+      } else {
+        this.flashEnergyEl.classList.remove("hud-flash-active");
+      }
+    }
+
+    // Current Stamina Fill (Solid Emerald on Row 1) - tracks visualMainStaminaPct smoothly across full row
+    if (this.lowerStaminaFillEl) {
+      this.lowerStaminaFillEl.style.width = `${this.visualMainStaminaPct.toFixed(2)}%`;
+      if (flashStamina) {
+        this.lowerStaminaFillEl.style.borderRight = "1.5px solid #ffffff";
+        this.lowerStaminaFillEl.style.background = "linear-gradient(90deg, #b91c1c, #ef4444, #f87171)";
+        this.lowerStaminaFillEl.style.boxShadow = "0 0 12px rgba(239, 68, 68, 0.9)";
+      } else if (isExhausted) {
+        this.lowerStaminaFillEl.style.borderRight = "1.5px solid #fca5a5";
+        this.lowerStaminaFillEl.style.background = "linear-gradient(90deg, #991b1b, #dc2626, #ef4444)";
+        this.lowerStaminaFillEl.style.boxShadow = "0 0 6px rgba(239, 68, 68, 0.6)";
+      } else {
+        this.lowerStaminaFillEl.style.borderRight = "1.5px solid #86efac";
+        this.lowerStaminaFillEl.style.background = "linear-gradient(90deg, #15803d, #16a34a, #22c55e)";
+        this.lowerStaminaFillEl.style.boxShadow = "0 0 6px rgba(34, 197, 94, 0.4)";
+      }
+    }
+
+    // Stamina Cap Tick Notch: hidden since main stamina now occupies the full row width
+    if (this.staminaCapTickEl) {
+      this.staminaCapTickEl.style.display = "none";
+    }
+
+    // Exhaustion Recovery Tick Notch (Red tick indicating when player will recover from exhaustion)
+    if (this.exhaustionTickEl) {
+      if (isExhausted) {
+        this.exhaustionTickEl.style.left = `${recoveryPct.toFixed(2)}%`;
+        this.exhaustionTickEl.style.display = "block";
+      } else {
+        this.exhaustionTickEl.style.display = "none";
+      }
+    }
+
+    // 5. Update Gun Fire Time & Overheat Cooldown stat bar on the right
+    const heldGun = (_charOrGunTarget()?.gunModule);
+    function _charOrGunTarget() {
+      return char.heldObject || char.telekineticTarget;
+    }
+    if (this.gunTrackWrapperEl) {
+      if (heldGun && heldGun.enabled) {
+        this.gunTrackWrapperEl.style.display = "flex";
+        const heat = Math.min(1.0, Math.max(0.0, heldGun.heat));
+
+        if (this.gunFillEl) {
+          this.gunFillEl.style.width = `${(heat * 100).toFixed(1)}%`;
+          if (heldGun.isOverheated) {
+            this.gunFillEl.style.background = "linear-gradient(90deg, #b91c1c, #ef4444, #f87171)";
+            this.gunFillEl.style.boxShadow = "0 0 10px rgba(239, 68, 68, 0.8)";
+          } else {
+            this.gunFillEl.style.background = "linear-gradient(90deg, #f59e0b, #ef4444)";
+            this.gunFillEl.style.boxShadow = "0 0 6px rgba(245, 158, 11, 0.4)";
+          }
+        }
+      } else {
+        this.gunTrackWrapperEl.style.display = "none";
       }
     }
   }
 
-  /**
-   * Returns the active character to inspect.
-   */
-  public getTargetCharacter(): Character | null {
-    if (this.devPanel?.selectedEntity instanceof Object && (this.devPanel.selectedEntity as any).isCharacter) {
-      return this.devPanel.selectedEntity as Character;
-    }
-    return this.gameLoop?.playerManager?.primaryCharacter || this.gameLoop?.playerManager?.baseCharacter || this.gameLoop?.allCharacters?.[0] || null;
-  }
-
-  /**
-   * Renders color-coded blocks in the upper Health Modifiers bar and matching tags above the bar.
-   * - Shows continuous damage over time (damage aura: e.g. 'Aura 20/s')
-   * - Shows instant damage bursts (impact/collision: e.g. 'Impact 15')
-   * - Shows healing over time (passive regen: e.g. 'Heal 10/s')
-   * - Shows instant healing (e.g. 'Heal 10')
-   * - Smoothly interpolates from 0 when appearing and back to 0 when disappearing.
-   */
-  private renderHealthModBlocks(_char: Character, healthMod: HealthModule | null, maxHp: number, dt: number): void {
+  private renderHealthModBlocks(
+    _char: Character,
+    healthMod: HealthModule | null,
+    maxHp: number,
+    _curHp: number,
+    dt: number,
+    visualHpPct: number
+  ): void {
     if (!this.healthBlocksContainerEl || !this.healthModTagsEl) return;
 
     const modifiers = healthMod ? healthMod.getActiveModifiers(_char.properties) : [];
@@ -253,7 +426,7 @@ export class EnergyHud {
       }
     }
 
-    // Inactive blocks target 0 so they shrink smoothly back to 0
+    // Inactive blocks target 0 so their inner edge smoothly shrinks towards the right edge
     for (const [id, vb] of this.visualHealthBlocks.entries()) {
       if (!activeIds.has(id)) {
         vb.targetUnits = 0;
@@ -263,15 +436,15 @@ export class EnergyHud {
     // Smoothly interpolate currentUnits towards targetUnits
     for (const [id, vb] of this.visualHealthBlocks.entries()) {
       if (vb.currentUnits < vb.targetUnits) {
-        const attackRate = 18.0;
+        const attackRate = vb.isBurst ? 35.0 : 18.0;
         vb.currentUnits += (vb.targetUnits - vb.currentUnits) * (1 - Math.exp(-attackRate * dt));
-        if (Math.abs(vb.targetUnits - vb.currentUnits) < 0.5) {
+        if (Math.abs(vb.targetUnits - vb.currentUnits) < 0.2) {
           vb.currentUnits = vb.targetUnits;
         }
       } else if (vb.currentUnits > vb.targetUnits) {
-        const decayRate = 14.0;
+        const decayRate = vb.isBurst ? 8.0 : 14.0;
         vb.currentUnits += (vb.targetUnits - vb.currentUnits) * (1 - Math.exp(-decayRate * dt));
-        if (vb.currentUnits < 0.5) {
+        if (vb.currentUnits < 0.2) {
           vb.currentUnits = 0;
         }
       }
@@ -281,56 +454,65 @@ export class EnergyHud {
       }
     }
 
+    // Base health fill and white baseline line track visualHpPct smoothly
+    if (this.healthFillEl) {
+      this.healthFillEl.style.width = `${visualHpPct.toFixed(2)}%`;
+    }
+    if (this.healthBaselineLineEl) {
+      if (visualHpPct <= 0.001) {
+        this.healthBaselineLineEl.style.display = "none";
+      } else {
+        this.healthBaselineLineEl.style.display = "block";
+        this.healthBaselineLineEl.style.left = `${visualHpPct.toFixed(2)}%`;
+      }
+    }
+
     const sortedBlocks = Array.from(this.visualHealthBlocks.values()).sort((a, b) => a.order - b.order);
 
     if (sortedBlocks.length === 0) {
-      this.healthBlocksContainerEl.innerHTML = "";
-      this.healthModTagsEl.innerHTML = "";
+      if (this.lastHealthBlocksHtml !== "") {
+        this.healthBlocksContainerEl.innerHTML = "";
+        this.lastHealthBlocksHtml = "";
+      }
+      if (this.lastHealthTagsHtml !== "") {
+        this.healthModTagsEl.innerHTML = "";
+        this.lastHealthTagsHtml = "";
+      }
       return;
     }
 
-    // Split into positive (healing, top half) and negative (damage, bottom half)
-    const positiveBlocks = sortedBlocks.filter(b => b.isPositive);
-    const negativeBlocks = sortedBlocks.filter(b => !b.isPositive);
-
-    // Capacity scale for modifiers: half of max HP or at least 40 HP
-    const baseModCap = Math.max(40, maxHp * 0.5);
-    let totalPosUnits = 0;
-    for (const vb of positiveBlocks) {
-      if (vb.currentUnits > 0.01) totalPosUnits += vb.currentUnits;
-    }
-    let totalNegUnits = 0;
-    for (const vb of negativeBlocks) {
-      if (vb.currentUnits > 0.01) totalNegUnits += vb.currentUnits;
-    }
-    const effectiveCap = Math.max(baseModCap, totalPosUnits, totalNegUnits);
+    const positiveBlocks = sortedBlocks.filter((b) => b.isPositive);
+    const negativeBlocks = sortedBlocks.filter((b) => !b.isPositive);
 
     let blocksHtml = "";
 
-    // 1. Top Lane: Positive Modifiers (Healing)
-    let posLeftPct = 0;
-    for (const vb of positiveBlocks) {
-      if (vb.currentUnits <= 0.01) continue;
-      const widthPct = Math.min(100 - posLeftPct, (vb.currentUnits / effectiveCap) * 100);
-      if (widthPct <= 0.001) continue;
-
-      blocksHtml += `
-        <div class="hud-power-block hud-block-pos" style="left: ${posLeftPct.toFixed(2)}%; width: ${widthPct.toFixed(2)}%; top: 0; height: 50%; background: ${vb.color}; border-right: 1.5px solid rgba(255, 255, 255, 0.7);" title="${vb.name}"></div>
-      `;
-      posLeftPct += widthPct;
-    }
-
-    // 2. Bottom Lane: Negative Modifiers (Damage)
-    let negLeftPct = 0;
+    // 1. Subtracting Modifiers (Damage, Aura, Hits):
+    // Rendered ON TOP OF and COMPLETELY WITHIN the health block.
+    let rightAnchorHp = visualHpPct;
     for (const vb of negativeBlocks) {
       if (vb.currentUnits <= 0.01) continue;
-      const widthPct = Math.min(100 - negLeftPct, (vb.currentUnits / effectiveCap) * 100);
-      if (widthPct <= 0.001) continue;
+      const widthPct = Math.max(0.4, (vb.currentUnits / Math.max(1, maxHp)) * 100);
+      const actualWidth = Math.min(rightAnchorHp, widthPct);
+      const leftPct = Math.max(0, rightAnchorHp - actualWidth);
+      const units = vb.stableUnits;
 
       blocksHtml += `
-        <div class="hud-power-block hud-block-neg" style="left: ${negLeftPct.toFixed(2)}%; width: ${widthPct.toFixed(2)}%; top: 50%; height: 50%; background: ${vb.color}; border-right: 1.5px solid rgba(255, 255, 255, 0.7);" title="${vb.name}"></div>
+        <div class="hud-power-block hud-block-neg" style="left: ${leftPct.toFixed(1)}%; width: ${actualWidth.toFixed(1)}%; top: 0; height: 100%; background: ${vb.color}; border-right: 1px solid rgba(0, 0, 0, 0.25);" title="${vb.name}: -${Math.round(vb.stableUnits)}${vb.isBurst ? "" : "/s"} (${units.toFixed(1)} HP / sec)"></div>
       `;
-      negLeftPct += widthPct;
+      rightAnchorHp = leftPct;
+    }
+
+    // 2. Positive Modifiers (Healing):
+    // Placed extending OUTWARD to the right of visualHpPct
+    let posLeftPct = visualHpPct;
+    for (const vb of positiveBlocks) {
+      if (vb.currentUnits <= 0.01) continue;
+      const units = vb.currentUnits;
+      const widthPct = Math.max(0.4, (units / Math.max(1, maxHp)) * 100);
+      blocksHtml += `
+        <div class="hud-power-block hud-block-pos" style="left: ${posLeftPct.toFixed(1)}%; width: ${widthPct.toFixed(1)}%; top: 0; height: 100%; background: ${vb.color}; border-left: 1px solid rgba(0, 0, 0, 0.25);" title="${vb.name}: +${Math.round(vb.stableUnits)}${vb.isBurst ? "" : "/s"} (${units.toFixed(1)} HP / sec)"></div>
+      `;
+      posLeftPct += widthPct;
     }
 
     // Mod tags with + and - signs
@@ -341,7 +523,7 @@ export class EnergyHud {
       const rateSuffix = vb.isBurst ? "" : "/s";
       const amount = Math.round(vb.stableUnits);
       const sign = vb.isPositive ? "+" : "-";
-      const tagOpacity = Math.min(1, Math.max(0.1, vb.currentUnits / (vb.isBurst ? 3 : 1.5))).toFixed(2);
+      const tagOpacity = Math.min(1, Math.max(0.1, vb.currentUnits / (vb.isBurst ? 3 : 1.5))).toFixed(1);
 
       tagsHtml += `
         <div class="hud-power-tag" style="border-color: ${vb.color}; background: ${vb.color}33; color: ${vb.color}; opacity: ${tagOpacity};" title="${vb.name}: ${sign}${amount}${rateSuffix}">
@@ -351,42 +533,80 @@ export class EnergyHud {
       `;
     }
 
-    this.healthBlocksContainerEl.innerHTML = blocksHtml;
-    this.healthModTagsEl.innerHTML = tagsHtml;
+    if (blocksHtml !== this.lastHealthBlocksHtml) {
+      this.healthBlocksContainerEl.innerHTML = blocksHtml;
+      this.lastHealthBlocksHtml = blocksHtml;
+    }
+    if (tagsHtml !== this.lastHealthTagsHtml) {
+      this.healthModTagsEl.innerHTML = tagsHtml;
+      this.lastHealthTagsHtml = tagsHtml;
+    }
   }
 
-  /**
-   * Renders color-coded blocks in the Power bar and matching color-coded tags above the bar.
-   * - Split vertically without dividing line: positive energy generation on top, negative power draws on bottom.
-   * - Abilities stack chronologically from left to right in activation order.
-   * - Blocks smoothly interpolate from 0 as they appear and back to 0 as they disappear.
-   * - Tags display '+' or '-' before the value.
-   */
-  private renderPowerBlocks(_char: Character, bus: EnergyBus | null, maxPower: number, dt: number): void {
+  private renderPowerBlocks(
+    _char: Character,
+    maxEnergy: number,
+    _curEnergy: number,
+    dt: number,
+    _infiniteEnergy: boolean,
+    visualEnergyPct: number
+  ): void {
     if (!this.powerBlocksContainerEl || !this.powerTagsEl) return;
-    const powerCap = Math.max(50, maxPower);
-    const allocations = bus ? bus.getActiveAllocations(_char.properties) : [];
 
-    // If character is actively consuming an item, register an incoming positive energy modifier (+Watts)
-    if (_char.isUsingItem && _char.canConsumeHeldObject() && _char.heldObject?.consumableModule) {
-      const cMod = _char.heldObject.consumableModule;
-      const consumeWatts = cMod.getConsumeRate(_char.heldObject.properties);
-      allocations.push({
-        id: "consumable_nutrition",
-        name: cMod.tag ? `Consumable (${cMod.tag})` : "Consumable",
-        color: "#22c55e",
-        grantedWatts: consumeWatts,
-        allowPartialPower: false,
-        isPositive: true,
-        isBurst: false,
-        order: 999,
-      } as any);
+    const energyCap = Math.max(100, maxEnergy);
+    const allocations: any[] = [];
+    const activeAbilityKeys = new Set<string>();
+
+    if (_char.energyPool && _char.energyPool.enabled) {
+      for (const a of _char.energyPool.getActiveAllocations(_char.properties)) {
+        const watts = a.isBurst ? (a.demandedWatts || a.grantedWatts) : a.grantedWatts;
+        allocations.push({
+          key: a.id,
+          id: a.id,
+          name: a.name,
+          color: a.color,
+          grantedWatts: watts,
+          allowPartialPower: a.allowPartialPower,
+          isPositive: false,
+          isBurst: a.isBurst ?? false,
+          order: a.order,
+          isAnticipated: false,
+        });
+        activeAbilityKeys.add(a.id);
+      }
     }
 
-    // Anticipated Modifiers: Preview energy costs for uncommitted actions (e.g. Throw trajectory preview)
+    // Active item consumption (+Watts) — works for hand-held, grappled, and telekinetically floated items
+    const activeConsumable = _char.heldObject || _char.grappledTarget || _char.telekineticTarget;
+    if (_char.isUsingItem && _char.canConsumeHeldObject() && activeConsumable) {
+      const cMod = activeConsumable.consumableModule || activeConsumable.foodModule;
+      if (cMod) {
+        const speedMult = _char.consumeModule ? _char.consumeModule.getConsumptionSpeedMultiplier(_char.properties) : 1.0;
+        const consumeWatts = cMod.getConsumeRate(activeConsumable.properties) * speedMult;
+        allocations.push({
+          key: "consumable_nutrition",
+          id: "consumable_nutrition",
+          name: "🍎",
+          color: "#22c55e",
+          grantedWatts: consumeWatts,
+          allowPartialPower: false,
+          isPositive: true,
+          isBurst: false,
+          order: 999,
+          isAnticipated: false,
+        });
+        activeAbilityKeys.add("consumable_nutrition");
+      }
+    }
+
+    // Anticipated Modifiers (Throw preview, laser aiming)
     const anticipatedMods = _char.getAnticipatedModifiers ? _char.getAnticipatedModifiers() : [];
     for (const ant of anticipatedMods) {
+      const canonicalKey = ant.abilityId || ant.id;
+      if (activeAbilityKeys.has(canonicalKey)) continue;
+
       allocations.push({
+        key: canonicalKey,
         id: ant.id,
         name: ant.name,
         color: ant.color,
@@ -396,163 +616,169 @@ export class EnergyHud {
         isBurst: ant.isBurst,
         order: ant.order ?? 950,
         isAnticipated: true,
-      } as any);
+      });
     }
 
-    // Track active allocations
-    const activeIds = new Set<string>();
+    const activeKeys = new Set<string>();
     for (const alloc of allocations) {
       if (alloc.grantedWatts <= 0.001) continue;
-      activeIds.add(alloc.id);
+      activeKeys.add(alloc.key);
 
-      let vb = this.visualBlocks.get(alloc.id);
+      let vb = this.visualBlocks.get(alloc.key);
       if (!vb) {
-        // Newly appeared: starts at 0 width and expands smoothly!
         vb = {
-          id: alloc.id,
+          id: alloc.key,
           name: alloc.name,
           color: alloc.color,
           isBurst: alloc.isBurst ?? false,
           allowPartialPower: alloc.allowPartialPower,
-          isPositive: (alloc as any).isPositive ?? false,
+          isPositive: alloc.isPositive ?? false,
           order: alloc.order,
           currentWatts: 0,
           targetWatts: alloc.grantedWatts,
           stableWatts: alloc.grantedWatts,
-          isAnticipated: (alloc as any).isAnticipated ?? false,
+          isAnticipated: alloc.isAnticipated ?? false,
         };
-        this.visualBlocks.set(alloc.id, vb);
+        this.visualBlocks.set(alloc.key, vb);
       } else {
+        vb.name = alloc.name;
+        vb.color = alloc.color;
         vb.targetWatts = alloc.grantedWatts;
         vb.stableWatts = alloc.grantedWatts;
         vb.isBurst = alloc.isBurst ?? false;
         vb.allowPartialPower = alloc.allowPartialPower;
-        vb.isPositive = (alloc as any).isPositive ?? false;
-        vb.isAnticipated = (alloc as any).isAnticipated ?? false;
+        vb.isPositive = alloc.isPositive ?? false;
+        vb.order = alloc.order;
+        vb.isAnticipated = alloc.isAnticipated ?? false;
       }
     }
 
-    // Deactivated blocks target 0 so they shrink smoothly back to 0
-    for (const [id, vb] of this.visualBlocks.entries()) {
-      if (!activeIds.has(id)) {
+    // Inactive blocks target 0 so their inner edge smoothly shrinks towards the right edge
+    for (const [key, vb] of this.visualBlocks.entries()) {
+      if (!activeKeys.has(key)) {
         vb.targetWatts = 0;
-        // vb.stableWatts remains intact, preserving the ability's energy amount
       }
     }
 
     // Smoothly interpolate currentWatts towards targetWatts
-    for (const [id, vb] of this.visualBlocks.entries()) {
+    for (const [key, vb] of this.visualBlocks.entries()) {
       if (vb.currentWatts < vb.targetWatts) {
-        // Fast, smooth expansion from 0
-        const attackRate = 18.0;
+        const attackRate = vb.isBurst && !vb.isAnticipated ? 35.0 : 18.0;
         vb.currentWatts += (vb.targetWatts - vb.currentWatts) * (1 - Math.exp(-attackRate * dt));
         if (Math.abs(vb.targetWatts - vb.currentWatts) < 0.5) {
           vb.currentWatts = vb.targetWatts;
         }
       } else if (vb.currentWatts > vb.targetWatts) {
-        // Fast, smooth contraction back to 0
-        const decayRate = 14.0;
+        const decayRate = vb.isBurst && !vb.isAnticipated ? 8.0 : 14.0;
         vb.currentWatts += (vb.targetWatts - vb.currentWatts) * (1 - Math.exp(-decayRate * dt));
         if (vb.currentWatts < 0.5) {
           vb.currentWatts = 0;
         }
       }
 
-      // Once fully decayed back to 0 and inactive, prune
       if (vb.currentWatts <= 0.01 && vb.targetWatts <= 0.001) {
-        this.visualBlocks.delete(id);
+        this.visualBlocks.delete(key);
       }
     }
 
-    // Strictly sort by activation order (stacking left to right)
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const isExhausted = _char.energyPool?.isExhausted ?? false;
+    const alert = _char.energyPool?.lastInsufficientAlert;
+    const isStaleExhaustionAlert = Boolean(!isExhausted && alert?.reason?.toLowerCase().includes("exhausted"));
+    const isAlertActive = Boolean(alert && alert.expiresAt > now && !isStaleExhaustionAlert);
+    const flashEnergy = isAlertActive && (alert?.limitingResource === "energy" || alert?.limitingResource === "both");
+
+    // Base energy fill and white baseline line track visualEnergyPct smoothly
+    if (this.energyFillEl) {
+      this.energyFillEl.style.width = `${visualEnergyPct.toFixed(2)}%`;
+      if (flashEnergy) {
+        this.energyFillEl.style.borderRight = "1.5px solid #ffffff";
+        this.energyFillEl.style.background = "linear-gradient(90deg, #b91c1c, #ef4444, #f87171)";
+        this.energyFillEl.style.boxShadow = "0 0 12px rgba(239, 68, 68, 0.9)";
+      } else {
+        this.energyFillEl.style.borderRight = "1.5px solid #fde68a";
+        this.energyFillEl.style.background = "linear-gradient(90deg, #b45309, #d97706, #fbbf24)";
+        this.energyFillEl.style.boxShadow = "0 0 6px rgba(245, 158, 11, 0.4)";
+      }
+    }
+    if (this.energyBaselineLineEl) {
+      if (visualEnergyPct <= 0.001) {
+        this.energyBaselineLineEl.style.display = "none";
+      } else {
+        this.energyBaselineLineEl.style.display = "block";
+        this.energyBaselineLineEl.style.left = `${visualEnergyPct.toFixed(2)}%`;
+      }
+    }
+
     const sortedBlocks = Array.from(this.visualBlocks.values()).sort((a, b) => a.order - b.order);
 
     if (sortedBlocks.length === 0) {
-      this.powerBlocksContainerEl.innerHTML = "";
-      this.powerTagsEl.innerHTML = "";
+      if (this.lastPowerBlocksHtml !== "") {
+        this.powerBlocksContainerEl.innerHTML = "";
+        this.lastPowerBlocksHtml = "";
+      }
+      let emptyTagsHtml = "";
+      if (isAlertActive && alert) {
+        const rateSuffix = alert.isBurst ? "" : "/s";
+        const amountStr = `-${alert.cost}${rateSuffix}`;
+        emptyTagsHtml = `
+          <div class="hud-power-tag hud-tag-denied" title="${alert.abilityName}: ${amountStr} (${alert.reason})">
+            <span class="hud-tag-icon">⚠️</span>
+            <span class="hud-tag-name">${alert.abilityName}</span>
+            <span class="hud-tag-rate">${amountStr}</span>
+          </div>
+        `;
+      }
+      if (emptyTagsHtml !== this.lastPowerTagsHtml) {
+        this.powerTagsEl.innerHTML = emptyTagsHtml;
+        this.lastPowerTagsHtml = emptyTagsHtml;
+      }
       return;
     }
 
-    // Split into positive (energy gain / generation, top half) and negative (power consumption, bottom half)
-    const positiveBlocks = sortedBlocks.filter(b => b.isPositive);
-    const negativeBlocks = sortedBlocks.filter(b => !b.isPositive);
+    const positiveBlocks = sortedBlocks.filter((b) => b.isPositive);
+    const negativeBlocks = sortedBlocks.filter((b) => !b.isPositive);
 
     let blocksHtml = "";
 
-    // 1. Top Lane: Positive Modifiers (Energy Generation / Charging)
-    let posLeftPct = 0;
+    // 1. Subtracting Modifiers (Bursts, Power Draws, Anticipated Costs)
+    let rightAnchorEnergy = visualEnergyPct;
+    for (const vb of negativeBlocks) {
+      if (vb.currentWatts <= 0.01) continue;
+      const widthPct = Math.max(0.4, (vb.currentWatts / energyCap) * 100);
+      const actualWidth = Math.min(rightAnchorEnergy, widthPct);
+      const leftPct = Math.max(0, rightAnchorEnergy - actualWidth);
+      const joules = vb.stableWatts;
+
+      const anticipatedClass = vb.isAnticipated ? "hud-block-anticipated" : "";
+      const borderStyle = vb.isAnticipated
+        ? "border: 1.5px dotted rgba(255, 255, 255, 0.6);"
+        : "border-right: 1px solid rgba(0, 0, 0, 0.25);";
+      const opacityStyle = vb.isAnticipated ? "opacity: 0.52;" : "";
+
+      blocksHtml += `
+        <div class="hud-power-block hud-block-neg ${anticipatedClass}" style="left: ${leftPct.toFixed(1)}%; width: ${actualWidth.toFixed(1)}%; top: 0; height: 100%; background: ${vb.color}; ${borderStyle} ${opacityStyle}" title="${vb.name}${vb.isAnticipated ? " (Anticipated)" : ""}: -${Math.round(vb.stableWatts)}${vb.isBurst ? "" : "/s"} (${Math.round(joules)} J${vb.isBurst ? "" : " / sec"})"></div>
+      `;
+      rightAnchorEnergy = leftPct;
+    }
+
+    // 2. Positive Modifiers (Nutrition)
+    let posLeftPct = visualEnergyPct;
     for (const vb of positiveBlocks) {
       if (vb.currentWatts <= 0.01) continue;
-      const widthPct = Math.min(100 - posLeftPct, (vb.currentWatts / powerCap) * 100);
-      if (widthPct <= 0.001) continue;
-
-      const anticipatedClass = vb.isAnticipated ? "hud-block-anticipated" : "";
-      const borderStyle = vb.isAnticipated
-        ? "border: 1.5px dotted rgba(255, 255, 255, 0.95); border-right: 1.5px dotted rgba(255, 255, 255, 0.95);"
-        : "border-right: 1.5px solid rgba(255, 255, 255, 0.7);";
-      const opacityStyle = vb.isAnticipated ? "opacity: 0.52;" : "";
-
+      const joules = vb.currentWatts;
+      const widthPct = Math.max(0.4, (joules / energyCap) * 100);
       blocksHtml += `
-        <div class="hud-power-block hud-block-pos ${anticipatedClass}" style="left: ${posLeftPct.toFixed(2)}%; width: ${widthPct.toFixed(2)}%; top: 0; height: 50%; background: ${vb.color}; ${borderStyle} ${opacityStyle}" title="${vb.name}${vb.isAnticipated ? " (Anticipated)" : ""}"></div>
+        <div class="hud-power-block hud-block-pos" style="left: ${posLeftPct.toFixed(1)}%; width: ${widthPct.toFixed(1)}%; top: 0; height: 100%; background: ${vb.color}; border-left: 1px solid rgba(0, 0, 0, 0.25);" title="${vb.name}: +${Math.round(vb.stableWatts)}${vb.isBurst ? "" : "/s"} (${Math.round(joules)} J / sec)"></div>
       `;
       posLeftPct += widthPct;
-    }
-
-    // 2. Bottom Lane: Negative Modifiers (Power Consumption: Sprint, Jump, Heal, Climb, Walk, and Anticipated Costs)
-    let fullPowerWatts = 0;
-    for (const vb of negativeBlocks) {
-      if (!vb.allowPartialPower && vb.currentWatts > 0.01) {
-        fullPowerWatts += vb.currentWatts;
-      }
-    }
-    const fullPowerWidthPct = Math.min(100, (fullPowerWatts / powerCap) * 100);
-    const remainingPartialWidthPct = Math.max(0, 100 - fullPowerWidthPct);
-
-    let partialPowerWatts = 0;
-    for (const vb of negativeBlocks) {
-      if (vb.allowPartialPower && vb.currentWatts > 0.01) {
-        partialPowerWatts += vb.currentWatts;
-      }
-    }
-
-    let negLeftPct = 0;
-    for (const vb of negativeBlocks) {
-      if (vb.currentWatts <= 0.01) continue;
-
-      let widthPct = 0;
-      if (!vb.allowPartialPower) {
-        // Full power block gets its demanded share directly
-        widthPct = Math.min(100 - negLeftPct, (vb.currentWatts / powerCap) * 100);
-      } else {
-        // Partial power block shares remaining headroom proportionally
-        const partialIdealWidth = (vb.currentWatts / powerCap) * 100;
-        if (partialPowerWatts <= (powerCap - fullPowerWatts) + 0.01) {
-          widthPct = Math.min(100 - negLeftPct, partialIdealWidth);
-        } else if (partialPowerWatts > 0.01) {
-          widthPct = Math.min(100 - negLeftPct, (vb.currentWatts / partialPowerWatts) * remainingPartialWidthPct);
-        }
-      }
-
-      if (widthPct <= 0.001) continue;
-
-      // Color-coded block in the lower lane (bottom half)
-      const anticipatedClass = vb.isAnticipated ? "hud-block-anticipated" : "";
-      const borderStyle = vb.isAnticipated
-        ? "border: 1.5px dotted rgba(255, 255, 255, 0.95); border-right: 1.5px dotted rgba(255, 255, 255, 0.95);"
-        : "border-right: 1.5px solid rgba(255, 255, 255, 0.7);";
-      const opacityStyle = vb.isAnticipated ? "opacity: 0.52;" : "";
-
-      blocksHtml += `
-        <div class="hud-power-block hud-block-neg ${anticipatedClass}" style="left: ${negLeftPct.toFixed(2)}%; width: ${widthPct.toFixed(2)}%; top: 50%; height: 50%; background: ${vb.color}; ${borderStyle} ${opacityStyle}" title="${vb.name}${vb.isAnticipated ? " (Anticipated)" : ""}: -${Math.round(vb.stableWatts)}"></div>
-      `;
-
-      negLeftPct += widthPct;
     }
 
     // Mod tags with + and - signs
     let tagsHtml = "";
     for (const vb of sortedBlocks) {
       if (vb.currentWatts <= 0.01) continue;
+      if (isAlertActive && alert && vb.isAnticipated && vb.id === alert.abilityId) continue;
 
       const rateSuffix = vb.isBurst ? "" : "/s";
       const energyAmount = Math.round(vb.stableWatts);
@@ -566,7 +792,7 @@ export class EnergyHud {
         ? `${vb.color}18`
         : `${vb.color}33`;
       const baseTagOpacity = vb.isAnticipated ? 0.65 : 1.0;
-      const tagOpacity = Math.min(baseTagOpacity, Math.max(0.1, (vb.currentWatts / 15) * baseTagOpacity)).toFixed(2);
+      const tagOpacity = Math.min(baseTagOpacity, Math.max(0.1, (vb.currentWatts / 15) * baseTagOpacity)).toFixed(1);
 
       tagsHtml += `
         <div class="hud-power-tag ${tagAnticipatedClass}" style="${tagBorderStyle} background: ${tagBackground}; color: ${vb.color}; opacity: ${tagOpacity};" title="${vb.name}${vb.isAnticipated ? " (Anticipated)" : ""}: ${sign}${energyAmount}${rateSuffix}">
@@ -576,125 +802,490 @@ export class EnergyHud {
       `;
     }
 
-    this.powerBlocksContainerEl.innerHTML = blocksHtml;
-    this.powerTagsEl.innerHTML = tagsHtml;
+    if (isAlertActive && alert) {
+      const rateSuffix = alert.isBurst ? "" : "/s";
+      const amountStr = `-${alert.cost}${rateSuffix}`;
+      tagsHtml =
+        `
+        <div class="hud-power-tag hud-tag-denied" title="${alert.abilityName}: ${amountStr} (${alert.reason})">
+          <span class="hud-tag-icon">⚠️</span>
+          <span class="hud-tag-name">${alert.abilityName}</span>
+          <span class="hud-tag-rate">${amountStr}</span>
+        </div>
+      ` + tagsHtml;
+    }
+
+    if (blocksHtml !== this.lastPowerBlocksHtml) {
+      this.powerBlocksContainerEl.innerHTML = blocksHtml;
+      this.lastPowerBlocksHtml = blocksHtml;
+    }
+    if (tagsHtml !== this.lastPowerTagsHtml) {
+      this.powerTagsEl.innerHTML = tagsHtml;
+      this.lastPowerTagsHtml = tagsHtml;
+    }
+  }
+}
+
+/**
+ * EnergyHud orchestrates 1–4 SinglePlayerHud views across active viewports:
+ * - Single player: 1 HUD centered at bottom, full width.
+ * - 2 Players: 2 HUDs, left and right halves, scaled cleanly.
+ * - 3–4 Players: 4 Quadrants (2x2 grid), with Q3 hidden in 3P mode for waiting minimap.
+ */
+export class EnergyHud {
+  private overlay: HTMLElement | null = null;
+  private miniPill: HTMLElement | null = null;
+  private slots: { slotEl: HTMLElement; hud: SinglePlayerHud; legendEl: HTMLElement }[] = [];
+  private lastLegendSignatures: string[] = ["", "", "", ""];
+  private lastLegendKey: string[] = ["", "", "", ""];
+  private lastLegendEvalMs: number[] = [0, 0, 0, 0];
+  private lastLegendHeights: number[] = [0, 0, 0, 0];
+  private lastMobileLegendSignature: string = "";
+  private lastMobileLegendKey: string = "";
+  private lastMobileLegendEvalMs: number = 0;
+  private cachedCanvas: HTMLCanvasElement | null = null;
+  private lastOverlayRect = { left: -1, top: -1, width: -1, height: -1 };
+  private gameLoop: GameLoop;
+  private devPanel: DevPanel;
+
+  public isCollapsed: boolean = false;
+  public showLegends: boolean = false;
+  private lastUpdateTime: number = 0;
+
+  constructor(gameLoop: GameLoop, devPanel: DevPanel) {
+    this.gameLoop = gameLoop;
+    this.devPanel = devPanel;
+
+    this.mount();
+    this.setupListeners();
+  }
+
+  private mount(): void {
+    const parent = document.querySelector(".canvas-wrapper");
+    if (!parent) return;
+
+    const overlay = document.createElement("div");
+    overlay.id = "hud-split-overlay";
+    overlay.className = "hud-split-overlay";
+
+    // Collapsed Mini Pill
+    const miniPill = document.createElement("div");
+    miniPill.id = "energy-hud-mini";
+    miniPill.className = "energy-hud-mini hidden";
+    miniPill.title = "Click or press 'U' to expand HUD";
+    miniPill.innerHTML = `
+      <span class="hud-mini-icon" style="color: #ef4444; margin-right: 2px;">❤</span>
+      <span class="hud-mini-icon" style="color: #fbbf24;">⚡</span>
+      <span style="font-size: 0.72rem; font-weight: 700; margin-left: 2px;">Status</span>
+      <button id="btn-energy-hud-expand" class="hud-mini-expand-btn" title="Expand HUD">▲</button>
+    `;
+    overlay.appendChild(miniPill);
+
+    // Create 4 Viewport Slots
+    for (let i = 0; i < 4; i++) {
+      const slotEl = document.createElement("div");
+      slotEl.className = "hud-viewport-slot";
+      slotEl.dataset.slotIndex = i.toString();
+
+      const hud = new SinglePlayerHud(i);
+      const legendEl = document.createElement("div");
+      legendEl.className = "viewport-control-legend hidden";
+      legendEl.dataset.viewportIndex = i.toString();
+
+      slotEl.appendChild(hud.rootEl);
+      slotEl.appendChild(legendEl);
+      overlay.appendChild(slotEl);
+
+      this.slots.push({ slotEl, hud, legendEl });
+    }
+
+    parent.appendChild(overlay);
+    this.overlay = overlay;
+    this.miniPill = miniPill;
+  }
+
+  private setupListeners(): void {
+    this.miniPill?.addEventListener("click", () => this.toggleCollapse());
+
+    // Hotkey 'U' to toggle HUD collapse
+    window.addEventListener("keydown", (e) => {
+      if ((e.target as HTMLElement)?.tagName === "INPUT" || (e.target as HTMLElement)?.tagName === "TEXTAREA") {
+        return;
+      }
+      if ((e.key === "u" || e.key === "U") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        this.toggleCollapse();
+      }
+    });
+  }
+
+  public toggleCollapse(): void {
+    this.isCollapsed = !this.isCollapsed;
+    if (this.isCollapsed) {
+      this.miniPill?.classList.remove("hidden");
+      for (const slot of this.slots) {
+        slot.hud.rootEl.style.display = "none";
+      }
+    } else {
+      this.miniPill?.classList.add("hidden");
+    }
+  }
+
+  /**
+   * Returns the primary character to inspect in single-player mode.
+   * Strictly binds to active player characters (never the arena dummy).
+   */
+  public getTargetCharacter(): Character | null {
+    const pm = this.gameLoop?.playerManager;
+    if (!pm || pm.players.size === 0) {
+      return null;
+    }
+
+    if (this.devPanel?.selectedEntity instanceof Object && (this.devPanel.selectedEntity as any).isCharacter) {
+      const selected = this.devPanel.selectedEntity as Character;
+      for (const p of pm.players.values()) {
+        if (p.character === selected) {
+          return selected;
+        }
+      }
+    }
+
+    return (
+      pm.primaryCharacter ||
+      pm.baseCharacter ||
+      pm.players.values().next().value?.character ||
+      null
+    );
+  }
+
+  public getDeviceForCharacter(char: Character | null): BlockDeviceChannel {
+    const pm = this.gameLoop?.playerManager;
+    const im = this.gameLoop?.inputManager;
+    if (pm && char) {
+      for (const p of pm.players.values()) {
+        if (p.character === char) {
+          if (!p.isKeyboard) return "gamepad";
+          if (pm.players.size === 1 && im?.isUsingGamepad) return "gamepad";
+          return "keyboardMouse";
+        }
+      }
+    }
+    if (im?.isUsingGamepad || im?.activeInputDevice === "gamepad") {
+      return "gamepad";
+    }
+    return "keyboardMouse";
+  }
+
+  private updateViewportLegend(
+    slotIdx: number,
+    char: Character | null,
+    device: BlockDeviceChannel,
+    density: "single" | "split2" | "quad",
+    nowMs: number,
+    forceMeasure: boolean = false
+  ): number {
+    const slot = this.slots[slotIdx];
+    if (!slot) return 0;
+    const legendEl = slot.legendEl;
+    if (!this.showLegends || !char) {
+      if (!legendEl.classList.contains("hidden")) {
+        legendEl.classList.add("hidden");
+      }
+      this.lastLegendSignatures[slotIdx] = "";
+      this.lastLegendKey[slotIdx] = "";
+      this.lastLegendHeights[slotIdx] = 0;
+      return 0;
+    }
+
+    const fastKey = `${char.id}|${char.prefabId ?? ""}|${device}|${density}`;
+    const cacheFresh = fastKey === this.lastLegendKey[slotIdx] && nowMs - this.lastLegendEvalMs[slotIdx] < 250;
+    if (cacheFresh && !forceMeasure) {
+      return this.lastLegendHeights[slotIdx];
+    }
+
+    this.lastLegendKey[slotIdx] = fastKey;
+    this.lastLegendEvalMs[slotIdx] = nowMs;
+
+    const items = buildDynamicControlLegend(char, device);
+    const sig = computeLegendSignature(items, char.id, device);
+    const densityChanged = legendEl.dataset.density !== density;
+    if (densityChanged) {
+      legendEl.dataset.density = density;
+    }
+
+    if (items.length === 0) {
+      if (!legendEl.classList.contains("hidden")) {
+        legendEl.classList.add("hidden");
+      }
+      this.lastLegendSignatures[slotIdx] = sig;
+      this.lastLegendHeights[slotIdx] = 0;
+      return 0;
+    }
+
+    let domChanged = densityChanged || forceMeasure;
+    if (sig !== this.lastLegendSignatures[slotIdx]) {
+      this.lastLegendSignatures[slotIdx] = sig;
+      const modeBadge =
+        device === "gamepad"
+          ? `<span class="ctrl-legend-device pad" title="Gamepad Controls">🎮</span>`
+          : `<span class="ctrl-legend-device kbm" title="Keyboard & Mouse Controls">⌨️</span>`;
+      legendEl.innerHTML = `${modeBadge}${renderLegendItemsHtml(items, "strip")}`;
+      domChanged = true;
+    }
+    if (legendEl.classList.contains("hidden")) {
+      legendEl.classList.remove("hidden");
+      domChanged = true;
+    }
+    if (domChanged || this.lastLegendHeights[slotIdx] <= 0) {
+      this.lastLegendHeights[slotIdx] = legendEl.offsetHeight || 22;
+    }
+    return this.lastLegendHeights[slotIdx];
+  }
+
+  public syncMobileLegend(char: Character | null, device: BlockDeviceChannel, nowMs: number = performance.now()): void {
+    const listEl = document.getElementById("mobile-dynamic-controls-list");
+    if (!listEl) return;
+    if (!char) {
+      if (this.lastMobileLegendSignature !== "__empty__") {
+        listEl.innerHTML = `<div class="dynamic-controls-empty" style="font-size: 0.72rem; color: #64748b; font-style: italic; padding: 6px 4px;">No active character.</div>`;
+        this.lastMobileLegendSignature = "__empty__";
+        this.lastMobileLegendKey = "";
+      }
+      return;
+    }
+
+    const fastKey = `${char.id}|${char.prefabId ?? ""}|${device}|${char.name ?? ""}`;
+    if (fastKey === this.lastMobileLegendKey && nowMs - this.lastMobileLegendEvalMs < 250) {
+      return;
+    }
+    if (this.lastMobileLegendKey !== "" && listEl.offsetParent === null && nowMs - this.lastMobileLegendEvalMs < 1000) {
+      return;
+    }
+
+    this.lastMobileLegendKey = fastKey;
+    this.lastMobileLegendEvalMs = nowMs;
+
+    const items = buildDynamicControlLegend(char, device);
+    const sig = computeLegendSignature(items, char.id, device);
+    if (sig === this.lastMobileLegendSignature) return;
+    this.lastMobileLegendSignature = sig;
+
+    const headingEl = document.getElementById("mobile-controls-heading");
+    if (headingEl) {
+      const modeText = device === "gamepad" ? "Gamepad" : "Keyboard & Mouse";
+      const charLabel = char.name && char.name.trim() ? char.name.trim() : "Character";
+      headingEl.textContent = `${charLabel} (${modeText})`;
+    }
+    listEl.innerHTML = renderLegendItemsHtml(items, "list");
+  }
+
+  private applyStyleIfChanged(style: CSSStyleDeclaration, prop: "display" | "left" | "top" | "width" | "height" | "transform" | "bottom", value: string): void {
+    if (style[prop] !== value) {
+      style[prop] = value;
+    }
   }
 
   /**
    * Main 60 FPS update loop.
    */
   public update(deltaSeconds?: number): void {
-    if (!this.container) return;
+    if (!this.overlay) return;
 
-    const char = this.getTargetCharacter();
-    if (!char) {
-      this.container.style.display = "none";
-      return;
+    // 1. Align overlay with canvas only when bounds actually change (avoids 60Hz forced reflows)
+    if (!this.cachedCanvas || !this.cachedCanvas.isConnected) {
+      this.cachedCanvas = document.getElementById("game-canvas") as HTMLCanvasElement | null;
     }
-    this.container.style.display = "block";
+    let overlayW = this.lastOverlayRect.width > 0 ? this.lastOverlayRect.width : 1000;
+    let overlayResized = false;
+    if (this.cachedCanvas) {
+      const left = this.cachedCanvas.offsetLeft;
+      const top = this.cachedCanvas.offsetTop;
+      const width = this.cachedCanvas.offsetWidth;
+      const height = this.cachedCanvas.offsetHeight;
+      if (width > 0) overlayW = width;
+      if (
+        left !== this.lastOverlayRect.left ||
+        top !== this.lastOverlayRect.top ||
+        width !== this.lastOverlayRect.width ||
+        height !== this.lastOverlayRect.height
+      ) {
+        overlayResized = width !== this.lastOverlayRect.width;
+        this.lastOverlayRect = { left, top, width, height };
+        this.applyStyleIfChanged(this.overlay.style, "left", `${left}px`);
+        this.applyStyleIfChanged(this.overlay.style, "top", `${top}px`);
+        this.applyStyleIfChanged(this.overlay.style, "width", `${width}px`);
+        this.applyStyleIfChanged(this.overlay.style, "height", `${height}px`);
+      }
+    }
 
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-    let dt = deltaSeconds !== undefined && deltaSeconds > 0
-      ? deltaSeconds
-      : (this.lastUpdateTime > 0 ? (now - this.lastUpdateTime) / 1000 : 0.016);
+    let dt =
+      deltaSeconds !== undefined && deltaSeconds > 0
+        ? deltaSeconds
+        : this.lastUpdateTime > 0
+          ? (now - this.lastUpdateTime) / 1000
+          : 0.016;
     if (dt > 0.1) dt = 0.1;
     if (dt < 0.001) dt = 0.016;
     this.lastUpdateTime = now;
 
-    if (char !== this.lastTargetCharacter) {
-      this.lastTargetCharacter = char;
-      this.visualBlocks.clear();
-      this.visualHealthBlocks.clear();
-    }
-
-    const props = char.properties;
-    const pool = char.energyPool;
-    const bus = char.getEnergyBus("bus_main");
-    const healthMod = char.healthModule;
-
-    const curHp = healthMod ? healthMod.getCurrentHp(props) : 100;
-    const maxHp = healthMod ? healthMod.getMaxHp(props) : 100;
-
-    const curEnergy = pool ? pool.getCurrentEnergy(props) : 10000;
-    const maxEnergy = pool ? pool.getMaxEnergy(props) : 10000;
-    const infiniteEnergy = pool?.infiniteEnergy ?? false;
-
-    const maxPower = bus ? bus.getMaxPower(props) : 500;
-    const curStamina = bus ? bus.getCurrentStamina(props) : 10;
-    const maxStamina = bus ? bus.getMaxStamina(props) : 10;
-    const isExhausted = bus?.isExhausted ?? false;
-
-    if (this.isCollapsed) return;
-
-    // =========================================================================
-    // 1. LEFT COLUMN: HEALTH SYSTEM
-    // =========================================================================
-    // Upper Track: Current modifiers to health (Aura DOT, Impact shock, Passive heal)
-    this.renderHealthModBlocks(char, healthMod, maxHp, dt);
-
-    // Lower Track: Current Health Fill vs Max HP
-    if (this.healthFillEl) {
-      const hpRatio = maxHp > 0 ? Math.max(0, Math.min(1, curHp / maxHp)) : 0;
-      this.healthFillEl.style.width = `${(hpRatio * 100).toFixed(2)}%`;
-    }
-
-    // =========================================================================
-    // 2. RIGHT COLUMN: ENERGY & POWER SYSTEM (Squished into right side)
-    // =========================================================================
-    // Upper Track: Color-coded active blocks stacking left-to-right & interpolating
-    this.renderPowerBlocks(char, bus, maxPower, dt);
-
-    // Lower Track: Energy & Stamina on same bar
-    const energyCap = Math.max(100, maxEnergy);
-
-    // Current Energy Fill (Amber/Gold or Cyan in Godmode, Bottom Lane)
-    if (this.energyFillEl) {
-      if (infiniteEnergy) {
-        this.energyFillEl.style.width = "100%";
-        this.energyFillEl.style.background = "linear-gradient(90deg, #0284c7, #38bdf8, #818cf8)";
-        this.energyFillEl.style.borderRight = "1.5px solid #bae6fd";
-      } else {
-        const energyRatio = energyCap > 0 ? Math.max(0, Math.min(1, curEnergy / energyCap)) : 0;
-        this.energyFillEl.style.width = `${(energyRatio * 100).toFixed(2)}%`;
-        this.energyFillEl.style.background = "linear-gradient(90deg, #b45309, #d97706, #fbbf24)";
-        this.energyFillEl.style.borderRight = "1.5px solid #fde68a";
+    if (this.isCollapsed) {
+      if (this.miniPill && this.miniPill.classList.contains("hidden")) {
+        this.miniPill.classList.remove("hidden");
+      }
+    } else {
+      if (this.miniPill && !this.miniPill.classList.contains("hidden")) {
+        this.miniPill.classList.add("hidden");
       }
     }
 
-    // Current Stamina Fill (Solid Emerald on Top Lane, Non-Overlapping)
-    if (this.lowerStaminaFillEl) {
-      const curStaminaEnergy = curStamina * maxPower;
-      const lowerStaminaRatio = energyCap > 0 ? Math.max(0, Math.min(1, curStaminaEnergy / energyCap)) : 0;
-      this.lowerStaminaFillEl.style.width = `${(lowerStaminaRatio * 100).toFixed(2)}%`;
-      if (isExhausted) {
-        this.lowerStaminaFillEl.style.borderRight = "1.5px solid #fca5a5";
-        this.lowerStaminaFillEl.style.background = "linear-gradient(90deg, #991b1b, #dc2626, #ef4444)";
-        this.lowerStaminaFillEl.style.boxShadow = "0 0 6px rgba(239, 68, 68, 0.6)";
+    const isSplit = this.gameLoop.isSplitScreen && this.gameLoop.playerManager.players.size >= 2;
+    const activePlayerEntries = Array.from(this.gameLoop.playerManager.players.values()).sort(
+      (a, b) => a.playerNumber - b.playerNumber
+    );
+
+    if (!isSplit || activePlayerEntries.length <= 1) {
+      // =======================================================================
+      // MODE 1: SINGLE PLAYER (Full Screen)
+      // =======================================================================
+      const joinedChar = this.getTargetCharacter();
+      const legendChar = joinedChar || this.gameLoop.character || null;
+      const legendDevice = this.getDeviceForCharacter(legendChar);
+
+      const s0 = this.slots[0];
+      this.applyStyleIfChanged(s0.slotEl.style, "display", "block");
+      this.applyStyleIfChanged(s0.slotEl.style, "left", "0px");
+      this.applyStyleIfChanged(s0.slotEl.style, "top", "0px");
+      this.applyStyleIfChanged(s0.slotEl.style, "width", "100%");
+      this.applyStyleIfChanged(s0.slotEl.style, "height", "100%");
+
+      const legendH = this.updateViewportLegend(0, legendChar, legendDevice, "single", now, overlayResized);
+      this.syncMobileLegend(legendChar, legendDevice, now);
+
+      if (this.isCollapsed || !joinedChar) {
+        this.applyStyleIfChanged(s0.hud.rootEl.style, "display", "none");
+        if (!joinedChar) s0.hud.reset();
       } else {
-        this.lowerStaminaFillEl.style.borderRight = "1.5px solid #86efac";
-        this.lowerStaminaFillEl.style.background = "linear-gradient(90deg, #15803d, #16a34a, #22c55e)";
-        this.lowerStaminaFillEl.style.boxShadow = "0 0 6px rgba(34, 197, 94, 0.4)";
+        this.applyStyleIfChanged(s0.hud.rootEl.style, "display", "block");
+        const baseW = 820;
+        const availW = overlayW - 24;
+        const scale = Math.min(1.0, Math.max(0.4, availW / baseW));
+
+        this.applyStyleIfChanged(s0.hud.rootEl.style, "transform", `translateX(-50%) scale(${scale.toFixed(3)})`);
+        this.applyStyleIfChanged(s0.hud.rootEl.style, "bottom", legendH > 0 ? `${legendH + 10}px` : "16px");
+        s0.hud.update(joinedChar, dt, undefined, undefined, false);
       }
-    }
 
-    // Stamina Cap Tick Notch (at (maxStamina * maxPower) / energyCap)
-    if (this.staminaCapTickEl) {
-      const maxStaminaEnergy = maxStamina * maxPower;
-      const staminaCapPct = energyCap > 0 ? Math.max(0, Math.min(100, (maxStaminaEnergy / energyCap) * 100)) : 50;
-      this.staminaCapTickEl.style.left = `${staminaCapPct.toFixed(2)}%`;
-    }
+      // Hide remaining slots
+      for (let i = 1; i < 4; i++) {
+        this.applyStyleIfChanged(this.slots[i].slotEl.style, "display", "none");
+        if (!this.slots[i].legendEl.classList.contains("hidden")) {
+          this.slots[i].legendEl.classList.add("hidden");
+        }
+        this.lastLegendSignatures[i] = "";
+        this.lastLegendKey[i] = "";
+        this.slots[i].hud.reset();
+      }
+    } else if (activePlayerEntries.length === 2) {
+      // =======================================================================
+      // MODE 2: 2 PLAYERS (Left and Right Halves)
+      // =======================================================================
+      const baseW = 820;
+      const halfW = overlayW * 0.5;
+      const availW = halfW - 16;
+      const scale = Math.min(0.85, Math.max(0.35, availW / baseW));
 
-    // Exhaustion Recovery Tick Notch (Red tick indicating when player will not be exhausted anymore)
-    if (this.exhaustionTickEl) {
-      if (isExhausted) {
-        const recoveryRatio = bus?.recoveryThresholdRatio ?? 0.20;
-        const recoveryStamina = maxStamina * recoveryRatio;
-        const recoveryStaminaEnergy = recoveryStamina * maxPower;
-        const recoveryPct = energyCap > 0 ? Math.max(0, Math.min(100, (recoveryStaminaEnergy / energyCap) * 100)) : 10;
-        this.exhaustionTickEl.style.left = `${recoveryPct.toFixed(2)}%`;
-        this.exhaustionTickEl.style.display = "block";
-      } else {
-        this.exhaustionTickEl.style.display = "none";
+      for (let i = 0; i < 2; i++) {
+        const pe = activePlayerEntries[i];
+        const s = this.slots[i];
+        const dev: BlockDeviceChannel = pe.isKeyboard ? "keyboardMouse" : "gamepad";
+        this.applyStyleIfChanged(s.slotEl.style, "display", "block");
+        this.applyStyleIfChanged(s.slotEl.style, "top", "0px");
+        this.applyStyleIfChanged(s.slotEl.style, "height", "100%");
+        this.applyStyleIfChanged(s.slotEl.style, "width", "50%");
+        this.applyStyleIfChanged(s.slotEl.style, "left", i === 0 ? "0px" : "50%");
+
+        const legendH = this.updateViewportLegend(i, pe.character, dev, "split2", now, overlayResized);
+
+        if (this.isCollapsed) {
+          this.applyStyleIfChanged(s.hud.rootEl.style, "display", "none");
+        } else {
+          this.applyStyleIfChanged(s.hud.rootEl.style, "display", "block");
+          this.applyStyleIfChanged(s.hud.rootEl.style, "transform", `translateX(-50%) scale(${scale.toFixed(3)})`);
+          this.applyStyleIfChanged(s.hud.rootEl.style, "bottom", legendH > 0 ? `${legendH + 8}px` : "12px");
+          const displayName = pe.character.hasCustomName && pe.character.name ? pe.character.name : `Player ${pe.playerNumber}`;
+          s.hud.update(pe.character, dt, `P${pe.playerNumber}: ${displayName}`, pe.color, true);
+        }
+      }
+
+      const p0 = activePlayerEntries[0];
+      if (p0) {
+        this.syncMobileLegend(p0.character, p0.isKeyboard ? "keyboardMouse" : "gamepad", now);
+      }
+
+      // Hide slots 2, 3
+      for (let i = 2; i < 4; i++) {
+        this.applyStyleIfChanged(this.slots[i].slotEl.style, "display", "none");
+        if (!this.slots[i].legendEl.classList.contains("hidden")) {
+          this.slots[i].legendEl.classList.add("hidden");
+        }
+        this.lastLegendSignatures[i] = "";
+        this.lastLegendKey[i] = "";
+        this.slots[i].hud.reset();
+      }
+    } else {
+      // =======================================================================
+      // MODE 3: 3–4 PLAYERS (4 Quadrants)
+      // =======================================================================
+      const baseW = 820;
+      const quadW = overlayW * 0.5;
+      const availW = quadW - 16;
+      const scale = Math.min(0.62, Math.max(0.3, availW / baseW));
+
+      const quadCoords = [
+        { left: "0px", top: "0px" }, // Q0: Top-Left (P1)
+        { left: "50%", top: "0px" }, // Q1: Top-Right (P2)
+        { left: "0px", top: "50%" }, // Q2: Bottom-Left (P3)
+        { left: "50%", top: "50%" }, // Q3: Bottom-Right (P4)
+      ];
+
+      for (let i = 0; i < 4; i++) {
+        const s = this.slots[i];
+        if (i < activePlayerEntries.length) {
+          const pe = activePlayerEntries[i];
+          const dev: BlockDeviceChannel = pe.isKeyboard ? "keyboardMouse" : "gamepad";
+          this.applyStyleIfChanged(s.slotEl.style, "display", "block");
+          this.applyStyleIfChanged(s.slotEl.style, "left", quadCoords[i].left);
+          this.applyStyleIfChanged(s.slotEl.style, "top", quadCoords[i].top);
+          this.applyStyleIfChanged(s.slotEl.style, "width", "50%");
+          this.applyStyleIfChanged(s.slotEl.style, "height", "50%");
+
+          const legendH = this.updateViewportLegend(i, pe.character, dev, "quad", now, overlayResized);
+
+          if (this.isCollapsed) {
+            this.applyStyleIfChanged(s.hud.rootEl.style, "display", "none");
+          } else {
+            this.applyStyleIfChanged(s.hud.rootEl.style, "display", "block");
+            this.applyStyleIfChanged(s.hud.rootEl.style, "transform", `translateX(-50%) scale(${scale.toFixed(3)})`);
+            this.applyStyleIfChanged(s.hud.rootEl.style, "bottom", legendH > 0 ? `${legendH + 6}px` : "8px");
+            const displayName = pe.character.hasCustomName && pe.character.name ? pe.character.name : `Player ${pe.playerNumber}`;
+            s.hud.update(pe.character, dt, `P${pe.playerNumber}: ${displayName}`, pe.color, true);
+          }
+        } else {
+          // If only 3 players, Q3 is hidden so overview minimap is clean
+          this.applyStyleIfChanged(s.slotEl.style, "display", "none");
+          if (!s.legendEl.classList.contains("hidden")) {
+            s.legendEl.classList.add("hidden");
+          }
+          this.lastLegendSignatures[i] = "";
+          this.lastLegendKey[i] = "";
+          s.hud.reset();
+        }
+      }
+
+      const p0 = activePlayerEntries[0];
+      if (p0) {
+        this.syncMobileLegend(p0.character, p0.isKeyboard ? "keyboardMouse" : "gamepad", now);
       }
     }
   }

@@ -4,6 +4,7 @@ import { PickupModule } from "./PickupModule.js";
 import { ThrowModule, TrajectoryCalculation } from "./ThrowModule.js";
 import { ClimbingModule } from "./ClimbingModule.js";
 import { DynamicProperty } from "../engine/properties/DynamicProperty.js";
+import type { ObjectPropertiesRegistry } from "../engine/properties/DynamicProperty.js";
 import { JumpModule } from "./JumpModule.js";
 import { WallEdgeAssistModule } from "./WallEdgeAssistModule.js";
 import { HealthModule } from "./HealthModule.js";
@@ -11,8 +12,37 @@ import { DamageSolverModule } from "../engine/DamageSolverModule.js";
 import type { Arena } from "../engine/Arena.js";
 import { CharacterModule, type CharacterRole } from "./CharacterModule.js";
 import { EnergyPool } from "./EnergyPool.js";
-import { EnergyBus } from "./EnergyBus.js";
 import { ConsumeModule } from "./ConsumeModule.js";
+import { LaserModule } from "./LaserModule.js";
+import { MeleeModule, type MeleeHitResult, type MeleeExecuteOptions } from "./MeleeModule.js";
+import { LocomotionCapability } from "./capabilities/LocomotionCapability.js";
+import { ClimbingCapability } from "./capabilities/ClimbingCapability.js";
+import { JumpCapability } from "./capabilities/JumpCapability.js";
+import { HealthRegenCapability } from "./capabilities/HealthRegenCapability.js";
+import { ThrowCapability } from "./capabilities/ThrowCapability.js";
+import { LaserCapability } from "./capabilities/LaserCapability.js";
+import { MeleeCapability } from "./capabilities/MeleeCapability.js";
+import { RollMovementModule } from "./RollMovementModule.js";
+import { RollMovementCapability } from "./capabilities/RollMovementCapability.js";
+import { LocomotionStanceModule, type LocomotionMode } from "./LocomotionStanceModule.js";
+import { EnergyGrowthModule } from "./EnergyGrowthModule.js";
+import { EnergyGrowthCapability } from "./capabilities/EnergyGrowthCapability.js";
+import { VomitModule } from "./VomitModule.js";
+import { VomitCapability } from "./capabilities/VomitCapability.js";
+import { GrappleModule } from "./GrappleModule.js";
+import { GrappleCapability } from "./capabilities/GrappleCapability.js";
+import { FlightModule } from "./FlightModule.js";
+import { FlightCapability } from "./capabilities/FlightCapability.js";
+import { TelekinesisModule } from "./TelekinesisModule.js";
+import { TelekinesisCapability } from "./capabilities/TelekinesisCapability.js";
+import { TelepunchModule, type ActiveTelepunchWave } from "./TelepunchModule.js";
+import { TelepunchCapability } from "./capabilities/TelepunchCapability.js";
+import { ZeroEnergyDeathModule } from "./ZeroEnergyDeathModule.js";
+import { ZeroEnergyDeathCapability } from "./capabilities/ZeroEnergyDeathCapability.js";
+import type { ControlSchema } from "../input/schema/ControlSchemaTypes.js";
+import type { BulletManager } from "../engine/bullet/BulletManager.js";
+import { clearHostileImpulse, getCanonicalEntityId, recordHostileImpulse } from "../engine/KillAttribution.js";
+import { isReservedOrArchetypeName } from "../engine/PlayerNamePolicy.js";
 
 export type CharacterControllerType = "local" | "ai" | "remote" | "none";
 export type { CharacterRole };
@@ -48,7 +78,55 @@ export class Character extends GameObject {
   public lastThrowAimAngle?: number; // Preserved direction angle from character to cursor when throw mode was active
   public savedArcRatio?: number; // Preserved trajectory ratio between min and max arcs (never reset per character)
   public hasUserSetArcRatio: boolean = false;
-  public heldObject: GameObject | null;
+  public isChargingThrow: boolean = false;
+  public throwChargeStartTime: number | null = null;
+  public throwChargeProgress: number = 0;
+  public throwChargingTowards?: "flattest" | "steepest";
+  public isThrowCancelZone: boolean = false;
+  public isAimingWallClear: boolean = false;
+  public isHoldingThrowRelease: boolean = false;
+  public isTriggerPullThrowing: boolean = false;
+  public triggerThrowPower: number = 0;
+  public isChargingShove: boolean = false;
+  public shoveChargeStartTime: number | null = null;
+  public shoveChargeProgress: number = 0;
+  public shoveAimAngle?: number;
+  public hasDiedAwaitingNewPickup: boolean = false;
+  private _heldObject: GameObject | null = null;
+  public get heldObject(): GameObject | null {
+    return this._heldObject;
+  }
+  public set heldObject(obj: GameObject | null) {
+    if (obj && (obj === this || this.wouldCreateHoldCycle(obj))) {
+      return;
+    }
+    if (this._heldObject && this._heldObject !== obj) {
+      this._heldObject.isHeld = false;
+      if (this._heldObject.heldBy === this) {
+        this._heldObject.heldBy = null;
+      }
+    }
+    this._heldObject = obj;
+    if (obj) {
+      obj.isHeld = true;
+      obj.heldBy = this;
+      this.hasDiedAwaitingNewPickup = false;
+    }
+  }
+
+  /**
+   * Returns true if holding `target` would create a self-hold or circular `heldObject` chain.
+   */
+  public wouldCreateHoldCycle(target: GameObject): boolean {
+    if (target === this) return true;
+    const visited = new Set<GameObject>([this]);
+    let cursor: GameObject | null = target;
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor);
+      cursor = cursor instanceof Character ? cursor.heldObject : null;
+    }
+    return cursor === this;
+  }
 
   public override isCharacter = true;
   public isActivelyWalking = false;
@@ -75,8 +153,7 @@ export class Character extends GameObject {
    */
   public override get mass(): number {
     const base = this.hasMass && this.rigidbodyModule ? this.rigidbodyModule.massProp.get(this.properties) : 0;
-    const carried = (this.heldObject && this.heldObject.hasMass) ? this.heldObject.mass : 0;
-    return base + carried;
+    return base + this.carriedMass;
   }
 
   public override set mass(val: number) {
@@ -87,7 +164,21 @@ export class Character extends GameObject {
   }
 
   public get carriedMass(): number {
-    return (this.heldObject && this.heldObject.hasMass) ? this.heldObject.mass : 0;
+    const visited = new Set<GameObject>([this]);
+    let total = 0;
+    let cursor: GameObject | null = this._heldObject;
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor);
+      if (cursor.hasMass) {
+        if (cursor instanceof Character) {
+          total += cursor.rigidbodyModule ? cursor.rigidbodyModule.massProp.get(cursor.properties) : 0;
+        } else {
+          total += cursor.mass;
+        }
+      }
+      cursor = cursor instanceof Character ? cursor.heldObject : null;
+    }
+    return total;
   }
 
   public get hangDistance(): number {
@@ -103,31 +194,52 @@ export class Character extends GameObject {
   // Removable Modules
   public walkingModule: WalkingModule | null;
   public pickupModule: PickupModule | null;
+  public grappleModule: GrappleModule | null = null;
+  public grappledTarget: GameObject | null = null;
+  public grappledBy: Character | null = null;
+  public telekinesisModule: TelekinesisModule | null = null;
+  public telekineticTarget: GameObject | null = null;
+  public telekinesedBy: Character | null = null;
+  public telekineticAimPos: Vector2D | null = null;
+  public isTelekineticObjectControl: boolean = false;
+  public isTelekineticElevationControl: boolean = false;
+  public telekineticFrozenPos: Vector2D | null = null;
+  public tkElevationMode: "manualDrag" | "fixedSurfaceOffset" = "manualDrag";
+  public tkFloatHeight: number = 1.5;
   public throwModule: ThrowModule | null;
   public jumpModule: JumpModule | null;
   public wallEdgeAssistModule: WallEdgeAssistModule | null;
   public climbingModule: ClimbingModule | null;
   public healthModule: HealthModule | null;
   public consumeModule: ConsumeModule | null = new ConsumeModule();
+  public laserModule: LaserModule | null = null;
+  public locomotionStanceModule: LocomotionStanceModule | null = null;
   public energyPool: EnergyPool | null;
-  public energyBus: EnergyBus | null;
-  public energyBusses: Map<string, EnergyBus> = new Map();
 
-  /**
-   * Retrieves an EnergyBus by ID, falling back to the default energyBus if matching or requested
-   */
-  public getEnergyBus(busId?: string): EnergyBus | null {
-    if (!busId || busId === "default" || busId === "bus_main") {
-      return this.energyBus;
-    }
-    return this.energyBusses.get(busId) || this.energyBus;
+  /** Backwards compatibility getter for energy bus references */
+  public get energyBus(): EnergyPool | null {
+    return this.energyPool;
+  }
+  public get energyBusses(): Map<string, EnergyPool> {
+    const map = new Map<string, EnergyPool>();
+    if (this.energyPool) map.set(this.energyPool.id, this.energyPool);
+    return map;
+  }
+  public getEnergyBus(_busId?: string): EnergyPool | null {
+    return this.energyPool;
   }
 
-  /** Toggle indicating if jumping consumes energy from an Energy Bus */
+  /** Toggle indicating if jumping consumes energy from EnergyPool */
   public jumpConsumesEnergy: boolean = true;
-  /** Whether jumping is allowed to run at partial impulse when bus power cannot provide 100% */
+  /** Whether jumping is allowed to run at partial impulse when pool power cannot provide 100% */
   public jumpAllowPartialPower: boolean = false;
-  public jumpEnergyBusId: string = "bus_main";
+  /** Require verticalVelocity <= 0 (at apex, falling, or resting) before jump can trigger again */
+  public jumpRequireNonPositiveVelocity: boolean = true;
+  public jumpMaxPowerProp: DynamicProperty;
+
+  // Backwards-compatible aliases
+  public get jumpPowerCapacityProp(): DynamicProperty { return this.jumpMaxPowerProp; }
+  public set jumpPowerCapacityProp(prop: DynamicProperty) { this.jumpMaxPowerProp = prop; }
 
   // Player identity & multiplayer slot
   public controllerType: CharacterControllerType = "local";
@@ -156,43 +268,167 @@ export class Character extends GameObject {
   public isAiming: boolean;
   public aimTarget: Vector2D | null;
   public activeTrajectory: TrajectoryCalculation | null;
+  public isAimingTrajectory: boolean = false;
+
+  // Laser aiming/firing inputs processed per tick
+  public isLaserAiming: boolean = false;
+  public isLaserFiring: boolean = false;
+  public laserAimTarget: { x: number; y: number } | null = null;
+  public laserCandidateEntities?: GameObject[];
+  public laserPowerFraction: number = 1.0;
+
+  // Gamepad cursor mode state
+  public isCursorModeActive: boolean = false;
+  public isSteeringCursor: boolean = false;
+
+  // Melee attack inputs processed per tick
+  public meleeModule: MeleeModule | null = null;
+  public isMeleeRequested: boolean = false;
+  public meleeAimDir: { x: number; y: number } | null = null;
+  public meleeCandidateEntities?: GameObject[];
+  public onPunchExecuted?: (hitResult: MeleeHitResult, dirX: number, dirY: number) => void;
+
+  // Telepunch (psychokinetic radiating wave) inputs processed per tick
+  public telepunchModule: TelepunchModule | null = null;
+  public isTelepunchRequested: boolean = false;
+  public telepunchAimDir: { x: number; y: number } | null = null;
+  public telepunchBulletManager?: BulletManager | null = null;
+  public onTelepunchExecuted?: (wave: ActiveTelepunchWave) => void;
+
+  // Rolling creature drive capability & braking state
+  public rollMovementModule: RollMovementModule | null = null;
+  public isBraking: boolean = false;
+  public isDying: boolean = false;
+
+  // Scale With Energy & Projectile Vomit modules
+  public energyGrowthModule: EnergyGrowthModule | null = null;
+  public vomitModule: VomitModule | null = null;
+  public zeroEnergyDeathModule: ZeroEnergyDeathModule | null = null;
+  public isVomitAiming: boolean = false;
+  public isVomitRequested: boolean = false;
+  public flightModule: FlightModule | null = null;
+  public isFlightAscendHeld: boolean = false;
+  public isFlightDescendHeld: boolean = false;
+  public hasFlightControlBlock: boolean = false;
+  public flightAltitudeMode: "manual" | "fixedSurfaceOffset" = "manual";
+  public flightCoastHeight: number = 1.5;
+  public get hasFlight(): boolean {
+    return Boolean(this.flightModule && this.flightModule.enabled);
+  }
+  public visualSpriteRadius?: number = 0.4;
+  public onSpawnWorldObject?: (obj: GameObject) => void;
+  public onVomitExecuted?: (glob: GameObject, expelledEnergy: number) => void;
+  public onZeroEnergyDeath?: () => void;
+  public onRespawnPrefabSelected?: (prefabId: string, respawnPos?: { x: number; y: number; z: number }) => void;
 
   /**
-   * Retrieves any currently anticipated energy modifiers (e.g. previewing throw trajectory cost, charging jump, etc.).
-   * These provide a ghostly preview of the energy cost before committing to the action.
+   * Currently active modal or stage state set by custom control schemes (defaults to immutable "none").
+   */
+  public stagedAction: string = "none";
+
+  /**
+   * Named stage set dictionary supporting multiple concurrent stage groups.
+   */
+  public stagedActions: Record<string, string> = { default: "none" };
+
+  public getStage(group = "default"): string {
+    return this.stagedActions[group] ?? (group === "default" ? this.stagedAction : "none") ?? "none";
+  }
+
+  public setStage(group = "default", stage = "none"): void {
+    if (!this.stagedActions) this.stagedActions = {};
+    this.stagedActions[group] = stage;
+    if (group === "default" || group === "main") {
+      this.stagedAction = stage;
+    }
+  }
+
+  private _internalLocomotionMode: LocomotionMode = "walk";
+
+  /**
+   * Active locomotion mode ("walk" | "roll" | "fly").
+   * Governed by LocomotionStanceModule if installed, or internal state.
+   */
+  public get locomotionMode(): LocomotionMode {
+    if (this.locomotionStanceModule && this.locomotionStanceModule.enabled) {
+      return this.locomotionStanceModule.activeMode;
+    }
+    if (this._internalLocomotionMode) {
+      if (this._internalLocomotionMode === "roll" && !this.rollMovementModule) {
+        return "walk";
+      }
+      if (this._internalLocomotionMode === "fly" && !this.flightModule) {
+        return "walk";
+      }
+      return this._internalLocomotionMode;
+    }
+    if (this.rollMovementModule && !this.walkingModule) {
+      return "roll";
+    }
+    return "walk";
+  }
+
+  public set locomotionMode(val: LocomotionMode) {
+    this._internalLocomotionMode = val;
+    if (this.locomotionStanceModule) {
+      this.locomotionStanceModule.setMode(val);
+    }
+    if (val !== "walk") {
+      this.isActivelyWalking = false;
+      if (this.locomotionStanceModule) {
+        this.locomotionStanceModule.isRollDisabledByWalkStance = false;
+      }
+      if (this.rollModule) {
+        this.rollModule.enabled = true;
+      }
+    }
+  }
+
+  /**
+   * Cycles to the next available supported locomotion mode (e.g. Walk -> Roll -> Walk).
+   */
+  public cycleLocomotionMode(): LocomotionMode {
+    if (this.locomotionStanceModule && this.locomotionStanceModule.enabled) {
+      const mode = this.locomotionStanceModule.cycleMode();
+      this._internalLocomotionMode = mode;
+      if (mode !== "walk") {
+        this.isActivelyWalking = false;
+        this.locomotionStanceModule.isRollDisabledByWalkStance = false;
+        if (this.rollModule) {
+          this.rollModule.enabled = true;
+        }
+      }
+      return mode;
+    }
+    const current = this.locomotionMode;
+    const next: LocomotionMode = current === "walk" ? "roll" : "walk";
+    this.locomotionMode = next;
+    return next;
+  }
+
+  /**
+   * Character-specific control schema loaded from its archetype or Prefab.
+   */
+  public controlSchema?: ControlSchema;
+
+  /**
+   * Retrieves any currently anticipated energy modifiers (e.g. previewing throw trajectory cost, charging laser, etc.).
+   * Delegated to 1-to-1 capability slices in src/character/capabilities/.
    */
   public getAnticipatedModifiers(): AnticipatedModifier[] {
     const list: AnticipatedModifier[] = [];
 
-    // 1. Throw Trajectory Preview Anticipated Modifier
-    if (
-      this.activeTrajectory &&
-      this.heldObject &&
-      this.throwModule &&
-      this.throwModule.enabled &&
-      this.throwModule.consumesEnergy
-    ) {
-      const launchVel = this.activeTrajectory.launchVel;
-      if (launchVel) {
-        const heldMass = this.heldObject.hasMass ? Math.max(0.1, this.heldObject.mass) : 1.0;
-        const actualLaunchSpeed = Math.hypot(launchVel.vx, launchVel.vy, launchVel.vz);
-        const mechWorkJoules = 0.5 * heldMass * (actualLaunchSpeed * actualLaunchSpeed);
-        const bus = this.getEnergyBus(this.throwModule.energyBusId);
-        const busEfficiency = Math.max(0.01, bus ? bus.getMuscleEfficiency(this.properties) : 0.25);
-        const metabolicJoules = Math.max(5, mechWorkJoules / busEfficiency);
+    const throwMod = ThrowCapability.getAnticipatedModifier(this);
+    if (throwMod) list.push(throwMod);
 
-        list.push({
-          id: "anticipated_throw",
-          abilityId: "throw",
-          name: "Throw",
-          color: "#f43f5e",
-          amount: metabolicJoules,
-          isBurst: true,
-          isPositive: false,
-          order: 950,
-        });
-      }
-    }
+    const grappleMod = GrappleCapability.getAnticipatedModifier(this);
+    if (grappleMod) list.push(grappleMod);
+
+    const laserMod = LaserCapability.getAnticipatedModifier(this);
+    if (laserMod) list.push(laserMod);
+
+    const vomitMod = VomitCapability.getAnticipatedModifier(this);
+    if (vomitMod) list.push(vomitMod);
 
     return list;
   }
@@ -201,14 +437,23 @@ export class Character extends GameObject {
   public eatRateWatts: number = 0;
 
   public canConsumeHeldObject(): boolean {
-    return this.consumeModule ? this.consumeModule.canConsume(this.heldObject) : false;
+    const target = this.heldObject || this.grappledTarget || this.telekineticTarget;
+    return this.consumeModule ? this.consumeModule.canConsume(target) : false;
   }
 
   /**
    * Returns true if the currently held object has an inherent primary ability other than throw.
    */
   public hasPrimaryItemAbility(): boolean {
-    if (!this.heldObject) return false;
+    const target = this.heldObject || this.grappledTarget || this.telekineticTarget;
+    if (!target) return false;
+    if (target.hasOwnPrimaryItemAbility?.()) {
+      const type = target.getPrimaryItemAbilityType?.();
+      if (type === "consume") {
+        return this.canConsumeHeldObject();
+      }
+      return true;
+    }
     return this.canConsumeHeldObject();
   }
 
@@ -216,7 +461,14 @@ export class Character extends GameObject {
    * Returns true if the held object's primary ability does not require directional aiming (e.g. eating food).
    */
   public isPrimaryAbilityNonDirectional(): boolean {
-    if (!this.heldObject) return false;
+    const target = this.heldObject || this.grappledTarget || this.telekineticTarget;
+    if (!target) return false;
+    if (target.hasOwnPrimaryItemAbility?.()) {
+      const type = target.getPrimaryItemAbilityType?.();
+      if (type === "consume") {
+        return this.consumeModule ? !this.consumeModule.involvesDirection : true;
+      }
+    }
     if (this.canConsumeHeldObject()) {
       return this.consumeModule ? !this.consumeModule.involvesDirection : true;
     }
@@ -232,15 +484,91 @@ export class Character extends GameObject {
   }
 
   /**
+   * Actuates the primary item ability of the currently held object.
+   * For any consumable object, its primary ability is to be consumed.
+   */
+  public useHeldItemPrimaryAbility(dt: number, objects?: GameObject[], arena?: Arena): boolean {
+    const target = this.heldObject || this.grappledTarget || this.telekineticTarget;
+    if (!target) return false;
+    if (target.hasOwnPrimaryItemAbility?.()) {
+      const res = target.usePrimaryItemAbility(dt, this, objects, arena);
+      if (res.success && res.watts !== undefined) {
+        this.eatRateWatts = res.watts;
+      }
+      return res.success;
+    }
+    if (this.consumeModule && this.canConsumeHeldObject()) {
+      const res = this.consumeModule.consume(dt, this, target, objects, arena);
+      this.eatRateWatts = res.watts;
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Drops or unholds the currently held object safely.
    */
+  public releaseGrapple(): GameObject | null {
+    return GrappleCapability.releaseGrapple(this);
+  }
+
   public unhold(): GameObject | null {
     if (!this.heldObject) return null;
     const obj = this.heldObject;
     this.heldObject = null;
     obj.isHeld = false;
     obj.heldBy = null;
+    if ((obj as any).facingAngle !== undefined) {
+      delete (obj as any).facingAngle;
+    }
     return obj;
+  }
+
+  /**
+   * Smoothly transitions a held object overhead down to a grappled/dragged object on the ground
+   * when the character becomes too weak or small to carry it.
+   */
+  public transitionHeldToGrapple(arena?: Arena): void {
+    if (!this.heldObject) return;
+    const obj = this.unhold();
+    if (!obj) return;
+    const dropPos = this.calculateHeldObjectPosition(arena);
+    obj.position.x = dropPos.x;
+    obj.position.y = dropPos.y;
+    obj.position.z = dropPos.z;
+    obj.velocity.x = this.velocity.x;
+    obj.velocity.y = this.velocity.y;
+    obj.verticalVelocity = 0;
+    obj.wakeUp();
+    if (this.grappleModule && this.grappleModule.enabled) {
+      this.grappledTarget = obj;
+      (obj as any).grappledBy = this;
+    }
+  }
+
+  /**
+   * Smoothly transitions a grappled/dragged object on the ground up into a held object overhead
+   * when the character grows large or strong enough to lift it.
+   */
+  public transitionGrappleToHeld(arena?: Arena): void {
+    if (!this.grappledTarget || this.heldObject) return;
+    if (!this.pickupModule || !this.pickupModule.enabled) return;
+    const obj = this.grappledTarget;
+    if (obj === this || obj.isHeld || this.wouldCreateHoldCycle(obj)) {
+      return;
+    }
+    GrappleCapability.releaseGrapple(this);
+    this.heldObject = obj;
+    if (this.heldObject !== obj) return;
+    obj.isHeld = true;
+    obj.heldBy = this;
+    obj.velocity.x = 0;
+    obj.velocity.y = 0;
+    obj.verticalVelocity = 0;
+    const heldPos = this.calculateHeldObjectPosition(arena);
+    obj.position.x = heldPos.x;
+    obj.position.y = heldPos.y;
+    obj.position.z = heldPos.z;
   }
 
   constructor(options: {
@@ -268,10 +596,10 @@ export class Character extends GameObject {
       options.controllerType === "none"
         ? "dummy"
         : options.controllerType === "remote"
-        ? "remote_player"
-        : options.controllerType === "ai"
-        ? "local_ai"
-        : "local_player"
+          ? "remote_player"
+          : options.controllerType === "ai"
+            ? "local_ai"
+            : "local_player"
     );
     const initialCharacterModule = options.characterModule !== undefined
       ? options.characterModule
@@ -300,7 +628,7 @@ export class Character extends GameObject {
     this.playerNumber = options.playerNumber !== undefined ? options.playerNumber : (determinedRole === "dummy" ? 0 : 1);
     this.playerColor = initialColor;
     const isExplicitCustom = options.name
-      ? (!/^Player(\s+\d+)?$/i.test(options.name.trim()) && !/^Controller\s+#\d+$/i.test(options.name.trim()))
+      ? !isReservedOrArchetypeName(options.name)
       : false;
     this.hasCustomName = options.hasCustomName ?? isExplicitCustom;
 
@@ -311,15 +639,14 @@ export class Character extends GameObject {
     this.aimTarget = null;
     this.activeTrajectory = null;
 
-    // Native dynamic strength property
-    this.strengthProp = new DynamicProperty(options.strength ?? (determinedRole === "dummy" ? 0 : 1.0));
-    this.properties.add("strength", this.strengthProp.literalValue);
+    // Legacy compatibility socket (not registered in custom properties UI)
+    this.strengthProp = new DynamicProperty(1.0);
 
     // Initialize default modular capabilities
-    // Dummies are inert physical targets with health and damage solver; they do not have active player abilities
     if (determinedRole === "dummy") {
       this.walkingModule = null;
       this.pickupModule = null;
+      this.grappleModule = null;
       this.throwModule = null;
       this.jumpModule = null;
       this.wallEdgeAssistModule = null;
@@ -330,98 +657,133 @@ export class Character extends GameObject {
         sprintConsumesEnergy: true,
         sprintAllowPartialPower: true,
       });
-      this.walkingModule.walkEnergyBusId = "bus_main";
-      this.walkingModule.sprintEnergyBusId = "bus_main";
 
       this.pickupModule = new PickupModule({ consumesEnergy: false, allowPartialPower: false });
-      this.pickupModule.energyBusId = "bus_main";
-
+      this.grappleModule = new GrappleModule({ consumesEnergy: true, allowPartialPower: false });
       this.throwModule = new ThrowModule({ consumesEnergy: true });
-      this.throwModule.energyBusId = "bus_main";
 
       this.jumpModule = new JumpModule();
       this.jumpConsumesEnergy = true;
       this.jumpAllowPartialPower = true;
-      this.jumpEnergyBusId = "bus_main";
 
       this.wallEdgeAssistModule = new WallEdgeAssistModule();
     }
-    this.climbingModule = null; // Climbing module removed from default character (addable via DevPanel)
+    this.jumpMaxPowerProp = new DynamicProperty(1200.0);
+    this.climbingModule = null;
     this.healthModule = new HealthModule({ consumesEnergy: true, allowPartialPower: true });
-    this.healthModule.energyBusId = "bus_main";
     this.energyPool = new EnergyPool();
-    this.energyBus = new EnergyBus();
-    this.energyBusses.set(this.energyBus.id, this.energyBus);
-    this.properties.add("hpPerJoule", this.healthModule.hpPerJoule);
-    this.properties.add("muscleEfficiency", this.energyBus.muscleEfficiency);
+    this.properties.add("joulesPerHp", this.healthModule.joulesPerHp);
+    this.properties.add("hpPerJoule", this.healthModule.joulesPerHp);
+    this.properties.add("muscleEfficiency", this.energyPool.muscleEfficiency);
+    if (this.consumeModule) {
+      this.properties.add("consumptionSpeedMultiplier", this.consumeModule.consumptionSpeedMultiplier);
+    }
     if (!this.damageSolverModule) {
       this.damageSolverModule = new DamageSolverModule();
+    }
+    this.meleeModule = new MeleeModule({
+      maxForce: 350.0,
+      punchFrequency: 4.0,
+      reach: 1.2,
+      width: 0.8,
+      maxPower: 2000.0,
+    });
+    this.properties.add("meleeMaxForce", this.meleeModule.maxForce);
+    this.properties.add("meleeFrequency", this.meleeModule.punchFrequency);
+    this.properties.add("meleeReach", this.meleeModule.reach);
+    this.properties.add("meleeWidth", this.meleeModule.width);
+    this.properties.add("meleeMaxPower", this.meleeModule.maxPower);
+
+    if (this.grappleModule) {
+      this.properties.add("grappleReach", this.grappleModule.grappleReach);
+      this.properties.add("shoveImpulse", this.grappleModule.shoveImpulse);
+      this.properties.add("grappleBreakoutRatio", this.grappleModule.breakoutDistanceRatio);
+      this.properties.add("grappleMaxPower", this.grappleModule.maxPower);
+    }
+
+    if (determinedRole !== "dummy") {
+      this.laserModule = new LaserModule({
+        maxPower: 2000.0,
+      });
+      this.properties.add("laserDamageRate", this.laserModule.damageRate);
+      this.properties.add("laserMaxDamageRate", this.laserModule.maxDamageRate);
+      this.properties.add("laserThickness", this.laserModule.thickness);
+      this.properties.add("laserMaxPower", this.laserModule.maxPower);
+    }
+  }
+
+  public get jumpMaxPower(): number {
+    return this.jumpMaxPowerProp.literalValue;
+  }
+  public set jumpMaxPower(val: number) {
+    this.jumpMaxPowerProp.literalValue = val;
+  }
+  public getJumpMaxPower(registry?: ObjectPropertiesRegistry): number {
+    return this.jumpMaxPowerProp.get(registry);
+  }
+
+  public get jumpPowerCapacity(): number {
+    return this.jumpMaxPowerProp.literalValue;
+  }
+  public set jumpPowerCapacity(val: number) {
+    this.jumpMaxPowerProp.literalValue = val;
+  }
+  public getJumpPowerCapacity(registry?: ObjectPropertiesRegistry): number {
+    return this.jumpMaxPowerProp.get(registry);
+  }
+
+  public get consumptionSpeedMultiplier(): number {
+    return this.consumeModule ? this.consumeModule.consumptionSpeedMultiplier : 1.0;
+  }
+  public set consumptionSpeedMultiplier(val: number) {
+    if (this.consumeModule) {
+      this.consumeModule.consumptionSpeedMultiplier = val;
     }
   }
 
   /**
-   * Attempts to jump using the attached JumpModule.
+   * Attempts to jump using JumpCapability.
    */
   public jump(arena?: Arena, movementInput?: Vector2D): boolean {
-    if (!this.jumpModule || !this.jumpModule.enabled || !this.hasVerticalPosition) {
-      return false;
+    return JumpCapability.executeJump(this, arena, movementInput);
+  }
+
+  /**
+   * Attempts to execute a projectile vomit burst in the specified or current facing direction.
+   */
+  public vomit(objects?: GameObject[], arena?: Arena, aimAngleOverride?: number): GameObject | null {
+    const glob = VomitCapability.executeVomit(this, objects, arena, aimAngleOverride);
+    if (glob) {
+      EnergyGrowthCapability.tick(this);
+      const expelledEnergy = glob.consumableModule ? glob.consumableModule.getTotalEnergy(glob.properties) : 0;
+      this.onVomitExecuted?.(glob, expelledEnergy);
     }
+    return glob;
+  }
 
-    // A jump can ONLY occur from a supporting surface (ground or wall top).
-    // If airborne, do NOT consume energy!
-    const surfaceZ = this.supportingSurfaceHeight ?? 0;
-    const isGrounded = this.isRestingOnSurface ||
-      (Math.abs(this.position.z - surfaceZ) <= 0.08 && Math.abs(this.verticalVelocity) <= 0.8);
+  /**
+   * Attempts to execute a burst melee punch attack in the specified or current facing direction.
+   */
+  public melee(
+    arena: Arena,
+    potentialTargets: GameObject[],
+    dirX?: number,
+    dirY?: number,
+    options?: MeleeExecuteOptions
+  ): MeleeHitResult | null {
+    return MeleeCapability.executeMelee(this, arena, potentialTargets, dirX, dirY, options);
+  }
 
-    if (!isGrounded || this.isHeld) {
-      return false;
-    }
-
-    // Base unencumbered target takeoff speed (aiming for standard jump height)
-    const baseMass = Math.max(0.2, this.baseMass ?? 1.2);
-    const totalMass = Math.max(0.2, this.mass);
-    const jumpStrength = this.jumpModule.jumpStrengthProp.get(this.properties);
-    const maxInitialSpeed = this.jumpModule.maxInitialSpeedProp.get(this.properties);
-    const targetTakeoffSpeed = Math.min(maxInitialSpeed, jumpStrength / baseMass);
-
-    if (targetTakeoffSpeed <= 0.01) return false;
-
-    // Target mechanical work needed to propel the full total mass (creature + held item) to normal jump height:
-    // W_mech = 0.5 * totalMass * targetTakeoffSpeed^2
-    const mechanicalJoules = 0.5 * totalMass * (targetTakeoffSpeed * targetTakeoffSpeed);
-    const bus = this.getEnergyBus(this.jumpEnergyBusId);
-    const efficiency = Math.max(0.01, bus ? bus.getMuscleEfficiency(this.properties) : 0.25);
-    const metabolicJoules = Math.max(15, mechanicalJoules / efficiency);
-
-    let energyFraction = 1.0;
-    if (this.jumpConsumesEnergy) {
-      if (bus) {
-        if (!this.jumpAllowPartialPower && !bus.canSatisfyFullEnergy(metabolicJoules, 0.05, this.energyPool, this.properties)) {
-          return false;
-        }
-        const burstRes = bus.requestInstantBurst({
-          abilityId: "jump",
-          demandedJoules: metabolicJoules,
-          allowPartialPower: this.jumpAllowPartialPower,
-          pool: this.energyPool,
-          registry: this.properties
-        });
-        if (!burstRes.granted || (!this.jumpAllowPartialPower && burstRes.fraction < 1.0)) {
-          return false;
-        }
-        energyFraction = burstRes.fraction;
-      }
-    }
-
-    const jumped = this.jumpModule.jump(this, arena, movementInput);
-    if (jumped) {
-      // Set takeoff velocity to the target speed scaled by available energy fraction:
-      // If full energy is granted, creature reaches full standard jump height even with heavy load!
-      // If energy is rationed or partial, velocity scales by sqrt(energyFraction) (E ∝ v²).
-      const achievableSpeed = targetTakeoffSpeed * Math.sqrt(energyFraction);
-      this.verticalVelocity = achievableSpeed;
-    }
-    return jumped;
+  /**
+   * Emits a directional radiating Telepunch psychokinetic wave starting in front of the character.
+   */
+  public telepunch(
+    aimDir: { x: number; y: number } | undefined,
+    arena: Arena,
+    now: number = performance.now(),
+    options?: { bypassCooldown?: boolean; isVisualOnly?: boolean }
+  ): ActiveTelepunchWave | null {
+    return TelepunchCapability.execute(this, aimDir, arena, now, options);
   }
 
   /**
@@ -433,6 +795,21 @@ export class Character extends GameObject {
       this.heldObject.isHeld = false;
       this.heldObject.heldBy = null;
       this.heldObject = null;
+    }
+    if (this.grappledTarget) {
+      GrappleCapability.releaseGrapple(this);
+    }
+    if (this.grappledBy) {
+      GrappleCapability.releaseGrapple(this.grappledBy);
+    }
+    if (this.telekineticTarget) {
+      TelekinesisCapability.releaseTarget(this);
+    }
+    this.isTelekineticObjectControl = false;
+    this.isTelekineticElevationControl = false;
+    this.telekineticFrozenPos = null;
+    if (this.telekinesedBy) {
+      TelekinesisCapability.releaseTarget(this.telekinesedBy);
     }
     if (this.isHeld && this.heldBy) {
       if (this.heldBy instanceof Character && this.heldBy.heldObject === this) {
@@ -447,6 +824,72 @@ export class Character extends GameObject {
   }
 
   /**
+   * Resets transient locomotion stance, cursor-steer, flight, telekinesis, and combat states
+   * when switching prefabs, respawning, removing a player, or resetting the game.
+   */
+  public resetTransientControlState(): void {
+    this._internalLocomotionMode = "walk";
+    this.isCursorModeActive = false;
+    this.isSteeringCursor = false;
+    this.isBraking = false;
+    this.isActivelyWalking = false;
+    this.isClimbing = false;
+    this.isClimbInputHeld = false;
+    this.isInFlight = false;
+    this.lastThrower = null;
+    this.originalThrower = null;
+    this.knockbackUntilTime = 0;
+    clearHostileImpulse(this);
+    this.setSprinting(false);
+    this.isFlightAscendHeld = false;
+    this.isFlightDescendHeld = false;
+    this.hasFlightControlBlock = false;
+    (this as any)._flightAutoGroundedOff = false;
+
+    if (this.telekineticTarget) {
+      TelekinesisCapability.releaseTarget(this);
+    }
+    if (this.telekinesedBy) {
+      TelekinesisCapability.releaseTarget(this.telekinesedBy);
+    }
+    this.telekinesedBy = null;
+    this.isTelekineticObjectControl = false;
+    this.isTelekineticElevationControl = false;
+    this.telekineticFrozenPos = null;
+    this.telekineticAimPos = null;
+
+    this.isLaserAiming = false;
+    this.isLaserFiring = false;
+    this.isTelepunchRequested = false;
+    this.telepunchAimDir = null;
+    if (this.telepunchModule) {
+      this.telepunchModule.activeWaves = [];
+    }
+    this.isVomitAiming = false;
+    this.isVomitRequested = false;
+    this.activeTrajectory = null;
+    (this as any)._prevSteerCursorActive = false;
+    (this as any)._throwRequiresFreshPress = false;
+    this.releaseAllGrabs();
+
+    if (this.walkingModule) {
+      this.walkingModule.isBrakingPlanned = false;
+      this.walkingModule.wasMovingLastTick = false;
+    }
+    if (this.flightModule) {
+      this.flightModule.isActivelyFlying = false;
+      this.flightModule.appliedWaveVx = 0;
+      this.flightModule.appliedWaveVy = 0;
+      this.flightModule.appliedWaveVz = 0;
+      this.flightModule.appliedWaveOffsetZ = 0;
+    }
+    if (this.locomotionStanceModule) {
+      this.locomotionStanceModule.isRollDisabledByWalkStance = false;
+      this.locomotionStanceModule.isAutoBrakingFromRoll = false;
+    }
+  }
+
+  /**
    * Updates character facing direction:
    * Faces in the direction the player is aiming. If not aiming (or no aim function),
    * faces in the direction the player INTENDS to move (movement input), not post-collision velocity.
@@ -454,12 +897,41 @@ export class Character extends GameObject {
   public updateFacingDirection(
     isAimingInput: boolean,
     aimTargetPos: Vector2D | null,
-    movementInput?: Vector2D
+    movementInput?: Vector2D,
+    hasAuthoredFacingAngle = false
   ): void {
-    // When holding an object:
-    // If the object's primary ability does not involve direction and we are not aiming throw (isAimingInput is false),
-    // the character should NOT face the mouse cursor and should face movement direction instead!
-    const shouldFaceCursor = this.heldObject && aimTargetPos && (!this.isPrimaryAbilityNonDirectional() || isAimingInput);
+    if (this.telekineticTarget) {
+      const tkDx = this.telekineticTarget.position.x - this.position.x;
+      const tkDy = this.telekineticTarget.position.y - this.position.y;
+      if (Math.hypot(tkDx, tkDy) > 0.05) {
+        this.facingAngle = Math.atan2(tkDy, tkDx);
+        return;
+      }
+    }
+
+    if (this.hasFlight && !this.isLaserAiming && !this.isLaserFiring && !(this as any).isFiringWeapon) {
+      if (movementInput && Math.hypot(movementInput.x, movementInput.y) > 0.05) {
+        this.lastMovementInputAngle = Math.atan2(movementInput.y, movementInput.x);
+        this.facingAngle = this.lastMovementInputAngle;
+        return;
+      }
+      if (!this.isRestingOnSurface && Math.hypot(this.velocity.x, this.velocity.y) > 0.15) {
+        this.facingAngle = Math.atan2(this.velocity.y, this.velocity.x);
+        return;
+      }
+    }
+
+    if (hasAuthoredFacingAngle || this.isSteeringCursor) return;
+    if ((this.isLaserAiming || this.isLaserFiring) && this.laserAimTarget) {
+      const dx = this.laserAimTarget.x - this.position.x;
+      const dy = this.laserAimTarget.y - this.position.y;
+      if (Math.hypot(dx, dy) > 0.05) {
+        this.facingAngle = Math.atan2(dy, dx);
+        return;
+      }
+    }
+
+    const shouldFaceCursor = Boolean((this.heldObject || this.grappledTarget) && aimTargetPos && (isAimingInput || this.isAimingTrajectory || this.isChargingShove));
 
     if (shouldFaceCursor && aimTargetPos) {
       const dx = aimTargetPos.x - this.position.x;
@@ -470,7 +942,6 @@ export class Character extends GameObject {
       }
     }
 
-    // When empty-handed or when held object has non-directional ability without aim, face movement direction:
     if (movementInput) {
       const inputMag = Math.hypot(movementInput.x, movementInput.y);
       if (inputMag > 0.05) {
@@ -481,7 +952,8 @@ export class Character extends GameObject {
   }
 
   /**
-   * Main character update tick
+   * Main character update tick.
+   * Orchestrates 1-to-1 capability slices in a fixed deterministic order.
    */
   public updateCharacter(
     dt: number,
@@ -493,353 +965,289 @@ export class Character extends GameObject {
     entities?: GameObject[],
     autoLock = false,
     lockedAimPos: Vector2D | null = null,
-    aimLockDelta = 0
+    aimLockDelta = 0,
+    hasAuthoredFacingAngle = false
   ): void {
+    if (this.isDying) {
+      this.velocity.x = 0;
+      this.velocity.y = 0;
+      this.verticalVelocity = 0;
+      this.isLaserAiming = false;
+      this.isLaserFiring = false;
+      if (this.laserModule) {
+        this.laserModule.isAiming = false;
+        this.laserModule.isFiring = false;
+      }
+      if (this.flightModule) {
+        this.flightModule.isActivelyFlying = false;
+      }
+      return;
+    }
+
+    if (this.isHeld && this.heldBy) {
+      this.isActivelyWalking = false;
+      this.isSprinting = false;
+      this.velocity.x = 0;
+      this.velocity.y = 0;
+      this.verticalVelocity = 0;
+
+      // Allow aiming / directional facing while being carried
+      if (aimTargetPos && isAimingInput) {
+        const dx = aimTargetPos.x - this.position.x;
+        const dy = aimTargetPos.y - this.position.y;
+        if (Math.hypot(dx, dy) > 0.05) {
+          this.facingAngle = Math.atan2(dy, dx);
+        }
+      } else if (movementInput && Math.hypot(movementInput.x, movementInput.y) > 0.05) {
+        this.facingAngle = Math.atan2(movementInput.y, movementInput.x);
+      }
+
+      // Start of tick: Reset demand registrations and live power draw on EnergyPool
+      if (this.energyPool && this.energyPool.enabled) {
+        this.energyPool.beginTick();
+      }
+      const tkAim = this.telekineticAimPos ?? aimTargetPos;
+      TelekinesisCapability.registerDemand(this, tkAim, dt, arena);
+
+      TelekinesisCapability.actuate(this, tkAim, dt, arena);
+
+      // Combat abilities (Laser & Melee punch) while held
+      LaserCapability.actuate(this, dt, arena);
+      MeleeCapability.actuate(this, arena);
+
+      // Keep active grapple / shove charging functional even while carried
+      GrappleCapability.updateGrapple(this, dt, arena);
+      if (this.isChargingShove && this.grappledTarget) {
+        GrappleCapability.updateShoveTrajectoryPreview(this, arena, aimTargetPos);
+      }
+
+      // End of tick: resolve energy pool
+      if (this.energyPool && this.energyPool.enabled) {
+        this.energyPool.update(dt, this.properties);
+      }
+
+      ThrowCapability.syncHeldObjectTransform(this, arena);
+
+      // If hold was broken by a punch/ability during this frame, integrate recoil movement immediately
+      if (!this.isHeld) {
+        this.updatePosition(dt, arena);
+      }
+      return;
+    }
+
     this.movementInput.x = movementInput.x;
     this.movementInput.y = movementInput.y;
     this.isClimbInputHeld = isClimbInput;
 
-    // Start of tick: Reset demand registrations and live power draw on all energy busses
-    if (this.energyBusses.size > 0) {
-      for (const bus of this.energyBusses.values()) {
-        if (bus && bus.enabled) bus.beginTick();
+    // Start of tick: Reset demand registrations and live power draw on EnergyPool
+    if (this.energyPool && this.energyPool.enabled) {
+      this.energyPool.beginTick();
+    }
+
+    // Phase 1: Pre-register active ability demands for proportional power rationing
+    const mode = this.locomotionMode;
+    let canWalk = false;
+    if (mode === "walk") {
+      canWalk = LocomotionCapability.registerDemand(this, movementInput);
+    } else if (mode === "roll") {
+      this.isActivelyWalking = false;
+      if (this.locomotionStanceModule) {
+        this.locomotionStanceModule.isRollDisabledByWalkStance = false;
+        this.locomotionStanceModule.isAutoBrakingFromRoll = false;
       }
-    } else if (this.energyBus && this.energyBus.enabled) {
-      this.energyBus.beginTick();
-    }
-
-    // Pre-register active ability demands for proportional power rationing across abilities:
-    // 1. Locomotion demand (Walking / Sprinting)
-    const canWalk = Boolean(
-      this.walkingModule &&
-      this.walkingModule.enabled &&
-      (this.isRestingOnSurface ? this.hasFriction : this.walkingModule.walkInAir)
-    );
-    const inputMag = Math.hypot(movementInput.x, movementInput.y);
-    const isMoving = inputMag > 0.05;
-    const isActivelySprinting = Boolean(this.walkingModule?.canSprint && this.isSprinting);
-    let sprintingNow = isActivelySprinting;
-    if (sprintingNow && this.walkingModule?.sprintConsumesEnergy) {
-      const sprintBus = this.getEnergyBus(this.walkingModule.sprintEnergyBusId);
-      if (sprintBus && (sprintBus.isExhausted || sprintBus.getCurrentStamina(this.properties) <= 0.0001)) {
-        sprintingNow = false;
-        this.setSprinting(false);
+      if (this.rollModule && !this.rollModule.enabled) {
+        this.rollModule.enabled = true;
       }
-    }
-    const locomotionConsumesEnergy = sprintingNow
-      ? this.walkingModule?.sprintConsumesEnergy
-      : this.walkingModule?.walkConsumesEnergy;
-    if (canWalk && isMoving && locomotionConsumesEnergy && this.walkingModule) {
-      const carriedMass = this.carriedMass;
-      const loadFactor = carriedMass / (Math.max(0.1, this.strength) * 8.0);
-      const targetSpeed = sprintingNow
-        ? this.walkingModule.maxSprintSpeedProp.get(this.properties)
-        : this.walkingModule.maxWalkSpeedProp.get(this.properties);
-      const v = targetSpeed / (1.0 + loadFactor);
-      const g = 9.81;
-      const Cr = sprintingNow ? 0.40 : 0.28;
-      const totalMass = this.hasMass ? Math.max(0.2, this.mass) : 1.0;
-      const resForce = totalMass * g * Cr;
-      const locomotionWatts = (resForce * v) / 0.25;
-      const bus = this.getEnergyBus(sprintingNow ? this.walkingModule.sprintEnergyBusId : this.walkingModule.walkEnergyBusId);
-      if (bus) {
-        const locomotionId = sprintingNow ? "sprint" : "walk";
-        bus.activeLocomotionId = locomotionId;
-        bus.registerDemand(
-          locomotionId,
-          locomotionWatts,
-          sprintingNow ? this.walkingModule.sprintAllowPartialPower : this.walkingModule.walkAllowPartialPower
-        );
+      if (this.rollMovementModule) {
+        RollMovementCapability.registerDemand(this, movementInput, this.isBraking, this.isSprinting);
       }
-    }
-
-    // 2. Health regeneration demand
-    if (this.healthModule && this.healthModule.enabled && this.healthModule.consumesEnergy) {
-      const curHp = this.healthModule.getCurrentHp(this.properties);
-      const maxHp = this.healthModule.getMaxHp(this.properties);
-      if (curHp > 0 && curHp < maxHp - 0.001) {
-        const healRate = this.healthModule.getMaxHealRate(this.properties);
-        if (healRate > 0) {
-          const hpPerJoule = this.healthModule.getHpPerJoule(this.properties);
-          const healthWatts = healRate / Math.max(0.0001, hpPerJoule);
-          const bus = this.getEnergyBus(this.healthModule.energyBusId);
-          if (bus) {
-            bus.registerDemand("health_regen", healthWatts);
-          }
-        }
-      }
-    }
-
-    // 3. Climbing demand
-    const canClimb = Boolean(
-      this.climbingModule &&
-      this.climbingModule.enabled &&
-      this.hasVerticalPosition &&
-      this.hasStrength
-    );
-    if (canClimb && this.isClimbing && this.climbingModule?.consumesEnergy) {
-      const totalMass = this.mass;
-      const g = arena.gravity || 9.81;
-      const isometricHoldingWatts = (totalMass * g * 0.35) / 0.25;
-      const maxAscentSpeed = this.climbingModule.maxClimbSpeedProp.get(this.properties);
-      const ascentWatts = isClimbInput ? (totalMass * g * maxAscentSpeed) / 0.25 : 0;
-      const climbWatts = isometricHoldingWatts + ascentWatts;
-      const bus = this.getEnergyBus(this.climbingModule.energyBusId);
-      if (bus) {
-        bus.registerDemand("climbing", climbWatts);
-      }
-    }
-
-    // 0. Process modular climbing if pressing into wall and holding climb input
-    // Requires: climbingModule enabled, Vertical Position enabled, and Strength enabled
-    if (canClimb) {
-      this.climbingModule!.update(this, movementInput, isClimbInput, dt, arena);
-    } else if (this.isClimbing) {
-      this.isClimbing = false;
-    }
-
-    // Process modular jumping if holding jump input (Space / A) and not climbing
-    // Requires: jumpModule enabled and Vertical Position enabled
-    const canJump = Boolean(this.jumpModule && this.jumpModule.enabled && this.hasVerticalPosition);
-    if (isClimbInput && !this.isClimbing && canJump) {
-      this.jump(arena, movementInput);
-    }
-
-    // 1. Process modular walking
-    // Requires: walkingModule enabled and Friction enabled
-    if (canWalk) {
-      this.walkingModule!.update(this, movementInput, dt, arena);
     } else {
       this.isActivelyWalking = false;
     }
-
-    // 2. Update base physics & collisions
-    this.updatePosition(dt, arena);
-
-    // 2b. Process health regeneration & death check
-    if (this.healthModule && this.healthModule.enabled) {
-      this.healthModule.update(dt, this, arena);
+    HealthRegenCapability.registerDemand(this);
+    const canClimb = ClimbingCapability.registerDemand(this, isClimbInput, arena);
+    const tkAim = this.telekineticAimPos ?? aimTargetPos;
+    TelekinesisCapability.registerDemand(this, tkAim, dt, arena);
+    const canFly = FlightCapability.canFly(this);
+    const isFlightAscend = this.hasFlightControlBlock ? this.isFlightAscendHeld : (isClimbInput || this.isFlightAscendHeld);
+    const isFlightDescend = this.hasFlightControlBlock ? this.isFlightDescendHeld : (this.isFlightDescendHeld || this.isBraking);
+    const flightVertIntent = canFly
+      ? FlightCapability.getVerticalIntent(this, isFlightAscend, isFlightDescend)
+      : 0;
+    if (canFly) {
+      FlightCapability.registerDemand(this, movementInput, flightVertIntent, dt, arena);
     }
 
-    // Hold-to-jump buffer: If holding jump input and character touched down / landed this tick, jump immediately!
+    // Phase 2: Actuate climbing & telekinesis BEFORE flight so equal-and-opposite telekinetic recoil hits
+    // char.velocity / char.verticalVelocity first, letting Flight automatically resist it within energy/power limits.
+    ClimbingCapability.actuate(this, canClimb, movementInput, isClimbInput, dt, arena);
+
+    TelekinesisCapability.actuate(this, tkAim, dt, arena);
+
+    if (canFly) {
+      FlightCapability.actuate(this, movementInput, flightVertIntent, dt, arena);
+    } else if (this.flightModule) {
+      this.flightModule.isActivelyFlying = false;
+      this.flightModule.appliedWaveVx = 0;
+      this.flightModule.appliedWaveVy = 0;
+      this.flightModule.appliedWaveVz = 0;
+    }
+
+    const canJump = !canFly && JumpCapability.canJump(this);
     if (isClimbInput && !this.isClimbing && canJump) {
       this.jump(arena, movementInput);
     }
 
-    // 2c. Update energy bus stamina recovery (runs after all physical abilities and buffers in the tick)
-    if (this.energyBusses.size > 0) {
-      for (const bus of this.energyBusses.values()) {
-        if (bus && bus.enabled) {
-          bus.update(dt, this.energyPool, this.properties);
+    const stance = this.locomotionStanceModule;
+    const isAutoBrakingFromRoll = Boolean(stance && stance.enabled && stance.isAutoBrakingFromRoll);
+    if (mode === "walk") {
+      LocomotionCapability.actuate(this, canWalk, movementInput, dt, arena);
+      if (!canWalk && stance && !stance.isRollDisabledByWalkStance && this.rollMovementModule) {
+        const applyBrake = this.isBraking || isAutoBrakingFromRoll;
+        if (isAutoBrakingFromRoll) {
+          this.isBraking = true;
         }
+        RollMovementCapability.actuate(this, { x: 0, y: 0 }, applyBrake, false, dt, arena);
+      } else if (isAutoBrakingFromRoll && canWalk && stance) {
+        stance.isAutoBrakingFromRoll = false;
+        this.isBraking = false;
       }
-    } else if (this.energyBus && this.energyBus.enabled) {
-      this.energyBus.update(dt, this.energyPool, this.properties);
+    } else if (mode === "roll") {
+      this.isActivelyWalking = false;
+      if (this.rollMovementModule) {
+        RollMovementCapability.actuate(this, movementInput, this.isBraking, this.isSprinting, dt, arena, hasAuthoredFacingAngle);
+      }
+    } else if (isAutoBrakingFromRoll && stance && this.rollMovementModule && this.rollModule) {
+      this.isActivelyWalking = false;
+      const speed = Math.hypot(this.velocity.x, this.velocity.y);
+      const spin = Math.hypot(
+        this.rollModule.angularVelocity.x,
+        this.rollModule.angularVelocity.y,
+        this.rollModule.angularVelocity.z
+      );
+      if (spin <= 0.25 && (!this.isRestingOnSurface || speed <= 0.25)) {
+        stance.isAutoBrakingFromRoll = false;
+        this.isBraking = false;
+        this.rollModule.angularVelocity.x = 0;
+        this.rollModule.angularVelocity.y = 0;
+        this.rollModule.angularVelocity.z = 0;
+        this.rollMovementModule.isRolling = false;
+        this.rollMovementModule.isBraking = false;
+        const freeResistance = this.rollMovementModule.freeRollResistanceProp.get(this.properties);
+        this.rollModule.rollResistanceProp.literalValue = freeResistance;
+        this.rollModule.rollResistanceProp.set(freeResistance, this.properties);
+        this.properties?.set("rollResistance", freeResistance);
+      } else {
+        this.isBraking = true;
+        RollMovementCapability.actuate(this, { x: 0, y: 0 }, true, false, dt, arena);
+      }
     }
 
-    // 3. Update facing orientation using intended movement input or aim.
-    // When lockedAimPos is active and can aim throw, face towards the locked landing point!
-    const canAimThrow = !this.heldObject || !this.isPrimaryAbilityNonDirectional() || isAimingInput;
+    // Staged Throw Up trajectory & execution BEFORE position integration so recoil kickback integrates immediately
+    const isVomitPreviewActive = Boolean(
+      this.isVomitAiming &&
+      this.vomitModule &&
+      this.vomitModule.enabled &&
+      (this.isAimingTrajectory || (this as any).isChargingVomit || (this as any).isHoldingVomitRelease || (this as any).isTriggerPullVomiting || (this as any).isAimingVomitWallClear)
+    );
+    if (isVomitPreviewActive) {
+      this.isAiming = true;
+      this.aimTarget = aimTargetPos;
+      VomitCapability.updateTrajectoryPreview(this, arena, aimTargetPos);
+    } else if (this.isVomitAiming) {
+      this.activeTrajectory = null;
+    }
+    if (this.isVomitRequested && this.vomitModule && this.vomitModule.enabled) {
+      this.vomit(entities, arena);
+      this.isVomitRequested = false;
+      if (!this.isVomitAiming) {
+        this.activeTrajectory = null;
+      }
+    }
+
+    // Base physics & collisions
+    this.updatePosition(dt, arena);
+
+    // Health regeneration & death check
+    HealthRegenCapability.actuate(this, dt, arena);
+
+    // Hold-to-jump landing buffer
+    if (isClimbInput && !this.isClimbing && canJump) {
+      this.jump(arena, movementInput);
+    }
+
+    // Combat abilities (Laser, Melee & Telepunch)
+    LaserCapability.actuate(this, dt, arena);
+    MeleeCapability.actuate(this, arena);
+    TelepunchCapability.actuate(this, dt, entities ?? arena.entities, arena, this.telepunchBulletManager ?? null, performance.now());
+
+    // Grapple tether & leash physics
+    GrappleCapability.updateGrapple(this, dt, arena);
+
+    // Energy pool stamina recovery (runs after all physical abilities and buffers in the tick)
+    if (this.energyPool && this.energyPool.enabled) {
+      this.energyPool.update(dt, this.properties);
+    }
+
+    if (ZeroEnergyDeathCapability.tick(this, arena)) {
+      return;
+    }
+
+    // Scale With Energy (updates mass, collider, sprite, and connected module properties from current energy)
+    EnergyGrowthCapability.tick(this);
+
+    // Dynamic handoff between Lift and Grapple/Drag as strength/mass scales
+    if (this.heldObject && !GrappleCapability.canHold(this, this.heldObject)) {
+      this.transitionHeldToGrapple(arena);
+    } else if (
+      this.grappledTarget &&
+      !this.heldObject &&
+      !this.grappledTarget.isHeld &&
+      !this.wouldCreateHoldCycle(this.grappledTarget) &&
+      GrappleCapability.canLift(this, this.grappledTarget)
+    ) {
+      this.transitionGrappleToHeld(arena);
+    }
+
+    // Facing orientation & held object synchronization
+    const canAimThrow = Boolean(isAimingInput || this.isAimingTrajectory);
     const targetFacePos = (canAimThrow && lockedAimPos) ? lockedAimPos : aimTargetPos;
 
-    this.updateFacingDirection(isAimingInput, targetFacePos, movementInput);
+    this.updateFacingDirection(isAimingInput || this.isVomitAiming, targetFacePos, movementInput, hasAuthoredFacingAngle);
+    ThrowCapability.syncHeldObjectTransform(this, arena);
 
-    // 4. Update held object position if carrying one
-    if (this.heldObject) {
-      const heldPos = this.calculateHeldObjectPosition(arena);
-      this.heldObject.position.x = heldPos.x;
-      this.heldObject.position.y = heldPos.y;
-      this.heldObject.position.z = heldPos.z;
-      this.heldObject.velocity.x = this.velocity.x;
-      this.heldObject.velocity.y = this.velocity.y;
-      this.heldObject.verticalVelocity = 0;
-    }
-
-    // 5. Update trajectory preview: ONLY active when actively aiming throw
-    this.isAiming = isAimingInput;
-    this.aimTarget = isAimingInput ? aimTargetPos : null;
-
-    if (this.heldObject && canAimThrow && this.throwModule && this.throwModule.enabled && this.hasStrength && isAimingInput && aimTargetPos) {
-      if (this.hasUserSetArcRatio && this.savedArcRatio !== undefined) {
-        this.throwModule.hasUserSetArcRatio = true;
-        this.throwModule.savedArcRatio = this.savedArcRatio;
-      } else if (this.throwModule.hasUserSetArcRatio) {
-        this.hasUserSetArcRatio = true;
-        this.savedArcRatio = this.throwModule.savedArcRatio;
-      }
-      this.activeTrajectory = this.throwModule.calculateTrajectory(
+    // Trajectory preview update
+    const isLaserModeActive = LaserCapability.isLaserModeActive(this);
+    if (isVomitPreviewActive) {
+      this.isAiming = true;
+      this.aimTarget = aimTargetPos;
+      VomitCapability.updateTrajectoryPreview(this, arena, aimTargetPos);
+    } else if (this.isChargingShove && this.grappledTarget && !isLaserModeActive) {
+      this.isAiming = true;
+      this.aimTarget = aimTargetPos;
+      GrappleCapability.updateShoveTrajectoryPreview(this, arena, aimTargetPos);
+    } else {
+      ThrowCapability.updateTrajectoryPreview(
         this,
-        aimTargetPos.x,
-        aimTargetPos.y,
+        isAimingInput,
+        aimTargetPos,
+        canAimThrow,
+        isLaserModeActive,
         arena,
-        entities ?? arena.entities,
-        arena.visualAltitudeScale,
+        entities,
         autoLock,
         lockedAimPos,
         aimLockDelta
       );
-
-      // When cursor is locked and aiming throw, ensure character and held item remain strictly pointed at lockedAimPos
-      if (canAimThrow && lockedAimPos) {
-        const lockDx = lockedAimPos.x - this.position.x;
-        const lockDy = lockedAimPos.y - this.position.y;
-        if (Math.hypot(lockDx, lockDy) > 0.05) {
-          this.facingAngle = Math.atan2(lockDy, lockDx);
-          const heldPos = this.calculateHeldObjectPosition(arena);
-          this.heldObject.position.x = heldPos.x;
-          this.heldObject.position.y = heldPos.y;
-          this.heldObject.position.z = heldPos.z;
-        }
-      }
-    } else {
-      this.activeTrajectory = null;
     }
   }
 
   /**
    * Calculates the physical position of an object held in the character's hands.
-   * Naturally holds the object at defaultHandDist in front along facing angle.
-   * If a wall is in front or adjacent, dynamically clamps the hold distance within
-   * [0, defaultHandDist] (and pushes clear of walls) so the object never clips or hits
-   * walls when held or thrown.
+   * Delegated to ThrowCapability.
    */
   public calculateHeldObjectPosition(arena?: Arena): { x: number; y: number; z: number } {
-    if (!this.heldObject) {
-      return { x: this.position.x, y: this.position.y, z: this.position.z };
-    }
-
-    const defaultHandDist = this.colliderRadius + this.heldObject.colliderRadius * 0.5 + 0.08;
-    const dirX = Math.cos(this.facingAngle);
-    const dirY = Math.sin(this.facingAngle);
-    const heldZ = this.heldObject.hasVerticalPosition ? (this.position.z + 0.45) : 0;
-
-    // If standing on or above walls (Layer 2+) or arena not provided, ground walls do not collide
-    if (!arena || this.position.z >= arena.wallHeight) {
-      return {
-        x: this.position.x + dirX * defaultHandDist,
-        y: this.position.y + dirY * defaultHandDist,
-        z: heldZ,
-      };
-    }
-
-    const objRadius = this.heldObject.colliderRadius > 0 ? this.heldObject.colliderRadius : 0.26;
-    const safetyMargin = 0.12;
-    const requiredClearance = objRadius + safetyMargin;
-    const extraThrowClearback = 0.08;
-
-    // Exact quadratic ray-AABB & ray-corner distance solver:
-    // Finds the smallest positive distance t along ray (C + t * dir) before the circle of radius
-    // requiredClearance contacts any wall boundary (flat edge or rounded corner).
-    let minHitDistance = Infinity;
-
-    for (const wall of arena.walls) {
-      const x1 = wall.x;
-      const x2 = wall.x + wall.width;
-      const y1 = wall.y;
-      const y2 = wall.y + wall.height;
-      const R = requiredClearance;
-
-      // 1. Flat boundary planes
-      // Left boundary plane: x = x1 - R
-      if (dirX > 0.0001 && this.position.x < x1 - R) {
-        const t = (x1 - R - this.position.x) / dirX;
-        if (t > 0 && t < minHitDistance) {
-          const hitY = this.position.y + t * dirY;
-          if (hitY >= y1 && hitY <= y2) minHitDistance = t;
-        }
-      }
-      // Right boundary plane: x = x2 + R
-      if (dirX < -0.0001 && this.position.x > x2 + R) {
-        const t = (x2 + R - this.position.x) / dirX;
-        if (t > 0 && t < minHitDistance) {
-          const hitY = this.position.y + t * dirY;
-          if (hitY >= y1 && hitY <= y2) minHitDistance = t;
-        }
-      }
-      // Top boundary plane: y = y1 - R
-      if (dirY > 0.0001 && this.position.y < y1 - R) {
-        const t = (y1 - R - this.position.y) / dirY;
-        if (t > 0 && t < minHitDistance) {
-          const hitX = this.position.x + t * dirX;
-          if (hitX >= x1 && hitX <= x2) minHitDistance = t;
-        }
-      }
-      // Bottom boundary plane: y = y2 + R
-      if (dirY < -0.0001 && this.position.y > y2 + R) {
-        const t = (y2 + R - this.position.y) / dirY;
-        if (t > 0 && t < minHitDistance) {
-          const hitX = this.position.x + t * dirX;
-          if (hitX >= x1 && hitX <= x2) minHitDistance = t;
-        }
-      }
-
-      // 2. Four rounded corner circles: || (C + t * dir) - K ||^2 = R^2
-      // Quadratic equation: t^2 + 2(dir · w)t + (||w||^2 - R^2) = 0, where w = C - K
-      const corners: Array<{ kx: number; ky: number; isExterior: (px: number, py: number) => boolean }> = [
-        { kx: x1, ky: y1, isExterior: (px, py) => px <= x1 && py <= y1 },
-        { kx: x2, ky: y1, isExterior: (px, py) => px >= x2 && py <= y1 },
-        { kx: x1, ky: y2, isExterior: (px, py) => px <= x1 && py >= y2 },
-        { kx: x2, ky: y2, isExterior: (px, py) => px >= x2 && py >= y2 },
-      ];
-
-      for (const corner of corners) {
-        const wx = this.position.x - corner.kx;
-        const wy = this.position.y - corner.ky;
-        const B = 2 * (dirX * wx + dirY * wy);
-        const C_quad = wx * wx + wy * wy - R * R;
-        const disc = B * B - 4 * C_quad;
-
-        if (disc >= 0) {
-          const sqrtDisc = Math.sqrt(disc);
-          const t1 = (-B - sqrtDisc) * 0.5;
-          if (t1 > 0 && t1 < minHitDistance) {
-            const px = this.position.x + t1 * dirX;
-            const py = this.position.y + t1 * dirY;
-            if (corner.isExterior(px, py)) {
-              minHitDistance = t1;
-            }
-          }
-        }
-      }
-    }
-
-    // Distance is strictly forward (d >= 0) — never pulls the held object behind the character
-    let safeDistance = defaultHandDist;
-    if (minHitDistance < Infinity) {
-      // Pull back from the wall boundary so the object doesn't sit right on the boundary edge
-      // and has extra runway to gain altitude when thrown
-      safeDistance = Math.max(0, Math.min(defaultHandDist, minHitDistance - extraThrowClearback));
-    }
-
-    let targetX = this.position.x + dirX * safeDistance;
-    let targetY = this.position.y + dirY * safeDistance;
-
-    // Safety resolution: if character is very close to a wall and object radius exceeds spacing,
-    // push out slightly away from overlapping wall faces to prevent any penetration
-    for (let iter = 0; iter < 3; iter++) {
-      let adjusted = false;
-      for (const wall of arena.walls) {
-        const closestX = Math.max(wall.x, Math.min(targetX, wall.x + wall.width));
-        const closestY = Math.max(wall.y, Math.min(targetY, wall.y + wall.height));
-        const dx = targetX - closestX;
-        const dy = targetY - closestY;
-        const distSq = dx * dx + dy * dy;
-        if (distSq < objRadius * objRadius) {
-          adjusted = true;
-          const dist = Math.sqrt(distSq);
-          if (dist > 0.0001) {
-            targetX += (dx / dist) * (objRadius + 0.02 - dist);
-            targetY += (dy / dist) * (objRadius + 0.02 - dist);
-          } else {
-            targetX = this.position.x;
-            targetY = this.position.y;
-          }
-        }
-      }
-      if (!adjusted) break;
-    }
-
-    return { x: targetX, y: targetY, z: heldZ };
+    return ThrowCapability.calculateHeldObjectPosition(this, arena);
   }
 
   /**
@@ -847,42 +1255,263 @@ export class Character extends GameObject {
    * back to their original/maximum values (such as HP, energy pool, and stamina).
    */
   public resetDynamicValues(): void {
-    // 1. Reset health and vitality
     if (this.healthModule) {
       this.healthModule.reset(this.properties);
     }
+    if (this.damageSolverModule) {
+      this.damageSolverModule.resetCooldown();
+    }
 
-    // 2. Reset energy pool
     if (this.energyPool) {
       this.energyPool.reset(this.properties);
     }
 
-    // 3. Reset all attached energy busses (stamina, exhaustion, live wattage)
-    for (const bus of this.energyBusses.values()) {
-      bus.reset(this.properties);
-    }
-
-    // 4. Reset strength if tied to properties
-    const origStrength = this.properties.get("strength");
-    if (origStrength !== undefined) {
-      this.strengthProp.set(origStrength, this.properties);
+    if (this.energyGrowthModule && this.energyGrowthModule.enabled) {
+      this.energyGrowthModule.applyStartingScaleToEnergyPool(this);
+      EnergyGrowthCapability.tick(this);
     }
   }
 
   /**
-   * Primary entry point for dying and respawning.
-   * Clears held objects, climbing state, velocities, places character at spawn,
-   * and delegates each module with dynamic properties to reset to initial values.
+   * Releases all outgoing and incoming grabs (heldObject, grappledTarget, telekineticTarget,
+   * heldBy, grappledBy, telekinesedBy) and clears item-use state. Used on death, prefab switch, and respawn.
    */
-  public dieAndRespawn(_arena?: Arena, explicitPos?: { x: number; y: number; z?: number }): void {
-    // 1. Drop carried objects
+  public releaseAllGrabs(arena?: Arena): void {
     if (this.heldObject) {
-      this.heldObject.isHeld = false;
-      this.heldObject.heldBy = null;
+      const held = this.heldObject;
+      const dropPos = arena
+        ? this.calculateHeldObjectPosition(arena)
+        : { x: this.position.x, y: this.position.y, z: this.position.z };
+      held.position.x = dropPos.x;
+      held.position.y = dropPos.y;
+      held.position.z = dropPos.z;
+      held.velocity.x = 0;
+      held.velocity.y = 0;
+      held.verticalVelocity = 0;
+      held.wakeUp();
+      held.isHeld = false;
+      held.heldBy = null;
+      if (held.isCharacter && held.position.z > 0.5) {
+        recordHostileImpulse(held, getCanonicalEntityId(this));
+      }
       this.heldObject = null;
     }
+    if (this.grappledTarget) {
+      GrappleCapability.releaseGrapple(this);
+    }
+    if (this.telekineticTarget) {
+      TelekinesisCapability.releaseTarget(this);
+    }
+    if (this.isHeld || this.heldBy) {
+      if (this.heldBy instanceof Character && this.heldBy.heldObject === this) {
+        this.heldBy.heldObject = null;
+      }
+      this.isHeld = false;
+      this.heldBy = null;
+    }
+    if (this.grappledBy) {
+      GrappleCapability.releaseGrapple(this.grappledBy);
+      this.grappledBy = null;
+    }
+    if (this.telekinesedBy) {
+      TelekinesisCapability.releaseTarget(this.telekinesedBy);
+      this.telekinesedBy = null;
+    }
+    this.isUsingItem = false;
+    this.eatRateWatts = 0;
+    this.activeTrajectory = null;
+    (this as any)._pendingConsumeAfterGrab = false;
+    (this as any)._pendingConsumeTargetId = null;
+    (this as any)._isConsumeToggledOn = false;
+    (this as any)._toggledConsumeItemId = null;
+  }
 
-    // 2. Clear climbing and wall mounts
+  /**
+   * Primary entry point for dying and respawning.
+   */
+  public dieAndRespawn(
+    _arena?: Arena,
+    explicitPos?: { x: number; y: number; z?: number },
+    modalDelayMs: number = 1200
+  ): void {
+    if (this.isDying) return;
+
+    this.releaseAllGrabs(_arena);
+    this.resetTransientControlState();
+    this.isLaserAiming = false;
+    this.isLaserFiring = false;
+    if (this.laserModule) {
+      this.laserModule.isAiming = false;
+      this.laserModule.isFiring = false;
+    }
+    if (this.flightModule) {
+      this.flightModule.isActivelyFlying = false;
+    }
+    this.hasDiedAwaitingNewPickup = true;
+    this.velocity = { x: 0, y: 0 };
+    this.verticalVelocity = 0;
+    this.isInFlight = false;
+    this.lastThrower = null;
+    this.originalThrower = null;
+    this.knockbackUntilTime = 0;
+    clearHostileImpulse(this);
+
+    const isDummyChar = this.isDummy || this.controllerType === "none";
+    const isServerChar = Boolean((this as any).isServerEntity);
+    const isRemoteChar =
+      !isDummyChar &&
+      (this.role === "remote_player" ||
+        Boolean((this as any).isRemotePlayer) ||
+        this.controllerType === "remote");
+
+    // Authoritative server player characters stay dead (hidden & non-colliding) until the player
+    // chooses their next creature and sends switch_character. Only pre-select spawn for the event.
+    if (isServerChar && !isDummyChar) {
+      this.isDying = true;
+      (this as any).isAwaitingCharacterSelect = true;
+      (this as any).isAwaitingRespawn = true;
+      (this as any).awaitingSpawnConfirmation = true;
+      (this as any).isRespawnLocked = true;
+      (this as any).authoritativeSpawnPos = null;
+      (this as any).spawnEpoch = ((this as any).spawnEpoch || 1) + 1;
+      if (this.healthModule) {
+        this.healthModule.currentHpProp.set(0, this.properties);
+      }
+      const picked = explicitPos ?? HealthModule.getRandomSpawnPosition({
+        excludeNearPos: { x: this.position.x, y: this.position.y },
+        existingEntities: _arena
+          ? ((_arena as any).entities || []).filter((e: any) => e !== this && !e.isDying)
+          : undefined,
+      });
+      const chosenSpawn = { x: picked.x, y: picked.y, z: picked.z ?? 0 };
+      if (this.healthModule?.onDeathRespawn) {
+        this.healthModule.onDeathRespawn(this, chosenSpawn);
+      }
+      return;
+    }
+
+    // Remote players on clients also stay dead until their owning player picks and spawns their next creature.
+    if (isRemoteChar) {
+      this.isDying = true;
+      (this as any).isAwaitingRespawn = true;
+      if (this.healthModule) {
+        this.healthModule.currentHpProp.set(0, this.properties);
+      }
+      return;
+    }
+
+    // Active local players stay hidden/disabled on death until they select their next character in the modal.
+    const isLocalControlled = !isDummyChar && this.controllerType === "local";
+    if (isLocalControlled) {
+      this.isDying = true;
+      (this as any).isAwaitingCharacterSelect = true;
+      (this as any).isAwaitingRespawn = true;
+      (this as any).awaitingServerSpawnConfirm = true;
+      if (this.healthModule) {
+        this.healthModule.currentHpProp.set(0, this.properties);
+      }
+      if (typeof window === "undefined") {
+        // Headless test environment: keep dead until explicit respawn selection is invoked
+        return;
+      }
+      const persistentColor = this.playerColor || this.color;
+      const persistentName = this.name;
+      const persistentHasCustomName = this.hasCustomName;
+      const openSelectModal = async () => {
+        try {
+          const { CharacterSelectModal } = await import("../ui/CharacterSelectModal.js");
+          const { prefabManager } = await import("../engine/prefab/PrefabManager.js");
+          const { applyCharacterConfig, serializeCharacter } = await import("../config/WorldConfig.js");
+
+          CharacterSelectModal.getInstance().open({
+            playerNumber: this.playerNumber,
+            playerId: this.playerId,
+            initialPrefabId: this.prefabId ?? undefined,
+            onSelect: (chosenPrefabId: string) => {
+              this.resetTransientControlState();
+              const prefab = prefabManager.get(chosenPrefabId);
+              if (prefab && prefab.archetype instanceof Character) {
+                const config = serializeCharacter(prefab.archetype);
+                applyCharacterConfig(this, config);
+                this.prefabId = chosenPrefabId;
+                const schemaToApply = prefab.controlSchema || prefab.archetype.controlSchema;
+                if (schemaToApply) {
+                  this.controlSchema = JSON.parse(JSON.stringify(schemaToApply));
+                }
+              }
+              if (persistentColor) {
+                this.color = persistentColor;
+                this.playerColor = persistentColor;
+              }
+              this.name = persistentHasCustomName && persistentName ? persistentName : `Player ${this.playerNumber || 1}`;
+              this.hasCustomName = persistentHasCustomName;
+
+              if ((this as any)._isInOnlineMode) {
+                // Online mode: keep local position authority revoked until the server confirms spawnPos & spawnEpoch.
+                this.isDying = true;
+                (this as any).isAwaitingCharacterSelect = false;
+                (this as any).isAwaitingRespawn = true;
+                (this as any).awaitingServerSpawnConfirm = true;
+                this.velocity.x = 0;
+                this.velocity.y = 0;
+                if (this.hasVerticalVelocity) this.verticalVelocity = 0;
+                this.onRespawnPrefabSelected?.(chosenPrefabId);
+              } else {
+                this.isDying = false;
+                (this as any).isAwaitingCharacterSelect = false;
+                (this as any).awaitingServerSpawnConfirm = false;
+                (this as any)._respawnChosenAtMs = performance.now();
+                this.performRespawn(_arena, explicitPos);
+                this.onRespawnPrefabSelected?.(chosenPrefabId, {
+                  x: this.position.x,
+                  y: this.position.y,
+                  z: this.position.z,
+                });
+              }
+            },
+          });
+        } catch {
+          if (persistentColor) {
+            this.color = persistentColor;
+            this.playerColor = persistentColor;
+          }
+          if ((this as any)._isInOnlineMode) {
+            this.isDying = true;
+            (this as any).isAwaitingCharacterSelect = false;
+            (this as any).isAwaitingRespawn = true;
+            (this as any).awaitingServerSpawnConfirm = true;
+            this.onRespawnPrefabSelected?.(this.prefabId || "prefab_player");
+          } else {
+            this.isDying = false;
+            (this as any).isAwaitingCharacterSelect = false;
+            (this as any).awaitingServerSpawnConfirm = false;
+            (this as any)._respawnChosenAtMs = performance.now();
+            this.performRespawn(_arena, explicitPos);
+          }
+        }
+      };
+      if (modalDelayMs <= 0) {
+        void openSelectModal();
+      } else {
+        setTimeout(openSelectModal, modalDelayMs);
+      }
+      return;
+    }
+
+    this.performRespawn(_arena, explicitPos);
+  }
+
+  private performRespawn(_arena?: Arena, explicitPos?: { x: number; y: number; z?: number }): void {
+    this.releaseAllGrabs(_arena);
+    this.isDying = false;
+    (this as any).isAwaitingCharacterSelect = false;
+    this.hasDiedAwaitingNewPickup = true;
+    (this as any)._justRespawnedSuppressGrab = true;
+    if (this.playerColor) {
+      this.color = this.playerColor;
+    } else if (this.color) {
+      this.playerColor = this.color;
+    }
     this.isClimbing = false;
     this.standingWall = null;
     if (this.wallEdgeAssistModule) {
@@ -890,13 +1519,20 @@ export class Character extends GameObject {
       this.wallEdgeAssistModule.hasMovedOntoWall = false;
     }
 
-    // 3. Reset physics velocity
     this.velocity = { x: 0, y: 0 };
     this.verticalVelocity = 0;
+    this.isInFlight = false;
+    this.lastThrower = null;
+    this.originalThrower = null;
+    this.knockbackUntilTime = 0;
+    clearHostileImpulse(this);
 
-    // 4. Pick spawn position (explicit, assigned spawnPos, or clearing)
-    const spawns = HealthModule.RESPAWN_SPAWNS;
-    const picked = explicitPos ?? this.spawnPos ?? spawns[Math.floor(Math.random() * spawns.length)];
+    const picked = explicitPos ?? HealthModule.getRandomSpawnPosition({
+      excludeNearPos: { x: this.position.x, y: this.position.y },
+      existingEntities: _arena
+        ? ((_arena as any).entities || []).filter((e: any) => e !== this && !e.isDying)
+        : undefined,
+    });
     const chosenSpawn = { x: picked.x, y: picked.y, z: picked.z ?? 0 };
 
     this.position.x = chosenSpawn.x;
@@ -907,7 +1543,6 @@ export class Character extends GameObject {
     (this as any).authoritativeRespawnPos = { ...chosenSpawn };
     (this as any).isAwaitingRespawn = false;
 
-    // 5. Delegate all dynamic properties and modules (HP, Energy Pool, Energy Busses) to reset
     this.resetDynamicValues();
 
     if (this.healthModule?.onDeathRespawn) {
@@ -915,4 +1550,3 @@ export class Character extends GameObject {
     }
   }
 }
-

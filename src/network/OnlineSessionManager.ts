@@ -1,9 +1,20 @@
 import { OnlineRoomClient, type OnlineRoomStats } from "./OnlineRoomClient.js";
 import type { GameLoop } from "../engine/GameLoop.js";
-import type { Character } from "../character/Character.js";
+import { Character } from "../character/Character.js";
+import type { GameObject } from "../engine/GameObject.js";
 import type { PlayerInputPacket } from "../engine/physics/StateHistoryBuffer.js";
-import type { GhostSnapshot } from "./RelayClient.js";
-import { PLAYER_COLORS } from "../engine/PlayerManager.js";
+import type { GhostSnapshot, GrappleStateEvent } from "./RelayClient.js";
+import { OnlineHudController } from "./OnlineHudController.js";
+import { LocalPlayerNetReconciler } from "./reconcilers/LocalPlayerNetReconciler.js";
+import { RemotePlayerNetReconciler } from "./reconcilers/RemotePlayerNetReconciler.js";
+import { ConsumableNetReconciler } from "./reconcilers/ConsumableNetReconciler.js";
+import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
+import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
+import { GrappleCapability } from "../character/capabilities/GrappleCapability.js";
+import { BulletManager } from "../engine/bullet/BulletManager.js";
+import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "../engine/PlayerNamePolicy.js";
+import { prefabManager } from "../engine/prefab/PrefabManager.js";
+import { sceneSpawnerManager } from "../engine/spawner/SceneSpawnerManager.js";
 
 export interface OnlineSessionDOMElements {
   badgeStatus: HTMLElement | null;
@@ -19,6 +30,15 @@ export interface OnlineSessionDOMElements {
   rosterList: HTMLElement | null;
   persistentPingHud?: HTMLElement | null;
   persistentPingVal?: HTMLElement | null;
+  leaderboardHud?: HTMLElement | null;
+  leaderboardBody?: HTMLElement | null;
+  connectionBanner?: HTMLElement | null;
+  connectionBannerText?: HTMLElement | null;
+  connectionBannerReconnect?: HTMLElement | null;
+  connectionBannerDismiss?: HTMLElement | null;
+  mobileReconnectBtn?: HTMLButtonElement | null;
+  mobileReconnectBtnText?: HTMLElement | null;
+  mobileMenuReconnectBtn?: HTMLButtonElement | null;
 }
 
 /**
@@ -26,9 +46,9 @@ export interface OnlineSessionDOMElements {
  *
  * Encapsulates the online multiplayer networking session:
  * - Connects and coordinates OnlineRoomClient with GameLoop and PlayerManager
- * - Manages HUD & UI roster updates on network telemetry events
+ * - Delegates HUD & UI roster updates to OnlineHudController
  * - Streams multi-character telemetry on 60Hz physics ticks
- * - Synchronizes authoritative server snapshots into interpolator and world state
+ * - Orchestrates authoritative server snapshot reconciliation across dedicated domain reconcilers
  *
  * Decouples all networking lifecycle and telemetry hooks out of main.ts.
  */
@@ -38,20 +58,38 @@ export class OnlineSessionManager {
   private dom: OnlineSessionDOMElements;
   private defaultCharacter: Character | null = null;
   private spawnAlignedPlayerIds: Set<string> = new Set<string>();
+  private processedDeathRespawnEventIds: Set<string> = new Set<string>();
+  private processedBulletIds: Set<string> = new Set<string>();
+  private processedGrappleEventIds: Set<string> = new Set<string>();
+  private latestGrappleSeqByGrappler: Map<string, number> = new Map<string, number>();
+  private lastAppliedSnapshotSeq: number = 0;
 
   constructor(client: OnlineRoomClient, dom: OnlineSessionDOMElements) {
     this.client = client;
     this.dom = dom;
     this.bindClientCallbacks();
 
+    this.dom.connectionBannerDismiss?.addEventListener("click", () => {
+      this.client.clearKickNotice();
+    });
+    this.dom.connectionBannerReconnect?.addEventListener("click", () => {
+      this.reconnect();
+    });
+    this.dom.mobileReconnectBtn?.addEventListener("click", () => {
+      this.reconnect();
+    });
+    this.dom.mobileMenuReconnectBtn?.addEventListener("click", () => {
+      this.reconnect();
+    });
+
     // Ensure prompt cleanup when closing the tab or navigating away
     window.addEventListener("beforeunload", () => {
-      if (this.client.status === "connected") {
+      if (this.client.status === "connected" || this.client.status === "connecting") {
         this.disconnect();
       }
     });
     window.addEventListener("pagehide", () => {
-      if (this.client.status === "connected") {
+      if (this.client.status === "connected" || this.client.status === "connecting") {
         this.disconnect();
       }
     });
@@ -70,8 +108,36 @@ export class OnlineSessionManager {
    */
   public connect(): void {
     this.spawnAlignedPlayerIds.clear();
+    this.processedBulletIds.clear();
+    this.processedGrappleEventIds.clear();
+    this.latestGrappleSeqByGrappler.clear();
+    this.lastAppliedSnapshotSeq = 0;
+    (this.dom as any)._lastStatsSig = "";
+    if (this.dom.rosterList) {
+      (this.dom.rosterList as any)._lastSig = "";
+    }
+    if (this.gameLoop) {
+      this.gameLoop.lastAppliedObjectSeq = -1;
+      this.gameLoop.deletedConsumableIds?.clear();
+      (this.gameLoop as any)._authoritativeGrappleEvents?.clear?.();
+      (this.gameLoop as any)._currentSnapshotSeq = 0;
+    }
     this.client.localPlayers.clear();
     if (this.gameLoop?.playerManager) {
+      this.gameLoop.playerManager.isOnlineMode = true;
+      for (const ch of this.gameLoop.allCharacters) {
+        (ch as any)._isInOnlineMode = true;
+        (ch as any).awaitingServerSpawnConfirm = true;
+        (ch as any).confirmedSpawnEpoch = 0;
+        if (ch.healthModule && !(ch as any).isServerEntity) {
+          ch.healthModule.isServerAuthoritativeOnly = true;
+        }
+      }
+      if (this.gameLoop.playerManager.baseCharacter) {
+        (this.gameLoop.playerManager.baseCharacter as any)._isInOnlineMode = true;
+        (this.gameLoop.playerManager.baseCharacter as any).awaitingServerSpawnConfirm = true;
+        (this.gameLoop.playerManager.baseCharacter as any).confirmedSpawnEpoch = 0;
+      }
       for (const p of this.gameLoop.playerManager.players.values()) {
         this.client.localPlayers.set(p.id, {
           localPlayerId: p.id,
@@ -80,8 +146,38 @@ export class OnlineSessionManager {
             : `${this.client.clientId || "client"}:${p.id}`,
           playerNumber: p.playerNumber,
           color: p.color,
-          name: p.character.hasCustomName ? p.character.name : `Player ${p.playerNumber}`,
+          name: this.resolveCustomPlayerName(p.id, p.character) || `Player ${p.playerNumber}`,
+          prefabId: p.character.prefabId || "prefab_player",
         });
+      }
+    }
+    sceneSpawnerManager.resetTimers();
+    if (this.gameLoop?.objects) {
+      for (let i = this.gameLoop.objects.length - 1; i >= 0; i--) {
+        const obj = this.gameLoop.objects[i];
+        if (obj.isRuntimeSpawned) {
+          for (const ch of this.gameLoop.allCharacters) {
+            if (ch.heldObject === obj) ch.heldObject = null;
+            if (ch.grappledTarget === obj) GrappleCapability.releaseGrapple(ch);
+            if (ch.telekineticTarget === obj) TelekinesisCapability.releaseTarget(ch);
+          }
+          obj.isHeld = false;
+          obj.heldBy = null;
+          (obj as any).grappledBy = null;
+          (obj as any).telekinesedBy = null;
+          this.gameLoop.objects.splice(i, 1);
+          if (Array.isArray((this.gameLoop.arena as any)?.entities)) {
+            const eIdx = (this.gameLoop.arena as any).entities.indexOf(obj);
+            if (eIdx !== -1) {
+              (this.gameLoop.arena as any).entities.splice(eIdx, 1);
+            }
+          }
+          continue;
+        }
+        (obj as any)._isInOnlineMode = true;
+        if (obj.healthModule && !(obj as any).isServerEntity) {
+          obj.healthModule.isServerAuthoritativeOnly = true;
+        }
       }
     }
 
@@ -96,7 +192,9 @@ export class OnlineSessionManager {
       for (const p of this.gameLoop.playerManager.players.values()) {
         this.client.addPlayer(
           p.id,
-          p.character.hasCustomName ? p.character.name : undefined
+          this.resolveCustomPlayerName(p.id, p.character),
+          undefined,
+          p.character.prefabId || "prefab_player"
         );
       }
     }
@@ -104,7 +202,47 @@ export class OnlineSessionManager {
 
   public disconnect(): void {
     this.spawnAlignedPlayerIds.clear();
+    this.processedDeathRespawnEventIds.clear();
+    this.processedBulletIds.clear();
+    this.processedGrappleEventIds.clear();
+    this.latestGrappleSeqByGrappler.clear();
+    this.lastAppliedSnapshotSeq = 0;
+    (this.dom as any)._lastStatsSig = "";
+    if (this.dom.rosterList) {
+      (this.dom.rosterList as any)._lastSig = "";
+    }
+    if (this.gameLoop) {
+      this.gameLoop.lastAppliedObjectSeq = -1;
+      this.gameLoop.deletedConsumableIds?.clear();
+      (this.gameLoop as any)._authoritativeGrappleEvents?.clear?.();
+      (this.gameLoop as any)._currentSnapshotSeq = 0;
+    }
+    if (this.gameLoop?.playerManager) {
+      this.gameLoop.playerManager.isOnlineMode = false;
+    }
+    if (this.gameLoop) {
+      for (const ch of this.gameLoop.allCharacters) {
+        (ch as any)._isInOnlineMode = false;
+        (ch as any).awaitingServerSpawnConfirm = false;
+        if (ch.healthModule && !(ch as any).isRemotePlayer) {
+          ch.healthModule.isServerAuthoritativeOnly = false;
+        }
+      }
+      for (const obj of this.gameLoop.objects) {
+        (obj as any)._isInOnlineMode = false;
+        if (obj.healthModule) {
+          obj.healthModule.isServerAuthoritativeOnly = false;
+        }
+      }
+    }
     this.client.disconnect();
+    if (this.dom.leaderboardHud) {
+      this.dom.leaderboardHud.classList.add("hidden");
+    }
+    if (this.dom.leaderboardBody) {
+      this.dom.leaderboardBody.innerHTML = "";
+      (this.dom.leaderboardBody as any)._lastSig = "";
+    }
   }
 
   public toggleConnect(): void {
@@ -113,6 +251,19 @@ export class OnlineSessionManager {
     } else {
       this.connect();
     }
+  }
+
+  public reconnect(): void {
+    if (this.client.status === "connected" || this.client.status === "connecting") {
+      this.disconnect();
+    }
+    this.client.lastKickReason = null;
+    this.connect();
+    this.refreshHud();
+  }
+
+  public refreshHud(): void {
+    this.updateStatsUI(this.client.getStats());
   }
 
   /**
@@ -137,13 +288,61 @@ export class OnlineSessionManager {
           isAiming: false,
         };
         // The client must not send any position information until its position has been corrected
-        // and it is fully connected and registered with an authoritative spawn position.
-        const isSpawnAligned = this.spawnAlignedPlayerIds.has(p.id);
+        // and it is fully connected and registered with an authoritative spawn position,
+        // and NOT while dead or awaiting server spawn confirmation.
+        const isSpawnAligned =
+          this.spawnAlignedPlayerIds.has(p.id) &&
+          !p.character.isDying &&
+          !(p.character as any).isAwaitingRespawn &&
+          !(p.character as any).awaitingServerSpawnConfirm;
         const charToSend = isSpawnAligned ? p.character : undefined;
         const objsToSend = isSpawnAligned ? this.gameLoop.objects : undefined;
         this.client.sendPlayerInput(p.id, pkt, charToSend, objsToSend);
       }
     }
+  }
+
+  private findEntityById(id: string): GameObject | null {
+    if (!this.gameLoop || !id) return null;
+    const obj = this.gameLoop.objects.find((o) => o.id === id);
+    if (obj) return obj;
+    if (this.client.clientId) {
+      if (id === this.client.clientId) {
+        const kb =
+          this.gameLoop.players.get("keyboard")?.character ||
+          this.gameLoop.playerManager.baseCharacter;
+        if (kb) return kb;
+      } else if (id.startsWith(`${this.client.clientId}:`)) {
+        const localPid = id.slice(this.client.clientId.length + 1);
+        const lpChar = this.gameLoop.players.get(localPid)?.character;
+        if (lpChar) return lpChar;
+      }
+    }
+    return this.gameLoop.allCharacters.find(
+      (c) => c.id === id || c.playerId === id || c.serverCharId === id
+    ) || null;
+  }
+
+  private wireCharacterOnlineHooks(char: Character, localPlayerId: string): void {
+    const isOnlineNow = Boolean(
+      this.gameLoop?.activeMode === "online" || this.gameLoop?.playerManager?.isOnlineMode
+    );
+    (char as any)._isInOnlineMode = isOnlineNow;
+    if (char.healthModule && !(char as any).isServerEntity) {
+      char.healthModule.isServerAuthoritativeOnly = isOnlineNow || Boolean((char as any).isRemotePlayer);
+    }
+    (char as any)._onConsumableConsumed = (objId: string) => {
+      this.client.unacknowledgedConsumedObjectIds.add(objId);
+    };
+    char.onRespawnPrefabSelected = (prefabId, respawnPos) => {
+      if (this.gameLoop?.activeMode === "online" && this.client.status === "connected") {
+        this.spawnAlignedPlayerIds.delete(localPlayerId);
+        (char as any).awaitingServerSpawnConfirm = true;
+        (char as any).isAwaitingRespawn = true;
+        this.client.markAwaitingSpawnConfirm(localPlayerId);
+        this.client.sendSwitchCharacter(localPlayerId, prefabId, respawnPos);
+      }
+    };
   }
 
   private setupPlayerManagerHooks(): void {
@@ -152,12 +351,54 @@ export class OnlineSessionManager {
     const prevOnJoined = this.gameLoop.playerManager.onPlayerJoined;
     this.gameLoop.playerManager.onPlayerJoined = (player) => {
       prevOnJoined?.(player);
+      this.wireCharacterOnlineHooks(player.character, player.id);
       if (this.gameLoop?.activeMode === "online" && this.client.status === "connected") {
         if (player.id !== "keyboard" && !this.gameLoop!.playerManager.players.has("keyboard") && this.client.localPlayers.has("keyboard")) {
           this.client.removePlayer("keyboard");
           this.client.localPlayers.delete("keyboard");
         }
-        this.client.addPlayer(player.id, player.character.hasCustomName ? player.character.name : undefined);
+        const existingReg = this.client.localPlayers.get(player.id);
+        this.spawnAlignedPlayerIds.delete(player.id);
+        (player.character as any).awaitingServerSpawnConfirm = true;
+        if (existingReg && existingReg.spawnPos) {
+          player.character.serverCharId = existingReg.serverCharId;
+          player.character.playerNumber = existingReg.playerNumber;
+          player.character.color = existingReg.color;
+          player.character.playerColor = existingReg.color;
+          player.color = existingReg.color;
+          player.playerNumber = existingReg.playerNumber;
+          player.character.position.x = existingReg.spawnPos.x;
+          player.character.position.y = existingReg.spawnPos.y;
+          player.character.position.z = existingReg.spawnPos.z ?? 0;
+          player.character.velocity.x = 0;
+          player.character.velocity.y = 0;
+          if (player.character.hasVerticalVelocity) player.character.verticalVelocity = 0;
+          this.client.markAwaitingSpawnConfirm(player.id);
+          this.client.sendSwitchCharacter(
+            player.id,
+            player.character.prefabId || "prefab_player"
+          );
+        } else {
+          this.client.addPlayer(
+            player.id,
+            this.resolveCustomPlayerName(player.id, player.character),
+            undefined,
+            player.character.prefabId || "prefab_player"
+          );
+        }
+      }
+    };
+
+    this.gameLoop.playerManager.onPlayerPrefabChanged = (player, prefabId) => {
+      this.wireCharacterOnlineHooks(player.character, player.id);
+      if (this.gameLoop?.activeMode === "online" && this.client.status === "connected") {
+        const existingReg = this.client.localPlayers.get(player.id);
+        if (existingReg) {
+          this.spawnAlignedPlayerIds.delete(player.id);
+          (player.character as any).awaitingServerSpawnConfirm = true;
+          this.client.markAwaitingSpawnConfirm(player.id);
+          this.client.sendSwitchCharacter(player.id, prefabId);
+        }
       }
     };
 
@@ -168,16 +409,23 @@ export class OnlineSessionManager {
         this.client.removePlayer(playerId);
       }
     };
+
+    this.gameLoop.playerManager.onPriorityGrabRequested = (localPlayerId, _charId, targetObjectId) => {
+      if (this.gameLoop?.activeMode === "online" && this.client.status === "connected") {
+        this.client.sendGrabRequest(localPlayerId, targetObjectId);
+      }
+    };
   }
 
   private bindClientCallbacks(): void {
     this.client.getLocalPlayers = () => {
-      const list: Array<{ localPlayerId: string; name?: string; spawnPos?: { x: number; y: number; z?: number } }> = [];
+      const list: Array<{ localPlayerId: string; name?: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number } }> = [];
       if (this.gameLoop?.playerManager) {
         for (const p of this.gameLoop.playerManager.players.values()) {
           list.push({
             localPlayerId: p.id,
-            name: p.character.hasCustomName ? p.character.name : undefined,
+            name: this.resolveCustomPlayerName(p.id, p.character),
+            prefabId: p.character.prefabId || "prefab_player",
           });
         }
       }
@@ -188,12 +436,44 @@ export class OnlineSessionManager {
       this.updateStatsUI(stats);
     };
 
+    this.client.onKicked = () => {
+      this.spawnAlignedPlayerIds.clear();
+      this.processedDeathRespawnEventIds.clear();
+      this.processedGrappleEventIds.clear();
+      this.latestGrappleSeqByGrappler.clear();
+      this.lastAppliedSnapshotSeq = 0;
+      if (this.gameLoop) {
+        (this.gameLoop as any)._authoritativeGrappleEvents?.clear?.();
+        (this.gameLoop as any)._currentSnapshotSeq = 0;
+        if (this.gameLoop.playerManager) {
+          this.gameLoop.playerManager.isOnlineMode = false;
+        }
+        for (const ch of this.gameLoop.allCharacters) {
+          (ch as any)._isInOnlineMode = false;
+          (ch as any).awaitingServerSpawnConfirm = false;
+          if (ch.healthModule && !(ch as any).isRemotePlayer) {
+            ch.healthModule.isServerAuthoritativeOnly = false;
+          }
+        }
+        for (const obj of this.gameLoop.objects) {
+          (obj as any)._isInOnlineMode = false;
+          if (obj.healthModule) {
+            obj.healthModule.isServerAuthoritativeOnly = false;
+          }
+        }
+      }
+    };
+
     this.client.onJoined = (info) => {
       this.handleJoined(info);
     };
 
     this.client.onPlayerRegistered = (info) => {
       this.handlePlayerRegistered(info);
+    };
+
+    this.client.onSpawnConfirmed = (info) => {
+      this.handleSpawnConfirmed(info);
     };
 
     this.client.onPlayerRemoved = (localPlayerId: string) => {
@@ -226,6 +506,18 @@ export class OnlineSessionManager {
       }
     };
 
+    this.client.onGrabResult = (result) => {
+      if (this.gameLoop && this.gameLoop.activeMode === "online") {
+        this.handleGrabResult(result);
+      }
+    };
+
+    this.client.onGrappleStateEvents = (events) => {
+      if (this.gameLoop && this.gameLoop.activeMode === "online") {
+        this.handleGrappleStateEvents(events);
+      }
+    };
+
     this.client.onSnapshotReceived = (snapshot: GhostSnapshot) => {
       if (this.gameLoop && this.gameLoop.activeMode === "online") {
         this.handleSnapshotReceived(snapshot);
@@ -250,13 +542,19 @@ export class OnlineSessionManager {
         );
 
         if (matchesLoser) {
-          // Explicit authoritative loser notification: immediately drop the object locally if held
+          // Explicit authoritative loser notification: immediately drop/release the target locally if held/grappled/telekinesed
           if (localChar.heldObject && localChar.heldObject.id === ev.targetObjectId) {
             const held = localChar.heldObject;
             held.isHeld = false;
             held.heldBy = null;
             held.wakeUp();
             localChar.heldObject = null;
+          }
+          if (localChar.grappledTarget && localChar.grappledTarget.id === ev.targetObjectId) {
+            GrappleCapability.releaseGrapple(localChar);
+          }
+          if (localChar.telekineticTarget && localChar.telekineticTarget.id === ev.targetObjectId) {
+            TelekinesisCapability.releaseTarget(localChar);
           }
         }
 
@@ -266,114 +564,209 @@ export class OnlineSessionManager {
           ev.winnerPlayerId === localChar.serverCharId ||
           (this.client.clientId !== null && (ev.winnerPlayerId === this.client.clientId || ev.winnerPlayerId === `${this.client.clientId}:${p.id}`));
 
-        if (matchesWinner) {
-          // Confirm local possession of winning object
-          const targetObj = this.gameLoop.objects.find((o) => o.id === ev.targetObjectId);
-          if (targetObj) {
-            localChar.heldObject = targetObj;
-            targetObj.isHeld = true;
-            targetObj.heldBy = localChar;
+        if (matchesWinner && !localChar.isDying && !(localChar as any).isAwaitingRespawn) {
+          // Confirm local possession of winning target if not already holding it
+          const targetObj = this.findEntityById(ev.targetObjectId);
+          if (
+            targetObj &&
+            localChar.heldObject !== targetObj &&
+            localChar.grappledTarget !== targetObj &&
+            localChar.telekineticTarget !== targetObj
+          ) {
+            localChar.hasDiedAwaitingNewPickup = false;
+            GrabIntentArbiter.executeGrab(localChar, targetObj, this.gameLoop.arena.wallHeight);
           }
         }
       }
     }
   }
 
-  private updateStatsUI(stats: OnlineRoomStats): void {
-    if (this.dom.badgeStatus) {
-      this.dom.badgeStatus.textContent = stats.status;
-      this.dom.badgeStatus.className = `relay-badge-status ${stats.status}`;
-    }
-    if (this.dom.connectBtn) {
-      this.dom.connectBtn.textContent = stats.status === "connected" ? "Disconnect" : "Connect";
-    }
-    const dot = this.dom.statusPill?.querySelector(".status-dot");
-    if (dot) {
-      dot.className = `status-dot ${stats.status}`;
-    }
-    if (this.dom.pingDisplay) {
-      this.dom.pingDisplay.textContent = stats.status === "connected" ? `${stats.pingMs} ms` : stats.status;
-    }
-    const assignedColor = stats.color || this.client.assignedColor || PLAYER_COLORS[0];
-    if (this.dom.playerBadge) {
-      this.dom.playerBadge.textContent = `P${stats.playerNumber}`;
-      this.dom.playerBadge.style.color = assignedColor;
-      this.dom.playerBadge.style.background = `${assignedColor}33`;
-    }
-    if (this.dom.nameDisplay) {
-      this.dom.nameDisplay.textContent = stats.playerName;
-    }
-    if (this.dom.myName) {
-      this.dom.myName.textContent = stats.playerName;
-    }
-    if (this.dom.mySlot) {
-      this.dom.mySlot.textContent = `P${stats.playerNumber} ${stats.playerNumber === 1 ? '(Host)' : ''}`;
-      this.dom.mySlot.style.color = assignedColor;
-      this.dom.mySlot.style.background = `${assignedColor}33`;
-    }
-    if (this.dom.rttCurrent) {
-      this.dom.rttCurrent.textContent = stats.status === "connected" ? `${stats.pingMs} ms` : "-- ms";
-      if (stats.pingMs < 70) this.dom.rttCurrent.style.color = "#22c55e";
-      else if (stats.pingMs < 140) this.dom.rttCurrent.style.color = "#f59e0b";
-      else this.dom.rttCurrent.style.color = "#ef4444";
-    }
+  private handleGrabResult(data: {
+    type?: string;
+    targetObjectId: string;
+    playerId?: string;
+    winnerPlayerId?: string;
+    eventId?: string;
+    tick?: number;
+    loserPlayerId?: string;
+    loserPlayerIds?: string[];
+    success?: boolean;
+    grabMode?: "pickup" | "grapple" | "telekinesis";
+  }): void {
+    if (!this.gameLoop) return;
+    const targetObj = this.findEntityById(data.targetObjectId);
+    if (!targetObj) return;
+    (targetObj as any)._swapIgnoreUntilMs = 0;
+    (targetObj as any)._swapIgnorePartnerId = null;
+    (targetObj as any)._swapIgnoreCharId = null;
 
-    // Persistent Top-Left Ping HUD (Always visible in online mode even when top bar / menus are hidden)
-    if (this.dom.persistentPingVal) {
-      this.dom.persistentPingVal.textContent = stats.status === "connected" ? `${stats.pingMs} ms` : stats.status;
-      if (stats.pingMs < 70) this.dom.persistentPingVal.style.color = "#22c55e";
-      else if (stats.pingMs < 140) this.dom.persistentPingVal.style.color = "#f59e0b";
-      else this.dom.persistentPingVal.style.color = "#ef4444";
-    }
-    if (this.dom.persistentPingHud && this.gameLoop && this.gameLoop.activeMode === "online") {
-      this.dom.persistentPingHud.classList.remove("hidden");
-    }
+    const winnerId = data.playerId || data.winnerPlayerId;
+    if (!winnerId) return;
 
-    if (this.dom.playersCount) {
-      this.dom.playersCount.textContent = `${stats.playerCount} Connected`;
-    }
+    const applyGrabMode = (char: Character, target: GameObject) => {
+      char.hasDiedAwaitingNewPickup = false;
+      if (char.heldObject === target || char.grappledTarget === target || char.telekineticTarget === target) {
+        return;
+      }
+      // Clear any stale exclusive references to `target` from any other character on this client
+      for (const other of this.gameLoop!.allCharacters) {
+        if (other === char) continue;
+        if (other.heldObject === target) other.heldObject = null;
+        if (other.grappledTarget === target) GrappleCapability.releaseGrapple(other);
+        if (other.telekineticTarget === target) TelekinesisCapability.releaseTarget(other);
+      }
+      if (target.isHeld && target.heldBy && target.heldBy !== char) {
+        target.isHeld = false;
+        target.heldBy = null;
+      }
+      if (data.grabMode === "pickup") {
+        if (char.heldObject && char.heldObject !== target) {
+          char.heldObject.isHeld = false;
+          char.heldObject.heldBy = null;
+          char.heldObject = null;
+        }
+        char.pickupModule?.pickup(char, target);
+        char.heldObject = target;
+        target.isHeld = true;
+        target.heldBy = char;
+        const relPos = char.calculateHeldObjectPosition(this.gameLoop!.arena);
+        target.position.x = relPos.x;
+        target.position.y = relPos.y;
+        target.position.z = relPos.z;
+      } else if (data.grabMode === "grapple") {
+        if (char.grappleModule) {
+          char.grappleModule.grapple(char, target);
+        } else {
+          char.grappledTarget = target;
+          (target as any).grappledBy = char;
+          (char as any)._grappleAttachedAtMs = performance.now();
+        }
+      } else if (data.grabMode === "telekinesis") {
+        TelekinesisCapability.grabTarget(char, target);
+      } else {
+        GrabIntentArbiter.executeGrab(char, target, this.gameLoop!.arena.wallHeight);
+      }
+    };
 
-    if (stats.status === "disconnected" || stats.status === "error") {
-      if (this.gameLoop?.allCharacters) {
-        for (const char of this.gameLoop.allCharacters) {
-          (char as any)._isInOnlineMode = false;
+    // Check if winner is one of our local characters
+    let localWinnerChar: Character | null = null;
+    const isForeignClientPrefix =
+      Boolean(this.client.clientId && winnerId.startsWith("client_") && winnerId !== this.client.clientId && !winnerId.startsWith(`${this.client.clientId}:`));
+    if (!isForeignClientPrefix) {
+      for (const p of this.gameLoop.players.values()) {
+        const localChar = p.character;
+        const isWinner =
+          winnerId === p.id ||
+          winnerId === localChar.playerId ||
+          winnerId === localChar.serverCharId ||
+          (this.client.clientId !== null && (winnerId === this.client.clientId || winnerId === `${this.client.clientId}:${p.id}`));
+        if (isWinner) {
+          localWinnerChar = localChar;
+          break;
         }
       }
-      this.gameLoop?.playerManager.clearRemoteCharacters();
-      this.gameLoop?.interpolator.clearAll();
-      for (const obj of this.gameLoop?.objects || []) {
-        if (obj.heldBy && (obj.heldBy as any).playerId && (obj.heldBy as any).playerId !== "keyboard" && !this.gameLoop?.players.has((obj.heldBy as any).playerId)) {
-          obj.isHeld = false;
-          obj.heldBy = null;
-          obj.wakeUp();
+      if (!localWinnerChar && this.gameLoop.players.size === 0) {
+        const baseChar = this.gameLoop.playerManager.baseCharacter;
+        if (
+          winnerId === "keyboard" ||
+          winnerId === baseChar.playerId ||
+          winnerId === baseChar.serverCharId ||
+          (this.client.clientId !== null && winnerId === this.client.clientId)
+        ) {
+          localWinnerChar = baseChar;
         }
       }
-      if (this.dom.rosterList) {
-        this.dom.rosterList.innerHTML = `<span style="color: #64748b; font-size: 0.78rem;">Not connected</span>`;
+    }
+
+    if (localWinnerChar) {
+      if (localWinnerChar.isDying || (localWinnerChar as any).isAwaitingRespawn) {
+        return;
       }
-      if (this.dom.playersCount) {
-        this.dom.playersCount.textContent = `0 Connected`;
+      applyGrabMode(localWinnerChar, targetObj);
+    } else {
+      // Remote player won or local client lost
+      for (const p of this.gameLoop.players.values()) {
+        if (p.character.heldObject === targetObj) {
+          p.character.heldObject = null;
+        }
+        if (p.character.grappledTarget === targetObj) {
+          GrappleCapability.releaseGrapple(p.character);
+        }
+        if (p.character.telekineticTarget === targetObj) {
+          TelekinesisCapability.releaseTarget(p.character);
+        }
+      }
+      if (this.gameLoop.playerManager.baseCharacter.heldObject === targetObj) {
+        this.gameLoop.playerManager.baseCharacter.heldObject = null;
+      }
+
+      // Attach to remote winning character strictly from remotePlayers (never matching unprefixed local IDs)
+      const remWinner = Array.from(this.gameLoop.playerManager.remotePlayers.values()).find(
+        (c) =>
+          c.playerId === winnerId ||
+          c.serverCharId === winnerId ||
+          c.id === winnerId
+      );
+      if (remWinner && !remWinner.isDying && !(remWinner as any).isAwaitingRespawn) {
+        applyGrabMode(remWinner, targetObj);
       }
     }
   }
 
-  private handleJoined(info: { clientId: string; playerNumber: number; name: string; color: string }): void {
+  private updateStatsUI(stats: OnlineRoomStats): void {
+    OnlineHudController.updateStatsUI(this.dom, this.client, this.gameLoop, stats);
+  }
+
+  private handleJoined(info: {
+    clientId: string;
+    playerNumber: number;
+    name: string;
+    color: string;
+    arena?: { width: number; height: number; wallHeight: number; tileGrid: number[][] };
+  }): void {
     console.log(`🌐 [OnlineSession] Joined universal room as ${info.name} (P${info.playerNumber}) with color ${info.color}`);
-    const wireConsumableConsumed = (c: Character) => {
-      (c as any)._onConsumableConsumed = (objId: string) => {
-        this.client.unacknowledgedConsumedObjectIds.add(objId);
-      };
-    };
+    if (info.arena && this.gameLoop?.arena) {
+      const arena = this.gameLoop.arena;
+      if (typeof info.arena.width === "number" && info.arena.width > 0) arena.width = info.arena.width;
+      if (typeof info.arena.height === "number" && info.arena.height > 0) arena.height = info.arena.height;
+      if (typeof info.arena.wallHeight === "number") arena.wallHeight = info.arena.wallHeight;
+      if (Array.isArray(info.arena.tileGrid) && info.arena.tileGrid.length > 0) {
+        arena.tileGrid = info.arena.tileGrid.map((row) => [...row]);
+        arena.rows = arena.tileGrid.length;
+        arena.cols = arena.tileGrid[0]?.length ?? Math.floor(arena.width / arena.tileSize);
+        arena.rebuildWalls();
+      } else {
+        arena.cols = Math.floor(arena.width / arena.tileSize);
+        arena.rows = Math.floor(arena.height / arena.tileSize);
+        arena.tileGrid = Array.from({ length: arena.rows }, (_, r) =>
+          Array.from({ length: arena.cols }, (_, c) => arena.tileGrid[r]?.[c] ?? 0)
+        );
+        arena.rebuildWalls();
+      }
+      arena.syncEntitiesWithWalls([...this.gameLoop.allCharacters, ...this.gameLoop.objects]);
+    }
     if (this.gameLoop?.allCharacters) {
       for (const char of this.gameLoop.allCharacters) {
-        (char as any)._isInOnlineMode = true;
-        wireConsumableConsumed(char);
+        this.wireCharacterOnlineHooks(char, char.playerId || "keyboard");
       }
     }
     const hero = this.gameLoop?.players.get("keyboard")?.character || this.defaultCharacter;
-    const localChosenName = this.client.playerName && this.client.playerName.trim().length > 0
-      ? this.client.playerName.trim()
-      : (localStorage.getItem("pcg_player_handle") || info.name);
+    const savedHandle = (() => {
+      try {
+        return localStorage.getItem("pcg_player_handle") || "";
+      } catch {
+        return "";
+      }
+    })();
+    const candidateNames = [
+      this.client.hasCustomName ? this.client.playerName : undefined,
+      savedHandle,
+      hero?.hasCustomName ? hero.name : undefined,
+      info.name,
+    ];
+    const pickedCustom = candidateNames.find((raw) => !isReservedOrArchetypeName(raw, prefabManager));
+    const isCustom = Boolean(pickedCustom);
+    const resolvedChosenName = resolvePlayerDisplayName(pickedCustom || info.name, info.playerNumber, prefabManager);
 
     const hasKeyboardPlayer = Boolean(this.gameLoop?.playerManager?.players.has("keyboard"));
     if (hero) {
@@ -383,7 +776,8 @@ export class OnlineSessionManager {
       hero.playerNumber = info.playerNumber;
       hero.color = info.color;
       hero.playerColor = info.color;
-      hero.name = localChosenName;
+      hero.name = resolvedChosenName;
+      hero.hasCustomName = isCustom;
     }
     if (this.gameLoop?.playerManager?.baseCharacter) {
       const base = this.gameLoop.playerManager.baseCharacter;
@@ -393,15 +787,20 @@ export class OnlineSessionManager {
       base.playerNumber = info.playerNumber;
       base.color = info.color;
       base.playerColor = info.color;
-      base.name = localChosenName;
+      base.name = resolvedChosenName;
+      base.hasCustomName = isCustom;
     }
     if (this.gameLoop?.playerManager) {
       for (const p of this.gameLoop.playerManager.players.values()) {
         if (p.character === hero || p.id === "keyboard") {
           p.color = info.color;
           p.playerNumber = info.playerNumber;
+          p.name = resolvedChosenName;
         }
       }
+    }
+    if (isCustom && isReservedOrArchetypeName(info.name, prefabManager)) {
+      this.client.renamePlayer(resolvedChosenName, "keyboard");
     }
     if (this.dom.mySlot) {
       this.dom.mySlot.textContent = `P${info.playerNumber} ${info.playerNumber === 1 ? '(Host)' : ''}`;
@@ -414,22 +813,51 @@ export class OnlineSessionManager {
       this.dom.playerBadge.style.background = `${info.color}33`;
     }
     if (this.dom.myName) {
-      this.dom.myName.textContent = info.name;
+      this.dom.myName.textContent = resolvedChosenName;
+    }
+    if (this.dom.nameDisplay) {
+      this.dom.nameDisplay.textContent = resolvedChosenName;
     }
   }
 
-  private handlePlayerRegistered(info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; spawnPos?: { x: number; y: number; z?: number } }): void {
+  private resolveCustomPlayerName(localPlayerId: string, char?: Character | null): string | undefined {
+    if (char?.hasCustomName && !isReservedOrArchetypeName(char.name, prefabManager)) {
+      return char.name.trim();
+    }
+    if (localPlayerId === "keyboard" && this.client.hasCustomName && !isReservedOrArchetypeName(this.client.playerName, prefabManager)) {
+      return this.client.playerName.trim();
+    }
+    try {
+      if (localPlayerId === "keyboard") {
+        const saved = localStorage.getItem("pcg_player_handle");
+        if (saved && !isReservedOrArchetypeName(saved, prefabManager)) {
+          return saved.trim();
+        }
+      }
+    } catch {}
+    return undefined;
+  }
+
+  private handlePlayerRegistered(info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; spawnPos?: { x: number; y: number; z?: number }; spawnEpoch?: number }): void {
     console.log(`🌐 [OnlineSession] Local player ${info.localPlayerId} registered as P${info.playerNumber} (${info.color}, "${info.name}") serverId=${info.serverCharId}`);
     const p = this.gameLoop?.playerManager.players.get(info.localPlayerId);
     const targetChar = p?.character || (info.localPlayerId === "keyboard" ? this.gameLoop?.playerManager.baseCharacter : null);
 
     if (targetChar) {
+      this.wireCharacterOnlineHooks(targetChar, info.localPlayerId);
       targetChar.playerNumber = info.playerNumber;
       targetChar.color = info.color;
       targetChar.playerColor = info.color;
       targetChar.serverCharId = info.serverCharId;
-      if (!targetChar.hasCustomName) {
-        targetChar.name = info.name || `Player ${info.playerNumber}`;
+      const preferredCustom = this.resolveCustomPlayerName(info.localPlayerId, targetChar);
+      if (preferredCustom) {
+        targetChar.name = preferredCustom;
+        targetChar.hasCustomName = true;
+        if (p) p.name = preferredCustom;
+      } else {
+        targetChar.name = resolvePlayerDisplayName(info.name, info.playerNumber, prefabManager);
+        targetChar.hasCustomName = !isReservedOrArchetypeName(info.name, prefabManager);
+        if (p) p.name = targetChar.name;
       }
 
       // Authoritative Spawn Positioning (Phase 5):
@@ -438,6 +866,7 @@ export class OnlineSessionManager {
         targetChar.position.x = info.spawnPos.x;
         targetChar.position.y = info.spawnPos.y;
         targetChar.position.z = info.spawnPos.z ?? 0;
+        targetChar.supportingSurfaceHeight = info.spawnPos.z ?? 0;
         targetChar.velocity.x = 0;
         targetChar.velocity.y = 0;
         if (targetChar.hasVerticalVelocity) {
@@ -445,6 +874,9 @@ export class OnlineSessionManager {
         }
         targetChar.isActivelyWalking = false;
         targetChar.isSprinting = false;
+        (targetChar as any).confirmedSpawnEpoch = info.spawnEpoch ?? 1;
+        (targetChar as any).awaitingServerSpawnConfirm = false;
+        (targetChar as any).isAwaitingRespawn = false;
 
         // Also ensure primaryCharacter / baseCharacter stay in sync if separate
         if (this.gameLoop?.primaryCharacter && this.gameLoop.primaryCharacter !== targetChar && info.localPlayerId === "keyboard") {
@@ -453,24 +885,22 @@ export class OnlineSessionManager {
           this.gameLoop.primaryCharacter.position.z = info.spawnPos.z ?? 0;
           this.gameLoop.primaryCharacter.velocity.x = 0;
           this.gameLoop.primaryCharacter.velocity.y = 0;
+          (this.gameLoop.primaryCharacter as any).confirmedSpawnEpoch = info.spawnEpoch ?? 1;
+          (this.gameLoop.primaryCharacter as any).awaitingServerSpawnConfirm = false;
         }
 
         // Local player is now strictly aligned with server-authoritative spawn position!
         this.spawnAlignedPlayerIds.add(info.localPlayerId);
       }
 
-      // Clear any prior interpolator history for this character/id
+      // Clear any prior interpolator & prediction history for this character/id
       this.gameLoop?.interpolator.clearEntity(info.serverCharId);
       this.gameLoop?.interpolator.clearEntity(info.localPlayerId);
+      this.gameLoop?.interpolator.clearEntity(targetChar.id);
+      this.gameLoop?.historyBuffer.clear();
 
       // Release any object falsely carried over from local sandbox
-      if (targetChar.heldObject) {
-        const held = targetChar.heldObject;
-        held.isHeld = false;
-        held.heldBy = null;
-        held.wakeUp();
-        targetChar.heldObject = null;
-      }
+      targetChar.releaseAllGrabs(this.gameLoop?.arena);
     }
 
     if (p) {
@@ -481,73 +911,236 @@ export class OnlineSessionManager {
     this.gameLoop?.playerManager.onPlayersChanged?.();
   }
 
+  private handleSpawnConfirmed(info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos: { x: number; y: number; z?: number }; spawnEpoch: number }): void {
+    if (!this.gameLoop) return;
+    const p = this.gameLoop.playerManager.players.get(info.localPlayerId);
+    const targetChar = p?.character || (info.localPlayerId === "keyboard" ? this.gameLoop.playerManager.baseCharacter : null);
+    if (!targetChar) return;
+
+    this.wireCharacterOnlineHooks(targetChar, info.localPlayerId);
+    targetChar.serverCharId = info.serverCharId;
+    targetChar.playerNumber = info.playerNumber;
+    targetChar.color = info.color;
+    targetChar.playerColor = info.color;
+
+    targetChar.releaseAllGrabs(this.gameLoop.arena);
+    targetChar.resetTransientControlState();
+    targetChar.position.x = info.spawnPos.x;
+    targetChar.position.y = info.spawnPos.y;
+    targetChar.position.z = info.spawnPos.z ?? 0;
+    targetChar.supportingSurfaceHeight = info.spawnPos.z ?? 0;
+    targetChar.velocity.x = 0;
+    targetChar.velocity.y = 0;
+    if (targetChar.hasVerticalVelocity) {
+      targetChar.verticalVelocity = 0;
+    }
+    targetChar.isClimbing = false;
+    targetChar.standingWall = null;
+    targetChar.isInFlight = false;
+    targetChar.knockbackUntilTime = 0;
+    targetChar.isDying = false;
+    (targetChar as any).isAwaitingCharacterSelect = false;
+    (targetChar as any).isAwaitingRespawn = false;
+    (targetChar as any).awaitingServerSpawnConfirm = false;
+    (targetChar as any).confirmedSpawnEpoch = info.spawnEpoch;
+    (targetChar as any)._respawnChosenAtMs = 0;
+    targetChar.hasDiedAwaitingNewPickup = true;
+    targetChar.resetDynamicValues();
+
+    if (info.localPlayerId === "keyboard" && this.gameLoop.primaryCharacter && this.gameLoop.primaryCharacter !== targetChar) {
+      const prim = this.gameLoop.primaryCharacter;
+      prim.position.x = info.spawnPos.x;
+      prim.position.y = info.spawnPos.y;
+      prim.position.z = info.spawnPos.z ?? 0;
+      prim.velocity.x = 0;
+      prim.velocity.y = 0;
+      prim.isDying = false;
+      (prim as any).isAwaitingRespawn = false;
+      (prim as any).awaitingServerSpawnConfirm = false;
+      (prim as any).confirmedSpawnEpoch = info.spawnEpoch;
+    }
+
+    this.spawnAlignedPlayerIds.add(info.localPlayerId);
+    this.gameLoop.interpolator.clearEntity(info.serverCharId);
+    this.gameLoop.interpolator.clearEntity(info.localPlayerId);
+    this.gameLoop.interpolator.clearEntity(targetChar.id);
+    this.gameLoop.historyBuffer.clear();
+  }
+
   private handlePlayerLeft(charId: string): void {
     console.log(`🌐 [OnlineSession] Remote player left: ${charId}`);
     this.gameLoop?.playerManager.removeRemoteCharacter(charId);
     this.gameLoop?.interpolator.clearEntity(charId);
+    const matchesLeft = (ent: any) =>
+      ent && (ent.playerId === charId || ent.serverCharId === charId || ent.id === charId);
     for (const obj of this.gameLoop?.objects || []) {
-      if (obj.heldBy && (obj.heldBy as any).playerId === charId) {
+      if (matchesLeft(obj.heldBy)) {
         obj.isHeld = false;
         obj.heldBy = null;
         obj.wakeUp();
+      }
+      if (matchesLeft((obj as any).grappledBy)) {
+        (obj as any).grappledBy = null;
+      }
+      if (matchesLeft((obj as any).telekinesedBy)) {
+        (obj as any).telekinesedBy = null;
+      }
+    }
+    for (const ch of this.gameLoop?.allCharacters || []) {
+      if (matchesLeft(ch.heldBy)) {
+        ch.isHeld = false;
+        ch.heldBy = null;
+        ch.wakeUp();
+      }
+      if (matchesLeft(ch.grappledBy)) {
+        ch.grappledBy = null;
+      }
+      if (matchesLeft(ch.telekinesedBy)) {
+        ch.telekinesedBy = null;
+      }
+      if (matchesLeft(ch.grappledTarget)) {
+        GrappleCapability.releaseGrapple(ch);
+      }
+      if (matchesLeft(ch.telekineticTarget)) {
+        TelekinesisCapability.releaseTarget(ch);
+      }
+    }
+  }
+
+  private handleGrappleStateEvents(events: GrappleStateEvent[]): void {
+    if (!this.gameLoop || !Array.isArray(events) || events.length === 0) return;
+    if (!(this.gameLoop as any)._authoritativeGrappleEvents) {
+      (this.gameLoop as any)._authoritativeGrappleEvents = new Map();
+    }
+    const authMap: Map<string, any> = (this.gameLoop as any)._authoritativeGrappleEvents;
+    const sorted = [...events].sort((a, b) => a.seq - b.seq);
+
+    const recordProcessed = (eventId: string) => {
+      this.processedGrappleEventIds.add(eventId);
+      if (this.processedGrappleEventIds.size > 500) {
+        const oldest = this.processedGrappleEventIds.values().next().value;
+        if (oldest) this.processedGrappleEventIds.delete(oldest);
+      }
+      this.client.acknowledgeGrappleEvent(eventId);
+    };
+
+    const matchesEntityRef = (ent: any, refId: string, resolvedChar?: Character | null): boolean => {
+      if (!ent) return false;
+      return (
+        ent === resolvedChar ||
+        ent.id === refId ||
+        ent.playerId === refId ||
+        ent.serverCharId === refId
+      );
+    };
+
+    for (const ev of sorted) {
+      if (this.processedGrappleEventIds.has(ev.eventId)) {
+        // Re-acknowledge in case a previous ACK packet was dropped before server cleared it
+        this.client.acknowledgeGrappleEvent(ev.eventId);
+        continue;
+      }
+
+      const prevSeq = this.latestGrappleSeqByGrappler.get(ev.grapplerId) ?? 0;
+      if (ev.seq < prevSeq) {
+        recordProcessed(ev.eventId);
+        continue;
+      }
+
+      const grapplerEnt = this.findEntityById(ev.grapplerId);
+      const grappler = grapplerEnt instanceof Character ? grapplerEnt : null;
+      const target = this.findEntityById(ev.targetId);
+
+      if (ev.action === "connect") {
+        // Only apply and acknowledge once BOTH grappler and target exist on this client
+        if (!grappler || !target) {
+          continue;
+        }
+        if (grappler.grappledTarget && grappler.grappledTarget !== target) {
+          GrappleCapability.releaseGrapple(grappler);
+        }
+        if (grappler.grappledTarget !== target) {
+          if (grappler.grappleModule) {
+            grappler.grappleModule.grapple(grappler, target);
+          }
+          if (grappler.grappledTarget !== target) {
+            grappler.grappledTarget = target;
+            (target as any).grappledBy = grappler;
+            (grappler as any)._grappleAttachedAtMs = performance.now();
+            grappler.hasDiedAwaitingNewPickup = false;
+          }
+        }
+        (grappler as any)._localGrappleReleasedAtMs = 0;
+        this.latestGrappleSeqByGrappler.set(ev.grapplerId, ev.seq);
+        if (this.latestGrappleSeqByGrappler.size > 128) {
+          const oldestKey = this.latestGrappleSeqByGrappler.keys().next().value;
+          if (oldestKey !== undefined) this.latestGrappleSeqByGrappler.delete(oldestKey);
+        }
+        authMap.set(ev.grapplerId, {
+          seq: ev.seq,
+          tick: ev.tick,
+          action: "connect",
+          targetId: ev.targetId,
+          appliedAtMs: performance.now(),
+        });
+        if (authMap.size > 128) {
+          const oldestKey = authMap.keys().next().value;
+          if (oldestKey !== undefined) authMap.delete(oldestKey);
+        }
+        recordProcessed(ev.eventId);
+      } else if (ev.action === "disconnect") {
+        if (grappler) {
+          (grappler as any)._serverClearedGrappleThisTick = true;
+          (grappler as any)._grappleAttachedAtMs = 0;
+          GrappleCapability.releaseGrapple(grappler);
+        }
+        if (target && (target as any).grappledBy && matchesEntityRef((target as any).grappledBy, ev.grapplerId, grappler)) {
+          (target as any).grappledBy = null;
+        }
+        // Defensive sweep so no orphaned tether remains on any entity
+        for (const ent of [...this.gameLoop.allCharacters, ...this.gameLoop.objects]) {
+          if ((ent as any).grappledBy && matchesEntityRef((ent as any).grappledBy, ev.grapplerId, grappler)) {
+            (ent as any).grappledBy = null;
+          }
+        }
+        this.latestGrappleSeqByGrappler.set(ev.grapplerId, ev.seq);
+        if (this.latestGrappleSeqByGrappler.size > 128) {
+          const oldestKey = this.latestGrappleSeqByGrappler.keys().next().value;
+          if (oldestKey !== undefined) this.latestGrappleSeqByGrappler.delete(oldestKey);
+        }
+        authMap.set(ev.grapplerId, {
+          seq: ev.seq,
+          tick: ev.tick,
+          action: "disconnect",
+          targetId: ev.targetId,
+          appliedAtMs: performance.now(),
+        });
+        if (authMap.size > 128) {
+          const oldestKey = authMap.keys().next().value;
+          if (oldestKey !== undefined) authMap.delete(oldestKey);
+        }
+        recordProcessed(ev.eventId);
       }
     }
   }
 
   private handleSnapshotReceived(snapshot: GhostSnapshot): void {
     if (!this.gameLoop) return;
-
-    // Process authoritative server death & respawn events
-    if (snapshot.deathRespawnEvents && Array.isArray(snapshot.deathRespawnEvents)) {
-      for (const ev of snapshot.deathRespawnEvents) {
-        // Robust match for local character, serverCharId, playerId, or dummy
-        let targetChar = this.gameLoop.allCharacters.find(
-          (c) => c.id === ev.targetEntityId ||
-                 c.serverCharId === ev.targetEntityId ||
-                 c.playerId === ev.targetEntityId ||
-                 (c.isDummy && ev.targetEntityId === "dummy-1")
-        ) || Array.from(this.gameLoop.players.values()).find(
-          (p) => p.character.serverCharId === ev.targetEntityId ||
-                 p.id === ev.targetEntityId ||
-                 p.character.id === ev.targetEntityId ||
-                 p.character.playerId === ev.targetEntityId
-        )?.character;
-
-        if (!targetChar && this.gameLoop.primaryCharacter) {
-          targetChar = this.gameLoop.primaryCharacter;
-        }
-
-        if (targetChar) {
-          console.log(`💀 [OnlineSession] Processing authoritative death & respawn for ${targetChar.id || targetChar.name} to (${ev.respawnX}, ${ev.respawnY}, ${ev.respawnZ})`);
-          targetChar.dieAndRespawn(this.gameLoop.arena, {
-            x: ev.respawnX,
-            y: ev.respawnY,
-            z: ev.respawnZ
-          });
-          if (this.gameLoop.primaryCharacter && this.gameLoop.primaryCharacter !== targetChar) {
-            this.gameLoop.primaryCharacter.resetDynamicValues();
-          }
-          targetChar.velocity.x = 0;
-          targetChar.velocity.y = 0;
-          if (targetChar.hasVerticalVelocity) {
-            targetChar.verticalVelocity = 0;
-          }
-          targetChar.supportingSurfaceHeight = ev.respawnZ ?? 0;
-
-          if (targetChar.playerId) {
-            this.gameLoop.interpolator.clearEntity(targetChar.playerId);
-          }
-          if (targetChar.serverCharId) {
-            this.gameLoop.interpolator.clearEntity(targetChar.serverCharId);
-          }
-          this.gameLoop.interpolator.clearEntity(targetChar.id);
-          this.gameLoop.historyBuffer.clear();
-
-          // Now that client has snapped to the respawn position, queue the acknowledgment back to server
-          this.client.acknowledgeDeathRespawn(ev.eventId);
-        }
-      }
+    if (snapshot.seq > 0 && snapshot.seq <= this.lastAppliedSnapshotSeq) {
+      return;
     }
+    if (snapshot.seq > 0) {
+      this.lastAppliedSnapshotSeq = snapshot.seq;
+    }
+    (this.gameLoop as any)._currentSnapshotSeq = snapshot.seq;
+
+    // 0. Process authoritative server death & respawn events
+    LocalPlayerNetReconciler.processDeathRespawnEvents(
+      this.gameLoop,
+      this.client,
+      this.processedDeathRespawnEventIds,
+      snapshot.deathRespawnEvents
+    );
 
     // 1. Sync characters in playerManager
     if (Array.isArray(snapshot.characters)) {
@@ -557,300 +1150,76 @@ export class OnlineSessionManager {
         const isDummy = c.isDummy || c.role === "dummy" || c.id === "dummy-1" || c.controllerType === "none";
         const isLocal = c.id === this.client.clientId || (this.client.clientId !== null && c.id.startsWith(`${this.client.clientId}:`));
         if (isDummy) {
-          // Dummy character is an inert physical combat entity; sync position, velocity, and HP from server
-          const dummy = this.gameLoop.playerManager.dummyCharacters.find((d) => d.id === c.id || d.id === "dummy-1")
-            || this.gameLoop.allCharacters.find((ac) => ac.id === c.id || ac.id === "dummy-1");
-          if (dummy) {
-            if (c.currentHp !== undefined && dummy.healthModule) {
-              dummy.healthModule.currentHpProp.set(c.currentHp, dummy.properties);
-            }
-            if (c.maxHp !== undefined && dummy.healthModule) {
-              dummy.healthModule.maxHpProp.set(c.maxHp, dummy.properties);
-            }
-
-            // Sync physical coordinates and velocities
-            if (c.x !== undefined && c.y !== undefined) {
-              const dx = c.x - dummy.position.x;
-              const dy = c.y - dummy.position.y;
-              const dist = Math.hypot(dx, dy);
-              if (dist > 3.0) {
-                // Hard snap on large divergence
-                dummy.position.x = c.x;
-                dummy.position.y = c.y;
-                dummy.position.z = c.z ?? dummy.position.z;
-                dummy.velocity.x = c.vx ?? 0;
-                dummy.velocity.y = c.vy ?? 0;
-              } else if (dist > 0.02) {
-                // Smooth convergence blend
-                const blend = 0.35;
-                dummy.position.x += dx * blend;
-                dummy.position.y += dy * blend;
-                if (c.z !== undefined) {
-                  dummy.position.z += (c.z - dummy.position.z) * blend;
-                }
-                if (c.vx !== undefined) dummy.velocity.x += (c.vx - dummy.velocity.x) * blend;
-                if (c.vy !== undefined) dummy.velocity.y += (c.vy - dummy.velocity.y) * blend;
-              }
-              if (c.facingAngle !== undefined) {
-                dummy.facingAngle = c.facingAngle;
-              }
-            }
-          }
+          RemotePlayerNetReconciler.syncDummyCharacter(this.gameLoop, c);
         } else if (!isLocal) {
-          this.gameLoop.playerManager.syncRemoteCharacter(c);
-          const remChar = this.gameLoop.playerManager.remotePlayers.get(c.id);
-          if (remChar) {
-            if (c.name && remChar.name !== c.name) {
-              remChar.name = c.name;
-            }
-            if (c.controllerType) {
-              remChar.controllerType = c.controllerType;
-            }
-            if (c.isUsingItem !== undefined) {
-              remChar.isUsingItem = Boolean(c.isUsingItem);
-            }
-            if (c.currentHp !== undefined && remChar.healthModule) {
-              remChar.healthModule.currentHpProp.set(c.currentHp, remChar.properties);
-            }
-            if (c.maxHp !== undefined && remChar.healthModule) {
-              remChar.healthModule.maxHpProp.set(c.maxHp, remChar.properties);
-            }
-            // Remote character energy, stamina, and wattage are private to that client and not updated on remote entities
-            if (c.heldObjectId) {
-              const targetObj = this.gameLoop.objects.find((o) => o.id === c.heldObjectId);
-              if (targetObj) {
-                remChar.heldObject = targetObj;
-                targetObj.isHeld = true;
-                targetObj.heldBy = remChar;
-              }
-            }
-          }
+          RemotePlayerNetReconciler.syncRemoteCharacterState(this.gameLoop, c);
         } else {
-          // Local client character! Ensure authoritative server-assigned color, number, name and HP are preserved
-          const localPlayerId = c.id.includes(":") ? c.id.split(":")[1] : "keyboard";
-          const p = this.gameLoop.players.get(localPlayerId);
-          const localChar = p?.character || (localPlayerId === "keyboard" ? (this.gameLoop.players.get("keyboard")?.character || this.gameLoop.playerManager.baseCharacter) : null);
-          if (localChar) {
-            // Local client trusts its own predicted health, energy, and stamina, but softly reconciles if server diverges
-            if (c.currentHp !== undefined && localChar.healthModule) {
-              const curHp = localChar.healthModule.getCurrentHp(localChar.properties);
-              if (Math.abs(curHp - c.currentHp) > 15.0) {
-                const wasDeadOrZero = curHp <= 0.0001;
-                localChar.healthModule.currentHpProp.set(c.currentHp, localChar.properties);
-                // If server restored HP from 0 (respawn occurred), reset energy and stamina
-                if (wasDeadOrZero && c.currentHp > 10.0) {
-                  localChar.resetDynamicValues();
-                }
-              }
-            }
-            if (c.maxHp !== undefined && localChar.healthModule) {
-              localChar.healthModule.maxHpProp.set(c.maxHp, localChar.properties);
-            }
-            if (c.currentEnergyJoules !== undefined && localChar.energyPool) {
-              const curEnergy = localChar.energyPool.getCurrentEnergy(localChar.properties);
-              const isActivelyEating = Boolean(localChar.isUsingItem && localChar.canConsumeHeldObject());
-              // If actively eating locally, the server's snapshots are delayed by network RTT.
-              // Never roll back local energy to a lower trailing value while eating.
-              if (isActivelyEating) {
-                if (c.currentEnergyJoules > curEnergy) {
-                  localChar.energyPool.currentEnergyProp.literalValue = c.currentEnergyJoules;
-                }
-              } else if (Math.abs(curEnergy - c.currentEnergyJoules) > 1200.0) {
-                localChar.energyPool.currentEnergyProp.literalValue = c.currentEnergyJoules;
-              }
-            }
-            const mainBus = localChar.getEnergyBus("bus_main") || localChar.energyBusses.values().next().value;
-            if (mainBus && c.currentStaminaSeconds !== undefined) {
-              const curStam = mainBus.getCurrentStamina(localChar.properties);
-              if (Math.abs(curStam - c.currentStaminaSeconds) > 2.0) {
-                mainBus.currentStaminaProp.literalValue = c.currentStaminaSeconds;
-              }
-            }
-            const authoritativeColor = c.playerColor || c.color || (p ? p.color : this.client.assignedColor);
-            if (authoritativeColor && (localChar.color !== authoritativeColor || localChar.playerColor !== authoritativeColor)) {
-              localChar.color = authoritativeColor;
-              localChar.playerColor = authoritativeColor;
-              if (p) p.color = authoritativeColor;
-            }
-            if (c.playerNumber !== undefined && localChar.playerNumber !== c.playerNumber) {
-              localChar.playerNumber = c.playerNumber;
-              if (p) p.playerNumber = c.playerNumber;
-            }
-            if (!localChar.hasCustomName) {
-              const authoritativeName = c.name || `Player ${localChar.playerNumber || 1}`;
-              localChar.name = authoritativeName;
-              if (p) p.name = authoritativeName;
-            }
-          }
+          LocalPlayerNetReconciler.reconcileLocalCharacterStats(this.gameLoop, this.client, c);
         }
       }
 
       // Remove disconnected remote players
-      for (const remId of this.gameLoop.playerManager.remotePlayers.keys()) {
-        if (!activeCharIds.has(remId)) {
-          this.gameLoop.playerManager.removeRemoteCharacter(remId);
-          this.gameLoop.interpolator.clearEntity(remId);
-          for (const obj of this.gameLoop.objects) {
-            if (obj.heldBy && (obj.heldBy as any).playerId === remId) {
-              obj.isHeld = false;
-              obj.heldBy = null;
-              obj.wakeUp();
-            }
-          }
-        }
-      }
+      RemotePlayerNetReconciler.pruneDisconnectedRemotePlayers(this.gameLoop, activeCharIds);
 
       // Update Roster chips UI
       this.updateRosterUI(snapshot.characters);
     }
 
+    OnlineHudController.updateLeaderboardUI(this.dom, this.client, this.gameLoop, snapshot.leaderboard);
+
     // 2. Push snapshot samples to RemoteEntityInterpolator
-    const samples: any[] = [];
     const ghostChars = (snapshot.characters && snapshot.characters.length > 0)
       ? snapshot.characters
       : (snapshot.character ? [snapshot.character] : []);
+    RemotePlayerNetReconciler.pushInterpolatorSamples(this.gameLoop, this.client, snapshot, ghostChars);
 
-    for (const gc of ghostChars) {
-      samples.push({
-        id: gc.id,
-        x: gc.x,
-        y: gc.y,
-        z: gc.z,
-        vx: gc.vx,
-        vy: gc.vy,
-        vz: gc.vz || 0,
-        facingAngle: gc.facingAngle ?? 0,
-        isClimbing: gc.isClimbing,
-        isAboveWalls: gc.isAboveWalls,
-        isGrounded: gc.isGrounded,
-        surfaceZ: gc.surfaceZ,
-        heldObjectId: gc.heldObjectId || (gc.isHolding ? "held" : null),
-        heldBy: gc.heldBy,
-        color: gc.color,
-        radius: gc.radius,
-      });
-    }
-
-    // Dynamic latency-adaptive interpolation delay:
-    // If the player has high ping, adapt interpDelayMs so buffered snapshots never starve into extrapolation stalls.
-    if (this.client.pingMs > 0) {
-      this.gameLoop.interpolator.interpDelayMs = Math.max(60, Math.min(250, Math.round(this.client.pingMs * 0.75)));
-    }
-
-    this.gameLoop.interpolator.pushSnapshot(snapshot.seq, samples, performance.now());
-
-    // 2b. Synchronize external server pushes & impulses on local characters
-    const allLocalChars: Array<{ char: Character; serverId: string }> = [];
-    if (this.gameLoop.playerManager) {
-      for (const p of this.gameLoop.playerManager.players.values()) {
-        const sid = p.character.serverCharId || (p.id === "keyboard" ? (this.client.clientId || "keyboard") : `${this.client.clientId}:${p.id}`);
-        allLocalChars.push({ char: p.character, serverId: sid });
-      }
-    }
-    if (allLocalChars.length === 0 && this.gameLoop.primaryCharacter) {
-      const localChar = this.gameLoop.primaryCharacter;
-      const localServerId = localChar.serverCharId || this.client.clientId || "keyboard";
-      allLocalChars.push({ char: localChar, serverId: localServerId });
-    }
-
-    for (const { char: localChar, serverId: localServerId } of allLocalChars) {
-      const myServerState = ghostChars.find((gc) => gc.id === localServerId);
-      if (myServerState) {
-        // Local character position is dictated authoritatively by local simulation.
-        // We do NOT pull or blend the local player's position toward the delayed server ghost,
-        // which completely eliminates position fighting and join oscillations.
-        // Only adopt extreme server teleports (> 8.0u) if needed.
-        const dx = myServerState.x - localChar.position.x;
-        const dy = myServerState.y - localChar.position.y;
-        const dist = Math.hypot(dx, dy);
-
-        // If server reports significant displacement (e.g. external tackle / push / hit by thrown rock):
-        if (dist > 0.06) {
-          const blend = dist > 2.0 ? 1.0 : 0.35;
-          localChar.position.x += dx * blend;
-          localChar.position.y += dy * blend;
-          if (Math.hypot(myServerState.vx, myServerState.vy) > Math.hypot(localChar.velocity.x, localChar.velocity.y)) {
-            localChar.velocity.x += (myServerState.vx - localChar.velocity.x) * blend;
-            localChar.velocity.y += (myServerState.vy - localChar.velocity.y) * blend;
-          }
-        }
-      }
-    }
+    // 2b. Synchronize external server pushes & impulses on local characters (chronological tick-matched)
+    const ackedClientTicks = (snapshot as any).lastProcessedInputTick as Record<string, number> | undefined;
+    LocalPlayerNetReconciler.reconcileLocalCharacterPushes(this.gameLoop, this.client, ghostChars, ackedClientTicks);
 
     // 3. Process Authoritative Object Deletion Events (e.g. food/apple depleted)
-    if (Array.isArray(snapshot.objectDeletionEvents) && snapshot.objectDeletionEvents.length > 0) {
-      for (const del of snapshot.objectDeletionEvents) {
-        const objId = del.objectId;
-        this.gameLoop.deletedConsumableIds.add(objId);
-
-        // Acknowledge priority deletion event back to server
-        this.client.unacknowledgedObjectDeletionAcks.add(del.eventId);
-
-        // Unconditionally delete object from gameLoop and arena
-        const idx = this.gameLoop.objects.findIndex((o) => o.id === objId);
-        if (idx !== -1) {
-          const targetObj = this.gameLoop.objects[idx];
-          if (targetObj.heldBy && (targetObj.heldBy as Character).heldObject === targetObj) {
-            (targetObj.heldBy as Character).heldObject = null;
-          }
-          targetObj.isHeld = false;
-          targetObj.heldBy = null;
-          this.gameLoop.objects.splice(idx, 1);
-        }
-        for (const p of this.gameLoop.players.values()) {
-          if (p.character.heldObject && p.character.heldObject.id === objId) {
-            p.character.heldObject = null;
-          }
-        }
-        for (const c of this.gameLoop.allCharacters) {
-          if (c.heldObject && c.heldObject.id === objId) {
-            c.heldObject = null;
-          }
-        }
-        if (Array.isArray((this.gameLoop.arena as any).entities)) {
-          const eIdx = (this.gameLoop.arena as any).entities.findIndex((e: any) => e.id === objId);
-          if (eIdx !== -1) {
-            (this.gameLoop.arena as any).entities.splice(eIdx, 1);
-          }
-        }
-      }
-    }
+    ConsumableNetReconciler.processObjectDeletionEvents(
+      this.gameLoop,
+      this.client,
+      snapshot.objectDeletionEvents
+    );
 
     // 4. Sync authoritative freebody objects
     if (Array.isArray(snapshot.objects)) {
-      this.gameLoop.syncAuthoritativeObjects(snapshot.objects, this.client.clientId || undefined, snapshot.seq);
+      this.gameLoop.syncAuthoritativeObjects(
+        snapshot.objects,
+        this.client.clientId || undefined,
+        snapshot.seq,
+        this.client.pingMs || 0,
+        ackedClientTicks
+      );
     }
+
+    // 4b. Spawn replicated ballistic bullets fired by remote players
+    if (Array.isArray(snapshot.bulletShotEvents) && snapshot.bulletShotEvents.length > 0) {
+      const localPlayers = Array.from(this.gameLoop.players.values());
+      const bm = BulletManager.getInstance();
+      for (const ev of snapshot.bulletShotEvents) {
+        if (this.processedBulletIds.has(ev.bulletId)) continue;
+        this.processedBulletIds.add(ev.bulletId);
+        if (this.processedBulletIds.size > 600) {
+          const oldest = this.processedBulletIds.values().next().value;
+          if (oldest) this.processedBulletIds.delete(oldest);
+        }
+        const isLocalShooter =
+          (this.client.clientId !== null && (ev.shooterId === this.client.clientId || ev.shooterId.startsWith(`${this.client.clientId}:`))) ||
+          localPlayers.some((p) => p.id === ev.shooterId || p.character.id === ev.shooterId || p.character.playerId === ev.shooterId || p.character.serverCharId === ev.shooterId);
+        if (!isLocalShooter) {
+          bm.spawnReplicatedBullet(ev, true);
+        }
+      }
+    }
+
+    // 5. Ensure physics & telemetry continue stepping at 60Hz via WebSocket I/O even if window is unfocused or minimized
+    this.gameLoop.stepIfBackgrounded(performance.now());
   }
 
   private updateRosterUI(characters: any[]): void {
-    if (!this.dom.rosterList || !this.gameLoop) return;
-    this.dom.rosterList.innerHTML = "";
-
-    for (const c of characters) {
-      if (c.isDummy || c.role === "dummy" || c.id === "dummy-1" || c.controllerType === "none") {
-        continue;
-      }
-      const isMe = c.id === this.client.clientId || (this.client.clientId !== null && c.id.startsWith(`${this.client.clientId}:`));
-      const chipColor = c.playerColor || c.color || (isMe ? this.client.assignedColor : '#38bdf8') || '#38bdf8';
-      const chip = document.createElement("div");
-      chip.style.cssText = `display: flex; align-items: center; gap: 6px; background: rgba(15, 23, 42, 0.85); border: 1px solid ${isMe ? `${chipColor}bb` : 'rgba(148, 163, 184, 0.25)'}; padding: 3px 8px; border-radius: 999px; font-size: 0.76rem; font-weight: 600;`;
-
-      let displayName = c.name || `Player ${c.playerNumber || 1}`;
-      if (isMe) {
-        const localPlayerId = c.id.includes(":") ? c.id.split(":")[1] : "keyboard";
-        const p = this.gameLoop.players.get(localPlayerId);
-        const localChar = p?.character || (localPlayerId === "keyboard" ? (this.gameLoop.players.get("keyboard")?.character || this.gameLoop.playerManager.baseCharacter) : null);
-        if (localChar?.hasCustomName && localChar?.name) {
-          displayName = localChar.name;
-        } else if (localPlayerId === "keyboard" && this.client.hasCustomName && this.client.playerName) {
-          displayName = this.client.playerName;
-        }
-      }
-      chip.innerHTML = `
-        <span style="width: 8px; height: 8px; border-radius: 50%; background: ${chipColor}; box-shadow: 0 0 6px ${chipColor};"></span>
-        <span style="color: ${isMe ? chipColor : '#f1f5f9'}; font-weight: ${isMe ? '700' : '600'};">${displayName} ${isMe ? '(You)' : ''}</span>
-      `;
-      this.dom.rosterList.appendChild(chip);
-    }
+    OnlineHudController.updateRosterUI(this.dom, this.client, this.gameLoop, characters);
   }
 }

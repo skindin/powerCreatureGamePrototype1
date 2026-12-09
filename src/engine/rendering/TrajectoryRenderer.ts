@@ -3,6 +3,7 @@ import { Vector2D } from "../GameObject.js";
 import { Character } from "../../character/Character.js";
 import { TrajectoryCalculation, TrajectoryPoint } from "../../character/ThrowModule.js";
 import { ViewSettings } from "../Renderer.js";
+import { VomitCapability } from "../../character/capabilities/VomitCapability.js";
 
 /**
  * TrajectoryRenderer
@@ -18,11 +19,33 @@ export class TrajectoryRenderer {
   }
 
   /**
+   * Resolves maximum launch speed for trajectory calculations across both
+   * physical object throws and projectile vomit (Throw Up).
+   */
+  public static getMaxLaunchSpeed(char: Character, traj?: TrajectoryCalculation): number {
+    if (traj && (traj as any).maxSpeed) {
+      return (traj as any).maxSpeed;
+    }
+    if (char.heldObject && char.throwModule) {
+      return char.throwModule.calculateMaxLaunchSpeed(char, char.heldObject);
+    }
+    if (char.vomitModule && char.vomitModule.enabled) {
+      const stats = VomitCapability.computeProspectiveGlobStats(char);
+      if (stats) return stats.launchSpeed;
+      return char.vomitModule.getLaunchSpeed(char.properties);
+    }
+    if (char.throwModule) {
+      return char.throwModule.calculateMaxLaunchSpeed(char, null);
+    }
+    return 28.0;
+  }
+
+  /**
    * Computes the parametric arc ratio [0.0, 1.0] corresponding to the most energy-efficient
    * ballistic throw trajectory (minimum kinetic work / launch speed required to reach the target).
    */
   public static computeOptimalRatio(char: Character, arena: Arena, traj: TrajectoryCalculation): number {
-    if (!char.throwModule || !traj.launchPos || !traj.landPoint) return 0.0;
+    if (!traj.launchPos || !traj.landPoint) return 0.0;
     const startX = traj.launchPos.x;
     const startY = traj.launchPos.y;
     const startZ = traj.launchPos.z;
@@ -36,7 +59,7 @@ export class TrajectoryRenderer {
     const deltaZ = targetZ - startZ;
     const g = arena.gravity || 9.81;
 
-    const maxSpeed = char.throwModule.calculateMaxLaunchSpeed(char, char.heldObject);
+    const maxSpeed = TrajectoryRenderer.getMaxLaunchSpeed(char, traj);
     const aCoeff = 0.25 * g * g;
     const bCoeffMax = -(maxSpeed * maxSpeed - g * deltaZ);
     const cCoeff = dist * dist + deltaZ * deltaZ;
@@ -82,7 +105,7 @@ export class TrajectoryRenderer {
     optRatio: number;
     effScreenY: number;
   } | null {
-    if (!char.throwModule || !traj.launchPos || !traj.landPoint) return null;
+    if (!traj.launchPos || !traj.landPoint) return null;
 
     const startX = traj.launchPos.x;
     const startY = traj.launchPos.y;
@@ -96,7 +119,7 @@ export class TrajectoryRenderer {
 
     const deltaZ = targetZ - startZ;
     const g = arena.gravity || 9.81;
-    const maxSpeed = char.throwModule.calculateMaxLaunchSpeed(char, char.heldObject);
+    const maxSpeed = TrajectoryRenderer.getMaxLaunchSpeed(char, traj);
 
     const aCoeff = 0.25 * g * g;
     const bCoeffMax = -(maxSpeed * maxSpeed - g * deltaZ);
@@ -271,20 +294,91 @@ export class TrajectoryRenderer {
       }
     };
 
-    // Render ghost preview arcs for the flattest and steepest reachable curves only when holding right-click
-    const isLockHeld = Boolean(traj.lockedTargetPos);
+    // Render ghost preview arcs for the flattest and steepest reachable curves when locked or user has adjusted arc ratio
+    // When aiming wall clear or static hold-and-release, do not draw min and max curves: only the active arc and straight sightline
+    const isWallClearAim = Boolean(
+      character?.isAimingWallClear ||
+      character?.isHoldingThrowRelease ||
+      (character as any)?.isAimingVomitWallClear ||
+      (character as any)?.isHoldingVomitRelease
+    );
+    const isTriggerPull = Boolean(
+      character?.isTriggerPullThrowing ||
+      (character as any)?.isTriggerPullVomiting ||
+      (traj as any)?.isTriggerPull
+    );
+    const isCharging = Boolean(
+      character?.isChargingThrow ||
+      character?.isChargingShove ||
+      (character as any)?.isChargingVomit
+    );
+    const hasUserSetArc = Boolean(
+      character?.hasUserSetArcRatio ||
+      character?.throwModule?.hasUserSetArcRatio ||
+      traj.lockedTargetPos ||
+      isTriggerPull ||
+      isCharging
+    );
+    const isLockHeld = hasUserSetArc && !isWallClearAim;
     let isSnapped = false;
     if (isLockHeld) {
-      if (traj.flattestPoints && traj.flattestPoints.length >= 2) {
-        drawDottedArc(traj.flattestPoints, colorGhostOpaque, colorGhostTransparent, true);
-      }
-      if (traj.steepestPoints && traj.steepestPoints.length >= 2) {
-        drawDottedArc(traj.steepestPoints, colorGhostOpaque, colorGhostTransparent, true);
+      const chargingTowards = character?.throwChargingTowards || (traj as any)?.chargingTowards;
+
+      if (isTriggerPull) {
+        // Trigger setting for throw / vomit:
+        // - max traj should only show when there's a wall in the way
+        // - min traj should only show when there isn't
+        // - faded traj with the trajectory of the most efficient trajectory should show
+        const hasWallInWay = Boolean(
+          (traj as any)?.flattestBlocked ||
+          traj.isBlockedByWall ||
+          traj.flattestPoints?.some((pt) => pt.collidesWall)
+        );
+
+        if (hasWallInWay && traj.steepestPoints && traj.steepestPoints.length >= 2) {
+          drawDottedArc(traj.steepestPoints, colorGhostOpaque, colorGhostTransparent, true);
+        }
+        if (!hasWallInWay && traj.flattestPoints && traj.flattestPoints.length >= 2) {
+          drawDottedArc(traj.flattestPoints, colorGhostOpaque, colorGhostTransparent, true);
+        }
+
+        const optPoints = (traj as any)?.optimalTrajectoryPoints;
+        if (optPoints && optPoints.length >= 2) {
+          const alreadyDrawn = hasWallInWay ? (optPoints === traj.steepestPoints) : (optPoints === traj.flattestPoints);
+          if (!alreadyDrawn) {
+            drawDottedArc(optPoints, colorGhostOpaque, colorGhostTransparent, true);
+          }
+        }
+      } else {
+        // Standard arc modulation / charging:
+        // When charging towards flattest arc -> strictly show ONLY flattest arc (never show steepest)
+        // When charging towards highest arc -> strictly show ONLY steepest arc (never show flattest)
+        const showFlattest = isCharging
+          ? chargingTowards === "flattest"
+          : (chargingTowards === "flattest" || !chargingTowards);
+        const showSteepest = isCharging
+          ? chargingTowards === "steepest"
+          : (chargingTowards === "steepest");
+
+        if (showFlattest && traj.flattestPoints && traj.flattestPoints.length >= 2) {
+          drawDottedArc(traj.flattestPoints, colorGhostOpaque, colorGhostTransparent, true);
+        }
+        if (showSteepest && traj.steepestPoints && traj.steepestPoints.length >= 2) {
+          drawDottedArc(traj.steepestPoints, colorGhostOpaque, colorGhostTransparent, true);
+        }
       }
 
-      // Trajectory Modulation Guide Rail (when holding right-click):
-      // Dotted vertical rail at the 2D average position with optimal detent notch and clamped slider pip
-      const rail = character ? TrajectoryRenderer.calculateMidpointRail(character, arena, traj, ppu, hoverScale) : null;
+      // Trajectory Modulation Guide Rail:
+      // Dotted vertical rail at the 2D average position with optimal detent notch (green dot) and clamped slider pip (white dot).
+      // Strictly hidden when using analog trigger pull, charging over time, aiming wall clear, or projectile vomit
+      const isVomitAim = Boolean(
+        character?.isVomitAiming ||
+        (character as any)?.isChargingVomit ||
+        (character as any)?.isHoldingVomitRelease
+      );
+      const rail = (character && !isWallClearAim && !isTriggerPull && !isCharging && !isVomitAim)
+        ? TrajectoryRenderer.calculateMidpointRail(character, arena, traj, ppu, hoverScale)
+        : null;
       if (rail) {
         const { midScreenX, lowScreenY, highScreenY, lineDy, lineLen, effScreenY } = rail;
 
@@ -313,10 +407,10 @@ export class TrajectoryRenderer {
 
         // 2. Optimal Detent Point (least energy trajectory pip on the rail) and active slider pip
         if (lineLen > 2) {
-          const curRatio = character?.throwModule?.savedArcRatio ?? 0.0;
+          const curRatio = character?.savedArcRatio ?? character?.throwModule?.savedArcRatio ?? (traj as any)?.savedArcRatio ?? 0.0;
           ctx.setLineDash([]);
 
-          // Visual marker pip left behind at the most energy-efficient trajectory point
+          // Visual marker pip left behind at the most energy-efficient trajectory point (green dot)
           ctx.beginPath();
           ctx.arc(midScreenX, effScreenY, 3.5, 0, Math.PI * 2);
           ctx.fillStyle = "#22c55e";
@@ -325,7 +419,7 @@ export class TrajectoryRenderer {
           ctx.fill();
           ctx.shadowBlur = 0;
 
-          // Active slider pip at user's current trajectory height (smoothly slides without snapping)
+          // Active slider pip at user's current trajectory height (smoothly slides without snapping) (white dot)
           const projX = midScreenX;
           const projY = lowScreenY + curRatio * lineDy;
 
@@ -345,46 +439,41 @@ export class TrajectoryRenderer {
     // Render active trajectory arc
     drawDottedArc(points, colorOpaque, colorTransparent, false);
 
-    // STRAIGHT DOTTED SIGHTLINE from held object release position to target land position:
-    // Truncated at the end of the arc (landPoint) rather than following unbounded mouse cursor.
+    // Direct ground sightline from the object's ground position to the target's ground position:
     // Dots share the exact same sizing and layer transparency as the corresponding points along the arc.
-    if (traj.launchPos && traj.landPoint) {
+    if (traj.launchPos && traj.landPoint && !(traj as any).isGroundShove) {
       const startX = traj.launchPos.x;
       const startY = traj.launchPos.y;
-      const startZ = traj.launchPos.z;
       const endX = traj.landPoint.x;
       const endY = traj.landPoint.y;
-      const endZ = traj.landPoint.z ?? (traj.targetSurfaceHeight ?? 0);
 
       const lineDx = endX - startX;
       const lineDy = endY - startY;
-      const lineDz = endZ - startZ;
-      const lineDist3D = Math.hypot(lineDx, lineDy, lineDz);
+      const lineDist2D = Math.hypot(lineDx, lineDy);
 
-      if (lineDist3D > 0.3) {
+      if (lineDist2D > 0.3) {
         const straightDotSpacing = base3DSpacing * 1.05;
-        const totalStraightDots = Math.floor(lineDist3D / straightDotSpacing);
+        const totalStraightDots = Math.floor(lineDist2D / straightDotSpacing);
 
         for (let d = 1; d <= totalStraightDots; d++) {
           const frac = d / (totalStraightDots + 1);
           const ptX = startX + lineDx * frac;
           const ptY = startY + lineDy * frac;
-          const ptZ = startZ + lineDz * frac;
 
           const ptScreenX = ptX * ppu;
-          const ptScreenY = (ptY - ptZ * hoverScale) * ppu;
+          const ptScreenY = ptY * ppu;
 
           // Sample corresponding arc flight altitude at this fraction
           const flightT = frac * (traj.flightTime ?? 1.0);
           const arcZ = traj.launchVel
             ? Math.max(0, traj.launchPos.z + traj.launchVel.vz * flightT - 0.5 * arena.gravity * flightT * flightT)
-            : ptZ;
+            : 0;
 
-          // Transparent where the arc is above Layer 1, opaque where within Layer 1
+          // Transparent where above Layer 1, opaque within Layer 1
           const isLayer2 = arcZ >= layer2Threshold;
           ctx.fillStyle = isLayer2 ? colorTransparent : colorOpaque;
 
-          // Same dot sizing equation as the arc dots
+          // Dots match the exact same size as the arc line
           const altRatio = Math.max(0, arcZ) / Math.max(0.1, arena.wallHeight);
           const straightRadius = useBigger ? (baseRadius * (1.0 + altRatio * 0.75)) : baseRadius;
 
@@ -529,21 +618,33 @@ export class TrajectoryRenderer {
       finalHitX = landX;
       finalGroundY = landY;
 
-      ctx.save();
-      ctx.strokeStyle = "#22c55e";
-      ctx.fillStyle = "rgba(34, 197, 94, 0.25)";
-      ctx.lineWidth = 2.2;
-      ctx.setLineDash([]);
-      drawColliderFootprint(landX, landY);
-      ctx.fill();
-      ctx.stroke();
+      // Do not draw landing footprint if it overlaps the thrower character (e.g. held position or proximity cancel zone)
+      const distToChar = character
+        ? Math.hypot(traj.landPoint.x - character.position.x, traj.landPoint.y - character.position.y)
+        : Infinity;
+      const minDrawDist = (traj as any).isGroundShove
+        ? 0.05
+        : (character
+          ? (character.colliderRadius ?? 0.35) + (traj.colliderRadius ?? 0.26) + 0.15
+          : 0);
 
-      // Central pinpoint dot
-      ctx.beginPath();
-      ctx.arc(landX, landY, Math.min(4, targetRadius * 0.22), 0, Math.PI * 2);
-      ctx.fillStyle = "#22c55e";
-      ctx.fill();
-      ctx.restore();
+      if (distToChar >= minDrawDist) {
+        ctx.save();
+        ctx.strokeStyle = "#22c55e";
+        ctx.fillStyle = "rgba(34, 197, 94, 0.25)";
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([]);
+        drawColliderFootprint(landX, landY);
+        ctx.fill();
+        ctx.stroke();
+
+        // Central pinpoint dot
+        ctx.beginPath();
+        ctx.arc(landX, landY, Math.min(4, targetRadius * 0.22), 0, Math.PI * 2);
+        ctx.fillStyle = "#22c55e";
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
     // Aim Cursor & Target Reticle:
@@ -573,7 +674,23 @@ export class TrajectoryRenderer {
 
       // ALWAYS draw the player's aim reticle at the exact cursor position!
       const reticleColor = (isLocked && isSnapped) ? "#22c55e" : playerHex;
-      this.drawAimReticle(cursorX, cursorY, reticleColor, isLocked);
+      const isRawMode = Boolean(character && (character as any).effectiveAimInputMode === "rawVector");
+      if (isRawMode && character) {
+        const originEnt = (
+          character.telekineticTarget &&
+          character.isTelekineticObjectControl &&
+          !character.heldObject &&
+          !character.grappledTarget
+        ) ? character.telekineticTarget : character;
+        const hoverScale = (viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both")
+          ? viewSettings.visualAltitudeScale : 0;
+        const originScreenX = originEnt.position.x * ppu;
+        const originScreenY = (originEnt.position.y - (originEnt.position.z ?? 0) * hoverScale) * ppu;
+        const originPad = Math.max(14, (originEnt.colliderRadius || 0.35) * ppu + 6);
+        this.drawAimReticle(cursorX, cursorY, reticleColor, isLocked, "rawVector", originScreenX, originScreenY, originPad);
+      } else {
+        this.drawAimReticle(cursorX, cursorY, reticleColor, isLocked, "cursor");
+      }
     }
 
     ctx.restore();
@@ -582,9 +699,130 @@ export class TrajectoryRenderer {
   /**
    * Draws a precision aim reticle / crosshair at the cursor position
    */
-  public drawAimReticle(screenX: number, screenY: number, color = "#ffffff", isLocked = false): void {
+  public drawAimReticle(
+    screenX: number,
+    screenY: number,
+    color = "#ffffff",
+    isLocked = false,
+    aimMode: "cursor" | "rawVector" = "cursor",
+    originScreenX?: number,
+    originScreenY?: number,
+    originPaddingPx: number = 18
+  ): void {
     const ctx = this.ctx;
     ctx.save();
+
+    if (aimMode === "rawVector") {
+      const hasOrigin = originScreenX !== undefined && originScreenY !== undefined;
+      const dx = hasOrigin ? (screenX - originScreenX!) : 1;
+      const dy = hasOrigin ? (screenY - originScreenY!) : 0;
+      const dist = hasOrigin ? Math.hypot(dx, dy) : 0;
+      const angle = dist > 1 ? Math.atan2(dy, dx) : 0;
+
+      // Faint dotted tether from character / telekinetic origin to cursor
+      if (hasOrigin && dist > originPaddingPx + 14) {
+        const ux = dx / dist;
+        const uy = dy / dist;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(originScreenX! + ux * originPaddingPx, originScreenY! + uy * originPaddingPx);
+        ctx.lineTo(screenX - ux * 12, screenY - uy * 12);
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.32;
+        ctx.lineWidth = 1.6;
+        ctx.lineCap = "round";
+        ctx.setLineDash([2, 5]);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
+      ctx.shadowBlur = 4;
+
+      if (color === "#ef4444") {
+        // Cancel deadzone diamond with red X
+        const r = 8;
+        ctx.beginPath();
+        ctx.moveTo(screenX, screenY - r);
+        ctx.lineTo(screenX + r, screenY);
+        ctx.lineTo(screenX, screenY + r);
+        ctx.lineTo(screenX - r, screenY);
+        ctx.closePath();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(screenX - 4.5, screenY - 4.5);
+        ctx.lineTo(screenX + 4.5, screenY + 4.5);
+        ctx.moveTo(screenX + 4.5, screenY - 4.5);
+        ctx.lineTo(screenX - 4.5, screenY + 4.5);
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+      } else {
+        // Directional rotated diamond + outward vector chevron
+        ctx.save();
+        ctx.translate(screenX, screenY);
+        ctx.rotate(angle);
+
+        const r = isLocked ? 7.5 : 6;
+        ctx.beginPath();
+        ctx.moveTo(r, 0);
+        ctx.lineTo(0, r);
+        ctx.lineTo(-r, 0);
+        ctx.lineTo(0, -r);
+        ctx.closePath();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = isLocked ? 2.2 : 1.7;
+        ctx.stroke();
+
+        // Outward directional chevron arrowhead
+        const chevBack = isLocked ? 5 : 4.5;
+        const chevTip = isLocked ? 12 : 10.5;
+        const chevSpread = isLocked ? 5 : 4.5;
+        ctx.beginPath();
+        ctx.moveTo(chevBack, -chevSpread);
+        ctx.lineTo(chevTip, 0);
+        ctx.lineTo(chevBack, chevSpread);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = isLocked ? 2.4 : 1.9;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.stroke();
+
+        // Center pip
+        ctx.beginPath();
+        ctx.arc(0, 0, isLocked ? 2.3 : 1.9, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      if (isLocked) {
+        const bsz = 14;
+        const blen = 5;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(screenX - bsz + blen, screenY - bsz);
+        ctx.lineTo(screenX - bsz, screenY - bsz);
+        ctx.lineTo(screenX - bsz, screenY - bsz + blen);
+        ctx.moveTo(screenX + bsz - blen, screenY - bsz);
+        ctx.lineTo(screenX + bsz, screenY - bsz);
+        ctx.lineTo(screenX + bsz, screenY - bsz + blen);
+        ctx.moveTo(screenX - bsz + blen, screenY + bsz);
+        ctx.lineTo(screenX - bsz, screenY + bsz);
+        ctx.lineTo(screenX - bsz, screenY + bsz - blen);
+        ctx.moveTo(screenX + bsz - blen, screenY + bsz);
+        ctx.lineTo(screenX + bsz, screenY + bsz);
+        ctx.lineTo(screenX + bsz, screenY + bsz - blen);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+      return;
+    }
+
     ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
     ctx.shadowBlur = 4;
 
@@ -595,6 +833,16 @@ export class TrajectoryRenderer {
     ctx.strokeStyle = color;
     ctx.lineWidth = isLocked ? 2.4 : 1.8;
     ctx.stroke();
+
+    // Cancel icon inside circle when in throw cancel deadzone
+    if (color === "#ef4444") {
+      ctx.beginPath();
+      ctx.moveTo(screenX - 5, screenY - 5);
+      ctx.lineTo(screenX + 5, screenY + 5);
+      ctx.strokeStyle = "#ef4444";
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+    }
 
     // 4 Crosshair ticks extending outward
     const tickInner = reticleRadius + 2;
@@ -647,6 +895,170 @@ export class TrajectoryRenderer {
     ctx.arc(screenX, screenY, isLocked ? 2.5 : 2.0, 0, Math.PI * 2);
     ctx.fillStyle = color;
     ctx.fill();
+
+    ctx.restore();
+  }
+
+  /**
+   * Draws an offset threshold circle around the cursor while pushing the joystick:
+   * center is offset by the joystick's opposite value, and radius scales with the boost threshold.
+   */
+  public drawCursorBoostCircle(
+    screenX: number,
+    screenY: number,
+    stickX: number,
+    stickY: number,
+    threshold: number,
+    isBoosted: boolean,
+    color = "#ffffff"
+  ): void {
+    const ctx = this.ctx;
+    const scalePx = 44;
+    const centerX = screenX - stickX * scalePx;
+    const centerY = screenY - stickY * scalePx;
+    const radiusPx = Math.max(6, threshold * scalePx);
+
+    ctx.save();
+
+    // Subtle tether from offset neutral origin to current cursor
+    ctx.beginPath();
+    ctx.moveTo(centerX, centerY);
+    ctx.lineTo(screenX, screenY);
+    ctx.strokeStyle = isBoosted ? "rgba(56, 189, 248, 0.45)" : "rgba(255, 255, 255, 0.22)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Small neutral-origin dot at the offset circle center
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, 2.2, 0, Math.PI * 2);
+    ctx.fillStyle = isBoosted ? "rgba(56, 189, 248, 0.75)" : "rgba(255, 255, 255, 0.35)";
+    ctx.fill();
+
+    // Offset threshold circle
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, radiusPx, 0, Math.PI * 2);
+    if (isBoosted) {
+      ctx.shadowColor = "rgba(56, 189, 248, 0.7)";
+      ctx.shadowBlur = 8;
+      ctx.strokeStyle = "#38bdf8";
+      ctx.globalAlpha = 0.9;
+      ctx.lineWidth = 2.2;
+    } else {
+      ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
+      ctx.shadowBlur = 3;
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.48;
+      ctx.lineWidth = 1.6;
+    }
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
+   * Draws a ballistic bullet trajectory preview arc from the gun's hypothetical firing position
+   * to its predicted ground, wall, or entity impact point.
+   */
+  public drawGunTrajectory(
+    traj: TrajectoryCalculation,
+    ppu: number,
+    viewSettings: ViewSettings,
+    color = "#f59e0b"
+  ): void {
+    if (!traj.points || traj.points.length < 2) return;
+
+    const ctx = this.ctx;
+    const hoverScale =
+      viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both"
+        ? viewSettings.visualAltitudeScale
+        : 0;
+
+    const pts = traj.points;
+    const p0 = pts[0];
+    const endPt = pts[pts.length - 1];
+    const impactColor = traj.isBlockedByWall ? "#ef4444" : color;
+
+    ctx.save();
+
+    // 1. Subtle ground-plane shadow line under the bullet arc
+    if (hoverScale > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(p0.x * ppu, p0.y * ppu);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x * ppu, pts[i].y * ppu);
+      }
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.7)";
+      ctx.globalAlpha = 0.25;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([3, 4]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Main elevated 3D bullet trajectory arc (crisp dark backing + foreground stroke, zero shadowBlur)
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(p0.x * ppu, (p0.y - p0.z * hoverScale) * ppu);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i].x * ppu, (pts[i].y - pts[i].z * hoverScale) * ppu);
+    }
+    ctx.lineCap = "round";
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.65;
+    ctx.lineWidth = 1.9;
+    ctx.stroke();
+    ctx.restore();
+
+    // 3. Hypothetical muzzle origin ring
+    const startX = p0.x * ppu;
+    const startY = (p0.y - p0.z * hoverScale) * ppu;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(startX, startY, 3.2, 0, Math.PI * 2);
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.75;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+
+    // 4. Vertical drop line if impact occurs above ground (e.g., wall face/roof or entity)
+    const endX = endPt.x * ppu;
+    const endGroundY = endPt.y * ppu;
+    const endScreenY = (endPt.y - endPt.z * hoverScale) * ppu;
+    if (hoverScale > 0 && endPt.z > 0.05) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(endX, endScreenY);
+      ctx.lineTo(endX, endGroundY);
+      ctx.strokeStyle = impactColor;
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([2, 2]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 5. Predicted impact marker
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(endX, endScreenY, 4.5, 0, Math.PI * 2);
+    ctx.strokeStyle = impactColor;
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(endX, endScreenY, 2.0, 0, Math.PI * 2);
+    ctx.fillStyle = impactColor;
+    ctx.globalAlpha = 0.9;
+    ctx.fill();
+    ctx.restore();
 
     ctx.restore();
   }

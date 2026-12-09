@@ -2,6 +2,8 @@ import type { Arena } from "../Arena.js";
 import type { GameObject } from "../GameObject.js";
 import type { Character } from "../../character/Character.js";
 import type { ViewSettings } from "../Renderer.js";
+import { resolvePlayerDisplayName } from "../PlayerNamePolicy.js";
+import { prefabManager, resolveCharacterIcon } from "../prefab/PrefabManager.js";
 
 export class HudOverlayPass {
   /**
@@ -14,37 +16,49 @@ export class HudOverlayPass {
     ppu: number,
     viewSettings: ViewSettings,
     getAltitudeScale: (z: number, wallHeight: number) => number,
-    isRemote: boolean = false
+    isRemote: boolean = false,
+    effectivePos?: { x: number; y: number; z: number }
   ): void {
+    const posX = effectivePos ? effectivePos.x : char.position.x;
+    const posY = effectivePos ? effectivePos.y : char.position.y;
+    const posZ = effectivePos ? effectivePos.z : char.position.z;
+
     const useHover = viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both";
     const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;
     const useBigger = viewSettings.verticalVisuals === "bigger" || viewSettings.verticalVisuals === "both";
-    const altitudeScale = useBigger ? getAltitudeScale(char.position.z, arena.wallHeight) : 1.0;
+    const altitudeScale = useBigger ? getAltitudeScale(posZ, arena.wallHeight) : 1.0;
 
     const vx = char.visualOffset ? char.visualOffset.x : 0;
     const vy = char.visualOffset ? char.visualOffset.y : 0;
-    const x = (char.position.x - vx) * ppu;
-    const y = (char.position.y - vy - char.position.z * hoverScale) * ppu;
-    const r = char.colliderRadius * ppu * altitudeScale;
+    const x = (posX - vx) * ppu;
+    const y = (posY - vy - posZ * hoverScale) * ppu;
+    const effectiveSpriteRadius =
+      char.energyGrowthModule && char.energyGrowthModule.enabled
+        ? char.energyGrowthModule.scaleSprite
+          ? (char.visualSpriteRadius ?? char.colliderRadius)
+          : (char.energyGrowthModule.baseValues["colliderRadius"] ?? char.colliderRadius)
+        : char.colliderRadius;
+    const r = effectiveSpriteRadius * ppu * altitudeScale;
 
     ctx.save();
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
     if (char.playerId) {
-      let chosenName: string;
-      if (char.hasCustomName && char.name && char.name.trim().length > 0) {
-        chosenName = char.name.trim();
-      } else if (char.name && char.name.trim().length > 0 && !/^Player(\s+\d+)?$/i.test(char.name.trim()) && !/^Controller\s+#\d+$/i.test(char.name.trim())) {
-        chosenName = char.name.trim();
+      let badgeText: string;
+      if (char.isDummy) {
+        badgeText = char.name && char.name.trim().length > 0 ? char.name.trim() : "Sparring Dummy";
       } else {
-        chosenName = `Player ${char.playerNumber || 1}`;
+        const displayName = resolvePlayerDisplayName(char.name, char.playerNumber || 1, prefabManager);
+        const charIcon = resolveCharacterIcon(char, prefabManager);
+        badgeText = charIcon ? `${displayName} ${charIcon}` : displayName;
       }
-      const badgeText = isRemote ? `${chosenName} [REMOTE]` : chosenName;
-      ctx.font = isRemote ? "bold 9px monospace" : "bold 11px monospace";
+      ctx.font = isRemote
+        ? "bold 9px monospace, 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji'"
+        : "bold 11px monospace, 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji'";
       const textWidth = ctx.measureText(badgeText).width;
-      const pillW = textWidth + 10;
-      const pillH = isRemote ? 14 : 16;
+      const pillW = textWidth + 12;
+      const pillH = isRemote ? 15 : 17;
       const pillX = x - pillW / 2;
       const pillY = y - r - 16;
 
@@ -179,9 +193,9 @@ export class HudOverlayPass {
     ctx.save();
     // Translucent soft hazard zone on ground
     const gradient = ctx.createRadialGradient(px, py, rPixels * 0.2, px, py, rPixels);
-    gradient.addColorStop(0, "rgba(239, 68, 68, 0.18)");
-    gradient.addColorStop(0.7, "rgba(239, 68, 68, 0.10)");
-    gradient.addColorStop(1, "rgba(239, 68, 68, 0.0)");
+    gradient.addColorStop(0, "rgba(168, 85, 247, 0.20)");
+    gradient.addColorStop(0.7, "rgba(168, 85, 247, 0.10)");
+    gradient.addColorStop(1, "rgba(168, 85, 247, 0.0)");
 
     ctx.fillStyle = gradient;
     ctx.beginPath();
@@ -189,7 +203,7 @@ export class HudOverlayPass {
     ctx.fill();
 
     // Dashed outer boundary ring
-    ctx.strokeStyle = "rgba(239, 68, 68, 0.55)";
+    ctx.strokeStyle = "rgba(168, 85, 247, 0.65)";
     ctx.lineWidth = 1.5;
     ctx.setLineDash([6, 6]);
     ctx.beginPath();

@@ -32,7 +32,10 @@ export class ServerTelemetryBroadcaster {
     forPlayerId?: string,
     deathRespawnEvents?: import("../network/RelayClient.js").DeathRespawnEvent[],
     objectDeletionEvents?: import("../network/RelayClient.js").ObjectDeletionEvent[],
-    prefabManagerInstance?: PrefabManager
+    prefabManagerInstance?: PrefabManager,
+    bulletShotEvents?: import("../network/RelayClient.js").BulletShotEvent[],
+    grappleStateEvents?: import("../network/RelayClient.js").GrappleStateEvent[],
+    leaderboard?: import("../network/RelayClient.js").LeaderboardEntry[]
   ): GhostSnapshot {
     const primaryChar = charactersMap.get("keyboard") || allCharacters[0];
     const targetPId = forPlayerId || (primaryChar ? primaryChar.playerId : "keyboard");
@@ -56,10 +59,37 @@ export class ServerTelemetryBroadcaster {
       isClimbing: primaryChar ? primaryChar.isClimbing : false,
       isAboveWalls: primaryChar ? primaryChar.isAboveWalls : false,
       facingAngle: primaryChar ? Number(primaryChar.facingAngle.toFixed(4)) : 0,
+      prefabId: primaryChar?.prefabId ?? undefined,
+      isDying: primaryChar ? Boolean(primaryChar.isDying) : false,
+      spawnEpoch: primaryChar ? ((primaryChar as any).spawnEpoch ?? 0) : 0,
+      locomotionMode: primaryChar ? primaryChar.locomotionMode : undefined,
+      isActivelyFlying: primaryChar ? Boolean(primaryChar.flightModule?.isActivelyFlying) : false,
+      flightEnabled: primaryChar ? Boolean(primaryChar.flightModule?.enabled) : false,
+    };
+
+    const resolveCharRefId = (c: Character | null | undefined): string | null => {
+      if (!c) return null;
+      return c.playerId || c.serverCharId || c.id || null;
+    };
+
+    const resolveEntityNetId = (ent: GameObject | null | undefined): string | null => {
+      if (!ent) return null;
+      if (ent instanceof Character) {
+        return resolveCharRefId(ent);
+      }
+      return ent.id;
     };
 
     const ghostObjects: GhostEntityState[] = objects.map((obj) => {
       const holder = (obj.heldBy instanceof Character ? obj.heldBy : null) || allCharacters.find((c) => c.heldObject === obj);
+      const grappler =
+        ((obj as any).grappledBy instanceof Character ? ((obj as any).grappledBy as Character) : null) ||
+        allCharacters.find((c) => c.grappledTarget === obj) ||
+        null;
+      const tkHolder =
+        ((obj as any).telekinesedBy instanceof Character ? ((obj as any).telekinesedBy as Character) : null) ||
+        allCharacters.find((c) => c.telekineticTarget === obj) ||
+        null;
       let posX = obj.position.x;
       let posY = obj.position.y;
       let posZ = obj.position.z;
@@ -70,7 +100,13 @@ export class ServerTelemetryBroadcaster {
         posZ = relPos.z;
       }
 
-      const pId = obj.prefabId || (obj.name === "Apple" || obj.id.startsWith("apple-") ? "prefab_apple" : undefined);
+      const pId =
+        obj.prefabId ||
+        (obj.name === "Apple" || obj.id.startsWith("apple-")
+          ? "prefab_apple"
+          : obj.gunModule
+            ? "prefab_blaster"
+            : undefined);
       const prefab = pId ? pm.get(pId) : undefined;
 
       const baseState: GhostEntityState = {
@@ -85,12 +121,25 @@ export class ServerTelemetryBroadcaster {
         isGrounded: obj.isRestingOnSurface || obj.position.z <= 0.005,
         isHeld: obj.isHeld || Boolean(holder),
         heldBy: holder ? (holder.playerId || (holder === primaryChar ? "player" : holder.id)) : (obj.heldBy ? ((obj.heldBy as Character).playerId || obj.heldBy.id) : null),
+        grappledBy: resolveCharRefId(grappler),
+        telekinesedBy: resolveCharRefId(tkHolder),
+        isInFlight: Boolean(obj.isInFlight),
         isAboveWalls: obj.isAboveWalls,
         angX: obj.rollModule ? Number(obj.rollModule.angularVelocity.x.toFixed(3)) : undefined,
         angY: obj.rollModule ? Number(obj.rollModule.angularVelocity.y.toFixed(3)) : undefined,
         angZ: obj.rollModule ? Number(obj.rollModule.angularVelocity.z.toFixed(3)) : undefined,
+        qx: obj.rollModule ? Number(obj.rollModule.orientation.x.toFixed(4)) : undefined,
+        qy: obj.rollModule ? Number(obj.rollModule.orientation.y.toFixed(4)) : undefined,
+        qz: obj.rollModule ? Number(obj.rollModule.orientation.z.toFixed(4)) : undefined,
+        qw: obj.rollModule ? Number(obj.rollModule.orientation.w.toFixed(4)) : undefined,
         isSleeping: obj.isSleeping,
       };
+      if (obj.gunModule && obj.gunModule.enabled) {
+        baseState.hasGunModule = true;
+        baseState.gunHeat = Number(obj.gunModule.heat.toFixed(3));
+        baseState.gunOverheated = Boolean(obj.gunModule.isOverheated);
+        baseState.gunFacingAngle = Number((((obj as any).facingAngle as number) ?? 0).toFixed(4));
+      }
 
       if (prefab && prefab.archetype) {
         const arch = prefab.archetype;
@@ -135,22 +184,20 @@ export class ServerTelemetryBroadcaster {
           }
 
           const objRem = obj.consumableModule.getRemainingEnergy(obj.properties);
-          if (Math.abs(objRem - objTotal) > 0.1 || (archConsumable && Math.abs(objRem - archTotal) > 0.1)) {
+          if (obj.isHeld || Math.abs(objRem - objTotal) > 0.1 || (archConsumable && Math.abs(objRem - archTotal) > 0.1)) {
             baseState.remainingEnergyJoules = Number(objRem.toFixed(1));
+          }
+
+          if (obj.consumableModule.unlimited !== (archConsumable ? archConsumable.unlimited : false)) {
+            baseState.unlimited = obj.consumableModule.unlimited;
           }
         }
 
         if (obj.healthModule && obj.healthModule.enabled) {
           const curHp = obj.healthModule.getCurrentHp(obj.properties);
           const maxHp = obj.healthModule.getMaxHp(obj.properties);
-          const archCurHp = arch.healthModule && arch.healthModule.enabled ? arch.healthModule.getCurrentHp(arch.properties) : undefined;
-          const archMaxHp = arch.healthModule && arch.healthModule.enabled ? arch.healthModule.getMaxHp(arch.properties) : undefined;
-          if (archCurHp === undefined || Math.abs(curHp - archCurHp) > 0.1) {
-            baseState.currentHp = Number(curHp.toFixed(1));
-          }
-          if (archMaxHp === undefined || Math.abs(maxHp - archMaxHp) > 0.1) {
-            baseState.maxHp = Number(maxHp.toFixed(1));
-          }
+          baseState.currentHp = Number(curHp.toFixed(2));
+          baseState.maxHp = Number(maxHp.toFixed(2));
         }
 
         if (obj.damageAuraModule && obj.damageAuraModule.enabled) {
@@ -179,6 +226,13 @@ export class ServerTelemetryBroadcaster {
         baseState.totalEnergyJoules = obj.consumableModule && obj.consumableModule.enabled ? Number(obj.consumableModule.getTotalEnergy(obj.properties).toFixed(1)) : undefined;
         baseState.damageAuraRadius = obj.damageAuraModule && obj.damageAuraModule.enabled ? Number(obj.damageAuraModule.getDamageRadius(obj.properties).toFixed(2)) : undefined;
         baseState.damageAuraRate = obj.damageAuraModule && obj.damageAuraModule.enabled ? Number(obj.damageAuraModule.getDamageRate(obj.properties).toFixed(2)) : undefined;
+        if (obj.gunModule && obj.gunModule.enabled) {
+          baseState.gunFireRate = obj.gunModule.fireRate;
+          baseState.gunDamage = obj.gunModule.damagePerBullet;
+          baseState.gunBulletSpeed = obj.gunModule.bulletSpeed;
+          baseState.gunBulletMass = obj.gunModule.bulletMass;
+          baseState.gunBulletColor = obj.gunModule.bulletColor;
+        }
       }
 
       return baseState;
@@ -195,9 +249,23 @@ export class ServerTelemetryBroadcaster {
         (targetPId === "keyboard" && (c === primaryChar || charId === "player" || charId === "keyboard"))
       );
 
+      const charHolder =
+        (c.heldBy instanceof Character ? c.heldBy : null) ||
+        allCharacters.find((other) => other.heldObject === c) ||
+        null;
+      const charGrappler =
+        ((c as any).grappledBy instanceof Character ? ((c as any).grappledBy as Character) : null) ||
+        allCharacters.find((other) => other.grappledTarget === c) ||
+        null;
+      const charTkHolder =
+        ((c as any).telekinesedBy instanceof Character ? ((c as any).telekinesedBy as Character) : null) ||
+        allCharacters.find((other) => other.telekineticTarget === c) ||
+        null;
+
       return {
         id: charId,
         name: c.name,
+        prefabId: c.prefabId ?? undefined,
         x: Number(c.position.x.toFixed(3)),
         y: Number(c.position.y.toFixed(3)),
         z: Number(c.position.z.toFixed(3)),
@@ -206,16 +274,34 @@ export class ServerTelemetryBroadcaster {
         vz: Number((c.hasVerticalVelocity ? c.verticalVelocity : 0).toFixed(3)),
         surfaceZ: Number((c.supportingSurfaceHeight ?? 0).toFixed(3)),
         isGrounded: c.isRestingOnSurface || c.position.z <= 0.005,
-        radius: c.colliderRadius,
+        radius: Number(c.colliderRadius.toFixed(3)),
+        visualSpriteRadius: Number((c.visualSpriteRadius ?? c.colliderRadius).toFixed(3)),
+        mass: Number(c.mass.toFixed(3)),
         color: c.playerColor || c.color,
         playerColor: c.playerColor || c.color,
         playerNumber: c.playerNumber,
         isClimbing: c.isClimbing,
         isAboveWalls: c.isAboveWalls,
         facingAngle: Number(c.facingAngle.toFixed(4)),
-        heldObjectId: c.heldObject ? c.heldObject.id : null,
+        heldObjectId: resolveEntityNetId(c.heldObject),
+        grappledTargetId: resolveEntityNetId(c.grappledTarget),
+        telekineticTargetId: resolveEntityNetId(c.telekineticTarget),
         isHolding: Boolean(c.heldObject),
+        isHeld: Boolean(c.isHeld || charHolder),
+        isInFlight: Boolean(c.isInFlight),
+        heldBy: resolveCharRefId(charHolder),
+        grappledBy: resolveCharRefId(charGrappler),
+        telekinesedBy: resolveCharRefId(charTkHolder),
         isUsingItem: Boolean(c.isUsingItem),
+        locomotionMode: c.locomotionMode,
+        isBraking: Boolean((c as any).isBraking),
+        isDying: Boolean(c.isDying),
+        spawnEpoch: (c as any).spawnEpoch ?? 0,
+        isActivelyFlying: Boolean(c.flightModule?.isActivelyFlying),
+        flightEnabled: Boolean(c.flightModule?.enabled),
+        angX: c.rollModule ? Number(c.rollModule.angularVelocity.x.toFixed(3)) : undefined,
+        angY: c.rollModule ? Number(c.rollModule.angularVelocity.y.toFixed(3)) : undefined,
+        angZ: c.rollModule ? Number(c.rollModule.angularVelocity.z.toFixed(3)) : undefined,
         isDummy: c.characterModule?.role === "dummy" || c.controllerType === "none" || c.id === "dummy-1",
         role: c.characterModule?.role ?? (c.controllerType === "none" ? "dummy" : "remote_player"),
         controllerType: c.controllerType,
@@ -226,6 +312,23 @@ export class ServerTelemetryBroadcaster {
         currentStaminaSeconds: isOwnedByRecipient && mainBus ? Number(mainBus.getCurrentStamina(c.properties).toFixed(2)) : undefined,
         maxStaminaSeconds: isOwnedByRecipient && mainBus ? Number(mainBus.getMaxStamina(c.properties).toFixed(2)) : undefined,
         currentWattage: isOwnedByRecipient && mainBus ? Number(mainBus.getCurrentWattage(c.properties).toFixed(1)) : undefined,
+        isExhausted: isOwnedByRecipient && c.energyPool ? Boolean(c.energyPool.isExhausted) : undefined,
+        recoveryThresholdRatio: isOwnedByRecipient && c.energyPool ? Number(c.energyPool.recoveryThresholdRatio.toFixed(3)) : undefined,
+        lastVisualPunchTime: c.meleeModule ? c.meleeModule.lastVisualPunchTime : undefined,
+        visualPunchDirX: c.meleeModule ? Number(c.meleeModule.lastVisualPunchDir.x.toFixed(3)) : undefined,
+        visualPunchDirY: c.meleeModule ? Number(c.meleeModule.lastVisualPunchDir.y.toFixed(3)) : undefined,
+        lastTelepunchTime: c.telepunchModule ? c.telepunchModule.lastVisualTime : undefined,
+        telepunchDirX: c.telepunchModule ? Number(c.telepunchModule.lastVisualDir.x.toFixed(3)) : undefined,
+        telepunchDirY: c.telepunchModule ? Number(c.telepunchModule.lastVisualDir.y.toFixed(3)) : undefined,
+        telepunchOriginX: c.telepunchModule ? Number(c.telepunchModule.lastVisualOrigin.x.toFixed(3)) : undefined,
+        telepunchOriginY: c.telepunchModule ? Number(c.telepunchModule.lastVisualOrigin.y.toFixed(3)) : undefined,
+        telepunchOriginZ: c.telepunchModule ? Number(c.telepunchModule.lastVisualOrigin.z.toFixed(3)) : undefined,
+        isUnderKnockback: Boolean(c.isUnderKnockback),
+        isLaserAiming: Boolean(c.isLaserAiming),
+        isLaserFiring: Boolean(c.laserModule ? (c.laserModule.enabled && c.laserModule.isFiring) : c.isLaserFiring),
+        laserAimX: c.laserAimTarget ? Number(c.laserAimTarget.x.toFixed(3)) : undefined,
+        laserAimY: c.laserAimTarget ? Number(c.laserAimTarget.y.toFixed(3)) : undefined,
+        laserPowerFraction: typeof c.laserPowerFraction === "number" ? Number(c.laserPowerFraction.toFixed(2)) : undefined,
       };
     });
 
@@ -241,6 +344,9 @@ export class ServerTelemetryBroadcaster {
       contestedGrabEvents: contestedGrabEvents && contestedGrabEvents.length > 0 ? [...contestedGrabEvents] : undefined,
       deathRespawnEvents: deathRespawnEvents && deathRespawnEvents.length > 0 ? [...deathRespawnEvents] : undefined,
       objectDeletionEvents: objectDeletionEvents && objectDeletionEvents.length > 0 ? [...objectDeletionEvents] : undefined,
+      bulletShotEvents: bulletShotEvents && bulletShotEvents.length > 0 ? [...bulletShotEvents] : undefined,
+      grappleStateEvents: grappleStateEvents && grappleStateEvents.length > 0 ? [...grappleStateEvents] : undefined,
+      leaderboard: leaderboard !== undefined ? [...leaderboard] : undefined,
       clockSync,
     };
   }

@@ -2,7 +2,7 @@ import { Arena } from "./Arena.js";
 import { Character } from "../character/Character.js";
 import { GameObject } from "./GameObject.js";
 import { Renderer, RollbackPathPoint, SplitScreenPlayerView } from "./Renderer.js";
-import { InputManager } from "../ui/InputManager.js";
+import { InputManager, type CanvasViewport } from "../ui/InputManager.js";
 import { DevPanel } from "../ui/DevPanel.js";
 import { PlayerManager, PlayerEntry, PLAYER_COLORS } from "./PlayerManager.js";
 import { CollisionResolver, CollisionMode } from "./physics/CollisionResolver.js";
@@ -14,10 +14,8 @@ import { RemoteEntityInterpolator, RemoteEntitySample } from "./physics/RemoteEn
 import type { AuthoritativeWorldSnapshot } from "../server/AuthoritativeSnapshotManager.js";
 import type { GhostEntityState } from "../network/RelayClient.js";
 import { sceneSpawnerManager } from "./spawner/SceneSpawnerManager.js";
-import { prefabManager } from "./prefab/PrefabManager.js";
-import { ConsumableModule } from "./ConsumableModule.js";
-import { RollModule } from "./RollModule.js";
-import { DamageAuraModule } from "./DamageAuraModule.js";
+import { ObjectBallisticsReconciler } from "../network/reconcilers/ObjectBallisticsReconciler.js";
+import { BulletManager } from "./bullet/BulletManager.js";
 
 export type { PlayerEntry, CollisionMode, WorldSnapshot, RollbackResult, ReconciliationResult };
 export { PLAYER_COLORS, StateHistoryBuffer, IslandManager, PredictionReconciliation };
@@ -26,9 +24,9 @@ export { PLAYER_COLORS, StateHistoryBuffer, IslandManager, PredictionReconciliat
 export class GameLoop {
   public arena: Arena;
   public objects: GameObject[];
-  private renderer: Renderer;
-  private inputManager: InputManager;
-  private devPanel: DevPanel;
+  public renderer: Renderer;
+  public inputManager: InputManager;
+  public devPanel: DevPanel;
 
   // Dedicated player session manager
   public playerManager: PlayerManager;
@@ -60,6 +58,7 @@ export class GameLoop {
 
   private isRunning = false;
   private lastTime = 0;
+  private lastInspectorUpdateMs = 0;
   private accumulator = 0;
   private readonly fixedDt = 1 / 60; // 60Hz fixed simulation timestep
 
@@ -75,6 +74,9 @@ export class GameLoop {
   public timeDilationLerpRate = 0.08;
   public latestClockSync: import("../server/ServerJitterBuffer.js").ClockSyncPacket | null = null;
   public isPhysicsPaused = false;
+  private _hasRuntimeSpawned: boolean = false;
+  private _hasSimulationStarted: boolean = true;
+  public onSimulationStateChanged?: () => void;
   public globalCollisionMode: CollisionMode = "dynamic";
   /** World physics conversion multiplier for converting absorbed impact shock to raw HP damage */
   public get worldCollisionDamageScale(): number {
@@ -90,14 +92,23 @@ export class GameLoop {
   public interpolator = new RemoteEntityInterpolator();
   public splitClientSimsEnabled = false;
   public isMultiplayerMode = false;
-  public activeMode: "local" | "boomerang" | "online" = "local";
+  private _activeMode: "local" | "boomerang" | "online" = "local";
+  public get activeMode(): "local" | "boomerang" | "online" {
+    return this._activeMode;
+  }
+  public set activeMode(val: "local" | "boomerang" | "online") {
+    this._activeMode = val;
+    if (this.playerManager) {
+      this.playerManager.isOnlineMode = (val === "online");
+    }
+  }
   public onPlayerRenamed?: (playerId: string, newName: string) => void;
   public lastAppliedObjectSeq = -1;
   public deletedConsumableIds = new Set<string>();
   public energyHud?: { update: (deltaSeconds?: number) => void };
 
   public get isSplitScreen(): boolean {
-    return this.splitClientSimsEnabled && this.isMultiplayerMode && this.playerManager.players.size >= 2;
+    return this.playerManager.players.size >= 2;
   }
 
   public renamePlayer(playerId: string, newName: string): boolean {
@@ -115,13 +126,54 @@ export class GameLoop {
     this.isPhysicsPaused = val;
   }
 
+  public get hasSimulationStarted(): boolean {
+    return this._hasSimulationStarted || !this.isPhysicsPaused || this.currentTick > 0;
+  }
+
+  public get isSceneObjectSaveLocked(): boolean {
+    return this.hasSimulationStarted || this.hasSceneSpawnedAnything;
+  }
+
+  public get hasSceneSpawnedAnything(): boolean {
+    return this._hasRuntimeSpawned || this.objects.some((o) => o.isRuntimeSpawned);
+  }
+
+  public markRuntimeSpawned(): void {
+    if (!this._hasRuntimeSpawned) {
+      this._hasRuntimeSpawned = true;
+      this.onSimulationStateChanged?.();
+    }
+  }
+
+  public resetRuntimeSpawnedFlag(): void {
+    this._hasRuntimeSpawned = false;
+    this._hasSimulationStarted = false;
+    this.onSimulationStateChanged?.();
+  }
+
+  public setPhysicsPaused(paused: boolean): void {
+    this.isPhysicsPaused = paused;
+    if (paused) {
+      this.inputManager.hasGameViewFocus = false;
+      this.inputManager.updateCanvasCursorClass();
+      this.inputManager.clearHeldInputs();
+    } else {
+      this._hasSimulationStarted = true;
+      this.lastTime = performance.now();
+      this.accumulator = 0;
+    }
+    this.onSimulationStateChanged?.();
+  }
+
   public stepSingleTick(): void {
+    this._hasSimulationStarted = true;
     this.updatePhysics(this.fixedDt);
     if (this.onPhysicsTick) {
       this.onPhysicsTick(this.fixedDt, performance.now());
     }
     this.renderFrame(this.fixedDt);
     this.devPanel.updateInspector();
+    this.onSimulationStateChanged?.();
   }
 
   /**
@@ -146,8 +198,13 @@ export class GameLoop {
   }) {
     this.arena = options.arena;
     this.objects = options.objects;
+    (this.arena as any).worldObjects = this.objects;
+    if (typeof window !== "undefined") {
+      (window as any).gameObjects = this.objects;
+    }
     this.renderer = options.renderer;
     this.inputManager = options.inputManager;
+    this.inputManager.isGameRunning = () => !this.isPhysicsPaused;
     this.devPanel = options.devPanel;
 
     this.playerManager = new PlayerManager({
@@ -162,6 +219,10 @@ export class GameLoop {
 
     this.playerManager.onObjectDepleted = (objectId) => {
       this.deletedConsumableIds.add(objectId);
+      if (this.deletedConsumableIds.size > 500) {
+        const oldest = this.deletedConsumableIds.values().next().value;
+        if (oldest !== undefined) this.deletedConsumableIds.delete(oldest);
+      }
     };
   }
 
@@ -189,18 +250,113 @@ export class GameLoop {
     this.playerManager.removePlayer(playerId);
   }
 
+  private backgroundTimerId: ReturnType<typeof setInterval> | null = null;
+
   public start(): void {
     if (this.isRunning) return;
+    if (this.backgroundTimerId !== null) clearInterval(this.backgroundTimerId);
+    this.backgroundTimerId = setInterval(() => this.stepIfBackgrounded(performance.now()), 16);
     this.isRunning = true;
     this.lastTime = performance.now();
+    this.syncKeyboardViewport(false);
     requestAnimationFrame((t) => this.tick(t));
   }
 
+  public stepIfBackgrounded(nowMs: number = performance.now()): void {
+    if (!this.isRunning || this.isPhysicsPaused) return;
+    const isHidden = typeof document !== "undefined" && document.hidden;
+    if (!isHidden) return;
+
+    let deltaSeconds = (nowMs - this.lastTime) / 1000;
+    this.lastTime = nowMs;
+    if (deltaSeconds <= 0) return;
+    if (deltaSeconds > 0.2) {
+      deltaSeconds = 0.2;
+    }
+
+    if (Math.abs(this.timeDilation - this.targetTimeDilation) > 0.0001) {
+      this.timeDilation += (this.targetTimeDilation - this.timeDilation) * this.timeDilationLerpRate;
+    } else {
+      this.timeDilation = this.targetTimeDilation;
+    }
+
+    this.accumulator += deltaSeconds * this.timeDilation;
+    if (this.accumulator > this.fixedDt * 4) {
+      this.accumulator = this.fixedDt * 4;
+    }
+    while (this.accumulator >= this.fixedDt) {
+      this.syncKeyboardViewport(false);
+      this.updatePhysics(this.fixedDt);
+      if (this.onPhysicsTick) {
+        this.onPhysicsTick(this.fixedDt, nowMs);
+      }
+      this.accumulator -= this.fixedDt;
+    }
+  }
+
   public stop(): void {
+    if (this.backgroundTimerId !== null) {
+      clearInterval(this.backgroundTimerId);
+      this.backgroundTimerId = null;
+    }
     this.isRunning = false;
   }
 
+  public syncKeyboardViewport(advanceSmoother = false): void {
+    if (this.isSplitScreen) {
+      const activeEntries = Array.from(this.playerManager.players.values())
+        .sort((a, b) => a.playerNumber - b.playerNumber);
+      const isQuadrant = activeEntries.length >= 3;
+      const vpW = this.inputManager.canvas.width / 2;
+      const vpH = isQuadrant ? this.inputManager.canvas.height / 2 : this.inputManager.canvas.height;
+      const ppu = isQuadrant ? 38 : 44;
+
+      const quadOffsets = [
+        { x: 0, y: 0 },
+        { x: vpW, y: 0 },
+        { x: 0, y: vpH },
+        { x: vpW, y: vpH },
+      ];
+
+      let kbVp: CanvasViewport | null = null;
+      this.inputManager.gamepadViewports.clear();
+      for (let i = 0; i < activeEntries.length && i < 4; i++) {
+        const entry = activeEntries[i];
+        const vpX = isQuadrant ? quadOffsets[i].x : i * vpW;
+        const vpY = isQuadrant ? quadOffsets[i].y : 0;
+        const vp = this.renderer.computeCameraViewport(this.arena, entry.character, vpX, vpY, vpW, vpH, ppu, advanceSmoother);
+        if (entry.isKeyboard) {
+          kbVp = vp;
+        }
+        if (entry.slotIndex !== undefined) {
+          this.inputManager.setGamepadViewport(entry.slotIndex, vp);
+        }
+      }
+      this.inputManager.setKeyboardViewport(kbVp);
+    } else {
+      const localHeroChar = this.playerManager.players.get("keyboard")?.character
+        || Array.from(this.playerManager.players.values())[0]?.character
+        || this.playerManager.baseCharacter
+        || null;
+      const singleVp = this.renderer.computeCameraViewport(
+        this.arena,
+        localHeroChar,
+        0,
+        0,
+        this.inputManager.canvas.width,
+        this.inputManager.canvas.height,
+        undefined,
+        advanceSmoother
+      );
+      this.inputManager.gamepadViewports.clear();
+      this.inputManager.setKeyboardViewport(singleVp);
+    }
+  }
+
   private renderFrame(deltaSeconds: number): void {
+    // 1. Advance camera viewports and update keyboard viewport BEFORE computing aim cursors so the mouse is 100% in sync with camera!
+    this.syncKeyboardViewport(true);
+
     const { targetGrabEntities, activeAimCursors } = this.playerManager.computeAimCursorsAndGrabTargets(
       this.objects,
       this.devPanel.isEditMode
@@ -310,26 +466,36 @@ export class GameLoop {
         };
       });
 
-      // Sample remote player interpolated states
+      // Sample remote player interpolated states for all non-local characters
       const remoteOverrides = new Map<string, { x: number; y: number; z: number; facingAngle?: number; isClimbing?: boolean }>();
       const now = performance.now();
       const rttMs = ghostData?.rttMs ?? 0;
-      for (const pe of activeEntries) {
-        const interp = this.interpolator.getInterpolatedState(pe.character.playerId, now, rttMs);
+      for (const char of this.allCharacters) {
+        if (char.isDummy || char.characterModule?.role === "dummy") continue;
+        const isLocalChar = Array.from(this.playerManager.players.values()).some((p) => p.character === char);
+        if (isLocalChar && !this.splitClientSimsEnabled) continue;
+        if (this.shouldSkipRemoteRenderOverride(char, now)) continue;
+        const interp =
+          this.interpolator.getInterpolatedState(char.playerId, now, rttMs) ??
+          (char.serverCharId ? this.interpolator.getInterpolatedState(char.serverCharId, now, rttMs) : null);
         if (interp) {
-          remoteOverrides.set(pe.character.playerId, {
+          const ovr = {
             x: interp.x,
             y: interp.y,
             z: interp.z,
             facingAngle: interp.facingAngle,
             isClimbing: interp.isClimbing,
-          });
+          };
+          remoteOverrides.set(char.playerId, ovr);
+          if (char.serverCharId && char.serverCharId !== char.playerId) {
+            remoteOverrides.set(char.serverCharId, ovr);
+          }
         }
       }
 
       const renderGhostData = this.activeMode === "online" ? null : ghostData;
 
-      const viewports = this.renderer.renderSplitScreen(
+      this.renderer.renderSplitScreen(
         this.arena,
         playerViews,
         this.objects,
@@ -338,20 +504,12 @@ export class GameLoop {
         targetGrabEntities,
         this.devPanel.isEditMode,
         this.inputManager.hoverEntity,
-        this.inputManager.selectedCanvasEntity
+        this.inputManager.selectedCanvasEntity,
+        this.allCharacters
       );
 
-      // Route keyboard/mouse coordinates to whichever screen the keyboard player is on
-      const kbIndex = playerViews.findIndex((pv) => pv.isKeyboard);
-      if (kbIndex !== -1 && viewports[kbIndex]) {
-        this.inputManager.setKeyboardViewport(viewports[kbIndex]);
-      } else {
-        this.inputManager.setKeyboardViewport(null);
-      }
+      // Keyboard viewport was already set at start of frame for 0-lag cursor sync
     } else {
-      // Revert to full-canvas mouse coordinate mapping
-      this.inputManager.setKeyboardViewport(null);
-
       const localHeroChar = this.playerManager.players.get("keyboard")?.character
         || Array.from(this.playerManager.players.values())[0]?.character
         || this.playerManager.baseCharacter
@@ -366,15 +524,22 @@ export class GameLoop {
         if (char.isDummy || char.characterModule?.role === "dummy") continue;
         const isLocalChar = Array.from(this.playerManager.players.values()).some((p) => p.character === char);
         if (isLocalChar) continue;
-        const interp = this.interpolator.getInterpolatedState(char.playerId, now, rttMs);
+        if (this.shouldSkipRemoteRenderOverride(char, now)) continue;
+        const interp =
+          this.interpolator.getInterpolatedState(char.playerId, now, rttMs) ??
+          (char.serverCharId ? this.interpolator.getInterpolatedState(char.serverCharId, now, rttMs) : null);
         if (interp) {
-          remoteOverrides.set(char.playerId, {
+          const ovr = {
             x: interp.x,
             y: interp.y,
             z: interp.z,
             facingAngle: interp.facingAngle,
             isClimbing: interp.isClimbing,
-          });
+          };
+          remoteOverrides.set(char.playerId, ovr);
+          if (char.serverCharId && char.serverCharId !== char.playerId) {
+            remoteOverrides.set(char.serverCharId, ovr);
+          }
         }
       }
 
@@ -397,7 +562,52 @@ export class GameLoop {
         localHeroChar,
         remoteOverrides
       );
+      // Viewport was set at start of frame for 0-lag cursor sync
     }
+  }
+
+  /**
+   * Returns true when a remote character's real rendered position is driven directly by
+   * a carrier / local grab / telekinesis / recent throw rather than raw interpolator snapshots.
+   */
+  public shouldSkipRemoteRenderOverride(char: Character, nowMs: number = performance.now()): boolean {
+    if (
+      char.isHeld ||
+      char.heldBy !== null ||
+      this.allCharacters.some((c) => c.heldObject === char)
+    ) {
+      return true;
+    }
+
+    const isLocalPlayerChar = (c: any): boolean => {
+      if (!c) return false;
+      if (this.players.size === 0 && this.baseCharacter === c) return true;
+      for (const p of this.players.values()) {
+        if (p.character === c) return true;
+      }
+      return false;
+    };
+
+    const isGrappledByLocal =
+      (this.players.size === 0 && this.baseCharacter?.grappledTarget === char) ||
+      Array.from(this.players.values()).some((p) => p.character.grappledTarget === char) ||
+      isLocalPlayerChar((char as any).grappledBy);
+    if (isGrappledByLocal) return true;
+
+    const isTkByLocal =
+      (this.players.size === 0 && this.baseCharacter?.telekineticTarget === char) ||
+      Array.from(this.players.values()).some((p) => p.character.telekineticTarget === char) ||
+      isLocalPlayerChar((char as any).telekinesedBy);
+    if (isTkByLocal) return true;
+
+    const isRecentlyLaunchedByLocal = Boolean(
+      (char.isInFlight || nowMs < char.knockbackUntilTime) &&
+        char.lastThrower &&
+        isLocalPlayerChar(char.lastThrower)
+    );
+    if (isRecentlyLaunchedByLocal) return true;
+
+    return false;
   }
 
   private tick(currentTime: number): void {
@@ -405,6 +615,10 @@ export class GameLoop {
 
     let deltaSeconds = (currentTime - this.lastTime) / 1000;
     this.lastTime = currentTime;
+
+    if (deltaSeconds < 0) {
+      deltaSeconds = 0;
+    }
 
     // Prevent spiral of death on tab unfocus
     if (deltaSeconds > 0.2) {
@@ -420,19 +634,32 @@ export class GameLoop {
       }
 
       this.accumulator += deltaSeconds * this.timeDilation;
+      if (this.accumulator > this.fixedDt * 4) {
+        this.accumulator = this.fixedDt * 4;
+      }
 
       // Fixed timestep simulation updates
       while (this.accumulator >= this.fixedDt) {
+        this.syncKeyboardViewport(false);
         this.updatePhysics(this.fixedDt);
         if (this.onPhysicsTick) {
           this.onPhysicsTick(this.fixedDt, currentTime);
         }
         this.accumulator -= this.fixedDt;
       }
+    } else {
+      // Allow controller Menu / Burger button (button 9) to open quick menu even while paused
+      this.inputManager.pollGamepadMenuButton();
     }
 
     this.renderFrame(deltaSeconds);
-    this.devPanel.updateInspector();
+    if (currentTime - this.lastInspectorUpdateMs >= 100) {
+      this.lastInspectorUpdateMs = currentTime;
+      const panelContainer = (this.devPanel as any)?.container as HTMLElement | undefined;
+      if (!panelContainer || (!panelContainer.classList.contains("collapsed") && !panelContainer.classList.contains("hidden"))) {
+        this.devPanel.updateInspector();
+      }
+    }
     this.energyHud?.update(deltaSeconds);
 
     requestAnimationFrame((t) => this.tick(t));
@@ -443,6 +670,7 @@ export class GameLoop {
     const input = this.inputManager;
 
     // Synchronize active entities and visual altitude scale on arena
+    (this.arena as any).worldObjects = this.objects;
     this.arena.entities = [...this.allCharacters, ...this.objects];
     this.arena.visualAltitudeScale = this.renderer.getHoverScale();
 
@@ -460,44 +688,112 @@ export class GameLoop {
 
     // Synchronize remote characters from interpolation so local physics & queries reflect real positions
     const nowPhys = performance.now();
+    const isLocalPlayerChar = (c: any): boolean => {
+      if (!c) return false;
+      if (this.players.size === 0 && this.baseCharacter === c) return true;
+      for (const p of this.players.values()) {
+        if (p.character === c) return true;
+      }
+      return false;
+    };
+
     for (const rc of this.playerManager.remotePlayers.values()) {
       rc.isImmovable = false;
-      const interp = this.interpolator.getInterpolatedState(rc.playerId, nowPhys);
-      if (interp) {
+      const isHeldByLocal =
+        (this.players.size === 0 && this.baseCharacter?.heldObject === rc) ||
+        Array.from(this.players.values()).some((p) => p.character.heldObject === rc) ||
+        (rc.isHeld && isLocalPlayerChar(rc.heldBy));
+      const isGrappledByLocal =
+        (this.players.size === 0 && this.baseCharacter?.grappledTarget === rc) ||
+        Array.from(this.players.values()).some((p) => p.character.grappledTarget === rc) ||
+        isLocalPlayerChar((rc as any).grappledBy);
+      const isTkByLocal =
+        (this.players.size === 0 && this.baseCharacter?.telekineticTarget === rc) ||
+        Array.from(this.players.values()).some((p) => p.character.telekineticTarget === rc) ||
+        isLocalPlayerChar((rc as any).telekinesedBy);
+      const isRecentlyLaunchedByLocal = Boolean(
+        (rc.isInFlight || nowPhys < rc.knockbackUntilTime) &&
+          rc.lastThrower &&
+          isLocalPlayerChar(rc.lastThrower)
+      );
+
+      const interp =
+        this.interpolator.getInterpolatedState(rc.playerId, nowPhys) ??
+        (rc.serverCharId ? this.interpolator.getInterpolatedState(rc.serverCharId, nowPhys) : null);
+
+      if (isHeldByLocal) {
+        if (interp && interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
+      } else if (isRecentlyLaunchedByLocal) {
+        rc.updatePosition(dt, this.arena);
+        if (interp && interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
+      } else if ((isGrappledByLocal || isTkByLocal) && interp) {
+        // Remote player controlled by remote human + tethered locally via grapple or telekinesis:
+        // track interpolated server-consolidated position smoothly at 60Hz instead of isolated local integration
         const dx = interp.x - rc.position.x;
         const dy = interp.y - rc.position.y;
         const dist = Math.hypot(dx, dy);
+        const snapThreshold = isTkByLocal ? 4.5 : 4.0;
+        if (dist > snapThreshold) {
+          rc.position.x = interp.x;
+          rc.position.y = interp.y;
+          rc.position.z = interp.z;
+        } else {
+          const alpha = Math.min(1.0, dt * (isTkByLocal ? 22.0 : 18.0));
+          rc.position.x += dx * alpha;
+          rc.position.y += dy * alpha;
+          rc.position.z += (interp.z - rc.position.z) * alpha;
+        }
+        rc.velocity.x = interp.vx;
+        rc.velocity.y = interp.vy;
+        if (rc.hasVerticalVelocity) rc.verticalVelocity = interp.vz;
+        rc.supportingSurfaceHeight = interp.surfaceZ;
+        if (interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
+      } else if (isTkByLocal) {
+        rc.updatePosition(dt, this.arena);
+        if (interp && interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
+      } else if (interp) {
+        const dx = interp.x - rc.position.x;
+        const dy = interp.y - rc.position.y;
+        const dz = interp.z - rc.position.z;
+        const dist = Math.hypot(dx, dy);
 
         if (dist > 2.5) {
-          // Large difference (teleport or initial join): snap directly
+          // Large difference (teleport or initial join): snap directly (exact main branch)
           rc.position.x = interp.x;
           rc.position.y = interp.y;
           rc.position.z = interp.z;
           rc.velocity.x = interp.vx;
           rc.velocity.y = interp.vy;
+          if (rc.hasVerticalVelocity) rc.verticalVelocity = interp.vz;
         } else if (nowPhys - rc.lastCollisionTime < 400) {
-          // ACTIVE RECENT COLLISION:
-          // The character was just pushed or struck! Integrate physics so the impulse carries through.
+          // ACTIVE RECENT COLLISION (exact main branch behavior):
+          // Integrate physics so push impulse carries through while smoothly blending (0.25) toward
+          // the authoritative interpolated position so pushed players never diverge meters away.
           rc.updatePosition(dt, this.arena);
-          // Smoothly blend toward network position so it doesn't drift, without snapping back into the pusher
           const blend = 0.25;
           rc.position.x += dx * blend;
           rc.position.y += dy * blend;
-          rc.position.z += (interp.z - rc.position.z) * blend;
+          rc.position.z += dz * blend;
           const isInterpMoving = Math.hypot(interp.vx, interp.vy) > 0.1;
           if (isInterpMoving) {
             rc.velocity.x += (interp.vx - rc.velocity.x) * blend;
             rc.velocity.y += (interp.vy - rc.velocity.y) * blend;
+            if (rc.hasVerticalVelocity) {
+              rc.verticalVelocity += (interp.vz - rc.verticalVelocity) * blend;
+            }
           }
         } else {
-          // Normal state: follow interpolated network position smoothly
-          if (dist > 0.02) {
+          // Normal state: follow interpolated network position smoothly in 3D (don't freeze vertical flight bob/ascent!)
+          if (dist > 0.005 || Math.abs(dz) > 0.003) {
             rc.position.x = interp.x;
             rc.position.y = interp.y;
             rc.position.z = interp.z;
             rc.velocity.x = interp.vx;
             rc.velocity.y = interp.vy;
+            if (rc.hasVerticalVelocity) rc.verticalVelocity = interp.vz;
           } else {
+            rc.position.z = interp.z;
+            if (rc.hasVerticalVelocity) rc.verticalVelocity = interp.vz;
             // Deadzone: if player is standing still, zero out velocity to prevent micro-jitter
             if (Math.hypot(interp.vx, interp.vy) < 0.05) {
               rc.velocity.x = 0;
@@ -506,8 +802,22 @@ export class GameLoop {
           }
         }
 
+        rc.supportingSurfaceHeight = interp.surfaceZ;
         if (interp.facingAngle !== undefined) rc.facingAngle = interp.facingAngle;
         if (interp.isClimbing !== undefined) rc.isClimbing = interp.isClimbing;
+        if (rc.rollModule && rc.rollModule.enabled) {
+          if (interp.angX !== undefined) rc.rollModule.angularVelocity.x = interp.angX;
+          if (interp.angY !== undefined) rc.rollModule.angularVelocity.y = interp.angY;
+          if (interp.angZ !== undefined) rc.rollModule.angularVelocity.z = interp.angZ;
+          const wMag = Math.hypot(
+            rc.rollModule.angularVelocity.x,
+            rc.rollModule.angularVelocity.y,
+            rc.rollModule.angularVelocity.z
+          );
+          if (wMag > 0.02) {
+            rc.rollModule.visualPhase = (rc.rollModule.visualPhase + wMag * dt) % (Math.PI * 2);
+          }
+        }
       }
       // If remote character is holding an object, update the held object's transform to match hands!
       if (rc.heldObject) {
@@ -524,7 +834,24 @@ export class GameLoop {
     }
 
     // 3. Update all freebody objects (skip physics integration while manually dragged in Edit Mode)
+    const isOnlineModeActive =
+      this.activeMode === "online" ||
+      Boolean(this.playerManager?.isOnlineMode);
+    for (const ch of this.allCharacters) {
+      if (!(ch as any).isServerEntity) {
+        (ch as any)._isInOnlineMode = isOnlineModeActive;
+        if (ch.healthModule) {
+          ch.healthModule.isServerAuthoritativeOnly = isOnlineModeActive || Boolean((ch as any).isRemotePlayer);
+        }
+      }
+    }
     for (const obj of this.objects) {
+      if (!(obj as any).isServerEntity) {
+        (obj as any)._isInOnlineMode = isOnlineModeActive;
+        if (obj.healthModule) {
+          obj.healthModule.isServerAuthoritativeOnly = isOnlineModeActive;
+        }
+      }
       if (input.draggedEntity === obj) continue;
       obj.updatePosition(dt, this.arena);
       // Process health logic on objects that are not characters
@@ -541,11 +868,23 @@ export class GameLoop {
       }
     }
 
-    // 3c. Update background scene spawners (periodic random item dispensing in offline mode)
-    const isOnline = (this.primaryCharacter as any)?._isInOnlineMode === true;
-    if (!isOnline) {
-      sceneSpawnerManager.update(dt, this.arena, this.objects);
+    // 3c. Update background scene spawners (periodic random item dispensing in offline mode when running)
+    if (!isOnlineModeActive && !this.isPhysicsPaused) {
+      const spawned = sceneSpawnerManager.update(dt, this.arena, this.objects);
+      if (spawned.length > 0) {
+        this.markRuntimeSpawned();
+        this.devPanel.updateSelectorOptions();
+        this.devPanel.renderScenePrefabs();
+      }
     }
+
+    // Check if any runtime action (e.g. vomit, clone spawner) spawned an object this tick
+    if (!this._hasRuntimeSpawned && this.objects.some((o) => o.isRuntimeSpawned)) {
+      this.markRuntimeSpawned();
+    }
+
+    // 3d. Update active ballistic bullets and gun overheat cooldown
+    BulletManager.getInstance().update(dt, this.arena, this.allCharacters, this.objects);
 
     // 4. Resolve collisions across all characters and objects via CollisionResolver
     CollisionResolver.resolveEntityCollisions(
@@ -580,384 +919,23 @@ export class GameLoop {
 
   /**
    * Synchronizes freebody objects with the authoritative server simulation snapshot in a smart, smooth way.
-   * - Held objects remain attached to the local holder.
-   * - Dragged objects in editor are bypassed.
-   * - Sleeping server objects snap accurately into identical rest coordinates and enter sleep mode (0 CPU).
-   * - Moving objects smoothly blend position, velocity, and angular roll toward authoritative state without snapping.
-   * - Large divergences (> 3.0 units) teleport directly to authoritative state.
+   * Delegates to ObjectBallisticsReconciler for isolated ballistics, landing, and consumable synchronization.
    */
-  public syncAuthoritativeObjects(serverObjects: GhostEntityState[], localClientId?: string, serverSeq?: number): void {
-    if (!this.enableAuthoritativeObjectSync) return;
-    if (!serverObjects) return;
-    if (this.devPanel?.isEditMode) return;
-
-    // Reject out-of-order or duplicate server snapshots
-    if (serverSeq !== undefined && serverSeq <= this.lastAppliedObjectSeq) {
-      return;
-    }
-    if (serverSeq !== undefined) {
-      this.lastAppliedObjectSeq = serverSeq;
-    }
-
-    let maxDrift = 0;
-
-    for (const sObj of serverObjects) {
-      if (this.deletedConsumableIds.has(sObj.id)) {
-        const existingIdx = this.objects.findIndex((o) => o.id === sObj.id);
-        if (existingIdx !== -1) {
-          const removed = this.objects.splice(existingIdx, 1)[0];
-          if (removed.heldBy && (removed.heldBy as Character).heldObject === removed) {
-            (removed.heldBy as Character).heldObject = null;
-          }
-        }
-        continue;
-      }
-
-      let localObj = this.objects.find((o) => o.id === sObj.id);
-      if (!localObj) {
-        // If the object was a consumable that has already run out of energy on server (or client), do not resurrect it
-        if (this.deletedConsumableIds.has(sObj.id) || (sObj.remainingEnergyJoules !== undefined && sObj.remainingEnergyJoules <= 0.001)) {
-          continue;
-        }
-
-        const pId = sObj.prefabId || (sObj.name === "Apple" || sObj.id.startsWith("apple-") ? "prefab_apple" : undefined);
-        const prefab = pId ? prefabManager.get(pId) : undefined;
-
-        if (prefab) {
-          // Tell the client to spawn an instance of the apple prefab exactly as it is!
-          localObj = prefab.instantiate({ x: sObj.x, y: sObj.y, z: sObj.z }, this.arena);
-          localObj.id = sObj.id;
-          localObj.velocity.x = sObj.vx;
-          localObj.velocity.y = sObj.vy;
-          localObj.verticalVelocity = sObj.vz ?? 0;
-          if (sObj.isSleeping) {
-            localObj.putToSleep();
-          }
-
-          // Apply overrides ONLY if server explicitly provided differing values:
-          if (sObj.name !== undefined) localObj.name = sObj.name;
-          if (sObj.color !== undefined) localObj.color = sObj.color;
-          if (sObj.shape !== undefined) localObj.visualShape = sObj.shape;
-          if (sObj.radius !== undefined) {
-            localObj.colliderRadius = sObj.radius;
-            if (localObj.consumableModule) {
-              localObj.consumableModule.initialColliderRadius = sObj.radius;
-            }
-          }
-          if (sObj.mass !== undefined) localObj.mass = sObj.mass;
-          if (sObj.bounceMod !== undefined) localObj.bounceMod = sObj.bounceMod;
-          if (sObj.consumableTag !== undefined && localObj.consumableModule) {
-            localObj.consumableModule.tag = sObj.consumableTag;
-          }
-          if (sObj.totalEnergyJoules !== undefined && localObj.consumableModule) {
-            localObj.consumableModule.totalEnergyJoulesProp.literalValue = sObj.totalEnergyJoules;
-          }
-          if (sObj.remainingEnergyJoules !== undefined && localObj.consumableModule) {
-            localObj.consumableModule.remainingEnergyJoulesProp.literalValue = sObj.remainingEnergyJoules;
-          }
-        } else {
-          // Authoritative server spawn: instantiate the object locally on the client!
-          localObj = new GameObject({
-            id: sObj.id,
-            name: sObj.name || "Server Object",
-            position: { x: sObj.x, y: sObj.y, z: sObj.z },
-            velocity: { x: sObj.vx, y: sObj.vy },
-            verticalVelocity: sObj.vz ?? 0,
-            mass: sObj.mass ?? 1.0,
-            bounceMod: sObj.bounceMod ?? 0.0,
-            color: sObj.color || "#22c55e",
-            colliderRadius: sObj.radius || 0.25,
-            visualShape: sObj.shape || "circle",
-            consumableModule: sObj.consumableTag
-              ? new ConsumableModule({
-                  tag: sObj.consumableTag,
-                  totalEnergyJoules: sObj.totalEnergyJoules ?? 2000,
-                  remainingEnergyJoules: sObj.remainingEnergyJoules ?? sObj.totalEnergyJoules ?? 2000,
-                })
-              : undefined,
-            damageAuraModule: (sObj.damageAuraRadius !== undefined || sObj.damageAuraRate !== undefined)
-              ? new DamageAuraModule({
-                  damageRadius: sObj.damageAuraRadius ?? 2.5,
-                  damageRate: sObj.damageAuraRate ?? 25.0,
-                })
-              : undefined,
-            rollModule: (sObj.angX !== undefined || sObj.angY !== undefined || sObj.angZ !== undefined)
-              ? new RollModule({
-                  rollResistance: 0.0,
-                  angularVelocity: { x: sObj.angX ?? 0, y: sObj.angY ?? 0, z: sObj.angZ ?? 0 },
-                })
-              : undefined,
-          });
-          if (localObj.consumableModule) {
-            localObj.consumableModule.initialColliderRadius = sObj.radius || localObj.colliderRadius;
-          }
-          if (sObj.isSleeping) {
-            localObj.putToSleep();
-          }
-        }
-        this.objects.push(localObj);
-        if (Array.isArray((this.arena as any).entities)) {
-          (this.arena as any).entities.push(localObj);
-        }
-      }
-
-      // Synchronize any explicit overrides sent from server on existing object
-      if (sObj.name !== undefined && localObj.name !== sObj.name) localObj.name = sObj.name;
-      if (sObj.color !== undefined && localObj.color !== sObj.color) localObj.color = sObj.color;
-      if (sObj.shape !== undefined && localObj.visualShape !== sObj.shape) localObj.visualShape = sObj.shape;
-      if (sObj.mass !== undefined && Math.abs(localObj.mass - sObj.mass) > 0.001) localObj.mass = sObj.mass;
-      if (sObj.bounceMod !== undefined && Math.abs((localObj.bounceMod ?? 0) - sObj.bounceMod) > 0.001) localObj.bounceMod = sObj.bounceMod;
-
-      // 1. Identify if held by any local player on this machine
-      const isHeldByAnyLocalPlayer = Boolean(
-        localObj.isHeld && localObj.heldBy &&
-        Array.from(this.players.values()).some((p) =>
-          p.character === localObj.heldBy ||
-          (localObj.heldBy as Character).playerId === p.id ||
-          (localObj.heldBy as Character).id === p.id
-        )
-      );
-
-      // Consumable status synchronization:
-      // If the object is consumable (e.g. apple), sync remaining energy and physical scale:
-      if (localObj.consumableModule && sObj.remainingEnergyJoules !== undefined) {
-        if (!localObj.consumableModule.initialColliderRadius || localObj.consumableModule.initialColliderRadius <= 0) {
-          localObj.consumableModule.initialColliderRadius = localObj.colliderRadius;
-        }
-        if (isHeldByAnyLocalPlayer) {
-          // Local holder prediction: only softly reconcile if drift exceeds tolerance (> 100 Joules)
-          const currentRemaining = localObj.consumableModule.getRemainingEnergy(localObj.properties);
-          const holderChar = localObj.heldBy instanceof Character ? localObj.heldBy : null;
-          const isHolderEating = Boolean(holderChar && holderChar.isUsingItem && holderChar.canConsumeHeldObject());
-          // If actively eating locally, the server's snapshot trails by network latency.
-          // Never roll back the apple to a higher (un-eaten) remaining energy while eating.
-          if (isHolderEating) {
-            if (sObj.remainingEnergyJoules < currentRemaining) {
-              localObj.consumableModule.remainingEnergyJoulesProp.literalValue = sObj.remainingEnergyJoules;
-            }
-          } else if (Math.abs(currentRemaining - sObj.remainingEnergyJoules) > 100) {
-            localObj.consumableModule.remainingEnergyJoulesProp.literalValue = sObj.remainingEnergyJoules;
-          }
-          // If server reports remaining energy <= 0.001, finish/destroy it immediately!
-          if (sObj.remainingEnergyJoules <= 0.001) {
-            localObj.consumableModule.finishConsumption(holderChar || (localObj.heldBy as Character) || this.primaryCharacter!, localObj, this.objects, this.arena);
-            continue;
-          }
-        } else {
-          // If server reports remaining energy <= 0.001, finish/destroy it immediately!
-          if (sObj.remainingEnergyJoules <= 0.001) {
-            localObj.consumableModule.finishConsumption(this.primaryCharacter!, localObj, this.objects, this.arena);
-            continue;
-          }
-          // Remote observer: display the apple's authoritative eat progress and shrink in real time!
-          localObj.consumableModule.remainingEnergyJoulesProp.literalValue = sObj.remainingEnergyJoules;
-          const currentScale = localObj.consumableModule.getScale(localObj.properties);
-          const initialRadius = localObj.consumableModule.initialColliderRadius;
-          const targetRadius = Math.max(localObj.consumableModule.minRadiusFloor, initialRadius * currentScale);
-          localObj.colliderRadius = targetRadius;
-          if (localObj.colliderModule) {
-            localObj.colliderModule.radius = targetRadius;
-          }
-        }
-      }
-
-      // If the server explicitly says a remote player holds this object,
-      // force local client to relinquish possession if it mistakenly thought it was holding it!
-      const sHeldBy = sObj.heldBy;
-      const isServerHeldByRemote = Boolean(
-        sObj.isHeld && sHeldBy &&
-        !Array.from(this.players.values()).some((p) =>
-          sHeldBy === p.id ||
-          sHeldBy === p.character.playerId ||
-          sHeldBy === p.character.serverCharId ||
-          (localClientId && (sHeldBy === localClientId || sHeldBy.startsWith(`${localClientId}:`)))
-        )
-      );
-
-      if (isHeldByAnyLocalPlayer && isServerHeldByRemote) {
-        // Relinquish false local hold
-        if (localObj.heldBy instanceof Character && localObj.heldBy.heldObject === localObj) {
-          localObj.heldBy.heldObject = null;
-        }
-        localObj.isHeld = false;
-        localObj.heldBy = null;
-      } else if (isHeldByAnyLocalPlayer) {
-        continue;
-      }
-
-      // 2. If dragged by user mouse in editor, user drag governs
-      if (this.inputManager?.draggedEntity === localObj) continue;
-
-      // 3. Remote Player Holding / Releasing Synchronizer:
-      const isHeldByMyClient = Boolean(
-        sObj.heldBy && localClientId && (sObj.heldBy === localClientId || sObj.heldBy.startsWith(`${localClientId}:`))
-      );
-      const isMyLocalId = Array.from(this.players.values()).some((p) => sObj.heldBy === p.id || sObj.heldBy === p.character.playerId);
-      const wasHeldByMe = isHeldByMyClient || isMyLocalId || Array.from(this.players.values()).some((p) => localObj.lastThrower === p.character);
-
-      // Identify if any remote character is currently holding this object locally
-      const isLocalChar = (c: Character) => Array.from(this.players.values()).some((p) => p.character === c || p.character.playerId === c.playerId || p.id === c.playerId);
-      const remoteHolder = this.allCharacters.find(
-        (c) => (!isLocalChar(c)) && (c.heldObject === localObj || localObj.heldBy === c)
-      );
-
-      if (sObj.isHeld && sObj.heldBy) {
-        // Find remote character holding it
-        const targetRemoteHolder = this.allCharacters.find(
-          (c) => (c.playerId === sObj.heldBy || c.id === sObj.heldBy) && !isLocalChar(c)
-        );
-        if (targetRemoteHolder && !wasHeldByMe) {
-          localObj.isHeld = true;
-          localObj.heldBy = targetRemoteHolder;
-          targetRemoteHolder.heldObject = localObj;
-          const relPos = targetRemoteHolder.calculateHeldObjectPosition(this.arena);
-          localObj.position.x = relPos.x;
-          localObj.position.y = relPos.y;
-          localObj.position.z = relPos.z;
-          localObj.velocity.x = targetRemoteHolder.velocity.x;
-          localObj.velocity.y = targetRemoteHolder.velocity.y;
-          localObj.verticalVelocity = 0;
-          localObj.isInFlight = false;
-          continue;
-        }
-      } else if (remoteHolder || (localObj.isHeld && localObj.heldBy && !isLocalChar(localObj.heldBy as Character))) {
-        // Was held by a remote player locally, but server says it is now released/thrown!
-        const prevHolder = (localObj.heldBy as Character) || remoteHolder;
-        if (prevHolder && prevHolder.heldObject === localObj) {
-          prevHolder.heldObject = null;
-        }
-        localObj.isHeld = false;
-        localObj.heldBy = null;
-
-        // INSTANT THROW HAND-OFF (Zero Hesitation):
-        // Immediately snap to authoritative launch trajectory without slow 30% blending!
-        localObj.position.x = sObj.x;
-        localObj.position.y = sObj.y;
-        localObj.position.z = sObj.z;
-        localObj.velocity.x = sObj.vx;
-        localObj.velocity.y = sObj.vy;
-        localObj.verticalVelocity = sObj.vz ?? 0;
-        localObj.isInFlight = !sObj.isGrounded;
-        localObj.wakeUp();
-        if (localObj.rollModule && sObj.angX !== undefined && sObj.angY !== undefined && sObj.angZ !== undefined) {
-          localObj.rollModule.angularVelocity.x = sObj.angX;
-          localObj.rollModule.angularVelocity.y = sObj.angY;
-          localObj.rollModule.angularVelocity.z = sObj.angZ;
-        }
-        continue;
-      }
-
-      // 4. Client-Side Prediction for Thrown / Dropped / Released Objects by LOCAL player:
-      // If the server still reports the object as held by ME, but the local client
-      // has already thrown or dropped it locally (!localObj.isHeld):
-      // The server is simply trailing by the network round-trip and hasn't processed the release yet.
-      // Do NOT drag the in-flight object back into the player's hands or kill its velocity!
-      if (sObj.isHeld && !localObj.isHeld && (wasHeldByMe || localObj.isInFlight)) {
-        continue;
-      }
-
-      // 5. Ballistic In-Flight Prediction for LOCAL player's throw:
-      // While a thrown object is in ballistic flight from local player, allow local prediction
-      // unless server reports collision/landing (sleeping) or significant divergence (> 0.6 units).
-      const isAirborne = !localObj.isRestingOnSurface && localObj.position.z > (localObj.supportingSurfaceHeight ?? 0) + 0.05;
-      const thrower = (localObj.originalThrower || localObj.lastThrower) as Character | null;
-      const wasThrownByLocal = Boolean(thrower && isLocalChar(thrower));
-      if (sObj.isGrounded) {
-        localObj.isInFlight = false;
-        localObj.originalThrower = null;
-      }
-      if (wasThrownByLocal && localObj.isInFlight && isAirborne && !sObj.isSleeping && !sObj.isGrounded) {
-        const flightDx = sObj.x - localObj.position.x;
-        const flightDy = sObj.y - localObj.position.y;
-        if (Math.hypot(flightDx, flightDy) < 0.6) {
-          continue;
-        }
-      }
-
-      // 3. Check physical distance to authoritative server position
-      const dx = sObj.x - localObj.position.x;
-      const dy = sObj.y - localObj.position.y;
-      const dz = sObj.z - localObj.position.z;
-      const dist = Math.hypot(dx, dy, dz);
-      if (dist > maxDrift) maxDrift = dist;
-
-      // 4. Server Sleeping / Resting State Synchronization
-      if (sObj.isSleeping) {
-        const localSpeed = Math.hypot(localObj.velocity.x, localObj.velocity.y);
-        // If nearby and moving slowly, snap to exact bit-level rest position and sleep
-        if (dist < 1.0 && localSpeed < 0.3) {
-          localObj.position.x = sObj.x;
-          localObj.position.y = sObj.y;
-          localObj.position.z = sObj.z;
-          localObj.putToSleep();
-          continue;
-        }
-      }
-
-      // 5. Hard Teleport on Massive Divergence (> 3.0 units)
-      if (dist > 3.0) {
-        localObj.position.x = sObj.x;
-        localObj.position.y = sObj.y;
-        localObj.position.z = sObj.z;
-        localObj.velocity.x = sObj.vx;
-        localObj.velocity.y = sObj.vy;
-        localObj.verticalVelocity = sObj.vz ?? 0;
-        if (localObj.rollModule && sObj.angX !== undefined && sObj.angY !== undefined && sObj.angZ !== undefined) {
-          localObj.rollModule.angularVelocity.x = sObj.angX;
-          localObj.rollModule.angularVelocity.y = sObj.angY;
-          localObj.rollModule.angularVelocity.z = sObj.angZ;
-        }
-        continue;
-      }
-
-      // 6. Deadzone & micro-flutter filter:
-      if (dist < 0.02) {
-        continue;
-      }
-
-      // 7. Smart Smooth Convergence
-      const localSpeed = Math.hypot(localObj.velocity.x, localObj.velocity.y);
-      const blend = localSpeed > 0.2 ? 0.30 : 0.25;
-      localObj.position.x += dx * blend;
-      localObj.position.y += dy * blend;
-      localObj.position.z += dz * blend;
-      localObj.velocity.x += (sObj.vx - localObj.velocity.x) * blend;
-      localObj.velocity.y += (sObj.vy - localObj.velocity.y) * blend;
-      if (sObj.vz !== undefined) {
-        localObj.verticalVelocity += (sObj.vz - localObj.verticalVelocity) * blend;
-      }
-      if (localObj.rollModule && sObj.angX !== undefined && sObj.angY !== undefined && sObj.angZ !== undefined) {
-        localObj.rollModule.angularVelocity.x += (sObj.angX - localObj.rollModule.angularVelocity.x) * blend;
-        localObj.rollModule.angularVelocity.y += (sObj.angY - localObj.rollModule.angularVelocity.y) * blend;
-        localObj.rollModule.angularVelocity.z += (sObj.angZ - localObj.rollModule.angularVelocity.z) * blend;
-      }
-    }
-
-    // 8. Server-authoritative object deletion (e.g. food eaten or depleted items removed on server)
-    const serverObjIds = new Set(serverObjects.map((o) => o.id));
-    for (let i = this.objects.length - 1; i >= 0; i--) {
-      const obj = this.objects[i];
-      // If serverObjects is a full snapshot and this object is absent from the server:
-      if (!serverObjIds.has(obj.id)) {
-        // If it was a consumable or depleted item, remove it locally
-        if (obj.consumableModule || (obj.isHeld && (obj.heldBy as Character)?.role === "remote_player") || obj.id.startsWith("inst_") || obj.id.startsWith("spawner_")) {
-          if (obj.heldBy && (obj.heldBy as Character).heldObject === obj) {
-            (obj.heldBy as Character).heldObject = null;
-          }
-          obj.isHeld = false;
-          obj.heldBy = null;
-          this.objects.splice(i, 1);
-          if (Array.isArray((this.arena as any).entities)) {
-            const eIdx = (this.arena as any).entities.indexOf(obj);
-            if (eIdx !== -1) {
-              (this.arena as any).entities.splice(eIdx, 1);
-            }
-          }
-        }
-      }
-    }
-
-    this.maxObjectDrift = maxDrift;
+  public syncAuthoritativeObjects(
+    serverObjects: GhostEntityState[],
+    localClientId?: string,
+    serverSeq?: number,
+    pingMs?: number,
+    ackedClientTicks?: Record<string, number>
+  ): void {
+    ObjectBallisticsReconciler.syncAuthoritativeObjects(
+      this,
+      serverObjects,
+      localClientId,
+      serverSeq,
+      pingMs,
+      ackedClientTicks
+    );
   }
 
   /**

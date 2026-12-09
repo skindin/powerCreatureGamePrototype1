@@ -11,18 +11,33 @@ export class PickupModule {
   public crossLayerReachRatio = 1.0; // Deprecated: single 3D pickup range now governs reach across all layers
 
   /**
-   * Whether picking up objects consumes energy from an Energy Bus (placeholder toggle).
+   * Whether picking up objects consumes energy from EnergyPool.
    */
   public consumesEnergy: boolean = false;
   /** Whether picking up is allowed when power cannot provide 100% full lift */
   public allowPartialPower: boolean = false;
-  public energyBusId: string = "bus_main";
 
-  constructor(options?: { pickupReach?: number; consumesEnergy?: boolean; allowPartialPower?: boolean; enabled?: boolean }) {
+  // Behavior-driven maximum pickup power capacity (Watts)
+  public maxPowerProp: DynamicProperty;
+
+  constructor(options?: { pickupReach?: number; maxPower?: number; consumesEnergy?: boolean; allowPartialPower?: boolean; enabled?: boolean }) {
     this.pickupReachProp = new DynamicProperty(options?.pickupReach ?? 1.3);
+    this.maxPowerProp = new DynamicProperty(options?.maxPower ?? 250.0);
     if (options?.consumesEnergy !== undefined) this.consumesEnergy = options.consumesEnergy;
     if (options?.allowPartialPower !== undefined) this.allowPartialPower = options.allowPartialPower;
     if (options?.enabled !== undefined) this.enabled = options.enabled;
+  }
+
+  public get maxPower(): number {
+    return this.maxPowerProp.literalValue;
+  }
+
+  public set maxPower(val: number) {
+    this.maxPowerProp.literalValue = val;
+  }
+
+  public getMaxPower(registry?: ObjectPropertiesRegistry): number {
+    return this.maxPowerProp.get(registry);
   }
 
   public get pickupReach(): number {
@@ -47,9 +62,20 @@ export class PickupModule {
     obj: GameObject,
     wallHeight: number = 1.0
   ): boolean {
-    if (!this.enabled || obj === character || obj.isHeld || obj.isCharacter) return false;
+    if (!this.enabled || obj === character || obj.isHeld || character.wouldCreateHoldCycle(obj)) return false;
     // Cannot grab an object you just threw while it is departing your reach
     if (obj.lastThrower === character) return false;
+
+    // Characters can only be hoisted overhead if the carrier meets the lift strength/mass ratio
+    if (obj.isCharacter) {
+      const targetMass = obj.hasMass ? obj.mass : 0.5;
+      const carrierMass = character.hasMass ? (character.baseMass ?? character.mass) : 1.2;
+      const carrierStrength = character.hasStrength ? character.strength : 1.0;
+      const liftRatio = 2.0;
+      if ((carrierMass * carrierStrength) < targetMass * liftRatio) {
+        return false;
+      }
+    }
 
     // Real 3D z-positions (accounting for elevation on wall tops)
     const charZ = Math.max(
@@ -91,7 +117,7 @@ export class PickupModule {
     let shortestDist = Infinity;
 
     for (const obj of objects) {
-      if (obj === character.heldObject || obj.isHeld) continue;
+      if (obj === character || obj === character.heldObject || obj.isHeld) continue;
       if (!this.isObjectInReach(character, obj, wallHeight)) continue;
 
       // Distance from object to mouse/aim position: pick the one closest to the cursor within maxSelectDistance
@@ -111,17 +137,26 @@ export class PickupModule {
   public pickup(character: Character, target: GameObject): boolean {
     if (!this.enabled) return false;
     if (character.heldObject) return false;
+    if (target === character || target.isHeld || character.wouldCreateHoldCycle(target)) return false;
 
     // Energy consumption: physical work of lifting the object to hand height.
     // W_mech = m * g * h, metabolic cost = W_mech / 0.25 (muscle efficiency).
     // Cost is charged for the intended lift regardless of whether the object is heavy/resisted.
     if (this.consumesEnergy) {
-      const bus = character.getEnergyBus(this.energyBusId);
-      if (bus) {
+      const pool = character.energyPool;
+      if (pool) {
         const targetMass = target.hasMass ? Math.max(0.2, target.mass) : 0.5;
         const liftHeight = 0.45;
-        const metabolicJoules = Math.max(5, (targetMass * 9.81 * liftHeight) / 0.25);
-        const fraction = bus.requestEnergy(metabolicJoules, 0.15, character.energyPool, character.properties, this.allowPartialPower);
+        const rawMetabolicJoules = Math.max(5, (targetMass * 9.81 * liftHeight) / 0.25);
+        const maxPower = this.maxPowerProp.get(character.properties);
+        let metabolicJoules = rawMetabolicJoules;
+        if (metabolicJoules > maxPower) {
+          if (!this.allowPartialPower) {
+            return false;
+          }
+          metabolicJoules = maxPower;
+        }
+        const fraction = pool.requestEnergy(metabolicJoules, 0.15, character.properties, this.allowPartialPower, "pickup");
         if (fraction <= 0 || (!this.allowPartialPower && fraction < 1.0)) {
           // Not enough energy to complete the lift
           return false;
@@ -143,6 +178,7 @@ export class PickupModule {
     }
 
     character.heldObject = target;
+    if (character.heldObject !== target) return false;
     target.wakeUp();
     target.isHeld = true;
     target.heldBy = character;
@@ -220,7 +256,7 @@ export class PickupModule {
         character.standingWall ? wallHeight : 0
       );
       for (const obj of objects) {
-        if (obj === character.heldObject || obj.isHeld) continue;
+        if (obj === character || obj === character.heldObject || obj.isHeld) continue;
         if (this.isObjectInReach(character, obj, wallHeight)) {
           const objZ = Math.max(
             obj.position.z,

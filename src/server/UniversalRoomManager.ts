@@ -4,11 +4,32 @@ if (typeof process !== "undefined" && process.env) {
 }
 import { WebSocketServer, WebSocket } from "ws";
 import type { IncomingMessage, Server } from "node:http";
+import fs from "node:fs";
+import path from "node:path";
 import { ServerGameSimulation } from "./ServerGameSimulation.js";
 import { Character } from "../character/Character.js";
+import { HealthModule } from "../character/HealthModule.js";
 import { GameObject } from "../engine/GameObject.js";
 import { PLAYER_COLORS } from "../engine/PlayerManager.js";
+import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "../engine/PlayerNamePolicy.js";
 import type { PlayerInputPacket, ReliableActionCommand } from "../engine/physics/StateHistoryBuffer.js";
+import { WorldConfig, applyCharacterConfig, serializeCharacter } from "../config/WorldConfig.js";
+import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
+import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
+import initialWorldConfig from "../config/worldConfig.json";
+
+export type ConnectionQuality = "good" | "poor" | "critical";
+
+export interface ConnectionHealthConfig {
+  warnPingMs: number;
+  kickPingMs: number;
+  warnSilenceMs: number;
+  kickSilenceMs: number;
+  warnBackpressureBytes: number;
+  kickBackpressureBytes: number;
+  kickGraceMs: number;
+  snapshotBackpressureLimitBytes: number;
+}
 
 export interface ClientCharacterEntry {
   localPlayerId: string;
@@ -16,8 +37,10 @@ export interface ClientCharacterEntry {
   playerNumber: number;
   color: string;
   name: string;
+  prefabId?: string;
   isDefaultPlaceholder?: boolean;
   spawnPos?: { x: number; y: number; z: number };
+  spawnEpoch?: number;
 }
 
 export interface ConnectedRoomClient {
@@ -25,8 +48,15 @@ export interface ConnectedRoomClient {
   ws: WebSocket;
   characters: Map<string, ClientCharacterEntry>;
   lastPingMs: number;
+  smoothedPingMs: number;
   lastSeen: number;
   hasReceivedKeyboardInput?: boolean;
+  connectionQuality: ConnectionQuality;
+  criticalSinceMs: number | null;
+  lastQualityNotifyMs: number;
+  pendingServerPingId: number | null;
+  pendingServerPingSentAt: number | null;
+  snapshotSkipCount: number;
 }
 
 /**
@@ -42,7 +72,19 @@ export class UniversalRoomManager {
   public simulation: ServerGameSimulation;
   public clients: Map<string, ConnectedRoomClient> = new Map();
   public isRunning = false;
+  public currentWorldConfig: WorldConfig | null = null;
+  public connectionHealthConfig: ConnectionHealthConfig = {
+    warnPingMs: 250,
+    kickPingMs: 600,
+    warnSilenceMs: 1500,
+    kickSilenceMs: 4500,
+    warnBackpressureBytes: 256 * 1024,
+    kickBackpressureBytes: 1024 * 1024,
+    kickGraceMs: 6000,
+    snapshotBackpressureLimitBytes: 512 * 1024,
+  };
   private needsMapReload: boolean = false;
+  private serverPingSeq: number = 0;
 
   private loopInterval: NodeJS.Timeout | null = null;
   private heartbeatInterval: NodeJS.Timeout | null = null;
@@ -55,7 +97,115 @@ export class UniversalRoomManager {
       broadcastRateHz: 60,
       deltaCompression: false,
     });
-    this.simulation.initializeDefaultScenario();
+    this.simulation.onGrabResult = (result) => {
+      this.broadcastMessage(result);
+    };
+    this.simulation.onGrappleStateEvent = (event, targetClientId) => {
+      if (targetClientId) {
+        const targetClient = this.clients.get(targetClientId);
+        if (targetClient && targetClient.ws.readyState === WebSocket.OPEN) {
+          try {
+            targetClient.ws.send(JSON.stringify({ type: "grapple_state_event", event }));
+          } catch (_) {}
+        }
+        return;
+      }
+      this.broadcastMessage({ type: "grapple_state_event", event });
+    };
+    this.simulation.getConnectedClientIds = () => Array.from(this.clients.keys());
+    this.loadInitialWorldConfig();
+  }
+
+  private loadInitialWorldConfig(): void {
+    // 1. Establish bundled worldConfig as the guaranteed baseline
+    if (initialWorldConfig) {
+      this.currentWorldConfig = initialWorldConfig as any as WorldConfig;
+    }
+
+    try {
+      const candidates = [
+        path.resolve(process.cwd(), "src/config/worldConfig.json"),
+        path.resolve(process.cwd(), "dist/config/worldConfig.json"),
+        path.resolve(process.cwd(), "config/worldConfig.json"),
+      ];
+      for (const p of candidates) {
+        if (fs.existsSync(p)) {
+          const raw = fs.readFileSync(p, "utf8");
+          const config = JSON.parse(raw);
+          console.log(`🌐 [UniversalRoom] Loaded persistent world config (v${config.version}) from ${p}`);
+          this.currentWorldConfig = config;
+          this.simulation.initializeFromConfig(config);
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn("⚠️ [UniversalRoom] Could not load worldConfig.json from disk, using bundled baseline:", err);
+    }
+
+    if (this.currentWorldConfig) {
+      console.log(`🌐 [UniversalRoom] Initializing from bundled world config (v${this.currentWorldConfig.version})`);
+      this.simulation.initializeFromConfig(this.currentWorldConfig);
+    } else {
+      this.simulation.initializeDefaultScenario();
+    }
+  }
+
+  /**
+   * Hot-reloads the authoritative simulation with newly saved world settings without dropping connections.
+   */
+  public reloadWorldConfig(config: WorldConfig): void {
+    console.log(`🌐 [UniversalRoom] Hot-reloading world configuration (v${config.version})...`);
+    this.currentWorldConfig = config;
+    this.simulation.initializeFromConfig(config);
+    // Remove default placeholder player-1 so hot-reloads never leave an unowned phantom player
+    if (this.simulation.characters.has("player-1")) {
+      const p1 = this.simulation.characters.get("player-1");
+      p1?.cleanupBeforeRemoval();
+      this.simulation.characters.delete("player-1");
+    }
+    this.sweepOrphanedCharacters();
+  }
+
+  /**
+   * Removes any character in `simulation.characters` that is no longer owned by an active client
+   * in `this.clients` (ignoring inert combat dummies).
+   */
+  public sweepOrphanedCharacters(): void {
+    const ownedServerCharIds = new Set<string>();
+    for (const client of this.clients.values()) {
+      for (const entry of client.characters.values()) {
+        ownedServerCharIds.add(entry.serverCharId);
+      }
+    }
+
+    const removedIds: string[] = [];
+    for (const [charId, char] of Array.from(this.simulation.characters.entries())) {
+      const isDummy =
+        char.isDummy ||
+        char.characterModule?.role === "dummy" ||
+        char.controllerType === "none" ||
+        charId === "dummy-1";
+      if (isDummy) continue;
+      if (!ownedServerCharIds.has(charId)) {
+        char.releaseAllGrabs(this.simulation.arena);
+        char.cleanupBeforeRemoval();
+        this.simulation.characters.delete(charId);
+        this.simulation.jitterBuffer.clear(charId);
+        this.simulation.latestClockSync.delete(charId);
+        this.simulation.clientAckedTicks.delete(charId);
+        this.simulation.removePlayerFromLeaderboard(charId);
+        removedIds.push(charId);
+      }
+    }
+
+    if (removedIds.length > 0) {
+      this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
+      console.warn(`🧹 [UniversalRoom] Swept orphaned server character(s): ${removedIds.join(", ")}`);
+      if (this.clients.size > 0) {
+        this.simulation.syncGrappleTransitions();
+        this.broadcastSnapshot();
+      }
+    }
   }
 
   public static getInstance(): UniversalRoomManager {
@@ -127,23 +277,192 @@ export class UniversalRoomManager {
   }
 
   /**
-   * Drops dead / silent clients whose connection was abruptly terminated
-   * without a clean WebSocket close frame (e.g. WiFi cut, laptop sleep, crashed tab).
+   * Evaluates each client's connection health (server-measured RTT, silence, send backpressure),
+   * sends quality warnings / kick countdown notices, and evicts severely degraded or silent sockets.
    */
   private checkClientLiveness(): void {
-    const now = Date.now();
-    const TIMEOUT_MS = 3500; // 3.5s of absolute silence = connection lost
+    this.evaluateClientConnections(Date.now());
+  }
+
+  public evaluateClientConnections(now: number = Date.now()): void {
+    const cfg = this.connectionHealthConfig;
+
     for (const [clientId, client] of Array.from(this.clients.entries())) {
-      if (now - client.lastSeen > TIMEOUT_MS) {
-        console.warn(
-          `⚠️ [UniversalRoom] Connection lost for client ${clientId} (silent for ${now - client.lastSeen}ms). Evicting character immediately.`
-        );
-        try {
-          client.ws.terminate();
-        } catch (_) {}
+      // 0. Immediately evict any socket that is already closing or closed
+      if (client.ws.readyState === WebSocket.CLOSING || client.ws.readyState === WebSocket.CLOSED) {
         this.handleDisconnection(clientId);
+        continue;
+      }
+
+      const silenceMs = now - client.lastSeen;
+      const inFlightPingMs =
+        client.pendingServerPingSentAt !== null ? Math.max(0, now - client.pendingServerPingSentAt) : 0;
+      const measuredPingMs = client.smoothedPingMs || client.lastPingMs || 0;
+      const effectivePingMs = Math.max(measuredPingMs, inFlightPingMs > 300 ? inFlightPingMs : 0);
+      const bufferedBytes = client.ws.bufferedAmount || 0;
+
+      // 1. Absolute silence timeout (tab crashed / phone locked / WiFi dropped)
+      if (silenceMs > cfg.kickSilenceMs) {
+        this.kickClientForPoorConnection(
+          clientId,
+          "timeout",
+          `Connection lost (no response for ${(silenceMs / 1000).toFixed(1)}s).`,
+          Math.round(effectivePingMs)
+        );
+        continue;
+      }
+
+      // 2. Assess quality tier & critical kick grace countdown
+      const criticalSilenceThreshold = Math.min(Math.max(cfg.warnSilenceMs + 250, cfg.kickSilenceMs - 500), cfg.warnSilenceMs * 1.8);
+      const isCritical =
+        effectivePingMs >= cfg.kickPingMs ||
+        bufferedBytes >= cfg.kickBackpressureBytes ||
+        silenceMs >= criticalSilenceThreshold;
+
+      let nextQuality: ConnectionQuality = "good";
+      let reason: string | null = null;
+      let kickInMs: number | null = null;
+
+      if (isCritical) {
+        if (client.criticalSinceMs === null) {
+          client.criticalSinceMs = now;
+        }
+        kickInMs = Math.max(0, cfg.kickGraceMs - (now - client.criticalSinceMs));
+        if (kickInMs <= 0) {
+          const pingLabel = effectivePingMs > 0 ? `${Math.round(effectivePingMs)} ms ping` : "severe lag";
+          this.kickClientForPoorConnection(
+            clientId,
+            "poor_connection",
+            `Removed due to unstable/poor connection (${pingLabel}).`,
+            Math.round(effectivePingMs)
+          );
+          continue;
+        }
+        nextQuality = "critical";
+        const secs = Math.max(1, Math.ceil(kickInMs / 1000));
+        if (bufferedBytes >= cfg.kickBackpressureBytes) {
+          reason = `Severe network congestion — disconnecting in ${secs}s`;
+        } else if (effectivePingMs >= cfg.kickPingMs) {
+          reason = `Critical ping (${Math.round(effectivePingMs)} ms) — disconnecting in ${secs}s`;
+        } else {
+          reason = `Connection stalled — disconnecting in ${secs}s`;
+        }
+      } else {
+        client.criticalSinceMs = null;
+        if (
+          effectivePingMs >= cfg.warnPingMs ||
+          bufferedBytes >= cfg.warnBackpressureBytes ||
+          silenceMs >= cfg.warnSilenceMs
+        ) {
+          nextQuality = "poor";
+          if (bufferedBytes >= cfg.warnBackpressureBytes) {
+            reason = "Weak connection — network queue backed up";
+          } else if (effectivePingMs >= cfg.warnPingMs) {
+            reason = `Unstable connection (${Math.round(effectivePingMs)} ms ping)`;
+          } else {
+            reason = "Unstable connection — packets delayed";
+          }
+        }
+      }
+
+      // 3. Emit quality warning when tier changes or periodically while degraded
+      const tierChanged = nextQuality !== client.connectionQuality;
+      client.connectionQuality = nextQuality;
+      const notifyInterval = nextQuality === "critical" ? 1000 : 2000;
+      const shouldNotify =
+        tierChanged ||
+        (nextQuality !== "good" && now - client.lastQualityNotifyMs >= notifyInterval);
+
+      if (shouldNotify && client.ws.readyState === WebSocket.OPEN) {
+        client.lastQualityNotifyMs = now;
+        try {
+          client.ws.send(
+            JSON.stringify({
+              type: "connection_quality",
+              quality: nextQuality,
+              pingMs: Math.round(effectivePingMs),
+              reason,
+              kickInMs,
+            })
+          );
+        } catch (_) {}
+      }
+
+      // 4. Issue authoritative server RTT probe (server clock -> client echo -> server clock)
+      if (
+        client.ws.readyState === WebSocket.OPEN &&
+        (client.pendingServerPingId === null || inFlightPingMs > 2000)
+      ) {
+        const pingId = ++this.serverPingSeq;
+        client.pendingServerPingId = pingId;
+        client.pendingServerPingSentAt = now;
+        try {
+          client.ws.send(
+            JSON.stringify({
+              type: "server_ping",
+              pingId,
+              serverSentAt: now,
+            })
+          );
+          if (typeof (client.ws as any).ping === "function") {
+            (client.ws as any).ping();
+          }
+        } catch (_) {
+          this.handleDisconnection(clientId);
+          continue;
+        }
       }
     }
+
+    // 5. Sweep any orphaned characters whose owning client is no longer connected
+    this.sweepOrphanedCharacters();
+  }
+
+  /**
+   * Notifies a client that they are being removed due to a poor/dead connection,
+   * immediately cleans up their characters across the room, and closes the socket.
+   */
+  public kickClientForPoorConnection(
+    clientId: string,
+    code: "poor_connection" | "timeout",
+    reason: string,
+    pingMs: number = 0
+  ): void {
+    const client = this.clients.get(clientId);
+    if (!client) return;
+
+    console.warn(`⚠️ [UniversalRoom] Kicking client ${clientId} (${code}): ${reason}`);
+    const ws = client.ws;
+
+    if (ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(
+          JSON.stringify({
+            type: "kicked",
+            code,
+            reason,
+            pingMs,
+          })
+        );
+      } catch (_) {}
+    }
+
+    // Evict characters immediately so no other player sees a lingering attacker
+    this.handleDisconnection(clientId);
+
+    try {
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        ws.close(4001, reason.slice(0, 120));
+      }
+    } catch (_) {}
+
+    setTimeout(() => {
+      try {
+        if (ws.readyState !== WebSocket.CLOSED) {
+          ws.terminate();
+        }
+      } catch (_) {}
+    }, 250);
   }
 
   private tick(): void {
@@ -168,6 +487,7 @@ export class UniversalRoomManager {
 
       // Broadcast authoritative state at 60Hz to all connected clients
       this.broadcastSnapshot();
+      this.retransmitPendingGrappleEvents();
     }
   }
 
@@ -176,10 +496,23 @@ export class UniversalRoomManager {
 
     const worldSnapshot = this.simulation.getAuthoritativeWorldSnapshot();
 
-    for (const [clientId, client] of this.clients) {
+    for (const [clientId, client] of Array.from(this.clients.entries())) {
+      if (client.ws.readyState === WebSocket.CLOSING || client.ws.readyState === WebSocket.CLOSED) {
+        this.handleDisconnection(clientId);
+        continue;
+      }
       if (client.ws.readyState === WebSocket.OPEN) {
         try {
+          if (client.ws.bufferedAmount > this.connectionHealthConfig.snapshotBackpressureLimitBytes) {
+            client.snapshotSkipCount += 1;
+            if (client.snapshotSkipCount % 2 !== 0) {
+              continue;
+            }
+          } else {
+            client.snapshotSkipCount = 0;
+          }
           const snapshot = this.simulation.getGhostSnapshot(client.lastPingMs || 0, clientId);
+          (snapshot as any).lastProcessedInputTick = worldSnapshot.lastProcessedInputTick;
           const clockSync = this.simulation.getLatestClockSync(clientId);
           if (clockSync) {
             snapshot.clockSync = clockSync;
@@ -193,10 +526,216 @@ export class UniversalRoomManager {
           });
           client.ws.send(payload);
         } catch (err) {
-          console.warn(`[UniversalRoom] Failed to send snapshot to ${clientId}:`, err);
+          console.warn(`[UniversalRoom] Failed to send snapshot to ${clientId}, disconnecting:`, err);
+          this.handleDisconnection(clientId);
         }
       }
     }
+  }
+
+  public broadcastMessage(msg: any): void {
+    const payload = typeof msg === "string" ? msg : JSON.stringify(msg);
+    for (const client of this.clients.values()) {
+      if (client.ws.readyState === WebSocket.OPEN) {
+        try {
+          client.ws.send(payload);
+        } catch (_) { }
+      }
+    }
+  }
+
+  private retransmitPendingGrappleEvents(): void {
+    if (this.simulation.pendingGrappleEvents.size === 0 || this.clients.size === 0) return;
+    const now = performance.now();
+    const connectedIds = Array.from(this.clients.keys());
+    for (const [id, record] of this.simulation.pendingGrappleEvents.entries()) {
+      if (record.targetClientId) {
+        if (record.acks.has(record.targetClientId) || !this.clients.has(record.targetClientId)) {
+          this.simulation.pendingGrappleEvents.delete(id);
+          continue;
+        }
+        if (now - record.lastPushMs >= 50) {
+          const targetClient = this.clients.get(record.targetClientId);
+          if (targetClient && targetClient.ws.readyState === WebSocket.OPEN) {
+            try {
+              targetClient.ws.send(JSON.stringify({ type: "grapple_state_event", event: record.event }));
+            } catch (_) {}
+          }
+          record.lastPushMs = now;
+        }
+        continue;
+      }
+      if (connectedIds.every((cId) => record.acks.has(cId))) {
+        this.simulation.pendingGrappleEvents.delete(id);
+        continue;
+      }
+      if (now - record.lastPushMs >= 50) {
+        const payload = JSON.stringify({ type: "grapple_state_event", event: record.event });
+        for (const [clientId, client] of this.clients.entries()) {
+          if (!record.acks.has(clientId) && client.ws.readyState === WebSocket.OPEN) {
+            try {
+              client.ws.send(payload);
+            } catch (_) {}
+          }
+        }
+        record.lastPushMs = now;
+      }
+    }
+  }
+
+  public applyPrefabToServerCharacter(character: Character, prefabId?: string): void {
+    const targetPrefabId = prefabId || "prefab_player";
+    const prefab = this.simulation.prefabManager.get(targetPrefabId);
+
+    const savedId = character.id;
+    const savedServerCharId = (character as any).serverCharId;
+    const savedPlayerId = character.playerId;
+    const savedPlayerNum = character.playerNumber;
+    const savedColor = character.playerColor || character.color;
+    const savedName = character.name;
+    const savedHasCustom = character.hasCustomName;
+    const savedPos = { ...character.position };
+    const savedSpawnEpoch = (character as any).spawnEpoch ?? 1;
+
+    character.releaseAllGrabs(this.simulation.arena);
+    character.resetTransientControlState();
+
+    if (prefab && prefab.archetype instanceof Character) {
+      const config = serializeCharacter(prefab.archetype);
+      applyCharacterConfig(character, config);
+      const schemaToApply = prefab.controlSchema || prefab.archetype.controlSchema;
+      if (schemaToApply) {
+        character.controlSchema = JSON.parse(JSON.stringify(schemaToApply));
+      }
+    } else if (targetPrefabId === "prefab_player" && this.currentWorldConfig?.player) {
+      applyCharacterConfig(character, this.currentWorldConfig.player);
+    }
+
+    const canonicalId = savedServerCharId || savedPlayerId || savedId;
+    character.id = canonicalId;
+    (character as any).serverCharId = canonicalId;
+    character.playerId = canonicalId;
+    character.playerNumber = savedPlayerNum;
+    character.color = savedColor;
+    character.playerColor = savedColor;
+    character.name = resolvePlayerDisplayName(savedName, savedPlayerNum, this.simulation.prefabManager);
+    character.hasCustomName = savedHasCustom && !this.isReservedOrArchetypeName(character.name);
+    character.prefabId = targetPrefabId;
+    character.position.x = savedPos.x;
+    character.position.y = savedPos.y;
+    character.position.z = savedPos.z;
+    character.isDying = false;
+    (character as any).isAwaitingRespawn = false;
+    (character as any).isAwaitingCharacterSelect = false;
+    (character as any).isRespawnLocked = false;
+    (character as any).spawnEpoch = savedSpawnEpoch;
+    (character as any).isServerEntity = true;
+    character.lastCollisionTime = 0;
+    character.knockbackUntilTime = 0;
+    character.resetDynamicValues();
+    this.simulation.ensureDeathRespawnHook(character);
+  }
+
+  public handleAuthoritativeGrab(serverCharId: string, targetObjectId: string): void {
+    let sChar = this.simulation.characters.get(serverCharId);
+    if (!sChar) {
+      sChar = this.simulation.allCharacters.find(
+        (c) =>
+          c.playerId === serverCharId ||
+          (c as any).serverCharId === serverCharId ||
+          c.id === serverCharId
+      );
+    }
+    if (!sChar || (sChar.healthModule && sChar.healthModule.getCurrentHp(sChar.properties) <= 0.001)) return;
+    if (sChar.heldObject || sChar.grappledTarget || sChar.telekineticTarget) return;
+
+    const target: GameObject | undefined =
+      this.simulation.objects.find((o) => o.id === targetObjectId) ||
+      this.simulation.allCharacters.find(
+        (c) =>
+          c !== sChar &&
+          (c.id === targetObjectId || c.playerId === targetObjectId || (c as any).serverCharId === targetObjectId)
+      );
+    if (!target) return;
+
+    const pickupR = sChar.pickupModule?.enabled ? sChar.pickupModule.pickupReachProp.get(sChar.properties) : 0;
+    const grappleR = sChar.grappleModule?.enabled ? sChar.grappleModule.getGrappleReach(sChar.properties) : 0;
+    const tkR = sChar.telekinesisModule?.enabled ? sChar.telekinesisModule.getTelekinesisReach(sChar.properties) : 0;
+    const maxReach = Math.max(pickupR, grappleR, tkR, 1.5) * 1.5;
+
+    const charZ = Math.max(sChar.position.z, sChar.supportingSurfaceHeight ?? 0);
+    const targetZ = Math.max(target.position.z, target.supportingSurfaceHeight ?? 0);
+    const dist3D = Math.hypot(
+      target.position.x - sChar.position.x,
+      target.position.y - sChar.position.y,
+      targetZ - charZ
+    );
+    if (dist3D > maxReach) return;
+
+    if (target === sChar || sChar.wouldCreateHoldCycle(target)) {
+      return;
+    }
+
+    if (
+      (target.isHeld && target.heldBy && target.heldBy !== sChar) ||
+      ((target as any).grappledBy && (target as any).grappledBy !== sChar) ||
+      ((target as any).telekinesedBy && (target as any).telekinesedBy !== sChar)
+    ) {
+      // Already controlled by another client
+      return;
+    }
+
+    // Uncontested or first arrival: winner!
+    let itemToHold = target;
+    if (target.spawnerModule && target.spawnerModule.enabled) {
+      const clone = target.spawnerModule.triggerClone(target, this.simulation.arena, this.simulation.objects);
+      if (clone) itemToHold = clone;
+    }
+
+    const grabRes = GrabIntentArbiter.executeGrab(sChar, itemToHold, this.simulation.arena.wallHeight);
+    let mode = grabRes.mode;
+    if (!grabRes.success && !itemToHold.isImmovable) {
+      if (sChar.pickupModule?.enabled && GrabIntentArbiter.canLift(sChar, itemToHold) && dist3D <= pickupR * 1.5) {
+        sChar.pickupModule.pickup(sChar, itemToHold);
+        if ((sChar.heldObject as GameObject | null) === itemToHold) {
+          itemToHold.isHeld = true;
+          itemToHold.heldBy = sChar;
+          mode = "pickup";
+        }
+      } else if (sChar.grappleModule?.enabled && dist3D <= grappleR * 1.5) {
+        sChar.grappledTarget = itemToHold;
+        (itemToHold as any).grappledBy = sChar;
+        mode = "grapple";
+      } else if (sChar.telekinesisModule?.enabled && dist3D <= tkR * 1.5) {
+        if (TelekinesisCapability.grabTarget(sChar, itemToHold)) {
+          mode = "telekinesis";
+        }
+      }
+    }
+
+    if (mode === "none") return;
+
+    sChar.hasDiedAwaitingNewPickup = false;
+    (sChar as any)._lastServerPickupTime = performance.now();
+    (sChar as any)._serverPickupConfirmedByClient = false;
+
+    const netTargetId = itemToHold instanceof Character
+      ? (itemToHold.playerId || (itemToHold as any).serverCharId || itemToHold.id)
+      : itemToHold.id;
+    const resultMsg = {
+      type: "grab_result",
+      eventId: `grab_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      tick: this.simulation.currentTick,
+      targetObjectId: netTargetId,
+      playerId: sChar.playerId || serverCharId,
+      grabMode: mode,
+    };
+    this.broadcastMessage(resultMsg);
+    this.simulation.syncGrappleTransitions();
+  }
+
+  private isReservedOrArchetypeName(rawName?: string): boolean {
+    return isReservedOrArchetypeName(rawName, this.simulation.prefabManager);
   }
 
   public allocatePlayerNumber(): number {
@@ -253,13 +792,21 @@ export class UniversalRoomManager {
     for (const obj of this.simulation.objects) {
       obj.isHeld = false;
       obj.heldBy = null;
+      (obj as any).grappledBy = null;
+      (obj as any).telekinesedBy = null;
     }
     for (const char of this.simulation.characters.values()) {
+      char.releaseAllGrabs(this.simulation.arena);
       char.cleanupBeforeRemoval();
     }
     this.simulation.characters.clear();
     this.simulation.objects = [];
+    this.simulation.bulletManager.clear();
+    this.simulation.recentBulletShotEvents = [];
     this.simulation.jitterBuffer.clear();
+    this.simulation.pendingGrappleEvents.clear();
+    this.simulation.lastSyncedGrappleByChar.clear();
+    this.simulation.clearLeaderboard();
     this.simulation.arena.entities = [];
     this.accumulator = 0;
     this.needsMapReload = true;
@@ -271,7 +818,11 @@ export class UniversalRoomManager {
    */
   public reloadMap(): void {
     console.log("🌐 [UniversalRoom] Player connecting. Reloading fresh online map...");
-    this.simulation.initializeDefaultScenario();
+    if (this.currentWorldConfig) {
+      this.simulation.initializeFromConfig(this.currentWorldConfig);
+    } else {
+      this.simulation.initializeDefaultScenario();
+    }
     // Remove placeholder player-1 so only real connecting players occupy slots
     if (this.simulation.characters.has("player-1")) {
       const p1 = this.simulation.characters.get("player-1");
@@ -289,16 +840,25 @@ export class UniversalRoomManager {
     client: ConnectedRoomClient,
     localPlayerId: string,
     name?: string,
-    _spawnPos?: { x: number; y: number; z?: number }
+    _spawnPos?: { x: number; y: number; z?: number },
+    prefabId?: string
   ): ClientCharacterEntry {
+    const requestedPrefabId = prefabId || "prefab_player";
     const existing = client.characters.get(localPlayerId);
     if (existing) {
-      if (name && name.trim().length > 0 && !/^Player(\s+\d+)?$/i.test(name.trim()) && !/^Controller\s+#\d+$/i.test(name.trim())) {
+      if (name && !this.isReservedOrArchetypeName(name)) {
         existing.name = name.trim();
         const sChar = this.simulation.characters.get(existing.serverCharId);
         if (sChar) {
           sChar.name = existing.name;
           sChar.hasCustomName = true;
+        }
+      }
+      if (prefabId && existing.prefabId !== requestedPrefabId) {
+        existing.prefabId = requestedPrefabId;
+        const sChar = this.simulation.characters.get(existing.serverCharId);
+        if (sChar) {
+          this.applyPrefabToServerCharacter(sChar, requestedPrefabId);
         }
       }
       return existing;
@@ -309,22 +869,22 @@ export class UniversalRoomManager {
     const serverCharId = localPlayerId === "keyboard"
       ? client.id
       : `${client.id}:${localPlayerId}`;
-    
-    const isExplicitCustom = Boolean(
-      name &&
-      name.trim().length > 0 &&
-      !/^Player(\s+\d+)?$/i.test(name.trim()) &&
-      !/^Controller\s+#\d+$/i.test(name.trim())
-    );
+
+    const isExplicitCustom = !this.isReservedOrArchetypeName(name);
     const charName = isExplicitCustom ? name!.trim() : `Player ${playerNumber}`;
 
-    // SERVER-AUTHORITATIVE DEDICATED SPAWN POSITION:
-    // All players start at the dedicated spawn position (4.8, 7.0, 0).
-    const spawnX = 4.8;
-    const spawnY = 7.0;
-    const spawnZ = 0;
+    // SERVER-AUTHORITATIVE SPAWN POSITIONS:
+    // The server assigns starting 2D coordinates (x, y) and vertical elevation (z)
+    // based on available open clearing spawn locations, or explicit spawn position if provided:
+    const defaultSpawn = HealthModule.getRandomSpawnPosition({
+      existingEntities: Array.from(this.simulation.characters.values()),
+    });
+    const spawnX = defaultSpawn.x;
+    const spawnY = defaultSpawn.y;
+    const spawnZ = defaultSpawn.z ?? 0;
 
     const character = new Character({
+      id: serverCharId,
       x: spawnX,
       y: spawnY,
       color,
@@ -337,6 +897,14 @@ export class UniversalRoomManager {
       hasCustomName: isExplicitCustom,
     });
     character.position.z = spawnZ;
+    character.serverCharId = serverCharId;
+
+    this.applyPrefabToServerCharacter(character, requestedPrefabId);
+    (character as any).spawnEpoch = 1;
+    (character as any).awaitingSpawnConfirmation = true;
+    (character as any).isRespawnLocked = true;
+    (character as any).authoritativeSpawnPos = { x: character.position.x, y: character.position.y, z: character.position.z };
+    (character as any).authoritativeRespawnPos = { x: character.position.x, y: character.position.y, z: character.position.z };
 
     // Gentle overlap resolution on spawn: if character overlaps an existing creature or object,
     // gently separate them away from each other. If directly on top of each other, choose a random direction.
@@ -375,6 +943,7 @@ export class UniversalRoomManager {
     }
 
     this.simulation.characters.set(serverCharId, character);
+    this.simulation.registerPlayerForLeaderboard(serverCharId);
     this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
 
     const entry: ClientCharacterEntry = {
@@ -383,7 +952,9 @@ export class UniversalRoomManager {
       playerNumber,
       color,
       name: charName,
+      prefabId: requestedPrefabId,
       spawnPos: { x: character.position.x, y: character.position.y, z: character.position.z },
+      spawnEpoch: 1,
     };
     client.characters.set(localPlayerId, entry);
 
@@ -400,12 +971,7 @@ export class UniversalRoomManager {
     client.characters.delete(localPlayerId);
     const sChar = this.simulation.characters.get(entry.serverCharId);
     if (sChar) {
-      if (sChar.heldObject) {
-        sChar.heldObject.isHeld = false;
-        sChar.heldObject.heldBy = null;
-        sChar.heldObject.wakeUp();
-        sChar.heldObject = null;
-      }
+      sChar.releaseAllGrabs(this.simulation.arena);
       sChar.cleanupBeforeRemoval();
       this.simulation.characters.delete(entry.serverCharId);
       this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
@@ -413,6 +979,7 @@ export class UniversalRoomManager {
     this.simulation.jitterBuffer.clear(entry.serverCharId);
     this.simulation.latestClockSync.delete(entry.serverCharId);
     this.simulation.clientAckedTicks.delete(entry.serverCharId);
+    this.simulation.removePlayerFromLeaderboard(entry.serverCharId);
     console.log(`🌐 [UniversalRoom] Character removed: ${entry.serverCharId} from client ${client.id}`);
 
     // Broadcast removal to remaining clients immediately
@@ -426,9 +993,10 @@ export class UniversalRoomManager {
       if (other.ws.readyState === WebSocket.OPEN) {
         try {
           other.ws.send(leftPayload);
-        } catch (_) {}
+        } catch (_) { }
       }
     }
+    this.simulation.syncGrappleTransitions();
     this.broadcastSnapshot();
   }
 
@@ -444,7 +1012,14 @@ export class UniversalRoomManager {
       ws,
       characters: new Map(),
       lastPingMs: 0,
+      smoothedPingMs: 0,
       lastSeen: Date.now(),
+      connectionQuality: "good",
+      criticalSinceMs: null,
+      lastQualityNotifyMs: 0,
+      pendingServerPingId: null,
+      pendingServerPingSentAt: null,
+      snapshotSkipCount: 0,
     };
     this.clients.set(clientId, client);
 
@@ -456,13 +1031,14 @@ export class UniversalRoomManager {
     // Listen for incoming messages
     ws.on("message", (raw) => {
       try {
+        if (!this.clients.has(clientId)) return;
         client.lastSeen = Date.now();
         const text = raw.toString();
         const data = JSON.parse(text);
 
         if (data.type === "leave_room") {
           this.handleDisconnection(clientId);
-          try { ws.close(); } catch (_) {}
+          try { ws.close(); } catch (_) { }
           return;
         }
 
@@ -478,19 +1054,21 @@ export class UniversalRoomManager {
             }
             for (const lp of data.localPlayers) {
               if (lp.localPlayerId) {
-                const reg = this.registerCharacter(client, lp.localPlayerId, lp.name, lp.spawnPos);
+                const requestedName = lp.name || (lp.localPlayerId === "keyboard" ? data.name : undefined);
+                const reg = this.registerCharacter(client, lp.localPlayerId, requestedName, lp.spawnPos, lp.prefabId);
                 if (lp.localPlayerId !== "keyboard") {
                   reg.isDefaultPlaceholder = false;
                 }
               }
             }
           } else {
-            // Default: ensure "keyboard" is registered
+            // Default: ensure "keyboard" is registered as a replaceable placeholder until steered
             if (!client.characters.has("keyboard")) {
-              this.registerCharacter(client, "keyboard", data.name, data.spawnPos);
+              const placeholderEntry = this.registerCharacter(client, "keyboard", data.name, data.spawnPos, data.prefabId);
+              placeholderEntry.isDefaultPlaceholder = true;
             } else if (data.name && typeof data.name === "string" && data.name.trim().length > 0) {
               const entry = client.characters.get("keyboard")!;
-              if (!/^Player(\s+\d+)?$/i.test(data.name.trim()) && !/^Controller\s+#\d+$/i.test(data.name.trim())) {
+              if (!this.isReservedOrArchetypeName(data.name)) {
                 entry.name = data.name.trim();
                 const sChar = this.simulation.characters.get(entry.serverCharId);
                 if (sChar) {
@@ -521,6 +1099,7 @@ export class UniversalRoomManager {
             },
             worldSnapshot: this.simulation.getAuthoritativeWorldSnapshot(),
           }));
+          this.simulation.emitActiveGrapplesForClient(clientId);
           return;
         }
 
@@ -542,7 +1121,7 @@ export class UniversalRoomManager {
             this.unregisterCharacter(client, "keyboard");
           }
 
-          const entry = this.registerCharacter(client, localPlayerId, data.name, data.spawnPos);
+          const entry = this.registerCharacter(client, localPlayerId, data.name, data.spawnPos, data.prefabId);
           entry.isDefaultPlaceholder = false;
           ws.send(JSON.stringify({
             type: "player_added",
@@ -551,8 +1130,95 @@ export class UniversalRoomManager {
             playerNumber: entry.playerNumber,
             color: entry.color,
             name: entry.name,
+            prefabId: entry.prefabId,
             spawnPos: entry.spawnPos,
+            spawnEpoch: entry.spawnEpoch ?? 1,
           }));
+          return;
+        }
+
+        if (data.type === "switch_character") {
+          const localPlayerId = data.localPlayerId || "keyboard";
+          const charEntry = client.characters.get(localPlayerId);
+          if (charEntry) {
+            const newPrefabId = data.prefabId || "prefab_player";
+            charEntry.prefabId = newPrefabId;
+            const sChar = this.simulation.characters.get(charEntry.serverCharId);
+            if (sChar) {
+              const wasDying = Boolean(sChar.isDying || (sChar as any).isAwaitingCharacterSelect);
+              const nextEpoch = ((sChar as any).spawnEpoch ?? charEntry.spawnEpoch ?? 1) + 1;
+              this.applyPrefabToServerCharacter(sChar, newPrefabId);
+              sChar.isDying = false;
+              (sChar as any).isAwaitingCharacterSelect = false;
+              (sChar as any).isAwaitingRespawn = false;
+              for (const [evId, rec] of this.simulation.pendingDeathRespawnEvents.entries()) {
+                if (
+                  rec.event.targetEntityId === charEntry.serverCharId ||
+                  rec.event.targetEntityId === sChar.id ||
+                  rec.event.targetEntityId === sChar.playerId
+                ) {
+                  this.simulation.pendingDeathRespawnEvents.delete(evId);
+                }
+              }
+              sChar.velocity.x = 0;
+              sChar.velocity.y = 0;
+              if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
+              const newSpawn = data.spawnPos || data.respawnPos;
+              if (
+                newSpawn &&
+                typeof newSpawn.x === "number" &&
+                typeof newSpawn.y === "number"
+              ) {
+                const maxW = this.simulation.arena.width;
+                const maxH = this.simulation.arena.height;
+                if (
+                  newSpawn.x >= 0 &&
+                  newSpawn.x <= maxW &&
+                  newSpawn.y >= 0 &&
+                  newSpawn.y <= maxH
+                ) {
+                  sChar.position.x = newSpawn.x;
+                  sChar.position.y = newSpawn.y;
+                  sChar.position.z = typeof newSpawn.z === "number" ? newSpawn.z : 0;
+                  sChar.supportingSurfaceHeight = sChar.position.z;
+                }
+              } else if (wasDying) {
+                const picked = HealthModule.getRandomSpawnPosition({
+                  excludeNearPos: { x: sChar.position.x, y: sChar.position.y },
+                  existingEntities: this.simulation.allCharacters.filter((c) => c !== sChar && !c.isDying),
+                });
+                sChar.position.x = picked.x;
+                sChar.position.y = picked.y;
+                sChar.position.z = picked.z ?? 0;
+                sChar.supportingSurfaceHeight = sChar.position.z;
+              }
+              const confirmedPos = { x: sChar.position.x, y: sChar.position.y, z: sChar.position.z };
+              (sChar as any).spawnEpoch = nextEpoch;
+              (sChar as any).awaitingSpawnConfirmation = true;
+              (sChar as any).isRespawnLocked = true;
+              (sChar as any).authoritativeSpawnPos = confirmedPos;
+              (sChar as any).authoritativeRespawnPos = confirmedPos;
+              charEntry.spawnPos = confirmedPos;
+              charEntry.spawnEpoch = nextEpoch;
+              if (ws.readyState === WebSocket.OPEN) {
+                try {
+                  ws.send(JSON.stringify({
+                    type: "spawn_confirmed",
+                    localPlayerId: charEntry.localPlayerId,
+                    serverCharId: charEntry.serverCharId,
+                    playerNumber: charEntry.playerNumber,
+                    color: charEntry.color,
+                    name: charEntry.name,
+                    prefabId: charEntry.prefabId,
+                    spawnPos: confirmedPos,
+                    spawnEpoch: nextEpoch,
+                  }));
+                } catch (_) {}
+              }
+            }
+            this.simulation.syncGrappleTransitions();
+            this.broadcastSnapshot();
+          }
           return;
         }
 
@@ -573,7 +1239,7 @@ export class UniversalRoomManager {
           let charEntry = client.characters.get(localPlayerId);
           if (!charEntry) {
             if (client.characters.size === 0) {
-              charEntry = this.registerCharacter(client, localPlayerId, data.character?.name);
+              charEntry = this.registerCharacter(client, localPlayerId, data.character?.name, undefined, data.character?.prefabId);
             } else {
               // Ignore packets for unmapped/unregistered local players on this client to prevent ghost characters
               return;
@@ -595,9 +1261,12 @@ export class UniversalRoomManager {
           let sChar = this.simulation.characters.get(serverCharId);
           if (!sChar) {
             // Instantiate physical character using server-authoritative spawn position!
-            const spawnX = charEntry.spawnPos?.x ?? 3.5;
-            const spawnY = charEntry.spawnPos?.y ?? 7.0;
-            const spawnZ = charEntry.spawnPos?.z ?? 0;
+            const fallbackSpawn = HealthModule.getRandomSpawnPosition({
+              existingEntities: Array.from(this.simulation.characters.values()),
+            });
+            const spawnX = charEntry.spawnPos?.x ?? fallbackSpawn.x;
+            const spawnY = charEntry.spawnPos?.y ?? fallbackSpawn.y;
+            const spawnZ = charEntry.spawnPos?.z ?? (fallbackSpawn.z ?? 0);
             const newChar = new Character({
               id: serverCharId,
               x: spawnX,
@@ -613,26 +1282,31 @@ export class UniversalRoomManager {
             });
             newChar.serverCharId = serverCharId;
             newChar.position.z = spawnZ;
+            this.applyPrefabToServerCharacter(newChar, charEntry.prefabId);
+            (newChar as any).spawnEpoch = charEntry.spawnEpoch ?? 1;
+            (newChar as any).awaitingSpawnConfirmation = true;
+            (newChar as any).isRespawnLocked = true;
+            (newChar as any).authoritativeSpawnPos = { x: spawnX, y: spawnY, z: spawnZ };
+            (newChar as any).authoritativeRespawnPos = { x: spawnX, y: spawnY, z: spawnZ };
             this.simulation.characters.set(serverCharId, newChar);
+            this.simulation.registerPlayerForLeaderboard(serverCharId);
             this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
             sChar = newChar;
           }
 
           if (sChar && pkt.playerName && pkt.playerName !== sChar.name) {
-            // Only adopt explicit custom name from packet, never overwrite with default template name
-            if (!/^Player(\s+\d+)?$/i.test(pkt.playerName.trim()) && !/^Controller\s+#\d+$/i.test(pkt.playerName.trim())) {
+            // Only adopt explicit custom name from packet, never overwrite with default template or creature archetype name
+            if (!this.isReservedOrArchetypeName(pkt.playerName)) {
               sChar.name = pkt.playerName.trim();
               sChar.hasCustomName = true;
               charEntry.name = pkt.playerName.trim();
             }
           }
 
-          this.simulation.queueInput(pkt);
-
-          // Process consumed object deletions from client
+          // Process consumed object deletions from client (credit any energy the server hasn't processed yet)
           if (Array.isArray(data.consumedObjectIds) && data.consumedObjectIds.length > 0) {
             for (const objId of data.consumedObjectIds) {
-              this.simulation.triggerObjectDeletion(objId);
+              this.simulation.settleClientConsumedObject(serverCharId, objId);
             }
           }
 
@@ -651,6 +1325,18 @@ export class UniversalRoomManager {
             this.simulation.acknowledgeObjectDeletionEvents(serverCharId, data.ackObjectDeletionEventIds);
           }
 
+          // Process priority grapple connect/disconnect acknowledgments from client
+          if (Array.isArray(data.ackGrappleEventIds) && data.ackGrappleEventIds.length > 0) {
+            this.simulation.acknowledgeGrappleEvents(clientId, data.ackGrappleEventIds);
+          }
+
+          // While dead and waiting for character selection, do not enqueue movement/actions or sync stale telemetry
+          if (sChar && sChar.isDying && (sChar as any).isAwaitingCharacterSelect) {
+            return;
+          }
+
+          this.simulation.queueInput(pkt);
+
           // Process reliable actions FIRST before syncCharacterFromPacket clears heldObject
           if (Array.isArray(data.reliableActions) && data.reliableActions.length > 0) {
             for (const act of data.reliableActions) {
@@ -667,12 +1353,68 @@ export class UniversalRoomManager {
               if (data.character.isUsingItem !== undefined) {
                 sChar.isUsingItem = Boolean(data.character.isUsingItem);
               }
+              if (data.character.lastVisualPunchTime !== undefined && sChar.meleeModule) {
+                const prevPunch = (sChar as any)._lastTelemetryPunchTime ?? 0;
+                if (data.character.lastVisualPunchTime !== prevPunch && data.character.lastVisualPunchTime > 0) {
+                  (sChar as any)._lastTelemetryPunchTime = data.character.lastVisualPunchTime;
+                  sChar.meleeModule.lastVisualPunchTime = this.simulation.currentTick;
+                  if (data.character.visualPunchDirX !== undefined && data.character.visualPunchDirY !== undefined) {
+                    sChar.meleeModule.lastVisualPunchDir = { x: data.character.visualPunchDirX, y: data.character.visualPunchDirY };
+                  }
+                }
+              }
+              if (sChar.laserModule && data.character.isLaserAiming !== undefined) {
+                sChar.isLaserAiming = Boolean(data.character.isLaserAiming);
+                sChar.isLaserFiring = Boolean(data.character.isLaserFiring);
+                if (data.character.laserAimX !== undefined && data.character.laserAimY !== undefined) {
+                  sChar.laserAimTarget = { x: data.character.laserAimX, y: data.character.laserAimY };
+                }
+              }
             }
-            this.simulation.syncCharacterFromPacket(data.character);
+            this.simulation.queueCharacterTelemetry(serverCharId, pkt.tick ?? 0, data.character);
           }
 
           if (Array.isArray(data.objects) && data.objects.length > 0) {
             this.simulation.syncObjectsFromPacket(data.objects, serverCharId);
+          }
+          return;
+        }
+
+        if (data.type === "laser_fire_state") {
+          const localPlayerId = data.localPlayerId || "keyboard";
+          const charEntry = client.characters.get(localPlayerId);
+          const serverCharId = charEntry ? charEntry.serverCharId : (data.serverCharId || clientId);
+          const sChar = this.simulation.characters.get(serverCharId);
+          if (sChar && sChar.laserModule && !sChar.isDying) {
+            const isFiring = Boolean(data.isFiring);
+            sChar.isLaserFiring = isFiring;
+            sChar.laserModule.isFiring = isFiring;
+            (sChar as any).laserStarvedTicks = isFiring ? 0 : 999;
+            if (data.laserAimX !== undefined && data.laserAimY !== undefined) {
+              sChar.laserAimTarget = { x: data.laserAimX, y: data.laserAimY };
+            }
+            if (data.laserPowerFraction !== undefined) {
+              sChar.laserPowerFraction = data.laserPowerFraction;
+            }
+          }
+          return;
+        }
+
+        if (data.type === "grab_request" && data.targetObjectId) {
+          const localPlayerId = data.localPlayerId || "keyboard";
+          const charEntry = client.characters.get(localPlayerId);
+          const serverCharId = charEntry ? charEntry.serverCharId : (data.serverCharId || clientId);
+          this.handleAuthoritativeGrab(serverCharId, data.targetObjectId);
+          return;
+        }
+
+        if (data.type === "grapple_state_ack") {
+          const eventIds = Array.isArray(data.eventIds) ? data.eventIds : (data.eventId ? [data.eventId] : []);
+          if (eventIds.length > 0) {
+            this.simulation.acknowledgeGrappleEvents(clientId, eventIds);
+            if (data.serverCharId && data.serverCharId !== clientId) {
+              this.simulation.acknowledgeGrappleEvents(data.serverCharId, eventIds);
+            }
           }
           return;
         }
@@ -684,40 +1426,86 @@ export class UniversalRoomManager {
 
           const act = data.action as ReliableActionCommand;
           act.playerId = this.resolveActionPlayerId(client, act, fallbackServerCharId);
-          this.simulation.processReliableActions([act]);
+          const sCharForAct = this.simulation.characters.get(act.playerId);
+          const ackedIds =
+            sCharForAct && sCharForAct.isDying && (sCharForAct as any).isAwaitingCharacterSelect
+              ? [act.actionId]
+              : this.simulation.processReliableActions([act]);
+          if (ackedIds.length > 0 && ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(JSON.stringify({
+                type: "reliable_action_ack",
+                actionIds: ackedIds,
+              }));
+            } catch (_) {}
+          }
           return;
         }
 
         if (data.type === "rename_player") {
           if (data.name && typeof data.name === "string" && data.name.trim().length > 0) {
             const trimmed = data.name.trim();
+            const isCustom = !this.isReservedOrArchetypeName(trimmed);
             const localPlayerId = data.localPlayerId || "keyboard";
             let charEntry = client.characters.get(localPlayerId);
             if (!charEntry) {
               charEntry = client.characters.get("keyboard") || client.characters.values().next().value;
             }
             if (charEntry) {
-              charEntry.name = trimmed;
               const sChar = this.simulation.characters.get(charEntry.serverCharId);
-              if (sChar) sChar.name = trimmed;
+              const pNum = sChar?.playerNumber || charEntry.playerNumber || 1;
+              const resolved = isCustom ? trimmed : `Player ${pNum}`;
+              charEntry.name = resolved;
+              if (sChar) {
+                sChar.name = resolved;
+                sChar.hasCustomName = isCustom;
+              }
             } else if (data.serverCharId) {
               const sChar = this.simulation.characters.get(data.serverCharId);
-              if (sChar) sChar.name = trimmed;
+              if (sChar) {
+                const pNum = sChar.playerNumber || 1;
+                sChar.name = isCustom ? trimmed : `Player ${pNum}`;
+                sChar.hasCustomName = isCustom;
+              }
             }
+            this.simulation.syncGrappleTransitions();
             this.broadcastSnapshot();
           }
           return;
         }
 
         if (data.type === "ping") {
-          if (typeof data.clientTimestamp === "number") {
-            client.lastPingMs = Math.max(1, Math.round(performance.now() - data.clientTimestamp));
+          if (
+            typeof data.reportedPingMs === "number" &&
+            Number.isFinite(data.reportedPingMs) &&
+            data.reportedPingMs > 0 &&
+            client.smoothedPingMs === 0
+          ) {
+            const clamped = Math.max(1, Math.min(10000, Math.round(data.reportedPingMs)));
+            client.lastPingMs = clamped;
+            client.smoothedPingMs = clamped;
           }
           ws.send(JSON.stringify({
             type: "pong",
             clientTimestamp: data.clientTimestamp,
             serverTick: this.simulation.currentTick,
           }));
+          return;
+        }
+
+        if (data.type === "server_pong") {
+          if (
+            typeof data.serverSentAt === "number" &&
+            Number.isFinite(data.serverSentAt) &&
+            (client.pendingServerPingId === null || data.pingId === client.pendingServerPingId)
+          ) {
+            const rtt = Math.max(1, Math.min(30000, Math.round(Date.now() - data.serverSentAt)));
+            client.lastPingMs = rtt;
+            client.smoothedPingMs =
+              client.smoothedPingMs > 0 ? Math.round(client.smoothedPingMs * 0.6 + rtt * 0.4) : rtt;
+            client.pendingServerPingId = null;
+            client.pendingServerPingSentAt = null;
+          }
           return;
         }
       } catch (err) {
@@ -747,24 +1535,31 @@ export class UniversalRoomManager {
 
     const removedCharIds: string[] = [];
 
-    // Clean up all characters registered by this client
+    // Clean up all characters registered by this client (plus any matching clientId prefix in simulation.characters)
+    const charIdsToRemove = new Set<string>();
     for (const entry of client.characters.values()) {
-      removedCharIds.push(entry.serverCharId);
-      const char = this.simulation.characters.get(entry.serverCharId);
-      if (char) {
-        if (char.heldObject) {
-          char.heldObject.isHeld = false;
-          char.heldObject.heldBy = null;
-          char.heldObject.wakeUp();
-          char.heldObject = null;
-        }
-        char.cleanupBeforeRemoval();
-        this.simulation.characters.delete(entry.serverCharId);
-      }
-      this.simulation.jitterBuffer.clear(entry.serverCharId);
-      this.simulation.latestClockSync.delete(entry.serverCharId);
-      this.simulation.clientAckedTicks.delete(entry.serverCharId);
+      charIdsToRemove.add(entry.serverCharId);
     }
+    for (const existingId of this.simulation.characters.keys()) {
+      if (existingId === clientId || existingId.startsWith(`${clientId}:`)) {
+        charIdsToRemove.add(existingId);
+      }
+    }
+    for (const serverCharId of charIdsToRemove) {
+      removedCharIds.push(serverCharId);
+      const char = this.simulation.characters.get(serverCharId);
+      if (char) {
+        char.releaseAllGrabs(this.simulation.arena);
+        char.cleanupBeforeRemoval();
+        this.simulation.characters.delete(serverCharId);
+      }
+      this.simulation.jitterBuffer.clear(serverCharId);
+      this.simulation.clearCharacterTelemetry(serverCharId);
+      this.simulation.latestClockSync.delete(serverCharId);
+      this.simulation.clientAckedTicks.delete(serverCharId);
+      this.simulation.removePlayerFromLeaderboard(serverCharId);
+    }
+    client.characters.clear();
     this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
     this.clients.delete(clientId);
 
@@ -776,6 +1571,15 @@ export class UniversalRoomManager {
     if (this.clients.size === 0) {
       this.trashMapMemory();
     } else {
+      this.simulation.syncGrappleTransitions();
+      const remainingIds = Array.from(this.clients.keys());
+      for (const [evId, rec] of this.simulation.pendingGrappleEvents.entries()) {
+        if (rec.targetClientId === clientId) {
+          this.simulation.pendingGrappleEvents.delete(evId);
+        } else if (!rec.targetClientId && remainingIds.length > 0 && remainingIds.every((id) => rec.acks.has(id))) {
+          this.simulation.pendingGrappleEvents.delete(evId);
+        }
+      }
       // Notify all remaining clients immediately that these characters have left
       const leftPayload = JSON.stringify({
         type: "player_left",
@@ -787,7 +1591,7 @@ export class UniversalRoomManager {
         if (other.ws.readyState === WebSocket.OPEN) {
           try {
             other.ws.send(leftPayload);
-          } catch (_) {}
+          } catch (_) { }
         }
       }
       // Broadcast an immediate snapshot reflecting the character deletion without waiting for next tick

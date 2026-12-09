@@ -1,10 +1,16 @@
 process.env.WS_NO_BUFFER_UTIL = '1';
 process.env.WS_NO_UTF_8_VALIDATE = '1';
 import { defineConfig, type Plugin, build } from 'vite';
+import { WebSocketServer, type WebSocket } from 'ws';
+import type { IncomingMessage } from 'node:http';
 import localtunnel from 'localtunnel';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { exec, execSync } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execAsync = promisify(exec);
 
 import { getAllFeedback, createFeedback, updateFeedbackStatus } from './server/feedbackStore.js';
 
@@ -47,8 +53,13 @@ function serveDistFile(reqPath: string, res: any): boolean {
   if (cleanPath === '/' || cleanPath === '') cleanPath = '/index.html';
 
   const distDir = path.resolve(__dirname, 'dist');
-  const filePath = path.resolve(distDir, cleanPath.replace(/^\//, ''));
+  let filePath = path.resolve(distDir, cleanPath.replace(/^\//, ''));
   if (!filePath.startsWith(distDir)) return false;
+
+  // SPA fallback for HTML routes without file extension
+  if (!fs.existsSync(filePath) && !path.extname(cleanPath)) {
+    filePath = path.resolve(distDir, 'index.html');
+  }
 
   if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
     const ext = path.extname(filePath).toLowerCase();
@@ -103,16 +114,19 @@ async function getLiveBuildStatus() {
     }
 
     const data: any = await res.json();
-    const primary = data.statuses && data.statuses.length > 0 ? data.statuses[0] : null;
+    const hasStatuses = Array.isArray(data.statuses) && data.statuses.length > 0;
+    const primary = hasStatuses ? data.statuses[0] : null;
     const sha = data.sha || '';
     const shortSha = sha ? sha.substring(0, 7) : '';
-    const state = data.state || 'unknown';
-    const desc = primary?.description || (state === 'pending' ? 'Building on Railway...' : '');
+    const rawState = data.state || 'unknown';
+    // GitHub returns state: "pending" by default when total_count = 0 / statuses is empty.
+    // We must only treat state as active if actual status checks exist.
+    const state = hasStatuses ? rawState : (rawState === 'pending' ? 'idle' : rawState);
+    const isBuilding = Boolean(hasStatuses && state === 'pending');
+    const isFailed = Boolean(hasStatuses && (state === 'failure' || state === 'error'));
+    const isSuccess = Boolean(hasStatuses && state === 'success');
+    const desc = primary?.description || (isBuilding ? 'Building on Railway...' : '');
     const targetUrl = primary?.target_url || '';
-
-    const isBuilding = state === 'pending';
-    const isFailed = state === 'failure' || state === 'error';
-    const isSuccess = state === 'success';
 
     cachedBuildStatus = {
       state,
@@ -198,24 +212,221 @@ function autoTunnelPlugin(): Plugin {
     try { fs.writeFileSync(path.resolve(__dirname, 'dist/tunnel.json'), payload); } catch {}
   }
 
+  let cachedGitStatus: any = null;
+  let lastGitStatusCheck = 0;
+  let inFlightGitCheck: Promise<any> | null = null;
+
+  async function getGitStatusAsync() {
+    const now = Date.now();
+    if (cachedGitStatus && now - lastGitStatusCheck < 4000) {
+      return cachedGitStatus;
+    }
+    if (inFlightGitCheck) {
+      return inFlightGitCheck;
+    }
+
+    inFlightGitCheck = (async () => {
+      try {
+        const [branchRes, headRes, configRes] = await Promise.all([
+          execAsync('git branch --show-current', { encoding: 'utf8', timeout: 3000 }).catch(() => ({ stdout: 'clean-physics-baseline' })),
+          execAsync('git rev-parse --short HEAD', { encoding: 'utf8', timeout: 3000 }).catch(() => ({ stdout: '' })),
+          execAsync('git status --porcelain src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 }).catch(() => ({ stdout: '' })),
+        ]);
+
+        const branch = branchRes.stdout.trim() || 'clean-physics-baseline';
+        const headCommit = headRes.stdout.trim();
+        const dataModified = configRes.stdout.trim().length > 0;
+
+        let aheadCount = 0;
+        try {
+          const aheadRes = await execAsync(`git rev-list --count origin/${branch}..HEAD`, { encoding: 'utf8', timeout: 3000 });
+          aheadCount = parseInt(aheadRes.stdout.trim(), 10) || 0;
+        } catch {}
+
+        let codeModified = false;
+        let codeFilesCount = 0;
+        try {
+          const allRes = await execAsync('git status --porcelain src/', { encoding: 'utf8', timeout: 3000 });
+          const codeLines = allRes.stdout.trim().split('\n').filter((l) => l.trim() && !l.includes('worldConfig.json'));
+          codeModified = codeLines.length > 0;
+          codeFilesCount = codeLines.length;
+        } catch {}
+
+        cachedGitStatus = {
+          branch,
+          headCommit,
+          dataModified,
+          aheadCount,
+          codeModified,
+          codeFilesCount,
+        };
+        lastGitStatusCheck = Date.now();
+        return cachedGitStatus;
+      } finally {
+        inFlightGitCheck = null;
+      }
+    })();
+
+    return inFlightGitCheck;
+  }
+
+  function getLastSyncInfo(): { timestamp: number; commit: string } {
+    try {
+      const p = path.resolve(__dirname, 'dist/.last-sync.json');
+      if (fs.existsSync(p)) {
+        return JSON.parse(fs.readFileSync(p, 'utf8'));
+      }
+    } catch {}
+    return { timestamp: 0, commit: '' };
+  }
+
+  function saveLastSyncInfo(info: { timestamp: number; commit: string }) {
+    try {
+      const p = path.resolve(__dirname, 'dist/.last-sync.json');
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, JSON.stringify(info), 'utf8');
+    } catch {}
+  }
+
+  function hasSourceCodeChangedSince(sinceMs: number): boolean {
+    if (sinceMs <= 0) return true;
+    try {
+      const srcDir = path.resolve(__dirname, 'src');
+      const indexHtml = path.resolve(__dirname, 'index.html');
+      if (fs.existsSync(indexHtml) && fs.statSync(indexHtml).mtimeMs > sinceMs) return true;
+
+      function checkDir(dir: string): boolean {
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        for (const entry of entries) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (checkDir(full)) return true;
+          } else if (entry.isFile()) {
+            if (entry.name === 'worldConfig.json') continue;
+            if (fs.statSync(full).mtimeMs > sinceMs) return true;
+          }
+        }
+        return false;
+      }
+      return checkDir(srcDir);
+    } catch {
+      return true;
+    }
+  }
+
   return {
     name: 'auto-localtunnel',
+    handleHotUpdate({ file }) {
+      if (file.includes('worldConfig')) {
+        // Return empty array to strictly prevent any HMR or page reload when worldConfig.json changes
+        return [];
+      }
+    },
     configureServer(server) {
+      let currentRoomManagerInstance: any = null;
+
+      const loadServerSnapshot = async (forceReload = false) => {
+        const bundlePath = path.resolve(__dirname, 'server', 'dist', 'UniversalRoomManager.js');
+        if (!fs.existsSync(bundlePath)) {
+          console.log('🔄 [Vite] Building initial server snapshot (server/dist/UniversalRoomManager.js)...');
+          await build({ build: { ssr: 'src/server/UniversalRoomManager.ts', outDir: 'server/dist', emptyOutDir: false } });
+        }
+
+        if (forceReload && currentRoomManagerInstance) {
+          try {
+            console.log('🔄 [Vite] Stopping previous server simulation instance...');
+            currentRoomManagerInstance.stop();
+          } catch (err) {
+            console.warn('⚠️ [Vite] Error stopping previous room manager:', err);
+          }
+          for (const client of currentRoomManagerInstance.clients?.values?.() || []) {
+            try {
+              client.ws.close(1001, 'Server restarted with new code snapshot');
+            } catch {}
+          }
+          currentRoomManagerInstance = null;
+        }
+
+        if (!currentRoomManagerInstance) {
+          try {
+            const moduleUrl = pathToFileURL(bundlePath).href + `?v=${Date.now()}`;
+            const mod = await import(moduleUrl);
+            const RoomManagerClass = mod.UniversalRoomManager;
+            currentRoomManagerInstance = RoomManagerClass.getInstance();
+
+            const configPath = path.resolve(__dirname, 'src/config/worldConfig.json');
+            if (fs.existsSync(configPath)) {
+              try {
+                const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+                currentRoomManagerInstance.reloadWorldConfig?.(cfg);
+              } catch {}
+            }
+            console.log('✅ [Vite] Server running from snapshot server/dist/UniversalRoomManager.js');
+          } catch (err: any) {
+            console.error('❌ [Vite] Could not load server/dist/UniversalRoomManager.js:', err?.message || err);
+          }
+        }
+        return currentRoomManagerInstance;
+      };
+
+      const getRoomManager = async () => {
+        if (!currentRoomManagerInstance) {
+          await loadServerSnapshot(false);
+        }
+        return {
+          getInstance: () => currentRoomManagerInstance,
+        };
+      };
+
+      // Ensure initial snapshots exist so the game starts from snapshot immediately
+      const clientIndex = path.resolve(__dirname, 'dist/index.html');
+      const serverBundle = path.resolve(__dirname, 'server/dist/UniversalRoomManager.js');
+      if (!fs.existsSync(clientIndex) || !fs.existsSync(serverBundle)) {
+        console.log('🔄 [Vite] Initial snapshot missing. Building baseline snapshot...');
+        try {
+          if (!fs.existsSync(clientIndex)) {
+            build({ build: { emptyOutDir: false } }).catch(() => {});
+          }
+          if (!fs.existsSync(serverBundle)) {
+            build({ build: { ssr: 'src/server/UniversalRoomManager.ts', outDir: 'server/dist', emptyOutDir: false } }).catch(() => {});
+          }
+        } catch {}
+      }
+
       if (server.httpServer) {
-        import('./server/dist/UniversalRoomManager.js').then(({ UniversalRoomManager }) => {
-          UniversalRoomManager.attach(server.httpServer!);
-        }).catch((err) => {
-          server.ssrLoadModule?.('/src/server/UniversalRoomManager.ts').then(({ UniversalRoomManager }) => {
-            UniversalRoomManager.attach(server.httpServer!);
-          }).catch((err2) => {
-            console.warn('⚠️ [Vite] Notice attaching UniversalRoomManager:', err2?.message || err2);
-          });
+        const wss = new WebSocketServer({ noServer: true });
+
+        server.httpServer.on('upgrade', (req: IncomingMessage, socket, head) => {
+          try {
+            const rawUrl = (req.url || '/').split('?')[0].replace(/\/+$/, '');
+            const isWsPath = rawUrl === '/ws' || rawUrl.endsWith('/ws');
+            if (isWsPath) {
+              wss.handleUpgrade(req, socket, head, (ws) => {
+                wss.emit('connection', ws, req);
+              });
+            }
+          } catch (err) {
+            console.warn('[Vite] WS upgrade error:', err);
+          }
+        });
+
+        wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
+          if (currentRoomManagerInstance) {
+            currentRoomManagerInstance.handleConnection(ws, req);
+          } else {
+            console.warn('⚠️ [Vite] WS connection before server simulation ready, closing...');
+            try { ws.close(1013, 'Server initializing'); } catch {}
+          }
+        });
+
+        loadServerSnapshot(false).catch((err) => {
+          console.error('❌ [Vite] Error initializing server snapshot:', err);
         });
       }
 
       // 1. Intercept public tunnel requests (loca.lt) and serve the single pre-bundled production dist/
       // This prevents 50+ concurrent unbundled ESM requests from choking localtunnel with 502 Bad Gateway
-      server.middlewares.use((req, res, next) => {
+      server.middlewares.use(async (req, res, next) => {
         const host = (req.headers['host'] || '').toString().toLowerCase();
         const forwardedHost = (req.headers['x-forwarded-host'] || '').toString().toLowerCase();
         const isTunnel =
@@ -226,6 +437,344 @@ function autoTunnelPlugin(): Plugin {
         const rawUrl = req.url || '/';
         const urlObj = new URL(rawUrl, `http://${req.headers['host'] || 'localhost'}`);
         const urlPath = decodeURIComponent(urlObj.pathname);
+
+        // World Config API endpoints (Local Development Only)
+        if (urlPath === '/api/dev/world-config') {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+          if (req.method === 'OPTIONS') {
+            res.statusCode = 204;
+            res.end();
+            return;
+          }
+
+          const configPath = path.resolve(__dirname, 'src/config/worldConfig.json');
+          if (fs.existsSync(configPath)) {
+            const data = fs.readFileSync(configPath, 'utf8');
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.end(data);
+          } else {
+            res.statusCode = 404;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({ error: 'Config not found' }));
+          }
+          return;
+        }
+
+        if (urlPath === '/api/dev/save-config') {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+          if (req.method === 'OPTIONS') {
+            res.statusCode = 204;
+            res.end();
+            return;
+          }
+
+          // Strict Security Guard: Only allow from local machine/LAN, never from external public tunnel
+          if (isTunnel) {
+            res.statusCode = 403;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({ error: 'World config saving is not permitted via public tunnel' }));
+            return;
+          }
+
+          parseJsonBody(req).then((delta: any) => {
+            const configPath = path.resolve(__dirname, 'src/config/worldConfig.json');
+            let currentConfig: any = {};
+            try {
+              if (fs.existsSync(configPath)) {
+                currentConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+              }
+            } catch {}
+
+            function deepMerge(target: any, source: any): any {
+              if (!source || typeof source !== 'object' || Array.isArray(source)) return source;
+              const result = { ...(target || {}) };
+              for (const key of Object.keys(source)) {
+                if (source[key] && typeof source[key] === 'object' && !Array.isArray(source[key])) {
+                  result[key] = deepMerge(result[key], source[key]);
+                } else {
+                  result[key] = source[key];
+                }
+              }
+              return result;
+            }
+
+            // Merge delta selectively
+            const updatedConfig: any = {
+              version: (currentConfig.version || 1) + 1,
+              lastSaved: new Date().toISOString(),
+              arena: { ...(currentConfig.arena || {}), ...(delta.arena || {}) },
+              globalPhysics: { ...(currentConfig.globalPhysics || {}), ...(delta.globalPhysics || {}) },
+              player: delta.player ? deepMerge(currentConfig.player || {}, delta.player) : currentConfig.player,
+              objects: [...(currentConfig.objects || [])],
+              prefabs: delta.prefabs ? [...delta.prefabs] : (currentConfig.prefabs ? [...currentConfig.prefabs] : undefined),
+              spawners: delta.spawners ? [...delta.spawners] : (currentConfig.spawners ? [...currentConfig.spawners] : undefined),
+            };
+
+            if (delta.arena?.tileGrid) {
+              updatedConfig.arena.tileGrid = delta.arena.tileGrid.map((row: any) => [...row]);
+            }
+
+            if (delta.objectsDelta) {
+              if (delta.objectsDelta.replaceAll && Array.isArray(delta.objectsDelta.replaceAll)) {
+                updatedConfig.objects = [...delta.objectsDelta.replaceAll];
+              } else {
+                const { upsert, deletedIds } = delta.objectsDelta;
+                const objectMap = new Map();
+                for (const obj of updatedConfig.objects) {
+                  objectMap.set(obj.id, obj);
+                }
+                if (deletedIds && Array.isArray(deletedIds)) {
+                  for (const id of deletedIds) objectMap.delete(id);
+                }
+                if (upsert && Array.isArray(upsert)) {
+                  for (const item of upsert) objectMap.set(item.id, item);
+                }
+                updatedConfig.objects = Array.from(objectMap.values());
+              }
+            }
+
+            if (delta.prefabsDelta) {
+              if (delta.prefabsDelta.replaceAll && Array.isArray(delta.prefabsDelta.replaceAll)) {
+                updatedConfig.prefabs = [...delta.prefabsDelta.replaceAll];
+              } else {
+                const { upsert, deletedIds } = delta.prefabsDelta;
+                const prefabMap = new Map();
+                for (const p of (updatedConfig.prefabs || [])) {
+                  prefabMap.set(p.id, p);
+                }
+                if (deletedIds && Array.isArray(deletedIds)) {
+                  for (const id of deletedIds) prefabMap.delete(id);
+                }
+                if (upsert && Array.isArray(upsert)) {
+                  for (const item of upsert) prefabMap.set(item.id, item);
+                }
+                updatedConfig.prefabs = Array.from(prefabMap.values());
+              }
+            }
+
+            const jsonStr = JSON.stringify(updatedConfig, null, 2);
+            fs.writeFileSync(configPath, jsonStr, 'utf8');
+
+            // Keep moduleGraph fresh for future reads without triggering HMR reload
+            try {
+              const mod = server.moduleGraph.getModuleById(configPath);
+              if (mod) server.moduleGraph.invalidateModule(mod);
+            } catch {}
+
+            // Also keep public/dist in sync if present
+            try {
+              const distConfigPath = path.resolve(__dirname, 'dist/config/worldConfig.json');
+              if (fs.existsSync(path.resolve(__dirname, 'dist'))) {
+                fs.mkdirSync(path.dirname(distConfigPath), { recursive: true });
+                fs.writeFileSync(distConfigPath, jsonStr, 'utf8');
+              }
+            } catch {}
+
+            // Hot reload UniversalRoomManager in background without triggering dev server SSR re-eval
+            getRoomManager().then((UniversalRoomManager) => {
+              UniversalRoomManager?.getInstance().reloadWorldConfig?.(updatedConfig);
+            }).catch(() => {});
+
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({ success: true, version: updatedConfig.version, lastSaved: updatedConfig.lastSaved }));
+          }).catch((err) => {
+            res.statusCode = 400;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({ error: 'Failed to parse delta payload', details: err?.message }));
+          });
+          return;
+        }
+
+        // Git Data Status API (inspects worldConfig, ahead commits, and active branch non-blockingly)
+        if (urlPath === '/api/dev/git-status') {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+          if (req.method === 'OPTIONS') {
+            res.statusCode = 204;
+            res.end();
+            return;
+          }
+
+          try {
+            const status = await getGitStatusAsync();
+            res.statusCode = 200;
+            res.end(JSON.stringify(status));
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: err?.message || String(err) }));
+          }
+          return;
+        }
+
+        // Git Push Data API (Commits and pushes ONLY worldConfig.json)
+        if (urlPath === '/api/dev/git-push-data') {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+          if (req.method === 'OPTIONS') {
+            res.statusCode = 204;
+            res.end();
+            return;
+          }
+
+          if (isTunnel) {
+            res.statusCode = 403;
+            res.end(JSON.stringify({ error: 'Git push operations are prohibited via public tunnel' }));
+            return;
+          }
+
+          try {
+            const branch = execSync('git branch --show-current', { encoding: 'utf8', timeout: 2000 }).trim() || 'clean-physics-baseline';
+
+            // Check if worldConfig.json has uncommitted changes
+            const configStatus = execSync('git status --porcelain src/config/worldConfig.json', { encoding: 'utf8', timeout: 2000 }).trim();
+            let commitCreated = false;
+            if (configStatus.length > 0) {
+              execSync('git add src/config/worldConfig.json', { encoding: 'utf8', timeout: 2000 });
+              execSync('git commit -m "chore(data): update world properties and configuration from editor"', { encoding: 'utf8', timeout: 4000 });
+              commitCreated = true;
+            }
+
+            // Push to remote branch
+            execSync(`git push origin ${branch}`, { encoding: 'utf8', timeout: 20000 });
+            const newHead = execSync('git rev-parse --short HEAD', { encoding: 'utf8', timeout: 2000 }).trim();
+            cachedGitStatus = null;
+            lastGitStatusCheck = 0;
+
+            res.statusCode = 200;
+            res.end(JSON.stringify({
+              success: true,
+              branch,
+              commitSha: newHead,
+              commitCreated,
+              message: `Successfully pushed data to origin/${branch}`,
+            }));
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: err?.message || String(err) }));
+          }
+          return;
+        }
+
+        // Sync & Rebuild API (Verifies tsc, rebuilds dist snapshot, reloads server)
+        if (urlPath === '/api/dev/sync-rebuild') {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+          if (req.method === 'OPTIONS') {
+            res.statusCode = 204;
+            res.end();
+            return;
+          }
+
+          if (isTunnel) {
+            res.statusCode = 403;
+            res.end(JSON.stringify({ error: 'Sync/rebuild prohibited via public tunnel' }));
+            return;
+          }
+
+          let currentHead = '';
+          try {
+            currentHead = execSync('git rev-parse --short HEAD', { encoding: 'utf8', timeout: 2000 }).trim();
+          } catch {}
+
+          // Pre-flight type check to prevent compiling broken code mid-agent-edit
+          try {
+            console.log('🔍 [SyncRebuild] Checking TypeScript compilation...');
+            const tscPath = path.resolve(__dirname, 'node_modules/typescript/bin/tsc');
+            execSync(`"${process.execPath}" "${tscPath}" --noEmit`, { encoding: 'utf8', timeout: 20000, stdio: 'pipe' });
+          } catch (tscErr: any) {
+            const details = tscErr.stdout || tscErr.stderr || tscErr.message;
+            console.warn('⚠️ [SyncRebuild] TypeScript errors detected. Aborting rebuild snapshot:', details);
+            res.statusCode = 422;
+            res.end(JSON.stringify({
+              success: false,
+              error: 'TypeScript compile errors detected. An agent may be actively editing code.',
+              details,
+            }));
+            return;
+          }
+
+          try {
+            console.log('🔄 [SyncRebuild] Dropping old snapshot and compiling new client & server snapshot...');
+            await build({ build: { emptyOutDir: false } });
+            await build({ build: { ssr: 'src/server/UniversalRoomManager.ts', outDir: 'server/dist', emptyOutDir: false } });
+
+            try {
+              const srcCfg = path.resolve(__dirname, 'src/config/worldConfig.json');
+              const dstCfg = path.resolve(__dirname, 'dist/config/worldConfig.json');
+              if (fs.existsSync(srcCfg)) {
+                fs.mkdirSync(path.dirname(dstCfg), { recursive: true });
+                fs.copyFileSync(srcCfg, dstCfg);
+              }
+            } catch {}
+
+            // Reload server simulation with the new code snapshot
+            await loadServerSnapshot(true);
+
+            saveLastSyncInfo({ timestamp: Date.now(), commit: currentHead });
+
+            console.log(`✅ [SyncRebuild] Successfully updated runtime snapshot to commit ${currentHead || 'local'}!`);
+            res.statusCode = 200;
+            res.end(JSON.stringify({
+              success: true,
+              commitSha: currentHead,
+              timestamp: new Date().toISOString(),
+              message: 'Runtime snapshot rebuilt and synced successfully.',
+            }));
+          } catch (err: any) {
+            console.error('❌ [SyncRebuild] Build error:', err);
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: 'Build failed: ' + (err?.message || String(err)) }));
+          }
+          return;
+        }
+
+        // Restart Server Simulation API
+        if (urlPath === '/api/dev/restart-server') {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+          if (req.method === 'OPTIONS') {
+            res.statusCode = 204;
+            res.end();
+            return;
+          }
+
+          try {
+            const configPath = path.resolve(__dirname, 'src/config/worldConfig.json');
+            if (fs.existsSync(configPath)) {
+              const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+              const UniversalRoomManager = await getRoomManager();
+              UniversalRoomManager?.getInstance().reloadWorldConfig?.(cfg);
+            }
+            res.statusCode = 200;
+            res.end(JSON.stringify({ success: true, message: 'Server physics simulation restarted cleanly.' }));
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: err?.message || String(err) }));
+          }
+          return;
+        }
 
         // Feedback API endpoints
         if (urlPath === '/api/feedback') {
@@ -307,31 +856,15 @@ function autoTunnelPlugin(): Plugin {
           return;
         }
 
-        if (isTunnel) {
-
-
-          if (serveDistFile(req.url || '/', res)) {
-            return;
-          }
+        // Serve pre-bundled production snapshot from dist/ for all game requests
+        // (both local desktop app and remote tunnel devices).
+        // This guarantees the game runs from an immutable snapshot of code that DOES NOT CHANGE
+        // when files in src/ are edited. The snapshot only changes when the user clicks "Sync New Code".
+        if (serveDistFile(req.url || '/', res)) {
+          return;
         }
+
         next();
-      });
-
-      // 2. Auto-rebuild dist on source file changes in background so dist is always live
-      let buildTimeout: any = null;
-      server.watcher.on('change', (file) => {
-        if (file.includes('src') || file.includes('index.html')) {
-          clearTimeout(buildTimeout);
-          buildTimeout = setTimeout(async () => {
-            try {
-              console.log('🔄 [AutoBundle] Updating dist for remote tunnel devices...');
-              await build({ build: { emptyOutDir: false } });
-              console.log('✅ [AutoBundle] dist updated!');
-            } catch (e: any) {
-              console.warn('⚠️ [AutoBundle] Build error:', e?.message || e);
-            }
-          }, 600);
-        }
       });
 
       // 3. Start tunnel
@@ -357,7 +890,7 @@ function autoTunnelPlugin(): Plugin {
 export default defineConfig(({ command }) => ({
   plugins: command === 'serve' ? [autoTunnelPlugin()] : [],
   ssr: {
-    noExternal: ['ws'],
+    external: ['ws'],
   },
   server: {
     host: '0.0.0.0', // Listen on all network addresses (0.0.0.0)
@@ -372,6 +905,7 @@ export default defineConfig(({ command }) => ({
         '**/.git/**',
         '**/tunnel.json',
         '**/dist/**',
+        /worldConfig/,
       ],
     },
   },

@@ -9,6 +9,8 @@ export interface WalkingModuleOptions {
   maxWalkSpeed?: number;
   canSprint?: boolean;
   maxSprintSpeed?: number;
+  sprintPowerCapacity?: number;
+  walkPowerCapacity?: number;
   sprintConsumesEnergy?: boolean;
   sprintAllowPartialPower?: boolean;
   walkConsumesEnergy?: boolean;
@@ -37,15 +39,27 @@ export class WalkingModule {
   // Explicit maximum speed cap when sprinting (u/s)
   public maxSprintSpeedProp: DynamicProperty;
 
+  // Behavior-driven maximum power capacities (Watts)
+  public maxSprintPowerProp!: DynamicProperty;
+  public maxWalkPowerProp!: DynamicProperty;
+
+  // Aliases for backwards compatibility
+  public get sprintPowerCapacityProp(): DynamicProperty { return this.maxSprintPowerProp; }
+  public set sprintPowerCapacityProp(prop: DynamicProperty) { this.maxSprintPowerProp = prop; }
+  public get walkPowerCapacityProp(): DynamicProperty { return this.maxWalkPowerProp; }
+  public set walkPowerCapacityProp(prop: DynamicProperty) { this.maxWalkPowerProp = prop; }
+
+  // Legacy bus identifiers for backwards compatibility
+  public sprintEnergyBusId: string = "bus_main";
+  public walkEnergyBusId: string = "bus_main";
+
   // Energy consumption toggles
   public sprintConsumesEnergy: boolean = false;
   /** Whether sprinting is allowed to run at partial power between walk speed and sprint speed */
   public sprintAllowPartialPower: boolean = true;
-  public sprintEnergyBusId: string = "bus_main";
   public walkConsumesEnergy: boolean = false;
   /** Whether walking is allowed to run at reduced speed/force when power cannot provide 100% */
   public walkAllowPartialPower: boolean = false;
-  public walkEnergyBusId: string = "bus_main";
   public consumesEnergy: boolean = false;
 
   // Drag damping factor for backwards compatibility / reference
@@ -58,9 +72,6 @@ export class WalkingModule {
   public airFrictionProp: DynamicProperty;
 
   // Planned momentum braking state:
-  // When movement input drops to zero, computes the exact force and duration required
-  // to brake the character's release velocity to zero. The module continues executing
-  // this pre-planned deceleration until the timer expires, without fighting external pushes!
   public isBrakingPlanned: boolean = false;
   public plannedBrakeRemainingTime: number = 0;
   public plannedBrakeDirX: number = 0;
@@ -73,6 +84,8 @@ export class WalkingModule {
     this.maxWalkSpeedProp = new DynamicProperty(options?.maxWalkSpeed ?? 5.2);
     if (options?.canSprint !== undefined) this.canSprint = options.canSprint;
     this.maxSprintSpeedProp = new DynamicProperty(options?.maxSprintSpeed ?? 8.06);
+    this.maxSprintPowerProp = new DynamicProperty(options?.sprintPowerCapacity ?? (options as any)?.maxSprintPower ?? 500.0);
+    this.maxWalkPowerProp = new DynamicProperty(options?.walkPowerCapacity ?? (options as any)?.maxWalkPower ?? 300.0);
     if (options?.sprintConsumesEnergy !== undefined) this.sprintConsumesEnergy = options.sprintConsumesEnergy;
     if ((options as any)?.sprintAllowPartialPower !== undefined) this.sprintAllowPartialPower = (options as any).sprintAllowPartialPower;
     if (options?.walkConsumesEnergy !== undefined) this.walkConsumesEnergy = options.walkConsumesEnergy;
@@ -112,6 +125,54 @@ export class WalkingModule {
     return this.maxSprintSpeedProp.get(registry);
   }
 
+  public get maxSprintPower(): number {
+    return this.maxSprintPowerProp.literalValue;
+  }
+
+  public set maxSprintPower(val: number) {
+    this.maxSprintPowerProp.literalValue = val;
+  }
+
+  public getMaxSprintPower(registry?: ObjectPropertiesRegistry): number {
+    return this.maxSprintPowerProp.get(registry);
+  }
+
+  public get sprintPowerCapacity(): number {
+    return this.maxSprintPowerProp.literalValue;
+  }
+
+  public set sprintPowerCapacity(val: number) {
+    this.maxSprintPowerProp.literalValue = val;
+  }
+
+  public getSprintPowerCapacity(registry?: ObjectPropertiesRegistry): number {
+    return this.maxSprintPowerProp.get(registry);
+  }
+
+  public get maxWalkPower(): number {
+    return this.maxWalkPowerProp.literalValue;
+  }
+
+  public set maxWalkPower(val: number) {
+    this.maxWalkPowerProp.literalValue = val;
+  }
+
+  public getMaxWalkPower(registry?: ObjectPropertiesRegistry): number {
+    return this.maxWalkPowerProp.get(registry);
+  }
+
+  public get walkPowerCapacity(): number {
+    return this.maxWalkPowerProp.literalValue;
+  }
+
+  public set walkPowerCapacity(val: number) {
+    this.maxWalkPowerProp.literalValue = val;
+  }
+
+  public getWalkPowerCapacity(registry?: ObjectPropertiesRegistry): number {
+    return this.maxWalkPowerProp.get(registry);
+  }
+
   public get airFriction(): number {
     return this.airFrictionProp.literalValue;
   }
@@ -132,15 +193,72 @@ export class WalkingModule {
     return this.airFrictionProp.get(registry);
   }
 
-  /**
-   * Symmetrical Force-Based Locomotion & Air Friction:
-   * - Accelerating and stopping step toward target velocity at symmetrical rate:
-   *   maxAccel = (maxWalkForce * strength / totalMass) * grip.
-   * - On ground, grip scales by ground friction. In air, airFriction applies floating friction to stay still.
-   * - Carrying heavy objects increases totalMass, reducing acceleration and smoothly lowering top speed.
-   * - When not standing on something (airborne), max speed is not clamped to effective walking speed,
-   *   preserving high velocity capacity from launches and jumps while allowing steering and floating friction braking.
-   */
+  public calculateAchievableInputVelocity(
+    character: Character,
+    desiredVx: number,
+    desiredVy: number,
+    arena: Arena
+  ): { vx: number; vy: number; speed: number } {
+    let vx = desiredVx;
+    let vy = desiredVy;
+    const r = character.colliderRadius;
+    const skin = 0.06;
+    const contactDist = r + skin;
+    const charZ = character.position.z ?? 0;
+    const charX = character.position.x;
+    const charY = character.position.y;
+
+    // 1. Arena perimeter boundaries
+    if (charX <= contactDist && vx < 0) {
+      vx = 0;
+    } else if (charX >= arena.width - contactDist && vx > 0) {
+      vx = 0;
+    }
+    if (charY <= contactDist && vy < 0) {
+      vy = 0;
+    } else if (charY >= arena.height - contactDist && vy > 0) {
+      vy = 0;
+    }
+
+    // 2. Arena interior physical walls
+    if (arena.walls && arena.walls.length > 0) {
+      for (const wall of arena.walls) {
+        if (charZ > wall.wallHeight) continue;
+
+        const cx = Math.max(wall.x, Math.min(charX, wall.x + wall.width));
+        const cy = Math.max(wall.y, Math.min(charY, wall.y + wall.height));
+        const dx = charX - cx;
+        const dy = charY - cy;
+        const distSq = dx * dx + dy * dy;
+
+        if (distSq < contactDist * contactDist) {
+          const dist = Math.sqrt(distSq);
+          let nx = 0;
+          let ny = 0;
+          if (dist > 0.0001) {
+            nx = dx / dist;
+            ny = dy / dist;
+          } else {
+            const vMag = Math.hypot(vx, vy);
+            if (vMag > 0.0001) {
+              nx = -vx / vMag;
+              ny = -vy / vMag;
+            }
+          }
+
+          const dot = vx * nx + vy * ny;
+          if (dot < 0) {
+            vx -= dot * nx;
+            vy -= dot * ny;
+          }
+        }
+      }
+    }
+
+    const speed = Math.hypot(vx, vy);
+    return { vx, vy, speed };
+  }
+
   public update(character: Character, inputVector: Vector2D, dt: number, arena: Arena): void {
     const isAirborne = !character.isRestingOnSurface;
     if (!this.enabled || (isAirborne && !this.walkInAir) || character.isClimbing) {
@@ -149,8 +267,8 @@ export class WalkingModule {
       return;
     }
 
-    // Walking strictly requires mass and muscle strength to propel the body
-    if (!character.hasMass || !character.hasStrength || character.strength <= 0) {
+    // Walking strictly requires mass to propel the body
+    if (!character.hasMass) {
       character.isActivelyWalking = false;
       this.isBrakingPlanned = false;
       return;
@@ -181,17 +299,17 @@ export class WalkingModule {
     }
 
     // Target velocity:
-    // Carrying a load reduces top walking speed smoothly based on carried mass and strength.
-    // Sprinting multiplies top speed and propulsion force (if allowed by canSprint).
+    // Carrying a load reduces top walking speed smoothly based on carried mass vs character base mass.
     const carriedMass = character.carriedMass;
-    const loadFactor = carriedMass / (Math.max(0.1, character.strength) * 8.0);
+    const baseMass = Math.max(0.2, character.baseMass || 1.2);
+    const loadFactor = carriedMass / (baseMass * 6.5);
     const isActivelySprinting = this.canSprint && character.isSprinting;
 
-    // Sprint falls back to a walk while the sprint bus is exhausted or has zero stamina
+    // Sprint falls back to a walk while energyPool is exhausted or has zero stamina
     let sprintingNow = isActivelySprinting;
     if (sprintingNow && this.sprintConsumesEnergy) {
-      const sprintBus = character.getEnergyBus(this.sprintEnergyBusId);
-      if (sprintBus && (sprintBus.isExhausted || sprintBus.getCurrentStamina(character.properties) <= 0.0001)) {
+      const ep = character.energyPool;
+      if (ep && (ep.isExhausted || ep.getCurrentStamina(character.properties) <= 0.0001)) {
         sprintingNow = false;
         character.setSprinting(false);
       }
@@ -208,59 +326,97 @@ export class WalkingModule {
     const sprintTargetSpeed = maxSprintSpeed / (1.0 + loadFactor);
     const g = 9.81;
 
-    // Biomechanical Physics: Continuous locomotion metabolic power maintains velocity against
-    // ground contact resistance and mechanical work.
-    // Mechanical power: P_mech = F_res * v = (totalMass * g * Cr) * v
-    // Metabolic power: P_metabolic = P_mech / 0.25 (muscle efficiency = 25%)
-    // Cr is the gait resistance coefficient: Cr ~ 0.40 for sprinting, Cr ~ 0.28 for walking.
     if (isMoving) {
+      const dirX = inputVector.x / inputMag;
+      const dirY = inputVector.y / inputMag;
+
       if (sprintingNow && this.sprintConsumesEnergy) {
-        const bus = character.getEnergyBus(this.sprintEnergyBusId);
-        if (bus) {
+        const pool = character.energyPool;
+        if (pool) {
           const CrSprint = 0.40;
           const resForceSprint = totalMass * g * CrSprint;
-          const requestedWatts = (resForceSprint * sprintTargetSpeed) / 0.25;
-          // Minimum power required in sprint gait to achieve base walk speed:
-          const baseSpeedWatts = (resForceSprint * baseWalkTargetSpeed) / 0.25;
-          const minSprintWatts = this.sprintAllowPartialPower ? (baseSpeedWatts + 0.001) : (requestedWatts - 0.001);
+          const fullSprintWatts = (resForceSprint * sprintTargetSpeed) / 0.25;
+          const sprintCap = this.maxSprintPowerProp.get(character.properties);
 
-          // Check if the bus can support sprinting in isolation ("either way" check):
-          const canSprintEitherWay = bus.canSupportPowerInIsolation(
-            requestedWatts,
-            minSprintWatts,
-            dt,
-            character.energyPool,
-            character.properties
+          const { speed: achievableInputSpeed } = this.calculateAchievableInputVelocity(
+            character,
+            dirX * sprintTargetSpeed,
+            dirY * sprintTargetSpeed,
+            arena
           );
 
-          if (!canSprintEitherWay) {
-            // True exhaustion: even in isolation with zero competing abilities, sprint cannot run.
-            character.setSprinting(false);
-            sprintingNow = false;
-            effectiveWalkForce = maxWalkForce;
-            effectiveTargetSpeed = maxWalkSpeed;
-            bus.registerDemand("locomotion", 0, this.sprintAllowPartialPower);
+          let requestedWatts = 0;
+          if (achievableInputSpeed <= 0.001) {
+            requestedWatts = 0;
+          } else if (achievableInputSpeed <= baseWalkTargetSpeed) {
+            if (this.walkConsumesEnergy) {
+              const CrWalk = 0.28;
+              const resForceWalk = totalMass * g * CrWalk;
+              const maxWalkWatts = (resForceWalk * baseWalkTargetSpeed) / 0.25;
+              const walkRatio = baseWalkTargetSpeed > 0.001 ? achievableInputSpeed / baseWalkTargetSpeed : 0;
+              requestedWatts = maxWalkWatts * walkRatio;
+            } else {
+              requestedWatts = 0;
+            }
           } else {
-            // Bus has stamina and energy reserves "either way". Check available power considering competing abilities:
-            const peekedWatts = bus.peekPower(requestedWatts, dt, character.energyPool, character.properties, false, this.sprintAllowPartialPower, "locomotion");
+            const excessSpeed = achievableInputSpeed - baseWalkTargetSpeed;
+            const maxExcessSpeed = Math.max(0.001, sprintTargetSpeed - baseWalkTargetSpeed);
+            const excessRatio = Math.min(1.0, Math.max(0, excessSpeed / maxExcessSpeed));
 
-            if (peekedWatts < minSprintWatts) {
-              // Contention starvation: competing abilities (or jump takeoff impulse) are consuming capacity.
-              // Do NOT untoggle sprint! Keep sprint toggled in background, but step down to base walk for this frame.
+            if (this.walkConsumesEnergy) {
+              const CrWalk = 0.28;
+              const resForceWalk = totalMass * g * CrWalk;
+              const maxWalkWatts = (resForceWalk * baseWalkTargetSpeed) / 0.25;
+              requestedWatts = maxWalkWatts + (fullSprintWatts - maxWalkWatts) * excessRatio;
+            } else {
+              requestedWatts = fullSprintWatts * excessRatio;
+            }
+          }
+
+          if (requestedWatts > sprintCap) {
+            requestedWatts = this.sprintAllowPartialPower ? sprintCap : 0;
+          }
+
+          if (requestedWatts <= 0.0001) {
+            pool.registerDemand("locomotion", 0, this.sprintAllowPartialPower);
+            effectiveTargetSpeed = sprintTargetSpeed * (1.0 + loadFactor);
+            effectiveWalkForce = maxWalkForce;
+          } else {
+            const minSprintWatts = this.sprintAllowPartialPower ? 1.0 : (requestedWatts - 0.001);
+
+            const canSprintEitherWay = pool.canSupportPowerInIsolation(
+              requestedWatts,
+              minSprintWatts,
+              dt,
+              character.properties
+            );
+
+            if (!canSprintEitherWay) {
+              character.setSprinting(false);
               sprintingNow = false;
               effectiveWalkForce = maxWalkForce;
               effectiveTargetSpeed = maxWalkSpeed;
-              bus.registerDemand("locomotion", 0, this.sprintAllowPartialPower);
+              pool.registerDemand("locomotion", 0, this.sprintAllowPartialPower);
+            } else {
+              const peekedWatts = pool.peekPower(requestedWatts, dt, character.properties, false, this.sprintAllowPartialPower, "locomotion");
 
-              // If walking also consumes energy, request walking power instead
-              if (this.walkConsumesEnergy) {
-                const walkBus = character.getEnergyBus(this.walkEnergyBusId);
-                if (walkBus) {
+              if (peekedWatts < minSprintWatts) {
+                sprintingNow = false;
+                effectiveWalkForce = maxWalkForce;
+                effectiveTargetSpeed = maxWalkSpeed;
+                pool.registerDemand("locomotion", 0, this.sprintAllowPartialPower);
+
+                if (this.walkConsumesEnergy) {
                   const CrWalk = 0.28;
                   const resForceWalk = totalMass * g * CrWalk;
-                  const walkRequested = (resForceWalk * baseWalkTargetSpeed) / 0.25;
-                  const walkGranted = walkBus.requestPower(walkRequested, dt, character.energyPool, character.properties, false, "locomotion", this.walkAllowPartialPower);
-                  const fraction = walkRequested > 0 ? Math.min(1, walkGranted / walkRequested) : 1;
+                  const rawWalkWatts = (resForceWalk * baseWalkTargetSpeed) / 0.25;
+                  const walkCap = this.maxWalkPowerProp.get(character.properties);
+                  let walkRequested = rawWalkWatts;
+                  if (walkRequested > walkCap) {
+                    walkRequested = this.walkAllowPartialPower ? walkCap : 0;
+                  }
+                  const walkGranted = pool.requestPower(walkRequested, dt, character.properties, false, "locomotion", this.walkAllowPartialPower);
+                  const fraction = walkRequested > 0 ? Math.min(1, walkGranted / walkRequested) : 0;
                   if (fraction <= 0 || (!this.walkAllowPartialPower && fraction < 1.0)) {
                     effectiveWalkForce = 0;
                     effectiveTargetSpeed = 0;
@@ -270,50 +426,60 @@ export class WalkingModule {
                     effectiveTargetSpeed *= fraction;
                   }
                 }
-              }
-            } else {
-              // Bus can grant sprint power (partial or full above base speed)! Request sprint power:
-              const grantedWatts = bus.requestPower(requestedWatts, dt, character.energyPool, character.properties, false, "locomotion", this.sprintAllowPartialPower);
-              if (grantedWatts < minSprintWatts) {
-                // If granted power dropped below threshold due to competing demand:
-                // Step down to base walk, but DO NOT untoggle sprint!
-                sprintingNow = false;
-                effectiveWalkForce = maxWalkForce;
-                effectiveTargetSpeed = maxWalkSpeed;
               } else {
-                // Achievable speed bounded between baseWalkTargetSpeed and sprintTargetSpeed proportional to granted watts
-                const achievableSpeed = Math.min(sprintTargetSpeed, Math.max(baseWalkTargetSpeed, (grantedWatts * 0.25) / resForceSprint));
-                effectiveTargetSpeed = achievableSpeed * (1.0 + loadFactor);
-                const speedRatio = sprintTargetSpeed > baseWalkTargetSpeed
-                  ? (achievableSpeed - baseWalkTargetSpeed) / (sprintTargetSpeed - baseWalkTargetSpeed)
-                  : 1;
-                effectiveWalkForce = maxWalkForce * (1.0 + 0.5 * Math.max(0, Math.min(1, speedRatio)));
+                const grantedWatts = pool.requestPower(requestedWatts, dt, character.properties, false, "locomotion", this.sprintAllowPartialPower);
+                if (grantedWatts < minSprintWatts) {
+                  sprintingNow = false;
+                  effectiveWalkForce = maxWalkForce;
+                  effectiveTargetSpeed = maxWalkSpeed;
+                } else {
+                  effectiveTargetSpeed = sprintTargetSpeed * (1.0 + loadFactor);
+                  effectiveWalkForce = maxWalkForce * 1.5;
+                }
               }
             }
           }
         }
       } else if (!sprintingNow && this.walkConsumesEnergy) {
-        const bus = character.getEnergyBus(this.walkEnergyBusId);
-        if (bus) {
-          const Cr = 0.28;
-          const resForce = totalMass * g * Cr;
-          const requestedWatts = (resForce * baseWalkTargetSpeed) / 0.25;
-          const grantedWatts = bus.requestPower(requestedWatts, dt, character.energyPool, character.properties, false, "locomotion", this.walkAllowPartialPower);
-          const fraction = requestedWatts > 0 ? Math.min(1, grantedWatts / requestedWatts) : 1;
-          if (fraction <= 0 || (!this.walkAllowPartialPower && fraction < 1.0)) {
+        const pool = character.energyPool;
+        if (pool) {
+          const { speed: achievableWalkSpeed } = this.calculateAchievableInputVelocity(
+            character,
+            dirX * baseWalkTargetSpeed,
+            dirY * baseWalkTargetSpeed,
+            arena
+          );
+          if (achievableWalkSpeed <= 0.001) {
+            pool.registerDemand("locomotion", 0, this.walkAllowPartialPower);
             effectiveWalkForce = 0;
             effectiveTargetSpeed = 0;
             character.isActivelyWalking = false;
           } else {
-            effectiveWalkForce *= fraction;
-            effectiveTargetSpeed *= fraction;
+            const Cr = 0.28;
+            const resForce = totalMass * g * Cr;
+            const rawWatts = (resForce * achievableWalkSpeed) / 0.25;
+            const walkCap = this.maxWalkPowerProp.get(character.properties);
+            let requestedWatts = rawWatts;
+            if (requestedWatts > walkCap) {
+              requestedWatts = this.walkAllowPartialPower ? walkCap : 0;
+            }
+            const grantedWatts = pool.requestPower(requestedWatts, dt, character.properties, false, "locomotion", this.walkAllowPartialPower);
+            const fraction = requestedWatts > 0 ? Math.min(1, grantedWatts / requestedWatts) : 0;
+            if (fraction <= 0 || (!this.walkAllowPartialPower && fraction < 1.0)) {
+              effectiveWalkForce = 0;
+              effectiveTargetSpeed = 0;
+              character.isActivelyWalking = false;
+            } else {
+              effectiveWalkForce *= fraction;
+              effectiveTargetSpeed *= fraction;
+            }
           }
         }
       }
     }
 
     const effectiveSpeed = effectiveTargetSpeed / (1.0 + loadFactor);
-    const maxAccel = ((effectiveWalkForce * character.strength) / totalMass) * grip;
+    const maxAccel = (effectiveWalkForce / totalMass) * grip;
 
     if (isMoving) {
       // 1. ACTIVE INPUT: Steer and accelerate toward target velocity
@@ -326,8 +492,6 @@ export class WalkingModule {
       let targetVx = 0;
       let targetVy = 0;
       if (isAirborne) {
-        // When not standing on something, do not clamp max speed to effective walking speed!
-        // Preserve any higher velocity capacity (e.g. launches, high-speed jumps).
         const currentSpeed = Math.hypot(character.velocity.x, character.velocity.y);
         const airTargetSpeed = Math.max(effectiveSpeed, currentSpeed);
         targetVx = dirX * airTargetSpeed;
@@ -337,7 +501,6 @@ export class WalkingModule {
         targetVy = dirY * effectiveSpeed;
       }
 
-      // Velocity difference to reach target
       const diffX = targetVx - character.velocity.x;
       const diffY = targetVy - character.velocity.y;
       const diffSpeed = Math.hypot(diffX, diffY);
@@ -362,7 +525,6 @@ export class WalkingModule {
       const currentSpeed = Math.hypot(character.velocity.x, character.velocity.y);
       const staticThreshold = Math.max(0.02, arena.staticFrictionThreshold * character.staticGroundFrictionMod);
 
-      // Arm pre-planned braking ONLY if we just transitioned from active movement!
       if (!this.isBrakingPlanned && this.wasMovingLastTick) {
         this.wasMovingLastTick = false;
         if (currentSpeed > staticThreshold && maxAccel > 0.001) {
@@ -372,7 +534,6 @@ export class WalkingModule {
           this.plannedBrakeDirY = character.velocity.y / currentSpeed;
           this.plannedBrakeAccel = maxAccel;
         } else {
-          // Already essentially still: zero out immediately to prevent microscopic drift
           if (!isAirborne && currentSpeed < staticThreshold) {
             character.velocity.x = 0;
             character.velocity.y = 0;
@@ -380,30 +541,23 @@ export class WalkingModule {
           return;
         }
       } else if (!this.isBrakingPlanned) {
-        // Idle state: not executing a planned brake, do not fight external forces!
         this.wasMovingLastTick = false;
         return;
       }
 
-      // Execute planned braking for this frame
       if (this.isBrakingPlanned) {
         const stepDt = Math.min(dt, this.plannedBrakeRemainingTime);
         const decelStep = this.plannedBrakeAccel * stepDt;
 
-        // Apply pre-planned opposing deceleration
         character.velocity.x -= this.plannedBrakeDirX * decelStep;
         character.velocity.y -= this.plannedBrakeDirY * decelStep;
 
         this.plannedBrakeRemainingTime -= dt;
 
-        // Check if pre-planned braking window has completed
         if (this.plannedBrakeRemainingTime <= 0.0001) {
           this.isBrakingPlanned = false;
-          // If deceleration brought the character to rest (no new external push during braking),
-          // ensure clean zero velocity
           const dot = character.velocity.x * this.plannedBrakeDirX + character.velocity.y * this.plannedBrakeDirY;
           if (dot <= staticThreshold) {
-            // Velocity along the original braking axis was brought to 0
             character.velocity.x -= dot * this.plannedBrakeDirX;
             character.velocity.y -= dot * this.plannedBrakeDirY;
           }

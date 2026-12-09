@@ -35,6 +35,8 @@ export class ShadowPass {
     effectivePos: { x: number; y: number; z: number },
     viewSettings: ViewSettings
   ): void {
+    if (obj.isHeld || obj.heldBy !== null || (obj as any).holder) return;
+
     const z = effectivePos.z;
     if (z <= 0.01) return;
 
@@ -74,6 +76,8 @@ export class ShadowPass {
     effectivePos: { x: number; y: number; z: number },
     viewSettings: ViewSettings
   ): void {
+    if (obj.isHeld || obj.heldBy !== null || (obj as any).holder) return;
+
     const z = effectivePos.z;
     if (z <= 0.01) return;
 
@@ -132,6 +136,8 @@ export class ShadowPass {
     viewSettings: ViewSettings,
     getAltitudeScale: (z: number, wallHeight: number) => number
   ): void {
+    if (obj.isHeld || obj.heldBy !== null || (obj as any).holder) return;
+
     const { x: posX, y: posY, z: posZ } = effectivePos;
     const z = posZ;
     if (z <= 0.01) return;
@@ -153,8 +159,7 @@ export class ShadowPass {
     const shadowRadius = obj.colliderRadius * ppu;
 
     ctx.save();
-    ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
-    ctx.shadowBlur = 3;
+    ctx.setLineDash([4, 4]);
     ctx.beginPath();
     if (obj.visualShape === "box") {
       const sz = shadowRadius * 2;
@@ -164,9 +169,12 @@ export class ShadowPass {
     } else {
       ctx.arc(groundX, outlineY, shadowRadius, 0, Math.PI * 2);
     }
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.55)";
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+
     ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
     ctx.lineWidth = 1.8;
-    ctx.setLineDash([4, 4]);
     ctx.stroke();
 
     if (!isAboveWall && useBigger && z > arena.wallHeight + 0.01) {
@@ -182,9 +190,12 @@ export class ShadowPass {
       } else {
         ctx.arc(groundX, outlineY, wallRadius, 0, Math.PI * 2);
       }
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+
       ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
       ctx.lineWidth = 1.8;
-      ctx.setLineDash([4, 4]);
       ctx.stroke();
     }
 
@@ -202,6 +213,8 @@ export class ShadowPass {
     effectivePos: { x: number; y: number; z: number },
     viewSettings: ViewSettings
   ): void {
+    if (obj.isHeld || obj.heldBy !== null || (obj as any).holder) return;
+
     const z = Math.max(
       effectivePos.z,
       obj.supportingSurfaceHeight ?? 0,
@@ -233,10 +246,15 @@ export class ShadowPass {
     if (Math.abs(lineBottomY - renderY) < 0.5) return;
 
     ctx.save();
-    ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
-    ctx.shadowBlur = 3;
-    ctx.lineWidth = 2.0;
     ctx.setLineDash([4, 4]);
+    // Crisp dark contrast backing stroke instead of Canvas 2D shadowBlur
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.50)";
+    ctx.lineWidth = 3.4;
+    ctx.beginPath();
+    ctx.moveTo(groundX, lineBottomY);
+    ctx.lineTo(groundX, renderY);
+    ctx.stroke();
+    ctx.lineWidth = 2.0;
 
     if (z <= wallH) {
       ctx.strokeStyle = "rgba(255, 255, 255, 0.95)";

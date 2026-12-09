@@ -1,0 +1,762 @@
+import type { Vector2D } from "../../engine/GameObject.js";
+import type { Character } from "../../character/Character.js";
+import type { GameObject } from "../../engine/GameObject.js";
+import type { Arena } from "../../engine/Arena.js";
+
+export type DeviceChannel = "keyboardMouse" | "gamepad" | "touch";
+
+export type TriggerMode = "press" | "hold" | "release";
+
+export interface InputTriggerBinding {
+  device: "keyboard" | "mouse" | "gamepad" | "touch";
+  code: string; // e.g. "KeyW", "MouseLeft", "MouseRight", "GamepadRT", "GamepadA", "TouchStick1"
+  chordModifiers?: string[]; // e.g. ["AltLeft"], ["ShiftLeft"], ["GamepadLB"]
+  mode: TriggerMode;
+  holdThresholdMs?: number; // default ~200ms
+}
+
+export type LogicalOperator = "and" | "or";
+
+export type ConditionType =
+  | "group"
+  | "always"
+  | "holdingObject"
+  | "holdingPlainObject"
+  | "holdingObjectWithoutAbility"
+  | "holdingEdible"
+  | "holdingItemWithPrimaryAbility"
+  | "emptyHanded"
+  | "targetInReach"
+  | "stagedActionIs"
+  | "buttonHeld"
+  | "tagHeld"
+  | "tagPressed"
+  | "tagReleased"
+  | "grounded"
+  | "climbing"
+  | "grappling"
+  | "grappledByOther"
+  | "isAiming"
+  | "isAimingTrajectory"
+  | "isLaserAiming"
+  | "customProperty";
+
+export interface StageGroup {
+  name: string;
+  stages: string[];
+}
+
+export interface ConditionGate {
+  type: ConditionType;
+  param?: string; // e.g. "laser", "melee", property name, button code, or stage name
+  stageGroup?: string; // stage set/group name when type === "stagedActionIs" (defaults to "default")
+  negate?: boolean;
+  op?: LogicalOperator; // Logical operator for nested group ("and" | "or", default "or")
+  conditions?: ConditionGate[]; // Child conditions if type === "group"
+}
+
+export interface ActionInvocation {
+  moduleId: string; // e.g. "locomotion", "throwPickup", "laser", "melee", "heldItem", "staging"
+  intent: string;   // e.g. "jump", "releaseThrow", "fireLaser", "stageLaser"
+  args?: Record<string, any>;
+}
+
+export interface InputTagBinding {
+  id: string;
+  name: string;
+  trigger: InputTriggerBinding;
+}
+
+export interface ActionStatement {
+  type: "action";
+  action: ActionInvocation;
+}
+
+export interface NestedThreadStatement {
+  type: "nestedThread";
+  threadId: string;
+  rules: ControlRule[];
+}
+
+export type RuleStatement = ActionStatement | NestedThreadStatement;
+
+export interface ControlRule {
+  id: string;
+  name?: string;
+  enabled?: boolean;
+  priority?: number; // Higher numbers evaluated first
+  threadId?: string; // Grouping ID for cascading IF / ELSE IF / ELSE thread
+  tagId?: string;    // Reference to an InputTagBinding.id (legacy)
+  trigger: InputTriggerBinding;
+  conditionOp?: LogicalOperator; // Logical operator for rule conditions ("and" | "or", default "and")
+  conditions?: ConditionGate[]; // Multiple conditions
+  condition?: ConditionGate;    // Single condition (for backwards compatibility)
+  body?: RuleStatement[];       // Ordered sequence of actions and nested IF threads in THEN block
+  actions?: ActionInvocation[]; // Multiple result functions executed (legacy / flat)
+  action?: ActionInvocation;    // Single action (for backwards compatibility)
+  children?: ControlRule[];     // Nested conditional threads/cascade inside this rule's THEN block (legacy / flat)
+}
+
+export type LocomotionParadigm = "directVector" | "forwardFacingDrive" | "cursorSteer";
+export type AimingParadigm = "faceMouseCursor" | "twinStickAim" | "faceMovement";
+
+export type ValuedInputSource =
+  | "none"
+  | "mouseDragY"
+  | "mouseDragX"
+  | "mouseWheel"
+  | "mousePositionWorld"
+  | "gamepadRightStickY"
+  | "gamepadRightStick"
+  | "gamepadLeftStick";
+
+export type ClaimPolicy = "requireCleanPress" | "allowContinuousHold" | "exclusiveClaim";
+
+export interface LocomotionChannelConfig {
+  mode: "directVector" | "forwardFacingDrive" | "facingRelativeStrafe";
+  upKeys: string[];       // e.g. ["KeyW", "ArrowUp"]
+  downKeys: string[];     // e.g. ["KeyS", "ArrowDown"]
+  leftKeys: string[];     // e.g. ["KeyA", "ArrowLeft"]
+  rightKeys: string[];    // e.g. ["KeyD", "ArrowRight"]
+  forwardKey?: string;    // for forwardFacingDrive (e.g. "MouseRight" or "KeyW")
+  sprintKey: string;      // default "ShiftLeft"
+  sprintMode: "hold" | "toggle";
+  jumpKey: string;        // default "Space"
+}
+
+export interface AimingChannelConfig {
+  mode: AimingParadigm;
+  rawMouseDragEnabled?: boolean;
+}
+
+export interface InteractionChannelConfig {
+  enabled: boolean;
+  trigger: InputTriggerBinding;          // default LMB
+  claimPolicy: ClaimPolicy;              // default "requireCleanPress"
+  allowSwapWhenHolding: boolean;         // default true
+}
+
+export interface ThrowChannelConfig {
+  enabled: boolean;
+  aimTrigger: InputTriggerBinding;       // default RMB (hold)
+  fireTrigger: InputTriggerBinding;      // default LMB (press)
+  fireOnReleaseAim?: boolean;            // default false (LMB fires; if true, releasing RMB fires)
+  arcModulationSource: ValuedInputSource; // default "mouseDragY"
+  arcDragHoldThresholdMs: number;        // default 200ms
+  claimPolicy: ClaimPolicy;              // default "requireCleanPress"
+}
+
+export interface ConsumeChannelConfig {
+  enabled: boolean;
+  trigger: InputTriggerBinding;          // default KeyE
+  claimPolicy: ClaimPolicy;              // default "requireCleanPress"
+}
+
+export interface MeleeChannelConfig {
+  enabled: boolean;
+  trigger: InputTriggerBinding;          // default KeyF
+  claimPolicy: ClaimPolicy;              // default "requireCleanPress"
+}
+
+export interface LaserChannelConfig {
+  enabled: boolean;
+  aimTrigger: InputTriggerBinding;       // default Alt + RMB
+  fireTrigger: InputTriggerBinding;      // default LMB
+  powerModulationSource: ValuedInputSource; // default "mouseWheel"
+}
+
+export interface PrebuiltControlChannels {
+  locomotion: LocomotionChannelConfig;
+  aiming: AimingChannelConfig;
+  interaction: InteractionChannelConfig;
+  throw: ThrowChannelConfig;
+  consume: ConsumeChannelConfig;
+  melee: MeleeChannelConfig;
+  laser: LaserChannelConfig;
+}
+
+// --- Modular Input Pipeline System (Source -> Processor -> Target Socket) ---
+
+export type ModuleTargetSocket =
+  | "locomotion.moveVector"
+  | "locomotion.forwardThrust"
+  | "locomotion.reverseThrust"
+  | "locomotion.strafeLeft"
+  | "locomotion.strafeRight"
+  | "locomotion.sprint"
+  | "locomotion.jump"
+  | "character.facing"
+  | "throw.aim"
+  | "throw.arcHeight"
+  | "throw.chargeBow"
+  | "throw.chargeArc"
+  | "throw.quickOptimal"
+  | "throw.quickWallClear"
+  | "throw.aimWallClear"
+  | "throw.fire"
+  | "consume.bite"
+  | "pickup.grab"
+  | "pickup.drop"
+  | "pickup.swap"
+  | "melee.punch"
+  | "vomit.expel"
+  | "laser.aim"
+  | "laser.fire"
+  | "laser.power";
+
+export type BindingCondition =
+  | "none"
+  | "emptyHanded"
+  | "holdingItem"
+  | "holdingConsumable"
+  | "holdingThrowable"
+  | "targetInReach"
+  | "targetNotInReach"
+  | "isGrounded"
+  | "isClimbing";
+
+export type RawInputSource =
+  | {
+      type: "button";
+      device: "keyboard" | "mouse" | "gamepad";
+      code: string;
+      chordModifiers?: string[];
+      additionalCodes?: string[];
+    }
+  | {
+      type: "1d_scalar";
+      source: "mouseDeltaY" | "mouseDeltaX" | "mouseWheel" | "gamepadTriggerR" | "gamepadTriggerL";
+    }
+  | {
+      type: "2d_vector";
+      source: "mouseWorldPos" | "mouseScreenPos" | "gamepadLeftStick" | "gamepadRightStick";
+    }
+  | {
+      type: "composite_4key";
+      upKey: string;
+      downKey: string;
+      leftKey: string;
+      rightKey: string;
+    };
+
+export interface ButtonProcessorConfig {
+  type: "button";
+  triggerMode: "down" | "hold" | "up" | "timedHold";
+  holdThresholdMs?: number;
+  requireCleanPress?: boolean;
+  claimOnFire?: boolean;
+}
+
+export interface ScalarProcessorConfig {
+  type: "1d_scalar";
+  mode: "delta" | "accumulator";
+  sensitivity?: number;
+  clampMin?: number;
+  clampMax?: number;
+  initialValue?: number;
+  gateButton?: {
+    code: string;
+    device?: "keyboard" | "mouse";
+    mode?: "hold" | "down";
+  };
+  autoCursorLock?: boolean; // locks game cursor & hides/locks OS cursor when gate is active
+}
+
+export interface VectorProcessorConfig {
+  type: "2d_vector";
+  mode: "direct" | "facingRelative" | "normalize";
+}
+
+export interface FacingProcessorConfig {
+  type: "facing";
+  mode: "fromMousePos" | "fromMovement";
+}
+
+export type ProcessorConfig =
+  | ButtonProcessorConfig
+  | ScalarProcessorConfig
+  | VectorProcessorConfig
+  | FacingProcessorConfig;
+
+export interface InputPipelineBinding {
+  id: string;
+  name?: string;
+  enabled: boolean;
+  condition?: BindingCondition;
+  gateButtons?: string[]; // Array of button/key codes that must be held for this binding to be active
+  source: RawInputSource;
+  processor: ProcessorConfig;
+  target: ModuleTargetSocket;
+}
+
+export type ControllerAimInputMode = "rawVector" | "cursor";
+export type ControllerAimModeOverride = "inherit" | "cursor" | "rawVector";
+export type StickCursorAnchorMode = "screen" | "player";
+
+export interface StickCursorPreset {
+  id: string;
+  name: string;
+  controlMode?: "freeCursor" | "aroundCharacter";
+  cursorSpeed?: number;          // Optional override in world units/sec (0 or undefined = inherit Cursor Control block base speed)
+  maxDistance?: number;          // 0 = full viewport/arena; > 0 clamps radius from character
+  lockDistanceToMax?: boolean;   // For aroundCharacter mode
+  anchorMode?: StickCursorAnchorMode; // "screen" (stick to screen) or "player" (stick to player relative offset)
+  followCharacter?: boolean;     // Shift cursor with character movement in freeCursor mode
+  speedBoostEnabled?: boolean;   // Whether a cursor speed multiplier applies (past speedBoostThreshold)
+  speedBoostThreshold?: number;  // Minimum stick deflection (0.0 - 0.98) for multiplier (0.0 = always active)
+  speedBoostMultiplier?: number; // Cursor speed multiplier (0.1 - 5.0)
+  minCursorSpeed?: number;       // Minimum effective cursor speed floor in world units/sec (default 0)
+  showBoostCircle?: boolean;     // Show threshold boost ring around cursor
+}
+
+export interface RawVectorPreset {
+  id: string;
+  name: string;
+  mappingMode?: "warpedViewport" | "circle"; // Default "warpedViewport"
+  clampMaxDistance?: boolean;    // Clamp aim point within maxDistance from character/origin
+  maxDistance?: number;          // Clamp radius in world units (when clampMaxDistance is true or mappingMode is "circle")
+  minDistance?: number;          // Optional minimum distance when deflected (default 0)
+  responseCurve?: number;        // Stick deflection exponent (default 1.0 = linear)
+}
+
+export interface BlockInputSlot {
+  code?: string | null;         // Primary button/key code (e.g. "KeyF", "MouseLeft"), or null/undefined if unassigned
+  gateButtons?: string[];       // Extra buttons that must be held down (chords / modifiers)
+  requireCleanPress?: boolean;  // Whether this input requires a clean press per action (releasing before triggering again)
+  showInLegend?: boolean;       // Whether to show this input in the dynamic HUD control legend (defaults true when bound, always hidden when unset)
+}
+
+export interface ControlBlockBase {
+  id: string;
+  name?: string;
+  enabled: boolean;
+  /** Prefab ID (e.g. "prefab_player") whose schema supplies the parent module of the same type & device channel. */
+  inheritFromPrefabId?: string | null;
+  /** Top-level field keys overridden locally on this module; un-overridden fields inherit live from parent. */
+  overriddenFields?: string[];
+  /** Per-control-variable visibility toggles for non-slot inputs (moveKeys, mouse, scroll, joysticks, triggerPullForce, etc.). */
+  legendVisibility?: Record<string, boolean>;
+}
+
+export interface WalkSprintControlBlock extends ControlBlockBase {
+  type: "walkSprint" | "locomotion"; // "walkSprint" (preferred) or legacy "locomotion"
+  mode?: "wasd" | "analogStick" | "walkToMouse" | "stickDirectionDriveButton"; // "wasd" (8-way WASD/D-Pad buttons), "analogStick" (direct left stick move), "walkToMouse" (drive toward cursor), or "stickDirectionDriveButton" (point joystick, hold button to drive)
+  moveKeys?: {
+    upKey?: string | null;
+    downKey?: string | null;
+    leftKey?: string | null;
+    rightKey?: string | null;
+    requireCleanPress?: boolean;
+  };
+  forwardTrigger?: BlockInputSlot; // for walkToMouse or stickDirectionDriveButton mode (e.g. MouseRight, KeyW, GamepadRT)
+  reverseKey?: string | null;      // optional reverse/back-pedal key in walkToMouse mode
+  strafeLeftKey?: string | null;   // optional strafe left key in walkToMouse mode
+  strafeRightKey?: string | null;  // optional strafe right key in walkToMouse mode
+  cursorSteerTrigger?: BlockInputSlot; // optional modifier button/trigger that redirects left stick to steer the aim cursor
+  cursorSteerMode?: "whenHoldingButton" | "toggleButton" | "cursorWhenIdle" | "whenAiming" | "never"; // how left-stick cursor steering is triggered
+  rawDirectionWhileWalking?: boolean; // When cursor mode is toggled on, holding forward switch switches to raw direction while walking; releasing returns to cursor
+  stickCursorInFront?: boolean; // When exiting/outside cursor mode, stick cursor in front of character with distance dictated by joystick magnitude
+  lockCursorDistanceToMax?: boolean; // When sticking cursor in front, lock cursor distance to cursorMaxDistance instead of varying with stick magnitude
+  cursorMaxDistance?: number;   // Maximum clamp distance for cursor in front of character
+  cursorMinDistance?: number;   // Minimum distance for cursor in front of character
+  sprint?: BlockInputSlot & {
+    mode?: "hold" | "toggle";
+  };
+  brake?: BlockInputSlot; // Dedicated brake key/button for rolling creatures
+  jump?: BlockInputSlot; // Legacy fallback if jump is embedded in this block
+}
+
+export interface RollMovementControlBlock extends ControlBlockBase {
+  type: "rollMovement";
+  mode?: "wasd" | "analogStick" | "walkToMouse" | "stickDirectionDriveButton" | "inheritLocomotion";
+  moveKeys?: {
+    upKey?: string | null;
+    downKey?: string | null;
+    leftKey?: string | null;
+    rightKey?: string | null;
+    requireCleanPress?: boolean;
+  };
+  forwardTrigger?: BlockInputSlot;
+  reverseKey?: string | null;
+  strafeLeftKey?: string | null;
+  strafeRightKey?: string | null;
+  cursorSteerTrigger?: BlockInputSlot;
+  cursorSteerMode?: "whenHoldingButton" | "toggleButton" | "cursorWhenIdle" | "whenAiming" | "never";
+  rawDirectionWhileWalking?: boolean;
+  stickCursorInFront?: boolean;
+  lockCursorDistanceToMax?: boolean;
+  cursorMaxDistance?: number;
+  cursorMinDistance?: number;
+  sprint?: BlockInputSlot & {
+    mode?: "hold" | "toggle";
+  };
+  brake?: BlockInputSlot; // Dedicated brake key/button for rolling creatures (e.g. Space / Gamepad LT)
+  faceRollDirection?: boolean; // Default true: automatically face roll movement direction
+}
+
+// Backward compatibility alias
+export type LocomotionControlBlock = WalkSprintControlBlock;
+
+export interface JumpControlBlock extends ControlBlockBase {
+  type: "jump";
+  jump?: BlockInputSlot;
+  jumpTrigger?: BlockInputSlot; // Alias for jump slot
+  descendTrigger?: BlockInputSlot; // Optional hold slot to descend/glide when flying
+  flightToggleTrigger?: BlockInputSlot; // Optional press slot to toggle FlightModule on/off
+  requireCleanPress?: boolean;  // When false (default), holding button continuously auto-jumps on touching ground
+}
+
+export interface MeleeControlBlock extends ControlBlockBase {
+  type: "melee";
+  punch?: BlockInputSlot;
+  punchInMovementDirection?: boolean; // When true, strikes in the character's latest movement direction instead of toward cursor
+  aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
+}
+
+export interface TelepunchControlBlock extends ControlBlockBase {
+  type: "telepunch";
+  trigger?: BlockInputSlot;
+  punchInMovementDirection?: boolean;
+  aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
+}
+
+export interface VomitControlBlock extends ControlBlockBase {
+  type: "vomit";
+  mode?: ThrowBlockMode;          // Defaults to "holdAndRelease"
+  chargeTrigger?: BlockInputSlot; // For holdAndRelease, chargeAndRelease, and triggerPullForce
+  aimTrigger?: BlockInputSlot;    // For aimAndFire and aimWallClear
+  fireTrigger?: BlockInputSlot;   // For aimAndFire
+  quickTrigger?: BlockInputSlot;  // For quickOptimal and quickWallClear
+  cancelTrigger?: BlockInputSlot; // Optional button to cancel active trajectory preview/charging
+  triggerMargin?: number;         // Deadzone margin (default 0.15) before analog trigger increases force
+  arcModulation?: {
+    source?: "mouseDeltaY" | "mouseWheel" | "none";
+    autoCursorLock?: boolean;
+    sensitivity?: number;
+  };
+  enableProximityCancel?: boolean; // Optional toggle to cancel when cursor is near character
+  cancelRadius?: number;           // Optional radius within which aiming cancels the throw up
+  aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
+}
+
+export interface LaserControlBlock extends ControlBlockBase {
+  type: "laser";
+  aimTrigger?: BlockInputSlot;
+  aimMode?: "mouseWorldPos" | "mouseScreenPos" | "rawDirection";
+  fireTrigger?: BlockInputSlot & {
+    autoFireWhenAiming?: boolean;
+  };
+  powerLevel?: {
+    source?: "mouseWheel" | "mouseDeltaY" | "none";
+    sensitivity?: number;
+  };
+  aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
+}
+
+export type ThrowBlockMode =
+  | "chargeAndRelease" // Bow style: hold to build power/trajectory, release to throw
+  | "holdAndRelease"   // Hold button to preview lowest energy trajectory without charging, release to fire
+  | "aimAndFire"       // Manual preview: aim button previews arc, fire button launches
+  | "quickOptimal"     // Flattest optimal trajectory on click
+  | "quickWallClear"   // Lowest energy wall-clearing trajectory on click
+  | "aimWallClear"     // Aim lowest energy wall-clearing trajectory, release to fire
+  | "triggerPullForce"; // Analog trigger depth scales force/arc height, release fires
+
+export interface ThrowControlBlock extends ControlBlockBase {
+  type: "throw";
+  mode: ThrowBlockMode;
+  chargeTrigger?: BlockInputSlot; // For chargeAndRelease, holdAndRelease, and triggerPullForce
+  aimTrigger?: BlockInputSlot;    // For aimAndFire and aimWallClear
+  fireTrigger?: BlockInputSlot;   // For aimAndFire
+  quickTrigger?: BlockInputSlot;  // For quickOptimal and quickWallClear
+  cancelTrigger?: BlockInputSlot; // Optional button to cancel active throw trajectory preview/charging
+  throwOverrideTrigger?: BlockInputSlot; // Optional button required to override weapon firing and throw held gun
+  triggerMargin?: number;         // Deadzone margin (default 0.15) before analog trigger increases force
+  arcModulation?: {
+    source?: "mouseDeltaY" | "mouseWheel" | "none";
+    autoCursorLock?: boolean;
+    sensitivity?: number;
+  };
+  enableProximityCancel?: boolean;
+  cancelRadius?: number; // Distance in tiles/world units to cancel throw (default: 1.5)
+  aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
+  rawVectorReleaseTrigger?: "throwButton" | "stickRelease"; // Controller Raw Vector mode only: release throw button (default) vs throw button stages aim & stick release launches
+}
+
+export interface ItemInteractionControlBlock extends ControlBlockBase {
+  type: "itemInteraction";
+  pickup?: BlockInputSlot;
+  drop?: BlockInputSlot;
+  swap?: BlockInputSlot;
+  consume?: BlockInputSlot & {
+    mode?: "hold" | "toggle";
+  };
+  consumeMode?: "hold" | "toggle";           // "toggle" by default: press once to eat until done or toggled off; "hold" requires holding button
+  fireWeapon?: BlockInputSlot;               // Button/Trigger to fire held weapon / gun
+  swapRequiresHolding?: boolean;             // Default false
+  triggerPickupWhenEmptyHanded?: boolean;    // Default false: if swap or secondary is pressed when empty-handed, triggers pickup
+  additionalPickup?: BlockInputSlot;         // Optional extra button that triggers pickup when emptyhanded
+  pickupAndConsume?: BlockInputSlot;         // Button to immediately pick up an in-reach consumable and start eating it when empty-handed (Default: KeyE)
+  pickupAndConsumeWhenEmpty?: boolean;       // Default true: allow pickupAndConsume button to grab + eat consumables when empty-handed
+  aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
+  gunAimInputModeOverride?: ControllerAimModeOverride;
+  gunCursorPresetId?: string;
+  gunRawVectorPresetId?: string;
+}
+
+export interface FacingControlBlock extends ControlBlockBase {
+  type: "facing";
+  mode: "mouseWorldPos" | "fromMovement";
+  aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
+}
+
+export interface CursorControlBlock extends ControlBlockBase {
+  type: "cursor";
+  stick?: "rightStick" | "leftStick" | "none"; // Default "rightStick"
+  controlMode?: "freeCursor" | "aroundCharacter"; // "freeCursor": velocity-driven cursor across arena; "aroundCharacter": radial offset around character
+  activationMode?: "always" | "whenHoldingButton" | "toggleButton" | "whenAiming" | "whenTelekinesis" | "cursorWhenIdle" | "never"; // Default "always"
+  defaultAimMode?: ControllerAimInputMode; // Default "rawVector": controller starts in raw vector mode vs cursor mode
+  modeToggleTrigger?: BlockInputSlot; // Trigger that manually toggles between cursor mode and raw vector mode (Default: GamepadRS)
+  activationTrigger?: BlockInputSlot; // Optional trigger for "whenHoldingButton" or "toggleButton"
+  recenterTrigger?: BlockInputSlot;   // Optional trigger to snap cursor back in front of character (e.g. GamepadRS)
+  cursorSpeed?: number;        // World units/sec in freeCursor mode (default 17)
+  mouseSensitivity?: number;   // Mouse movement multiplier on Keyboard & Mouse when virtual cursor is active (default 1.0)
+  maxDistance?: number;        // Optional clamp radius around character (0 = full arena in freeCursor; default 6.0 in aroundCharacter)
+  lockDistanceToMax?: boolean; // In aroundCharacter mode, lock cursor distance to maxDistance instead of scaling with stick deflection
+  anchorMode?: StickCursorAnchorMode; // "screen" (default, stick to screen) or "player" (stick to player relative offset)
+  followCharacter?: boolean;   // In freeCursor mode, shift cursor with character displacement (default false; cursor stays fixed in world space)
+  speedBoostEnabled?: boolean;   // Default true: multiply cursor speed when stick deflection exceeds speedBoostThreshold
+  speedBoostThreshold?: number;  // Stick magnitude threshold (0.15-0.98, default 0.8) where cursor exits boost circle and speeds up
+  speedBoostMultiplier?: number; // Speed multiplier when boosted (default 2.0)
+  showBoostCircle?: boolean;     // Default true: draw offset threshold circle around cursor while stick is pushed
+  requireStickRecenterOnCursorSwitch?: boolean; // Default true: ignore cursor stick movement after switching from rawVector until stick drops <= stickRecenterThreshold
+  stickRecenterThreshold?: number;              // Default 0.15: max normalized stick magnitude required to unlock cursor movement
+  cursorPresets?: StickCursorPreset[];
+  rawVectorPresets?: RawVectorPreset[];
+}
+
+export interface LocomotionStanceControlBlock extends ControlBlockBase {
+  type: "locomotionStance";
+  cycleTrigger?: BlockInputSlot; // e.g. "KeyC", "GamepadLB" (press to cycle to next available mode)
+  walkTrigger?: BlockInputSlot;  // direct switch to walk (e.g. "Digit1")
+  rollTrigger?: BlockInputSlot;  // direct switch to roll (e.g. "Digit2")
+  flyTrigger?: BlockInputSlot;   // direct switch to fly (e.g. "Digit3")
+  holdToShiftMode?: "walk" | "roll" | "fly" | "none"; // optional hold trigger: holds button to temporarily enter mode
+  shiftTrigger?: BlockInputSlot;
+  availableModes?: ("walk" | "roll" | "fly")[]; // default ["walk", "roll"]
+}
+
+export interface FlightControlBlock extends ControlBlockBase {
+  type: "flight";
+  mode?: "wasd" | "walkToMouse" | "analogStick" | "stickDirectionDriveButton" | "inheritLocomotion";
+  moveKeys?: {
+    upKey?: string | null;
+    downKey?: string | null;
+    leftKey?: string | null;
+    rightKey?: string | null;
+    requireCleanPress?: boolean;
+  };
+  forwardTrigger?: BlockInputSlot;
+  reverseKey?: string | null;
+  strafeLeftKey?: string | null;
+  strafeRightKey?: string | null;
+  ascendTrigger?: BlockInputSlot;       // Hold to ascend / gain altitude (e.g. Space / GamepadA)
+  descendTrigger?: BlockInputSlot;      // Hold to descend / dive while flying (e.g. KeyC / GamepadB)
+  flightToggleTrigger?: BlockInputSlot; // Press to toggle FlightModule on/off (powered flight vs passive free-fall/glide, e.g. KeyG / GamepadDpadDown)
+  requireCleanAscendPress?: boolean;    // When false (default), holding ascend continuously climbs
+  faceFlightDirection?: boolean;        // Default true: automatically face flight movement direction
+  altitudeMode?: "manual" | "fixedSurfaceOffset"; // Default "manual": Ascend/Descend/Hover; "fixedSurfaceOffset": coast at fixed height above highest surface below
+  coastHeight?: number;                          // Default 1.5 (world units): target height above highest surface below in fixedSurfaceOffset mode
+  flightActivationMode?: "toggle" | "hold";      // Default "toggle": press to toggle flight on/off; "hold": flight active only while button is held
+}
+
+export interface TelekinesisControlBlock extends ControlBlockBase {
+  type: "telekinesis";
+  objectControlTrigger?: BlockInputSlot; // Hold to freeze floating object and enter Object Control Mode with virtual cursor (e.g. MouseLeft / GamepadRT)
+  elevationControlTrigger?: BlockInputSlot; // Hold to lock horizontal movement of floating object and adjust elevation with vertical drag (e.g. MouseRight / GamepadLT)
+  grabTrigger?: BlockInputSlot;          // Optional dedicated remote grab trigger (falls back to Item Interaction pickup when empty)
+  releaseTrigger?: BlockInputSlot;       // Optional dedicated release trigger (falls back to Item Interaction drop when empty)
+  flingTrigger?: BlockInputSlot;         // Optional dedicated quick fling trigger (falls back to Throwing block when empty)
+  faceHeldObject?: boolean;              // Default true: automatically face the floating object while holding it
+  frozenObjectAnchor?: "inherit" | "player" | "screen"; // Anchor mode for frozen floating object when preparing throw, shooting gun, or locking elevation
+  elevationMode?: "manualDrag" | "fixedSurfaceOffset"; // Default "manualDrag": hold + vertical drag; "fixedSurfaceOffset": toggle/hold floating at fixed height above highest surface below
+  floatHeight?: number;                                // Default 1.5 (world units): target height above highest surface below when floating in fixedSurfaceOffset mode
+  floatActivationMode?: "toggle" | "hold";             // Default "toggle": press to toggle floating on/off; "hold": float only while button held
+  aimInputModeOverride?: ControllerAimModeOverride;    // Mode override when moving/manipulating a floating object (Default "cursor")
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
+  objectAimModeOverride?: ControllerAimModeOverride;   // Mode override when aiming/throwing/firing a telepathically held object (Default "inherit")
+  objectCursorPresetId?: string;
+  objectRawVectorPresetId?: string;
+}
+
+export interface GrappleControlBlock extends ControlBlockBase {
+  type: "grapple";
+  grabTrigger?: BlockInputSlot;          // Optional dedicated grapple grab trigger (falls back to Item Interaction pickup when empty)
+  releaseTrigger?: BlockInputSlot;       // Optional dedicated release grapple trigger (falls back to Item Interaction drop when empty)
+  shoveTrigger?: BlockInputSlot;         // Optional dedicated quick shove trigger (falls back to Throwing block when empty)
+  aimInputModeOverride?: ControllerAimModeOverride;
+  cursorPresetId?: string;
+  rawVectorPresetId?: string;
+}
+
+export type ControlBlock =
+  | WalkSprintControlBlock
+  | RollMovementControlBlock
+  | LocomotionStanceControlBlock
+  | JumpControlBlock
+  | FlightControlBlock
+  | TelekinesisControlBlock
+  | GrappleControlBlock
+  | MeleeControlBlock
+  | TelepunchControlBlock
+  | VomitControlBlock
+  | LaserControlBlock
+  | ThrowControlBlock
+  | ItemInteractionControlBlock
+  | FacingControlBlock
+  | CursorControlBlock;
+
+export interface KeyboardMouseConfig {
+  tags?: InputTagBinding[];
+  blocks?: ControlBlock[];
+  aiming: {
+    mode: AimingParadigm;
+  };
+  locomotion: {
+    mode: LocomotionParadigm;
+    forwardTrigger?: InputTriggerBinding; // e.g. MouseRight (hold)
+    strafeLeftKey?: string;  // e.g. "KeyA"
+    strafeRightKey?: string; // e.g. "KeyD"
+    reverseKey?: string;     // e.g. "KeyS"
+    moveForwardKey?: string; // e.g. "KeyW"
+  };
+  channels?: PrebuiltControlChannels;
+  pipeline?: InputPipelineBinding[];
+  rules: ControlRule[];
+}
+
+export interface GamepadConfig {
+  tags?: InputTagBinding[];
+  blocks?: ControlBlock[];
+  hasCursorBlockMigrated?: boolean;
+  leftStick: {
+    primaryMode: "directLocomotion" | "cursorSteer";
+    dynamicOverride?: {
+      triggerCondition: "whenAiming" | "whenLtHeld" | "whenHoldingItem" | "never";
+      overrideMode: "cursorSteer" | "directLocomotion";
+    };
+    cursorSteerSpeed?: number;   // default 14 world units/sec
+    cursorClampRadius?: number;  // default 7.5 world units
+  };
+  rightStick: {
+    mode: "twinStickAim" | "disabled";
+  };
+  rules: ControlRule[];
+}
+
+export interface TouchDeflectionRing {
+  id: string;
+  minDeflection: number; // 0.0 to 1.0
+  maxDeflection: number; // 0.0 to 1.0
+  signalId: string;      // e.g. "walk", "sprint", "outerEdgeTrigger"
+}
+
+export interface TouchWidgetConfig {
+  id: string;
+  type: "joystick" | "actionButton" | "gestureZone";
+  label?: string;
+  anchor: "bottomLeft" | "bottomRight" | "topLeft" | "topRight" | "center" | "customPercent";
+  offset: { x: number; y: number };
+  radius: number;
+  centering: "fixed" | "floating" | "followDrag";
+  snapBackOnRelease: boolean;
+  rings: TouchDeflectionRing[];
+  tapAction?: string;
+  holdAction?: string;
+  holdThresholdMs?: number;
+}
+
+export interface TouchConfig {
+  tags?: InputTagBinding[];
+  widgets: TouchWidgetConfig[];
+  rules: ControlRule[];
+}
+
+export interface ControlSchema {
+  id: string;
+  name: string;
+  description?: string;
+  activeDevice: DeviceChannel;
+  stages?: string[];
+  stageGroups?: StageGroup[];
+  blocks?: ControlBlock[];
+  pipeline?: InputPipelineBinding[];
+  keyboardMouse: KeyboardMouseConfig;
+  gamepad: GamepadConfig;
+  touch: TouchConfig;
+}
+
+export interface ControlExecutionContext {
+  character: Character;
+  arena?: Arena;
+  dt: number;
+  
+  // Real-time states
+  isGrounded: boolean;
+  isClimbing: boolean;
+  isHoldingItem: boolean;
+  heldItemIsEdible: boolean;
+  heldItemHasPrimaryAbility?: boolean;
+  targetInReach: GameObject | null;
+  stagedAction: string | null;
+  stagedActions?: Record<string, string>;
+  getStage?: (group?: string) => string;
+  
+  // Aim positions
+  mouseAimPos: Vector2D;
+  reticleAimPos: Vector2D;
+  facingAngle: number;
+  
+  // Query helpers
+  isKeyDown: (code: string) => boolean;
+  isMouseButtonDown: (button: number) => boolean;
+  isGamepadButtonDown: (slotIndex: number, btn: number) => boolean;
+  getGamepadButtonValue?: (slotIndex: number, btn: number) => number;
+  getGamepadAxis: (slotIndex: number, axis: "LeftStick" | "RightStick") => Vector2D;
+
+  schema?: ControlSchema;
+  keyStates?: {
+    isDown: (code: string) => boolean;
+    justPressed: (code: string) => boolean;
+    justReleased: (code: string) => boolean;
+  };
+  mouseStates?: {
+    isDown: (btn: number) => boolean;
+    justPressed: (btn: number) => boolean;
+    justReleased: (btn: number) => boolean;
+  };
+  gamepadStates?: {
+    slotIndex: number;
+    isDown: (btn: number) => boolean;
+    justPressed: (btn: number) => boolean;
+    justReleased: (btn: number) => boolean;
+    getValue?: (btn: number) => number;
+    leftStick?: Vector2D;
+    rightStick?: Vector2D;
+  };
+}

@@ -25,6 +25,7 @@ export interface GhostEntityState {
   shape?: "circle" | "box";
   isHeld?: boolean;
   heldBy?: string | null;
+  isInFlight?: boolean;
   isAboveWalls?: boolean;
   isClimbing?: boolean;
   facingAngle?: number;
@@ -34,6 +35,10 @@ export interface GhostEntityState {
   angX?: number;
   angY?: number;
   angZ?: number;
+  qx?: number;
+  qy?: number;
+  qz?: number;
+  qw?: number;
   isSleeping?: boolean;
   currentHp?: number;
   maxHp?: number;
@@ -44,6 +49,7 @@ export interface GhostEntityState {
   consumableTag?: string;
   remainingEnergyJoules?: number;
   totalEnergyJoules?: number;
+  unlimited?: boolean;
   // Damage Aura fields
   damageAuraRadius?: number;
   damageAuraRate?: number;
@@ -53,6 +59,70 @@ export interface GhostEntityState {
   currentStaminaSeconds?: number;
   maxStaminaSeconds?: number;
   currentWattage?: number;
+  isExhausted?: boolean;
+  recoveryThresholdRatio?: number;
+  // Melee Attack visual sync fields
+  lastVisualPunchTime?: number;
+  visualPunchDirX?: number;
+  visualPunchDirY?: number;
+  // Telepunch visual sync fields
+  lastTelepunchTime?: number;
+  telepunchDirX?: number;
+  telepunchDirY?: number;
+  telepunchOriginX?: number;
+  telepunchOriginY?: number;
+  telepunchOriginZ?: number;
+  isUnderKnockback?: boolean;
+  // Laser Blast ability sync fields
+  isLaserAiming?: boolean;
+  isLaserFiring?: boolean;
+  laserAimX?: number;
+  laserAimY?: number;
+  laserPowerFraction?: number;
+  // Extended creature archetype, growth, roll, flight, grapple, telekinesis & gun sync fields
+  visualSpriteRadius?: number;
+  locomotionMode?: "walk" | "roll" | "fly";
+  isBraking?: boolean;
+  isDying?: boolean;
+  spawnEpoch?: number;
+  isActivelyFlying?: boolean;
+  flightEnabled?: boolean;
+  flightWaveVz?: number;
+  flightWaveOffsetZ?: number;
+  grappledTargetId?: string | null;
+  grappledBy?: string | null;
+  telekineticTargetId?: string | null;
+  telekinesedBy?: string | null;
+  tkIsGroundedHold?: boolean;
+  tkTargetHoldZ?: number | null;
+  tkAimX?: number;
+  tkAimY?: number;
+  hasGunModule?: boolean;
+  gunHeat?: number;
+  gunOverheated?: boolean;
+  gunFacingAngle?: number;
+  gunFireRate?: number;
+  gunDamage?: number;
+  gunBulletSpeed?: number;
+  gunBulletMass?: number;
+  gunBulletColor?: string;
+}
+
+export interface BulletShotEvent {
+  bulletId: string;
+  tick: number;
+  shooterId: string;
+  shooterGunId?: string;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  damage: number;
+  bulletMass: number;
+  bulletSpeed: number;
+  color: string;
 }
 
 export interface ObjectDeletionEvent {
@@ -69,6 +139,24 @@ export interface DeathRespawnEvent {
   respawnY: number;
   respawnZ: number;
   maxHp: number;
+}
+
+export interface GrappleStateEvent {
+  eventId: string;
+  seq: number;
+  action: "connect" | "disconnect";
+  grapplerId: string;
+  targetId: string;
+  tick: number;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  id: string;
+  playerNumber: number;
+  name: string;
+  color: string;
+  kills: number;
 }
 
 import { ClockSyncPacket } from "../server/ServerJitterBuffer.js";
@@ -91,6 +179,9 @@ export interface GhostSnapshot {
   contestedGrabEvents?: import("../server/ContestedGrabArbiter.js").ContestedGrabResult[];
   deathRespawnEvents?: DeathRespawnEvent[];
   objectDeletionEvents?: ObjectDeletionEvent[];
+  bulletShotEvents?: BulletShotEvent[];
+  grappleStateEvents?: GrappleStateEvent[];
+  leaderboard?: LeaderboardEntry[];
   clockSync?: ClockSyncPacket;
   worldSnapshot?: AuthoritativeWorldSnapshot;
 }

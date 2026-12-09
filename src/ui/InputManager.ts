@@ -10,6 +10,9 @@ export interface GamepadSlotState {
   id: string;
   isActive: boolean;
   movementVector: Vector2D;
+  aimStickVector?: Vector2D;
+  buttons?: boolean[];
+  buttonValues?: number[];
   aimPos: Vector2D;
   isClimbHeld: boolean;
   prevButtons: boolean[];
@@ -38,6 +41,28 @@ export interface GamepadSlotState {
   lastThrowAimAngle?: number;
   arcModulationCursor?: Vector2D | null;
   arcModulationDeltaY?: number;
+  isLaserAiming?: boolean;
+  isLaserFiring?: boolean;
+  laserTriggerValue?: number;
+  wasLaserAiming?: boolean;
+  isMeleeRequested?: boolean;
+  meleeAimDir?: Vector2D | null;
+  cursorBoostVisual?: {
+    active: boolean;
+    stickX: number;
+    stickY: number;
+    threshold: number;
+    isBoosted: boolean;
+  } | null;
+  aimViewportPos?: { u: number; v: number } | null;
+  pinToScreen?: boolean;
+  stickToPlayer?: boolean;
+  lastPlayerAnchorPos?: { x: number; y: number } | null;
+  isTkControlActive?: boolean;
+  manualAimInputMode?: "rawVector" | "cursor";
+  effectiveAimInputMode?: "rawVector" | "cursor";
+  rawAimTargetPos?: Vector2D | null;
+  showRawAimReticle?: boolean;
 }
 
 export interface CanvasViewport {
@@ -50,12 +75,61 @@ export interface CanvasViewport {
   offsetY: number;
 }
 
+/**
+ * Linearly clamps an aim position along a forward ray (origin + dir * forwardDist)
+ * to the boundary of the scene/game view (arena bounds).
+ * Instead of component-wise clamping which distorts angles, this performs linear ray clipping
+ * against the bounding box, preserving the exact forward angle and preventing cursor/character drift.
+ */
+export function calculateClampedForwardAimPos(
+  charPos: { x: number; y: number },
+  dirX: number,
+  dirY: number,
+  forwardDist: number,
+  arenaWidth: number,
+  arenaHeight: number,
+  margin = 0.15
+): { x: number; y: number; dist: number } {
+  const minX = margin;
+  const maxX = Math.max(minX, arenaWidth - margin);
+  const minY = margin;
+  const maxY = Math.max(minY, arenaHeight - margin);
+
+  const charX = Math.max(minX, Math.min(maxX, charPos.x));
+  const charY = Math.max(minY, Math.min(maxY, charPos.y));
+
+  let maxAllowedDist = forwardDist;
+
+  if (dirX > 0.0001) {
+    maxAllowedDist = Math.min(maxAllowedDist, (maxX - charX) / dirX);
+  } else if (dirX < -0.0001) {
+    maxAllowedDist = Math.min(maxAllowedDist, (minX - charX) / dirX);
+  }
+
+  if (dirY > 0.0001) {
+    maxAllowedDist = Math.min(maxAllowedDist, (maxY - charY) / dirY);
+  } else if (dirY < -0.0001) {
+    maxAllowedDist = Math.min(maxAllowedDist, (minY - charY) / dirY);
+  }
+
+  const finalDist = Math.max(0, maxAllowedDist);
+  return {
+    x: charX + dirX * finalDist,
+    y: charY + dirY * finalDist,
+    dist: finalDist,
+  };
+}
+
 export class InputManager {
   public canvas: HTMLCanvasElement;
   private arena: Arena;
   public keyboardViewport: CanvasViewport | null = null;
+  public gamepadViewports: Map<number, CanvasViewport> = new Map();
 
   public get pixelsPerUnit(): number {
+    if (this.keyboardViewport) {
+      return this.keyboardViewport.scale;
+    }
     return this.canvas && this.arena?.width ? this.canvas.width / this.arena.width : 50;
   }
   private keysPressed: Set<string> = new Set();
@@ -65,10 +139,14 @@ export class InputManager {
   public isAltHeld = false;
   public lastKeyboardThrowAimAngle?: number;
 
+  public getActiveKeys(): Set<string> {
+    return this.keysPressed;
+  }
+
   public isKeyPressed(code: string): boolean {
     return this.keysPressed.has(code);
   }
-  
+
   // Keyboard player active state (true when keyboard & mouse character is in arena)
   public isKeyboardActive = true;
   public isKeyboardThrowRequested = false;
@@ -80,7 +158,11 @@ export class InputManager {
   public lastMouseMoveTime = 0;
   public isCursorVisible = false;
   public isMouseDown = false;
+  public isMiddleMouseDown = false;
   public isRightMouseDown = false;
+  public isEditPanning = false;
+  private editPanLastClientX: number = 0;
+  private editPanLastClientY: number = 0;
   public hoverWallTile: { col: number; row: number } | null = null;
   public movementVector: Vector2D = { x: 0, y: 0 };
   public justPickedUp = false;
@@ -89,9 +171,38 @@ export class InputManager {
   public isPointerLocked = false;
   public devPanel?: DevPanel;
 
+  // Whether the game simulation is currently running (wired by GameLoop)
+  public isGameRunning?: () => boolean;
+  public onGamepadMenuPressed?: (slotIndex: number) => void;
+  public onGamepadControlMapPressed?: (slotIndex: number) => void;
+  public isControllerMenuBlockingInput?: () => boolean;
+  public isGamepadCancelSuppressed?: (slotIndex: number) => boolean;
+  private prevMenuButtons: Map<number, boolean> = new Map();
+  private prevSelectButtons: Map<number, boolean> = new Map();
+
+  // Whether the user has clicked inside the game view (canvas) and not clicked outside / pressed Escape
+  public hasGameViewFocus: boolean = false;
+
   // Whether keyboard and mouse input to the character is suspended (e.g. after pressing Escape)
   // until the user clicks the game view again
   public isKeyboardSuspended = false;
+
+  public clearHeldInputs(): void {
+    this.keysPressed.clear();
+    this.isEKeyDepressed = false;
+    this.isQKeyDepressed = false;
+    this.isKeyboardSprintActive = false;
+    this.isKeyboardJumpRequested = false;
+    this.isAltHeld = false;
+    this.isMouseDown = false;
+    this.isRightMouseDown = false;
+    this.isMiddleMouseDown = false;
+    this.isEditPanning = false;
+    this.isThrowingPress = false;
+    this.isKeyboardMeleeRequested = false;
+    this.onStopKeyboardSprint?.();
+    this.updateMovementVector();
+  }
 
   public hideCursor(): void {
     if (this.canvas) {
@@ -110,16 +221,16 @@ export class InputManager {
     try {
       const p = (this.canvas as any).requestPointerLock?.();
       if (p && typeof p.catch === "function") {
-        p.catch(() => {});
+        p.catch(() => { });
       }
-    } catch {}
+    } catch { }
   }
 
   public exitPointerLock(): void {
     if (typeof document !== "undefined" && document.pointerLockElement) {
       try {
         document.exitPointerLock();
-      } catch {}
+      } catch { }
     }
   }
 
@@ -145,15 +256,315 @@ export class InputManager {
   public arcModulationDeltaY: number = 0; // Accumulated vertical mouse delta for trajectory modulation
   public arcModulationCursor: Vector2D | null = null; // Screen-space position of modulation cursor during right-click lock
   public arcDetentSide: "lower" | "higher" | null = null; // Active side of the efficiency detent threshold
+  public isRawDragging: boolean = false;
+  public rawDragDx: number = 0;
+  public rawDragDy: number = 0;
+  public rawDragConsumer?: ((dx: number, dy: number) => void) | null = null;
+  public isTelekineticObjectControl: boolean = false;
+  public telekineticVirtualMouseActive: boolean = false;
+  private telekineticLastRawClientX: number | null = null;
+  private telekineticLastRawClientY: number | null = null;
+  private telekineticSkipNextLockJump: boolean = false;
+  public wantsKeyboardPlayerCursorLock: boolean = false;
+  public keyboardPlayerCursorVirtualActive: boolean = false;
+  public keyboardCursorSensitivity: number = 1.0;
+
+  public setKeyboardPlayerCursorMode(active: boolean, sensitivity: number = 1.0): void {
+    this.wantsKeyboardPlayerCursorLock = active;
+    this.keyboardCursorSensitivity = Math.max(0.1, Math.min(5.0, Number.isFinite(sensitivity) ? sensitivity : 1.0));
+    const canEngage = active && this.hasGameViewFocus && !this.isKeyboardSuspended && !this.devPanel?.isEditMode;
+    if (canEngage) {
+      if (!this.keyboardPlayerCursorVirtualActive) {
+        this.keyboardPlayerCursorVirtualActive = true;
+        this.telekineticSkipNextLockJump = false;
+        this.telekineticLastRawClientX = this.lastClientX;
+        this.telekineticLastRawClientY = this.lastClientY;
+        this.isAwaitingUnlock = false;
+        if (this.unlockTimeoutId) {
+          clearTimeout(this.unlockTimeoutId);
+          this.unlockTimeoutId = null;
+        }
+        this.hideCursor();
+        this.requestPointerLock();
+        if (typeof document !== "undefined") {
+          document.body.classList.add("pointer-locked");
+          this.canvas?.classList.add("pointer-locked");
+        }
+      }
+    } else if (this.keyboardPlayerCursorVirtualActive) {
+      this.keyboardPlayerCursorVirtualActive = false;
+      if (!this.telekineticVirtualMouseActive && !this.isRawDragging && !this.lockedAimPos) {
+        this.recordedMousePos = { x: this.actualMousePos.x, y: this.actualMousePos.y };
+        this.syncClientPosFromWorldPos(this.recordedMousePos);
+        const wasLocked = Boolean(this.isPointerLocked || (typeof document !== "undefined" && document.pointerLockElement));
+        if (wasLocked) {
+          this.isAwaitingUnlock = true;
+          this.exitPointerLock();
+          if (this.unlockTimeoutId) clearTimeout(this.unlockTimeoutId);
+          this.unlockTimeoutId = window.setTimeout(() => {
+            if (this.isAwaitingUnlock) {
+              this.completeUnlock();
+            }
+          }, 80);
+        } else {
+          this.unhideCursor();
+          if (typeof document !== "undefined") {
+            document.body.classList.remove("pointer-locked");
+            this.canvas?.classList.remove("pointer-locked");
+          }
+        }
+      }
+    }
+  }
+
+  public beginTelekineticObjectControl(anchorWorldPos: { x: number; y: number }): void {
+    this.isTelekineticObjectControl = true;
+    if (!this.telekineticVirtualMouseActive) {
+      this.telekineticVirtualMouseActive = true;
+      this.telekineticSkipNextLockJump = false;
+      this.isAwaitingUnlock = false;
+      if (this.unlockTimeoutId) {
+        clearTimeout(this.unlockTimeoutId);
+        this.unlockTimeoutId = null;
+      }
+      this.telekineticLastRawClientX = this.lastClientX;
+      this.telekineticLastRawClientY = this.lastClientY;
+      this.recordedMousePos = { x: anchorWorldPos.x, y: anchorWorldPos.y };
+      this.mousePos.x = anchorWorldPos.x;
+      this.mousePos.y = anchorWorldPos.y;
+      this.actualMousePos.x = anchorWorldPos.x;
+      this.actualMousePos.y = anchorWorldPos.y;
+      this.hideCursor();
+      this.requestPointerLock();
+      if (typeof document !== "undefined") {
+        document.body.classList.add("pointer-locked");
+        this.canvas?.classList.add("pointer-locked");
+      }
+    }
+  }
+
+  public endTelekineticObjectControl(restoreWorldPos?: { x: number; y: number } | null): void {
+    this.isTelekineticObjectControl = false;
+    if (!this.telekineticVirtualMouseActive) return;
+
+    this.telekineticVirtualMouseActive = false;
+    this.telekineticLastRawClientX = null;
+    this.telekineticLastRawClientY = null;
+
+    if (restoreWorldPos) {
+      this.recordedMousePos = { x: restoreWorldPos.x, y: restoreWorldPos.y };
+      this.mousePos.x = restoreWorldPos.x;
+      this.mousePos.y = restoreWorldPos.y;
+      this.actualMousePos.x = restoreWorldPos.x;
+      this.actualMousePos.y = restoreWorldPos.y;
+      // Keep screen coordinates synced to restoreWorldPos so moving the camera keeps the cursor pinned to screen position
+      this.syncClientPosFromWorldPos(restoreWorldPos);
+    }
+
+    if (this.keyboardPlayerCursorVirtualActive) {
+      this.telekineticLastRawClientX = this.lastClientX;
+      this.telekineticLastRawClientY = this.lastClientY;
+      return;
+    }
+
+    const wasLocked = Boolean(this.isPointerLocked || (typeof document !== "undefined" && document.pointerLockElement));
+    if (wasLocked) {
+      this.isAwaitingUnlock = true;
+      this.exitPointerLock();
+      if (this.unlockTimeoutId) clearTimeout(this.unlockTimeoutId);
+      this.unlockTimeoutId = window.setTimeout(() => {
+        if (this.isAwaitingUnlock) {
+          this.completeUnlock();
+        }
+      }, 80);
+    } else {
+      this.isAwaitingUnlock = false;
+      this.isRawDragging = false;
+      this.lockedAimPos = null;
+      this.unhideCursor();
+      if (typeof document !== "undefined") {
+        document.body.classList.remove("pointer-locked");
+        this.canvas?.classList.remove("pointer-locked");
+      }
+    }
+  }
+
+  /**
+   * Universal entry point for any action or system requesting raw mouse drag input (X or Y).
+   * - Locks the game cursor to its current position so it doesn't wander.
+   * - Hides the hardware cursor and engages pointer lock.
+   * - Routes all raw movementX / movementY deltas to rawDragDx/Dy and consumer callback.
+   */
+  public beginRawDrag(onDelta?: (dx: number, dy: number) => void): void {
+    if (this.isRawDragging) {
+      if (onDelta) this.rawDragConsumer = onDelta;
+      return;
+    }
+
+    this.isRawDragging = true;
+    this.rawDragSkipNextLockJump = false;
+    this.rawDragConsumer = onDelta || null;
+    this.rawDragLastClientX = this.lastClientX;
+    this.rawDragLastClientY = this.lastClientY;
+    this.rawDragDx = 0;
+    this.rawDragDy = 0;
+    this.aimLockRawDx = 0;
+    this.aimLockRawDy = 0;
+    this.aimLockRawDelta = 0;
+
+    // Snapshot current game cursor position so it stays fixed in place
+    this.recordedMousePos = { x: this.actualMousePos.x, y: this.actualMousePos.y };
+    this.lockedAimPos = { x: this.actualMousePos.x, y: this.actualMousePos.y };
+
+    this.hideCursor();
+    this.requestPointerLock();
+    if (typeof document !== "undefined") {
+      document.body.classList.add("pointer-locked");
+      this.canvas?.classList.add("pointer-locked");
+    }
+  }
+
+  /**
+   * Universal exit point for ending raw mouse drag input.
+   * - Exits pointer lock.
+   * - Snaps real cursor back to game cursor position without coordinate drift.
+   * - Unhides the hardware cursor.
+   */
+  public endRawDrag(): void {
+    if (this.telekineticVirtualMouseActive) {
+      this.isRawDragging = false;
+      this.rawDragSkipNextLockJump = false;
+      this.rawDragConsumer = null;
+      this.lockedAimPos = null;
+      return;
+    }
+    if (!this.isRawDragging && !this.lockedAimPos && !this.isPointerLocked) return;
+
+    this.isRawDragging = false;
+    this.rawDragSkipNextLockJump = false;
+    this.rawDragConsumer = null;
+
+    if (this.recordedMousePos) {
+      this.syncClientPosFromWorldPos(this.recordedMousePos);
+      this.mousePos.x = this.recordedMousePos.x;
+      this.mousePos.y = this.recordedMousePos.y;
+      this.actualMousePos.x = this.recordedMousePos.x;
+      this.actualMousePos.y = this.recordedMousePos.y;
+    }
+
+    const wasLocked = Boolean(this.isPointerLocked || (typeof document !== "undefined" && document.pointerLockElement));
+    if (wasLocked) {
+      this.isAwaitingUnlock = true;
+      this.exitPointerLock();
+      if (this.unlockTimeoutId) clearTimeout(this.unlockTimeoutId);
+      this.unlockTimeoutId = window.setTimeout(() => {
+        if (this.isAwaitingUnlock) {
+          this.completeUnlock();
+        }
+      }, 80);
+    } else {
+      this.completeUnlock();
+    }
+  }
+
+  public completeUnlock(): void {
+    if (this.unlockTimeoutId) {
+      clearTimeout(this.unlockTimeoutId);
+      this.unlockTimeoutId = null;
+    }
+    this.unhideCursor();
+    this.isAwaitingUnlock = false;
+    this.isRawDragging = false;
+    this.rawDragSkipNextLockJump = false;
+    this.lockedAimPos = null;
+    this.rawDragLastClientX = null;
+    this.rawDragLastClientY = null;
+    this.arcModulationCursor = null;
+    this.arcModulationDeltaY = 0;
+    this.arcDetentSide = null;
+    if (typeof document !== "undefined") {
+      document.body.classList.remove("pointer-locked");
+      this.canvas?.classList.remove("pointer-locked");
+    }
+    if (this.lastClientX !== null && this.lastClientY !== null) {
+      this.recomputeMouseWorldPos();
+    } else if (this.recordedMousePos) {
+      this.syncClientPosFromWorldPos(this.recordedMousePos);
+      this.mousePos.x = this.recordedMousePos.x;
+      this.mousePos.y = this.recordedMousePos.y;
+      this.actualMousePos.x = this.recordedMousePos.x;
+      this.actualMousePos.y = this.recordedMousePos.y;
+    }
+  }
   public lastClientX: number | null = null;
   public lastClientY: number | null = null;
+  private rawDragLastClientX: number | null = null;
+  private rawDragLastClientY: number | null = null;
+  private rawDragSkipNextLockJump: boolean = false;
+  public isKeyboardMeleeRequested: boolean = false;
+
+  public isCombatModifierActive(e?: MouseEvent | KeyboardEvent | WheelEvent): boolean {
+    const isEventAlt = Boolean(e?.altKey);
+    const isEventCtrl = Boolean(e?.ctrlKey);
+    return (
+      isEventAlt ||
+      isEventCtrl ||
+      this.isAltHeld ||
+      this.keysPressed.has("AltLeft") ||
+      this.keysPressed.has("AltRight") ||
+      this.keysPressed.has("ControlLeft") ||
+      this.keysPressed.has("ControlRight") ||
+      this.keysPressed.has("KeyF")
+    );
+  }
+
+  public syncModifierStates(e: MouseEvent | KeyboardEvent | WheelEvent, fromMouseMove: boolean = false): void {
+    if (typeof (e as any).getModifierState !== "function") return;
+    const isVirtualOrLockedMouseMove = fromMouseMove && (
+      this.telekineticVirtualMouseActive ||
+      this.keyboardPlayerCursorVirtualActive ||
+      Boolean(this.lockedAimPos) ||
+      this.isAwaitingUnlock ||
+      (typeof document !== "undefined" && Boolean(document.pointerLockElement))
+    );
+    if (!isVirtualOrLockedMouseMove) {
+      const isAltActive = (e as any).getModifierState("Alt");
+      if (!isAltActive) {
+        if (this.isAltHeld || this.keysPressed.has("AltLeft") || this.keysPressed.has("AltRight")) {
+          this.isAltHeld = false;
+          this.keysPressed.delete("AltLeft");
+          this.keysPressed.delete("AltRight");
+        }
+      }
+    }
+    const isShiftActive = (e as any).getModifierState("Shift");
+    if (!isShiftActive) {
+      if (this.keysPressed.has("ShiftLeft") || this.keysPressed.has("ShiftRight") || this.isKeyboardSprintActive) {
+        this.keysPressed.delete("ShiftLeft");
+        this.keysPressed.delete("ShiftRight");
+        this.isKeyboardSprintActive = false;
+        this.updateMovementVector();
+      }
+    }
+    const isCtrlActive = (e as any).getModifierState("Control");
+    if (!isCtrlActive) {
+      if (this.keysPressed.has("ControlLeft") || this.keysPressed.has("ControlRight")) {
+        this.keysPressed.delete("ControlLeft");
+        this.keysPressed.delete("ControlRight");
+      }
+    }
+  }
 
   public get isGrabHeld(): boolean {
+    const isCombat = this.isCombatModifierActive();
+    const canMouseGrab = !isCombat && this.isMouseDown;
+    const canKeyGrab = this.isEKeyDepressed || this.keysPressed.has("KeyE");
     return (
       this.isKeyboardActive &&
+      this.hasGameViewFocus &&
       !this.isKeyboardSuspended &&
       !this.isThrowingPress &&
-      (this.isMouseDown || this.isEKeyDepressed || this.keysPressed.has("KeyE"))
+      (canMouseGrab || canKeyGrab)
     );
   }
 
@@ -191,6 +602,8 @@ export class InputManager {
   public get isKeyboardJumpHeld(): boolean {
     return (
       this.isKeyboardActive &&
+      this.hasGameViewFocus &&
+      !this.isKeyboardSuspended &&
       !this.isTextInputFocused() &&
       (this.keysPressed.has("Space") || this.isKeyboardJumpRequested)
     );
@@ -198,6 +611,10 @@ export class InputManager {
 
   public get isClimbHeld(): boolean {
     return this.isKeyboardJumpHeld || this.isGamepadClimbHeld;
+  }
+
+  public get isCtrlHeld(): boolean {
+    return this.keysPressed.has("ControlLeft") || this.keysPressed.has("ControlRight");
   }
 
   // Selection & dragging state
@@ -224,6 +641,11 @@ export class InputManager {
   public onGamepadJoin?: (slotIndex: number) => void;
   public onGamepadDisconnected?: (slotIndex: number) => void;
   public canLockAim?: () => boolean;
+  public onLaserWheelAdjust?: (delta: number) => void;
+  public onEditPanStart?: () => void;
+  public onEditPanMove?: (dxWorld: number, dyWorld: number) => void;
+  /** Scrolling sensitivity for laser power adjustment (higher = faster rate changes) */
+  public laserScrollSensitivity: number = 10.0;
 
   constructor(canvas: HTMLCanvasElement, arena: Arena) {
     this.canvas = canvas;
@@ -237,10 +659,30 @@ export class InputManager {
   private setupListeners(): void {
     if (typeof window === "undefined") return;
 
+    // Clicking anywhere outside the game canvas drops game-view focus and releases held keys
+    window.addEventListener("mousedown", (e) => {
+      const target = e.target;
+      const isInsideCanvas = target === this.canvas || (target instanceof Node && this.canvas.contains(target));
+      if (!isInsideCanvas) {
+        this.hasGameViewFocus = false;
+        this.updateCanvasCursorClass();
+        this.keysPressed.clear();
+        this.isEKeyDepressed = false;
+        this.isQKeyDepressed = false;
+        this.isKeyboardSprintActive = false;
+        this.isKeyboardJumpRequested = false;
+        this.isAltHeld = false;
+        this.onStopKeyboardSprint?.();
+        this.updateMovementVector();
+      }
+    }, { capture: true });
+
     // When an input/textarea/select receives focus, immediately release any active game keys
     // so the character doesn't keep running or jumping while the user types.
     window.addEventListener("focusin", (e) => {
       if (this.isTextInputFocused() || this.isTargetTextInput(e.target)) {
+        this.hasGameViewFocus = false;
+        this.updateCanvasCursorClass();
         this.keysPressed.clear();
         this.isEKeyDepressed = false;
         this.isKeyboardSprintActive = false;
@@ -249,12 +691,81 @@ export class InputManager {
       }
     });
 
-    window.addEventListener("keydown", (e) => {
+
+    // In Chromium browsers (Chrome, Edge), the Keyboard Lock API allows capturing
+    // browser-reserved keys like Ctrl+W while in fullscreen mode without any prompt.
+    if (typeof document !== "undefined" && typeof navigator !== "undefined" && "keyboard" in navigator) {
+      const keyboard = (navigator as any).keyboard;
+      if (typeof keyboard?.lock === "function") {
+        document.addEventListener("fullscreenchange", async () => {
+          if (document.fullscreenElement) {
+            try {
+              await keyboard.lock(["KeyW", "KeyN", "KeyT", "KeyS", "KeyP", "KeyD"]);
+            } catch (err) {
+              console.warn("Keyboard lock failed:", err);
+            }
+          } else {
+            try {
+              keyboard.unlock();
+            } catch {}
+          }
+        });
+      }
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      this.syncModifierStates(e);
+
       // If Alt is pressed or held, prevent browser menu activation, menu bar focus, and browser shortcuts
       if (e.altKey || e.code === "AltLeft" || e.code === "AltRight" || e.key === "Alt") {
         this.isAltHeld = true;
         if (!this.isTextInputFocused() && !this.isTargetTextInput(e.target)) {
           e.preventDefault();
+        }
+      }
+
+      // Prevent Shift + Alt from triggering Windows language / input switch modal
+      if ((e.shiftKey || e.code.startsWith("Shift")) && (e.altKey || e.code.startsWith("Alt"))) {
+        if (!this.isTextInputFocused() && !this.isTargetTextInput(e.target)) {
+          e.preventDefault();
+        }
+      }
+
+      // Prevent browser features triggered by Ctrl / Meta key combinations (e.g. Save, Print, Find, Zoom, Bookmarks, Select-All)
+      if ((e.ctrlKey || e.metaKey) && e.key !== "Control" && e.key !== "Meta") {
+        const inTextInput = this.isTextInputFocused() || this.isTargetTextInput(e.target);
+        if (inTextInput) {
+          // Inside text inputs, preserve standard clipboard and cursor/text editing shortcuts:
+          // Ctrl+C (copy), Ctrl+V (paste), Ctrl+X (cut), Ctrl+Z (undo), Ctrl+Y / Ctrl+Shift+Z (redo),
+          // Ctrl+A (select all within input), and word navigation / deletion
+          const isTextEditing =
+            e.code === "KeyC" ||
+            e.code === "KeyV" ||
+            e.code === "KeyX" ||
+            e.code === "KeyZ" ||
+            e.code === "KeyY" ||
+            e.code === "KeyA" ||
+            e.code === "ArrowLeft" ||
+            e.code === "ArrowRight" ||
+            e.code === "ArrowUp" ||
+            e.code === "ArrowDown" ||
+            e.code === "Backspace" ||
+            e.code === "Delete" ||
+            e.code === "Home" ||
+            e.code === "End";
+
+          if (!isTextEditing) {
+            e.preventDefault();
+          }
+        } else {
+          // Outside text inputs, allow browser developer inspection tools (Ctrl+Shift+I / J / C)
+          const isDevTools =
+            e.shiftKey &&
+            (e.code === "KeyI" || e.code === "KeyJ" || e.code === "KeyC");
+
+          if (!isDevTools) {
+            e.preventDefault();
+          }
         }
       }
 
@@ -265,37 +776,23 @@ export class InputManager {
         return;
       }
 
-      // Space key: Claim Keyboard Player 1 if not yet active, and trigger jump
-      if (e.code === "Space") {
-        this.isKeyboardSuspended = false;
-        this.updateCanvasCursorClass();
-        if (!this.isKeyboardActive) {
-          this.onKeyboardJoin?.();
-        }
-        if (!e.repeat) {
-          this.isKeyboardJumpRequested = true;
-          this.onKeyboardJump?.();
-        }
+      // Do not listen for first-player or keyboard gameplay input until the game is running
+      const gameRunning = !this.isGameRunning || this.isGameRunning();
+      if (!gameRunning) {
+        return;
       }
 
       if (e.code === "Escape") {
         this.isKeyboardSuspended = true;
+        this.hasGameViewFocus = false;
         this.updateCanvasCursorClass();
-        this.keysPressed.clear();
-        this.isQKeyDepressed = false;
-        this.isEKeyDepressed = false;
-        this.isKeyboardSprintActive = false;
-        this.isKeyboardJumpRequested = false;
-        this.isAltHeld = false;
-        this.isMouseDown = false;
-        this.isRightMouseDown = false;
-        this.updateMovementVector();
+        this.clearHeldInputs();
         this.exitPointerLock();
         return;
       }
 
-      // If suspended from Escape, ignore all game key inputs until user clicks the game view again
-      if (this.isKeyboardSuspended) {
+      // Ignore all game key inputs unless the user clicked inside the game view (and is not suspended)
+      if (!this.hasGameViewFocus || this.isKeyboardSuspended) {
         return;
       }
 
@@ -305,43 +802,14 @@ export class InputManager {
         e.preventDefault();
       }
 
-      // On-demand join if keyboard player is not yet active
-      if (!this.isKeyboardActive && e.code !== "Escape") {
-        this.onKeyboardJoin?.();
-      }
-
       this.activeInputDevice = "keyboard";
       this.keysPressed.add(e.code);
       this.updateMovementVector();
 
-      // Shift toggles sprinting on / off (pressing Shift untoggles sprinting)
-      if ((e.code === "ShiftLeft" || e.code === "ShiftRight") && !e.repeat) {
-        this.isKeyboardSprintActive = !this.isKeyboardSprintActive;
-        if (this.isKeyboardSprintActive) {
-          this.onToggleSprint?.(true);
-        } else {
-          this.onStopKeyboardSprint?.();
-        }
-      }
+    };
 
-      if (e.code === "KeyQ") {
-        // Q key drops currently held item
-        if (e.repeat || this.isQKeyDepressed) return;
-        this.isQKeyDepressed = true;
-
-        this.onKeyboardDrop?.();
-      }
-
-      if (e.code === "KeyE") {
-        // E key picks up ground item or swaps held item with targeted ground item
-        if (e.repeat || this.isEKeyDepressed) return;
-        this.isEKeyDepressed = true;
-
-        this.onKeyboardPickup?.();
-      }
-    });
-
-    window.addEventListener("keyup", (e) => {
+    const onKeyUp = (e: KeyboardEvent) => {
+      this.syncModifierStates(e);
       if (this.isTextInputFocused() || this.isTargetTextInput(e.target)) {
         this.keysPressed.delete(e.code);
         return;
@@ -364,23 +832,32 @@ export class InputManager {
         this.isEKeyDepressed = false;
       }
 
-      if (e.code === "AltLeft" || e.code === "AltRight" || e.key === "Alt") {
-        this.isAltHeld = false;
+      if (e.altKey || e.code === "AltLeft" || e.code === "AltRight" || e.key === "Alt" || (e.shiftKey && (e.code.startsWith("Alt") || e.altKey))) {
+        if (e.code === "AltLeft" || e.code === "AltRight" || e.key === "Alt") {
+          this.isAltHeld = false;
+        }
         if (!this.isTextInputFocused() && !this.isTargetTextInput(e.target)) {
           e.preventDefault();
         }
       }
 
-      // Automatically turn off sprint when all movement keys are released!
-      if (!this.hasAnyMovementKeyPressed()) {
+      // Clear legacy sprint modifier mirror cleanly on Shift/movement release; Control Schema decides Hold vs Toggle sprint
+      const isShiftStillHeld = this.keysPressed.has("ShiftLeft") || this.keysPressed.has("ShiftRight");
+      if (!isShiftStillHeld && !this.hasAnyMovementKeyPressed()) {
         this.isKeyboardSprintActive = false;
-        this.onStopKeyboardSprint?.();
       }
-    });
+    };
+
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    window.addEventListener("keyup", onKeyUp, { capture: true });
+    document.addEventListener("keyup", onKeyUp, { capture: true });
 
     window.addEventListener("blur", () => {
       this.isKeyboardSuspended = true;
+      this.hasGameViewFocus = false;
+      this.isEditPanning = false;
       this.isRightMouseDown = false;
+      this.isMiddleMouseDown = false;
       this.isAwaitingUnlock = false;
       this.unhideCursor();
       this.lockedAimPos = null;
@@ -395,29 +872,145 @@ export class InputManager {
       this.updateMovementVector();
     });
 
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        this.hasGameViewFocus = false;
+        this.isEditPanning = false;
+        this.isRightMouseDown = false;
+      this.isMiddleMouseDown = false;
+        this.isAwaitingUnlock = false;
+        this.unhideCursor();
+        this.lockedAimPos = null;
+        this.exitPointerLock();
+        this.updateCanvasCursorClass();
+        this.isQKeyDepressed = false;
+        this.isEKeyDepressed = false;
+        this.isAltHeld = false;
+        this.keysPressed.clear();
+        this.isKeyboardSprintActive = false;
+        this.onStopKeyboardSprint?.();
+        this.updateMovementVector();
+      }
+    });
+
+    window.addEventListener("focus", () => {
+      // Do not auto-enable game view focus on window focus; user must click inside the game view.
+      this.updateCanvasCursorClass();
+    });
+
     window.addEventListener("mousemove", (e) => {
+      this.syncModifierStates(e, true);
+      if (this.isEditPanning) {
+        const dxClient = e.clientX - this.editPanLastClientX;
+        const dyClient = e.clientY - this.editPanLastClientY;
+        this.editPanLastClientX = e.clientX;
+        this.editPanLastClientY = e.clientY;
+        this.lastClientX = e.clientX;
+        this.lastClientY = e.clientY;
+        const rect = this.canvas.getBoundingClientRect();
+        const scaleX = rect.width > 0 ? this.canvas.width / rect.width : 1;
+        const scaleY = rect.height > 0 ? this.canvas.height / rect.height : 1;
+        const ppu = Math.max(1, this.pixelsPerUnit);
+        const dxWorld = -(dxClient * scaleX) / ppu;
+        const dyWorld = -(dyClient * scaleY) / ppu;
+        this.onEditPanMove?.(dxWorld, dyWorld);
+        this.canvas.style.cursor = "grabbing";
+        return;
+      }
+      if (this.telekineticVirtualMouseActive || this.keyboardPlayerCursorVirtualActive) {
+        if (this.isKeyboardSuspended) {
+          return;
+        }
+        this.lastMouseMoveTime = performance.now();
+        if (this.telekineticSkipNextLockJump) {
+          this.telekineticSkipNextLockJump = false;
+          this.telekineticLastRawClientX = e.clientX;
+          this.telekineticLastRawClientY = e.clientY;
+          this.lastClientX = e.clientX;
+          this.lastClientY = e.clientY;
+          return;
+        }
+        const isLockedNow = Boolean(typeof document !== "undefined" && document.pointerLockElement === this.canvas);
+        const movementDx = (isLockedNow || (e.movementX !== undefined && e.movementX !== 0))
+          ? e.movementX
+          : (this.telekineticLastRawClientX !== null ? e.clientX - this.telekineticLastRawClientX : 0);
+        const movementDy = (isLockedNow || (e.movementY !== undefined && e.movementY !== 0))
+          ? e.movementY
+          : (this.telekineticLastRawClientY !== null ? e.clientY - this.telekineticLastRawClientY : 0);
+
+        this.telekineticLastRawClientX = e.clientX;
+        this.telekineticLastRawClientY = e.clientY;
+        this.lastClientX = e.clientX;
+        this.lastClientY = e.clientY;
+
+        const rect = this.canvas.getBoundingClientRect();
+        const scaleX = rect.width > 0 ? this.canvas.width / rect.width : 1;
+        const scaleY = rect.height > 0 ? this.canvas.height / rect.height : 1;
+        const ppu = Math.max(1, this.pixelsPerUnit);
+        const sens = (!this.telekineticVirtualMouseActive && this.keyboardPlayerCursorVirtualActive)
+          ? this.keyboardCursorSensitivity
+          : 1.0;
+        const nextPos = this.clampWorldPosToView(
+          {
+            x: this.actualMousePos.x + (movementDx * scaleX * sens) / ppu,
+            y: this.actualMousePos.y + (movementDy * scaleY * sens) / ppu,
+          },
+          this.keyboardViewport,
+          10
+        );
+        this.actualMousePos.x = nextPos.x;
+        this.actualMousePos.y = nextPos.y;
+        this.mousePos.x = nextPos.x;
+        this.mousePos.y = nextPos.y;
+        if (this.onMouseMove) {
+          this.onMouseMove(this.mousePos.x, this.mousePos.y);
+        }
+        return;
+      }
       if (this.isKeyboardSuspended) {
+        this.lastClientX = e.clientX;
+        this.lastClientY = e.clientY;
         return;
       }
       this.lastMouseMoveTime = performance.now();
 
-      if (this.isRightMouseDown && this.lockedAimPos) {
-        // While locked, take raw mouse input to increase/decrease arc height
-        const movementDy = (e.movementY !== undefined && e.movementY !== 0)
-          ? e.movementY
-          : (this.lastClientY !== null ? e.clientY - this.lastClientY : 0);
-        const movementDx = (e.movementX !== undefined && e.movementX !== 0)
-          ? e.movementX
-          : (this.lastClientX !== null ? e.clientX - this.lastClientX : 0);
-        this.lastClientX = e.clientX;
-        this.lastClientY = e.clientY;
+      if (this.isRawDragging || (this.isRightMouseDown && this.lockedAimPos) || this.lockedAimPos) {
+        if (this.rawDragSkipNextLockJump) {
+          this.rawDragSkipNextLockJump = false;
+          this.rawDragLastClientX = e.clientX;
+          this.rawDragLastClientY = e.clientY;
+          if (this.recordedMousePos) {
+            this.mousePos.x = this.recordedMousePos.x;
+            this.mousePos.y = this.recordedMousePos.y;
+            this.actualMousePos.x = this.recordedMousePos.x;
+            this.actualMousePos.y = this.recordedMousePos.y;
+          }
+          return;
+        }
+        // While locked, take raw mouse input to increase/decrease arc height or elevation without corrupting unlocked screen coordinates
+        const isLockedNow = Boolean(typeof document !== "undefined" && document.pointerLockElement === this.canvas);
+        const prevClientX = this.rawDragLastClientX ?? this.lastClientX;
+        const prevClientY = this.rawDragLastClientY ?? this.lastClientY;
+        const movementDy = (isLockedNow || (e.movementY !== undefined && e.movementY !== 0))
+          ? (e.movementY || 0)
+          : (prevClientY !== null ? e.clientY - prevClientY : 0);
+        const movementDx = (isLockedNow || (e.movementX !== undefined && e.movementX !== 0))
+          ? (e.movementX || 0)
+          : (prevClientX !== null ? e.clientX - prevClientX : 0);
+        this.rawDragLastClientX = e.clientX;
+        this.rawDragLastClientY = e.clientY;
 
         this.aimLockRawDx += movementDx;
         this.aimLockRawDy += movementDy;
         this.aimLockRawDelta += movementDx + movementDy;
         this.arcModulationDeltaY += movementDy;
+        this.rawDragDx += movementDx;
+        this.rawDragDy += movementDy;
+        if (this.rawDragConsumer) {
+          this.rawDragConsumer(movementDx, movementDy);
+        }
 
-        // Keep game cursor snapped to recorded mouse pos
+        // Keep game cursor snapped to recorded mouse pos while locked
         if (this.recordedMousePos) {
           this.mousePos.x = this.recordedMousePos.x;
           this.mousePos.y = this.recordedMousePos.y;
@@ -427,7 +1020,7 @@ export class InputManager {
         return;
       }
 
-      // Do not move game cursor until AFTER unlocked!
+      // While awaiting pointer unlock, do not overwrite synced screen coordinates with locked Chromium center events
       if (this.isAwaitingUnlock || (typeof document !== "undefined" && document.pointerLockElement)) {
         if (this.recordedMousePos) {
           this.mousePos.x = this.recordedMousePos.x;
@@ -444,101 +1037,139 @@ export class InputManager {
       }
     });
 
-    const completeUnlock = () => {
-      if (this.unlockTimeoutId) {
-        clearTimeout(this.unlockTimeoutId);
-        this.unlockTimeoutId = null;
-      }
-      // 1. Mouse has been first unlocked!
-      // 2. AND THEN set game cursor to recorded mouse position:
-      if (this.recordedMousePos) {
-        this.mousePos.x = this.recordedMousePos.x;
-        this.mousePos.y = this.recordedMousePos.y;
-        this.actualMousePos.x = this.recordedMousePos.x;
-        this.actualMousePos.y = this.recordedMousePos.y;
-      }
-      // 3. Make it visible:
-      this.unhideCursor();
-      // 4. And make game cursor follow mouse again:
-      this.isAwaitingUnlock = false;
-      this.lockedAimPos = null;
-      this.arcModulationCursor = null;
-      this.arcModulationDeltaY = 0;
-      this.arcDetentSide = null;
-      if (typeof document !== "undefined") {
-        document.body.classList.remove("pointer-locked");
-        this.canvas?.classList.remove("pointer-locked");
-      }
-    };
-
     document.addEventListener("pointerlockchange", () => {
       this.isPointerLocked = (document.pointerLockElement === this.canvas);
+      if (this.telekineticVirtualMouseActive || this.keyboardPlayerCursorVirtualActive) {
+        // Absorb Chromium's single center-snap mousemove event emitted right on lock/unlock transition
+        this.telekineticSkipNextLockJump = true;
+        this.telekineticLastRawClientX = null;
+        this.telekineticLastRawClientY = null;
+      }
+      if (
+        !this.isPointerLocked &&
+        this.keyboardPlayerCursorVirtualActive &&
+        !this.telekineticVirtualMouseActive &&
+        !this.isRawDragging &&
+        !this.isAwaitingUnlock
+      ) {
+        // User pressed Escape to release pointer lock: suspend game focus cleanly
+        this.keyboardPlayerCursorVirtualActive = false;
+        this.hasGameViewFocus = false;
+        this.isKeyboardSuspended = true;
+        this.unhideCursor();
+        this.updateCanvasCursorClass();
+      }
+      if (this.isRawDragging || this.lockedAimPos) {
+        // Absorb Chromium's single center-snap mousemove event emitted right on lock/unlock transition
+        this.rawDragSkipNextLockJump = true;
+        this.rawDragLastClientX = null;
+        this.rawDragLastClientY = null;
+      }
       if (!this.isPointerLocked && this.isAwaitingUnlock) {
         // Defer completion to next animation frame so the browser finishes restoring hardware cursor coordinates first
         requestAnimationFrame(() => {
-          completeUnlock();
+          this.completeUnlock();
         });
       }
     });
 
     document.addEventListener("pointerlockerror", () => {
       this.isPointerLocked = false;
-      completeUnlock();
+      if (this.telekineticVirtualMouseActive || this.keyboardPlayerCursorVirtualActive) {
+        // Virtual reticle continues seamlessly via raw clientX/Y deltas even if pointer lock is denied
+        return;
+      }
+      this.completeUnlock();
     });
 
     this.canvas.addEventListener("mousedown", (e) => {
+      this.syncModifierStates(e);
+      this.lastClientX = e.clientX;
+      this.lastClientY = e.clientY;
       this.activeInputDevice = "keyboard";
       this.lastMouseMoveTime = performance.now();
 
-      // On-demand join if keyboard player is not yet active
-      if (!this.isKeyboardActive) {
-        this.onKeyboardJoin?.();
-      }
+      const gameRunning = !this.isGameRunning || this.isGameRunning();
+      const isEditMode = Boolean(this.devPanel?.isEditMode);
 
-      // Resume keyboard/mouse control when clicking on the game view
-      const wasSuspended = this.isKeyboardSuspended;
-      this.isKeyboardSuspended = false;
-      this.updateCanvasCursorClass();
-
-      this.updateMousePos(e);
-
-      // If we just clicked to refocus/unpause the game view from Escape, don't trigger an accidental throw or grab
-      if (wasSuspended) {
+      if (!isEditMode && !gameRunning) {
+        if (!this.telekineticVirtualMouseActive && !this.keyboardPlayerCursorVirtualActive) {
+          this.updateMousePos(e);
+        }
         return;
       }
 
+      if (!isEditMode) {
+        const hadFocus = this.hasGameViewFocus;
+        const wasSuspended = this.isKeyboardSuspended;
+        this.hasGameViewFocus = true;
+        this.isKeyboardSuspended = false;
+        this.updateCanvasCursorClass();
+
+        if (!this.telekineticVirtualMouseActive && !this.keyboardPlayerCursorVirtualActive) {
+          this.updateMousePos(e);
+        }
+        if (this.wantsKeyboardPlayerCursorLock && !this.keyboardPlayerCursorVirtualActive) {
+          this.setKeyboardPlayerCursorMode(true, this.keyboardCursorSensitivity);
+        }
+
+        // On-demand join if keyboard player is not yet active (only when game is running & clicked inside game view)
+        if (!this.isKeyboardActive) {
+          this.onKeyboardJoin?.();
+          return;
+        }
+
+        // If we just clicked to focus/resume the game view, don't trigger an accidental throw or grab
+        if (wasSuspended || !hadFocus) {
+          return;
+        }
+      } else {
+        const isWallTool = this.devPanel?.editTool === "walls";
+        const shouldPan = (e.button === 2 && (!isWallTool || e.altKey)) || e.button === 1;
+        if (shouldPan) {
+          e.preventDefault();
+          this.isEditPanning = true;
+          this.editPanLastClientX = e.clientX;
+          this.editPanLastClientY = e.clientY;
+          this.canvas.style.cursor = "grabbing";
+          this.onEditPanStart?.();
+          return;
+        }
+        if (!this.telekineticVirtualMouseActive && !this.keyboardPlayerCursorVirtualActive) {
+          this.updateMousePos(e);
+        }
+      }
+
+      if (e.button === 1) {
+        this.isMiddleMouseDown = true;
+        return;
+      }
       if (e.button === 2) {
         this.isRightMouseDown = true;
-        const canLock = this.canLockAim ? this.canLockAim() : false;
-        if (canLock && !this.lockedAimPos) {
-          // 1. Record where mouse was
-          this.recordedMousePos = { x: this.mousePos.x, y: this.mousePos.y };
-          this.lockedAimPos = { x: this.mousePos.x, y: this.mousePos.y };
-          this.aimLockRawDelta = 0;
-          this.aimLockRawDx = 0;
-          this.aimLockRawDy = 0;
-          this.arcModulationDeltaY = 0;
-          this.arcModulationCursor = null;
-          this.arcDetentSide = null;
-          this.lastClientX = e.clientX;
-          this.lastClientY = e.clientY;
-          // 2. Hide it
-          this.hideCursor();
-          // 3. Lock it
-          this.requestPointerLock();
-          // 4. Stop moving game cursor to mouse and keep it snapped to recorded mouse pos
-          this.mousePos.x = this.recordedMousePos.x;
-          this.mousePos.y = this.recordedMousePos.y;
-          this.actualMousePos.x = this.recordedMousePos.x;
-          this.actualMousePos.y = this.recordedMousePos.y;
-        }
+        this.isKeyboardMeleeRequested = false;
         if (this.onRightMouseDown) {
           this.onRightMouseDown(this.mousePos.x, this.mousePos.y);
         }
         return;
       }
+      if (e.button === 1) {
+        this.isMiddleMouseDown = false;
+        return;
+      }
       if (e.button !== 0) return; // Only primary left click
       this.isMouseDown = true;
+
+      if (!this.telekineticVirtualMouseActive) {
+        const isCombat = this.isCombatModifierActive(e);
+        if (isCombat) {
+          if (!this.isRightMouseDown) {
+            // Combat Modifier + Left Click (without RMB held) = Melee Punch (single punch per click)!
+            this.isKeyboardMeleeRequested = true;
+          }
+          // When Combat Modifier is held, Left Click is reserved for either Melee Punch or Laser Fire; do not run normal grab/throw
+          return;
+        }
+      }
 
       if (this.onMouseDown) {
         this.onMouseDown(this.mousePos.x, this.mousePos.y, e);
@@ -551,6 +1182,9 @@ export class InputManager {
 
     this.canvas.addEventListener("contextmenu", (e) => {
       e.preventDefault(); // Prevent browser context menu
+      if (this.isEditPanning) return;
+      // Do not hijack mouse during virtual-mouse object control mode or unlock
+      if (this.telekineticVirtualMouseActive) return;
       if (this.isKeyboardSuspended || this.lockedAimPos || this.isAwaitingUnlock || (typeof document !== "undefined" && document.pointerLockElement)) {
         if (this.recordedMousePos) {
           this.mousePos.x = this.recordedMousePos.x;
@@ -567,20 +1201,36 @@ export class InputManager {
     });
 
     window.addEventListener("mouseup", (e) => {
+      this.syncModifierStates(e);
+      if (this.isEditPanning && (e.button === 2 || e.button === 1)) {
+        this.isEditPanning = false;
+        this.isRightMouseDown = false;
+        this.isMiddleMouseDown = false;
+        this.canvas.style.cursor = this.devPanel?.isEditMode && this.devPanel.editTool === "walls" ? "cell" : "crosshair";
+        return;
+      }
+      if (this.isRawDragging) {
+        this.endRawDrag();
+      }
       if (e.button === 2) {
         this.isRightMouseDown = false;
-        const wasLocked = Boolean(this.lockedAimPos || this.isPointerLocked || (typeof document !== "undefined" && document.pointerLockElement));
+        this.isMiddleMouseDown = false;
+        this.isKeyboardMeleeRequested = false;
         this.aimLockRawDelta = 0;
         this.aimLockRawDx = 0;
         this.aimLockRawDy = 0;
         this.arcModulationDeltaY = 0;
         this.arcModulationCursor = null;
         this.arcDetentSide = null;
-        this.lastClientX = null;
-        this.lastClientY = null;
+        if (this.telekineticVirtualMouseActive) {
+          // Preserve virtual reticle position and keep pointer lock while Object Control Mode is held
+          return;
+        }
+        const wasLocked = Boolean(this.isPointerLocked || (typeof document !== "undefined" && document.pointerLockElement));
 
-        // Move game cursor to recorded position it was at when originally locked
+        // Keep screen coordinates synced to recordedMousePos (instead of clearing lastClientX/Y) so cursor tracks screen position if camera moves
         if (this.recordedMousePos) {
+          this.syncClientPosFromWorldPos(this.recordedMousePos);
           this.mousePos.x = this.recordedMousePos.x;
           this.mousePos.y = this.recordedMousePos.y;
           this.actualMousePos.x = this.recordedMousePos.x;
@@ -594,11 +1244,11 @@ export class InputManager {
           if (this.unlockTimeoutId) clearTimeout(this.unlockTimeoutId);
           this.unlockTimeoutId = window.setTimeout(() => {
             if (this.isAwaitingUnlock) {
-              completeUnlock();
+              this.completeUnlock();
             }
           }, 80);
         } else {
-          completeUnlock();
+          this.completeUnlock();
         }
         return;
       }
@@ -606,17 +1256,82 @@ export class InputManager {
       this.isMouseDown = false;
       this.justPickedUp = false;
       this.isThrowingPress = false;
+      this.isKeyboardMeleeRequested = false;
       if (this.isKeyboardSuspended) return;
       if (this.onMouseUp) {
         this.onMouseUp(this.mousePos.x, this.mousePos.y);
       }
     });
 
+    window.addEventListener("wheel", (e) => {
+      this.syncModifierStates(e);
+
+      // If the controls modal/inspector or other UI dialog is open, never block wheel scrolling
+      if (typeof document !== "undefined") {
+        if (
+          document.getElementById("controls-modal-overlay") ||
+          document.getElementById("controls-dialog-container") ||
+          document.getElementById("controls-window-root")
+        ) {
+          return;
+        }
+      }
+
+      const isPointerLocked = (typeof document !== "undefined" && document.pointerLockElement === this.canvas);
+      const isOverCanvas = (e.target === this.canvas || (e.target instanceof Node && this.canvas.contains(e.target)));
+
+      // If not pointer locked and not directly over the canvas, allow normal UI / browser scrolling
+      if (!isPointerLocked && !isOverCanvas) {
+        return;
+      }
+
+      // Never prevent default or intercept scrolling if the event is over the dev sidebar or UI panels
+      if (
+        e.target instanceof Element &&
+        e.target.closest(
+          "#dev-sidebar, .dev-scrollable, .modal-backdrop, #players-modal, #settings-modal, #feedback-modal, #feedback-panel, .top-bar, .quick-action-sidebar, .dev-panel-header, #controls-modal-overlay, #controls-dialog-container, #controls-scroll-body, .control-rule-card"
+        )
+      ) {
+        return;
+      }
+
+      e.preventDefault();
+      const isCombat = this.isCombatModifierActive(e);
+      const isLaserMode = isCombat && this.isRightMouseDown;
+
+      if (isLaserMode) {
+        // Alt + RMB: adjust laser power
+        const isShift = e.shiftKey || this.keysPressed.has("ShiftLeft") || this.keysPressed.has("ShiftRight");
+        const dir = e.deltaY < 0 ? 1 : -1;
+        const step = isShift ? dir * (this.laserScrollSensitivity * 3.0) : dir * this.laserScrollSensitivity;
+        this.onLaserWheelAdjust?.(step);
+      } else {
+        // Change throw trajectory height:
+        // Scroll UP (negative deltaY) = higher/steeper arc
+        // Scroll DOWN (positive deltaY) = flatter/lower arc
+        const sign = Math.sign(e.deltaY);
+        const notchDelta = (sign !== 0 ? sign : (e.deltaY < 0 ? -1 : 1)) * 15;
+        this.arcModulationDeltaY += notchDelta;
+      }
+    }, { passive: false });
+
     // Touch support for mobile / touchscreens
     this.canvas.addEventListener("touchstart", (e) => {
       if (e.touches.length > 0) {
-        if (!this.isKeyboardActive) {
-          this.onKeyboardJoin?.();
+        const gameRunning = !this.isGameRunning || this.isGameRunning();
+        const isEditMode = Boolean(this.devPanel?.isEditMode);
+        if (!isEditMode && !gameRunning) {
+          return;
+        }
+        if (!isEditMode) {
+          this.hasGameViewFocus = true;
+          this.isKeyboardSuspended = false;
+          this.updateCanvasCursorClass();
+          if (!this.isKeyboardActive) {
+            this.updateTouchPos(e.touches[0]);
+            this.onKeyboardJoin?.();
+            return;
+          }
         }
         this.isMouseDown = true;
         this.lastMouseMoveTime = performance.now();
@@ -678,56 +1393,225 @@ export class InputManager {
 
   public setKeyboardViewport(vp: CanvasViewport | null): void {
     this.keyboardViewport = vp;
+    for (const slotIndex of this.gamepadSlots.keys()) {
+      if (!this.gamepadViewports.has(slotIndex)) {
+        this.recomputeGamepadAimPos(slotIndex);
+      }
+    }
+    if (this.telekineticVirtualMouseActive || this.keyboardPlayerCursorVirtualActive) {
+      this.clampWorldPosToView(this.actualMousePos, vp, 10);
+      this.mousePos.x = this.actualMousePos.x;
+      this.mousePos.y = this.actualMousePos.y;
+      return;
+    }
+    if (this.lockedAimPos) {
+      this.clampWorldPosToView(this.lockedAimPos, vp, 0);
+    }
+    if (this.recordedMousePos && (this.lockedAimPos || this.isAwaitingUnlock)) {
+      this.clampWorldPosToView(this.recordedMousePos, vp, 0);
+    }
+    this.recomputeMouseWorldPos();
   }
 
-  private updateMousePos(e: MouseEvent): void {
+  public setGamepadViewport(slotIndex: number, vp: CanvasViewport | null): void {
+    if (vp) {
+      this.gamepadViewports.set(slotIndex, vp);
+      this.recomputeGamepadAimPos(slotIndex);
+    } else {
+      this.gamepadViewports.delete(slotIndex);
+    }
+  }
+
+  public getGamepadViewport(slotIndex: number): CanvasViewport | null {
+    return this.gamepadViewports.get(slotIndex) ?? this.keyboardViewport;
+  }
+
+  public syncGamepadViewportPosFromWorldPos(slotIndex: number, worldPos: { x: number; y: number }): void {
+    const slot = this.gamepadSlots.get(slotIndex);
+    if (!slot) return;
+    const vp = this.getGamepadViewport(slotIndex);
+    if (!vp || vp.width <= 0 || vp.height <= 0 || vp.scale <= 0.0001) return;
+    const canvasPxX = worldPos.x * vp.scale + vp.offsetX;
+    const canvasPxY = worldPos.y * vp.scale + vp.offsetY;
+    slot.aimViewportPos = {
+      u: Math.max(0, Math.min(1, (canvasPxX - vp.x) / vp.width)),
+      v: Math.max(0, Math.min(1, (canvasPxY - vp.y) / vp.height)),
+    };
+  }
+
+  public syncGamepadStickToPlayer(
+    slotIndex: number,
+    charPos: { x: number; y: number },
+    vp?: CanvasViewport | null,
+    arenaOverride?: Arena | null
+  ): void {
+    const slot = this.gamepadSlots.get(slotIndex);
+    if (!slot || !slot.aimPos || !slot.stickToPlayer || slot.isTkControlActive) return;
+
+    if (slot.lastPlayerAnchorPos) {
+      const dx = charPos.x - slot.lastPlayerAnchorPos.x;
+      const dy = charPos.y - slot.lastPlayerAnchorPos.y;
+      if (dx !== 0 || dy !== 0) {
+        slot.aimPos.x += dx;
+        slot.aimPos.y += dy;
+      }
+    }
+    slot.lastPlayerAnchorPos = { x: charPos.x, y: charPos.y };
+
+    const activeVp = vp !== undefined ? vp : this.getGamepadViewport(slotIndex);
+    this.clampWorldPosToView(slot.aimPos, activeVp, 10, arenaOverride);
+    if (!slot.aimOffset) {
+      slot.aimOffset = { x: 0, y: 0 };
+    }
+    slot.aimOffset.x = slot.aimPos.x - charPos.x;
+    slot.aimOffset.y = slot.aimPos.y - charPos.y;
+    this.syncGamepadViewportPosFromWorldPos(slotIndex, slot.aimPos);
+  }
+
+  public recomputeGamepadAimPos(slotIndex: number): void {
+    const slot = this.gamepadSlots.get(slotIndex);
+    if (!slot || !slot.connected || !slot.aimPos) return;
+    const vp = this.getGamepadViewport(slotIndex);
+    if (!vp || vp.width <= 0 || vp.height <= 0 || vp.scale <= 0.0001) return;
+    if (!slot.aimViewportPos) {
+      this.clampWorldPosToView(slot.aimPos, vp, 10);
+      this.syncGamepadViewportPosFromWorldPos(slotIndex, slot.aimPos);
+      return;
+    }
+    if (slot.stickToPlayer && !slot.isTkControlActive) {
+      return;
+    }
+    if (slot.pinToScreen === false || slot.isTkControlActive) {
+      this.clampWorldPosToView(slot.aimPos, vp, 10);
+      return;
+    }
+    const canvasPxX = vp.x + slot.aimViewportPos.u * vp.width;
+    const canvasPxY = vp.y + slot.aimViewportPos.v * vp.height;
+    slot.aimPos.x = (canvasPxX - vp.offsetX) / vp.scale;
+    slot.aimPos.y = (canvasPxY - vp.offsetY) / vp.scale;
+    this.clampWorldPosToView(slot.aimPos, vp, 10);
+  }
+
+  public clampWorldPosToView(
+    pos: { x: number; y: number },
+    vp?: CanvasViewport | null,
+    marginPx = 10,
+    arenaOverride?: Arena | null
+  ): { x: number; y: number } {
+    const arenaRef = arenaOverride ?? this.arena;
+    const arenaMargin = marginPx > 0 ? 0.1 : 0;
+    let minX = arenaMargin;
+    let maxX = Math.max(minX, (arenaRef ? arenaRef.width : 1e6) - arenaMargin);
+    let minY = arenaMargin;
+    let maxY = Math.max(minY, (arenaRef ? arenaRef.height : 1e6) - arenaMargin);
+
+    const activeVp = vp !== undefined ? vp : this.keyboardViewport;
+    if (activeVp && activeVp.scale > 0.0001 && activeVp.width > 0 && activeVp.height > 0) {
+      const insetX = Math.min(marginPx, activeVp.width * 0.25) / activeVp.scale;
+      const insetY = Math.min(marginPx, activeVp.height * 0.25) / activeVp.scale;
+      const viewMinX = (activeVp.x - activeVp.offsetX) / activeVp.scale + insetX;
+      const viewMaxX = (activeVp.x + activeVp.width - activeVp.offsetX) / activeVp.scale - insetX;
+      const viewMinY = (activeVp.y - activeVp.offsetY) / activeVp.scale + insetY;
+      const viewMaxY = (activeVp.y + activeVp.height - activeVp.offsetY) / activeVp.scale - insetY;
+
+      minX = Math.max(minX, viewMinX);
+      maxX = Math.min(maxX, viewMaxX);
+      minY = Math.max(minY, viewMinY);
+      maxY = Math.min(maxY, viewMaxY);
+    }
+
+    if (minX > maxX) {
+      const midX = (minX + maxX) * 0.5;
+      minX = midX;
+      maxX = midX;
+    }
+    if (minY > maxY) {
+      const midY = (minY + maxY) * 0.5;
+      minY = midY;
+      maxY = midY;
+    }
+
+    pos.x = Math.max(minX, Math.min(maxX, pos.x));
+    pos.y = Math.max(minY, Math.min(maxY, pos.y));
+    return pos;
+  }
+
+  public syncClientPosFromWorldPos(worldPos: Vector2D): void {
+    if (typeof window === "undefined" || !this.canvas) return;
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    if (this.keyboardViewport) {
+      const vp = this.keyboardViewport;
+      const canvasPixelX = worldPos.x * vp.scale + vp.offsetX;
+      const canvasPixelY = worldPos.y * vp.scale + vp.offsetY;
+      this.lastClientX = rect.left + canvasPixelX * (rect.width / Math.max(1, this.canvas.width));
+      this.lastClientY = rect.top + canvasPixelY * (rect.height / Math.max(1, this.canvas.height));
+    } else {
+      this.lastClientX = rect.left + (worldPos.x / Math.max(0.001, this.arena.width)) * rect.width;
+      this.lastClientY = rect.top + (worldPos.y / Math.max(0.001, this.arena.height)) * rect.height;
+    }
+  }
+
+  public recomputeMouseWorldPos(): void {
+    if (this.lockedAimPos || this.isAwaitingUnlock || this.telekineticVirtualMouseActive) return;
+    if (this.lastClientX === null || this.lastClientY === null) {
+      this.clampWorldPosToView(this.actualMousePos, this.keyboardViewport, 0);
+      this.mousePos.x = this.actualMousePos.x;
+      this.mousePos.y = this.actualMousePos.y;
+      return;
+    }
+
     const rect = this.canvas.getBoundingClientRect();
     let rawMx = 0;
     let rawMy = 0;
     if (this.keyboardViewport) {
       const vp = this.keyboardViewport;
-      const canvasPixelX = (e.clientX - rect.left) * (this.canvas.width / Math.max(1, rect.width));
-      const canvasPixelY = (e.clientY - rect.top) * (this.canvas.height / Math.max(1, rect.height));
+      const canvasPixelX = (this.lastClientX - rect.left) * (this.canvas.width / Math.max(1, rect.width));
+      const canvasPixelY = (this.lastClientY - rect.top) * (this.canvas.height / Math.max(1, rect.height));
       rawMx = (canvasPixelX - vp.offsetX) / Math.max(0.0001, vp.scale);
       rawMy = (canvasPixelY - vp.offsetY) / Math.max(0.0001, vp.scale);
     } else {
-      rawMx = (e.clientX - rect.left) * (this.arena.width / Math.max(1, rect.width));
-      rawMy = (e.clientY - rect.top) * (this.arena.height / Math.max(1, rect.height));
+      rawMx = (this.lastClientX - rect.left) * (this.arena.width / Math.max(1, rect.width));
+      rawMy = (this.lastClientY - rect.top) * (this.arena.height / Math.max(1, rect.height));
     }
 
-    const mx = Math.max(0, Math.min(this.arena.width, rawMx));
-    const my = Math.max(0, Math.min(this.arena.height, rawMy));
-    this.actualMousePos.x = mx;
-    this.actualMousePos.y = my;
-    this.mousePos.x = mx;
-    this.mousePos.y = my;
+    const clamped = this.clampWorldPosToView({ x: rawMx, y: rawMy }, this.keyboardViewport, 0);
+    this.actualMousePos.x = clamped.x;
+    this.actualMousePos.y = clamped.y;
+    this.mousePos.x = clamped.x;
+    this.mousePos.y = clamped.y;
+  }
+
+  private updateMousePos(e: MouseEvent): void {
+    this.lastClientX = e.clientX;
+    this.lastClientY = e.clientY;
+    this.recomputeMouseWorldPos();
   }
 
   private updateTouchPos(touch: Touch): void {
     const rect = this.canvas.getBoundingClientRect();
+    let rawMx = 0;
+    let rawMy = 0;
     if (this.keyboardViewport) {
       const vp = this.keyboardViewport;
       const canvasPixelX = (touch.clientX - rect.left) * (this.canvas.width / Math.max(1, rect.width));
       const canvasPixelY = (touch.clientY - rect.top) * (this.canvas.height / Math.max(1, rect.height));
-      const mx = Math.max(0, Math.min(this.arena.width, (canvasPixelX - vp.offsetX) / Math.max(0.0001, vp.scale)));
-      const my = Math.max(0, Math.min(this.arena.height, (canvasPixelY - vp.offsetY) / Math.max(0.0001, vp.scale)));
-      this.actualMousePos.x = mx;
-      this.actualMousePos.y = my;
-      this.mousePos.x = mx;
-      this.mousePos.y = my;
+      rawMx = (canvasPixelX - vp.offsetX) / Math.max(0.0001, vp.scale);
+      rawMy = (canvasPixelY - vp.offsetY) / Math.max(0.0001, vp.scale);
     } else {
-      const mx = Math.max(0, Math.min(this.arena.width, (touch.clientX - rect.left) * (this.arena.width / Math.max(1, rect.width))));
-      const my = Math.max(0, Math.min(this.arena.height, (touch.clientY - rect.top) * (this.arena.height / Math.max(1, rect.height))));
-      this.actualMousePos.x = mx;
-      this.actualMousePos.y = my;
-      this.mousePos.x = mx;
-      this.mousePos.y = my;
+      rawMx = (touch.clientX - rect.left) * (this.arena.width / Math.max(1, rect.width));
+      rawMy = (touch.clientY - rect.top) * (this.arena.height / Math.max(1, rect.height));
     }
+    const clamped = this.clampWorldPosToView({ x: rawMx, y: rawMy }, this.keyboardViewport, 0);
+    this.actualMousePos.x = clamped.x;
+    this.actualMousePos.y = clamped.y;
+    this.mousePos.x = clamped.x;
+    this.mousePos.y = clamped.y;
   }
 
   public updateCanvasCursorClass(): void {
     if (typeof document === "undefined" || !this.canvas) return;
-    if (this.isKeyboardSuspended || this.devPanel?.isEditMode) {
+    if (this.isKeyboardSuspended || !this.hasGameViewFocus || this.devPanel?.isEditMode) {
       this.canvas.classList.add("show-os-cursor");
     } else {
       this.canvas.classList.remove("show-os-cursor");
@@ -750,28 +1634,54 @@ export class InputManager {
     );
   }
 
+  /**
+   * Helper to check if Shift (Left or Right) is currently pressed.
+   */
+  public isShiftHeld(): boolean {
+    return this.keysPressed.has("ShiftLeft") || this.keysPressed.has("ShiftRight");
+  }
+
   private updateMovementVector(): void {
-    if (!this.isKeyboardActive || this.isTextInputFocused()) {
-      this.movementVector.x = 0;
-      this.movementVector.y = 0;
-      return;
-    }
+    // Keyboard movement is strictly schema-driven via PlayerManager (no hardcoded keys)
+    this.movementVector.x = 0;
+    this.movementVector.y = 0;
+  }
 
-    let dx = 0;
-    let dy = 0;
+  /**
+   * Lightweight poll for the controller Menu / Burger button (button 9) while physics is paused.
+   */
+  public pollGamepadMenuButton(): void {
+    if (!navigator.getGamepads) return;
+    const gamepads = navigator.getGamepads();
+    const blocking = Boolean(this.isControllerMenuBlockingInput?.());
+    for (let i = 0; i < gamepads.length; i++) {
+      const gp = gamepads[i];
+      if (!gp || !gp.connected) {
+        this.prevMenuButtons.delete(i);
+        this.prevSelectButtons.delete(i);
+        continue;
+      }
+      const b9 = gp.buttons[9];
+      const menuDown = b9
+        ? (typeof b9 === "object" ? b9.pressed || b9.value > 0.35 : (b9 as unknown as number) > 0.35)
+        : false;
+      const prevMenu = this.prevMenuButtons.get(i) === true;
+      this.prevMenuButtons.set(i, menuDown);
+      if (menuDown && !prevMenu && !blocking) {
+        this.activeInputDevice = "gamepad";
+        this.onGamepadMenuPressed?.(i);
+      }
 
-    if (this.keysPressed.has("KeyW") || this.keysPressed.has("ArrowUp")) dy -= 1;
-    if (this.keysPressed.has("KeyS") || this.keysPressed.has("ArrowDown")) dy += 1;
-    if (this.keysPressed.has("KeyA") || this.keysPressed.has("ArrowLeft")) dx -= 1;
-    if (this.keysPressed.has("KeyD") || this.keysPressed.has("ArrowRight")) dx += 1;
-
-    const mag = Math.hypot(dx, dy);
-    if (mag > 0) {
-      this.movementVector.x = dx / mag;
-      this.movementVector.y = dy / mag;
-    } else {
-      this.movementVector.x = 0;
-      this.movementVector.y = 0;
+      const b8 = gp.buttons[8];
+      const selectDown = b8
+        ? (typeof b8 === "object" ? b8.pressed || b8.value > 0.35 : (b8 as unknown as number) > 0.35)
+        : false;
+      const prevSelect = this.prevSelectButtons.get(i) === true;
+      this.prevSelectButtons.set(i, selectDown);
+      if (selectDown && !prevSelect && !blocking) {
+        this.activeInputDevice = "gamepad";
+        this.onGamepadControlMapPressed?.(i);
+      }
     }
   }
 
@@ -782,20 +1692,21 @@ export class InputManager {
    */
   public pollGamepadSlots(
     playersMap: Map<string, { character: Character; slotIndex?: number; isKeyboard?: boolean }>,
-    objects: GameObject[],
+    _objects: GameObject[],
     arena: Arena,
-    allCharacters?: Character[],
+    _allCharacters?: Character[],
     _getVisualPosition?: (entity: GameObject) => Vector2D
   ): void {
     if (!navigator.getGamepads) return;
     const gamepads = navigator.getGamepads();
     const deadzone = 0.18;
-    const dt = 1 / 60;
     let anyConnected = false;
 
     for (let i = 0; i < gamepads.length; i++) {
       const gp = gamepads[i];
       if (!gp || !gp.connected) {
+        this.prevMenuButtons.delete(i);
+        this.prevSelectButtons.delete(i);
         const existingSlot = this.gamepadSlots.get(i);
         if (existingSlot && existingSlot.connected) {
           existingSlot.connected = false;
@@ -845,6 +1756,35 @@ export class InputManager {
 
       const isPrevPressed = (btnIndex: number): boolean => slot.prevButtons[btnIndex] === true;
 
+      // Controller Menu / Burger / Start button (Standard Gamepad API button index 9)
+      const menuButtonDown = isButtonPressed(9, 0.35);
+      const prevMenuButtonDown = this.prevMenuButtons.get(i) === true;
+      this.prevMenuButtons.set(i, menuButtonDown);
+
+      // Controller Left Center / View / Back / Select button (Standard Gamepad API button index 8)
+      const selectButtonDown = isButtonPressed(8, 0.35);
+      const prevSelectButtonDown = this.prevSelectButtons.get(i) === true;
+      this.prevSelectButtons.set(i, selectButtonDown);
+
+      const wasMenuBlocking = Boolean(this.isControllerMenuBlockingInput?.());
+      if (menuButtonDown && !prevMenuButtonDown && !wasMenuBlocking) {
+        this.activeInputDevice = "gamepad";
+        this.onGamepadMenuPressed?.(i);
+      }
+      if (selectButtonDown && !prevSelectButtonDown && !wasMenuBlocking) {
+        this.activeInputDevice = "gamepad";
+        this.onGamepadControlMapPressed?.(i);
+      }
+      if (wasMenuBlocking || Boolean(this.isControllerMenuBlockingInput?.())) {
+        slot.movementVector.x = 0;
+        slot.movementVector.y = 0;
+        slot.aimStickVector = { x: 0, y: 0 };
+        slot.prevButtons = slot.buttons ? slot.buttons.map(() => false) : [];
+        slot.buttons = gp.buttons.map(() => false);
+        slot.buttonValues = gp.buttons.map(() => 0);
+        continue;
+      }
+
       // Check if this controller currently has an active character in arena
       const playerEntry = playersMap.get(`gamepad-${i}`);
       const char = playerEntry ? playerEntry.character : null;
@@ -869,9 +1809,7 @@ export class InputManager {
       //   Odd indices (17, 19, 21...) = M1 / M3 (Right side paddles)
       //   Even indices (18, 20, 22...) = M2 / M4 (Left side paddles)
       //   Button 16 is also M1 if present.
-      let extendedLeftPaddle = false;
-      let extendedPrevLeftPaddle = false;
-      let extendedRightPaddle = false;
+                  let extendedRightPaddle = false;
       let extendedPrevRightPaddle = false;
 
       const numButtons = gp.buttons.length;
@@ -883,9 +1821,7 @@ export class InputManager {
         // Button 16 = M1 (Right Paddle / Jump), Button 17 = M2 (Left Paddle / Sprint)
         if (isButtonPressed(16)) extendedRightPaddle = true;
         if (isPrevPressed(16)) extendedPrevRightPaddle = true;
-        if (isButtonPressed(17)) extendedLeftPaddle = true;
-        if (isPrevPressed(17)) extendedPrevLeftPaddle = true;
-      } else if (numButtons > 18) {
+                      } else if (numButtons > 18) {
         for (let bIdx = 16; bIdx < numButtons; bIdx++) {
           if (bIdx === 16) {
             // Button 16 on 19+ pads can be M1
@@ -899,19 +1835,9 @@ export class InputManager {
             if (isPrevPressed(bIdx)) extendedPrevRightPaddle = true;
           } else {
             // 18, 20, 22... = M2 / M4 (Left side paddles -> Sprint)
-            if (isButtonPressed(bIdx)) extendedLeftPaddle = true;
-            if (isPrevPressed(bIdx)) extendedPrevLeftPaddle = true;
-          }
+                                  }
         }
       }
-
-      // Left Under-Paddle (M2) / Sprint buttons:
-      // LB (4), L3 (10), plus extended M2 back paddles (buttons 17+)
-      const leftPaddleButtonIndices = [4, 10];
-      const leftPaddleCurrent = isAnyButtonPressed(leftPaddleButtonIndices) || extendedLeftPaddle;
-      const leftPaddlePrev = isAnyButtonPrevPressed(leftPaddleButtonIndices) || extendedPrevLeftPaddle;
-      const leftPaddleJustPressed = leftPaddleCurrent && !leftPaddlePrev;
-      const leftPaddleJustReleased = !leftPaddleCurrent && leftPaddlePrev;
 
       // Right Under-Paddle (M1) / Jump & Climb buttons:
       // Button 0 (A on Xbox / Cross on PS), plus extended M1 back paddles (buttons 16+).
@@ -924,10 +1850,11 @@ export class InputManager {
       // 1. Controller is connected but its character is NOT currently in the arena:
       // Pressing A (Xbox button 0 / Cross) or Right Under-Paddle adds their character back in!
       if (!slot.isActive || !char) {
-        if (rightPaddleJustPressed) {
+        if (rightPaddleJustPressed && (!this.isGameRunning || this.isGameRunning())) {
           this.onGamepadJoin?.(i);
         }
         slot.prevButtons = gp.buttons.map((b) => (typeof b === "object" ? b.pressed || b.value > 0.3 : (b as unknown as number) > 0.3));
+        slot.buttonValues = gp.buttons.map((b) => (typeof b === "object" ? (typeof b.value === "number" ? b.value : (b.pressed ? 1.0 : 0.0)) : (typeof b === "number" ? b : 0)));
         continue;
       }
 
@@ -936,6 +1863,14 @@ export class InputManager {
       const ly = gp.axes[1] ?? 0;
       const rx = gp.axes[2] ?? 0;
       const ry = gp.axes[3] ?? 0;
+      slot.prevButtons = slot.buttons ? [...slot.buttons] : [];
+      slot.buttons = gp.buttons.map((b) => (typeof b === "object" ? b.pressed || b.value > 0.3 : (b as unknown as number) > 0.3));
+      slot.buttonValues = gp.buttons.map((b) => (typeof b === "object" ? (typeof b.value === "number" ? b.value : (b.pressed ? 1.0 : 0.0)) : (typeof b === "number" ? b : 0)));
+      if (this.isGamepadCancelSuppressed?.(i)) {
+        if (slot.buttons.length > 1) slot.buttons[1] = false;
+        if (slot.buttonValues.length > 1) slot.buttonValues[1] = 0;
+      }
+      slot.aimStickVector = { x: rx, y: ry };
       const lMag = Math.hypot(lx, ly);
       const rMag = Math.hypot(rx, ry);
 
@@ -955,391 +1890,51 @@ export class InputManager {
         slot.movementVector.y = 0;
       }
 
-      // Right Joystick for absolute arena aim reticle:
-      // Operates like a free-floating mouse cursor in world coordinates (unleashed from character)
-      const isHolding = char.heldObject !== null;
-      if (isHolding && !slot.wasHoldingObject) {
-        // Just picked up an object: place cursor directly in front in latest movement input direction
-        if (rMag <= deadzone) {
-          slot.hasMovedAimStick = false;
-        }
-        slot.aimMovedWhileInRange = false;
-        slot.lastThrowAimAngle = undefined;
-        char.lastThrowAimAngle = undefined;
-        const moveMag = Math.hypot(slot.movementVector.x, slot.movementVector.y);
-        const inputAngle = moveMag > 0.05
-          ? Math.atan2(slot.movementVector.y, slot.movementVector.x)
-          : (char.facingAngle ?? 0);
-        slot.lastMovementInputAngle = inputAngle;
-        char.lastMovementInputAngle = inputAngle;
-        char.facingAngle = inputAngle;
-        const forwardDist = 3.0;
-        slot.aimPos.x = char.position.x + Math.cos(inputAngle) * forwardDist;
-        slot.aimPos.y = char.position.y + Math.sin(inputAngle) * forwardDist;
-        slot.aimOffset = slot.aimOffset || { x: 0, y: 0 };
-        slot.aimOffset.x = Math.cos(inputAngle) * forwardDist;
-        slot.aimOffset.y = Math.sin(inputAngle) * forwardDist;
+      // Right Joystick reading
+      if (rMag > deadzone) {
+        const normalizedMag = Math.min(1.0, (rMag - deadzone) / (1.0 - deadzone));
+        slot.aimStickVector = {
+          x: (rx / rMag) * normalizedMag,
+          y: (ry / rMag) * normalizedMag,
+        };
+      } else {
+        slot.aimStickVector = { x: 0, y: 0 };
       }
-      slot.wasHoldingObject = isHolding;
 
-      if (!slot.aimOffset) {
-        slot.aimOffset = { x: 0, y: 0 };
+      // Initialize aimPos & aimOffset in front of the character on first active poll
+      if (!slot.aimOffsetInitialized) {
+        const facing = char.facingAngle ?? 0;
+        slot.aimPos = {
+          x: char.position.x + Math.cos(facing) * 3.0,
+          y: char.position.y + Math.sin(facing) * 3.0,
+        };
+        this.clampWorldPosToView(slot.aimPos, this.getGamepadViewport(i), 10, arena);
+        this.syncGamepadViewportPosFromWorldPos(i, slot.aimPos);
+        slot.aimOffset = {
+          x: slot.aimPos.x - char.position.x,
+          y: slot.aimPos.y - char.position.y,
+        };
+        slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
+        slot.aimOffsetInitialized = true;
       }
       if (!slot.aimPos) {
         slot.aimPos = { x: char.position.x, y: char.position.y };
       }
-
-      if (!slot.aimOffsetInitialized) {
-        slot.aimPos = {
-          x: char.position.x,
-          y: char.position.y,
-        };
-        slot.aimOffset = {
-          x: 0,
-          y: 0,
-        };
-        slot.aimOffsetInitialized = true;
-        slot.hasMovedAimStick = false;
+      if (!slot.aimOffset) {
+        slot.aimOffset = { x: 0, y: 0 };
       }
 
-      // Grabbable target candidates include freebody objects and other characters
-      const grabbableTargets = allCharacters
-        ? [...allCharacters.filter((c) => c !== char), ...objects]
-        : objects;
-
-      const hasReachable = !isHolding && Boolean(
-        char.pickupModule &&
-        char.pickupModule.enabled &&
-        grabbableTargets.some((obj) => char.pickupModule!.isObjectInReach(char, obj, arena.wallHeight))
-      );
-
-      if (isHolding) {
-        // If holding an object and player has NOT moved the right aim stick yet
-        if (!slot.hasMovedAimStick) {
-          const isThrowActive = !char.isPrimaryAbilityNonDirectional() || slot.isAltHeld;
-          if (isThrowActive) {
-            let dirX = 1;
-            let dirY = 0;
-            const moveMag = Math.hypot(slot.movementVector.x, slot.movementVector.y);
-            if (moveMag > 0.05) {
-              dirX = slot.movementVector.x / moveMag;
-              dirY = slot.movementVector.y / moveMag;
-              const moveAngle = Math.atan2(dirY, dirX);
-              slot.lastMovementInputAngle = moveAngle;
-              char.lastMovementInputAngle = moveAngle;
-              char.facingAngle = moveAngle;
-              char.lastThrowAimAngle = moveAngle;
-              slot.lastThrowAimAngle = moveAngle;
-            } else {
-              const facing = char.facingAngle ?? char.lastThrowAimAngle ?? slot.lastThrowAimAngle ?? 0;
-              dirX = Math.cos(facing);
-              dirY = Math.sin(facing);
-            }
-            const forwardDist = 3.0;
-            slot.aimPos.x = char.position.x + dirX * forwardDist;
-            slot.aimPos.y = char.position.y + dirY * forwardDist;
-            slot.aimOffset = slot.aimOffset || { x: 0, y: 0 };
-            slot.aimOffset.x = dirX * forwardDist;
-            slot.aimOffset.y = dirY * forwardDist;
-          }
-        }
+      // Keep aimPos anchored to player when Stick to Player is active, and bounded within visible view & arena
+      if (slot.stickToPlayer && !slot.isTkControlActive) {
+        this.syncGamepadStickToPlayer(i, char.position, this.getGamepadViewport(i), arena);
       } else {
-        // Empty-handed:
-        if (!hasReachable) {
-          // Out of range: reset aimMovedWhileInRange and keep cursor at character
-          slot.aimMovedWhileInRange = false;
-          slot.aimPos.x = char.position.x;
-          slot.aimPos.y = char.position.y;
-          slot.aimOffset = slot.aimOffset || { x: 0, y: 0 };
-          slot.aimOffset.x = 0;
-          slot.aimOffset.y = 0;
-        } else if (!slot.aimMovedWhileInRange) {
-          // Around something to grab: start cursor AT character instead of latest offset!
-          slot.aimPos.x = char.position.x;
-          slot.aimPos.y = char.position.y;
-          slot.aimOffset = slot.aimOffset || { x: 0, y: 0 };
-          slot.aimOffset.x = 0;
-          slot.aimOffset.y = 0;
+        this.clampWorldPosToView(slot.aimPos, this.getGamepadViewport(i), 10, arena);
+        if (!slot.aimViewportPos) {
+          this.syncGamepadViewportPosFromWorldPos(i, slot.aimPos);
         }
       }
 
-      // Button 6 (LT / L2): Act like Alt (switches from dynamic primary ability e.g. eating to explicit throwing mode)
-      const isLtPressed = isButtonPressed(6, 0.2);
-      const isLtJustPressed = isLtPressed && !slot.wasAltHeld;
-      slot.wasAltHeld = isLtPressed;
-      slot.isAltHeld = isLtPressed;
-
-      if (isHolding && char.isPrimaryAbilityNonDirectional()) {
-        if (isLtJustPressed) {
-          // Re-enabling throwing mode: reset cursor to default forward distance (3.0 units) in front of character,
-          // in the exact direction the cursor was relative to the character when exiting throwing mode!
-          slot.hasMovedAimStick = false;
-          slot.aimMovedWhileInRange = false;
-
-          const aimAngle = char.lastThrowAimAngle ?? slot.lastThrowAimAngle ?? (char.facingAngle ?? 0);
-          const dirX = Math.cos(aimAngle);
-          const dirY = Math.sin(aimAngle);
-          const forwardDist = 3.0;
-          slot.aimPos.x = char.position.x + dirX * forwardDist;
-          slot.aimPos.y = char.position.y + dirY * forwardDist;
-          slot.aimOffset = slot.aimOffset || { x: 0, y: 0 };
-          slot.aimOffset.x = dirX * forwardDist;
-          slot.aimOffset.y = dirY * forwardDist;
-          char.facingAngle = aimAngle;
-          char.lastThrowAimAngle = aimAngle;
-          slot.lastThrowAimAngle = aimAngle;
-        } else if (!isLtPressed) {
-          slot.hasMovedAimStick = false;
-          slot.aimMovedWhileInRange = false;
-        }
-      }
-
-      // Button 5 (RB / R1): Holding enters Trajectory Scaler Mode
-      const isRbPressed = isButtonPressed(5);
-      const canModulateTrajectory = isHolding && Boolean(char.throwModule && char.throwModule.enabled) &&
-        (!char.isPrimaryAbilityNonDirectional() || slot.isAltHeld);
-
-      if (isRbPressed && canModulateTrajectory) {
-        if (!slot.isLockHeld) {
-          slot.lockedAimPos = { x: slot.aimPos.x, y: slot.aimPos.y };
-          slot.isLockHeld = true;
-          slot.arcModulationDeltaY = 0;
-        }
-
-        // Freeze cursor at lockedAimPos while RB is held
-        if (slot.lockedAimPos) {
-          slot.aimPos.x = slot.lockedAimPos.x;
-          slot.aimPos.y = slot.lockedAimPos.y;
-        }
-
-        // Directional input from right joystick does NOT move cursor, but vertical deflection scales trajectory height
-        if (Math.abs(ry) > deadzone) {
-          const modulationSpeed = 450.0; // pixels per second on the rail
-          slot.arcModulationDeltaY = (slot.arcModulationDeltaY ?? 0) + ry * modulationSpeed * dt;
-        }
-      } else {
-        if (slot.isLockHeld) {
-          slot.lockedAimPos = null;
-          slot.isLockHeld = false;
-          slot.arcModulationCursor = null;
-          slot.arcModulationDeltaY = 0;
-        }
-      }
-
-      if (rMag > deadzone && !slot.isLockHeld) {
-        // Only move aim cursor if aiming is enabled: when holding non-directional food, only aim if in throw mode (LT held)
-        const canAim = !isHolding || !char.isPrimaryAbilityNonDirectional() || slot.isAltHeld;
-        if (canAim) {
-          const cursorSpeed = 17.0;
-          if (!isHolding && hasReachable && !slot.aimMovedWhileInRange) {
-            // Starting to aim around grabbables: start directly at the character!
-            slot.aimPos.x = char.position.x;
-            slot.aimPos.y = char.position.y;
-            slot.aimOffset = slot.aimOffset || { x: 0, y: 0 };
-            slot.aimOffset.x = 0;
-            slot.aimOffset.y = 0;
-          }
-          slot.hasMovedAimStick = true;
-          slot.aimPos.x += rx * cursorSpeed * dt;
-          slot.aimPos.y += ry * cursorSpeed * dt;
-          slot.lastAimMoveTime = performance.now();
-          slot.aimMovedWhileInRange = true;
-
-          const aimDx = slot.aimPos.x - char.position.x;
-          const aimDy = slot.aimPos.y - char.position.y;
-          if (Math.hypot(aimDx, aimDy) > 0.05) {
-            const angle = Math.atan2(aimDy, aimDx);
-            slot.lastThrowAimAngle = angle;
-            char.lastThrowAimAngle = angle;
-          }
-        }
-      }
-
-      if (isHolding && (!char.isPrimaryAbilityNonDirectional() || slot.isAltHeld)) {
-        if (slot.hasMovedAimStick) {
-          const aimDx = slot.aimPos.x - char.position.x;
-          const aimDy = slot.aimPos.y - char.position.y;
-          if (Math.hypot(aimDx, aimDy) > 0.05) {
-            const angle = Math.atan2(aimDy, aimDx);
-            slot.lastThrowAimAngle = angle;
-            char.lastThrowAimAngle = angle;
-          }
-        }
-      }
-
-      const clampedX = Math.max(0.1, Math.min(arena.width - 0.1, slot.aimPos.x));
-      const clampedY = Math.max(0.1, Math.min(arena.height - 0.1, slot.aimPos.y));
-      slot.aimPos.x = clampedX;
-      slot.aimPos.y = clampedY;
-      slot.aimOffset = slot.aimOffset || { x: 0, y: 0 };
-      slot.aimOffset.x = clampedX - char.position.x;
-      slot.aimOffset.y = clampedY - char.position.y;
-
-      // Button 0 (A on Xbox / Cross on PS) or Right Under-Paddle (Button 18/20/11/3): Jump (and Climbing / Dismounting if climb module attached)
-      slot.isClimbHeld = rightPaddleCurrent || Boolean(slot.isJumpRequested);
-      if (rightPaddleJustPressed) {
-        slot.isJumpRequested = true;
-        char.jump(arena, slot.movementVector);
-      }
-
-      // Button 4 (LB / L1), Button 10 (L3), or Left Under-Paddle: Sprint
-      // Supports BOTH Hold-to-Sprint AND Tap-to-Sprint seamlessly!
-      const isStickMoving = lMag > deadzone;
-
-      if (leftPaddleJustPressed) {
-        slot.leftPaddlePressTime = performance.now();
-        // If already sprinting and moving, tapping it again toggles sprint off. Otherwise activate sprint!
-        if (char.isSprinting && isStickMoving) {
-          slot.sprintArmed = false;
-          char.setSprinting(false);
-        } else {
-          slot.sprintArmed = true;
-          char.setSprinting(true);
-        }
-      } else if (leftPaddleCurrent) {
-        // Actively holding paddle down guarantees sprinting
-        slot.sprintArmed = true;
-        char.setSprinting(true);
-      } else if (leftPaddleJustReleased) {
-        const pressDuration = performance.now() - (slot.leftPaddlePressTime ?? 0);
-        if (pressDuration > 220) {
-          // Dedicated hold-to-sprint: releasing the paddle immediately returns to normal walk speed
-          slot.sprintArmed = false;
-          char.setSprinting(false);
-        }
-        // If it was a quick tap (< 220ms), slot.sprintArmed remains true so player continues sprinting while moving stick!
-      }
-
-      if (isStickMoving) {
-        if (slot.sprintArmed || leftPaddleCurrent) {
-          char.setSprinting(true);
-        }
-      } else {
-        // Left stick is in neutral deadzone: disarm sprint when motion stops (unless paddle is actively held)
-        if (slot.wasMoving && !leftPaddleCurrent) {
-          slot.sprintArmed = false;
-          char.setSprinting(false);
-        }
-      }
-      slot.wasMoving = isStickMoving;
-
-      const isCursorVis = slot.isCursorVisible ?? false;
-      const aimX = (isCursorVis || isHolding || slot.aimMovedWhileInRange) ? slot.aimPos.x : undefined;
-      const aimY = (isCursorVis || isHolding || slot.aimMovedWhileInRange) ? slot.aimPos.y : undefined;
-
-      const onGrabSuccess = () => {
-        slot.hasMovedAimStick = false;
-        slot.aimMovedWhileInRange = false;
-        slot.lastThrowAimAngle = undefined;
-        char.lastThrowAimAngle = undefined;
-        const moveMag = Math.hypot(slot.movementVector.x, slot.movementVector.y);
-        const inputAngle = moveMag > 0.05
-          ? Math.atan2(slot.movementVector.y, slot.movementVector.x)
-          : (char.facingAngle ?? 0);
-        slot.lastMovementInputAngle = inputAngle;
-        char.lastMovementInputAngle = inputAngle;
-        char.facingAngle = inputAngle;
-        const forwardDist = 3.0;
-        slot.aimPos.x = char.position.x + Math.cos(inputAngle) * forwardDist;
-        slot.aimPos.y = char.position.y + Math.sin(inputAngle) * forwardDist;
-        slot.aimOffset = slot.aimOffset || { x: 0, y: 0 };
-        slot.aimOffset.x = Math.cos(inputAngle) * forwardDist;
-        slot.aimOffset.y = Math.sin(inputAngle) * forwardDist;
-      };
-
-      // Button 1 (B on Xbox / Circle on PS): Pickup & Swap
-      const bCurrent = isButtonPressed(1);
-      const bJustReleased = !bCurrent && isPrevPressed(1);
-      if (bJustReleased) {
-        slot.bHeld = false;
-      }
-      if (bCurrent) {
-        if (!char.heldObject && char.pickupModule) {
-          if (!isPrevPressed(1) || slot.bHeld) {
-            char.pickupModule.pickupAndSwap(
-              char,
-              grabbableTargets,
-              arena.wallHeight,
-              aimX,
-              aimY
-            );
-            if (char.heldObject) {
-              slot.bHeld = false;
-              onGrabSuccess();
-            } else {
-              slot.bHeld = true;
-            }
-          }
-        } else if (char.heldObject) {
-          slot.bHeld = false;
-          if (!isPrevPressed(1) && char.pickupModule) {
-            const swapped = char.pickupModule.pickupAndSwap(
-              char,
-              grabbableTargets,
-              arena.wallHeight,
-              aimX,
-              aimY
-            );
-            if (swapped) {
-              onGrabSuccess();
-            }
-          }
-        }
-      }
-
-      // Button 3 (Y on Xbox / Triangle on PS): Dedicated Drop item
-      const yCurrent = isButtonPressed(3);
-      if (yCurrent && !isPrevPressed(3) && char.pickupModule) {
-        if (char.heldObject) {
-          slot.isDropRequested = true;
-          char.pickupModule.drop(char);
-        }
-      }
-
-      // Button 7 (RT / R2): Grab & Throw
-      const rtCurrent = isButtonPressed(7);
-      const rtJustReleased = !rtCurrent && isPrevPressed(7);
-
-      if (rtJustReleased) {
-        slot.rtGrabbed = false;
-        slot.rtHeld = false;
-      }
-
-      if (!char.heldObject) {
-        if (rtCurrent && char.pickupModule && (!isPrevPressed(7) || slot.rtHeld)) {
-          char.pickupModule.pickupAndSwap(
-            char,
-            grabbableTargets,
-            arena.wallHeight,
-            aimX,
-            aimY
-          );
-          if (char.heldObject) {
-            slot.rtGrabbed = true;
-            slot.rtHeld = false;
-            onGrabSuccess();
-          } else {
-            slot.rtHeld = true;
-          }
-        }
-      } else {
-        slot.rtHeld = false;
-
-        const isHoldingFood = Boolean(char.heldObject?.consumableModule?.enabled);
-        if (isHoldingFood && !slot.isAltHeld) {
-          // Food primary action without LT: RT held down continuously eats
-          slot.isUsingItem = rtCurrent;
-        } else {
-          slot.isUsingItem = false;
-          // When holding LT (Alt) or holding non-food: RT throws!
-          if (!isPrevPressed(7) && rtCurrent && !slot.rtGrabbed && char.throwModule) {
-            slot.isThrowRequested = true;
-          }
-        }
-      }
-
-      // Record buttons for edge detection
-      slot.prevButtons = gp.buttons.map((b) => (typeof b === "object" ? b.pressed || b.value > 0.3 : (b as unknown as number) > 0.3));
+      slot.prevButtons = slot.buttons ? [...slot.buttons] : [];
     }
 
     if (this.gamepadConnected !== anyConnected) {
@@ -1514,7 +2109,7 @@ export class InputManager {
           const r = this.draggedEntity.hasCollider ? this.draggedEntity.colliderRadius : (this.draggedEntity.colliderModule?.radius ?? 0.32);
           this.draggedEntity.position.x = Math.max(r, Math.min(arena.width - r, targetX));
           this.draggedEntity.position.y = Math.max(r, Math.min(arena.height - r, targetY));
-          
+
           // Zero out velocities so object stays put where dragged
           this.draggedEntity.velocity.x = 0;
           this.draggedEntity.velocity.y = 0;
@@ -1533,7 +2128,9 @@ export class InputManager {
       } else {
         this.hoverEntity = null;
         this.draggedEntity = null;
-        this.canvas.style.cursor = "crosshair";
+        if (!this.telekineticVirtualMouseActive && !this.lockedAimPos) {
+          this.canvas.style.cursor = "crosshair";
+        }
       }
     };
 
@@ -1567,16 +2164,28 @@ export class InputManager {
       return character;
     };
 
+    this.onLaserWheelAdjust = (delta: number) => {
+      const activeChar = getActiveKeyboardChar();
+      if (activeChar && activeChar.laserModule) {
+        activeChar.laserModule.adjustDamageRate(delta, activeChar.properties);
+      }
+    };
+
     this.handleClick = (clickX: number, clickY: number, e?: MouseEvent) => {
-      // Ctrl + Left Click selects entity in the Inspector (Dev Panel) in both Play and Edit modes
-      if (e?.ctrlKey || this.isKeyPressed("ControlLeft") || this.isKeyPressed("ControlRight")) {
-        if (devPanel) {
+      const isCtrl = e?.ctrlKey || this.isKeyPressed("ControlLeft") || this.isKeyPressed("ControlRight");
+      if (devPanel?.isEditMode) {
+        if (isCtrl) {
           const found = findEntityAt(clickX, clickY, 0.4);
           if (found) {
             this.selectedCanvasEntity = found;
             devPanel.setSelectedEntity(found);
           }
         }
+        return;
+      }
+
+      // In Play Mode, holding Control is for Laser Blast (firing/aiming) - do NOT select entity, grab, or throw!
+      if (isCtrl) {
         return;
       }
 
@@ -1589,49 +2198,17 @@ export class InputManager {
       const activeChar = getActiveKeyboardChar();
       if (!activeChar) return;
 
-      // Play Mode:
-      // 1. If holding an object:
-      if (activeChar.heldObject && !this.justPickedUp) {
-        // If holding an item with an inherent primary ability (e.g. food consumable):
-        // Default ability is triggered by Left Mouse.
-        // Holding Alt switches to the alternative ability (Throw) until released.
-        const hasPrimaryAbility = activeChar.hasPrimaryItemAbility?.() ?? Boolean(activeChar.heldObject.consumableModule?.enabled);
-        if (hasPrimaryAbility && !this.isAltHeld) {
-          // Primary ability is triggered continuously while LMB is down in capturePlayerInputs
-          return;
-        }
-
-        // Execute Throw if Alt is held OR if the object has no other primary ability:
-        if (activeChar.throwModule) {
-          this.isKeyboardThrowRequested = true;
-          this.isThrowingPress = true; // This click was used to throw; cannot immediately grab until released
-          return;
-        }
+      const isCombat = this.isCombatModifierActive(e);
+      if (isCombat) {
+        // Holding Combat Modifier (Alt / Ctrl / F) is reserved for combat:
+        // - Combat Modifier + Left Click = Punch (handled on mousedown)
+        // - Combat Modifier + Right Click = Laser Aim
+        // - Combat Modifier + Right Click + Left Click = Laser Fire
+        return;
       }
 
-      // 2. If NOT holding an object: attempt pickup
-      if (!activeChar.heldObject && activeChar.pickupModule) {
-        const grabbableTargets = getAllCharacters
-          ? [...getAllCharacters().filter((c) => c !== activeChar), ...objects]
-          : objects;
-        const aimX = clickX;
-        const aimY = clickY;
-        const target = activeChar.pickupModule.findTargetObject(activeChar, aimX, aimY, grabbableTargets, arena.wallHeight);
-        if (target && target.spawnerModule && target.spawnerModule.enabled) {
-          const clone = target.spawnerModule.triggerClone(target, arena, objects);
-          if (clone) {
-            const pickedUp = activeChar.pickupModule.pickup(activeChar, clone);
-            if (!pickedUp) {
-              const idx = objects.indexOf(clone);
-              if (idx !== -1) objects.splice(idx, 1);
-            } else {
-              this.justPickedUp = true;
-            }
-          }
-        } else if (activeChar.pickupModule.pickupAndSwap(activeChar, grabbableTargets, arena.wallHeight, aimX, aimY)) {
-          this.justPickedUp = true;
-        }
-      }
+      // Play Mode: Direct actions (pickup, throw, eat) are evaluated via active ControlSchema in PlayerManager.
+      // InputManager only tracks isMouseDown state for the schema arbiter.
     };
 
     // Right click is reserved for item throw lock (and wall erasing in edit mode)
@@ -1639,42 +2216,9 @@ export class InputManager {
       // Intentionally empty: selection is now Ctrl + Left Click so Right Click does not accidentally change selection
     };
 
-    this.onKeyboardDrop = () => {
-      if (!this.isKeyboardActive) return;
-      const activeChar = getActiveKeyboardChar();
-      if (!activeChar || !activeChar.pickupModule) return;
-      if (activeChar.heldObject) {
-        this.isKeyboardDropRequested = true;
-        activeChar.pickupModule.drop(activeChar);
-      }
-    };
-
-    this.onKeyboardPickup = () => {
-      if (!this.isKeyboardActive) return;
-      const activeChar = getActiveKeyboardChar();
-      if (!activeChar || !activeChar.pickupModule) return;
-      const grabbableTargets = getAllCharacters
-        ? [...getAllCharacters().filter((c) => c !== activeChar), ...objects]
-        : objects;
-      const aimX = this.actualMousePos.x;
-      const aimY = this.actualMousePos.y;
-      const target = activeChar.pickupModule.findTargetObject(activeChar, aimX, aimY, grabbableTargets, arena.wallHeight);
-      if (target && target.spawnerModule && target.spawnerModule.enabled) {
-        const clone = target.spawnerModule.triggerClone(target, arena, objects);
-        if (clone) {
-          const pickedUp = activeChar.pickupModule.pickup(activeChar, clone);
-          if (!pickedUp) {
-            const idx = objects.indexOf(clone);
-            if (idx !== -1) objects.splice(idx, 1);
-          } else {
-            this.justPickedUp = true;
-          }
-        }
-      } else if (activeChar.pickupModule.pickupAndSwap(activeChar, grabbableTargets, arena.wallHeight, aimX, aimY)) {
-        this.justPickedUp = true;
-      }
-    };
-
-    this.onDropAttempt = this.onKeyboardPickup;
+    // Actions (pickup, drop, throw, punch, jump) are strictly evaluated via ControlSchema in PlayerManager
+    this.onKeyboardDrop = undefined;
+    this.onKeyboardPickup = undefined;
+    this.onDropAttempt = undefined;
   }
 }

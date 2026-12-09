@@ -14,6 +14,7 @@ export interface ConsumableModuleOptions {
   minScaleFloor?: number;
   minRadiusFloor?: number;
   enabled?: boolean;
+  unlimited?: boolean;
 }
 
 /**
@@ -27,6 +28,8 @@ export class ConsumableModule {
   public id = "consumable";
   public name = "Consumable";
   public enabled = true;
+  /** Primary item ability of any consumable object is to be consumed */
+  public readonly primaryAbilityType: string = "consume";
 
   /** Category/type tag of this consumable (e.g. "food", "potion", "battery") */
   public tag: string = "food";
@@ -52,20 +55,27 @@ export class ConsumableModule {
   /** Track initial unscaled radius of the parent object */
   public initialColliderRadius: number = 0.26;
 
+  /** Track initial unscaled mass of the parent object */
+  public initialMass: number = 0;
+
   /** Flag indicating whether the item has been completely consumed */
   public isConsumed: boolean = false;
 
+  /** If true, this consumable has infinite energy, never depletes, never shrinks, and cannot be destroyed */
+  public unlimited: boolean = false;
+
   constructor(options?: ConsumableModuleOptions) {
     this.tag = (options?.tag ?? "food").trim().toLowerCase() || "food";
-    const total = options?.totalEnergyJoules ?? 2000.0;
+    const total = options?.totalEnergyJoules ?? 4000.0;
     this.totalEnergyJoulesProp = new DynamicProperty(total);
     this.remainingEnergyJoulesProp = new DynamicProperty(options?.remainingEnergyJoules ?? total);
-    this.consumeRateWattsProp = new DynamicProperty(options?.consumeRateWatts ?? options?.eatRateWatts ?? 400.0);
+    this.consumeRateWattsProp = new DynamicProperty(options?.consumeRateWatts ?? options?.eatRateWatts ?? 800.0);
     this.healRateProp = new DynamicProperty(options?.healRate ?? 0.0);
 
     if (options?.minScaleFloor !== undefined) this.minScaleFloor = Math.max(0.2, options.minScaleFloor);
     if (options?.minRadiusFloor !== undefined) this.minRadiusFloor = Math.max(0.08, options.minRadiusFloor);
     if (options?.enabled !== undefined) this.enabled = options.enabled;
+    if (options?.unlimited !== undefined) this.unlimited = options.unlimited;
   }
 
   public get totalEnergyJoules(): number {
@@ -73,15 +83,19 @@ export class ConsumableModule {
   }
 
   public set totalEnergyJoules(val: number) {
-    this.totalEnergyJoulesProp.literalValue = Math.max(10.0, val);
+    this.totalEnergyJoulesProp.set(Math.max(10.0, val));
   }
 
   public get remainingEnergyJoules(): number {
-    return this.remainingEnergyJoulesProp.literalValue;
+    return this.unlimited ? this.totalEnergyJoules : this.remainingEnergyJoulesProp.literalValue;
   }
 
   public set remainingEnergyJoules(val: number) {
-    this.remainingEnergyJoulesProp.literalValue = Math.max(0, Math.min(this.totalEnergyJoules, val));
+    if (this.unlimited) {
+      this.remainingEnergyJoulesProp.set(this.totalEnergyJoules);
+      return;
+    }
+    this.remainingEnergyJoulesProp.set(Math.max(0, Math.min(this.totalEnergyJoules, val)));
   }
 
   public get consumeRateWatts(): number {
@@ -89,7 +103,7 @@ export class ConsumableModule {
   }
 
   public set consumeRateWatts(val: number) {
-    this.consumeRateWattsProp.literalValue = Math.max(10.0, val);
+    this.consumeRateWattsProp.set(Math.max(10.0, val));
   }
 
   // Legacy alias for eatRateWatts
@@ -114,6 +128,9 @@ export class ConsumableModule {
   }
 
   public getRemainingEnergy(registry?: ObjectPropertiesRegistry): number {
+    if (this.unlimited) {
+      return this.getTotalEnergy(registry);
+    }
     return Math.max(0, this.remainingEnergyJoulesProp.get(registry));
   }
 
@@ -135,6 +152,7 @@ export class ConsumableModule {
    * ensuring that even low-energy crumbs remain easily visible and grabbable.
    */
   public getScale(registry?: ObjectPropertiesRegistry): number {
+    if (this.unlimited) return 1.0;
     const total = this.getTotalEnergy(registry);
     const remaining = this.getRemainingEnergy(registry);
     if (remaining <= 0.001) return 0;
@@ -153,26 +171,86 @@ export class ConsumableModule {
     consumer: Character,
     consumableObj: GameObject,
     objects?: GameObject[],
-    arena?: Arena
+    arena?: Arena,
+    speedMultiplier?: number
   ): { watts: number; joules: number; isDepleted: boolean } {
     if (!this.enabled || dt <= 0 || this.isConsumed) {
       return { watts: 0, joules: 0, isDepleted: this.isConsumed };
     }
 
+    const mult = Math.max(
+      0.01,
+      speedMultiplier !== undefined
+        ? speedMultiplier
+        : (consumer.consumeModule ? consumer.consumeModule.getConsumptionSpeedMultiplier(consumer.properties) : 1.0)
+    );
     const registry = consumableObj.properties;
+
+    if (this.unlimited) {
+      const baseRateWatts = this.getConsumeRate(registry);
+      const rateWatts = baseRateWatts * mult;
+      const demandJoules = rateWatts * dt;
+
+      // 1. Add directly to consumer's EnergyPool
+      if (consumer.energyPool && consumer.energyPool.enabled) {
+        const curEnergy = consumer.energyPool.getCurrentEnergy(consumer.properties);
+        const maxEnergy = consumer.energyPool.getMaxEnergy(consumer.properties);
+        const updatedEnergy = Math.min(maxEnergy, curEnergy + demandJoules);
+        consumer.energyPool.currentEnergyProp.set(updatedEnergy, consumer.properties);
+      }
+
+      // 2. Optional bonus health healing while consuming
+      const baseHealRate = this.getHealRate(registry);
+      const healHpPerSec = baseHealRate * mult;
+      if (healHpPerSec > 0 && consumer.healthModule && consumer.healthModule.enabled) {
+        const healAmt = healHpPerSec * dt;
+        if (consumer.healthModule.isServerAuthoritativeOnly) {
+          if (!(consumer as any).isRemotePlayer) {
+            consumer.healthModule.registerContinuousModifier({
+              id: "consumable_nutrition",
+              name: "🍎",
+              type: "continuous",
+              rate: healHpPerSec,
+              color: "#ec4899",
+              isHeal: true,
+            });
+          }
+        } else {
+          consumer.healthModule.heal(healAmt, consumer.properties, {
+            id: "consumable_nutrition",
+            name: "🍎",
+            type: "continuous",
+            rate: healHpPerSec,
+            color: "#ec4899",
+            isHeal: true,
+          });
+        }
+      }
+
+      return {
+        watts: rateWatts,
+        joules: demandJoules,
+        isDepleted: false,
+      };
+    }
+
     const remaining = this.getRemainingEnergy(registry);
     if (remaining <= 0.001) {
       this.finishConsumption(consumer, consumableObj, objects, arena);
       return { watts: 0, joules: 0, isDepleted: true };
     }
 
-    const rateWatts = this.getConsumeRate(registry);
+    const baseRateWatts = this.getConsumeRate(registry);
+    const rateWatts = baseRateWatts * mult;
     const demandJoules = rateWatts * dt;
     const transferJoules = Math.min(remaining, demandJoules);
 
     // 1. Deduct from consumable energy
     const newRemaining = Math.max(0, remaining - transferJoules);
     this.remainingEnergyJoulesProp.set(newRemaining, registry);
+    if (transferJoules > 0 && !(consumableObj as any).isServerEntity) {
+      (consumableObj as any)._lastLocalConsumeMs = performance.now();
+    }
 
     // 2. Add to consumer's EnergyPool
     if (consumer.energyPool && consumer.energyPool.enabled) {
@@ -183,28 +261,50 @@ export class ConsumableModule {
     }
 
     // 3. Optional bonus health healing while consuming
-    const healHpPerSec = this.getHealRate(registry);
+    const baseHealRate = this.getHealRate(registry);
+    const healHpPerSec = baseHealRate * mult;
     if (healHpPerSec > 0 && consumer.healthModule && consumer.healthModule.enabled) {
       const healAmt = healHpPerSec * dt;
-      consumer.healthModule.heal(healAmt, consumer.properties, {
-        id: "consumable_nutrition",
-        name: this.tag ? `Consumable (${this.tag})` : "Consumable",
-        type: "continuous",
-        rate: healHpPerSec,
-        color: "#22c55e",
-        isHeal: true,
-      });
+      if (consumer.healthModule.isServerAuthoritativeOnly) {
+        if (!(consumer as any).isRemotePlayer) {
+          consumer.healthModule.registerContinuousModifier({
+            id: "consumable_nutrition",
+            name: "🍎",
+            type: "continuous",
+            rate: healHpPerSec,
+            color: "#22c55e",
+            isHeal: true,
+          });
+        }
+      } else {
+        consumer.healthModule.heal(healAmt, consumer.properties, {
+          id: "consumable_nutrition",
+          name: "🍎",
+          type: "continuous",
+          rate: healHpPerSec,
+          color: "#22c55e",
+          isHeal: true,
+        });
+      }
     }
 
-    // 4. Dynamically shrink physical collider radius (with scale floor)
+    // 4. Dynamically shrink physical collider radius and mass (with scale floor)
     if (!this.initialColliderRadius || this.initialColliderRadius <= 0) {
       this.initialColliderRadius = consumableObj.colliderRadius > 0 ? consumableObj.colliderRadius : 0.26;
+    }
+    if (!this.initialMass || this.initialMass <= 0) {
+      this.initialMass = consumableObj.mass > 0 ? consumableObj.mass : 1.0;
     }
     const currentScale = this.getScale(registry);
     const targetRadius = Math.max(this.minRadiusFloor, this.initialColliderRadius * currentScale);
     consumableObj.colliderRadius = targetRadius;
     if (consumableObj.colliderModule) {
       consumableObj.colliderModule.radius = targetRadius;
+    }
+    const targetMass = Math.max(0.05, this.initialMass * (currentScale ** 3));
+    consumableObj.mass = targetMass;
+    if (consumableObj.rigidbodyModule) {
+      consumableObj.rigidbodyModule.mass = targetMass;
     }
 
     // 5. Check for complete consumption
@@ -226,9 +326,10 @@ export class ConsumableModule {
     consumer: Character,
     consumableObj: GameObject,
     arena?: Arena,
-    objects?: GameObject[]
+    objects?: GameObject[],
+    speedMultiplier?: number
   ): { watts: number; joules: number; isDepleted: boolean } {
-    return this.consume(dt, consumer, consumableObj, objects, arena);
+    return this.consume(dt, consumer, consumableObj, objects, arena, speedMultiplier);
   }
 
   /**
@@ -241,6 +342,11 @@ export class ConsumableModule {
     objects?: GameObject[],
     _arena?: Arena
   ): void {
+    if (this.unlimited) {
+      console.warn(`🍎 [Consumable] finishConsumption blocked on unlimited consumable ${consumableObj.id}`);
+      return;
+    }
+
     console.log(`🍎 [Consumable] finishConsumption called for ${consumableObj.id} heldBy=${consumableObj.heldBy?.name || consumer.name}`);
     this.isConsumed = true;
     this.remainingEnergyJoulesProp.set(0, consumableObj.properties);
@@ -253,14 +359,32 @@ export class ConsumableModule {
       try { (consumableObj as any)._onConsumed(consumableObj.id); } catch (_) {}
     }
 
-    // Detach from character's hands
+    // Detach from character's hands, grapple leash, or telekinetic tether
     if (consumer.heldObject === consumableObj) {
       consumer.heldObject = null;
     }
+    if (consumer.grappledTarget === consumableObj) {
+      consumer.releaseGrapple();
+    }
+    if (consumer.telekineticTarget === consumableObj) {
+      consumer.telekineticTarget = null;
+    }
     consumableObj.isHeld = false;
     consumableObj.heldBy = null;
+    (consumableObj as any).grappledBy = null;
+    (consumableObj as any).telekinesedBy = null;
 
-    // Immediately remove from objects array and arena entities so it is cleanly destroyed!
+    // CLIENTS SHOULD NEVER PREEMPTIVELY DELETE OBJECTS IN MULTIPLAYER!
+    // In online mode, the authoritative server dictates object deletions via objectDeletionEvents.
+    const isOnline = Boolean(
+      (consumer as any)._isInOnlineMode ||
+      (typeof window !== "undefined" && ((window as any)._isOnlineModeActive || (window as any).onlineSessionManager?.isConnected))
+    );
+    if (isOnline) {
+      return;
+    }
+
+    // Singleplayer / local cleanup only:
     if (objects && Array.isArray(objects)) {
       const idx = objects.indexOf(consumableObj);
       if (idx !== -1) {

@@ -1,7 +1,9 @@
 import type { PlayerInputPacket, ReliableActionCommand } from "../engine/physics/StateHistoryBuffer.js";
 import type { GhostSnapshot } from "./RelayClient.js";
+import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "../engine/PlayerNamePolicy.js";
 
 export type OnlineConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
+export type OnlineConnectionQuality = "good" | "poor" | "critical";
 
 export interface OnlineRoomStats {
   status: OnlineConnectionStatus;
@@ -12,6 +14,10 @@ export interface OnlineRoomStats {
   playerName: string;
   color: string;
   unackedActionsCount: number;
+  connectionQuality: OnlineConnectionQuality;
+  connectionWarningReason: string | null;
+  kickCountdownMs: number | null;
+  lastKickReason: string | null;
 }
 
 /**
@@ -24,6 +30,7 @@ export interface OnlineRoomStats {
 export class OnlineRoomClient {
   private ws: WebSocket | null = null;
   private pingInterval: any = null;
+  private reliableRetryInterval: any = null;
   private lastPingSentAt: number = 0;
 
   public status: OnlineConnectionStatus = "disconnected";
@@ -34,26 +41,60 @@ export class OnlineRoomClient {
   public playerName: string = "Player 1";
   public hasCustomName: boolean = false;
   public assignedColor: string = "#f59e0b";
+  public connectionQuality: OnlineConnectionQuality = "good";
+  public connectionWarningReason: string | null = null;
+  public kickCountdownMs: number | null = null;
+  public lastKickReason: string | null = null;
+  private _serverQualityOverrideUntilMs: number = 0;
 
   public unacknowledgedActions = new Map<string, ReliableActionCommand>();
   public unacknowledgedContestedAcks = new Set<string>();
   public unacknowledgedObjectDeletionAcks = new Set<string>();
   public unacknowledgedConsumedObjectIds = new Set<string>();
   public unacknowledgedDeathRespawnAcks = new Set<string>();
+  public unacknowledgedGrappleAcks = new Set<string>();
   public latestGhostSnapshot: GhostSnapshot | null = null;
-  public localPlayers = new Map<string, { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; spawnPos?: { x: number; y: number; z?: number } }>();
+  public localPlayers = new Map<string, { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number }; spawnEpoch?: number; awaitingSpawnConfirm?: boolean }>();
   public lastServerMessageTime: number = 0;
+  public lastSentLaserFiringByPlayer = new Map<string, boolean>();
 
   public onStatsChange?: (stats: OnlineRoomStats) => void;
-  public onJoined?: (info: { clientId: string; playerNumber: number; name: string; color: string }) => void;
-  public onPlayerRegistered?: (info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; spawnPos?: { x: number; y: number; z?: number } }) => void;
+  public onJoined?: (info: {
+    clientId: string;
+    playerNumber: number;
+    name: string;
+    color: string;
+    arena?: { width: number; height: number; wallHeight: number; tileGrid: number[][] };
+  }) => void;
+  public onPlayerRegistered?: (info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number }; spawnEpoch?: number }) => void;
+  public onSpawnConfirmed?: (info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos: { x: number; y: number; z?: number }; spawnEpoch: number }) => void;
   public onPlayerRemoved?: (localPlayerId: string) => void;
   public onPlayerLeft?: (charId: string) => void;
   public onSnapshotReceived?: (snapshot: GhostSnapshot) => void;
   public onContestedGrabEvents?: (events: import("../server/ContestedGrabArbiter.js").ContestedGrabResult[]) => void;
+  public onGrappleStateEvents?: (events: import("./RelayClient.js").GrappleStateEvent[]) => void;
+  public onGrabResult?: (result: {
+    type: string;
+    targetObjectId: string;
+    playerId?: string;
+    winnerPlayerId?: string;
+    eventId?: string;
+    tick?: number;
+    loserPlayerId?: string;
+    loserPlayerIds?: string[];
+    success?: boolean;
+    grabMode?: "pickup" | "grapple" | "telekinesis";
+  }) => void;
   public onWorldSnapshotReceived?: (worldSnapshot: any) => void;
   public onClockSync?: (sync: any) => void;
-  public getLocalPlayers?: () => Array<{ localPlayerId: string; name?: string; spawnPos?: { x: number; y: number; z?: number } }>;
+  public onConnectionQualityChange?: (info: {
+    quality: OnlineConnectionQuality;
+    pingMs: number;
+    reason: string | null;
+    kickInMs: number | null;
+  }) => void;
+  public onKicked?: (info: { code: string; reason: string; pingMs: number }) => void;
+  public getLocalPlayers?: () => Array<{ localPlayerId: string; name?: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number } }>;
 
   constructor(initialName?: string) {
     if (initialName) {
@@ -80,7 +121,21 @@ export class OnlineRoomClient {
       playerName: this.playerName,
       color: this.assignedColor,
       unackedActionsCount: this.unacknowledgedActions.size,
+      connectionQuality: this.connectionQuality,
+      connectionWarningReason: this.connectionWarningReason,
+      kickCountdownMs: this.kickCountdownMs,
+      lastKickReason: this.lastKickReason,
     };
+  }
+
+  public clearKickNotice(): void {
+    this.lastKickReason = null;
+    if (this.status === "disconnected") {
+      this.connectionQuality = "good";
+      this.connectionWarningReason = null;
+      this.kickCountdownMs = null;
+    }
+    this.notifyStats();
   }
 
   private notifyStats(): void {
@@ -94,6 +149,7 @@ export class OnlineRoomClient {
     this.unacknowledgedActions.set(action.actionId, action);
 
     // Send standalone packet immediately if open for lowest latency
+    (action as any)._lastSentMs = performance.now();
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(JSON.stringify({
@@ -101,6 +157,22 @@ export class OnlineRoomClient {
           action,
           serverCharId,
           localPlayerId: rawPlayerId,
+        }));
+      } catch (_) {}
+    }
+  }
+
+  public sendGrabRequest(localPlayerId: string, targetObjectId: string): void {
+    const rawPlayerId = localPlayerId || "keyboard";
+    const serverCharId = this.getServerCharId(rawPlayerId);
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({
+          type: "grab_request",
+          localPlayerId: rawPlayerId,
+          serverCharId,
+          targetObjectId,
+          timestamp: Date.now(),
         }));
       } catch (_) {}
     }
@@ -125,6 +197,11 @@ export class OnlineRoomClient {
       return `${protocol}//${host}/ws`;
     })();
 
+    this.connectionQuality = "good";
+    this.connectionWarningReason = null;
+    this.kickCountdownMs = null;
+    this.lastKickReason = null;
+    this._serverQualityOverrideUntilMs = 0;
     this.status = "connecting";
     this.notifyStats();
 
@@ -138,27 +215,32 @@ export class OnlineRoomClient {
         this.notifyStats();
 
         // Send join room request with all local players currently active on this client
-        let activeLocalPlayers: Array<{ localPlayerId: string; name?: string; spawnPos?: { x: number; y: number; z?: number } }> = [];
+        let activeLocalPlayers: Array<{ localPlayerId: string; name?: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number } }> = [];
         if (this.getLocalPlayers) {
           activeLocalPlayers = this.getLocalPlayers();
         } else {
           activeLocalPlayers = Array.from(this.localPlayers.values()).map(p => ({
             localPlayerId: p.localPlayerId,
-            name: (p.name && !/^Player(\s+\d+)?$/i.test(p.name.trim()) && !/^Controller\s+#\d+$/i.test(p.name.trim()))
+            prefabId: p.prefabId,
+            name: !isReservedOrArchetypeName(p.name)
               ? p.name
-              : (p.localPlayerId === "keyboard" && this.hasCustomName ? this.playerName : undefined),
+              : (p.localPlayerId === "keyboard" && this.hasCustomName && !isReservedOrArchetypeName(this.playerName)
+                ? this.playerName.trim()
+                : undefined),
           }));
         }
 
         this.ws?.send(JSON.stringify({
           type: "join_room",
           name: this.hasCustomName ? this.playerName : undefined,
+          prefabId: activeLocalPlayers[0]?.prefabId,
           localPlayers: activeLocalPlayers.length > 0
-            ? activeLocalPlayers.map(p => ({ localPlayerId: p.localPlayerId, name: p.name }))
+            ? activeLocalPlayers.map(p => ({ localPlayerId: p.localPlayerId, name: p.name, prefabId: p.prefabId }))
             : [{ localPlayerId: "keyboard", name: this.hasCustomName ? this.playerName : undefined }],
         }));
 
         this.startPingLoop();
+        this.startReliableRetryLoop();
       };
 
       this.ws.onmessage = (event: MessageEvent) => {
@@ -166,15 +248,33 @@ export class OnlineRoomClient {
           const raw = typeof event.data === "string" ? event.data : event.data.toString();
           const msg = JSON.parse(raw);
 
-          if (msg.type === "room_welcome" || msg.type === "room_joined") {
+          if (msg.type === "room_welcome") {
+            this.clientId = msg.clientId;
+            this.notifyStats();
+            return;
+          }
+
+          if (msg.type === "room_joined") {
             this.clientId = msg.clientId;
             this.playerNumber = msg.playerNumber || 1;
             if (msg.color) this.assignedColor = msg.color;
-            if (msg.name) this.playerName = msg.name;
+            if (msg.name) {
+              const serverIsCustom = !isReservedOrArchetypeName(msg.name);
+              if (serverIsCustom) {
+                this.playerName = msg.name.trim();
+                this.hasCustomName = true;
+              } else if (!(this.hasCustomName && !isReservedOrArchetypeName(this.playerName))) {
+                this.playerName = resolvePlayerDisplayName(msg.name, this.playerNumber);
+              }
+            }
 
             if (Array.isArray(msg.registeredPlayers)) {
               for (const reg of msg.registeredPlayers) {
-                this.localPlayers.set(reg.localPlayerId, reg);
+                this.localPlayers.set(reg.localPlayerId, {
+                  ...reg,
+                  spawnEpoch: reg.spawnEpoch ?? 1,
+                  awaitingSpawnConfirm: false,
+                });
                 this.onPlayerRegistered?.(reg);
               }
             } else {
@@ -184,6 +284,8 @@ export class OnlineRoomClient {
                 playerNumber: this.playerNumber,
                 color: this.assignedColor,
                 name: this.playerName,
+                spawnEpoch: 1,
+                awaitingSpawnConfirm: false,
               };
               this.localPlayers.set("keyboard", defaultReg);
               this.onPlayerRegistered?.(defaultReg);
@@ -196,13 +298,30 @@ export class OnlineRoomClient {
               playerNumber: msg.playerNumber,
               name: msg.name,
               color: msg.color || this.assignedColor,
+              arena: msg.arena,
             });
             return;
           }
 
           if (msg.type === "player_added") {
-            this.localPlayers.set(msg.localPlayerId, msg);
+            this.localPlayers.set(msg.localPlayerId, {
+              ...msg,
+              spawnEpoch: msg.spawnEpoch ?? 1,
+              awaitingSpawnConfirm: false,
+            });
             this.onPlayerRegistered?.(msg);
+            return;
+          }
+
+          if (msg.type === "spawn_confirmed") {
+            const prev = this.localPlayers.get(msg.localPlayerId);
+            this.localPlayers.set(msg.localPlayerId, {
+              ...(prev || {}),
+              ...msg,
+              spawnEpoch: msg.spawnEpoch ?? ((prev?.spawnEpoch ?? 1) + 1),
+              awaitingSpawnConfirm: false,
+            });
+            this.onSpawnConfirmed?.(msg);
             return;
           }
 
@@ -234,6 +353,93 @@ export class OnlineRoomClient {
             return;
           }
 
+          if (msg.type === "server_ping") {
+            if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+              try {
+                this.ws.send(JSON.stringify({
+                  type: "server_pong",
+                  pingId: msg.pingId,
+                  serverSentAt: msg.serverSentAt,
+                  clientPingMs: this.pingMs,
+                }));
+              } catch (_) {}
+            }
+            return;
+          }
+
+          if (msg.type === "connection_quality") {
+            const q: OnlineConnectionQuality =
+              msg.quality === "critical" || msg.quality === "poor" ? msg.quality : "good";
+            this.connectionQuality = q;
+            this.connectionWarningReason = typeof msg.reason === "string" ? msg.reason : null;
+            this.kickCountdownMs = typeof msg.kickInMs === "number" ? Math.max(0, msg.kickInMs) : null;
+            this._serverQualityOverrideUntilMs = Date.now() + 3000;
+            this.onConnectionQualityChange?.({
+              quality: q,
+              pingMs: typeof msg.pingMs === "number" ? msg.pingMs : this.pingMs,
+              reason: this.connectionWarningReason,
+              kickInMs: this.kickCountdownMs,
+            });
+            this.notifyStats();
+            return;
+          }
+
+          if (msg.type === "kicked") {
+            const kickReason =
+              typeof msg.reason === "string" && msg.reason.trim().length > 0
+                ? msg.reason.trim()
+                : "Disconnected due to poor connection.";
+            const kickCode = typeof msg.code === "string" ? msg.code : "poor_connection";
+            console.warn(`🚨 [OnlineRoomClient] Kicked by server (${kickCode}): ${kickReason}`);
+            this.lastKickReason = kickReason;
+            this.connectionQuality = "critical";
+            this.connectionWarningReason = kickReason;
+            this.kickCountdownMs = null;
+            this.stopPingLoop();
+            this.stopReliableRetryLoop();
+            const wsRef = this.ws;
+            this.ws = null;
+            this.localPlayers.clear();
+            this.unacknowledgedActions.clear();
+            this.unacknowledgedGrappleAcks.clear();
+            this.clientId = null;
+            this.status = "disconnected";
+            if (wsRef) {
+              try {
+                if (wsRef.readyState === WebSocket.OPEN || wsRef.readyState === WebSocket.CONNECTING) {
+                  wsRef.close(4001, kickReason.slice(0, 120));
+                }
+              } catch (_) {}
+            }
+            this.onKicked?.({
+              code: kickCode,
+              reason: kickReason,
+              pingMs: typeof msg.pingMs === "number" ? msg.pingMs : this.pingMs,
+            });
+            this.notifyStats();
+            return;
+          }
+
+          if (msg.type === "grab_result") {
+            this.onGrabResult?.(msg);
+            return;
+          }
+
+          if (msg.type === "reliable_action_ack") {
+            if (Array.isArray(msg.actionIds)) {
+              this.acknowledgeActions(msg.actionIds);
+              this.notifyStats();
+            }
+            return;
+          }
+
+          if (msg.type === "grapple_state_event") {
+            if (msg.event) {
+              this.onGrappleStateEvents?.([msg.event]);
+            }
+            return;
+          }
+
           if (msg.type === "pc_server_snapshot") {
             if (typeof msg.playerCount === "number") {
               this.playerCount = msg.playerCount;
@@ -261,14 +467,25 @@ export class OnlineRoomClient {
                 }
               }
 
-              // Death respawn events are processed by OnlineSessionManager which snaps the local/remote character,
-              // then explicitly calls client.acknowledgeDeathRespawn(eventId) once the position is set.
-
+              const activeGrappleIds = new Set<string>(
+                Array.isArray(msg.snapshot.grappleStateEvents)
+                  ? msg.snapshot.grappleStateEvents.map((e: any) => e.eventId)
+                  : []
+              );
+              for (const ackId of Array.from(this.unacknowledgedGrappleAcks)) {
+                if (!activeGrappleIds.has(ackId)) {
+                  this.unacknowledgedGrappleAcks.delete(ackId);
+                }
+              }
               if (msg.snapshot.clockSync) {
                 this.onClockSync?.(msg.snapshot.clockSync);
               }
 
               this.onSnapshotReceived?.(msg.snapshot);
+
+              if (Array.isArray(msg.snapshot.grappleStateEvents) && msg.snapshot.grappleStateEvents.length > 0) {
+                this.onGrappleStateEvents?.(msg.snapshot.grappleStateEvents);
+              }
             }
 
             if (msg.worldSnapshot) {
@@ -287,6 +504,7 @@ export class OnlineRoomClient {
         console.warn(`⚠️ [OnlineRoomClient] Disconnected (code: ${event.code}, reason: "${event.reason || "none"}")`);
         this.status = "disconnected";
         this.stopPingLoop();
+        this.stopReliableRetryLoop();
         this.notifyStats();
       };
 
@@ -304,6 +522,7 @@ export class OnlineRoomClient {
 
   public disconnect(): void {
     this.stopPingLoop();
+    this.stopReliableRetryLoop();
     if (this.ws) {
       try {
         if (this.ws.readyState === WebSocket.OPEN) {
@@ -317,6 +536,8 @@ export class OnlineRoomClient {
       this.ws = null;
     }
     this.localPlayers.clear();
+    this.unacknowledgedActions.clear();
+    this.unacknowledgedGrappleAcks.clear();
     this.clientId = null;
     this.status = "disconnected";
     this.notifyStats();
@@ -325,23 +546,66 @@ export class OnlineRoomClient {
   public getServerCharId(localPlayerId: string = "keyboard"): string {
     const reg = this.localPlayers.get(localPlayerId);
     if (reg) return reg.serverCharId;
+    if (this.clientId && (localPlayerId === this.clientId || localPlayerId.startsWith(`${this.clientId}:`))) {
+      return localPlayerId;
+    }
     if (localPlayerId === "keyboard" || !localPlayerId) return this.clientId || "keyboard";
     return this.clientId ? `${this.clientId}:${localPlayerId}` : localPlayerId;
   }
 
-  public addPlayer(localPlayerId: string, name?: string): void {
+  private resolveNetTargetId(ent: any): string | null {
+    if (!ent) return null;
+    if (ent.isCharacter) {
+      return (
+        ent.serverCharId ||
+        (ent.isDummy ? ent.id : "") ||
+        (ent.playerId && ent.playerId !== "keyboard" && !String(ent.playerId).startsWith("gamepad-")
+          ? ent.playerId
+          : "") ||
+        ent.id ||
+        null
+      );
+    }
+    return ent.id ?? null;
+  }
+
+  public addPlayer(localPlayerId: string, name?: string, spawnPos?: { x: number; y: number; z?: number }, prefabId?: string): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     try {
-      const isCustom = Boolean(
-        name &&
-        name.trim().length > 0 &&
-        !/^Player(\s+\d+)?$/i.test(name.trim()) &&
-        !/^Controller\s+#\d+$/i.test(name.trim())
-      );
+      const isCustom = !isReservedOrArchetypeName(name);
       this.ws.send(JSON.stringify({
         type: "add_player",
         localPlayerId,
         name: isCustom ? name!.trim() : undefined,
+        spawnPos,
+        prefabId,
+      }));
+    } catch (_) {}
+  }
+
+  public markAwaitingSpawnConfirm(localPlayerId: string = "keyboard"): void {
+    const entry = this.localPlayers.get(localPlayerId);
+    if (entry) {
+      entry.awaitingSpawnConfirm = true;
+      entry.spawnPos = undefined;
+    }
+  }
+
+  public sendSwitchCharacter(localPlayerId: string, prefabId: string, respawnPos?: { x: number; y: number; z?: number }): void {
+    const entry = this.localPlayers.get(localPlayerId);
+    if (entry) {
+      entry.prefabId = prefabId;
+      entry.awaitingSpawnConfirm = true;
+      entry.spawnPos = undefined;
+    }
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    try {
+      this.ws.send(JSON.stringify({
+        type: "switch_character",
+        localPlayerId,
+        serverCharId: this.getServerCharId(localPlayerId),
+        prefabId,
+        respawnPos,
       }));
     } catch (_) {}
   }
@@ -388,13 +652,14 @@ export class OnlineRoomClient {
       const serverCharId = this.getServerCharId(localPlayerId);
       packet.playerId = serverCharId;
 
-      const isCustomCharacter = Boolean(character?.hasCustomName && character?.name);
+      const isCustomCharacter = Boolean(character?.hasCustomName && !isReservedOrArchetypeName(character?.name));
+      const fallbackPlayerName = `Player ${character?.playerNumber || this.playerNumber || 1}`;
       if (isCustomCharacter) {
-        packet.playerName = character.name;
-      } else if (localPlayerId === "keyboard" && this.hasCustomName && this.playerName) {
-        packet.playerName = this.playerName;
+        packet.playerName = character.name.trim();
+      } else if (localPlayerId === "keyboard" && this.hasCustomName && !isReservedOrArchetypeName(this.playerName)) {
+        packet.playerName = this.playerName.trim();
       } else {
-        packet.playerName = character?.name;
+        packet.playerName = fallbackPlayerName;
       }
 
       const reliableActions = this.unacknowledgedActions.size > 0
@@ -403,65 +668,137 @@ export class OnlineRoomClient {
 
       // The client must not send any position information until its position has been corrected
       // and it is fully connected and registered with an authoritative spawn position,
-      // and NOT while dead/awaiting authoritative server respawn!
+      // and NOT while dead/awaiting authoritative server spawn confirmation!
       const localReg = this.localPlayers.get(localPlayerId);
-      const isSpawnAligned = Boolean(localReg && localReg.spawnPos);
-      const isAwaitingRespawn = Boolean(character?.isAwaitingRespawn);
+      const isSpawnAligned = Boolean(localReg && localReg.spawnPos && !localReg.awaitingSpawnConfirm);
+      const isAwaitingRespawn = Boolean(
+        character?.isAwaitingRespawn ||
+        character?.isDying ||
+        (character as any)?.awaitingServerSpawnConfirm
+      );
+
+      const isLaserFiringNow = Boolean(character?.laserModule ? (character.laserModule.enabled && character.laserModule.isFiring) : character?.isLaserFiring);
+
+      // Priority message on laser start/stop transitions so remote clients never miss a firing edge
+      const prevLaserFiring = this.lastSentLaserFiringByPlayer.get(localPlayerId) ?? false;
+      if (isLaserFiringNow !== prevLaserFiring) {
+        this.lastSentLaserFiringByPlayer.set(localPlayerId, isLaserFiringNow);
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          try {
+            this.ws.send(JSON.stringify({
+              type: "laser_fire_state",
+              localPlayerId,
+              serverCharId,
+              isFiring: isLaserFiringNow,
+              laserAimX: character?.laserAimTarget ? Number(character.laserAimTarget.x.toFixed(3)) : undefined,
+              laserAimY: character?.laserAimTarget ? Number(character.laserAimTarget.y.toFixed(3)) : undefined,
+              laserPowerFraction: typeof character?.laserPowerFraction === "number" ? Number(character.laserPowerFraction.toFixed(2)) : undefined,
+              timestamp: Date.now(),
+            }));
+          } catch (_) {}
+        }
+      }
 
       const charTelemetry = (character && isSpawnAligned && !isAwaitingRespawn) ? {
         id: serverCharId,
-        name: isCustomCharacter
-          ? character.name
-          : (localPlayerId === "keyboard" && this.hasCustomName ? this.playerName : character.name),
-        x: Number(character.position.x.toFixed(3)),
-        y: Number(character.position.y.toFixed(3)),
-        z: Number(character.position.z.toFixed(3)),
-        vx: Number(character.velocity.x.toFixed(3)),
-        vy: Number(character.velocity.y.toFixed(3)),
-        vz: Number((character.hasVerticalVelocity ? character.verticalVelocity : 0).toFixed(3)),
+        prefabId: character.prefabId || "prefab_player",
+        name: packet.playerName,
+        spawnEpoch: (character as any).confirmedSpawnEpoch || localReg?.spawnEpoch || undefined,
+        x: Number((character.position?.x ?? 0).toFixed(3)),
+        y: Number((character.position?.y ?? 0).toFixed(3)),
+        z: Number((character.position?.z ?? 0).toFixed(3)),
+        vx: Number((character.velocity?.x ?? 0).toFixed(3)),
+        vy: Number((character.velocity?.y ?? 0).toFixed(3)),
+        vz: Number(((character.hasVerticalVelocity ? character.verticalVelocity : 0) ?? 0).toFixed(3)),
         surfaceZ: Number((character.supportingSurfaceHeight ?? 0).toFixed(3)),
-        isGrounded: character.isRestingOnSurface || character.position.z <= 0.005,
-        radius: character.colliderRadius,
+        isGrounded: character.isRestingOnSurface || (character.position?.z ?? 0) <= 0.005,
+        radius: Number((character.colliderRadius ?? 0.44).toFixed(3)),
+        visualSpriteRadius: character.visualSpriteRadius !== undefined ? Number(character.visualSpriteRadius.toFixed(3)) : undefined,
+        mass: Number((character.mass ?? 1.2).toFixed(3)),
         color: character.playerColor || character.color,
-        isClimbing: character.isClimbing,
-        isAboveWalls: character.isAboveWalls,
-        facingAngle: Number(character.facingAngle.toFixed(4)),
-        heldObjectId: character.heldObject ? character.heldObject.id : null,
-        isHolding: Boolean(character.heldObject),
+        isClimbing: Boolean(character.isClimbing),
+        isAboveWalls: Boolean(character.isAboveWalls),
+        facingAngle: Number((character.facingAngle ?? 0).toFixed(4)),
+        locomotionMode: character.locomotionMode,
+        isBraking: Boolean(character.isBraking),
+        isDying: Boolean(character.isDying),
+        angX: character.rollModule ? Number(character.rollModule.angularVelocity.x.toFixed(3)) : undefined,
+        angY: character.rollModule ? Number(character.rollModule.angularVelocity.y.toFixed(3)) : undefined,
+        angZ: character.rollModule ? Number(character.rollModule.angularVelocity.z.toFixed(3)) : undefined,
+        isActivelyFlying: Boolean(character.flightModule?.enabled && character.flightModule?.isActivelyFlying),
+        flightEnabled: character.flightModule ? Boolean(character.flightModule.enabled) : undefined,
+        flightWaveVz: character.flightModule ? Number((character.flightModule.appliedWaveVz ?? 0).toFixed(4)) : undefined,
+        flightWaveOffsetZ: character.flightModule ? Number((character.flightModule.appliedWaveOffsetZ ?? 0).toFixed(4)) : undefined,
+        heldObjectId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.heldObject) ? this.resolveNetTargetId(character.heldObject) : null,
+        isHolding: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn) && Boolean(character.heldObject),
+        grappledTargetId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.grappledTarget) ? this.resolveNetTargetId(character.grappledTarget) : null,
+        telekineticTargetId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.telekineticTarget) ? this.resolveNetTargetId(character.telekineticTarget) : null,
+        tkIsGroundedHold: character.telekinesisModule ? Boolean(character.telekinesisModule.isGroundedHold) : undefined,
+        tkTargetHoldZ: character.telekinesisModule && character.telekinesisModule.targetHoldZ !== null && character.telekinesisModule.targetHoldZ !== undefined
+          ? Number(character.telekinesisModule.targetHoldZ.toFixed(3))
+          : null,
+        tkAimX: character.telekineticAimPos ? Number(character.telekineticAimPos.x.toFixed(3)) : undefined,
+        tkAimY: character.telekineticAimPos ? Number(character.telekineticAimPos.y.toFixed(3)) : undefined,
         isUsingItem: Boolean(character.isUsingItem),
+        isLaserAiming: Boolean(character.isLaserAiming),
+        isLaserFiring: isLaserFiringNow,
+        laserAimX: character.laserAimTarget ? Number(character.laserAimTarget.x.toFixed(3)) : undefined,
+        laserAimY: character.laserAimTarget ? Number(character.laserAimTarget.y.toFixed(3)) : undefined,
+        laserPowerFraction: typeof character.laserPowerFraction === "number" ? Number(character.laserPowerFraction.toFixed(2)) : undefined,
+        lastVisualPunchTime: character.meleeModule ? character.meleeModule.lastVisualPunchTime : undefined,
+        visualPunchDirX: character.meleeModule ? Number(character.meleeModule.lastVisualPunchDir.x.toFixed(3)) : undefined,
+        visualPunchDirY: character.meleeModule ? Number(character.meleeModule.lastVisualPunchDir.y.toFixed(3)) : undefined,
       } : undefined;
 
-      // Only stream telemetry for objects that this specific local character has authority over (held in hands)
-      // Never stream objects that are consumed or depleted!
-      const myHeldObjects = (isSpawnAligned && Array.isArray(actualObjects) && actualObjects.length > 0)
-        ? actualObjects.filter((obj) => obj.isHeld && (obj.heldBy === character || character?.heldObject === obj) && !(obj.consumableModule && obj.consumableModule.isConsumed))
+      // Only stream telemetry for objects that this specific local character has authority over
+      // (held in hands, telekinetically controlled, or actively grappled).
+      // Never stream objects that are consumed or depleted, or if character has died and not picked up a new item!
+      const canStreamHeld = isSpawnAligned && !character?.hasDiedAwaitingNewPickup && !(character as any)?.isAwaitingRespawn;
+      const myHeldObjects = (canStreamHeld && Array.isArray(actualObjects) && actualObjects.length > 0)
+        ? actualObjects.filter((obj) => {
+            if (obj.consumableModule && obj.consumableModule.isConsumed) return false;
+            const isHandHeld = Boolean(obj.isHeld && (obj.heldBy === character || character?.heldObject === obj));
+            const isTkControlled = Boolean(character?.telekineticTarget === obj);
+            const isGrappledObj = Boolean(character?.grappledTarget === obj);
+            return isHandHeld || isTkControlled || isGrappledObj;
+          })
         : [];
 
-      const objTelemetry = myHeldObjects.length > 0 ? myHeldObjects.map((obj) => ({
-        id: obj.id,
-        name: obj.name,
-        x: Number(obj.position.x.toFixed(3)),
-        y: Number(obj.position.y.toFixed(3)),
-        z: Number(obj.position.z.toFixed(3)),
-        vx: Number(obj.velocity.x.toFixed(3)),
-        vy: Number(obj.velocity.y.toFixed(3)),
-        vz: Number((obj.hasVerticalVelocity ? obj.verticalVelocity : 0).toFixed(3)),
-        surfaceZ: Number((obj.supportingSurfaceHeight ?? 0).toFixed(3)),
-        isGrounded: obj.isRestingOnSurface || obj.position.z <= 0.005,
-        radius: obj.colliderRadius,
-        color: obj.color,
-        shape: obj.visualShape,
-        isHeld: true,
-        heldBy: serverCharId,
-        isAboveWalls: obj.isAboveWalls,
-        angX: obj.rollModule ? Number(obj.rollModule.angularVelocity.x.toFixed(3)) : undefined,
-        angY: obj.rollModule ? Number(obj.rollModule.angularVelocity.y.toFixed(3)) : undefined,
-        angZ: obj.rollModule ? Number(obj.rollModule.angularVelocity.z.toFixed(3)) : undefined,
-        isSleeping: obj.isSleeping,
-        consumableTag: obj.consumableModule?.tag,
-        remainingEnergyJoules: obj.consumableModule ? Number(obj.consumableModule.getRemainingEnergy(obj.properties).toFixed(1)) : undefined,
-        totalEnergyJoules: obj.consumableModule ? Number(obj.consumableModule.getTotalEnergy(obj.properties).toFixed(1)) : undefined,
-      })) : undefined;
+      const objTelemetry = myHeldObjects.length > 0 ? myHeldObjects.map((obj) => {
+        const isHandHeld = Boolean(obj.isHeld && (obj.heldBy === character || character?.heldObject === obj));
+        const isTkControlled = Boolean(character?.telekineticTarget === obj);
+        const isGrappled = Boolean(character?.grappledTarget === obj);
+        return {
+          id: obj.id,
+          name: obj.name,
+          x: Number(obj.position.x.toFixed(3)),
+          y: Number(obj.position.y.toFixed(3)),
+          z: Number(obj.position.z.toFixed(3)),
+          vx: Number(obj.velocity.x.toFixed(3)),
+          vy: Number(obj.velocity.y.toFixed(3)),
+          vz: Number((obj.hasVerticalVelocity ? obj.verticalVelocity : 0).toFixed(3)),
+          surfaceZ: Number((obj.supportingSurfaceHeight ?? 0).toFixed(3)),
+          isGrounded: obj.isRestingOnSurface || obj.position.z <= 0.005,
+          radius: obj.colliderRadius,
+          color: obj.color,
+          shape: obj.visualShape,
+          isHeld: isHandHeld,
+          heldBy: isHandHeld ? serverCharId : null,
+          grappledBy: isGrappled ? serverCharId : null,
+          telekinesedBy: isTkControlled ? serverCharId : null,
+          gunFacingAngle: (obj.gunModule && (obj as any).facingAngle !== undefined)
+            ? Number(((obj as any).facingAngle).toFixed(4))
+            : undefined,
+          isAboveWalls: obj.isAboveWalls,
+          angX: obj.rollModule ? Number(obj.rollModule.angularVelocity.x.toFixed(3)) : undefined,
+          angY: obj.rollModule ? Number(obj.rollModule.angularVelocity.y.toFixed(3)) : undefined,
+          angZ: obj.rollModule ? Number(obj.rollModule.angularVelocity.z.toFixed(3)) : undefined,
+          isSleeping: obj.isSleeping,
+          consumableTag: obj.consumableModule?.tag,
+          remainingEnergyJoules: obj.consumableModule ? Number(obj.consumableModule.getRemainingEnergy(obj.properties).toFixed(1)) : undefined,
+          totalEnergyJoules: obj.consumableModule ? Number(obj.consumableModule.getTotalEnergy(obj.properties).toFixed(1)) : undefined,
+        };
+      }) : undefined;
 
       const consumedObjectIds = this.unacknowledgedConsumedObjectIds.size > 0
         ? Array.from(this.unacknowledgedConsumedObjectIds.values())
@@ -479,6 +816,10 @@ export class OnlineRoomClient {
         ? Array.from(this.unacknowledgedDeathRespawnAcks.values())
         : undefined;
 
+      const ackGrappleEventIds = this.unacknowledgedGrappleAcks.size > 0
+        ? Array.from(this.unacknowledgedGrappleAcks.values())
+        : undefined;
+
       this.ws.send(JSON.stringify({
         type: "player_input",
         localPlayerId,
@@ -491,8 +832,15 @@ export class OnlineRoomClient {
         ackContestedEventIds,
         ackObjectDeletionEventIds,
         ackDeathRespawnEventIds,
+        ackGrappleEventIds,
       }));
-    } catch (_) {}
+    } catch (err) {
+      const nowMs = Date.now();
+      if (nowMs - ((this as any)._lastSendErrLogMs ?? 0) > 2000) {
+        (this as any)._lastSendErrLogMs = nowMs;
+        console.warn("[OnlineRoomClient] sendPlayerInput failed:", err);
+      }
+    }
   }
 
   public acknowledgeDeathRespawn(eventId: string): void {
@@ -501,12 +849,27 @@ export class OnlineRoomClient {
     }
   }
 
+  public acknowledgeGrappleEvent(eventId: string): void {
+    if (!eventId) return;
+    this.unacknowledgedGrappleAcks.add(eventId);
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({
+          type: "grapple_state_ack",
+          clientId: this.clientId,
+          serverCharId: this.getServerCharId("keyboard"),
+          eventIds: [eventId],
+        }));
+      } catch (_) {}
+    }
+  }
+
   public renamePlayer(newName: string, localPlayerId: string = "keyboard"): void {
     const trimmed = newName.trim();
     if (!trimmed) return;
     if (localPlayerId === "keyboard") {
-      this.playerName = trimmed;
-      this.hasCustomName = !/^Player(\s+\d+)?$/i.test(trimmed) && !/^Controller\s+#\d+$/i.test(trimmed);
+      this.hasCustomName = !isReservedOrArchetypeName(trimmed);
+      this.playerName = resolvePlayerDisplayName(trimmed, this.playerNumber);
     }
     const entry = this.localPlayers.get(localPlayerId);
     if (entry) entry.name = trimmed;
@@ -525,11 +888,38 @@ export class OnlineRoomClient {
   private startPingLoop(): void {
     this.stopPingLoop();
     this.pingInterval = setInterval(() => {
-      // Check for silent connection loss (4 seconds without any server message)
-      if (this.status === "connected" && this.lastServerMessageTime > 0 && Date.now() - this.lastServerMessageTime > 4000) {
+      const nowMs = Date.now();
+      const silenceMs = this.lastServerMessageTime > 0 ? nowMs - this.lastServerMessageTime : 0;
+
+      // Check for silent connection loss (4.5 seconds without any server message)
+      if (this.status === "connected" && this.lastServerMessageTime > 0 && silenceMs > 4500) {
         console.warn("⚠️ [OnlineRoomClient] Server connection lost (heartbeat timeout). Evicting room session.");
+        this.lastKickReason = "Connection lost (no response from server).";
         this.disconnect();
         return;
+      }
+
+      // Local fallback quality warning when server hasn't sent a recent quality update
+      if (this.status === "connected" && nowMs > this._serverQualityOverrideUntilMs) {
+        let localQ: OnlineConnectionQuality = "good";
+        let localReason: string | null = null;
+        if (this.pingMs >= 600 || silenceMs >= 2500) {
+          localQ = "critical";
+          localReason = silenceMs >= 2500
+            ? "Connection stalled — waiting for server"
+            : `Critical ping (${this.pingMs} ms)`;
+        } else if (this.pingMs >= 250 || silenceMs >= 1500) {
+          localQ = "poor";
+          localReason = silenceMs >= 1500
+            ? "Unstable connection — packets delayed"
+            : `Unstable connection (${this.pingMs} ms ping)`;
+        }
+        if (localQ !== this.connectionQuality || localReason !== this.connectionWarningReason) {
+          this.connectionQuality = localQ;
+          this.connectionWarningReason = localReason;
+          this.kickCountdownMs = null;
+          this.notifyStats();
+        }
       }
 
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -538,6 +928,7 @@ export class OnlineRoomClient {
           this.ws.send(JSON.stringify({
             type: "ping",
             clientTimestamp: this.lastPingSentAt,
+            reportedPingMs: this.pingMs,
           }));
         } catch (_) {}
       }
@@ -548,6 +939,45 @@ export class OnlineRoomClient {
     if (this.pingInterval) {
       clearInterval(this.pingInterval);
       this.pingInterval = null;
+    }
+  }
+
+  private startReliableRetryLoop(): void {
+    this.stopReliableRetryLoop();
+    this.reliableRetryInterval = setInterval(() => {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      const now = performance.now();
+      for (const action of this.unacknowledgedActions.values()) {
+        if (now - ((action as any)._lastSentMs ?? 0) >= 45) {
+          (action as any)._lastSentMs = now;
+          try {
+            const actLocalPid = action.playerId && action.playerId.includes(":") ? action.playerId.split(":")[1] : "keyboard";
+            this.ws.send(JSON.stringify({
+              type: "reliable_action",
+              action,
+              serverCharId: action.playerId || this.getServerCharId(actLocalPid),
+              localPlayerId: actLocalPid,
+            }));
+          } catch (_) {}
+        }
+      }
+      if (this.unacknowledgedGrappleAcks.size > 0) {
+        try {
+          this.ws.send(JSON.stringify({
+            type: "grapple_state_ack",
+            clientId: this.clientId,
+            serverCharId: this.getServerCharId("keyboard"),
+            eventIds: Array.from(this.unacknowledgedGrappleAcks),
+          }));
+        } catch (_) {}
+      }
+    }, 50);
+  }
+
+  private stopReliableRetryLoop(): void {
+    if (this.reliableRetryInterval) {
+      clearInterval(this.reliableRetryInterval);
+      this.reliableRetryInterval = null;
     }
   }
 }

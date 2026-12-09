@@ -1,0 +1,4827 @@
+import type {
+  ControlBlock,
+  ControlExecutionContext,
+  BlockInputSlot,
+  WalkSprintControlBlock,
+  RollMovementControlBlock,
+  JumpControlBlock,
+  FlightControlBlock,
+  TelekinesisControlBlock,
+  GrappleControlBlock,
+  MeleeControlBlock,
+  TelepunchControlBlock,
+  VomitControlBlock,
+  LaserControlBlock,
+  ThrowControlBlock,
+  ItemInteractionControlBlock,
+  FacingControlBlock,
+  CursorControlBlock,
+  LocomotionStanceControlBlock,
+  ControllerAimInputMode,
+  ControllerAimModeOverride,
+  StickCursorPreset,
+  RawVectorPreset,
+} from "./ControlSchemaTypes.js";
+import type { InputManager } from "../../ui/InputManager.js";
+import { InputPressTokenManager } from "./InputPressTokenManager.js";
+import type { PlayerInputPacket } from "../../engine/physics/StateHistoryBuffer.js";
+import { ThrowCapability } from "../../character/capabilities/ThrowCapability.js";
+import { VomitCapability } from "../../character/capabilities/VomitCapability.js";
+import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
+import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
+import { ControlSchemaArbiter } from "./ControlSchemaArbiter.js";
+import { ControlBlockInheritance } from "./ControlBlockInheritance.js";
+import { BulletManager } from "../../engine/bullet/BulletManager.js";
+import {
+  DEFAULT_STICK_CURSOR_PRESETS,
+  DEFAULT_RAW_VECTOR_PRESETS,
+} from "./presets/DefaultControlSchemas.js";
+import {
+  projectStickToViewportEdge,
+  projectDirectionToViewport,
+  type RawStickViewportProjection,
+} from "./RawVectorAimHelper.js";
+
+/**
+ * ModularBlockEvaluator executes prebuilt, intuitive Control Blocks.
+ * Each gameplay capability (Locomotion, Item Interaction, Throwing, Melee, Laser, Facing)
+ * is represented as a self-contained ControlBlock with its own tailored prebuilt logic.
+ */
+export class ModularBlockEvaluator {
+  private static accumulators: Map<string, number> = new Map();
+  public static activeRawDragBlockId: string | null = null;
+
+  public static getAccumulatorValue(id: string, defaultValue: number = 0.5): number {
+    if (!this.accumulators.has(id)) {
+      this.accumulators.set(id, defaultValue);
+    }
+    return this.accumulators.get(id)!;
+  }
+
+  public static setAccumulatorValue(id: string, value: number): void {
+    this.accumulators.set(id, value);
+  }
+
+  public static evaluateBlocks(
+    rawBlocks: ControlBlock[],
+    execCtx: ControlExecutionContext,
+    input: InputManager
+  ): PlayerInputPacket {
+    const char = execCtx.character;
+    const deviceChannel = execCtx.gamepadStates ? "gamepad" : "keyboardMouse";
+    const ownerPrefabId = char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
+    const blocks = ControlBlockInheritance.resolveBlocks(rawBlocks, deviceChannel, ownerPrefabId);
+    const now = performance.now();
+    const isEditMode = typeof window !== "undefined" && Boolean((window as any).__DEV_PANEL_OPEN);
+
+    const playerId = execCtx.gamepadStates
+      ? `gamepad-${execCtx.gamepadStates.slotIndex}`
+      : (char.playerId || "keyboard");
+    const tokens = InputPressTokenManager.getInstance(playerId);
+    const currentDownKeys = new Set<string>();
+
+    if (!execCtx.gamepadStates) {
+      for (const k of input.getActiveKeys()) currentDownKeys.add(k);
+      if (execCtx.isMouseButtonDown(0)) currentDownKeys.add("MouseLeft");
+      if (execCtx.isMouseButtonDown(1)) currentDownKeys.add("MouseMiddle");
+      if (execCtx.isMouseButtonDown(2)) currentDownKeys.add("MouseRight");
+    } else {
+      // Gamepad button edge registration strictly for this specific controller slot
+      for (let b = 0; b <= 16; b++) {
+        const val = execCtx.gamepadStates.getValue ? execCtx.gamepadStates.getValue(b) : 0;
+        if (execCtx.gamepadStates.isDown(b) || val > 0.15) {
+          const gpCode = ControlSchemaArbiter.formatGamepadButtonIndex(b);
+          currentDownKeys.add(gpCode);
+        }
+      }
+    }
+    tokens.update(currentDownKeys, now);
+
+    const isCodeJustReleased = (c: string): boolean => {
+      if (c.startsWith("Gamepad")) {
+        const btn = ControlSchemaArbiter.parseGamepadButtonCode(c);
+        if (btn >= 0 && execCtx.gamepadStates) {
+          return execCtx.gamepadStates.justReleased(btn);
+        }
+        return false;
+      }
+      if (c.startsWith("Mouse")) {
+        const idx = c === "MouseLeft" ? 0 : c === "MouseMiddle" ? 1 : c === "MouseRight" ? 2 : -1;
+        return idx >= 0 ? execCtx.mouseStates?.justReleased(idx) ?? false : false;
+      }
+      return execCtx.keyStates?.justReleased(c) ?? false;
+    };
+
+    const defaultCleanForIntent = (intent: string): boolean => {
+      if (
+        intent.includes("forward") ||
+        (intent.includes("sprint") && !intent.includes("Toggle")) ||
+        intent.includes("aim") ||
+        intent.includes("consume") ||
+        intent.includes("laser.fire") ||
+        intent.includes("jump") ||
+        intent.includes("flight.ascend") ||
+        intent.includes("flight.descend") ||
+        intent.includes("flight.hold") ||
+        intent.includes("tk.floatHold") ||
+        intent.includes("roll.brake")
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    const isSlotActive = (
+      slot: BlockInputSlot | undefined | null,
+      triggerMode: "down" | "hold" | "up" = "down",
+      defaultRequireClean: boolean = true,
+      blockId: string = "",
+      intent: string = ""
+    ): boolean => {
+      if (!slot || !slot.code) return false;
+      // All gate modifier buttons must be currently down
+      if (slot.gateButtons && slot.gateButtons.length > 0) {
+        const allGatesDown = slot.gateButtons.every((g) => tokens.isDown(g));
+        if (!allGatesDown) return false;
+      }
+
+      const requireClean = slot.requireCleanPress !== undefined
+        ? slot.requireCleanPress
+        : defaultRequireClean;
+
+      // Analog trigger detection (GamepadLT / GamepadRT)
+      const isAnalogTrigger = slot.code === "GamepadLT" || slot.code === "GamepadRT";
+      const analogVal = isAnalogTrigger ? getSlotAnalogValue(slot) : 0;
+      const isAnalogPulled = analogVal > 0.15;
+      const isCodeDown = tokens.isDown(slot.code) || isAnalogPulled;
+
+      // Track analog trigger transition cleanly across all frames
+      let isAnalogJustPulled = false;
+      let isAnalogJustReleased = false;
+      if (isAnalogTrigger) {
+        const prevAnalog = (char as any)[`_prevAnalog_${slot.code}`] ?? 0;
+        (char as any)[`_prevAnalog_${slot.code}`] = analogVal;
+        isAnalogJustPulled = prevAnalog <= 0.15 && isAnalogPulled;
+        isAnalogJustReleased = prevAnalog > 0.15 && !isAnalogPulled;
+      }
+
+      // If the button press was consumed by another module (e.g. pickup claimed LMB),
+      // no other block can hold or trigger on it until physically released!
+      // Modifier, cursor steer, forward drive, or continuous flight/roll hold intents are non-exclusive
+      const isModifierIntent =
+        (intent.includes("cursorSteer") && !intent.includes("Toggle")) ||
+        intent.includes("cursor.hold") ||
+        intent.includes("forwardDrive") ||
+        intent.includes("flight.ascend") ||
+        intent.includes("flight.descend") ||
+        intent.includes("flight.hold") ||
+        intent.includes("tk.floatHold") ||
+        intent.includes("flight.forward") ||
+        intent.includes("roll.brake") ||
+        intent.includes("roll.forward") ||
+        (intent.includes("sprint") && !intent.includes("Toggle"));
+      if (tokens.isConsumed(slot.code) && !isModifierIntent) {
+        if (!tokens.isClaimedBy(slot.code, blockId) || requireClean) {
+          return false;
+        }
+      }
+
+      if (triggerMode === "hold") {
+        return isCodeDown;
+      } else if (triggerMode === "down") {
+        if (!isCodeDown) return false;
+        if (requireClean) {
+          if (isAnalogTrigger && isAnalogJustPulled && !tokens.isConsumed(slot.code)) {
+            return true;
+          }
+          return tokens.canExecute(slot.code, "requireCleanPress", blockId, intent);
+        }
+        return true;
+      } else if (triggerMode === "up") {
+        if (isAnalogTrigger && isAnalogJustReleased) {
+          return true;
+        }
+        if (!isCodeJustReleased(slot.code) && !tokens.wasReleased(slot.code)) return false;
+        if (requireClean) {
+          return tokens.canExecuteRelease(slot.code, "requireCleanPress", blockId, intent);
+        }
+        return true;
+      }
+      return false;
+    };
+
+    const isSlotAnyJustReleased = (slot?: BlockInputSlot | null): boolean => {
+      if (!slot || !slot.code) return false;
+      if (isCodeJustReleased(slot.code) || tokens.wasReleased(slot.code)) return true;
+      if (slot.gateButtons && slot.gateButtons.some((g) => isCodeJustReleased(g) || tokens.wasReleased(g))) return true;
+      return false;
+    };
+
+    const claimSlot = (
+      slot: BlockInputSlot | undefined | null,
+      blockId: string,
+      intent: string,
+      isActionExecution: boolean = true
+    ): void => {
+      if (!slot || !slot.code) return;
+      const requireClean = slot.requireCleanPress !== undefined
+        ? slot.requireCleanPress
+        : defaultCleanForIntent(intent);
+
+      if (requireClean && isActionExecution) {
+        tokens.consume(slot.code, blockId, intent);
+      } else {
+        tokens.claim(slot.code, blockId, intent);
+      }
+
+      if (slot.gateButtons) {
+        for (const g of slot.gateButtons) {
+          tokens.claim(g, blockId, intent);
+        }
+      }
+    };
+
+    const getSlotAnalogValue = (slot?: BlockInputSlot | null): number => {
+      if (!slot || !slot.code) return 0;
+      if (slot.code.startsWith("Gamepad")) {
+        const btn = ControlSchemaArbiter.parseGamepadButtonCode(slot.code);
+        if (btn >= 0) {
+          if (execCtx.gamepadStates?.getValue) {
+            return execCtx.gamepadStates.getValue(btn);
+          }
+          if (execCtx.getGamepadButtonValue) {
+            return execCtx.getGamepadButtonValue(execCtx.gamepadStates?.slotIndex ?? 0, btn);
+          }
+          return execCtx.gamepadStates?.isDown(btn) ? 1.0 : 0.0;
+        }
+        return 0;
+      }
+      if (slot.code.startsWith("Mouse")) {
+        const idx = slot.code === "MouseLeft" ? 0 : slot.code === "MouseMiddle" ? 1 : slot.code === "MouseRight" ? 2 : -1;
+        return (idx >= 0 && execCtx.mouseStates?.isDown(idx)) ? 1.0 : 0.0;
+      }
+      return tokens.isDown(slot.code) ? 1.0 : 0.0;
+    };
+
+    let moveX = 0;
+    let moveY = 0;
+    let isSprinting = false;
+    let isBraking = false;
+    char.isBraking = false;
+    let isJumpHeld = false;
+    let isGrabHeld = false;
+    let isDrop = false;
+    let isThrow = false;
+    let isSwap = false;
+    let isUsingItem = false;
+    let isLaserAiming = false;
+    let isLaserFiring = false;
+    let isMeleeRequested = false;
+    let isTelepunchRequested = false;
+    let isVomitAiming = false;
+    let isVomitRequested = false;
+    let isAimingTrajectory = false;
+    const stickReleaseThrowAimState: { pos: { x: number; y: number } | null } = { pos: null };
+    let isGunAimFiring = false;
+    let gunAimFacingAngle: number | null = null;
+    let activeRawDragThisFrame = false;
+    let isSteerCursorActive = false;
+    let releasedTkTargetId: string | null = null;
+    let releasedGrappleTargetId: string | null = null;
+    let shoveExecuted: { targetId: string; angle: number; charge: number } | null = null;
+    let firedBullet: {
+      bulletId: string;
+      gunObjectId: string;
+      aimX: number;
+      aimY: number;
+      x: number;
+      y: number;
+      z: number;
+      vx: number;
+      vy: number;
+      vz: number;
+      gunFacingAngle?: number;
+    } | null = null;
+    char.isFlightAscendHeld = false;
+    char.isFlightDescendHeld = false;
+    char.flightAltitudeMode = "manual";
+    char.flightCoastHeight = 1.5;
+    char.tkElevationMode = "manualDrag";
+    char.tkFloatHeight = 1.5;
+
+    // Clear initial pickup press lockout as soon as that button is physically released
+    const topPickupCode = (char as any)._pickupPressCode as string | null | undefined;
+    if (topPickupCode && !tokens.isDown(topPickupCode) && getSlotAnalogValue({ code: topPickupCode }) <= 0.05) {
+      (char as any)._pickupPressCode = null;
+    }
+    const activePickupLockCode = (char as any)._pickupPressCode as string | null | undefined;
+
+    const tkControlBlock = blocks.find((blk) => blk.enabled && blk.type === "telekinesis") as TelekinesisControlBlock | undefined;
+    const flightControlBlock = blocks.find((blk) => blk.enabled && blk.type === "flight") as FlightControlBlock | undefined;
+    const rollControlBlock = blocks.find((blk) => blk.enabled && blk.type === "rollMovement") as RollMovementControlBlock | undefined;
+    const cursorControlBlock = blocks.find((blk) => blk.enabled && blk.type === "cursor") as CursorControlBlock | undefined;
+    char.hasFlightControlBlock = Boolean(flightControlBlock);
+    let flightHandledHorizontal = false;
+    let rollHandledHorizontal = false;
+
+    // Telekinetic Object Control Mode (configurable on TelekinesisControlBlock, defaults to Throw chargeTrigger / MouseLeft):
+    // Freezes the floating object at its current world coordinates while held (on a fresh press after grab),
+    // switches the mouse into a virtual reticle anchored from that object to aim throws / shoot direction,
+    // and releases back to the object on trigger release (after throw release evaluation finishes).
+    const itemBlockForTk = blocks.find((blk) => blk.enabled && blk.type === "itemInteraction") as ItemInteractionControlBlock | undefined;
+    const throwBlockForTk = blocks.find((blk) => blk.enabled && blk.type === "throw") as ThrowControlBlock | undefined;
+    const isThrowHoldModeForTk =
+      throwBlockForTk?.mode === "holdAndRelease" ||
+      throwBlockForTk?.mode === "chargeAndRelease" ||
+      throwBlockForTk?.mode === "triggerPullForce";
+    const isThrowAimTriggerModeForTk =
+      throwBlockForTk?.mode === "aimAndFire" ||
+      throwBlockForTk?.mode === "aimWallClear";
+    const fallbackTkObjCtrlSlot: BlockInputSlot | null =
+      (isThrowHoldModeForTk && throwBlockForTk?.chargeTrigger?.code)
+        ? { ...throwBlockForTk.chargeTrigger, requireCleanPress: false }
+        : ((isThrowAimTriggerModeForTk && throwBlockForTk?.aimTrigger?.code)
+          ? { ...throwBlockForTk.aimTrigger, requireCleanPress: false }
+          : (!execCtx.gamepadStates
+            ? { code: "MouseLeft", requireCleanPress: false }
+            : (itemBlockForTk?.fireWeapon?.code
+              ? itemBlockForTk.fireWeapon
+              : { code: "GamepadRT", requireCleanPress: false })));
+    const hasExplicitTkObjCtrl = Boolean(tkControlBlock?.objectControlTrigger?.code);
+    const tkObjCtrlSlot: BlockInputSlot | null = hasExplicitTkObjCtrl
+      ? tkControlBlock!.objectControlTrigger!
+      : fallbackTkObjCtrlSlot;
+    const tkObjCtrlCode = tkObjCtrlSlot?.code ?? null;
+    const tkObjCtrlOwnerId = tkControlBlock?.id || throwBlockForTk?.id || itemBlockForTk?.id || "tk-default";
+    const blockedByInitialPickup = Boolean(activePickupLockCode && tkObjCtrlCode && activePickupLockCode === tkObjCtrlCode);
+
+    const isTkObjectControlTriggerDown = !blockedByInitialPickup && Boolean(
+      tkObjCtrlSlot?.code && (
+        (!hasExplicitTkObjCtrl && !execCtx.gamepadStates && tkObjCtrlCode === "MouseLeft" && tokens.isDown("MouseLeft")) ||
+        isSlotActive(tkObjCtrlSlot, "hold", false, tkObjCtrlOwnerId, "tk.objectControl") ||
+        getSlotAnalogValue(tkObjCtrlSlot) > 0.15
+      )
+    );
+
+    const isTkObjectControlNow = Boolean(
+      char.telekineticTarget &&
+      isTkObjectControlTriggerDown &&
+      !char.heldObject &&
+      !char.grappledTarget
+    );
+    const wasTkObjectControlActive = char.isTelekineticObjectControl;
+
+    const activeCursorVp = execCtx.gamepadStates
+      ? input.getGamepadViewport(execCtx.gamepadStates.slotIndex)
+      : input.keyboardViewport;
+
+    const isPresetPlayerAnchored = (p: StickCursorPreset): boolean =>
+      p.controlMode === "aroundCharacter" ||
+      (p.anchorMode !== undefined ? p.anchorMode === "player" : Boolean(p.followCharacter));
+    const isCursorBlockPlayerAnchored = (cb: CursorControlBlock): boolean =>
+      cb.controlMode === "aroundCharacter" ||
+      (cb.anchorMode !== undefined ? cb.anchorMode === "player" : Boolean(cb.followCharacter));
+
+    const explicitFrozenAnchor = tkControlBlock?.frozenObjectAnchor;
+    const usePlayerAnchorForTkFreeze: boolean = (() => {
+      if (explicitFrozenAnchor === "player") return true;
+      if (explicitFrozenAnchor === "screen") return false;
+      if (execCtx.gamepadStates) {
+        const tkCursorPresets: StickCursorPreset[] =
+          cursorControlBlock?.cursorPresets && cursorControlBlock.cursorPresets.length > 0
+            ? cursorControlBlock.cursorPresets
+            : DEFAULT_STICK_CURSOR_PRESETS;
+        const candidatePresetIds = [
+          tkControlBlock?.objectCursorPresetId,
+          char.telekineticTarget?.gunModule?.enabled
+            ? itemBlockForTk?.gunCursorPresetId
+            : throwBlockForTk?.cursorPresetId,
+          tkControlBlock?.cursorPresetId,
+        ];
+        for (const pid of candidatePresetIds) {
+          if (!pid) continue;
+          const matched = tkCursorPresets.find((p) => p.id === pid);
+          if (matched) return isPresetPlayerAnchored(matched);
+        }
+        if (cursorControlBlock) {
+          return isCursorBlockPlayerAnchored(cursorControlBlock);
+        }
+        return false;
+      }
+      if (cursorControlBlock) {
+        return isCursorBlockPlayerAnchored(cursorControlBlock);
+      }
+      return explicitFrozenAnchor === "inherit" ? false : true;
+    })();
+
+    const initTkScreenAnchor = (center: { x: number; y: number }): void => {
+      char.telekineticFrozenPos = { x: center.x, y: center.y };
+      (char as any)._tkObjectControlCharOffset = {
+        dx: center.x - char.position.x,
+        dy: center.y - char.position.y,
+      };
+      if (activeCursorVp) {
+        const vp = activeCursorVp;
+        (char as any)._tkObjectControlScreenAnchor = {
+          px: center.x * vp.scale + vp.offsetX,
+          py: center.y * vp.scale + vp.offsetY,
+        };
+      } else {
+        (char as any)._tkObjectControlScreenAnchor = null;
+      }
+    };
+
+    const syncTkScreenAnchor = (fallbackPos: { x: number; y: number }): { x: number; y: number; dx: number; dy: number } => {
+      const prevX = char.telekineticFrozenPos?.x ?? fallbackPos.x;
+      const prevY = char.telekineticFrozenPos?.y ?? fallbackPos.y;
+      let nextX = prevX;
+      let nextY = prevY;
+      let screenAnchor = (char as any)._tkObjectControlScreenAnchor as { px: number; py: number } | null | undefined;
+      let charOffset = (char as any)._tkObjectControlCharOffset as { dx: number; dy: number } | null | undefined;
+      if (usePlayerAnchorForTkFreeze || !activeCursorVp) {
+        if (!charOffset) {
+          charOffset = {
+            dx: prevX - char.position.x,
+            dy: prevY - char.position.y,
+          };
+          (char as any)._tkObjectControlCharOffset = charOffset;
+        }
+        nextX = char.position.x + charOffset.dx;
+        nextY = char.position.y + charOffset.dy;
+        if (activeCursorVp) {
+          (char as any)._tkObjectControlScreenAnchor = {
+            px: nextX * activeCursorVp.scale + activeCursorVp.offsetX,
+            py: nextY * activeCursorVp.scale + activeCursorVp.offsetY,
+          };
+        }
+      } else {
+        const vp = activeCursorVp;
+        if (!screenAnchor) {
+          screenAnchor = {
+            px: prevX * vp.scale + vp.offsetX,
+            py: prevY * vp.scale + vp.offsetY,
+          };
+          (char as any)._tkObjectControlScreenAnchor = screenAnchor;
+        }
+        const invScale = 1.0 / Math.max(0.0001, vp.scale);
+        nextX = (screenAnchor.px - vp.offsetX) * invScale;
+        nextY = (screenAnchor.py - vp.offsetY) * invScale;
+        (char as any)._tkObjectControlCharOffset = {
+          dx: nextX - char.position.x,
+          dy: nextY - char.position.y,
+        };
+      }
+      char.telekineticFrozenPos = { x: nextX, y: nextY };
+      return { x: nextX, y: nextY, dx: nextX - prevX, dy: nextY - prevY };
+    };
+
+    if (isTkObjectControlNow && char.telekineticTarget) {
+      if (!char.isTelekineticObjectControl) {
+        const tkMod = char.telekinesisModule;
+        const freezeCenter = {
+          x: char.telekineticTarget.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
+          y: char.telekineticTarget.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
+        };
+        const freezeVisualPos = { x: char.telekineticTarget.position.x, y: char.telekineticTarget.position.y };
+        initTkScreenAnchor(freezeCenter);
+        char.isTelekineticObjectControl = true;
+        if (!execCtx.gamepadStates) {
+          input.beginTelekineticObjectControl(freezeVisualPos);
+        } else {
+          const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+          if (slot) {
+            slot.aimPos = { x: freezeCenter.x, y: freezeCenter.y };
+            input.clampWorldPosToView(slot.aimPos, activeCursorVp, 10, execCtx.arena);
+            input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+            slot.isTkControlActive = true;
+            slot.pinToScreen = false;
+            slot.stickToPlayer = false;
+            if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
+            slot.aimOffset.x = slot.aimPos.x - char.position.x;
+            slot.aimOffset.y = slot.aimPos.y - char.position.y;
+            execCtx.reticleAimPos = { x: slot.aimPos.x, y: slot.aimPos.y };
+            execCtx.mouseAimPos = { x: slot.aimPos.x, y: slot.aimPos.y };
+          }
+        }
+        // Prevent leftover throw state on entry until player initiates charge/throw
+        char.isChargingThrow = false;
+        char.isHoldingThrowRelease = false;
+        char.isAimingWallClear = false;
+        char.isTriggerPullThrowing = false;
+        char.throwChargeStartTime = null;
+        char.throwChargeProgress = 0;
+        (char as any)._throwRequiresFreshPress = false;
+        (char as any)._fireRequiresFreshPress = false;
+        (char as any)._pickupPressCode = null;
+      } else {
+        // Keep the telekinetic hold target locked to the same spot on screen / relative to the camera even as the player moves
+        const synced = syncTkScreenAnchor(char.telekineticTarget.position);
+        if (!execCtx.gamepadStates && (Math.abs(synced.dx) > 1e-9 || Math.abs(synced.dy) > 1e-9)) {
+          input.actualMousePos.x += synced.dx;
+          input.actualMousePos.y += synced.dy;
+          input.clampWorldPosToView(input.actualMousePos, activeCursorVp, 10, execCtx.arena);
+          input.mousePos.x = input.actualMousePos.x;
+          input.mousePos.y = input.actualMousePos.y;
+        } else if (execCtx.gamepadStates && (Math.abs(synced.dx) > 1e-9 || Math.abs(synced.dy) > 1e-9)) {
+          const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+          if (slot) {
+            slot.aimPos.x += synced.dx;
+            slot.aimPos.y += synced.dy;
+            input.clampWorldPosToView(slot.aimPos, activeCursorVp, 10, execCtx.arena);
+            input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+            execCtx.reticleAimPos = { x: slot.aimPos.x, y: slot.aimPos.y };
+            execCtx.mouseAimPos = { x: slot.aimPos.x, y: slot.aimPos.y };
+          }
+        }
+      }
+      isAimingTrajectory = true;
+    }
+
+    // Reticle/Aim target position (works seamlessly for mouse, virtual object-control mouse, and gamepad reticle)
+    const baseAim = (!execCtx.gamepadStates && (isTkObjectControlNow || wasTkObjectControlActive))
+      ? { x: input.actualMousePos.x, y: input.actualMousePos.y }
+      : (execCtx.reticleAimPos || execCtx.mouseAimPos || input.actualMousePos || { x: char.position.x + 1, y: char.position.y });
+    const targetAimPos = { x: baseAim.x, y: baseAim.y };
+
+    const rollInheritsWalk = Boolean(char.locomotionMode === "roll" && rollControlBlock?.mode === "inheritLocomotion");
+    const walkBlockForPreEval = blocks.find((blk) => blk.enabled && (blk.type === "walkSprint" || blk.type === "locomotion")) as WalkSprintControlBlock | undefined;
+
+    // Pre-evaluate locomotion cursor mode states (roll stance only reads walkSprint when rollMovement explicitly inherits it)
+    const locoBlock = (
+      char.locomotionMode === "roll"
+        ? (rollInheritsWalk ? walkBlockForPreEval : rollControlBlock)
+        : walkBlockForPreEval
+    ) as (WalkSprintControlBlock | RollMovementControlBlock) | undefined;
+    if (locoBlock) {
+      if (locoBlock.mode === "analogStick" || (locoBlock.mode === "wasd" && !execCtx.gamepadStates)) {
+        isSteerCursorActive = false;
+        char.isSteeringCursor = false;
+      } else {
+        const isToggleMode = locoBlock.cursorSteerMode === "toggleButton";
+        if (isToggleMode && locoBlock.cursorSteerTrigger) {
+          const cursorSteerToggleSlot: BlockInputSlot = { ...locoBlock.cursorSteerTrigger, requireCleanPress: true };
+          if (isSlotActive(cursorSteerToggleSlot, "down", true, locoBlock.id, "locomotion.cursorSteerToggle")) {
+            (char as any)._locoCursorSteerToggled = !Boolean((char as any)._locoCursorSteerToggled);
+            claimSlot(cursorSteerToggleSlot, locoBlock.id, "locomotion.cursorSteerToggle", true);
+          }
+        }
+
+        const isHoldMode = locoBlock.cursorSteerMode === "whenHoldingButton";
+        const isHoldActive = isHoldMode && isSlotActive(locoBlock.cursorSteerTrigger, "hold", false, locoBlock.id, "locomotion.cursorSteer");
+
+        const isDriveButtonMode = locoBlock.mode === "stickDirectionDriveButton";
+        const isSameTrigger = Boolean(
+          locoBlock.forwardTrigger?.code &&
+          locoBlock.cursorSteerTrigger?.code &&
+          locoBlock.forwardTrigger.code === locoBlock.cursorSteerTrigger.code
+        );
+
+        // In analogStick or wasd mode, forwardTrigger does not drive locomotion
+        const fwdActive = isDriveButtonMode
+          ? isSlotActive(locoBlock.forwardTrigger, "hold", false, locoBlock.id, "locomotion.forwardDrive")
+          : false;
+
+        const gpLeftStick = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(0, "LeftStick");
+        const stickMag = gpLeftStick ? Math.hypot(gpLeftStick.x, gpLeftStick.y) : 0;
+        const isPushingStick = stickMag > 0.08;
+
+        if (isHoldActive) {
+          // Holding cursor steer modifier button directly engages cursor mode!
+          isSteerCursorActive = true;
+        } else if (isToggleMode && Boolean((char as any)._locoCursorSteerToggled)) {
+          if (locoBlock.rawDirectionWhileWalking && isDriveButtonMode && fwdActive && isPushingStick && !isSameTrigger) {
+            isSteerCursorActive = false;
+          } else {
+            isSteerCursorActive = true;
+          }
+        } else if (locoBlock.cursorSteerMode === "cursorWhenIdle") {
+          const isLocomoting = isDriveButtonMode ? (fwdActive && isPushingStick) : isPushingStick;
+          isSteerCursorActive = !isLocomoting;
+        } else if (locoBlock.cursorSteerMode === "whenAiming") {
+          isSteerCursorActive = isAimingTrajectory;
+        } else {
+          isSteerCursorActive = false;
+        }
+
+        char.isSteeringCursor = isSteerCursorActive;
+      }
+    }
+
+    // Pre-evaluate laser aiming & firing state for modal arbitration (LASER > CONSUME > THROW > PICKUP)
+    // Suppressed while in Telekinetic Object Control Mode (Alt-hold) so Alt aims the floated object cleanly.
+    const hasLaserCapability = !isTkObjectControlNow && Boolean(char.laserModule && char.laserModule.enabled);
+    const laserBlock = hasLaserCapability
+      ? (blocks.find((blk) => blk.enabled && blk.type === "laser") as LaserControlBlock | undefined)
+      : undefined;
+
+    if (laserBlock) {
+      if (laserBlock.aimTrigger?.code && isSlotActive(laserBlock.aimTrigger, "hold", false, laserBlock.id, "laser.aim")) {
+        isLaserAiming = true;
+      }
+      if (isLaserAiming) {
+        if (laserBlock.fireTrigger?.autoFireWhenAiming) {
+          isLaserFiring = true;
+        } else if (isSlotActive(laserBlock.fireTrigger, "hold", false, laserBlock.id, "laser.fire")) {
+          isLaserFiring = true;
+        }
+      }
+    }
+
+    // Pre-evaluate Throw Up (vomit) aiming & charging state for modal arbitration (LASER / VOMIT > CONSUME > THROW > PICKUP)
+    const hasVomitCapability = !isTkObjectControlNow && Boolean(char.vomitModule && char.vomitModule.enabled);
+    const vomitBlock = hasVomitCapability
+      ? (blocks.find((blk) => blk.enabled && blk.type === "vomit") as VomitControlBlock | undefined)
+      : undefined;
+    const throwBlockForPreEval = blocks.find((blk) => blk.enabled && blk.type === "throw") as ThrowControlBlock | undefined;
+    const heldGunForPreEval = char.heldObject?.gunModule?.enabled
+      ? char.heldObject
+      : (isTkObjectControlNow && char.telekineticTarget?.gunModule?.enabled ? char.telekineticTarget : null);
+    const isGunThrowOverrideHeldPreEval = Boolean(
+      heldGunForPreEval &&
+      throwBlockForPreEval?.throwOverrideTrigger?.code &&
+      (isSlotActive(throwBlockForPreEval.throwOverrideTrigger, "hold", false, throwBlockForPreEval.id, "check") ||
+        isSlotActive(throwBlockForPreEval.throwOverrideTrigger, "down", false, throwBlockForPreEval.id, "check") ||
+        getSlotAnalogValue(throwBlockForPreEval.throwOverrideTrigger) > 0.15)
+    );
+    const suppressVomitAimForGunThrowOverride = Boolean(
+      isGunThrowOverrideHeldPreEval &&
+      vomitBlock?.aimTrigger?.code &&
+      vomitBlock.aimTrigger.code === throwBlockForPreEval?.throwOverrideTrigger?.code
+    );
+
+    if (vomitBlock) {
+      const vMode = vomitBlock.mode || "holdAndRelease";
+      const isAimTriggerHeld = !suppressVomitAimForGunThrowOverride && Boolean(
+        vomitBlock.aimTrigger?.code &&
+        isSlotActive(vomitBlock.aimTrigger, "hold", false, vomitBlock.id, "vomit.aim")
+      );
+      const isGateButtonsHeld = Boolean(
+        vomitBlock.chargeTrigger?.gateButtons?.length &&
+        vomitBlock.chargeTrigger.gateButtons.every((g) => tokens.isDown(g))
+      ) || Boolean(
+        vomitBlock.fireTrigger?.gateButtons?.length &&
+        vomitBlock.fireTrigger.gateButtons.every((g) => tokens.isDown(g))
+      ) || Boolean(
+        vomitBlock.aimTrigger?.gateButtons?.length &&
+        vomitBlock.aimTrigger.gateButtons.every((g) => tokens.isDown(g))
+      );
+
+      const isChargeSlotHeld = Boolean(
+        (vMode === "chargeAndRelease" || vMode === "holdAndRelease") &&
+        isSlotActive(vomitBlock.chargeTrigger, "hold", false, vomitBlock.id, "vomit.charge")
+      );
+      const isTriggerPullActive = Boolean(
+        vMode === "triggerPullForce" &&
+        getSlotAnalogValue(vomitBlock.chargeTrigger) > 0.05
+      );
+
+      if (
+        isAimTriggerHeld ||
+        isGateButtonsHeld ||
+        isChargeSlotHeld ||
+        isTriggerPullActive ||
+        Boolean((char as any).isChargingVomit) ||
+        Boolean((char as any).isHoldingVomitRelease) ||
+        Boolean((char as any).isAimingVomitWallClear) ||
+        Boolean((char as any).isTriggerPullVomiting)
+      ) {
+        isVomitAiming = true;
+      }
+    }
+
+    // Telekinetic Elevation Movement Mode (configurable on TelekinesisControlBlock, defaults to MouseRight / GamepadLT):
+    // Locks horizontal X/Y movement of the floating object at its current oscillation center and lets vertical drag
+    // (or gamepad right stick Y) freely raise or lower the target's Z elevation without wall auto-climbing.
+    const tkElevMode = tkControlBlock?.elevationMode || "manualDrag";
+    const tkFloatActivationMode = tkControlBlock?.floatActivationMode || "toggle";
+    const tkFloatHeight = Math.max(0.1, Number.isFinite(tkControlBlock?.floatHeight) ? Number(tkControlBlock!.floatHeight) : 1.5);
+    char.tkElevationMode = tkElevMode;
+    char.tkFloatHeight = tkFloatHeight;
+
+    const tkElevCtrlSlot = tkControlBlock
+      ? tkControlBlock.elevationControlTrigger
+      : (!execCtx.gamepadStates ? { code: "MouseRight", requireCleanPress: false } : null);
+    const tkElevCtrlCode = tkElevCtrlSlot?.code ?? null;
+
+    if (
+      tkElevMode === "fixedSurfaceOffset" &&
+      char.telekineticTarget &&
+      char.telekinesisModule &&
+      !char.heldObject &&
+      !char.grappledTarget &&
+      !isLaserAiming &&
+      !isLaserFiring &&
+      !isVomitAiming
+    ) {
+      const tkMod = char.telekinesisModule;
+      const tkObj = char.telekineticTarget;
+      const dropTkToGrounded = () => {
+        const wasGrounded = tkMod.isGroundedHold;
+        tkMod.isGroundedHold = true;
+        tkMod.groundedLiftAccum = 0;
+        tkMod.waveRamp = 0;
+        if (!wasGrounded) {
+          tkObj.velocity.x -= tkMod.appliedWaveVx;
+          tkObj.velocity.y -= tkMod.appliedWaveVy;
+          if (tkObj.hasVerticalVelocity) {
+            tkObj.verticalVelocity -= tkMod.appliedWaveVz;
+          }
+          tkMod.appliedWaveOffsetX = 0;
+          tkMod.appliedWaveOffsetY = 0;
+          tkMod.appliedWaveOffsetZ = 0;
+          tkMod.appliedWaveVx = 0;
+          tkMod.appliedWaveVy = 0;
+          tkMod.appliedWaveVz = 0;
+        }
+      };
+
+      if (tkElevCtrlCode && tkControlBlock && tkElevCtrlSlot) {
+        if (tkFloatActivationMode === "hold") {
+          const isFloatHeld = isSlotActive(tkElevCtrlSlot, "hold", false, tkControlBlock.id, "tk.floatHold");
+          if (isFloatHeld) {
+            tkMod.isGroundedHold = false;
+            tkMod.groundedLiftAccum = 0;
+            claimSlot(tkElevCtrlSlot, tkControlBlock.id, "tk.floatHold", false);
+          } else if (!tkMod.isGroundedHold) {
+            dropTkToGrounded();
+          }
+        } else {
+          const tkFloatToggleSlot: BlockInputSlot = { ...tkElevCtrlSlot, requireCleanPress: true };
+          if (isSlotActive(tkFloatToggleSlot, "down", true, tkControlBlock.id, "tk.floatToggle")) {
+            if (tkMod.isGroundedHold) {
+              tkMod.isGroundedHold = false;
+              tkMod.groundedLiftAccum = 0;
+            } else {
+              dropTkToGrounded();
+            }
+            claimSlot(tkFloatToggleSlot, tkControlBlock.id, "tk.floatToggle", true);
+          }
+        }
+      }
+    }
+
+    const isTkElevationControlNow =
+      tkElevMode !== "fixedSurfaceOffset" &&
+      !isTkObjectControlNow &&
+      !isLaserAiming &&
+      !isLaserFiring &&
+      !isVomitAiming &&
+      Boolean(
+        char.telekineticTarget &&
+        !char.heldObject &&
+        !char.grappledTarget &&
+        tkElevCtrlCode &&
+        (tkControlBlock
+          ? isSlotActive(tkElevCtrlSlot, "hold", false, tkControlBlock.id, "tk.elevationControl")
+          : (!execCtx.gamepadStates && tokens.isDown("MouseRight")))
+      );
+    const wasTkElevationControlActive = char.isTelekineticElevationControl;
+
+    if (isTkElevationControlNow && char.telekineticTarget) {
+      const tkMod = char.telekinesisModule;
+      if (!char.isTelekineticElevationControl) {
+        const freezeCenter = {
+          x: char.telekineticTarget.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
+          y: char.telekineticTarget.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
+        };
+        initTkScreenAnchor(freezeCenter);
+        char.isTelekineticElevationControl = true;
+        if (tkMod) {
+          tkMod.groundedLiftAccum = 0;
+          if (!tkMod.isGroundedHold) {
+            const curObjMeanZ = Math.max(0, char.telekineticTarget.position.z - (tkMod.appliedWaveOffsetZ ?? 0));
+            if (tkMod.targetHoldZ === null || tkMod.targetHoldZ === undefined) {
+              tkMod.targetHoldZ = curObjMeanZ;
+            } else if (tkMod.targetHoldZ > curObjMeanZ + 0.35) {
+              tkMod.targetHoldZ = curObjMeanZ;
+            }
+          }
+        }
+        if (!execCtx.gamepadStates) {
+          input.recordedMousePos = { x: freezeCenter.x, y: freezeCenter.y };
+          input.mousePos.x = freezeCenter.x;
+          input.mousePos.y = freezeCenter.y;
+          input.actualMousePos.x = freezeCenter.x;
+          input.actualMousePos.y = freezeCenter.y;
+          targetAimPos.x = freezeCenter.x;
+          targetAimPos.y = freezeCenter.y;
+        } else {
+          const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+          if (slot) {
+            slot.aimPos = { x: freezeCenter.x, y: freezeCenter.y };
+            input.clampWorldPosToView(slot.aimPos, activeCursorVp, 10, execCtx.arena);
+            input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+            slot.pinToScreen = false;
+            slot.stickToPlayer = false;
+            targetAimPos.x = slot.aimPos.x;
+            targetAimPos.y = slot.aimPos.y;
+          }
+        }
+      } else {
+        // Keep the telekinetic hold target anchored relative to player or screen according to cursor/telekinesis anchor mode
+        const synced = syncTkScreenAnchor(char.telekineticTarget.position);
+        if (!execCtx.gamepadStates) {
+          input.recordedMousePos = { x: synced.x, y: synced.y };
+          if (input.lockedAimPos) {
+            input.lockedAimPos = { x: synced.x, y: synced.y };
+          }
+          input.syncClientPosFromWorldPos(synced);
+          input.mousePos.x = synced.x;
+          input.mousePos.y = synced.y;
+          input.actualMousePos.x = synced.x;
+          input.actualMousePos.y = synced.y;
+          targetAimPos.x = synced.x;
+          targetAimPos.y = synced.y;
+        } else {
+          const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+          if (slot) {
+            slot.aimPos = { x: synced.x, y: synced.y };
+            input.clampWorldPosToView(slot.aimPos, activeCursorVp, 10, execCtx.arena);
+            input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+            slot.pinToScreen = false;
+            slot.stickToPlayer = false;
+            targetAimPos.x = slot.aimPos.x;
+            targetAimPos.y = slot.aimPos.y;
+          }
+        }
+      }
+      if (tkElevCtrlSlot && tkControlBlock) {
+        claimSlot(tkElevCtrlSlot, tkControlBlock.id, "tk.elevationControl", false);
+      }
+
+      const engageGroundedHold = (
+        mod: NonNullable<typeof char.telekinesisModule>,
+        tkObj: NonNullable<typeof char.telekineticTarget>,
+        groundFloorZ: number
+      ) => {
+        const wasGrounded = mod.isGroundedHold;
+        mod.isGroundedHold = true;
+        mod.targetHoldZ = groundFloorZ;
+        mod.groundedLiftAccum = 0;
+        mod.waveRamp = 0;
+        if (!wasGrounded) {
+          tkObj.velocity.x -= mod.appliedWaveVx;
+          tkObj.velocity.y -= mod.appliedWaveVy;
+          if (tkObj.hasVerticalVelocity) {
+            tkObj.verticalVelocity -= mod.appliedWaveVz;
+          }
+          mod.appliedWaveOffsetX = 0;
+          mod.appliedWaveOffsetY = 0;
+          mod.appliedWaveOffsetZ = 0;
+          mod.appliedWaveVx = 0;
+          mod.appliedWaveVy = 0;
+          mod.appliedWaveVz = 0;
+
+          const groundedPos = { x: tkObj.position.x, y: tkObj.position.y };
+          initTkScreenAnchor(groundedPos);
+          targetAimPos.x = groundedPos.x;
+          targetAimPos.y = groundedPos.y;
+          if (!execCtx.gamepadStates) {
+            input.recordedMousePos = { x: groundedPos.x, y: groundedPos.y };
+            if (input.lockedAimPos) {
+              input.lockedAimPos = { x: groundedPos.x, y: groundedPos.y };
+            }
+            input.mousePos.x = groundedPos.x;
+            input.mousePos.y = groundedPos.y;
+            input.actualMousePos.x = groundedPos.x;
+            input.actualMousePos.y = groundedPos.y;
+            input.syncClientPosFromWorldPos(groundedPos);
+          }
+        }
+      };
+
+      const applyElevationDelta = (
+        mod: NonNullable<typeof char.telekinesisModule>,
+        tkObj: NonNullable<typeof char.telekineticTarget>,
+        dz: number
+      ) => {
+        const checkX = char.telekineticFrozenPos?.x ?? (tkObj.position.x - mod.appliedWaveOffsetX);
+        const checkY = char.telekineticFrozenPos?.y ?? (tkObj.position.y - mod.appliedWaveOffsetY);
+        const wallAtTarget = execCtx.arena?.getWallAt(checkX, checkY);
+        const curObjMeanZ = Math.max(0, tkObj.position.z - mod.appliedWaveOffsetZ);
+        const wallTopFloor = (wallAtTarget && curObjMeanZ >= wallAtTarget.wallHeight - 0.05)
+          ? wallAtTarget.wallHeight
+          : 0;
+        const groundFloorZ = Math.max(0, tkObj.supportingSurfaceHeight ?? 0, wallTopFloor);
+        const curMeanZ = mod.isGroundedHold
+          ? groundFloorZ
+          : (mod.targetHoldZ ?? Math.max(groundFloorZ, tkObj.position.z - mod.appliedWaveOffsetZ));
+        const maxZ = char.position.z + Math.max(1.5, mod.getTelekinesisReach(char.properties) * 0.92);
+        const rawNextZ = curMeanZ + dz;
+
+        if (mod.isGroundedHold) {
+          if (dz <= 0) {
+            mod.groundedLiftAccum = 0;
+            mod.targetHoldZ = groundFloorZ;
+          } else {
+            mod.groundedLiftAccum += dz;
+            if (mod.groundedLiftAccum >= 0.22) {
+              mod.isGroundedHold = false;
+              mod.targetHoldZ = Math.max(groundFloorZ + 0.08, Math.min(maxZ, groundFloorZ + mod.groundedLiftAccum));
+              mod.groundedLiftAccum = 0;
+            } else {
+              mod.targetHoldZ = groundFloorZ;
+            }
+          }
+        } else {
+          mod.groundedLiftAccum = 0;
+          if (dz < 0 && (rawNextZ <= groundFloorZ + 0.06 || tkObj.position.z <= groundFloorZ + 0.025)) {
+            engageGroundedHold(mod, tkObj, groundFloorZ);
+          } else {
+            const clampedZ = Math.max(groundFloorZ, Math.min(maxZ, rawNextZ));
+            if (clampedZ <= groundFloorZ + 0.01) {
+              engageGroundedHold(mod, tkObj, groundFloorZ);
+            } else {
+              mod.targetHoldZ = clampedZ;
+            }
+          }
+        }
+      };
+
+      if (!execCtx.gamepadStates) {
+        activeRawDragThisFrame = true;
+        ModularBlockEvaluator.activeRawDragBlockId = tkControlBlock?.id || "block-kestrel-tk";
+        input.beginRawDrag((_dx, dy) => {
+          const mod = char.telekinesisModule;
+          const tkObj = char.telekineticTarget;
+          if (!mod || !tkObj) return;
+          const ppu = Math.max(10, input.pixelsPerUnit || 48);
+          const hoverScale = Math.max(0.25, execCtx.arena?.visualAltitudeScale ?? 0.5);
+          const dzPerPx = 1.0 / (ppu * hoverScale);
+          applyElevationDelta(mod, tkObj, -dy * dzPerPx);
+        });
+      } else if (tkMod) {
+        const gpRightStick = (execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick");
+        const ry = gpRightStick?.y ?? 0;
+        if (Math.abs(ry) > 0.12) {
+          applyElevationDelta(tkMod, char.telekineticTarget, -ry * 7.5 * execCtx.dt);
+        }
+      }
+    }
+
+    // Determine if any aiming/throwing/laser/vomit/telekinesis state is active this frame
+    const throwControlBlock = blocks.find((blk) => blk.enabled && blk.type === "throw") as ThrowControlBlock | undefined;
+    const isHoldingGunWithoutThrowOverride = Boolean(
+      ((char.heldObject?.gunModule && char.heldObject.gunModule.enabled) ||
+        (isTkObjectControlNow && char.telekineticTarget?.gunModule && char.telekineticTarget.gunModule.enabled)) &&
+      !isGunThrowOverrideHeldPreEval
+    );
+    const isThrowSlotAimingNow = Boolean(
+      throwControlBlock &&
+      !isHoldingGunWithoutThrowOverride &&
+      (char.heldObject || isTkObjectControlNow || char.grappledTarget) &&
+      (
+        (throwControlBlock.mode === "chargeAndRelease" && isSlotActive(throwControlBlock.chargeTrigger, "hold", false, throwControlBlock.id, "check")) ||
+        (throwControlBlock.mode === "holdAndRelease" && isSlotActive(throwControlBlock.chargeTrigger, "hold", false, throwControlBlock.id, "check")) ||
+        (throwControlBlock.mode === "aimAndFire" && isSlotActive(throwControlBlock.aimTrigger, "hold", false, throwControlBlock.id, "check")) ||
+        (throwControlBlock.mode === "aimWallClear" && isSlotActive(throwControlBlock.aimTrigger, "hold", false, throwControlBlock.id, "check")) ||
+        (throwControlBlock.mode === "triggerPullForce" && getSlotAnalogValue(throwControlBlock.chargeTrigger) > 0.05)
+      )
+    );
+    const isAnyAbilityAiming = Boolean(
+      isAimingTrajectory ||
+      isLaserAiming ||
+      isLaserFiring ||
+      isVomitAiming ||
+      isTkObjectControlNow ||
+      char.isChargingThrow ||
+      char.isHoldingThrowRelease ||
+      char.isAimingWallClear ||
+      char.isTriggerPullThrowing ||
+      char.isChargingShove ||
+      char.isAimingTrajectory ||
+      isThrowSlotAimingNow
+    );
+    if (locoBlock && locoBlock.mode !== "analogStick" && locoBlock.cursorSteerMode === "whenAiming" && isAnyAbilityAiming) {
+      isSteerCursorActive = true;
+      char.isSteeringCursor = true;
+    }
+
+    // Resolve controller manual aim mode (Raw Vector vs Cursor) and per-module contextual overrides
+    const grappleBlockForMode = blocks.find((blk) => blk.enabled && blk.type === "grapple") as GrappleControlBlock | undefined;
+    const meleeBlockForMode = blocks.find((blk) => blk.enabled && blk.type === "melee") as MeleeControlBlock | undefined;
+    const telepunchBlockForMode = blocks.find((blk) => blk.enabled && blk.type === "telepunch") as TelepunchControlBlock | undefined;
+    const facingBlockForMode = blocks.find((blk) => blk.enabled && blk.type === "facing") as FacingControlBlock | undefined;
+
+    const rawDefaultAimMode: ControllerAimInputMode = cursorControlBlock?.defaultAimMode ?? "rawVector";
+    let manualAimMode: ControllerAimInputMode = (char as any)._manualAimInputMode ?? rawDefaultAimMode;
+    const gpModeToggleSlot = cursorControlBlock
+      ? (cursorControlBlock.modeToggleTrigger !== undefined
+        ? cursorControlBlock.modeToggleTrigger
+        : { code: "GamepadRS", requireCleanPress: true })
+      : null;
+    if (execCtx.gamepadStates && cursorControlBlock && cursorControlBlock.enabled && gpModeToggleSlot?.code) {
+      const toggleSlot: BlockInputSlot = { ...gpModeToggleSlot, requireCleanPress: true };
+      if (isSlotActive(toggleSlot, "down", true, cursorControlBlock.id, "cursor.modeToggle")) {
+        manualAimMode = manualAimMode === "rawVector" ? "cursor" : "rawVector";
+        (char as any)._manualAimInputMode = manualAimMode;
+        claimSlot(toggleSlot, cursorControlBlock.id, "cursor.modeToggle", true);
+      }
+    } else if (execCtx.gamepadStates && !(char as any)._manualAimInputMode) {
+      (char as any)._manualAimInputMode = manualAimMode;
+    }
+
+    const activeGunObjPreEval =
+      (char.heldObject?.gunModule && char.heldObject.gunModule.enabled ? char.heldObject : null) ||
+      (char.telekineticTarget?.gunModule && char.telekineticTarget.gunModule.enabled ? char.telekineticTarget : null);
+    const isFireWeaponDownPreEval = Boolean(
+      activeGunObjPreEval &&
+      !isTkElevationControlNow &&
+      !isGunThrowOverrideHeldPreEval &&
+      !isLaserAiming &&
+      !isLaserFiring &&
+      !isVomitAiming &&
+      itemBlockForTk?.fireWeapon?.code &&
+      (isSlotActive(itemBlockForTk.fireWeapon, "hold", false, itemBlockForTk.id, "check") ||
+        isSlotActive(itemBlockForTk.fireWeapon, "down", false, itemBlockForTk.id, "check"))
+    );
+    const isTkGunControlPreEval = Boolean(
+      activeGunObjPreEval &&
+      activeGunObjPreEval === char.telekineticTarget &&
+      !isGunThrowOverrideHeldPreEval &&
+      (isTkObjectControlNow || isFireWeaponDownPreEval)
+    );
+    const isMeleePreEval = Boolean(
+      meleeBlockForMode &&
+      !isLaserAiming &&
+      !isLaserFiring &&
+      !isVomitAiming &&
+      isSlotActive(meleeBlockForMode.punch, "down", false, meleeBlockForMode.id, "check")
+    );
+    const isTelepunchPreEval = Boolean(
+      telepunchBlockForMode &&
+      char.telepunchModule?.enabled &&
+      !char.telepunchModule.isBlockedByHeldItem(char) &&
+      !isLaserAiming &&
+      !isLaserFiring &&
+      !isVomitAiming &&
+      isSlotActive(telepunchBlockForMode.trigger ?? (execCtx.gamepadStates ? { code: "GamepadB" } : { code: "KeyF" }), "down", false, telepunchBlockForMode.id, "check")
+    );
+    const isTkHoldingObjNow = Boolean(char.telekineticTarget && !char.heldObject && !char.grappledTarget);
+    const isHoldingGunForAimPreEval = Boolean(
+      char.heldObject?.gunModule &&
+      char.heldObject.gunModule.enabled &&
+      !isGunThrowOverrideHeldPreEval
+    );
+    const isThrowOrShoveActivePreEval = Boolean(
+      isThrowSlotAimingNow ||
+      char.isChargingThrow ||
+      char.isHoldingThrowRelease ||
+      char.isAimingWallClear ||
+      char.isTriggerPullThrowing ||
+      char.isChargingShove ||
+      isTkObjectControlNow
+    );
+    const isTkAimingNowPreEval = Boolean(
+      isTkHoldingObjNow &&
+      (isTkObjectControlNow || isTkGunControlPreEval || isThrowOrShoveActivePreEval)
+    );
+
+    let activeModeOverride: ControllerAimModeOverride = "inherit";
+    let activeCursorPresetId: string | undefined;
+    let activeRawVectorPresetId: string | undefined;
+    if (execCtx.gamepadStates) {
+      if (isLaserAiming || isLaserFiring) {
+        activeModeOverride = laserBlock?.aimInputModeOverride ?? "inherit";
+        activeCursorPresetId = laserBlock?.cursorPresetId;
+        activeRawVectorPresetId = laserBlock?.rawVectorPresetId;
+      } else if (
+        isVomitAiming ||
+        char.isVomitAiming ||
+        Boolean((char as any).isChargingVomit) ||
+        Boolean((char as any).isHoldingVomitRelease) ||
+        Boolean((char as any).isAimingVomitWallClear) ||
+        Boolean((char as any).isTriggerPullVomiting)
+      ) {
+        activeModeOverride = vomitBlock?.aimInputModeOverride ?? "inherit";
+        activeCursorPresetId = vomitBlock?.cursorPresetId;
+        activeRawVectorPresetId = vomitBlock?.rawVectorPresetId;
+      } else if (isTkAimingNowPreEval) {
+        const tkObjOverride = tkControlBlock?.objectAimModeOverride ?? "inherit";
+        if (tkObjOverride !== "inherit") {
+          activeModeOverride = tkObjOverride;
+        } else if (isTkGunControlPreEval) {
+          activeModeOverride = itemBlockForTk?.gunAimInputModeOverride ?? "inherit";
+        } else {
+          activeModeOverride = throwBlockForPreEval?.aimInputModeOverride ?? "inherit";
+        }
+        activeCursorPresetId = tkControlBlock?.objectCursorPresetId
+          || (isTkGunControlPreEval ? itemBlockForTk?.gunCursorPresetId : throwBlockForPreEval?.cursorPresetId);
+        activeRawVectorPresetId = tkControlBlock?.objectRawVectorPresetId
+          || (isTkGunControlPreEval ? itemBlockForTk?.gunRawVectorPresetId : throwBlockForPreEval?.rawVectorPresetId);
+      } else if (isTkHoldingObjNow) {
+        activeModeOverride = tkControlBlock?.aimInputModeOverride ?? "cursor";
+        activeCursorPresetId = tkControlBlock?.cursorPresetId;
+        activeRawVectorPresetId = tkControlBlock?.rawVectorPresetId;
+      } else if (isThrowOrShoveActivePreEval) {
+        if (char.isChargingShove) {
+          activeModeOverride = grappleBlockForMode?.aimInputModeOverride ?? throwBlockForPreEval?.aimInputModeOverride ?? "inherit";
+          activeCursorPresetId = grappleBlockForMode?.cursorPresetId || throwBlockForPreEval?.cursorPresetId;
+          activeRawVectorPresetId = grappleBlockForMode?.rawVectorPresetId || throwBlockForPreEval?.rawVectorPresetId;
+        } else {
+          activeModeOverride = throwBlockForPreEval?.aimInputModeOverride ?? "inherit";
+          activeCursorPresetId = throwBlockForPreEval?.cursorPresetId;
+          activeRawVectorPresetId = throwBlockForPreEval?.rawVectorPresetId;
+        }
+      } else if ((isFireWeaponDownPreEval && activeGunObjPreEval) || (isHoldingGunForAimPreEval && !isMeleePreEval)) {
+        activeModeOverride = itemBlockForTk?.gunAimInputModeOverride ?? "inherit";
+        activeCursorPresetId = itemBlockForTk?.gunCursorPresetId;
+        activeRawVectorPresetId = itemBlockForTk?.gunRawVectorPresetId;
+      } else if (isMeleePreEval) {
+        activeModeOverride = meleeBlockForMode?.aimInputModeOverride ?? "inherit";
+        activeCursorPresetId = meleeBlockForMode?.cursorPresetId;
+        activeRawVectorPresetId = meleeBlockForMode?.rawVectorPresetId;
+      } else if (isTelepunchPreEval) {
+        activeModeOverride = telepunchBlockForMode?.aimInputModeOverride ?? "inherit";
+        activeCursorPresetId = telepunchBlockForMode?.cursorPresetId;
+        activeRawVectorPresetId = telepunchBlockForMode?.rawVectorPresetId;
+      } else {
+        const itemOv = itemBlockForTk?.aimInputModeOverride ?? "inherit";
+        activeModeOverride = itemOv !== "inherit" ? itemOv : (facingBlockForMode?.aimInputModeOverride ?? "inherit");
+        activeCursorPresetId = itemBlockForTk?.cursorPresetId || facingBlockForMode?.cursorPresetId;
+        activeRawVectorPresetId = itemBlockForTk?.rawVectorPresetId || facingBlockForMode?.rawVectorPresetId;
+      }
+    }
+
+    const cursorPresetPool: StickCursorPreset[] =
+      cursorControlBlock?.cursorPresets && cursorControlBlock.cursorPresets.length > 0
+        ? cursorControlBlock.cursorPresets
+        : DEFAULT_STICK_CURSOR_PRESETS;
+    const rawPresetPool: RawVectorPreset[] =
+      cursorControlBlock?.rawVectorPresets && cursorControlBlock.rawVectorPresets.length > 0
+        ? cursorControlBlock.rawVectorPresets
+        : DEFAULT_RAW_VECTOR_PRESETS;
+    const activeCursorPreset = activeCursorPresetId
+      ? cursorPresetPool.find((p) => p.id === activeCursorPresetId)
+      : undefined;
+    const activeRawVectorPreset = activeRawVectorPresetId
+      ? rawPresetPool.find((p) => p.id === activeRawVectorPresetId)
+      : undefined;
+
+    const effectiveAimMode: ControllerAimInputMode = execCtx.gamepadStates
+      ? (activeModeOverride !== "inherit" ? activeModeOverride : (isSteerCursorActive ? "cursor" : manualAimMode))
+      : "cursor";
+    const isStickReleaseThrowModeActive = Boolean(
+      execCtx.gamepadStates &&
+      effectiveAimMode === "rawVector" &&
+      throwBlockForPreEval?.rawVectorReleaseTrigger === "stickRelease"
+    );
+
+    (char as any).manualAimInputMode = manualAimMode;
+    (char as any).effectiveAimInputMode = effectiveAimMode;
+    char.isCursorModeActive = effectiveAimMode === "cursor" || isSteerCursorActive;
+
+    const prevEffectiveAimMode = (char as any)._prevEffectiveAimMode as ControllerAimInputMode | undefined;
+    if (!execCtx.gamepadStates || effectiveAimMode !== "cursor") {
+      (char as any)._cursorAwaitingStickRecenter = false;
+    } else if (prevEffectiveAimMode === "rawVector") {
+      const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+      const stickVecSwitch = cursorControlBlock?.stick === "leftStick"
+        ? ((execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick"))
+        : ((execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick"));
+      const sMagSwitch = stickVecSwitch ? Math.hypot(stickVecSwitch.x, stickVecSwitch.y) : 0;
+      const requireRecenter = cursorControlBlock ? cursorControlBlock.requireStickRecenterOnCursorSwitch !== false : true;
+      const recenterThresh = Math.max(0.0, Math.min(0.8, cursorControlBlock?.stickRecenterThreshold ?? 0.15));
+      (char as any)._cursorAwaitingStickRecenter = requireRecenter && sMagSwitch > recenterThresh;
+      if (slot) {
+        if (char.telekineticTarget && !isTkObjectControlNow) {
+          targetAimPos.x = char.telekineticTarget.position.x - (char.telekinesisModule?.appliedWaveOffsetX ?? 0);
+          targetAimPos.y = char.telekineticTarget.position.y - (char.telekinesisModule?.appliedWaveOffsetY ?? 0);
+        } else {
+          const snapAngle = sMagSwitch > 0.12 ? Math.atan2(stickVecSwitch.y, stickVecSwitch.x) : (char.facingAngle ?? 0);
+          const snapDist = cursorControlBlock?.controlMode === "aroundCharacter" ? 3.5 : 3.0;
+          targetAimPos.x = char.position.x + Math.cos(snapAngle) * snapDist;
+          targetAimPos.y = char.position.y + Math.sin(snapAngle) * snapDist;
+        }
+        input.clampWorldPosToView(targetAimPos, activeCursorVp, 10, execCtx.arena);
+        slot.aimPos.x = targetAimPos.x;
+        slot.aimPos.y = targetAimPos.y;
+        if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
+        slot.aimOffset.x = slot.aimPos.x - char.position.x;
+        slot.aimOffset.y = slot.aimPos.y - char.position.y;
+        slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
+        input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+      }
+    }
+    (char as any)._prevEffectiveAimMode = effectiveAimMode;
+
+    // Dedicated Game Cursor control block (Right Stick or Left Stick cursor steering)
+    let isRightStickCursorActive = false;
+    let isCursorBlockLeftStickActive = false;
+    const prevCursorCharPos = (char as any)._prevCursorCharPos as { x: number; y: number } | undefined;
+    if (execCtx.gamepadStates) {
+      const gpSlotForCursor = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+      if (gpSlotForCursor) {
+        gpSlotForCursor.cursorBoostVisual = null;
+        gpSlotForCursor.isTkControlActive = isTkObjectControlNow;
+        gpSlotForCursor.pinToScreen = true;
+        gpSlotForCursor.stickToPlayer = false;
+        gpSlotForCursor.manualAimInputMode = manualAimMode;
+        gpSlotForCursor.effectiveAimInputMode = effectiveAimMode;
+      }
+    }
+
+    if (execCtx.gamepadStates && cursorControlBlock && cursorControlBlock.enabled && cursorControlBlock.stick !== "none") {
+      const stickChoice = cursorControlBlock.stick || "rightStick";
+      const actMode = cursorControlBlock.activationMode || "always";
+      const controlMode = activeCursorPreset?.controlMode ?? cursorControlBlock.controlMode ?? "freeCursor";
+      const presetMaxDist = activeCursorPreset?.maxDistance !== undefined
+        ? activeCursorPreset.maxDistance
+        : (cursorControlBlock.maxDistance ?? 0);
+      const presetLockDistToMax = activeCursorPreset?.lockDistanceToMax ?? cursorControlBlock.lockDistanceToMax ?? false;
+      const presetAnchorMode: "screen" | "player" =
+        activeCursorPreset?.anchorMode !== undefined
+          ? activeCursorPreset.anchorMode
+          : activeCursorPreset?.followCharacter !== undefined
+            ? (activeCursorPreset.followCharacter ? "player" : "screen")
+            : cursorControlBlock.anchorMode !== undefined
+              ? cursorControlBlock.anchorMode
+              : (cursorControlBlock.followCharacter === true ? "player" : "screen");
+      const presetFollowChar = presetAnchorMode === "player";
+      const toggleKey = `_cursorBlockToggle_${cursorControlBlock.id}`;
+
+      if (actMode === "toggleButton" && cursorControlBlock.activationTrigger?.code) {
+        const cursorBlockToggleSlot: BlockInputSlot = { ...cursorControlBlock.activationTrigger, requireCleanPress: true };
+        if (isSlotActive(cursorBlockToggleSlot, "down", true, cursorControlBlock.id, "cursor.toggle")) {
+          (char as any)[toggleKey] = !Boolean((char as any)[toggleKey]);
+          claimSlot(cursorBlockToggleSlot, cursorControlBlock.id, "cursor.toggle", true);
+        }
+      }
+
+      let isBlockActiveNow = false;
+      if (effectiveAimMode === "cursor") {
+        if (actMode === "always" || actMode === "toggleButton" || activeModeOverride === "cursor") {
+          isBlockActiveNow = true;
+        } else if (actMode === "whenHoldingButton") {
+          if (cursorControlBlock.activationTrigger?.code && isSlotActive(cursorControlBlock.activationTrigger, "hold", false, cursorControlBlock.id, "cursor.hold")) {
+            isBlockActiveNow = true;
+            claimSlot(cursorControlBlock.activationTrigger, cursorControlBlock.id, "cursor.hold", false);
+          }
+        } else if (actMode === "whenAiming") {
+          isBlockActiveNow = isAnyAbilityAiming;
+        } else if (actMode === "whenTelekinesis") {
+          isBlockActiveNow = isTkHoldingObjNow;
+        } else if (actMode === "cursorWhenIdle") {
+          const gpL = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick");
+          const lMag = gpL ? Math.hypot(gpL.x, gpL.y) : 0;
+          isBlockActiveNow = lMag <= 0.08;
+        }
+      }
+
+      if (cursorControlBlock.recenterTrigger?.code && isSlotActive(cursorControlBlock.recenterTrigger, "down", true, cursorControlBlock.id, "cursor.recenter")) {
+        const facing = char.facingAngle ?? 0;
+        const maxD = presetMaxDist;
+        const recenterDist = controlMode === "aroundCharacter" ? (maxD > 0 ? maxD : 6.0) : 3.0;
+        targetAimPos.x = char.position.x + Math.cos(facing) * recenterDist;
+        targetAimPos.y = char.position.y + Math.sin(facing) * recenterDist;
+        input.clampWorldPosToView(targetAimPos, activeCursorVp, 10, execCtx.arena);
+        (char as any)._cursorBlockOrbitOffset = null;
+        const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+        if (slot) {
+          slot.aimPos.x = targetAimPos.x;
+          slot.aimPos.y = targetAimPos.y;
+          if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
+          slot.aimOffset.x = slot.aimPos.x - char.position.x;
+          slot.aimOffset.y = slot.aimPos.y - char.position.y;
+          slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
+          input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+        }
+        claimSlot(cursorControlBlock.recenterTrigger, cursorControlBlock.id, "cursor.recenter", true);
+      }
+
+      if (isBlockActiveNow) {
+        if (stickChoice === "rightStick") {
+          isRightStickCursorActive = true;
+        } else if (stickChoice === "leftStick") {
+          isCursorBlockLeftStickActive = true;
+          isSteerCursorActive = true;
+          char.isSteeringCursor = true;
+        }
+
+        const stickVec = stickChoice === "leftStick"
+          ? ((execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick"))
+          : ((execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick"));
+        const stickMag = stickVec ? Math.hypot(stickVec.x, stickVec.y) : 0;
+        const skipForTkElevation = stickChoice === "rightStick" && isTkElevationControlNow;
+        const requireRecenter = cursorControlBlock.requireStickRecenterOnCursorSwitch !== false;
+        const recenterThresh = Math.max(0.0, Math.min(0.8, cursorControlBlock.stickRecenterThreshold ?? 0.15));
+        if (!requireRecenter || stickMag <= recenterThresh) {
+          (char as any)._cursorAwaitingStickRecenter = false;
+        }
+        const skipStickCursorInput = skipForTkElevation || Boolean((char as any)._cursorAwaitingStickRecenter);
+        const baseSpeed = Math.max(
+          0.5,
+          (activeCursorPreset?.cursorSpeed && activeCursorPreset.cursorSpeed > 0
+            ? activeCursorPreset.cursorSpeed
+            : cursorControlBlock.cursorSpeed) ?? 17.0
+        );
+        const boostEnabled = activeCursorPreset
+          ? Boolean(activeCursorPreset.speedBoostEnabled)
+          : (cursorControlBlock.speedBoostEnabled !== false);
+        const boostThreshold = Math.max(0.0, Math.min(0.98, activeCursorPreset?.speedBoostThreshold ?? cursorControlBlock.speedBoostThreshold ?? 0.8));
+        const boostMultiplier = Math.max(0.1, Math.min(5.0, activeCursorPreset?.speedBoostMultiplier ?? cursorControlBlock.speedBoostMultiplier ?? 2.0));
+        const minCursorSpeed = Math.max(0, activeCursorPreset?.minCursorSpeed ?? 0);
+        const isSpeedBoosted = boostEnabled && stickMag >= boostThreshold;
+        const effectiveSpeed = Math.max(minCursorSpeed, isSpeedBoosted ? baseSpeed * boostMultiplier : baseSpeed);
+        const showBoostCircleNow = (activeCursorPreset
+          ? (activeCursorPreset.showBoostCircle !== false)
+          : (cursorControlBlock.showBoostCircle !== false)) && boostThreshold > 0.05;
+
+        let clampedByMaxDist = false;
+        const isStickToPlayerActive = presetFollowChar && !isTkObjectControlNow && !isTkElevationControlNow;
+        const slotForAnchor = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+        if (controlMode === "aroundCharacter") {
+          const maxDist = presetMaxDist > 0 ? presetMaxDist : 6.0;
+          const minDist = Math.max(0.8, (char.colliderRadius ?? 0.35) + 0.45);
+          if (!skipStickCursorInput && stickVec && stickMag > 0.08) {
+            const unitX = stickVec.x / stickMag;
+            const unitY = stickVec.y / stickMag;
+            const curDist = presetLockDistToMax
+              ? maxDist
+              : minDist + Math.min(1.0, (stickMag - 0.08) / 0.92) * (maxDist - minDist);
+            const offX = unitX * curDist;
+            const offY = unitY * curDist;
+            (char as any)._cursorBlockOrbitOffset = { x: offX, y: offY };
+            targetAimPos.x = char.position.x + offX;
+            targetAimPos.y = char.position.y + offY;
+          } else {
+            const savedOrbit = (char as any)._cursorBlockOrbitOffset as { x: number; y: number } | null | undefined;
+            if (savedOrbit) {
+              targetAimPos.x = char.position.x + savedOrbit.x;
+              targetAimPos.y = char.position.y + savedOrbit.y;
+            } else {
+              const relX = targetAimPos.x - (prevCursorCharPos ? prevCursorCharPos.x : char.position.x);
+              const relY = targetAimPos.y - (prevCursorCharPos ? prevCursorCharPos.y : char.position.y);
+              const relDist = Math.hypot(relX, relY);
+              if (relDist > maxDist && relDist > 0.001) {
+                targetAimPos.x = char.position.x + (relX / relDist) * maxDist;
+                targetAimPos.y = char.position.y + (relY / relDist) * maxDist;
+              } else {
+                targetAimPos.x = char.position.x + relX;
+                targetAimPos.y = char.position.y + relY;
+              }
+            }
+          }
+        } else {
+          if (isStickToPlayerActive) {
+            const anchorPos = slotForAnchor?.lastPlayerAnchorPos ?? prevCursorCharPos;
+            if (anchorPos) {
+              targetAimPos.x += char.position.x - anchorPos.x;
+              targetAimPos.y += char.position.y - anchorPos.y;
+            }
+          }
+          if (!skipStickCursorInput && stickVec && stickMag > 0.02) {
+            targetAimPos.x += stickVec.x * effectiveSpeed * execCtx.dt;
+            targetAimPos.y += stickVec.y * effectiveSpeed * execCtx.dt;
+          }
+          const maxDist = presetMaxDist;
+          if (maxDist > 0) {
+            const dx = targetAimPos.x - char.position.x;
+            const dy = targetAimPos.y - char.position.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > maxDist && dist > 0.001) {
+              targetAimPos.x = char.position.x + (dx / dist) * maxDist;
+              targetAimPos.y = char.position.y + (dy / dist) * maxDist;
+              clampedByMaxDist = true;
+            }
+          }
+        }
+
+        input.clampWorldPosToView(targetAimPos, activeCursorVp, 10, execCtx.arena);
+
+        const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+        if (slot) {
+          slot.aimPos.x = targetAimPos.x;
+          slot.aimPos.y = targetAimPos.y;
+          if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
+          slot.aimOffset.x = slot.aimPos.x - char.position.x;
+          slot.aimOffset.y = slot.aimPos.y - char.position.y;
+          slot.pinToScreen = !isTkObjectControlNow && !isTkElevationControlNow && controlMode !== "aroundCharacter" && !presetFollowChar;
+          slot.stickToPlayer = controlMode !== "aroundCharacter" && isStickToPlayerActive;
+          slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
+          if (
+            controlMode === "aroundCharacter" ||
+            presetFollowChar ||
+            (!skipStickCursorInput && Boolean(stickVec) && stickMag > 0.02) ||
+            clampedByMaxDist ||
+            !slot.aimViewportPos
+          ) {
+            input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+          }
+          if (!skipStickCursorInput && stickMag > 0.02) {
+            slot.hasMovedAimStick = true;
+            slot.aimMovedWhileInRange = true;
+            slot.lastAimMoveTime = now;
+          }
+          if (
+            controlMode !== "aroundCharacter" &&
+            !skipStickCursorInput &&
+            boostEnabled &&
+            showBoostCircleNow &&
+            stickVec &&
+            stickMag > 0.02
+          ) {
+            slot.cursorBoostVisual = {
+              active: true,
+              stickX: stickVec.x,
+              stickY: stickVec.y,
+              threshold: boostThreshold,
+              isBoosted: isSpeedBoosted,
+            };
+          } else {
+            slot.cursorBoostVisual = null;
+          }
+        }
+      } else {
+        const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+        if (slot) {
+          slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
+        }
+      }
+    } else if (!execCtx.gamepadStates) {
+      if (cursorControlBlock) {
+        let actMode = cursorControlBlock.activationMode ?? "always";
+        const cursorToggleSlot = cursorControlBlock.activationTrigger;
+        if (actMode === "toggleButton" && cursorToggleSlot?.code) {
+          const toggleKey = `_kbmCursorBlockToggled_${cursorControlBlock.id}`;
+          if ((char as any)[toggleKey] === undefined) {
+            (char as any)[toggleKey] = true;
+          }
+          if (isSlotActive(cursorToggleSlot, "down", true, cursorControlBlock.id, "cursor.toggle")) {
+            (char as any)[toggleKey] = !Boolean((char as any)[toggleKey]);
+            claimSlot(cursorToggleSlot, cursorControlBlock.id, "cursor.toggle", true);
+          }
+          if (!Boolean((char as any)[toggleKey])) {
+            actMode = "never";
+          }
+        }
+
+        let isKbmCursorActive = false;
+        if (actMode === "always" || actMode === "toggleButton" || actMode === "cursorWhenIdle") {
+          isKbmCursorActive = true;
+        } else if (actMode === "whenHoldingButton") {
+          if (cursorControlBlock.activationTrigger?.code && isSlotActive(cursorControlBlock.activationTrigger, "hold", false, cursorControlBlock.id, "cursor.hold")) {
+            isKbmCursorActive = true;
+            claimSlot(cursorControlBlock.activationTrigger, cursorControlBlock.id, "cursor.hold", false);
+          }
+        } else if (actMode === "whenAiming") {
+          isKbmCursorActive = isAnyAbilityAiming;
+        } else if (actMode === "whenTelekinesis") {
+          isKbmCursorActive = isTkHoldingObjNow;
+        }
+
+        const kbmFollowChar = isCursorBlockPlayerAnchored(cursorControlBlock);
+        const isDevEditMode = Boolean((input as any).devPanel?.isEditMode);
+        input.setKeyboardPlayerCursorMode(
+          isKbmCursorActive && kbmFollowChar && !isDevEditMode,
+          cursorControlBlock.mouseSensitivity ?? 1.0
+        );
+
+        if (cursorControlBlock.recenterTrigger?.code && isSlotActive(cursorControlBlock.recenterTrigger, "down", true, cursorControlBlock.id, "cursor.recenter")) {
+          const facing = char.facingAngle ?? 0;
+          const maxD = cursorControlBlock.maxDistance ?? 0;
+          const recenterDist = maxD > 0 ? Math.min(maxD, 3.0) : 3.0;
+          const nextPos = {
+            x: char.position.x + Math.cos(facing) * recenterDist,
+            y: char.position.y + Math.sin(facing) * recenterDist,
+          };
+          input.clampWorldPosToView(nextPos, activeCursorVp, 10, execCtx.arena);
+          input.actualMousePos.x = nextPos.x;
+          input.actualMousePos.y = nextPos.y;
+          input.mousePos.x = nextPos.x;
+          input.mousePos.y = nextPos.y;
+          targetAimPos.x = nextPos.x;
+          targetAimPos.y = nextPos.y;
+          if (!input.keyboardPlayerCursorVirtualActive && !input.telekineticVirtualMouseActive) {
+            input.syncClientPosFromWorldPos(nextPos);
+          }
+          claimSlot(cursorControlBlock.recenterTrigger, cursorControlBlock.id, "cursor.recenter", true);
+        }
+
+        if (isKbmCursorActive) {
+          let kbmPosChanged = false;
+          if (
+            kbmFollowChar &&
+            !isTkObjectControlNow &&
+            !isTkElevationControlNow &&
+            prevCursorCharPos &&
+            (input.keyboardPlayerCursorVirtualActive || !activeCursorVp)
+          ) {
+            const cdx = char.position.x - prevCursorCharPos.x;
+            const cdy = char.position.y - prevCursorCharPos.y;
+            if (Math.abs(cdx) > 1e-9 || Math.abs(cdy) > 1e-9) {
+              input.actualMousePos.x += cdx;
+              input.actualMousePos.y += cdy;
+              targetAimPos.x = input.actualMousePos.x;
+              targetAimPos.y = input.actualMousePos.y;
+              kbmPosChanged = true;
+            }
+          }
+          const kbmMaxDist = cursorControlBlock.maxDistance ?? 0;
+          if (kbmMaxDist > 0 && !isTkObjectControlNow) {
+            const dx = input.actualMousePos.x - char.position.x;
+            const dy = input.actualMousePos.y - char.position.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > kbmMaxDist && dist > 0.001) {
+              input.actualMousePos.x = char.position.x + (dx / dist) * kbmMaxDist;
+              input.actualMousePos.y = char.position.y + (dy / dist) * kbmMaxDist;
+              targetAimPos.x = input.actualMousePos.x;
+              targetAimPos.y = input.actualMousePos.y;
+              kbmPosChanged = true;
+            }
+          }
+          if (kbmPosChanged) {
+            input.clampWorldPosToView(input.actualMousePos, activeCursorVp, 10, execCtx.arena);
+            input.mousePos.x = input.actualMousePos.x;
+            input.mousePos.y = input.actualMousePos.y;
+            targetAimPos.x = input.actualMousePos.x;
+            targetAimPos.y = input.actualMousePos.y;
+            if (!input.keyboardPlayerCursorVirtualActive && !input.telekineticVirtualMouseActive) {
+              input.syncClientPosFromWorldPos(input.actualMousePos);
+            }
+          }
+        }
+      } else if (input.wantsKeyboardPlayerCursorLock || input.keyboardPlayerCursorVirtualActive) {
+        input.setKeyboardPlayerCursorMode(false);
+      }
+    }
+    (char as any)._prevCursorCharPos = { x: char.position.x, y: char.position.y };
+
+    // Warped circle-to-viewport raw vector aiming projection for controller Raw Vector Mode
+    const rawOrigin = (
+      execCtx.gamepadStates &&
+      char.telekineticTarget &&
+      !char.heldObject &&
+      !char.grappledTarget &&
+      (isTkObjectControlNow || isTkGunControlPreEval || isThrowOrShoveActivePreEval)
+    )
+      ? (char.telekineticFrozenPos ?? char.telekineticTarget.position)
+      : char.position;
+    const rawStickSource = cursorControlBlock?.stick === "leftStick"
+      ? ((execCtx.gamepadStates as any)?.leftStick ?? (execCtx.gamepadStates ? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick") : null))
+      : ((execCtx.gamepadStates as any)?.rightStick ?? (execCtx.gamepadStates ? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick") : null));
+    const rawAimProj: RawStickViewportProjection = (execCtx.gamepadStates && effectiveAimMode === "rawVector")
+      ? projectStickToViewportEdge(rawOrigin, rawStickSource, activeCursorVp, execCtx.arena, {
+        marginPx: 10,
+        deadzone: 0.001,
+        mappingMode: activeRawVectorPreset?.mappingMode ?? "warpedViewport",
+        maxDistance: (activeRawVectorPreset?.clampMaxDistance || activeRawVectorPreset?.mappingMode === "circle")
+          ? (activeRawVectorPreset?.maxDistance ?? 0)
+          : 0,
+        minDistance: activeRawVectorPreset?.minDistance ?? 0,
+        responseCurve: activeRawVectorPreset?.responseCurve ?? 1.0,
+      })
+      : { x: targetAimPos.x, y: targetAimPos.y, deflected: false, dirX: 0, dirY: 0, deflection: 0, edgeDist: 0 };
+
+    const clearRawThrowStickState = () => {
+      (char as any)._rawThrowStickDeflected = false;
+      (char as any)._rawThrowAimHistory = [];
+    };
+
+    const recordRawThrowStickSample = () => {
+      const history = ((char as any)._rawThrowAimHistory as Array<{
+        time: number;
+        x: number;
+        y: number;
+        deflection: number;
+      }> | undefined) ?? [];
+      history.push({
+        time: now,
+        x: rawAimProj.x,
+        y: rawAimProj.y,
+        deflection: rawAimProj.deflection,
+      });
+      const cutoff = now - 150;
+      while (history.length > 1 && history[0].time < cutoff) {
+        history.shift();
+      }
+      (char as any)._rawThrowAimHistory = history;
+      (char as any)._rawThrowStickDeflected = true;
+    };
+
+    const resolveRawThrowReleaseAimPos = (): { x: number; y: number } | null => {
+      const history = ((char as any)._rawThrowAimHistory as Array<{
+        time: number;
+        x: number;
+        y: number;
+        deflection: number;
+      }> | undefined) ?? [];
+      if (history.length === 0) return null;
+      const snapWindowStart = now - 110;
+      const recent = history.filter((h) => h.time >= snapWindowStart);
+      const candidates = recent.length > 0 ? recent : [history[history.length - 1]];
+      let best = candidates[candidates.length - 1];
+      for (let i = candidates.length - 2; i >= 0; i--) {
+        if (candidates[i].deflection > best.deflection + 0.025) {
+          best = candidates[i];
+        } else {
+          break;
+        }
+      }
+      return { x: best.x, y: best.y };
+    };
+
+    const isUsingAimControlPreEval = Boolean(
+      isLaserAiming ||
+      isLaserFiring ||
+      isVomitAiming ||
+      char.isVomitAiming ||
+      Boolean((char as any).isChargingVomit) ||
+      Boolean((char as any).isHoldingVomitRelease) ||
+      Boolean((char as any).isAimingVomitWallClear) ||
+      Boolean((char as any).isTriggerPullVomiting) ||
+      isThrowOrShoveActivePreEval ||
+      isFireWeaponDownPreEval ||
+      (isMeleePreEval && !meleeBlockForMode?.punchInMovementDirection)
+    );
+
+    if (
+      execCtx.gamepadStates &&
+      effectiveAimMode === "rawVector" &&
+      rawAimProj.deflected &&
+      isUsingAimControlPreEval &&
+      !(isTkHoldingObjNow && (tkControlBlock?.faceHeldObject ?? true) && !isTkObjectControlNow && !isTkGunControlPreEval)
+    ) {
+      if (!(char.telekineticTarget && (isTkObjectControlNow || isTkGunControlPreEval))) {
+        char.facingAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
+      }
+    }
+
+    // Helper to get effective aim position for abilities:
+    // In Raw Vector Mode on Gamepad: warps circular stick deflection to the rectangular screen edges around `rawOrigin`
+    // for positional throws/aims, and projects cleanly along the stick or character facing direction for directional abilities.
+    // In Cursor Mode (or Mouse/Keyboard): abilities aim at targetAimPos (the cursor).
+    const getEffectiveAimPos = (purpose?: "positional" | "directional"): { x: number; y: number } => {
+      const isRawMode = Boolean(
+        execCtx.gamepadStates &&
+        effectiveAimMode === "rawVector" &&
+        !isSteerCursorActive &&
+        !char.isSteeringCursor &&
+        !isRightStickCursorActive
+      );
+      if (isRawMode) {
+        if (locoBlock?.stickCursorInFront) {
+          return targetAimPos;
+        }
+        const isPositional = purpose === "positional" || (
+          purpose !== "directional" && Boolean(
+            isAimingTrajectory ||
+            isThrowSlotAimingNow ||
+            char.isChargingThrow ||
+            char.isHoldingThrowRelease ||
+            char.isAimingWallClear ||
+            char.isTriggerPullThrowing ||
+            char.isChargingShove ||
+            isVomitAiming ||
+            isTkObjectControlNow
+          )
+        );
+        if (isPositional) {
+          if (rawAimProj.deflected) {
+            return { x: rawAimProj.x, y: rawAimProj.y };
+          }
+          // At stick center: stay inside proximity cancel zone if cancel-at-origin or TK-gun deadzone applies;
+          // otherwise project forward in facing direction so non-cancelable throws don't launch at zero distance.
+          const isTkGunControlActive = Boolean(isTkGunControlPreEval && char.telekineticTarget?.gunModule?.enabled);
+          const hasProxCancel = Boolean(
+            throwBlockForPreEval?.enableProximityCancel ||
+            vomitBlock?.enableProximityCancel ||
+            isTkGunControlActive ||
+            (!isVomitAiming && isStickReleaseThrowModeActive)
+          );
+          if (hasProxCancel) {
+            return { x: rawOrigin.x, y: rawOrigin.y };
+          }
+          const projFwd = projectDirectionToViewport(rawOrigin, char.facingAngle ?? 0, 0.55, activeCursorVp, execCtx.arena, 10);
+          return { x: projFwd.x, y: projFwd.y };
+        }
+        if (rawAimProj.deflected) {
+          if (purpose === "directional") {
+            const projDist = Math.hypot(rawAimProj.x - rawOrigin.x, rawAimProj.y - rawOrigin.y);
+            if (projDist < 0.05) {
+              return {
+                x: rawOrigin.x + rawAimProj.dirX * 0.5,
+                y: rawOrigin.y + rawAimProj.dirY * 0.5,
+              };
+            }
+          }
+          return { x: rawAimProj.x, y: rawAimProj.y };
+        }
+        if (isTkObjectControlNow && char.telekineticTarget?.gunModule?.enabled) {
+          return { x: rawOrigin.x, y: rawOrigin.y };
+        }
+        const rawAngle = char.facingAngle ?? 0;
+        const projFwd = projectDirectionToViewport(rawOrigin, rawAngle, 0.55, activeCursorVp, execCtx.arena, 10);
+        const dirDist = Math.max(4.5, Math.hypot(projFwd.x - rawOrigin.x, projFwd.y - rawOrigin.y));
+        return {
+          x: rawOrigin.x + Math.cos(rawAngle) * dirDist,
+          y: rawOrigin.y + Math.sin(rawAngle) * dirDist,
+        };
+      }
+      return targetAimPos;
+    };
+
+    // Helper to compute kinematic braking and arrival deadzone toward the cursor
+    const computeCursorArriveDrive = (
+      distToCursor: number,
+      charRadius: number
+    ): { driveFactor: number; shouldUpdateFacing: boolean; isArrived: boolean } => {
+      const arrivalDeadzone = Math.max(0.18, charRadius * 0.55);
+      if (distToCursor <= arrivalDeadzone) {
+        return { driveFactor: 0, shouldUpdateFacing: false, isArrived: true };
+      }
+
+      // Kinematic stopping distance based on current speed and ground deceleration:
+      // d_stop = v^2 / (2 * a_brake) + 1 frame lead
+      const curSpeed = Math.hypot(char.velocity.x, char.velocity.y);
+      const totalMass = char.hasMass ? Math.max(0.2, char.mass) : 1.0;
+      const arenaFriction = execCtx.arena ? execCtx.arena.frictionCoeff : 10.4;
+      const grip = char.isRestingOnSurface ? (char.dynamicGroundFrictionMod * (arenaFriction / 10.0)) : 1.0;
+      const maxWalkForce = char.walkingModule ? char.walkingModule.maxWalkForceProp.get(char.properties) : 35.0;
+      const isSprinting = Boolean(char.walkingModule?.canSprint && char.isSprinting);
+      const effForce = isSprinting ? maxWalkForce * 1.5 : maxWalkForce;
+      const maxAccel = Math.max(8.0, ((effForce * Math.max(0.1, char.strength)) / totalMass) * grip);
+
+      const stoppingDist = (curSpeed * curSpeed) / (2 * maxAccel) + curSpeed * execCtx.dt + arrivalDeadzone;
+
+      if (distToCursor > stoppingDist) {
+        // Outside braking threshold: full 100% responsive sprint/walk speed with zero sluggishness
+        return { driveFactor: 1.0, shouldUpdateFacing: true, isArrived: false };
+      }
+
+      // Inside braking window: square-root deceleration curve for crisp settling without slow creeping
+      const span = Math.max(0.01, stoppingDist - arrivalDeadzone);
+      const factor = Math.sqrt(Math.max(0, Math.min(1.0, (distToCursor - arrivalDeadzone) / span)));
+      return { driveFactor: factor, shouldUpdateFacing: true, isArrived: false };
+    };
+
+    // Scan for nearby grabbable objects for pickup and swap (canonical network ID for characters)
+    const getNetEntityId = (ent: any): string | null => {
+      if (!ent) return null;
+      if (ent.isCharacter) {
+        return (
+          ent.serverCharId ||
+          (ent.isDummy ? ent.id : "") ||
+          (ent.playerId && ent.playerId !== "keyboard" && !String(ent.playerId).startsWith("gamepad-")
+            ? ent.playerId
+            : "") ||
+          ent.id
+        );
+      }
+      return ent.id ?? null;
+    };
+    const grabTargetObjectId = getNetEntityId(execCtx.targetInReach);
+
+    // Helper to query whether a raw input code (keyboard, mouse, gamepad) is physically held down
+    const isButtonCodePhysicallyDown = (code: string | undefined | null): boolean => {
+      if (!code) return false;
+      if (code.startsWith("Gamepad")) {
+        const btn = ControlSchemaArbiter.parseGamepadButtonCode(code);
+        if (btn >= 0) {
+          if (execCtx.gamepadStates?.getValue && execCtx.gamepadStates.getValue(btn) > 0.15) return true;
+          if (execCtx.getGamepadButtonValue && execCtx.getGamepadButtonValue(execCtx.gamepadStates?.slotIndex ?? 0, btn) > 0.15) return true;
+          if (execCtx.gamepadStates?.isDown && execCtx.gamepadStates.isDown(btn)) return true;
+        }
+      } else if (code.startsWith("Mouse")) {
+        const idx = code === "MouseLeft" ? 0 : code === "MouseMiddle" ? 1 : code === "MouseRight" ? 2 : -1;
+        if (idx >= 0) {
+          if (execCtx.isMouseButtonDown(idx)) return true;
+          if (execCtx.mouseStates?.isDown && execCtx.mouseStates.isDown(idx)) return true;
+        }
+      } else {
+        if (tokens.isDown(code) || (execCtx.keyStates?.isDown && execCtx.keyStates.isDown(code))) return true;
+      }
+      return false;
+    };
+
+    // Shared directional key evaluator (WASD / D-Pad) for locomotion and flight blocks
+    const evalDirectionalMoveKeys = (
+      moveKeys: { upKey?: string | null; downKey?: string | null; leftKey?: string | null; rightKey?: string | null; requireCleanPress?: boolean } | undefined,
+      blockId: string,
+      intentPrefix: string
+    ): { vx: number; vy: number } => {
+      let vx = 0;
+      let vy = 0;
+      if (!moveKeys) return { vx, vy };
+      const requireCleanMove = Boolean(moveKeys.requireCleanPress);
+      const checks: Array<{ key?: string | null; dx: number; dy: number; tag: string }> = [
+        { key: moveKeys.upKey, dx: 0, dy: -1, tag: `${intentPrefix}.moveUp` },
+        { key: moveKeys.downKey, dx: 0, dy: 1, tag: `${intentPrefix}.moveDown` },
+        { key: moveKeys.leftKey, dx: -1, dy: 0, tag: `${intentPrefix}.moveLeft` },
+        { key: moveKeys.rightKey, dx: 1, dy: 0, tag: `${intentPrefix}.moveRight` },
+      ];
+      for (const c of checks) {
+        if (c.key && tokens.isDown(c.key) && (!requireCleanMove || !tokens.isConsumed(c.key))) {
+          vx += c.dx;
+          vy += c.dy;
+          if (requireCleanMove) tokens.consume(c.key, blockId, c.tag);
+        }
+      }
+      return { vx, vy };
+    };
+
+    const evalHorizontalModeBlock = (
+      blk: {
+        id: string;
+        mode?: string;
+        moveKeys?: { upKey?: string | null; downKey?: string | null; leftKey?: string | null; rightKey?: string | null; requireCleanPress?: boolean };
+        forwardTrigger?: BlockInputSlot;
+        reverseKey?: string | null;
+        strafeLeftKey?: string | null;
+        strafeRightKey?: string | null;
+      },
+      intentPrefix: "flight" | "roll",
+      shouldFaceDirection: boolean
+    ): { vx: number; vy: number } => {
+      const effectiveMode = blk.mode || (execCtx.gamepadStates ? "analogStick" : "wasd");
+      const gpLeftStick = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(0, "LeftStick");
+      let vx = 0;
+      let vy = 0;
+
+      if (effectiveMode === "analogStick") {
+        if (gpLeftStick && Math.hypot(gpLeftStick.x, gpLeftStick.y) > 0.08) {
+          vx = gpLeftStick.x;
+          vy = gpLeftStick.y;
+          if (shouldFaceDirection) {
+            char.facingAngle = Math.atan2(gpLeftStick.y, gpLeftStick.x);
+          }
+        }
+      } else if (effectiveMode === "stickDirectionDriveButton") {
+        const fwdActive = isSlotActive(blk.forwardTrigger, "hold", false, blk.id, `${intentPrefix}.forwardDrive`);
+        const stickMag = gpLeftStick ? Math.hypot(gpLeftStick.x, gpLeftStick.y) : 0;
+        if (stickMag > 0.08) {
+          const stickAngle = Math.atan2(gpLeftStick.y, gpLeftStick.x);
+          if (shouldFaceDirection) {
+            char.facingAngle = stickAngle;
+          }
+          if (fwdActive) {
+            const driveSpeed = Math.min(1.0, stickMag);
+            vx = Math.cos(stickAngle) * driveSpeed;
+            vy = Math.sin(stickAngle) * driveSpeed;
+            claimSlot(blk.forwardTrigger, blk.id, `${intentPrefix}.forwardDrive`, false);
+          }
+        }
+      } else if (effectiveMode === "walkToMouse") {
+        const aimDx = targetAimPos.x - char.position.x;
+        const aimDy = targetAimPos.y - char.position.y;
+        const mouseDist = Math.hypot(aimDx, aimDy);
+        const arrive = computeCursorArriveDrive(mouseDist, char.colliderRadius ?? 0.44);
+        const aimAngle = mouseDist > 0.05 ? Math.atan2(aimDy, aimDx) : (char.facingAngle ?? 0);
+
+        if (shouldFaceDirection && arrive.shouldUpdateFacing && mouseDist > 0.05) {
+          char.facingAngle = aimAngle;
+        }
+        if (arrive.isArrived) {
+          const curSpeed = Math.hypot(char.velocity.x, char.velocity.y);
+          if (curSpeed < 0.25) {
+            char.velocity.x = 0;
+            char.velocity.y = 0;
+          }
+        }
+
+        const isFwdMatchingVomit = Boolean(
+          (isVomitAiming || (char as any).isChargingVomit || isVomitRequested) &&
+          blk.forwardTrigger?.code &&
+          (blk.forwardTrigger.code === vomitBlock?.chargeTrigger?.code ||
+            blk.forwardTrigger.code === vomitBlock?.aimTrigger?.code ||
+            blk.forwardTrigger.code === vomitBlock?.fireTrigger?.code)
+        );
+        const isFwdMatchingLaser = Boolean(
+          (isLaserAiming || isLaserFiring) &&
+          blk.forwardTrigger?.code &&
+          (blk.forwardTrigger.code === laserBlock?.aimTrigger?.code ||
+            blk.forwardTrigger.code === laserBlock?.fireTrigger?.code)
+        );
+        const isFwdMatchingTkElev = Boolean(
+          isTkElevationControlNow &&
+          blk.forwardTrigger?.code &&
+          blk.forwardTrigger.code === tkElevCtrlCode
+        );
+        const fwdActive = !isFwdMatchingVomit && !isFwdMatchingLaser && !isFwdMatchingTkElev &&
+          isSlotActive(blk.forwardTrigger, "hold", false, blk.id, `${intentPrefix}.forward`);
+        if (fwdActive && arrive.driveFactor > 0.001) {
+          vx += Math.cos(aimAngle) * arrive.driveFactor;
+          vy += Math.sin(aimAngle) * arrive.driveFactor;
+          claimSlot(blk.forwardTrigger, blk.id, `${intentPrefix}.forward`, false);
+        }
+        if (blk.reverseKey && tokens.isDown(blk.reverseKey)) {
+          vx -= Math.cos(aimAngle);
+          vy -= Math.sin(aimAngle);
+          tokens.claim(blk.reverseKey, blk.id, `${intentPrefix}.reverse`);
+        }
+        if (blk.strafeLeftKey && tokens.isDown(blk.strafeLeftKey)) {
+          vx += Math.sin(aimAngle);
+          vy -= Math.cos(aimAngle);
+          tokens.claim(blk.strafeLeftKey, blk.id, `${intentPrefix}.strafeLeft`);
+        }
+        if (blk.strafeRightKey && tokens.isDown(blk.strafeRightKey)) {
+          vx -= Math.sin(aimAngle);
+          vy += Math.cos(aimAngle);
+          tokens.claim(blk.strafeRightKey, blk.id, `${intentPrefix}.strafeRight`);
+        }
+      } else {
+        const defaultKeys = execCtx.gamepadStates
+          ? { upKey: "GamepadDpadUp", downKey: "GamepadDpadDown", leftKey: "GamepadDpadLeft", rightKey: "GamepadDpadRight", requireCleanPress: false }
+          : { upKey: "KeyW", downKey: "KeyS", leftKey: "KeyA", rightKey: "KeyD", requireCleanPress: false };
+        const dir = evalDirectionalMoveKeys(blk.moveKeys || defaultKeys, blk.id, intentPrefix);
+        vx = dir.vx;
+        vy = dir.vy;
+        if (shouldFaceDirection && Math.hypot(vx, vy) > 0.05) {
+          char.facingAngle = Math.atan2(vy, vx);
+        }
+      }
+      return { vx, vy };
+    };
+
+    const evalSprintSlot = (
+      sprintSlot: (BlockInputSlot & { mode?: "hold" | "toggle" }) | undefined,
+      blockId: string,
+      intentPrefix: string
+    ): void => {
+      if (!sprintSlot) return;
+      const isSprintHold = sprintSlot.mode !== "toggle";
+      if (!isSprintHold) {
+        const toggleSprintSlot: BlockInputSlot = { ...sprintSlot, requireCleanPress: true };
+        if (isSlotActive(toggleSprintSlot, "down", true, blockId, `${intentPrefix}.sprintToggle`)) {
+          char.isSprinting = !char.isSprinting;
+          claimSlot(toggleSprintSlot, blockId, `${intentPrefix}.sprintToggle`, true);
+        }
+        if (char.isSprinting) isSprinting = true;
+      } else {
+        if (isSlotActive(sprintSlot, "hold", false, blockId, `${intentPrefix}.sprint`)) {
+          isSprinting = true;
+          claimSlot(sprintSlot, blockId, `${intentPrefix}.sprint`, false);
+        } else {
+          isSprinting = false;
+        }
+        char.isSprinting = isSprinting;
+      }
+    };
+
+    // Order blocks deterministically so stance switching, vomit, flight, and roll run before walk locomotion/combat, and facing runs after movement vectors are computed
+    const orderedBlocks = [
+      ...blocks.filter((b) => b.type === "locomotionStance"),
+      ...blocks.filter((b) => b.type === "vomit"),
+      ...blocks.filter((b) => b.type === "flight"),
+      ...blocks.filter((b) => b.type === "rollMovement"),
+      ...blocks.filter((b) => b.type !== "locomotionStance" && b.type !== "vomit" && b.type !== "flight" && b.type !== "rollMovement" && b.type !== "facing"),
+      ...blocks.filter((b) => b.type === "facing"),
+    ];
+
+    // Process blocks in order
+    for (const block of orderedBlocks) {
+      if (!block.enabled) continue;
+
+      const canUseWalkBlockNow = Boolean(
+        char.locomotionMode === "walk" &&
+        (!char.locomotionStanceModule ||
+          !char.locomotionStanceModule.enabled ||
+          char.locomotionStanceModule.isRollDisabledByWalkStance ||
+          char.locomotionStanceModule.canWalkWhileRolling)
+      );
+
+      switch (block.type) {
+        case "rollMovement": {
+          if (flightHandledHorizontal || !char.rollMovementModule) {
+            break;
+          }
+          const b = block as RollMovementControlBlock;
+          if (!char.locomotionStanceModule?.isRollDisabledByWalkStance && b.brake && b.brake.code) {
+            if (isSlotActive(b.brake, "hold", false, b.id, "roll.brake")) {
+              isBraking = true;
+              claimSlot(b.brake, b.id, "roll.brake", false);
+            }
+          }
+          char.isBraking = isBraking;
+          if (char.locomotionMode !== "roll") {
+            break;
+          }
+          const effectiveRollMode = b.mode || (execCtx.gamepadStates ? "analogStick" : "wasd");
+          if (effectiveRollMode === "inheritLocomotion") {
+            break;
+          }
+          rollHandledHorizontal = true;
+          const { vx, vy } = evalHorizontalModeBlock(b, "roll", b.faceRollDirection !== false);
+          moveX += vx;
+          moveY += vy;
+          evalSprintSlot(b.sprint, b.id, "roll");
+          break;
+        }
+
+        case "walkSprint":
+        case "locomotion": {
+          if (flightHandledHorizontal || rollHandledHorizontal) {
+            break;
+          }
+          if (!canUseWalkBlockNow && !rollInheritsWalk) {
+            break;
+          }
+          const b = block as WalkSprintControlBlock;
+          const gpLeftStick = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(0, "LeftStick");
+          const fwdActive = isSlotActive(b.forwardTrigger, "hold", false, b.id, "locomotion.forwardDrive");
+
+          if (isSteerCursorActive && (Boolean(execCtx.gamepadStates) || b.mode !== "wasd")) {
+            if (b.cursorSteerMode === "whenHoldingButton") {
+              claimSlot(b.cursorSteerTrigger, b.id, "locomotion.cursorSteer", false);
+            }
+            if (!isCursorBlockLeftStickActive && gpLeftStick && Math.hypot(gpLeftStick.x, gpLeftStick.y) > 0.08) {
+              const cursorSpeed = 17.0;
+              targetAimPos.x += gpLeftStick.x * cursorSpeed * execCtx.dt;
+              targetAimPos.y += gpLeftStick.y * cursorSpeed * execCtx.dt;
+              input.clampWorldPosToView(targetAimPos, activeCursorVp, 10, execCtx.arena);
+              if (execCtx.gamepadStates) {
+                const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+                if (slot) {
+                  slot.aimPos.x = targetAimPos.x;
+                  slot.aimPos.y = targetAimPos.y;
+                  slot.hasMovedAimStick = true;
+                  slot.aimMovedWhileInRange = true;
+                  if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
+                  slot.aimOffset.x = slot.aimPos.x - char.position.x;
+                  slot.aimOffset.y = slot.aimPos.y - char.position.y;
+                  input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+                }
+              }
+            }
+            // In cursor mode: character faces toward cursor with kinematic arrival deadzone
+            const aimDx = targetAimPos.x - char.position.x;
+            const aimDy = targetAimPos.y - char.position.y;
+            const mouseDist = Math.hypot(aimDx, aimDy);
+            const arrive = computeCursorArriveDrive(mouseDist, char.colliderRadius ?? 0.44);
+
+            if (arrive.shouldUpdateFacing && mouseDist > 0.05) {
+              char.facingAngle = Math.atan2(aimDy, aimDx);
+            }
+
+            if (arrive.isArrived) {
+              const curSpeed = Math.hypot(char.velocity.x, char.velocity.y);
+              if (curSpeed < 0.25) {
+                char.velocity.x = 0;
+                char.velocity.y = 0;
+              }
+            }
+
+            // In cursor mode: walk forward button only drives toward cursor if also pushing joystick
+            const stickMag = gpLeftStick ? Math.hypot(gpLeftStick.x, gpLeftStick.y) : 0;
+            const isSameTrigger = Boolean(
+              b.forwardTrigger?.code &&
+              b.cursorSteerTrigger?.code &&
+              b.forwardTrigger.code === b.cursorSteerTrigger.code
+            );
+            const canDriveFwd = fwdActive && (!isSameTrigger || b.cursorSteerMode !== "whenHoldingButton");
+            if (canDriveFwd && stickMag > 0.08 && arrive.driveFactor > 0.001) {
+              moveX += Math.cos(char.facingAngle) * arrive.driveFactor;
+              moveY += Math.sin(char.facingAngle) * arrive.driveFactor;
+              claimSlot(b.forwardTrigger, b.id, "locomotion.forwardDrive", false);
+            } else {
+              moveX = 0;
+              moveY = 0;
+            }
+          } else if (b.mode === "analogStick") {
+            // Direct Analog Left Stick movement
+            if (gpLeftStick && Math.hypot(gpLeftStick.x, gpLeftStick.y) > 0.08) {
+              moveX += gpLeftStick.x;
+              moveY += gpLeftStick.y;
+              char.facingAngle = Math.atan2(gpLeftStick.y, gpLeftStick.x);
+            }
+          } else if (b.mode === "stickDirectionDriveButton") {
+            const stickMag = gpLeftStick ? Math.hypot(gpLeftStick.x, gpLeftStick.y) : 0;
+            if (stickMag > 0.08) {
+              char.facingAngle = Math.atan2(gpLeftStick.y, gpLeftStick.x);
+              if (fwdActive) {
+                const driveSpeed = Math.min(1.0, stickMag);
+                moveX += Math.cos(char.facingAngle) * driveSpeed;
+                moveY += Math.sin(char.facingAngle) * driveSpeed;
+                claimSlot(b.forwardTrigger, b.id, "locomotion.forwardDrive", false);
+              }
+            } else {
+              // Only walk forward if also pushing joystick
+              moveX = 0;
+              moveY = 0;
+            }
+          } else if (b.mode === "walkToMouse") {
+            // Update facing angle toward aim cursor with kinematic arrival deadzone
+            const aimDx = targetAimPos.x - char.position.x;
+            const aimDy = targetAimPos.y - char.position.y;
+            const mouseDist = Math.hypot(aimDx, aimDy);
+            const arrive = computeCursorArriveDrive(mouseDist, char.colliderRadius ?? 0.44);
+
+            if (arrive.shouldUpdateFacing && mouseDist > 0.05) {
+              char.facingAngle = Math.atan2(aimDy, aimDx);
+            }
+
+            if (arrive.isArrived) {
+              const curSpeed = Math.hypot(char.velocity.x, char.velocity.y);
+              if (curSpeed < 0.25) {
+                char.velocity.x = 0;
+                char.velocity.y = 0;
+              }
+            }
+
+            // Forward Drive Button (e.g. MouseRight or KeyW)
+            const isFwdMatchingVomit = Boolean(
+              (isVomitAiming || (char as any).isChargingVomit || isVomitRequested) &&
+              b.forwardTrigger?.code &&
+              (b.forwardTrigger.code === vomitBlock?.chargeTrigger?.code ||
+                b.forwardTrigger.code === vomitBlock?.aimTrigger?.code ||
+                b.forwardTrigger.code === vomitBlock?.fireTrigger?.code)
+            );
+            const isFwdMatchingLaser = Boolean(
+              (isLaserAiming || isLaserFiring) &&
+              b.forwardTrigger?.code &&
+              (b.forwardTrigger.code === laserBlock?.aimTrigger?.code ||
+                b.forwardTrigger.code === laserBlock?.fireTrigger?.code)
+            );
+            const isFwdMatchingTkElev = Boolean(
+              isTkElevationControlNow &&
+              b.forwardTrigger?.code &&
+              b.forwardTrigger.code === tkElevCtrlCode
+            );
+            const fwdActive = !isFwdMatchingVomit && !isFwdMatchingLaser && !isFwdMatchingTkElev && isSlotActive(b.forwardTrigger, "hold", false, b.id, "locomotion.forward");
+            if (fwdActive && arrive.driveFactor > 0.001) {
+              moveX += Math.cos(char.facingAngle) * arrive.driveFactor;
+              moveY += Math.sin(char.facingAngle) * arrive.driveFactor;
+              claimSlot(b.forwardTrigger, b.id, "locomotion.forward");
+            }
+
+            // Optional reverse / back-pedal key
+            if (b.reverseKey && tokens.isDown(b.reverseKey)) {
+              moveX -= Math.cos(char.facingAngle);
+              moveY -= Math.sin(char.facingAngle);
+              tokens.claim(b.reverseKey, b.id, "locomotion.reverse");
+            }
+
+            // Optional strafe keys (relative to character facing)
+            if (b.strafeLeftKey && tokens.isDown(b.strafeLeftKey)) {
+              moveX += Math.sin(char.facingAngle);
+              moveY -= Math.cos(char.facingAngle);
+              tokens.claim(b.strafeLeftKey, b.id, "locomotion.strafeLeft");
+            }
+            if (b.strafeRightKey && tokens.isDown(b.strafeRightKey)) {
+              moveX -= Math.sin(char.facingAngle);
+              moveY += Math.cos(char.facingAngle);
+              tokens.claim(b.strafeRightKey, b.id, "locomotion.strafeRight");
+            }
+          } else {
+            // Move WASD
+            if (b.moveKeys) {
+              const requireCleanMove = Boolean(b.moveKeys.requireCleanPress);
+              let vx = 0;
+              let vy = 0;
+              if (b.moveKeys.upKey && tokens.isDown(b.moveKeys.upKey) && (!requireCleanMove || !tokens.isConsumed(b.moveKeys.upKey))) {
+                vy -= 1;
+                if (requireCleanMove) tokens.consume(b.moveKeys.upKey, b.id, "locomotion.moveUp");
+              }
+              if (b.moveKeys.downKey && tokens.isDown(b.moveKeys.downKey) && (!requireCleanMove || !tokens.isConsumed(b.moveKeys.downKey))) {
+                vy += 1;
+                if (requireCleanMove) tokens.consume(b.moveKeys.downKey, b.id, "locomotion.moveDown");
+              }
+              if (b.moveKeys.leftKey && tokens.isDown(b.moveKeys.leftKey) && (!requireCleanMove || !tokens.isConsumed(b.moveKeys.leftKey))) {
+                vx -= 1;
+                if (requireCleanMove) tokens.consume(b.moveKeys.leftKey, b.id, "locomotion.moveLeft");
+              }
+              if (b.moveKeys.rightKey && tokens.isDown(b.moveKeys.rightKey) && (!requireCleanMove || !tokens.isConsumed(b.moveKeys.rightKey))) {
+                vx += 1;
+                if (requireCleanMove) tokens.consume(b.moveKeys.rightKey, b.id, "locomotion.moveRight");
+              }
+              moveX += vx;
+              moveY += vy;
+              if (Math.hypot(vx, vy) > 0.05) {
+                char.facingAngle = Math.atan2(vy, vx);
+              }
+            }
+          }
+
+          // Stick cursor in front when outside/exiting cursor mode on gamepad
+          if (b.mode !== "analogStick" && !isSteerCursorActive && !isRightStickCursorActive && b.stickCursorInFront && execCtx.gamepadStates) {
+            const stickMag = gpLeftStick ? Math.hypot(gpLeftStick.x, gpLeftStick.y) : 0;
+            const maxDist = b.cursorMaxDistance ?? 6.0;
+            const minDist = b.cursorMinDistance ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + 0.5);
+            const isAimingThrow = Boolean(char.isChargingThrow || char.isTriggerPullThrowing || isAimingTrajectory);
+
+            let curDist: number;
+            if (b.lockCursorDistanceToMax) {
+              curDist = maxDist;
+            } else if (stickMag > 0.08) {
+              const normalizedMag = Math.min(1.0, (stickMag - 0.08) / 0.92);
+              curDist = minDist + normalizedMag * (maxDist - minDist);
+              if (isAimingThrow) {
+                (char as any)._aimingThrowDist = curDist;
+              }
+            } else if (isAimingThrow && (char as any)._aimingThrowDist !== undefined) {
+              // During throw aiming: if player releases stick to pull trigger, retain the intentional aim distance!
+              curDist = (char as any)._aimingThrowDist;
+            } else {
+              // Outside aiming or at rest: cursor sits predictably and consistently at max clamp distance!
+              curDist = maxDist;
+              (char as any)._aimingThrowDist = undefined;
+            }
+
+            const facing = char.facingAngle ?? 0;
+            targetAimPos.x = char.position.x + Math.cos(facing) * curDist;
+            targetAimPos.y = char.position.y + Math.sin(facing) * curDist;
+            input.clampWorldPosToView(targetAimPos, activeCursorVp, 10, execCtx.arena);
+            const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+            if (slot) {
+              slot.aimPos.x = targetAimPos.x;
+              slot.aimPos.y = targetAimPos.y;
+              slot.hasMovedAimStick = true;
+              slot.aimMovedWhileInRange = true;
+              if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
+              slot.aimOffset.x = slot.aimPos.x - char.position.x;
+              slot.aimOffset.y = slot.aimPos.y - char.position.y;
+              slot.pinToScreen = false;
+              input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+            }
+          }
+          (char as any)._prevSteerCursorActive = isSteerCursorActive;
+
+          // Legacy Jump fallback if block has jump and no separate jump block exists
+          if ("jump" in b && b.jump && !blocks.some((blk) => blk.enabled && blk.type === "jump") && !(char.hasFlight && flightControlBlock)) {
+            const jumpRequiresClean = b.jump?.requireCleanPress === true;
+            if (jumpRequiresClean) {
+              if (isSlotActive(b.jump, "down", true, b.id, "locomotion.jump")) {
+                isJumpHeld = true;
+                claimSlot(b.jump, b.id, "locomotion.jump", true);
+              }
+            } else {
+              if (isSlotActive(b.jump, "hold", false, b.id, "locomotion.jump")) {
+                isJumpHeld = true;
+                claimSlot(b.jump, b.id, "locomotion.jump", false);
+              }
+            }
+          }
+
+          // Sprint
+          evalSprintSlot(b.sprint, b.id, "locomotion");
+
+          // Brake (legacy fallback on walk block if any)
+          if (b.brake && b.brake.code) {
+            if (isSlotActive(b.brake, "hold", false, b.id, "locomotion.brake")) {
+              isBraking = true;
+              claimSlot(b.brake, b.id, "locomotion.brake", false);
+            }
+          }
+          char.isBraking = isBraking;
+          break;
+        }
+
+        case "flight": {
+          const b = block as FlightControlBlock;
+          if (!char.flightModule) break;
+          const effectiveAltitudeMode = b.altitudeMode || "manual";
+          const effectiveActivationMode = b.flightActivationMode || "toggle";
+          const coastHeight = Math.max(0.1, Number.isFinite(b.coastHeight) ? Number(b.coastHeight) : 1.5);
+          char.flightAltitudeMode = effectiveAltitudeMode;
+          char.flightCoastHeight = coastHeight;
+
+          if (b.flightToggleTrigger?.code) {
+            if (effectiveActivationMode === "hold") {
+              const isFlightHeld = isSlotActive(b.flightToggleTrigger, "hold", false, b.id, "flight.hold");
+              char.flightModule.enabled = isFlightHeld;
+              (char as any)._flightAutoGroundedOff = false;
+              if (isFlightHeld) {
+                claimSlot(b.flightToggleTrigger, b.id, "flight.hold", false);
+              }
+            } else {
+              const flightToggleSlot: BlockInputSlot = { ...b.flightToggleTrigger, requireCleanPress: true };
+              if (isSlotActive(flightToggleSlot, "down", true, b.id, "flight.toggle")) {
+                char.flightModule.enabled = !char.flightModule.enabled;
+                (char as any)._flightAutoGroundedOff = false;
+                claimSlot(flightToggleSlot, b.id, "flight.toggle", true);
+              }
+            }
+          }
+
+          const tryAutoReenableFlight = () => {
+            if (!char.flightModule || char.flightModule.enabled || !Boolean((char as any)._flightAutoGroundedOff) || char.isFlightDescendHeld) {
+              return;
+            }
+            const pool = char.energyPool;
+            const canAffordLift = !char.flightModule.consumesEnergy || !pool || !pool.enabled || pool.infiniteEnergy ||
+              (!pool.isExhausted && pool.getCurrentEnergy(char.properties) > 0.0001 && pool.getCurrentStamina(char.properties) > 0.0001);
+            if (canAffordLift) {
+              char.flightModule.enabled = true;
+              (char as any)._flightAutoGroundedOff = false;
+            } else if (pool) {
+              pool.notifyInsufficientEnergy({
+                abilityId: "flight",
+                demandedAmount: Math.max(100, char.flightModule.getMaxPower(char.properties)),
+                isBurst: false,
+                unit: "W/s",
+                registry: char.properties,
+              });
+            }
+          };
+
+          if (effectiveAltitudeMode !== "fixedSurfaceOffset") {
+            if (
+              char.hasFlight &&
+              b.descendTrigger?.code &&
+              (isSlotActive(b.descendTrigger, "hold", false, b.id, "flight.descend") ||
+                (b.descendTrigger.code === "ShiftLeft" && tokens.isDown("ShiftRight")))
+            ) {
+              char.isFlightDescendHeld = true;
+              claimSlot(b.descendTrigger, b.id, "flight.descend", false);
+            }
+
+            const ascendSlot = b.ascendTrigger;
+            if (ascendSlot?.code) {
+              const skipForConflict =
+                ((isVomitAiming || (char as any).isChargingVomit || isVomitRequested) &&
+                  (ascendSlot.code === vomitBlock?.chargeTrigger?.code ||
+                    ascendSlot.code === vomitBlock?.aimTrigger?.code ||
+                    ascendSlot.code === vomitBlock?.fireTrigger?.code)) ||
+                ((isLaserAiming || isLaserFiring) &&
+                  (ascendSlot.code === laserBlock?.aimTrigger?.code ||
+                    ascendSlot.code === laserBlock?.fireTrigger?.code));
+              if (!skipForConflict) {
+                const requireCleanAscend = Boolean(b.requireCleanAscendPress || ascendSlot.requireCleanPress);
+                const wantsAscend = requireCleanAscend
+                  ? isSlotActive(ascendSlot, "down", true, b.id, "flight.ascend")
+                  : isSlotActive(ascendSlot, "hold", false, b.id, "flight.ascend");
+                if (wantsAscend) {
+                  if (!char.flightModule.enabled && !char.jumpModule?.enabled) {
+                    tryAutoReenableFlight();
+                  }
+                  if (char.hasFlight) {
+                    char.isFlightAscendHeld = true;
+                    isJumpHeld = true;
+                    claimSlot(ascendSlot, b.id, "flight.ascend", false);
+                  }
+                }
+              }
+            }
+          }
+
+          const effectiveFlightMode = b.mode || (execCtx.gamepadStates ? "analogStick" : "wasd");
+          const canAutoTakeoffOnHoriz =
+            effectiveAltitudeMode !== "fixedSurfaceOffset" &&
+            effectiveActivationMode !== "hold" &&
+            Boolean((char as any)._flightAutoGroundedOff) &&
+            !char.walkingModule?.enabled &&
+            !char.rollMovementModule?.enabled;
+          const ownsHorizontalFlight = effectiveFlightMode !== "inheritLocomotion" && (char.hasFlight || canAutoTakeoffOnHoriz);
+
+          if (ownsHorizontalFlight) {
+            flightHandledHorizontal = true;
+            const { vx: flightMoveX, vy: flightMoveY } = evalHorizontalModeBlock(
+              b,
+              "flight",
+              b.faceFlightDirection !== false
+            );
+
+            if (Math.hypot(flightMoveX, flightMoveY) > 0.05 && !char.flightModule.enabled && canAutoTakeoffOnHoriz) {
+              tryAutoReenableFlight();
+            }
+
+            moveX += flightMoveX;
+            moveY += flightMoveY;
+          }
+          break;
+        }
+
+        case "telekinesis": {
+          const b = block as TelekinesisControlBlock;
+          if (!char.telekinesisModule || !char.telekinesisModule.enabled) break;
+          if (b.grabTrigger?.code && isSlotActive(b.grabTrigger, "down", true, b.id, "tk.grab")) {
+            if (!execCtx.isHoldingItem && !char.grappledTarget && !char.telekineticTarget && grabTargetObjectId) {
+              isGrabHeld = true;
+              (char as any)._pickupPressCode = b.grabTrigger.code;
+              (char as any)._throwRequiresFreshPress = true;
+              (char as any)._fireRequiresFreshPress = true;
+              claimSlot(b.grabTrigger, b.id, "tk.grab", true);
+            }
+          }
+          if (b.releaseTrigger?.code && char.telekineticTarget && isSlotActive(b.releaseTrigger, "down", true, b.id, "tk.release")) {
+            releasedTkTargetId = getNetEntityId(char.telekineticTarget);
+            TelekinesisCapability.releaseTarget(char);
+            (char as any)._pickupPressCode = null;
+            (char as any)._throwRequiresFreshPress = false;
+            (char as any)._fireRequiresFreshPress = false;
+            (char as any)._isConsumeToggledOn = false;
+            (char as any)._toggledConsumeItemId = null;
+            claimSlot(b.releaseTrigger, b.id, "tk.release", true);
+          }
+          if (b.flingTrigger?.code && b.flingTrigger.code !== tkObjCtrlCode && char.telekineticTarget && !char.heldObject && !char.grappledTarget) {
+            if (isSlotActive(b.flingTrigger, "down", true, b.id, "tk.fling")) {
+              isThrow = true;
+              claimSlot(b.flingTrigger, b.id, "tk.fling", true);
+            }
+          }
+          break;
+        }
+
+        case "grapple": {
+          const b = block as GrappleControlBlock;
+          if (!char.grappleModule || !char.grappleModule.enabled) break;
+          if (b.grabTrigger?.code && isSlotActive(b.grabTrigger, "down", true, b.id, "grapple.grab")) {
+            if (!execCtx.isHoldingItem && !char.grappledTarget && !char.telekineticTarget && grabTargetObjectId) {
+              isGrabHeld = true;
+              (char as any)._pickupPressCode = b.grabTrigger.code;
+              (char as any)._throwRequiresFreshPress = true;
+              claimSlot(b.grabTrigger, b.id, "grapple.grab", true);
+            }
+          }
+          if (b.releaseTrigger?.code && char.grappledTarget && isSlotActive(b.releaseTrigger, "down", true, b.id, "grapple.release")) {
+            releasedGrappleTargetId = getNetEntityId(char.grappledTarget);
+            GrappleCapability.releaseGrapple(char);
+            (char as any)._pickupPressCode = null;
+            (char as any)._throwRequiresFreshPress = false;
+            (char as any)._isConsumeToggledOn = false;
+            (char as any)._toggledConsumeItemId = null;
+            claimSlot(b.releaseTrigger, b.id, "grapple.release", true);
+          }
+          if (b.shoveTrigger?.code && char.grappledTarget && !char.heldObject && !char.isTelekineticObjectControl) {
+            if (isSlotActive(b.shoveTrigger, "down", true, b.id, "grapple.shove")) {
+              const effAim = getEffectiveAimPos();
+              const target = char.grappledTarget;
+              const tDx = effAim.x - target.position.x;
+              const tDy = effAim.y - target.position.y;
+              const angle = Math.hypot(tDx, tDy) > 0.05
+                ? Math.atan2(tDy, tDx)
+                : Math.atan2(effAim.y - char.position.y, effAim.x - char.position.x);
+              if (GrappleCapability.executeShove(char, angle, 1.0)) {
+                (char as any)._lastThrowRecoilTime = performance.now();
+                shoveExecuted = { targetId: getNetEntityId(target) || target.id, angle, charge: 1.0 };
+              }
+              claimSlot(b.shoveTrigger, b.id, "grapple.shove", true);
+            }
+          }
+          break;
+        }
+
+        case "jump": {
+          const b = block as JumpControlBlock;
+          const slot = b.jumpTrigger || b.jump;
+          if (!flightControlBlock) {
+            if (b.flightToggleTrigger?.code && char.flightModule) {
+              if (isSlotActive(b.flightToggleTrigger, "down", true, b.id, "flight.toggle")) {
+                char.flightModule.enabled = !char.flightModule.enabled;
+                claimSlot(b.flightToggleTrigger, b.id, "flight.toggle", true);
+              }
+            }
+            const descendSlot = b.descendTrigger;
+            if (descendSlot && descendSlot.code && isSlotActive(descendSlot, "hold", false, b.id, "flight.descend")) {
+              char.isFlightDescendHeld = true;
+              claimSlot(descendSlot, b.id, "flight.descend", false);
+            }
+          }
+          if (char.hasFlight && flightControlBlock) {
+            break;
+          }
+          if (isVomitAiming || (char as any).isChargingVomit || isVomitRequested) {
+            const chargeSlotCode = vomitBlock?.chargeTrigger?.code;
+            const aimSlotCode = vomitBlock?.aimTrigger?.code;
+            const fireSlotCode = vomitBlock?.fireTrigger?.code;
+            if (slot?.code && (slot.code === chargeSlotCode || slot.code === aimSlotCode || slot.code === fireSlotCode)) {
+              break;
+            }
+          }
+          if (isLaserAiming || isLaserFiring) {
+            const laserAimCode = laserBlock?.aimTrigger?.code;
+            const laserFireCode = laserBlock?.fireTrigger?.code;
+            if (slot?.code && (slot.code === laserAimCode || slot.code === laserFireCode)) {
+              break;
+            }
+          }
+          const jumpRequiresClean = !char.hasFlight && (slot?.requireCleanPress === true || b.requireCleanPress === true);
+          if (jumpRequiresClean) {
+            if (isSlotActive(slot, "down", true, b.id, "jump")) {
+              isJumpHeld = true;
+              claimSlot(slot, b.id, "jump", true);
+            }
+          } else {
+            if (isSlotActive(slot, "hold", false, b.id, "jump")) {
+              isJumpHeld = true;
+              claimSlot(slot, b.id, "jump", false);
+            }
+          }
+          break;
+        }
+
+        case "melee": {
+          const b = block as MeleeControlBlock;
+          if (
+            !char.meleeModule ||
+            !char.meleeModule.enabled ||
+            isLaserAiming ||
+            isLaserFiring ||
+            isVomitAiming ||
+            (char as any).isChargingVomit ||
+            isVomitRequested
+          ) {
+            break;
+          }
+          if (isSlotActive(b.punch, "down", true, b.id, "melee.punch")) {
+            isMeleeRequested = true;
+            claimSlot(b.punch, b.id, "melee.punch", true);
+          }
+          break;
+        }
+
+        case "telepunch": {
+          const b = block as TelepunchControlBlock;
+          if (
+            !char.telepunchModule ||
+            !char.telepunchModule.enabled ||
+            char.telepunchModule.isBlockedByHeldItem(char) ||
+            isLaserAiming ||
+            isLaserFiring ||
+            isVomitAiming ||
+            (char as any).isChargingVomit ||
+            isVomitRequested
+          ) {
+            break;
+          }
+          const slot = b.trigger ?? (execCtx.gamepadStates ? { code: "GamepadB", requireCleanPress: true } : { code: "KeyF", requireCleanPress: true });
+          if (isSlotActive(slot, "down", true, b.id, "telepunch.fire")) {
+            isTelepunchRequested = true;
+            claimSlot(slot, b.id, "telepunch.fire", true);
+          }
+          break;
+        }
+
+        case "vomit": {
+          const b = block as VomitControlBlock;
+          const mode = b.mode || "holdAndRelease";
+          if (isLaserAiming || isLaserFiring || !char.vomitModule || !char.vomitModule.enabled) {
+            (char as any).isChargingVomit = false;
+            (char as any).isHoldingVomitRelease = false;
+            (char as any).isAimingVomitWallClear = false;
+            (char as any).isTriggerPullVomiting = false;
+            (char as any).triggerVomitPower = 0;
+            (char as any).vomitChargeStartTime = null;
+            (char as any).vomitChargeProgress = 0;
+            (char as any)._vomitRequiresFreshPress = true;
+            break;
+          }
+
+          if ((char as any)._vomitRequiresFreshPress) {
+            const slotsToCheck = [b.chargeTrigger, b.fireTrigger, b.quickTrigger].filter(Boolean);
+            const anyHeld = slotsToCheck.some((slot) => {
+              const triggerVal = getSlotAnalogValue(slot);
+              const isDown = isSlotActive(slot, "down", false, b.id, "check");
+              const isHold = isSlotActive(slot, "hold", false, b.id, "check");
+              return triggerVal > 0.05 || isDown || isHold;
+            });
+            if (anyHeld) {
+              (char as any).isChargingVomit = false;
+              (char as any).isHoldingVomitRelease = false;
+              (char as any).isAimingVomitWallClear = false;
+              (char as any).isTriggerPullVomiting = false;
+              (char as any).triggerVomitPower = 0;
+              (char as any).vomitChargeStartTime = null;
+              (char as any).vomitChargeProgress = 0;
+              char.activeTrajectory = null;
+              break;
+            } else {
+              (char as any)._vomitRequiresFreshPress = false;
+            }
+          }
+
+          const isAimingOrChargingVomit = Boolean(
+            (char as any).isChargingVomit ||
+            (char as any).isHoldingVomitRelease ||
+            (char as any).isAimingVomitWallClear ||
+            (char as any).isTriggerPullVomiting ||
+            char.isVomitAiming ||
+            (mode === "chargeAndRelease" && isSlotActive(b.chargeTrigger, "hold", false, b.id, "check")) ||
+            (mode === "holdAndRelease" && isSlotActive(b.chargeTrigger, "hold", false, b.id, "check")) ||
+            (mode === "aimAndFire" && isSlotActive(b.aimTrigger, "hold", false, b.id, "check")) ||
+            (mode === "aimWallClear" && isSlotActive(b.aimTrigger, "hold", false, b.id, "check")) ||
+            (mode === "triggerPullForce" && getSlotAnalogValue(b.chargeTrigger) > 0.05)
+          );
+
+          if (isAimingOrChargingVomit && b.cancelTrigger && isSlotActive(b.cancelTrigger, "down", true, b.id, "vomit.cancelButton")) {
+            isVomitRequested = false;
+            isVomitAiming = false;
+            isAimingTrajectory = false;
+            char.isVomitAiming = false;
+            char.isAimingTrajectory = false;
+            (char as any).isChargingVomit = false;
+            (char as any).isHoldingVomitRelease = false;
+            (char as any).isAimingVomitWallClear = false;
+            (char as any).isTriggerPullVomiting = false;
+            (char as any).triggerVomitPower = 0;
+            (char as any).vomitChargeStartTime = null;
+            (char as any).vomitChargeProgress = 0;
+            (char as any).isVomitCancelZone = false;
+            char.activeTrajectory = null;
+            (char as any)._vomitRequiresFreshPress = true;
+            claimSlot(b.cancelTrigger, b.id, "vomit.cancelButton", true);
+            break;
+          }
+
+          const effAim = getEffectiveAimPos();
+
+          switch (mode) {
+            case "chargeAndRelease": {
+              const hasAimTrigger = Boolean(b.aimTrigger?.code) && !suppressVomitAimForGunThrowOverride;
+              const isAimingStaged = hasAimTrigger && isSlotActive(b.aimTrigger, "hold", false, b.id, "vomit.aim");
+              if (isAimingStaged) {
+                isVomitAiming = true;
+                claimSlot(b.aimTrigger, b.id, "vomit.aim", false);
+              }
+
+              const chargeSlot = b.chargeTrigger?.code ? b.chargeTrigger : b.aimTrigger;
+              const isHoldingCharge = isSlotActive(chargeSlot, "hold", false, b.id, "vomit.chargeBow");
+              if (isHoldingCharge) {
+                isVomitAiming = true;
+                isAimingTrajectory = true;
+                (char as any).isChargingVomit = true;
+                (char as any).isHoldingVomitRelease = false;
+                if (!(char as any).vomitChargeStartTime) {
+                  (char as any).vomitChargeStartTime = now;
+                }
+                claimSlot(chargeSlot, b.id, "vomit.chargeBow", false);
+              }
+              if (b.chargeTrigger?.gateButtons) {
+                for (const g of b.chargeTrigger.gateButtons) {
+                  if (tokens.isDown(g)) tokens.claim(g, b.id, "vomit.gate");
+                }
+              }
+
+              if (isSlotAnyJustReleased(chargeSlot) && (char as any).isChargingVomit) {
+                const aimDx = effAim.x - char.position.x;
+                const aimDy = effAim.y - char.position.y;
+                const distToAim = Math.hypot(aimDx, aimDy);
+                const cancelDistance = b.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + 0.65);
+
+                if (b.enableProximityCancel && distToAim < cancelDistance) {
+                  isVomitRequested = false;
+                  (char as any).isChargingVomit = false;
+                  (char as any).vomitChargeStartTime = null;
+                  (char as any).vomitChargeProgress = 0;
+                  char.activeTrajectory = null;
+                  (char as any).lastVomitTrajectory = null;
+                  (char as any).isVomitCancelZone = false;
+                  claimSlot(chargeSlot, b.id, "vomit.cancel", false);
+                } else {
+                  isVomitRequested = true;
+                  (char as any).isChargingVomit = false;
+                  (char as any).vomitChargeStartTime = null;
+                  (char as any).isVomitCancelZone = false;
+                  claimSlot(chargeSlot, b.id, "vomit.fire", true);
+                }
+              }
+              break;
+            }
+
+            case "holdAndRelease": {
+              const hasAimTrigger = Boolean(b.aimTrigger?.code) && !suppressVomitAimForGunThrowOverride;
+              const isAimingStaged = hasAimTrigger && isSlotActive(b.aimTrigger, "hold", false, b.id, "vomit.aim");
+              if (isAimingStaged) {
+                isVomitAiming = true;
+                claimSlot(b.aimTrigger, b.id, "vomit.aim", false);
+              }
+
+              const holdSlot = b.chargeTrigger?.code ? b.chargeTrigger : b.aimTrigger;
+              const isHolding = isSlotActive(holdSlot, "hold", false, b.id, "vomit.holdAndRelease");
+              if (isHolding) {
+                isVomitAiming = true;
+                isAimingTrajectory = true;
+                (char as any).isHoldingVomitRelease = true;
+                (char as any).isChargingVomit = false;
+                (char as any).vomitChargeStartTime = null;
+                char.hasUserSetArcRatio = false;
+                claimSlot(holdSlot, b.id, "vomit.holdAndRelease", false);
+              }
+              if (b.chargeTrigger?.gateButtons) {
+                for (const g of b.chargeTrigger.gateButtons) {
+                  if (tokens.isDown(g)) tokens.claim(g, b.id, "vomit.gate");
+                }
+              }
+
+              if (isSlotAnyJustReleased(holdSlot) && (char as any).isHoldingVomitRelease) {
+                const aimDx = effAim.x - char.position.x;
+                const aimDy = effAim.y - char.position.y;
+                const distToAim = Math.hypot(aimDx, aimDy);
+                const cancelDistance = b.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + 0.65);
+
+                if (b.enableProximityCancel && distToAim < cancelDistance) {
+                  isVomitRequested = false;
+                  (char as any).isHoldingVomitRelease = false;
+                  char.activeTrajectory = null;
+                  (char as any).lastVomitTrajectory = null;
+                  (char as any).isVomitCancelZone = false;
+                  claimSlot(holdSlot, b.id, "vomit.cancel", false);
+                } else {
+                  isVomitRequested = true;
+                  (char as any).isHoldingVomitRelease = false;
+                  (char as any).isVomitCancelZone = false;
+                  claimSlot(holdSlot, b.id, "vomit.fire", true);
+                }
+              }
+              break;
+            }
+
+            case "aimAndFire": {
+              const hasAimTrigger = Boolean(b.aimTrigger?.code);
+              if (hasAimTrigger && isSlotActive(b.aimTrigger, "hold", false, b.id, "vomit.aim")) {
+                isVomitAiming = true;
+                isAimingTrajectory = true;
+                claimSlot(b.aimTrigger, b.id, "vomit.aim", false);
+              }
+
+              if ((!hasAimTrigger || isVomitAiming) && isSlotActive(b.fireTrigger, "down", true, b.id, "vomit.fire")) {
+                isVomitRequested = true;
+                claimSlot(b.fireTrigger, b.id, "vomit.fire", true);
+              }
+
+              if (b.arcModulation && b.arcModulation.source !== "none" && isVomitAiming) {
+                const isMouseDelta = b.arcModulation.source === "mouseDeltaY";
+                if (isMouseDelta && b.arcModulation.autoCursorLock) {
+                  activeRawDragThisFrame = true;
+                  if (!input.isRawDragging) {
+                    ModularBlockEvaluator.activeRawDragBlockId = b.id;
+                    input.beginRawDrag((_dx, dy) => {
+                      const sens = b.arcModulation?.sensitivity || 0.005;
+                      const cur = this.getAccumulatorValue(b.id, 0.5);
+                      const next = Math.max(0.0, Math.min(1.0, cur - dy * sens));
+                      this.setAccumulatorValue(b.id, next);
+                      char.savedArcRatio = next;
+                      char.hasUserSetArcRatio = true;
+                    });
+                  }
+                } else if (b.arcModulation.source === "mouseWheel") {
+                  const rawDelta = input.aimLockRawDelta || input.arcModulationDeltaY || 0;
+                  if (rawDelta !== 0) {
+                    const sens = b.arcModulation.sensitivity || 0.05;
+                    const cur = this.getAccumulatorValue(b.id, 0.5);
+                    const next = Math.max(0.0, Math.min(1.0, cur + rawDelta * sens));
+                    this.setAccumulatorValue(b.id, next);
+                    char.savedArcRatio = next;
+                    char.hasUserSetArcRatio = true;
+                  }
+                }
+              }
+              break;
+            }
+
+            case "quickOptimal": {
+              if (isSlotActive(b.quickTrigger, "down", true, b.id, "vomit.fire")) {
+                char.hasUserSetArcRatio = false;
+                isVomitRequested = true;
+                claimSlot(b.quickTrigger, b.id, "vomit.fire", true);
+              }
+              break;
+            }
+
+            case "quickWallClear": {
+              if (isSlotActive(b.quickTrigger, "down", true, b.id, "vomit.fire") && execCtx.arena) {
+                char.hasUserSetArcRatio = false;
+                char.isVomitAiming = true;
+                VomitCapability.updateTrajectoryPreview(char, execCtx.arena, effAim);
+                isVomitRequested = true;
+                claimSlot(b.quickTrigger, b.id, "vomit.fire", true);
+              }
+              break;
+            }
+
+            case "aimWallClear": {
+              if (isSlotActive(b.aimTrigger, "hold", false, b.id, "vomit.aimWallClear")) {
+                isVomitAiming = true;
+                isAimingTrajectory = true;
+                (char as any).isAimingVomitWallClear = true;
+                claimSlot(b.aimTrigger, b.id, "vomit.aimWallClear", false);
+              }
+
+              if (isSlotAnyJustReleased(b.aimTrigger) && (char as any).isAimingVomitWallClear) {
+                const aimDx = effAim.x - char.position.x;
+                const aimDy = effAim.y - char.position.y;
+                const distToAim = Math.hypot(aimDx, aimDy);
+                const cancelDistance = b.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + 0.65);
+
+                if (b.enableProximityCancel && distToAim < cancelDistance) {
+                  isVomitRequested = false;
+                  (char as any).isAimingVomitWallClear = false;
+                  char.activeTrajectory = null;
+                  (char as any).isVomitCancelZone = false;
+                  claimSlot(b.aimTrigger, b.id, "vomit.cancel", false);
+                } else {
+                  isVomitRequested = true;
+                  (char as any).isAimingVomitWallClear = false;
+                  (char as any).isVomitCancelZone = false;
+                  claimSlot(b.aimTrigger, b.id, "vomit.fire", true);
+                }
+              }
+              break;
+            }
+
+            case "triggerPullForce": {
+              const triggerVal = getSlotAnalogValue(b.chargeTrigger);
+              const margin = b.triggerMargin ?? 0.15;
+              const isTouchingTrigger = triggerVal > 0.05;
+
+              if (isTouchingTrigger) {
+                isVomitAiming = true;
+                isAimingTrajectory = true;
+                (char as any).isTriggerPullVomiting = true;
+                const forceFraction = triggerVal <= margin
+                  ? 0.0
+                  : Math.min(1.0, (triggerVal - margin) / (1.0 - margin));
+                (char as any).triggerVomitPower = forceFraction;
+                claimSlot(b.chargeTrigger, b.id, "vomit.triggerPull", false);
+              }
+
+              const isReleased = isSlotAnyJustReleased(b.chargeTrigger) || (!isTouchingTrigger && Boolean((char as any).isTriggerPullVomiting));
+              if (isReleased && (char as any).isTriggerPullVomiting) {
+                const aimDx = effAim.x - char.position.x;
+                const aimDy = effAim.y - char.position.y;
+                const distToAim = Math.hypot(aimDx, aimDy);
+                const cancelDistance = b.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + 0.65);
+
+                if (b.enableProximityCancel && distToAim < cancelDistance) {
+                  isVomitRequested = false;
+                  (char as any).isTriggerPullVomiting = false;
+                  (char as any).triggerVomitPower = 0;
+                  char.activeTrajectory = null;
+                  (char as any).isVomitCancelZone = false;
+                  claimSlot(b.chargeTrigger, b.id, "vomit.cancel", false);
+                } else {
+                  isVomitRequested = true;
+                  (char as any).isTriggerPullVomiting = false;
+                  (char as any).isVomitCancelZone = false;
+                  claimSlot(b.chargeTrigger, b.id, "vomit.fire", true);
+                }
+              }
+              break;
+            }
+          }
+          break;
+        }
+
+        case "laser": {
+          const b = block as LaserControlBlock;
+          if (isVomitAiming || (char as any).isChargingVomit || isVomitRequested) {
+            break;
+          }
+          if (isLaserAiming) {
+            claimSlot(b.aimTrigger, b.id, "laser.aim");
+          }
+
+          if (isLaserFiring) {
+            claimSlot(b.fireTrigger, b.id, "laser.fire");
+          }
+
+          // Power Level adjustment
+          if (b.powerLevel?.source === "mouseWheel" && isLaserAiming) {
+            const rawDelta = input.aimLockRawDelta || input.arcModulationDeltaY || 0;
+            if (rawDelta !== 0) {
+              const sens = b.powerLevel.sensitivity || 0.05;
+              const cur = this.getAccumulatorValue(b.id, 0.5);
+              const next = Math.max(0.1, Math.min(1.0, cur + rawDelta * sens));
+              this.setAccumulatorValue(b.id, next);
+              char.laserPowerFraction = next;
+            }
+          }
+          break;
+        }
+
+        case "throw": {
+          const b = block as ThrowControlBlock;
+          const isStickReleaseMode = Boolean(
+            execCtx.gamepadStates &&
+            effectiveAimMode === "rawVector" &&
+            b.rawVectorReleaseTrigger === "stickRelease"
+          );
+          if (!isStickReleaseMode) {
+            clearRawThrowStickState();
+          }
+          if (isLaserAiming || isLaserFiring || isVomitAiming || isVomitRequested || (char as any).isChargingVomit) {
+            char.isChargingThrow = false;
+            char.isChargingShove = false;
+            char.shoveChargeStartTime = null;
+            char.shoveChargeProgress = 0;
+            char.isAimingWallClear = false;
+            char.isHoldingThrowRelease = false;
+            char.isTriggerPullThrowing = false;
+            if (!isVomitAiming && !isVomitRequested && !(char as any).isChargingVomit) {
+              char.activeTrajectory = null;
+            }
+            (char as any)._throwRequiresFreshPress = true;
+            clearRawThrowStickState();
+            break;
+          }
+          const isTkControlSession = Boolean(
+            char.telekineticTarget &&
+            !char.heldObject &&
+            !char.grappledTarget &&
+            (isTkObjectControlNow || wasTkObjectControlActive || char.isTelekineticObjectControl)
+          );
+          if (!char.heldObject && !isTkControlSession) {
+            if (char.telekineticTarget && !char.grappledTarget && !char.isTelekineticObjectControl) {
+              clearRawThrowStickState();
+              // Normal floating mode (Alt not held): direct quick fling on flingTrigger if pressed cleanly
+              const pickupCode = (char as any)._pickupPressCode;
+              if (pickupCode && !tokens.isDown(pickupCode) && !isButtonCodePhysicallyDown(pickupCode)) {
+                (char as any)._pickupPressCode = null;
+                (char as any)._throwRequiresFreshPress = false;
+              }
+              const isStillHoldingInitialPickup = Boolean(
+                (char as any)._pickupPressCode &&
+                (tokens.isDown((char as any)._pickupPressCode) || isButtonCodePhysicallyDown((char as any)._pickupPressCode))
+              );
+              const isTkGun = Boolean(char.telekineticTarget.gunModule && char.telekineticTarget.gunModule.enabled);
+              const isOverrideActive = isTkGun && Boolean(
+                b.throwOverrideTrigger &&
+                b.throwOverrideTrigger.code &&
+                (isSlotActive(b.throwOverrideTrigger, "hold", false, b.id, "check") ||
+                  isSlotActive(b.throwOverrideTrigger, "down", false, b.id, "check") ||
+                  getSlotAnalogValue(b.throwOverrideTrigger) > 0.15)
+              );
+              if (isTkGun && !isOverrideActive) {
+                break;
+              }
+              const flingTrigger = b.chargeTrigger ?? b.quickTrigger ?? b.fireTrigger ?? b.aimTrigger;
+              if ((char as any)._throwRequiresFreshPress && !isStillHoldingInitialPickup && flingTrigger) {
+                const isHeldNow = Boolean(
+                  getSlotAnalogValue(flingTrigger) > 0.05 ||
+                  isSlotActive(flingTrigger, "down", false, b.id, "check") ||
+                  isSlotActive(flingTrigger, "hold", false, b.id, "check")
+                );
+                if (!isHeldNow) {
+                  (char as any)._throwRequiresFreshPress = false;
+                }
+              }
+              if (!isStillHoldingInitialPickup && !(char as any)._throwRequiresFreshPress && flingTrigger) {
+                if (isSlotActive(flingTrigger, "down", true, b.id, "throw.tkFling")) {
+                  isThrow = true;
+                  claimSlot(flingTrigger, b.id, "throw.tkFling", true);
+                }
+              }
+              break;
+            }
+            if (!char.isTelekineticObjectControl && char.grappledTarget) {
+              const shoveTrigger = b.chargeTrigger ?? b.quickTrigger ?? b.aimTrigger ?? b.fireTrigger;
+              const pickupCode = (char as any)._pickupPressCode;
+              if (pickupCode && !tokens.isDown(pickupCode) && !isButtonCodePhysicallyDown(pickupCode)) {
+                (char as any)._pickupPressCode = null;
+                (char as any)._throwRequiresFreshPress = false;
+              }
+              const isStillHoldingInitialPickup = Boolean(
+                (char as any)._pickupPressCode &&
+                (tokens.isDown((char as any)._pickupPressCode) || isButtonCodePhysicallyDown((char as any)._pickupPressCode))
+              );
+
+              if ((char as any)._throwRequiresFreshPress && !isStillHoldingInitialPickup) {
+                const isHeldNow = Boolean(
+                  shoveTrigger &&
+                  (getSlotAnalogValue(shoveTrigger) > 0.05 ||
+                    isSlotActive(shoveTrigger, "down", false, b.id, "check") ||
+                    isSlotActive(shoveTrigger, "hold", false, b.id, "check"))
+                );
+                if (!isHeldNow) {
+                  (char as any)._throwRequiresFreshPress = false;
+                }
+              }
+
+              // Allow explicit cancel button while charging shove
+              if (
+                char.isChargingShove &&
+                b.cancelTrigger &&
+                isSlotActive(b.cancelTrigger, "down", true, b.id, "throw.cancelButton")
+              ) {
+                char.isChargingShove = false;
+                char.shoveChargeStartTime = null;
+                char.shoveChargeProgress = 0;
+                char.isThrowCancelZone = false;
+                (char as any)._throwRequiresFreshPress = true;
+                clearRawThrowStickState();
+                claimSlot(b.cancelTrigger, b.id, "throw.cancelButton", true);
+              } else if (!isStillHoldingInitialPickup && !(char as any)._throwRequiresFreshPress && shoveTrigger) {
+                const effAim = getEffectiveAimPos();
+                const aimDx = effAim.x - char.position.x;
+                const aimDy = effAim.y - char.position.y;
+                const distToAim = Math.hypot(aimDx, aimDy);
+                const cancelDistance = b.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + 0.65);
+
+                const target = char.grappledTarget;
+                const targetDx = effAim.x - target.position.x;
+                const targetDy = effAim.y - target.position.y;
+                const distToTargetAim = Math.hypot(targetDx, targetDy);
+                const shoveAngle = distToTargetAim > 0.05
+                  ? Math.atan2(targetDy, targetDx)
+                  : (distToAim > 0.05 ? Math.atan2(aimDy, aimDx) : (char.shoveAimAngle ?? char.facingAngle));
+
+                const isHoldingShove =
+                  isSlotActive(shoveTrigger, "hold", false, b.id, "throw.shoveCharge") ||
+                  isSlotActive(shoveTrigger, "down", false, b.id, "throw.shoveCharge") ||
+                  getSlotAnalogValue(shoveTrigger) > 0.1;
+
+                if (isStickReleaseMode) {
+                  if (isHoldingShove) {
+                    char.isChargingShove = true;
+                    claimSlot(shoveTrigger, b.id, "throw.shoveCharge", false);
+                    if (rawAimProj.deflected) {
+                      if (!char.shoveChargeStartTime) {
+                        char.shoveChargeStartTime = now;
+                      }
+                      char.shoveChargeProgress = Math.min(1.0, Math.max(0.0, (now - char.shoveChargeStartTime) / 700));
+                      char.shoveAimAngle = shoveAngle;
+                      char.isThrowCancelZone = Boolean(b.enableProximityCancel && distToAim < cancelDistance);
+                      if (distToAim > 0.05) {
+                        char.facingAngle = Math.atan2(aimDy, aimDx);
+                      }
+                      recordRawThrowStickSample();
+                    } else if ((char as any)._rawThrowStickDeflected) {
+                      const releasePos = resolveRawThrowReleaseAimPos();
+                      if (releasePos) {
+                        const rAimDx = releasePos.x - char.position.x;
+                        const rAimDy = releasePos.y - char.position.y;
+                        const rDistToAim = Math.hypot(rAimDx, rAimDy);
+                        const rTgtDx = releasePos.x - target.position.x;
+                        const rTgtDy = releasePos.y - target.position.y;
+                        const rTgtDist = Math.hypot(rTgtDx, rTgtDy);
+                        const rShoveAngle = rTgtDist > 0.05
+                          ? Math.atan2(rTgtDy, rTgtDx)
+                          : (rDistToAim > 0.05 ? Math.atan2(rAimDy, rAimDx) : (char.shoveAimAngle ?? char.facingAngle));
+                        if (b.enableProximityCancel && rDistToAim < cancelDistance) {
+                          char.isChargingShove = false;
+                          char.shoveChargeStartTime = null;
+                          char.shoveChargeProgress = 0;
+                          char.shoveAimAngle = undefined;
+                          char.isThrowCancelZone = false;
+                          char.activeTrajectory = null;
+                        } else {
+                          const finalCharge = char.shoveChargeStartTime
+                            ? Math.min(1.0, Math.max(0.0, (now - char.shoveChargeStartTime) / 700))
+                            : char.shoveChargeProgress;
+                          if (rDistToAim > 0.05) {
+                            char.facingAngle = Math.atan2(rAimDy, rAimDx);
+                          }
+                          if (GrappleCapability.executeShove(char, rShoveAngle, finalCharge)) {
+                            (char as any)._lastThrowRecoilTime = performance.now();
+                            shoveExecuted = { targetId: target.id, angle: rShoveAngle, charge: finalCharge };
+                          }
+                          char.isChargingShove = false;
+                          char.shoveChargeStartTime = null;
+                          char.shoveChargeProgress = 0;
+                          char.shoveAimAngle = undefined;
+                          char.isThrowCancelZone = false;
+                          char.activeTrajectory = null;
+                          (char as any)._throwRequiresFreshPress = true;
+                          (char as any)._isConsumeToggledOn = false;
+                          (char as any)._toggledConsumeItemId = null;
+                        }
+                      }
+                      clearRawThrowStickState();
+                    } else {
+                      char.shoveChargeStartTime = null;
+                      char.shoveChargeProgress = 0;
+                      char.isThrowCancelZone = false;
+                    }
+                  } else {
+                    char.isChargingShove = false;
+                    char.shoveChargeStartTime = null;
+                    char.shoveChargeProgress = 0;
+                    char.shoveAimAngle = undefined;
+                    char.isThrowCancelZone = false;
+                    clearRawThrowStickState();
+                  }
+                } else if (isHoldingShove) {
+                  char.isChargingShove = true;
+                  char.shoveAimAngle = shoveAngle;
+                  if (!char.shoveChargeStartTime) {
+                    char.shoveChargeStartTime = now;
+                  }
+                  const chargeDurationMs = 700;
+                  char.shoveChargeProgress = Math.min(
+                    1.0,
+                    Math.max(0.0, (now - char.shoveChargeStartTime) / chargeDurationMs)
+                  );
+                  char.isThrowCancelZone = Boolean(b.enableProximityCancel && distToAim < cancelDistance);
+                  if (distToAim > 0.05) {
+                    char.facingAngle = Math.atan2(aimDy, aimDx);
+                  }
+                  claimSlot(shoveTrigger, b.id, "throw.shoveCharge", false);
+                } else if (isSlotAnyJustReleased(shoveTrigger) && char.isChargingShove) {
+                  if (b.enableProximityCancel && distToAim < cancelDistance) {
+                    char.isChargingShove = false;
+                    char.shoveChargeStartTime = null;
+                    char.shoveChargeProgress = 0;
+                    char.shoveAimAngle = undefined;
+                    char.isThrowCancelZone = false;
+                    char.activeTrajectory = null;
+                    claimSlot(shoveTrigger, b.id, "throw.shoveCancel", false);
+                  } else {
+                    const finalCharge = char.shoveChargeStartTime
+                      ? Math.min(1.0, Math.max(0.0, (now - char.shoveChargeStartTime) / 700))
+                      : char.shoveChargeProgress;
+                    if (GrappleCapability.executeShove(char, shoveAngle, finalCharge)) {
+                      (char as any)._lastThrowRecoilTime = performance.now();
+                      shoveExecuted = { targetId: target.id, angle: shoveAngle, charge: finalCharge };
+                    }
+                    char.isChargingShove = false;
+                    char.shoveChargeStartTime = null;
+                    char.shoveChargeProgress = 0;
+                    char.shoveAimAngle = undefined;
+                    char.isThrowCancelZone = false;
+                    char.activeTrajectory = null;
+                    claimSlot(shoveTrigger, b.id, "throw.shove", true);
+                    (char as any)._isConsumeToggledOn = false;
+                    (char as any)._toggledConsumeItemId = null;
+                  }
+                } else if (!isHoldingShove) {
+                  char.isChargingShove = false;
+                  char.shoveChargeStartTime = null;
+                  char.shoveChargeProgress = 0;
+                  char.shoveAimAngle = undefined;
+                }
+              }
+            } else {
+              char.isChargingShove = false;
+              char.shoveChargeStartTime = null;
+              char.shoveChargeProgress = 0;
+              char.shoveAimAngle = undefined;
+              clearRawThrowStickState();
+            }
+            char.isChargingThrow = false;
+            char.isAimingWallClear = false;
+            char.isHoldingThrowRelease = false;
+            char.isTriggerPullThrowing = false;
+            if (!char.isChargingShove && !isVomitAiming && !isVomitRequested && !(char as any).isChargingVomit && !(char as any).isHoldingVomitRelease) {
+              char.activeTrajectory = null;
+            }
+            break;
+          }
+
+          char.isChargingShove = false;
+          char.shoveChargeStartTime = null;
+          char.shoveChargeProgress = 0;
+
+          // Origin for throw proximity cancel checks (character hand vs floating telekinetic object)
+          const throwOriginObj = (char.telekineticTarget && isTkControlSession)
+            ? char.telekineticTarget
+            : char;
+
+          // Gun Wielding: If holding (or telekinetically controlling) a gun, check if throw override trigger is active.
+          // If not active, show gun aiming reticle and suppress physical throwing.
+          const controlledGunTarget = char.heldObject || (isTkControlSession ? char.telekineticTarget : null);
+          const isHoldingGun = Boolean(controlledGunTarget?.gunModule && controlledGunTarget.gunModule.enabled);
+          const isThrowOverrideActive = isHoldingGun && Boolean(
+            b.throwOverrideTrigger &&
+            b.throwOverrideTrigger.code &&
+            (isSlotActive(b.throwOverrideTrigger, "hold", false, b.id, "check") ||
+              isSlotActive(b.throwOverrideTrigger, "down", false, b.id, "check") ||
+              getSlotAnalogValue(b.throwOverrideTrigger) > 0.15)
+          );
+
+          if (isHoldingGun && !isThrowOverrideActive) {
+            // Still clear pickup / fresh-press lockouts once the throw trigger is released
+            // so subsequent throw-override holds do not remain permanently locked out.
+          }
+
+          // If the button pressed to pick up or swap this item is STILL held down or releasing,
+          // throw charging/aiming is strictly locked out until that button is fully released!
+          let throwLockout = false;
+          const pickupCode = (char as any)._pickupPressCode;
+          if (!isTkControlSession && pickupCode) {
+            const isDown = tokens.isDown(pickupCode);
+            let analogVal = 0;
+            if (pickupCode.startsWith("Gamepad")) {
+              const btn = ControlSchemaArbiter.parseGamepadButtonCode(pickupCode);
+              if (btn >= 0) {
+                if (execCtx.gamepadStates?.getValue) {
+                  analogVal = execCtx.gamepadStates.getValue(btn);
+                } else if (execCtx.getGamepadButtonValue) {
+                  analogVal = execCtx.getGamepadButtonValue(execCtx.gamepadStates?.slotIndex ?? 0, btn);
+                }
+              }
+            }
+
+            if (isDown || analogVal > 0.05) {
+              throwLockout = true;
+              (char as any)._throwRequiresFreshPress = true;
+            } else {
+              // Physical release detected: clear the pickup lockout and require fresh press
+              (char as any)._pickupPressCode = null;
+              (char as any)._throwRequiresFreshPress = true;
+              throwLockout = true;
+            }
+          }
+
+          if (!throwLockout && !isTkControlSession && (char as any)._throwRequiresFreshPress) {
+            const getThrowModeFreshPressSlots = (): (BlockInputSlot | undefined)[] => {
+              switch (b.mode) {
+                case "quickOptimal":
+                case "quickWallClear":
+                  return [b.quickTrigger];
+                case "aimWallClear":
+                  return [b.aimTrigger];
+                case "aimAndFire":
+                  return [b.fireTrigger];
+                case "triggerPullForce":
+                case "chargeAndRelease":
+                case "holdAndRelease":
+                default:
+                  return [b.chargeTrigger];
+              }
+            };
+            const slotsToCheck = getThrowModeFreshPressSlots().filter((slot): slot is BlockInputSlot => {
+              if (!slot?.code) return false;
+              if (
+                isHoldingGun &&
+                isThrowOverrideActive &&
+                b.throwOverrideTrigger?.code &&
+                slot.code === b.throwOverrideTrigger.code &&
+                b.mode !== "aimWallClear"
+              ) {
+                return false;
+              }
+              return true;
+            });
+            const anyHeld = slotsToCheck.some((slot) => {
+              const triggerVal = getSlotAnalogValue(slot);
+              const isDown = isSlotActive(slot, "down", false, b.id, "check");
+              const isHold = isSlotActive(slot, "hold", false, b.id, "check");
+              return triggerVal > 0.05 || isDown || isHold;
+            });
+            if (anyHeld) {
+              throwLockout = true;
+            } else {
+              (char as any)._throwRequiresFreshPress = false;
+            }
+          }
+
+          if ((isHoldingGun && !isThrowOverrideActive) || throwLockout) {
+            char.isChargingThrow = false;
+            char.isAimingWallClear = false;
+            char.isHoldingThrowRelease = false;
+            char.isTriggerPullThrowing = false;
+            char.triggerThrowPower = 0;
+            char.throwChargeStartTime = null;
+            char.throwChargeProgress = 0;
+            if (!isVomitAiming && !isVomitRequested && !(char as any).isChargingVomit && !(char as any).isHoldingVomitRelease) {
+              char.activeTrajectory = null;
+            }
+            clearRawThrowStickState();
+            break;
+          }
+
+          // Check if player pressed the cancel throw button while aiming/charging trajectory
+          const isAimingOrCharging = Boolean(
+            char.isChargingThrow ||
+            char.isHoldingThrowRelease ||
+            char.isAimingWallClear ||
+            char.isTriggerPullThrowing ||
+            char.isAimingTrajectory ||
+            char.activeTrajectory !== null ||
+            (b.mode === "chargeAndRelease" && isSlotActive(b.chargeTrigger, "hold", false, b.id, "check")) ||
+            (b.mode === "holdAndRelease" && isSlotActive(b.chargeTrigger, "hold", false, b.id, "check")) ||
+            (b.mode === "aimAndFire" && isSlotActive(b.aimTrigger, "hold", false, b.id, "check")) ||
+            (b.mode === "aimWallClear" && isSlotActive(b.aimTrigger, "hold", false, b.id, "check")) ||
+            (b.mode === "triggerPullForce" && getSlotAnalogValue(b.chargeTrigger) > 0.05)
+          );
+
+          if (isAimingOrCharging && b.cancelTrigger && isSlotActive(b.cancelTrigger, "down", true, b.id, "throw.cancelButton")) {
+            isThrow = false;
+            isAimingTrajectory = false;
+            char.isAimingTrajectory = false;
+            char.isChargingThrow = false;
+            char.isHoldingThrowRelease = false;
+            char.isAimingWallClear = false;
+            char.isTriggerPullThrowing = false;
+            char.triggerThrowPower = 0;
+            char.throwChargeStartTime = null;
+            char.throwChargeProgress = 0;
+            char.activeTrajectory = null;
+            char.isThrowCancelZone = false;
+            (char as any)._throwRequiresFreshPress = true;
+            clearRawThrowStickState();
+            claimSlot(b.cancelTrigger, b.id, "throw.cancelButton", true);
+            break;
+          }
+
+          const effAim = getEffectiveAimPos();
+
+          // Allow trajectory arc modulation with mouse wheel / raw drag while in telekinetic object control
+          if (!isHoldingGun && char.telekineticTarget && char.isTelekineticObjectControl && b.arcModulation?.source === "mouseWheel") {
+            const rawDelta = input.aimLockRawDelta || input.arcModulationDeltaY || 0;
+            if (rawDelta !== 0) {
+              const sens = b.arcModulation.sensitivity || 0.05;
+              const cur = this.getAccumulatorValue(b.id, 0.5);
+              const next = Math.max(0.0, Math.min(1.0, cur + rawDelta * sens));
+              this.setAccumulatorValue(b.id, next);
+              if (char.throwModule) {
+                char.throwModule.savedArcRatio = next;
+                char.throwModule.hasUserSetArcRatio = true;
+              }
+              char.savedArcRatio = next;
+              char.hasUserSetArcRatio = true;
+            }
+          }
+
+          const clearAllStagedThrowState = () => {
+            isThrow = false;
+            isAimingTrajectory = false;
+            char.isChargingThrow = false;
+            char.isHoldingThrowRelease = false;
+            char.isAimingWallClear = false;
+            char.isTriggerPullThrowing = false;
+            char.triggerThrowPower = 0;
+            char.throwChargeStartTime = null;
+            char.throwChargeProgress = 0;
+            char.activeTrajectory = null;
+            char.isThrowCancelZone = false;
+            clearRawThrowStickState();
+          };
+
+          const launchAtStickReleasePos = (releasePos: { x: number; y: number } | null) => {
+            if (!releasePos) {
+              clearAllStagedThrowState();
+              return;
+            }
+            const aimDx = releasePos.x - throwOriginObj.position.x;
+            const aimDy = releasePos.y - throwOriginObj.position.y;
+            const distToAim = Math.hypot(aimDx, aimDy);
+            const cancelDistance = isTkControlSession
+              ? Math.max(0.55, (throwOriginObj.colliderRadius ?? 0.25) + 0.3)
+              : (b.cancelRadius ?? Math.max(1.0, (throwOriginObj.colliderRadius ?? 0.35) + 0.65));
+
+            if (b.enableProximityCancel && distToAim < cancelDistance) {
+              clearAllStagedThrowState();
+              return;
+            }
+
+            stickReleaseThrowAimState.pos = { x: releasePos.x, y: releasePos.y };
+            if (distToAim > 0.05) {
+              char.facingAngle = Math.atan2(aimDy, aimDx);
+              char.lastThrowAimAngle = char.facingAngle;
+            }
+            if (execCtx.arena) {
+              const prevTkCtrl = char.isTelekineticObjectControl;
+              if (isTkControlSession) {
+                char.isTelekineticObjectControl = true;
+              }
+              ThrowCapability.updateTrajectoryPreview(
+                char,
+                true,
+                stickReleaseThrowAimState.pos,
+                true,
+                false,
+                execCtx.arena,
+                execCtx.arena.entities
+              );
+              char.isTelekineticObjectControl = prevTkCtrl;
+            }
+            isThrow = true;
+            isAimingTrajectory = false;
+            char.isChargingThrow = false;
+            char.isHoldingThrowRelease = false;
+            char.isAimingWallClear = false;
+            char.isTriggerPullThrowing = false;
+            char.throwChargeStartTime = null;
+            char.isThrowCancelZone = false;
+            (char as any)._throwRequiresFreshPress = true;
+            clearRawThrowStickState();
+          };
+
+          switch (b.mode) {
+            case "chargeAndRelease": {
+              const isChargingTkControl = Boolean(
+                isTkObjectControlNow &&
+                char.telekineticTarget &&
+                !char.heldObject &&
+                !char.grappledTarget
+              );
+              const isStageHeld = isChargingTkControl || isSlotActive(b.chargeTrigger, "hold", false, b.id, "throw.chargeBow");
+              if (isStickReleaseMode) {
+                if (isStageHeld) {
+                  isAimingTrajectory = true;
+                  char.isChargingThrow = true;
+                  claimSlot(b.chargeTrigger, b.id, "throw.chargeBow", false);
+                  if (rawAimProj.deflected) {
+                    if (!char.throwChargeStartTime) {
+                      char.throwChargeStartTime = now;
+                    }
+                    recordRawThrowStickSample();
+                  } else if ((char as any)._rawThrowStickDeflected) {
+                    launchAtStickReleasePos(resolveRawThrowReleaseAimPos());
+                  } else {
+                    char.throwChargeStartTime = null;
+                    char.throwChargeProgress = 0;
+                  }
+                } else {
+                  clearAllStagedThrowState();
+                }
+                break;
+              }
+
+              if (isStageHeld) {
+                isAimingTrajectory = true;
+                char.isChargingThrow = true;
+                if (!char.throwChargeStartTime) {
+                  char.throwChargeStartTime = now;
+                }
+                claimSlot(b.chargeTrigger, b.id, "throw.chargeBow", false);
+              }
+
+              // Auto-release fire on button / gate release (or when exiting Telekinetic Object Control Mode on throwable)
+              const releasedTkThrow = Boolean(
+                wasTkObjectControlActive &&
+                !isTkObjectControlNow &&
+                char.telekineticTarget &&
+                !char.heldObject &&
+                !char.grappledTarget
+              );
+              if ((releasedTkThrow || isSlotAnyJustReleased(b.chargeTrigger)) && char.isChargingThrow) {
+                const aimDx = effAim.x - throwOriginObj.position.x;
+                const aimDy = effAim.y - throwOriginObj.position.y;
+                const distToAim = Math.hypot(aimDx, aimDy);
+                const cancelDistance = isTkControlSession
+                  ? Math.max(0.55, (throwOriginObj.colliderRadius ?? 0.25) + 0.3)
+                  : (b.cancelRadius ?? Math.max(1.0, (throwOriginObj.colliderRadius ?? 0.35) + 0.65));
+
+                if (b.enableProximityCancel && distToAim < cancelDistance) {
+                  isThrow = false;
+                  char.isChargingThrow = false;
+                  char.throwChargeStartTime = null;
+                  char.throwChargeProgress = 0;
+                  char.activeTrajectory = null;
+                  char.isThrowCancelZone = false;
+                  claimSlot(b.chargeTrigger, b.id, "throw.cancel", false);
+                } else {
+                  isThrow = true;
+                  char.isChargingThrow = false;
+                  char.throwChargeStartTime = null;
+                  char.isThrowCancelZone = false;
+                  claimSlot(b.chargeTrigger, b.id, "throw.fire", true);
+                }
+              }
+              break;
+            }
+
+            case "holdAndRelease": {
+              // Hold to preview lowest energy trajectory that reaches target without charging, release to fire
+              const isHoldingTkControl = Boolean(
+                isTkObjectControlNow &&
+                char.telekineticTarget &&
+                !char.heldObject &&
+                !char.grappledTarget
+              );
+              const isStageHeld = isHoldingTkControl || isSlotActive(b.chargeTrigger, "hold", false, b.id, "throw.holdAndRelease");
+              if (isStickReleaseMode) {
+                if (isStageHeld) {
+                  isAimingTrajectory = true;
+                  char.isHoldingThrowRelease = true;
+                  char.hasUserSetArcRatio = false;
+                  if (char.throwModule) {
+                    char.throwModule.hasUserSetArcRatio = false;
+                  }
+                  claimSlot(b.chargeTrigger, b.id, "throw.holdAndRelease", false);
+                  if (rawAimProj.deflected) {
+                    recordRawThrowStickSample();
+                  } else if ((char as any)._rawThrowStickDeflected) {
+                    launchAtStickReleasePos(resolveRawThrowReleaseAimPos());
+                  }
+                } else {
+                  clearAllStagedThrowState();
+                }
+                break;
+              }
+
+              if (isStageHeld) {
+                isAimingTrajectory = true;
+                char.isHoldingThrowRelease = true;
+                char.hasUserSetArcRatio = false;
+                if (char.throwModule) {
+                  char.throwModule.hasUserSetArcRatio = false;
+                }
+                claimSlot(b.chargeTrigger, b.id, "throw.holdAndRelease", false);
+              }
+
+              const releasedTkHoldThrow = Boolean(
+                wasTkObjectControlActive &&
+                !isTkObjectControlNow &&
+                char.telekineticTarget &&
+                !char.heldObject &&
+                !char.grappledTarget
+              );
+              if ((releasedTkHoldThrow || isSlotAnyJustReleased(b.chargeTrigger)) && char.isHoldingThrowRelease) {
+                const aimDx = effAim.x - throwOriginObj.position.x;
+                const aimDy = effAim.y - throwOriginObj.position.y;
+                const distToAim = Math.hypot(aimDx, aimDy);
+                const cancelDistance = isTkControlSession
+                  ? Math.max(0.55, (throwOriginObj.colliderRadius ?? 0.25) + 0.3)
+                  : (b.cancelRadius ?? Math.max(1.0, (throwOriginObj.colliderRadius ?? 0.35) + 0.65));
+
+                if (b.enableProximityCancel && distToAim < cancelDistance) {
+                  isThrow = false;
+                  char.isHoldingThrowRelease = false;
+                  char.activeTrajectory = null;
+                  char.isThrowCancelZone = false;
+                  claimSlot(b.chargeTrigger, b.id, "throw.cancel", false);
+                } else {
+                  isThrow = true;
+                  char.isHoldingThrowRelease = false;
+                  char.isThrowCancelZone = false;
+                  claimSlot(b.chargeTrigger, b.id, "throw.fire", true);
+                }
+              }
+              break;
+            }
+
+            case "aimAndFire": {
+              const isAimHeld = isSlotActive(b.aimTrigger, "hold", false, b.id, "throw.aim");
+              if (isAimHeld) {
+                isAimingTrajectory = true;
+                claimSlot(b.aimTrigger, b.id, "throw.aim", false);
+                if (isStickReleaseMode) {
+                  if (rawAimProj.deflected) {
+                    recordRawThrowStickSample();
+                  } else if ((char as any)._rawThrowStickDeflected) {
+                    launchAtStickReleasePos(resolveRawThrowReleaseAimPos());
+                  }
+                }
+              } else if (isStickReleaseMode) {
+                clearRawThrowStickState();
+              }
+
+              if (!isThrow && isSlotActive(b.fireTrigger, "down", true, b.id, "throw.fire")) {
+                isThrow = true;
+                clearRawThrowStickState();
+                claimSlot(b.fireTrigger, b.id, "throw.fire", true);
+              }
+
+              // Arc Height Modulation
+              if (b.arcModulation && b.arcModulation.source !== "none" && isAimingTrajectory) {
+                const isMouseDelta = b.arcModulation.source === "mouseDeltaY";
+                if (isMouseDelta && b.arcModulation.autoCursorLock) {
+                  activeRawDragThisFrame = true;
+                  if (!input.isRawDragging) {
+                    ModularBlockEvaluator.activeRawDragBlockId = b.id;
+                    input.beginRawDrag((_dx, dy) => {
+                      const sens = b.arcModulation?.sensitivity || 0.005;
+                      const cur = this.getAccumulatorValue(b.id, 0.5);
+                      const next = Math.max(0.0, Math.min(1.0, cur - dy * sens));
+                      this.setAccumulatorValue(b.id, next);
+                      if (char.throwModule) {
+                        char.throwModule.savedArcRatio = next;
+                        char.throwModule.hasUserSetArcRatio = true;
+                      }
+                      char.savedArcRatio = next;
+                      char.hasUserSetArcRatio = true;
+                    });
+                  }
+                } else if (b.arcModulation.source === "mouseWheel") {
+                  const rawDelta = input.aimLockRawDelta || input.arcModulationDeltaY || 0;
+                  if (rawDelta !== 0) {
+                    const sens = b.arcModulation.sensitivity || 0.05;
+                    const cur = this.getAccumulatorValue(b.id, 0.5);
+                    const next = Math.max(0.0, Math.min(1.0, cur + rawDelta * sens));
+                    this.setAccumulatorValue(b.id, next);
+                    if (char.throwModule) {
+                      char.throwModule.savedArcRatio = next;
+                      char.throwModule.hasUserSetArcRatio = true;
+                    }
+                    char.savedArcRatio = next;
+                    char.hasUserSetArcRatio = true;
+                  }
+                }
+              }
+              break;
+            }
+
+            case "quickOptimal": {
+              if (isSlotActive(b.quickTrigger, "down", true, b.id, "throw.fire")) {
+                char.hasUserSetArcRatio = false;
+                if (char.throwModule) {
+                  char.throwModule.hasUserSetArcRatio = false;
+                }
+                isThrow = true;
+                claimSlot(b.quickTrigger, b.id, "throw.fire", true);
+              }
+              break;
+            }
+
+            case "quickWallClear": {
+              if (isSlotActive(b.quickTrigger, "down", true, b.id, "throw.fire") && execCtx.arena) {
+                ThrowCapability.findLowestEnergyWallClearTrajectory(
+                  char,
+                  execCtx.arena,
+                  effAim.x,
+                  effAim.y,
+                  execCtx.arena.entities,
+                  false,
+                  input.lockedAimPos,
+                  0
+                );
+                isThrow = true;
+                claimSlot(b.quickTrigger, b.id, "throw.fire", true);
+              }
+              break;
+            }
+
+            case "aimWallClear": {
+              const isStageHeld = isSlotActive(b.aimTrigger, "hold", false, b.id, "throw.aimWallClear");
+              if (isStickReleaseMode) {
+                if (isStageHeld) {
+                  isAimingTrajectory = true;
+                  char.isAimingWallClear = true;
+                  claimSlot(b.aimTrigger, b.id, "throw.aimWallClear", false);
+                  if (rawAimProj.deflected) {
+                    recordRawThrowStickSample();
+                  } else if ((char as any)._rawThrowStickDeflected) {
+                    launchAtStickReleasePos(resolveRawThrowReleaseAimPos());
+                  }
+                } else {
+                  clearAllStagedThrowState();
+                }
+                break;
+              }
+
+              if (isStageHeld) {
+                isAimingTrajectory = true;
+                char.isAimingWallClear = true;
+                claimSlot(b.aimTrigger, b.id, "throw.aimWallClear", false);
+              }
+
+              if (isSlotAnyJustReleased(b.aimTrigger) && char.isAimingWallClear) {
+                const aimDx = effAim.x - char.position.x;
+                const aimDy = effAim.y - char.position.y;
+                const distToAim = Math.hypot(aimDx, aimDy);
+                const cancelDistance = b.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + 0.65);
+
+                if (b.enableProximityCancel && distToAim < cancelDistance) {
+                  isThrow = false;
+                  char.isAimingWallClear = false;
+                  char.activeTrajectory = null;
+                  char.isThrowCancelZone = false;
+                  claimSlot(b.aimTrigger, b.id, "throw.cancel", false);
+                } else {
+                  isThrow = true;
+                  char.isAimingWallClear = false;
+                  char.isThrowCancelZone = false;
+                  claimSlot(b.aimTrigger, b.id, "throw.fire", true);
+                }
+              }
+              break;
+            }
+
+            case "triggerPullForce": {
+              const triggerVal = getSlotAnalogValue(b.chargeTrigger);
+              const margin = b.triggerMargin ?? 0.15;
+              const isTouchingTrigger = triggerVal > 0.05;
+
+              if (isStickReleaseMode) {
+                if (isTouchingTrigger) {
+                  isAimingTrajectory = true;
+                  char.isTriggerPullThrowing = true;
+                  const forceFraction = triggerVal <= margin
+                    ? 0.0
+                    : Math.min(1.0, (triggerVal - margin) / (1.0 - margin));
+                  char.triggerThrowPower = forceFraction;
+                  claimSlot(b.chargeTrigger, b.id, "throw.triggerPull", false);
+                  if (rawAimProj.deflected) {
+                    recordRawThrowStickSample();
+                  } else if ((char as any)._rawThrowStickDeflected) {
+                    launchAtStickReleasePos(resolveRawThrowReleaseAimPos());
+                  }
+                } else {
+                  clearAllStagedThrowState();
+                }
+                break;
+              }
+
+              if (isTouchingTrigger) {
+                isAimingTrajectory = true;
+                char.isTriggerPullThrowing = true;
+                const forceFraction = triggerVal <= margin
+                  ? 0.0
+                  : Math.min(1.0, (triggerVal - margin) / (1.0 - margin));
+                char.triggerThrowPower = forceFraction;
+                claimSlot(b.chargeTrigger, b.id, "throw.triggerPull", false);
+              }
+
+              const isReleased = isSlotAnyJustReleased(b.chargeTrigger) || (!isTouchingTrigger && Boolean(char.isTriggerPullThrowing));
+              if (isReleased && char.isTriggerPullThrowing) {
+                const aimDx = effAim.x - throwOriginObj.position.x;
+                const aimDy = effAim.y - throwOriginObj.position.y;
+                const distToAim = Math.hypot(aimDx, aimDy);
+                const cancelDistance = isTkControlSession
+                  ? Math.max(0.55, (throwOriginObj.colliderRadius ?? 0.25) + 0.3)
+                  : (b.cancelRadius ?? Math.max(1.0, (throwOriginObj.colliderRadius ?? 0.35) + 0.65));
+
+                if (b.enableProximityCancel && distToAim < cancelDistance) {
+                  isThrow = false;
+                  char.isTriggerPullThrowing = false;
+                  char.triggerThrowPower = 0;
+                  char.activeTrajectory = null;
+                  char.isThrowCancelZone = false;
+                  claimSlot(b.chargeTrigger, b.id, "throw.cancel", false);
+                } else {
+                  isThrow = true;
+                  char.isTriggerPullThrowing = false;
+                  char.isThrowCancelZone = false;
+                  claimSlot(b.chargeTrigger, b.id, "throw.fire", true);
+                }
+              }
+              break;
+            }
+          }
+          break;
+        }
+
+        case "itemInteraction": {
+          const b = block as ItemInteractionControlBlock;
+          if (isLaserAiming || isLaserFiring || isVomitAiming || (char as any).isChargingVomit || isVomitRequested) {
+            break;
+          }
+
+          // Pickup
+          if (isSlotActive(b.pickup, "down", true, b.id, "pickup.grab")) {
+            if (!execCtx.isHoldingItem && !char.grappledTarget && !char.telekineticTarget && grabTargetObjectId) {
+              isGrabHeld = true;
+              if (b.pickup?.code) {
+                (char as any)._pickupPressCode = b.pickup.code;
+                (char as any)._throwRequiresFreshPress = true;
+                (char as any)._fireRequiresFreshPress = true;
+              }
+              claimSlot(b.pickup, b.id, "pickup.grab", true);
+            }
+          }
+
+          // Additional Pickup
+          if (b.additionalPickup && isSlotActive(b.additionalPickup, "down", true, b.id, "pickup.grab")) {
+            if (!execCtx.isHoldingItem && !char.grappledTarget && !char.telekineticTarget && grabTargetObjectId) {
+              isGrabHeld = true;
+              if (b.additionalPickup?.code) {
+                (char as any)._pickupPressCode = b.additionalPickup.code;
+                (char as any)._throwRequiresFreshPress = true;
+                (char as any)._fireRequiresFreshPress = true;
+              }
+              claimSlot(b.additionalPickup, b.id, "pickup.grab", true);
+            }
+          }
+
+          // Empty-Handed Pick Up & Eat Consumable (Default: KeyE / GamepadRB)
+          const pickupAndConsumeEnabled = b.pickupAndConsumeWhenEmpty !== false;
+          const pickupAndConsumeSlot = b.pickupAndConsume !== undefined
+            ? b.pickupAndConsume
+            : (!execCtx.gamepadStates ? { code: "KeyE", requireCleanPress: true } : { code: "GamepadRB", requireCleanPress: true });
+          const isHandEmptyForEatGrab =
+            !isGrabHeld &&
+            !execCtx.isHoldingItem &&
+            !char.heldObject &&
+            !char.grappledTarget &&
+            !char.telekineticTarget;
+          const targetInReach = execCtx.targetInReach;
+          const isTargetEdibleForChar = Boolean(
+            targetInReach &&
+            char.consumeModule &&
+            char.consumeModule.enabled &&
+            (char.consumeModule.canConsume(targetInReach) ||
+              (targetInReach.consumableModule && targetInReach.consumableModule.enabled))
+          );
+          if (
+            pickupAndConsumeEnabled &&
+            pickupAndConsumeSlot?.code &&
+            isHandEmptyForEatGrab &&
+            grabTargetObjectId &&
+            isTargetEdibleForChar &&
+            isSlotActive(pickupAndConsumeSlot, "down", true, b.id, "pickup.grabAndConsume")
+          ) {
+            isGrabHeld = true;
+            (char as any)._pendingConsumeAfterGrab = true;
+            (char as any)._pendingConsumeTargetId = getNetEntityId(targetInReach) || targetInReach!.id;
+            (char as any)._pickupPressCode = pickupAndConsumeSlot.code;
+            (char as any)._throwRequiresFreshPress = true;
+            (char as any)._fireRequiresFreshPress = true;
+            claimSlot(pickupAndConsumeSlot, b.id, "pickup.grabAndConsume", true);
+          }
+
+          // Drop
+          if ((execCtx.isHoldingItem || char.grappledTarget || char.telekineticTarget) && isSlotActive(b.drop, "down", true, b.id, "pickup.drop")) {
+            if (char.telekineticTarget) {
+              releasedTkTargetId = getNetEntityId(char.telekineticTarget);
+              TelekinesisCapability.releaseTarget(char);
+              (char as any)._pickupPressCode = null;
+              (char as any)._throwRequiresFreshPress = false;
+              (char as any)._fireRequiresFreshPress = false;
+              (char as any)._isConsumeToggledOn = false;
+              (char as any)._toggledConsumeItemId = null;
+              claimSlot(b.drop, b.id, "pickup.drop", true);
+            } else if (char.grappledTarget) {
+              releasedGrappleTargetId = getNetEntityId(char.grappledTarget);
+              GrappleCapability.releaseGrapple(char);
+              (char as any)._pickupPressCode = null;
+              (char as any)._throwRequiresFreshPress = false;
+              (char as any)._fireRequiresFreshPress = false;
+              (char as any)._isConsumeToggledOn = false;
+              (char as any)._toggledConsumeItemId = null;
+              claimSlot(b.drop, b.id, "pickup.drop", true);
+            } else {
+              isDrop = true;
+              (char as any)._pickupPressCode = null;
+              (char as any)._throwRequiresFreshPress = false;
+              (char as any)._fireRequiresFreshPress = false;
+              (char as any)._isConsumeToggledOn = false;
+              (char as any)._toggledConsumeItemId = null;
+              claimSlot(b.drop, b.id, "pickup.drop", true);
+            }
+          }
+
+          // Swap
+          if (isSlotActive(b.swap, "down", true, b.id, "pickup.swap")) {
+            if (b.swapRequiresHolding && !execCtx.isHoldingItem && !char.telekineticTarget) {
+              // Denied: user configured swap to require holding an item
+            } else if (execCtx.isHoldingItem || char.telekineticTarget) {
+              // Swap key must NOT drop or trigger unless another object is near enough to swap it with!
+              if (grabTargetObjectId) {
+                isSwap = true;
+                (char as any)._isConsumeToggledOn = false;
+                (char as any)._toggledConsumeItemId = null;
+                if (b.swap?.code) {
+                  (char as any)._pickupPressCode = b.swap.code;
+                  (char as any)._throwRequiresFreshPress = true;
+                  (char as any)._fireRequiresFreshPress = true;
+                }
+                claimSlot(b.swap, b.id, "pickup.swap", true);
+              }
+            } else if (b.triggerPickupWhenEmptyHanded && grabTargetObjectId) {
+              isSwap = true;
+              isGrabHeld = true;
+              (char as any)._isConsumeToggledOn = false;
+              (char as any)._toggledConsumeItemId = null;
+              if (b.swap?.code) {
+                (char as any)._pickupPressCode = b.swap.code;
+                (char as any)._throwRequiresFreshPress = true;
+                (char as any)._fireRequiresFreshPress = true;
+              }
+              claimSlot(b.swap, b.id, "pickup.swap", true);
+            }
+          }
+
+          // Unify held (lifting/grabbing), grappled (dragging), and telekinetic targets for consume toggle state
+          const activeConsumableTarget = char.heldObject || char.grappledTarget || char.telekineticTarget;
+          const currentHeldItemId = activeConsumableTarget?.id ?? null;
+          if ((char as any)._isConsumeToggledOn) {
+            if (
+              !currentHeldItemId ||
+              ((char as any)._toggledConsumeItemId && currentHeldItemId !== (char as any)._toggledConsumeItemId) ||
+              isDrop ||
+              isSwap ||
+              isThrow
+            ) {
+              (char as any)._isConsumeToggledOn = false;
+              (char as any)._toggledConsumeItemId = null;
+            } else {
+              (char as any)._toggledConsumeItemId = currentHeldItemId;
+            }
+          }
+
+          // Consume / Eat / Primary Item Ability (Default: "toggle" mode; can be configured to "hold")
+          const isToggleMode = b.consumeMode !== "hold" && (b.consume as any)?.mode !== "hold";
+          const canConsumeHeld = Boolean(
+            (execCtx.isHoldingItem || Boolean(char.grappledTarget) || Boolean(char.telekineticTarget)) &&
+            (execCtx.heldItemIsEdible ||
+              execCtx.heldItemHasPrimaryAbility ||
+              (activeConsumableTarget && char.hasPrimaryItemAbility?.()))
+          );
+
+          if (isToggleMode) {
+            const consumeCode = b.consume?.code;
+            const isConsumePhysDown = isButtonCodePhysicallyDown(consumeCode);
+            const gatesDown = !b.consume?.gateButtons?.length || b.consume.gateButtons.every((g) => tokens.isDown(g));
+            const isConsumeActive = isConsumePhysDown && gatesDown;
+
+            const prevKey = `_prevConsumeActive_${b.id}`;
+            const wasConsumeActive = Boolean((char as any)[prevKey]);
+            (char as any)[prevKey] = isConsumeActive;
+
+            // Leading-edge press: strictly true ONLY on the exact frame the button transitions from not-pressed to pressed!
+            const isConsumeJustPressed = isConsumeActive && !wasConsumeActive;
+
+            if (isConsumeJustPressed) {
+              let consumedAction = false;
+              if ((char as any)._isConsumeToggledOn) {
+                // Pressing again while eating toggles eating OFF
+                (char as any)._isConsumeToggledOn = false;
+                (char as any)._toggledConsumeItemId = null;
+                consumedAction = true;
+              } else if (canConsumeHeld && currentHeldItemId) {
+                // Pressing while holding an edible/primary ability item toggles eating ON
+                (char as any)._isConsumeToggledOn = true;
+                (char as any)._toggledConsumeItemId = currentHeldItemId;
+                consumedAction = true;
+              }
+              // Only consume the press token if consume toggled or hand wasn't empty;
+              // if hand is empty with no food in reach yet, keep the token clean so holding E picks up food on contact!
+              if (consumeCode && (consumedAction || !isHandEmptyForEatGrab)) {
+                tokens.consume(consumeCode, b.id, "consume.toggle");
+              }
+            }
+
+            if ((char as any)._isConsumeToggledOn) {
+              if (currentHeldItemId && currentHeldItemId === (char as any)._toggledConsumeItemId && canConsumeHeld && !isDrop && !isSwap && !isThrow) {
+                isUsingItem = true;
+              } else {
+                (char as any)._isConsumeToggledOn = false;
+                (char as any)._toggledConsumeItemId = null;
+              }
+            }
+          } else {
+            // Traditional hold mode: active while holding the button, OR if auto-started by pickupAndConsume
+            if (canConsumeHeld && isSlotActive(b.consume, "hold", false, b.id, "consume.bite")) {
+              isUsingItem = true;
+              (char as any)._isConsumeToggledOn = false;
+              (char as any)._toggledConsumeItemId = null;
+              claimSlot(b.consume, b.id, "consume.bite", false);
+            } else if ((char as any)._isConsumeToggledOn) {
+              if (currentHeldItemId && currentHeldItemId === (char as any)._toggledConsumeItemId && canConsumeHeld && !isDrop && !isSwap && !isThrow) {
+                isUsingItem = true;
+              } else {
+                (char as any)._isConsumeToggledOn = false;
+                (char as any)._toggledConsumeItemId = null;
+              }
+            }
+          }
+
+          // Fire Weapon / Shoot Gun (supports both hand-held guns and telekinetically held guns!)
+          const activeGunObj =
+            (char.heldObject?.gunModule && char.heldObject.gunModule.enabled ? char.heldObject : null) ||
+            (char.telekineticTarget?.gunModule && char.telekineticTarget.gunModule.enabled ? char.telekineticTarget : null);
+          const isHoldingGunItem = Boolean(activeGunObj);
+          const throwBlock = blocks.find((blk) => blk.enabled && blk.type === "throw") as ThrowControlBlock | undefined;
+          const isThrowOverrideActive = isHoldingGunItem && Boolean(
+            throwBlock?.throwOverrideTrigger &&
+            throwBlock.throwOverrideTrigger.code &&
+            (isSlotActive(throwBlock.throwOverrideTrigger, "hold", false, throwBlock.id, "check") ||
+              isSlotActive(throwBlock.throwOverrideTrigger, "down", false, throwBlock.id, "check") ||
+              getSlotAnalogValue(throwBlock.throwOverrideTrigger) > 0.15)
+          );
+
+          // If the button pressed to pick up or swap this item is STILL held down,
+          // firing is strictly locked out until that button is fully released!
+
+          const pickupCode = (char as any)._pickupPressCode;
+          const fireCode = b.fireWeapon?.code;
+
+          if (pickupCode) {
+            if (isButtonCodePhysicallyDown(pickupCode)) {
+              (char as any)._fireRequiresFreshPress = true;
+              (char as any)._throwRequiresFreshPress = true;
+            } else {
+              // Physical release detected: clear the pickup lockout
+              (char as any)._pickupPressCode = null;
+            }
+          }
+
+          let isFireBlockedByCleaning = false;
+          if ((char as any)._pickupPressCode && fireCode === (char as any)._pickupPressCode) {
+            isFireBlockedByCleaning = true;
+          }
+
+          if ((char as any)._fireRequiresFreshPress) {
+            if (fireCode && isButtonCodePhysicallyDown(fireCode)) {
+              isFireBlockedByCleaning = true;
+            } else {
+              (char as any)._fireRequiresFreshPress = false;
+            }
+          }
+
+          const isGunOverheated = Boolean(activeGunObj?.gunModule?.isOverheated);
+          const isFireSlotHeldRaw = Boolean(
+            !isTkElevationControlNow &&
+            !isThrowOverrideActive &&
+            !isFireBlockedByCleaning &&
+            !isLaserAiming &&
+            !isLaserFiring &&
+            !isVomitAiming &&
+            !(char as any).isChargingVomit &&
+            !char.isDying &&
+            !char.isHeld &&
+            b.fireWeapon && (
+              isSlotActive(b.fireWeapon, "hold", false, b.id, "gun.fire") ||
+              isSlotActive(b.fireWeapon, "down", false, b.id, "gun.fire")
+            )
+          );
+          const isFireSlotActive = isFireSlotHeldRaw && !isGunOverheated;
+
+          const isHoldingTkGunTrigger = Boolean(
+            isHoldingGunItem &&
+            activeGunObj &&
+            activeGunObj === char.telekineticTarget &&
+            !isThrowOverrideActive &&
+            (isFireSlotHeldRaw || isTkObjectControlNow)
+          );
+          (char as any).isHoldingTkGunFire = isHoldingTkGunTrigger;
+          if (isHoldingTkGunTrigger && activeGunObj && !isTkObjectControlNow && !isTkElevationControlNow) {
+            if (!char.telekineticFrozenPos) {
+              const tkMod = char.telekinesisModule;
+              initTkScreenAnchor({
+                x: activeGunObj.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
+                y: activeGunObj.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
+              });
+            } else {
+              syncTkScreenAnchor(activeGunObj.position);
+            }
+          }
+
+          // In Telekinetic Object Control Mode (or while holding a telekinetic gun trigger), continuously orient the floating gun toward compensated aim
+          if ((char.isTelekineticObjectControl || isHoldingTkGunTrigger) && char.telekineticTarget?.gunModule?.enabled) {
+            const tkGun = char.telekineticTarget;
+            const effAimGun = getEffectiveAimPos();
+            const gunPlaneY = effAimGun.y + (tkGun.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
+            const gDx = effAimGun.x - tkGun.position.x;
+            const gDy = gunPlaneY - tkGun.position.y;
+            if (Math.hypot(gDx, gDy) > 0.05) {
+              (tkGun as any).facingAngle = BulletManager.calculateCompensatedAimDirection(
+                tkGun.position.x,
+                tkGun.position.y,
+                effAimGun.x,
+                gunPlaneY,
+                tkGun.velocity?.x ?? 0,
+                tkGun.velocity?.y ?? 0,
+                tkGun.gunModule!.getBulletSpeed(tkGun.properties),
+                (tkGun as any).facingAngle ?? char.facingAngle ?? 0
+              ).angle;
+            }
+          }
+
+          // Hold-to-shoot for Telekinetic Object Control Mode on a floating gun:
+          // Holding objectControlTrigger freezes and aims the floating gun;
+          // once the cursor is dragged past the aim deadzone from the frozen anchor, start continuous shooting.
+          const isRemoteTkGunNow = Boolean(activeGunObj && activeGunObj === char.telekineticTarget);
+          const effAimForGun = (
+            isRemoteTkGunNow &&
+            isTkObjectControlNow &&
+            execCtx.gamepadStates &&
+            effectiveAimMode === "rawVector" &&
+            !rawAimProj.deflected
+          )
+            ? { x: rawOrigin.x, y: rawOrigin.y }
+            : getEffectiveAimPos("directional");
+          const isRemoteTkGun = isRemoteTkGunNow;
+          const tkFreezeAnchor = (isRemoteTkGun && activeGunObj)
+            ? (char.telekineticFrozenPos ?? activeGunObj.position)
+            : null;
+          const tkGunDragDist = (isRemoteTkGun && tkFreezeAnchor)
+            ? Math.hypot(effAimForGun.x - tkFreezeAnchor.x, effAimForGun.y - tkFreezeAnchor.y)
+            : 0;
+          const tkGunShootDeadzone = activeGunObj
+            ? Math.max(1.0, (activeGunObj.colliderRadius ?? 0.25) + 0.95)
+            : 1.2;
+          const isTkGunHoldFiring = Boolean(
+            isHoldingGunItem &&
+            isRemoteTkGun &&
+            isTkObjectControlNow &&
+            !isThrowOverrideActive &&
+            !isGunOverheated &&
+            tkGunDragDist >= tkGunShootDeadzone
+          );
+          const canFireDirectSlot = isFireSlotActive && !(isRemoteTkGun && isTkObjectControlNow);
+
+          if (isHoldingGunItem && activeGunObj && (canFireDirectSlot || isTkGunHoldFiring) && execCtx.arena) {
+            isGunAimFiring = true;
+            const gun = activeGunObj.gunModule!;
+            const effAim = getEffectiveAimPos("directional");
+            const isRemoteGun = activeGunObj !== char.heldObject;
+            const emitter = isRemoteGun ? activeGunObj : char;
+            const originX = isRemoteGun ? activeGunObj.position.x : char.position.x;
+            const originY = isRemoteGun ? activeGunObj.position.y : char.position.y;
+            const planeAimY = effAim.y + (emitter.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
+            const aimDx = effAim.x - originX;
+            const aimDy = planeAimY - originY;
+            const gunSpeed = gun.getBulletSpeed(activeGunObj.properties);
+            const targetAimAngle = Math.hypot(aimDx, aimDy) > 0.05
+              ? BulletManager.calculateCompensatedAimDirection(
+                originX,
+                originY,
+                effAim.x,
+                planeAimY,
+                emitter.velocity?.x ?? 0,
+                emitter.velocity?.y ?? 0,
+                gunSpeed,
+                char.facingAngle ?? 0
+              ).angle
+              : (char.facingAngle ?? 0);
+
+            if (!isRemoteGun) {
+              // Immediately snap character facing direction to compensated aim target and sync hand gun position
+              char.facingAngle = targetAimAngle;
+              gunAimFacingAngle = targetAimAngle;
+              const heldPos = char.calculateHeldObjectPosition(execCtx.arena);
+              activeGunObj.position.x = heldPos.x;
+              activeGunObj.position.y = heldPos.y;
+              activeGunObj.position.z = heldPos.z;
+            } else {
+              (activeGunObj as any).facingAngle = targetAimAngle;
+            }
+
+            isUsingItem = true;
+            (char as any).isFiringWeapon = true;
+            const shot = BulletManager.getInstance().fireBullet(char, gun, effAim, execCtx.arena, activeGunObj);
+            if (shot) {
+              (char as any)._lastThrowRecoilTime = performance.now();
+              firedBullet = {
+                bulletId: shot.id,
+                gunObjectId: activeGunObj.id,
+                aimX: effAim.x,
+                aimY: effAim.y,
+                x: shot.x,
+                y: shot.y,
+                z: shot.z,
+                vx: shot.vx,
+                vy: shot.vy,
+                vz: shot.vz,
+                gunFacingAngle: (activeGunObj as any).facingAngle ?? char.facingAngle,
+              };
+            }
+            if (canFireDirectSlot && b.fireWeapon) {
+              claimSlot(b.fireWeapon, b.id, "gun.fire", false);
+            } else if (tkObjCtrlSlot) {
+              claimSlot(tkObjCtrlSlot, tkControlBlock?.id || b.id, "gun.fire", false);
+            }
+          } else {
+            (char as any).isFiringWeapon = false;
+            if (isFireSlotHeldRaw && isHoldingGunItem && b.fireWeapon) {
+              claimSlot(b.fireWeapon, b.id, "gun.fire", false);
+            } else if (isHoldingTkGunTrigger && tkObjCtrlSlot) {
+              claimSlot(tkObjCtrlSlot, tkControlBlock?.id || b.id, "gun.fire", false);
+            }
+          }
+          break;
+        }
+
+        case "facing": {
+          const b = block as FacingControlBlock;
+          // If floating an object with telekinesis, face the floating object directly (unless disabled on Telekinesis block)
+          if (char.telekineticTarget && (tkControlBlock?.faceHeldObject ?? true)) {
+            const tkDx = char.telekineticTarget.position.x - char.position.x;
+            const tkDy = char.telekineticTarget.position.y - char.position.y;
+            if (Math.hypot(tkDx, tkDy) > 0.05) {
+              char.facingAngle = Math.atan2(tkDy, tkDx);
+              break;
+            }
+          }
+          // When actively aiming and shooting a hand-held gun, preserve the gun aim facing angle
+          if (isGunAimFiring) {
+            break;
+          }
+          // Flying characters face the direction they are flying (input first, then air velocity)
+          if (char.hasFlight && (flightControlBlock?.faceFlightDirection ?? true)) {
+            if (Math.hypot(moveX, moveY) > 0.05) {
+              char.facingAngle = Math.atan2(moveY, moveX);
+            } else if (!char.isRestingOnSurface && Math.hypot(char.velocity.x, char.velocity.y) > 0.15) {
+              char.facingAngle = Math.atan2(char.velocity.y, char.velocity.x);
+            }
+            break;
+          }
+          // Left stick should not change character direction when moving cursor
+          if (isSteerCursorActive || char.isSteeringCursor) {
+            break;
+          }
+          const resolveMouseWorldFacingAngle = (): number | null => {
+            const aimDx = targetAimPos.x - char.position.x;
+            const aimDy = targetAimPos.y - char.position.y;
+            if (Math.hypot(aimDx, aimDy) <= 0.05) return null;
+            return Math.atan2(aimDy, aimDx);
+          };
+          const activeHeadingOverride = (flightHandledHorizontal && flightControlBlock)
+            ? { mode: flightControlBlock.mode || (execCtx.gamepadStates ? "analogStick" : "wasd"), faceDir: flightControlBlock.faceFlightDirection !== false }
+            : (rollHandledHorizontal && rollControlBlock)
+              ? { mode: rollControlBlock.mode || (execCtx.gamepadStates ? "analogStick" : "wasd"), faceDir: rollControlBlock.faceRollDirection !== false }
+              : null;
+          if (execCtx.gamepadStates) {
+            const meleeBlkFacing = blocks.find((blk) => blk.enabled && blk.type === "melee") as MeleeControlBlock | undefined;
+            const tpBlkFacing = blocks.find((blk) => blk.enabled && blk.type === "telepunch") as TelepunchControlBlock | undefined;
+            const canFaceAimOnGamepad = Boolean(
+              isLaserAiming ||
+              isLaserFiring ||
+              isVomitAiming ||
+              isAimingTrajectory ||
+              isThrowOrShoveActivePreEval ||
+              isGunAimFiring ||
+              isFireWeaponDownPreEval ||
+              char.isChargingShove ||
+              ((isMeleeRequested || isMeleePreEval) && !meleeBlkFacing?.punchInMovementDirection) ||
+              ((isTelepunchRequested || isTelepunchPreEval) && !tpBlkFacing?.punchInMovementDirection)
+            );
+            if (canFaceAimOnGamepad && effectiveAimMode === "rawVector" && rawAimProj.deflected) {
+              char.facingAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
+              break;
+            }
+            if (canFaceAimOnGamepad && (effectiveAimMode === "cursor" || isRightStickCursorActive) && b.mode === "mouseWorldPos") {
+              const angle = resolveMouseWorldFacingAngle();
+              if (angle !== null) {
+                char.facingAngle = angle;
+              }
+              break;
+            }
+            if (activeHeadingOverride) {
+              if (!activeHeadingOverride.faceDir) {
+                break;
+              }
+              if (
+                activeHeadingOverride.mode === "stickDirectionDriveButton" ||
+                activeHeadingOverride.mode === "walkToMouse" ||
+                activeHeadingOverride.mode === "analogStick"
+              ) {
+                break;
+              }
+              if (Math.hypot(moveX, moveY) > 0.05) {
+                char.facingAngle = Math.atan2(moveY, moveX);
+              }
+              break;
+            }
+            if (char.locomotionMode === "roll" && !rollInheritsWalk) {
+              break;
+            }
+            const gpLocoBlock = blocks.find((blk) => blk.enabled && (blk.type === "locomotion" || blk.type === "walkSprint" || blk.type === "rollMovement")) as (WalkSprintControlBlock | RollMovementControlBlock) | undefined;
+            if (gpLocoBlock?.mode === "stickDirectionDriveButton") {
+              // Facing is already set by left stick heading in locomotion block
+              break;
+            }
+            const gpLeftStick = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick");
+            if (gpLeftStick && Math.hypot(gpLeftStick.x, gpLeftStick.y) > 0.08) {
+              char.facingAngle = Math.atan2(gpLeftStick.y, gpLeftStick.x);
+            } else if (Math.hypot(moveX, moveY) > 0.05) {
+              char.facingAngle = Math.atan2(moveY, moveX);
+            }
+          } else if (b.mode === "mouseWorldPos") {
+            const angle = resolveMouseWorldFacingAngle();
+            if (angle !== null) {
+              char.facingAngle = angle;
+            }
+          } else if (b.mode === "fromMovement") {
+            if (activeHeadingOverride && !activeHeadingOverride.faceDir) {
+              break;
+            }
+            if (Math.hypot(moveX, moveY) > 0.05) {
+              char.facingAngle = Math.atan2(moveY, moveX);
+            }
+          }
+          break;
+        }
+
+        case "locomotionStance": {
+          const b = block as LocomotionStanceControlBlock;
+          const isButtonDown = (slot?: BlockInputSlot | null) => {
+            if (!slot || !slot.code) return false;
+            const isPhysDown = isButtonCodePhysicallyDown(slot.code);
+            const gatesDown = !slot.gateButtons?.length || slot.gateButtons.every((g) => tokens.isDown(g));
+            return isPhysDown && gatesDown;
+          };
+
+          const isJustPressed = (slot?: BlockInputSlot | null, actionKey: string = "") => {
+            if (!slot || !slot.code) return false;
+            const isDown = isButtonDown(slot);
+            const stateKey = `_prevStanceDown_${b.id}_${actionKey}`;
+            const wasDown = Boolean((char as any)[stateKey]);
+            (char as any)[stateKey] = isDown;
+            return isDown && !wasDown;
+          };
+
+          // 1. Cycle Trigger (e.g. KeyC or GamepadLB)
+          if (isJustPressed(b.cycleTrigger, "cycle")) {
+            char.cycleLocomotionMode();
+            if (b.cycleTrigger?.code) {
+              tokens.consume(b.cycleTrigger.code, b.id, "locomotion.cycleStance");
+            }
+          }
+
+          // 2. Direct Stance Triggers
+          if (isJustPressed(b.walkTrigger, "walk")) {
+            char.locomotionMode = "walk";
+            if (b.walkTrigger?.code) tokens.consume(b.walkTrigger.code, b.id, "locomotion.stanceWalk");
+          }
+          if (isJustPressed(b.rollTrigger, "roll")) {
+            char.locomotionMode = "roll";
+            if (b.rollTrigger?.code) tokens.consume(b.rollTrigger.code, b.id, "locomotion.stanceRoll");
+          }
+          if (isJustPressed(b.flyTrigger, "fly")) {
+            char.locomotionMode = "fly";
+            if (b.flyTrigger?.code) tokens.consume(b.flyTrigger.code, b.id, "locomotion.stanceFly");
+          }
+
+          // 3. Hold-to-shift trigger
+          if (b.shiftTrigger && b.holdToShiftMode && b.holdToShiftMode !== "none") {
+            const isShiftDown = isButtonDown(b.shiftTrigger);
+            const shiftStateKey = `_isHoldingStanceShift_${b.id}`;
+            if (isShiftDown) {
+              if (!(char as any)[shiftStateKey]) {
+                (char as any)[shiftStateKey] = true;
+                (char as any)[`_preShiftStance_${b.id}`] = char.locomotionMode;
+                char.locomotionMode = b.holdToShiftMode;
+              }
+            } else {
+              if ((char as any)[shiftStateKey]) {
+                (char as any)[shiftStateKey] = false;
+                const prev = (char as any)[`_preShiftStance_${b.id}`] ?? "walk";
+                char.locomotionMode = prev;
+              }
+            }
+          }
+          break;
+        }
+      }
+    }
+
+    // Release pointer lock if no block needed raw dragging this frame
+    if (!activeRawDragThisFrame && input.isRawDragging && this.activeRawDragBlockId) {
+      input.endRawDrag();
+      this.activeRawDragBlockId = null;
+    }
+
+    // Sync character intent states
+    const wasVomitAiming = Boolean(char.isVomitAiming);
+    char.isAimingTrajectory = isAimingTrajectory;
+    char.isLaserAiming = isLaserAiming;
+    char.isLaserFiring = isLaserFiring;
+    char.isMeleeRequested = isMeleeRequested;
+    char.isTelepunchRequested = isTelepunchRequested;
+    char.isVomitAiming = isVomitAiming;
+    char.isVomitRequested = isVomitRequested;
+    if (wasVomitAiming && !isVomitAiming && !isVomitRequested && !isAimingTrajectory) {
+      char.activeTrajectory = null;
+    }
+
+    // Track active movement input heading and return to input movement facing when not actively shooting a held gun
+    let activeInputMoveAngle: number | null = null;
+    if (Math.hypot(moveX, moveY) > 0.05) {
+      activeInputMoveAngle = Math.atan2(moveY, moveX);
+    } else if (execCtx.gamepadStates) {
+      const gpLeftStick = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick");
+      if (
+        gpLeftStick &&
+        Math.hypot(gpLeftStick.x, gpLeftStick.y) > 0.08 &&
+        (locoBlock?.mode === "stickDirectionDriveButton" ||
+          flightControlBlock?.mode === "stickDirectionDriveButton" ||
+          rollControlBlock?.mode === "stickDirectionDriveButton")
+      ) {
+        activeInputMoveAngle = Math.atan2(gpLeftStick.y, gpLeftStick.x);
+      }
+    }
+    if (activeInputMoveAngle !== null) {
+      char.lastMovementInputAngle = activeInputMoveAngle;
+    }
+
+    const wasGunAimFiring = Boolean((char as any)._wasGunAimFiring);
+    (char as any)._wasGunAimFiring = isGunAimFiring;
+
+    const activeFacingBlock = blocks.find((blk) => blk.enabled && blk.type === "facing") as FacingControlBlock | undefined;
+    const activeMeleeBlock = blocks.find((blk) => blk.enabled && blk.type === "melee") as MeleeControlBlock | undefined;
+    const meleePunchInMovementDir = Boolean(activeMeleeBlock?.punchInMovementDirection);
+    const activeTelepunchBlock = blocks.find((blk) => blk.enabled && blk.type === "telepunch") as TelepunchControlBlock | undefined;
+    const telepunchInMovementDir = Boolean(activeTelepunchBlock?.punchInMovementDirection);
+    const canFaceAimPost = Boolean(
+      !execCtx.gamepadStates ||
+      isLaserAiming ||
+      isLaserFiring ||
+      isVomitAiming ||
+      isAimingTrajectory ||
+      isGunAimFiring ||
+      char.isChargingShove ||
+      (isMeleeRequested && !meleePunchInMovementDir) ||
+      (isTelepunchRequested && !telepunchInMovementDir)
+    );
+    const isMouseWorldFacingMode = Boolean(
+      activeFacingBlock?.mode === "mouseWorldPos" &&
+      canFaceAimPost &&
+      (!execCtx.gamepadStates || isRightStickCursorActive || effectiveAimMode === "cursor")
+    );
+    const activeHorizontalMode = flightHandledHorizontal
+      ? (flightControlBlock?.mode || (execCtx.gamepadStates ? "analogStick" : "wasd"))
+      : rollHandledHorizontal
+        ? (rollControlBlock?.mode || (execCtx.gamepadStates ? "analogStick" : "wasd"))
+        : locoBlock?.mode;
+    const isWalkToMouseMode = activeHorizontalMode === "walkToMouse";
+    const latestMovePunchAngle = activeInputMoveAngle ?? char.lastMovementInputAngle ?? char.facingAngle ?? 0;
+    const isAnyOtherAimActive = Boolean(
+      isLaserAiming ||
+      isLaserFiring ||
+      isVomitAiming ||
+      (isMeleeRequested && !meleePunchInMovementDir) ||
+      (isTelepunchRequested && !telepunchInMovementDir) ||
+      isAimingTrajectory ||
+      char.isChargingShove ||
+      isSteerCursorActive ||
+      char.isSteeringCursor ||
+      (char.telekineticTarget && (tkControlBlock?.faceHeldObject ?? true))
+    );
+    const shouldSuppressMoveFacing =
+      (flightHandledHorizontal && flightControlBlock?.faceFlightDirection === false) ||
+      (rollHandledHorizontal && rollControlBlock?.faceRollDirection === false);
+
+    if (
+      (wasGunAimFiring || Boolean(char.heldObject?.gunModule?.enabled)) &&
+      !isGunAimFiring &&
+      !isAnyOtherAimActive &&
+      !isMouseWorldFacingMode &&
+      !isWalkToMouseMode &&
+      !shouldSuppressMoveFacing
+    ) {
+      if (activeInputMoveAngle !== null) {
+        char.facingAngle = activeInputMoveAngle;
+      } else if (wasGunAimFiring && char.lastMovementInputAngle !== undefined) {
+        const isAirborneCoastFlight = Boolean(
+          char.hasFlight && !char.isRestingOnSurface && Math.hypot(char.velocity.x, char.velocity.y) > 0.15
+        );
+        if (!isAirborneCoastFlight) {
+          char.facingAngle = char.lastMovementInputAngle;
+        }
+      }
+    }
+
+    if (
+      ((isMeleeRequested && meleePunchInMovementDir) || (isTelepunchRequested && telepunchInMovementDir)) &&
+      !isLaserAiming &&
+      !isLaserFiring &&
+      !isVomitAiming &&
+      !isAimingTrajectory &&
+      !isGunAimFiring &&
+      !char.isChargingShove &&
+      !(char.telekineticTarget && (tkControlBlock?.faceHeldObject ?? true))
+    ) {
+      char.facingAngle = latestMovePunchAngle;
+    }
+
+    // Face toward aim target if aiming trajectory, laser, vomit, melee, telepunch, gun, or charging shove:
+    // In Cursor Mode (or Mouse/Keyboard): character faces towards cursor.
+    // In Raw Direction Mode on Gamepad: character strictly maintains stick-directed facing angle.
+    if (
+      isLaserAiming ||
+      isLaserFiring ||
+      isVomitAiming ||
+      (isMeleeRequested && !meleePunchInMovementDir) ||
+      (isTelepunchRequested && !telepunchInMovementDir) ||
+      isAimingTrajectory ||
+      isGunAimFiring ||
+      char.isChargingShove
+    ) {
+      if (isGunAimFiring && !char.telekineticTarget) {
+        if (gunAimFacingAngle !== null) {
+          char.facingAngle = gunAimFacingAngle;
+        } else {
+          const effAim = getEffectiveAimPos();
+          const planeAimY = effAim.y + (char.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
+          const aimDx = effAim.x - char.position.x;
+          const aimDy = planeAimY - char.position.y;
+          if (Math.hypot(aimDx, aimDy) > 0.05 && char.heldObject?.gunModule) {
+            char.facingAngle = BulletManager.calculateCompensatedAimDirection(
+              char.position.x,
+              char.position.y,
+              effAim.x,
+              planeAimY,
+              char.velocity?.x ?? 0,
+              char.velocity?.y ?? 0,
+              char.heldObject.gunModule.getBulletSpeed(char.heldObject.properties),
+              char.facingAngle ?? 0
+            ).angle;
+          }
+        }
+      } else if (char.telekineticTarget && (tkControlBlock?.faceHeldObject ?? true)) {
+        const tkDx = char.telekineticTarget.position.x - char.position.x;
+        const tkDy = char.telekineticTarget.position.y - char.position.y;
+        if (Math.hypot(tkDx, tkDy) > 0.05) {
+          char.facingAngle = Math.atan2(tkDy, tkDx);
+        }
+      } else if (isSteerCursorActive || char.isSteeringCursor || isRightStickCursorActive || (execCtx.gamepadStates && effectiveAimMode === "cursor")) {
+        const aimDx = targetAimPos.x - char.position.x;
+        const aimDy = targetAimPos.y - char.position.y;
+        if (Math.hypot(aimDx, aimDy) > 0.05) {
+          char.facingAngle = Math.atan2(aimDy, aimDx);
+          if (isAimingTrajectory) {
+            char.lastThrowAimAngle = char.facingAngle;
+          }
+        }
+      } else if (execCtx.gamepadStates && effectiveAimMode === "rawVector" && rawAimProj.deflected) {
+        char.facingAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
+        if (isAimingTrajectory) {
+          char.lastThrowAimAngle = char.facingAngle;
+        }
+      } else if (!execCtx.gamepadStates) {
+        const aimDx = targetAimPos.x - char.position.x;
+        const aimDy = targetAimPos.y - char.position.y;
+        if (Math.hypot(aimDx, aimDy) > 0.05) {
+          char.facingAngle = Math.atan2(aimDy, aimDx);
+          if (isAimingTrajectory) {
+            char.lastThrowAimAngle = char.facingAngle;
+          }
+        }
+      }
+    }
+
+    // Normalize movement vector if diagonal/stick exceeded 1.0
+    const moveLen = Math.hypot(moveX, moveY);
+    if (moveLen > 1.0) {
+      moveX /= moveLen;
+      moveY /= moveLen;
+    }
+
+    // Cancel sprint (both hold and toggle) whenever movement input stops
+    if (moveLen < 0.05) {
+      isSprinting = false;
+      char.setSprinting(false);
+    }
+
+    // Direct guarantee for Telekinetic Object Control charge-and-release throw (even if Throw block is absent or in another mode)
+    const isTkNonGunTarget = Boolean(
+      char.telekineticTarget &&
+      !char.heldObject &&
+      !char.grappledTarget &&
+      !(char.telekineticTarget.gunModule && char.telekineticTarget.gunModule.enabled)
+    );
+    if (isTkObjectControlNow && isTkNonGunTarget && !char.isChargingThrow && !char.isHoldingThrowRelease) {
+      isAimingTrajectory = true;
+      char.isAimingTrajectory = true;
+      char.isChargingThrow = true;
+      if (!char.throwChargeStartTime) {
+        char.throwChargeStartTime = now;
+      }
+    } else if (wasTkObjectControlActive && !isTkObjectControlNow && isTkNonGunTarget && !isThrow && !isStickReleaseThrowModeActive) {
+      const tkObj = char.telekineticTarget!;
+      const effAim = getEffectiveAimPos();
+      const distToAim = Math.hypot(effAim.x - tkObj.position.x, effAim.y - tkObj.position.y);
+      const cancelDist = Math.max(0.55, (tkObj.colliderRadius ?? 0.25) + 0.3);
+      if (distToAim >= cancelDist && !char.isThrowCancelZone) {
+        isThrow = true;
+      }
+    }
+
+    if (
+      isThrow &&
+      char.telekineticTarget &&
+      !char.heldObject &&
+      !char.grappledTarget &&
+      !char.activeTrajectory?.launchVel &&
+      execCtx.arena
+    ) {
+      const prevCtrl = char.isTelekineticObjectControl;
+      char.isTelekineticObjectControl = true;
+      ThrowCapability.updateTrajectoryPreview(
+        char,
+        true,
+        stickReleaseThrowAimState.pos ?? getEffectiveAimPos(),
+        true,
+        false,
+        execCtx.arena,
+        execCtx.arena.entities
+      );
+      char.isTelekineticObjectControl = prevCtrl;
+    }
+
+    const isAiming = !isEditMode && (isLaserAiming || isVomitAiming || isAimingTrajectory || isGunAimFiring || Boolean(char.isChargingShove));
+    const preExitThrowAimPos = isThrow ? (stickReleaseThrowAimState.pos ? { ...stickReleaseThrowAimState.pos } : { ...getEffectiveAimPos() }) : null;
+    const kLaunchVel = isThrow && char.activeTrajectory?.launchVel ? char.activeTrajectory.launchVel : undefined;
+    const kLaunchPos = isThrow && char.activeTrajectory?.launchPos ? char.activeTrajectory.launchPos : undefined;
+
+    // Complete Telekinetic Object Control Mode exit AFTER throw block & launch trajectory extraction
+    if (!isTkObjectControlNow && (char.isTelekineticObjectControl || (!execCtx.gamepadStates && input.isTelekineticObjectControl))) {
+      const tkMod = char.telekinesisModule;
+      const restorePos = char.telekineticFrozenPos
+        ? { x: char.telekineticFrozenPos.x, y: char.telekineticFrozenPos.y }
+        : (char.telekineticTarget
+          ? {
+            x: char.telekineticTarget.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
+            y: char.telekineticTarget.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
+          }
+          : null);
+      if (!execCtx.gamepadStates) {
+        input.endTelekineticObjectControl(restorePos);
+      } else {
+        const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+        if (slot) {
+          slot.isTkControlActive = false;
+          if (restorePos) {
+            slot.aimPos = { x: restorePos.x, y: restorePos.y };
+            input.clampWorldPosToView(slot.aimPos, activeCursorVp, 10, execCtx.arena);
+            input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+            if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
+            slot.aimOffset.x = slot.aimPos.x - char.position.x;
+            slot.aimOffset.y = slot.aimPos.y - char.position.y;
+          }
+        }
+      }
+      if (restorePos) {
+        targetAimPos.x = restorePos.x;
+        targetAimPos.y = restorePos.y;
+      }
+      char.isTelekineticObjectControl = false;
+      if (!isTkElevationControlNow && !(char as any).isHoldingTkGunFire) {
+        char.telekineticFrozenPos = null;
+        (char as any)._tkObjectControlScreenAnchor = null;
+        (char as any)._tkObjectControlCharOffset = null;
+      }
+      char.isChargingThrow = false;
+      char.isHoldingThrowRelease = false;
+      char.isAimingWallClear = false;
+      char.isTriggerPullThrowing = false;
+      char.throwChargeStartTime = null;
+      char.throwChargeProgress = 0;
+      char.activeTrajectory = null;
+      char.isThrowCancelZone = false;
+    }
+
+    // Complete Telekinetic Elevation Movement Mode exit
+    if (!isTkElevationControlNow && (char.isTelekineticElevationControl || wasTkElevationControlActive)) {
+      const tkMod = char.telekinesisModule;
+      if (tkMod) {
+        tkMod.groundedLiftAccum = 0;
+      }
+      const restorePos = char.telekineticFrozenPos
+        ? { x: char.telekineticFrozenPos.x, y: char.telekineticFrozenPos.y }
+        : (char.telekineticTarget
+          ? {
+            x: char.telekineticTarget.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
+            y: char.telekineticTarget.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
+          }
+          : null);
+      char.isTelekineticElevationControl = false;
+      if (!isTkObjectControlNow && !char.isTelekineticObjectControl && !(char as any).isHoldingTkGunFire) {
+        char.telekineticFrozenPos = null;
+        (char as any)._tkObjectControlScreenAnchor = null;
+        (char as any)._tkObjectControlCharOffset = null;
+        if (restorePos && !execCtx.gamepadStates) {
+          input.recordedMousePos = { x: restorePos.x, y: restorePos.y };
+          input.mousePos.x = restorePos.x;
+          input.mousePos.y = restorePos.y;
+          input.actualMousePos.x = restorePos.x;
+          input.actualMousePos.y = restorePos.y;
+          input.syncClientPosFromWorldPos(restorePos);
+          targetAimPos.x = restorePos.x;
+          targetAimPos.y = restorePos.y;
+        }
+      }
+    }
+
+    // Clear stale telekinetic frozen anchor if neither Object Control, Elevation Control, nor gun fire hold is active
+    if (
+      char.telekineticFrozenPos &&
+      !isTkObjectControlNow &&
+      !char.isTelekineticObjectControl &&
+      !isTkElevationControlNow &&
+      !char.isTelekineticElevationControl &&
+      !(char as any).isHoldingTkGunFire
+    ) {
+      char.telekineticFrozenPos = null;
+      (char as any)._tkObjectControlScreenAnchor = null;
+      (char as any)._tkObjectControlCharOffset = null;
+    }
+
+    const finalAimPos = getEffectiveAimPos();
+    const isRawDirectionMode = Boolean(
+      execCtx.gamepadStates &&
+      effectiveAimMode === "rawVector" &&
+      !isSteerCursorActive &&
+      !char.isSteeringCursor &&
+      !isRightStickCursorActive
+    );
+    if (execCtx.gamepadStates) {
+      const gpSlot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+      if (gpSlot) {
+        if (effectiveAimMode === "rawVector") {
+          gpSlot.rawAimTargetPos = rawAimProj.deflected ? { x: finalAimPos.x, y: finalAimPos.y } : null;
+          gpSlot.showRawAimReticle = Boolean(
+            rawAimProj.deflected && (
+              isAimingTrajectory ||
+              isLaserAiming ||
+              isLaserFiring ||
+              isVomitAiming ||
+              isGunAimFiring ||
+              isTkGunControlPreEval ||
+              char.isChargingShove ||
+              char.heldObject?.gunModule?.enabled ||
+              char.laserModule?.enabled ||
+              char.throwModule?.enabled ||
+              char.vomitModule?.enabled ||
+              char.telekinesisModule?.enabled ||
+              Boolean(!char.heldObject && !char.grappledTarget && !char.telekineticTarget && (char.pickupModule?.enabled || char.grappleModule?.enabled))
+            )
+          );
+        } else {
+          gpSlot.rawAimTargetPos = null;
+          gpSlot.showRawAimReticle = false;
+        }
+      }
+    }
+    let meleeAimDirX: number;
+    let meleeAimDirY: number;
+    let meleeAimX = finalAimPos.x;
+    let meleeAimY = finalAimPos.y;
+
+    if (meleePunchInMovementDir) {
+      meleeAimDirX = Math.cos(latestMovePunchAngle);
+      meleeAimDirY = Math.sin(latestMovePunchAngle);
+      meleeAimX = char.position.x + meleeAimDirX * 3;
+      meleeAimY = char.position.y + meleeAimDirY * 3;
+    } else if (isRawDirectionMode) {
+      const rawAngle = char.facingAngle ?? 0;
+      meleeAimDirX = Math.cos(rawAngle);
+      meleeAimDirY = Math.sin(rawAngle);
+    } else {
+      const meleeDx = finalAimPos.x - char.position.x;
+      const meleeDy = finalAimPos.y - char.position.y;
+      const meleeDist = Math.hypot(meleeDx, meleeDy) || 1;
+      meleeAimDirX = meleeDx / meleeDist;
+      meleeAimDirY = meleeDy / meleeDist;
+    }
+
+    let telepunchAimDirX = meleeAimDirX;
+    let telepunchAimDirY = meleeAimDirY;
+    if (telepunchInMovementDir) {
+      telepunchAimDirX = Math.cos(latestMovePunchAngle);
+      telepunchAimDirY = Math.sin(latestMovePunchAngle);
+    } else if (isRawDirectionMode) {
+      const rawAngle = char.facingAngle ?? 0;
+      telepunchAimDirX = Math.cos(rawAngle);
+      telepunchAimDirY = Math.sin(rawAngle);
+    } else {
+      const tpDx = finalAimPos.x - char.position.x;
+      const tpDy = finalAimPos.y - char.position.y;
+      const tpDist = Math.hypot(tpDx, tpDy) || 1;
+      telepunchAimDirX = tpDx / tpDist;
+      telepunchAimDirY = tpDy / tpDist;
+    }
+
+    if (isDrop || isThrow || isSwap || (!char.heldObject && !char.grappledTarget && !char.telekineticTarget)) {
+      (char as any)._isConsumeToggledOn = false;
+      (char as any)._toggledConsumeItemId = null;
+      isUsingItem = false;
+    }
+
+    const laserHoverScale = execCtx.arena?.visualAltitudeScale ?? 0.5;
+    let laserAimX = finalAimPos.x;
+    let laserAimY = finalAimPos.y;
+    if (isRawDirectionMode) {
+      const lAngle = rawAimProj.deflected
+        ? Math.atan2(rawAimProj.dirY, rawAimProj.dirX)
+        : (char.facingAngle ?? 0);
+      laserAimX = char.position.x + Math.cos(lAngle) * 5.0;
+      laserAimY = (char.position.y - (char.position.z ?? 0) * laserHoverScale) + Math.sin(lAngle) * 5.0;
+    }
+
+    return {
+      playerId: execCtx.gamepadStates ? `gamepad-${execCtx.gamepadStates.slotIndex}` : "keyboard",
+      playerName: char.name,
+      fromBlocks: true,
+      moveX,
+      moveY,
+      isSprinting: isSprinting,
+      isJumpHeld,
+      isGrabHeld,
+      grabTargetObjectId: (isGrabHeld || isSwap) ? grabTargetObjectId : null,
+      isDrop,
+      isThrow,
+      isSwap,
+      isUsingItem,
+      isLaserAiming,
+      isLaserFiring,
+      laserAimX,
+      laserAimY,
+      laserPowerFraction: char.laserPowerFraction ?? 1.0,
+      isMeleeRequested,
+      meleeAimDirX,
+      meleeAimDirY,
+      meleeAimX,
+      meleeAimY,
+      isTelepunchRequested,
+      telepunchAimDirX,
+      telepunchAimDirY,
+      aimX: preExitThrowAimPos ? preExitThrowAimPos.x : finalAimPos.x,
+      aimY: preExitThrowAimPos ? preExitThrowAimPos.y : finalAimPos.y,
+      isAiming,
+      isLockHeld: false,
+      lockedAimPos: null,
+      aimLockDelta: 0,
+      facingAngle: char.facingAngle ?? 0,
+      locomotionMode: char.locomotionMode,
+      isBraking: Boolean(char.isBraking),
+      flightEnabled: char.flightModule ? Boolean(char.flightModule.enabled) : undefined,
+      isFlightAscendHeld: Boolean(char.isFlightAscendHeld),
+      isFlightDescendHeld: Boolean(char.isFlightDescendHeld),
+      hasFlightControlBlock: Boolean(char.hasFlightControlBlock),
+      flightAltitudeMode: char.flightAltitudeMode,
+      flightCoastHeight: char.flightCoastHeight,
+      tkElevationMode: char.tkElevationMode,
+      tkFloatHeight: char.tkFloatHeight,
+      tkIsGroundedHold: char.telekinesisModule ? Boolean(char.telekinesisModule.isGroundedHold) : undefined,
+      tkTargetHoldZ: char.telekinesisModule ? char.telekinesisModule.targetHoldZ : undefined,
+      isTelekineticObjectControl: Boolean(isTkObjectControlNow || wasTkObjectControlActive),
+      isTelekineticElevationControl: Boolean(isTkElevationControlNow || wasTkElevationControlActive),
+      tkFrozenX: char.telekineticFrozenPos?.x,
+      tkFrozenY: char.telekineticFrozenPos?.y,
+      releasedTkTargetId,
+      releasedGrappleTargetId,
+      shoveExecuted,
+      firedBullet,
+      ...(kLaunchVel
+        ? {
+          launchVx: kLaunchVel.vx,
+          launchVy: kLaunchVel.vy,
+          launchVz: kLaunchVel.vz,
+        }
+        : {}),
+      ...(kLaunchPos
+        ? {
+          launchStartX: kLaunchPos.x,
+          launchStartY: kLaunchPos.y,
+          launchStartZ: kLaunchPos.z,
+        }
+        : {}),
+    } as any;
+  }
+}

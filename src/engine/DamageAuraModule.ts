@@ -2,6 +2,7 @@ import { DynamicProperty } from "./properties/DynamicProperty.js";
 import type { ObjectPropertiesRegistry } from "./properties/DynamicProperty.js";
 import type { GameObject } from "./GameObject.js";
 import type { Arena } from "./Arena.js";
+import { getCanonicalEntityId, resolveEntityOwnerId } from "./KillAttribution.js";
 
 export interface DamageAuraModuleOptions {
   damageRadius?: number;
@@ -55,7 +56,7 @@ export class DamageAuraModule {
    * Applies damage to any entity in the arena that has a HealthModule and is within 3D spherical radius.
    */
   public update(dt: number, sourceEntity: GameObject, arenaOrTargets: Arena | GameObject[]): void {
-    if (!this.enabled || dt <= 0) return;
+    if (!this.enabled || dt <= 0 || (sourceEntity as any).isDying) return;
 
     const registry = sourceEntity.properties;
     const radius = this.getDamageRadius(registry);
@@ -73,7 +74,7 @@ export class DamageAuraModule {
       ? arenaOrTargets
       : (arenaOrTargets.entities ?? []);
     for (const target of entities) {
-      if (target === sourceEntity) continue;
+      if (target === sourceEntity || (target as any).isDying) continue;
 
       // Only affect objects that have a HealthModule
       const healthMod = (target as any).healthModule;
@@ -89,14 +90,29 @@ export class DamageAuraModule {
       const distSq = dx * dx + dy * dy + dz * dz;
 
       if (distSq <= radiusSq) {
-        healthMod.takeDamage(damageThisFrame, target.properties, {
-          id: "damage_aura",
-          name: "Aura",
-          type: "continuous",
-          rate: rate,
-          color: "#ef4444",
-          isHeal: false,
-        });
+        const attackerId = resolveEntityOwnerId(sourceEntity, getCanonicalEntityId(target));
+        if (healthMod.isServerAuthoritativeOnly) {
+          if (!(target as any).isRemotePlayer && !(target as any).isDummy) {
+            healthMod.registerContinuousModifier({
+              id: "damage_aura",
+              name: "☠️",
+              type: "continuous",
+              rate: rate,
+              color: "#a855f7",
+              isHeal: false,
+            });
+          }
+        } else {
+          healthMod.takeDamage(damageThisFrame, target.properties, {
+            id: "damage_aura",
+            name: "☠️",
+            type: "continuous",
+            rate: rate,
+            color: "#a855f7",
+            isHeal: false,
+            attackerId,
+          });
+        }
       }
     }
   }

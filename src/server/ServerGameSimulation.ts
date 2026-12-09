@@ -5,10 +5,13 @@ import { CollisionResolver } from "../engine/physics/CollisionResolver.js";
 import { IslandManager } from "../engine/physics/IslandManager.js";
 import { SnapshotManager, WorldSnapshot } from "../engine/physics/Snapshot.js";
 import { PlayerInputPacket, ReliableActionCommand } from "../engine/physics/StateHistoryBuffer.js";
-import { GhostSnapshot, GhostEntityState, DeathRespawnEvent, ObjectDeletionEvent } from "../network/RelayClient.js";
-import { RollModule } from "../engine/RollModule.js";
-import { DamageAuraModule } from "../engine/DamageAuraModule.js";
-import { ConsumableModule } from "../engine/ConsumableModule.js";
+import { GhostSnapshot, GhostEntityState, DeathRespawnEvent, ObjectDeletionEvent, BulletShotEvent, GrappleStateEvent, LeaderboardEntry } from "../network/RelayClient.js";
+import { BulletManager } from "../engine/bullet/BulletManager.js";
+import { isDummyEntity } from "../engine/KillAttribution.js";
+import { resolvePlayerDisplayName } from "../engine/PlayerNamePolicy.js";
+import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
+import { GrappleCapability } from "../character/capabilities/GrappleCapability.js";
+import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
 import { SceneSpawnerManager } from "../engine/spawner/SceneSpawnerManager.js";
 import { PrefabManager } from "../engine/prefab/PrefabManager.js";
 import { ServerJitterBufferManager, JitterBufferStats, ClockSyncPacket } from "./ServerJitterBuffer.js";
@@ -16,8 +19,14 @@ import {
   AuthoritativeSnapshotManager,
   AuthoritativeWorldSnapshot,
 } from "./AuthoritativeSnapshotManager.js";
-import { ContestedGrabArbiter, ContestedGrabResult } from "./ContestedGrabArbiter.js";
+import { ContestedGrabResult } from "./ContestedGrabArbiter.js";
 import { ServerTelemetryBroadcaster } from "./ServerTelemetryBroadcaster.js";
+import { WorldConfig } from "../config/WorldConfig.js";
+import { ServerWorldInitializer } from "./sync/ServerWorldInitializer.js";
+import { ServerEventQueueManager } from "./sync/ServerEventQueueManager.js";
+import { ServerReliableActionProcessor } from "./sync/ServerReliableActionProcessor.js";
+import { ServerCharacterSync } from "./sync/ServerCharacterSync.js";
+import { ServerObjectSync } from "./sync/ServerObjectSync.js";
 
 export type { ContestedGrabResult, DeathRespawnEvent };
 
@@ -36,7 +45,8 @@ export interface ServerSimConfig {
  * Headless, authoritative server-side simulation engine (Phase 4).
  * Completely decoupled from HTML5 Canvas and DOM APIs.
  * Runs deterministic 60Hz physics steps using Arena, GameObject, Character,
- * CollisionResolver, and IslandManager.
+ * CollisionResolver, and IslandManager, and delegates initialization, event queues,
+ * reliable actions, and telemetry sync to dedicated `src/server/sync/` modules.
  */
 export class ServerGameSimulation {
   public arena: Arena;
@@ -79,6 +89,30 @@ export class ServerGameSimulation {
   // Track deleted object IDs so client telemetry packets cannot resurrect deleted items (e.g. eaten food)
   public deletedObjectIds: Set<string> = new Set();
 
+  // Authoritative projectile simulation & replicated bullet shot stream
+  public bulletManager: BulletManager = new BulletManager();
+  public recentBulletShotEvents: Array<{ event: BulletShotEvent; createdTick: number }> = [];
+
+  // Authoritative grapple connect/disconnect priority reliable event queue
+  public pendingGrappleEvents: Map<
+    string,
+    { event: GrappleStateEvent; createdTick: number; acks: Set<string>; lastPushMs: number; targetClientId?: string }
+  > = new Map();
+  public lastSyncedGrappleByChar: Map<string, string | null> = new Map();
+  public nextGrappleEventSeq: number = 0;
+
+  // Authoritative grab result priority broadcast callback
+  public onGrabResult?: (result: any) => void;
+  public onGrappleStateEvent?: (event: GrappleStateEvent, targetClientId?: string) => void;
+  public getConnectedClientIds?: () => string[];
+
+  // Authoritative kills leaderboard keyed by canonical serverCharId
+  public playerKills: Map<string, number> = new Map();
+
+  // Chronological per-tick client character telemetry synced strictly with ServerJitterBuffer consumption
+  public pendingCharacterTelemetry: Map<string, Map<number, GhostEntityState>> = new Map();
+  public lastAppliedTelemetryTick: Map<string, number> = new Map();
+
   constructor(config?: ServerSimConfig) {
     const width = config?.arenaWidth ?? 20;
     const height = config?.arenaHeight ?? 14;
@@ -103,227 +137,96 @@ export class ServerGameSimulation {
     return Array.from(this.characters.values());
   }
 
-  /**
-   * Initializes or syncs the server simulation world from the client arena and entities.
-   */
   public initializeFromWorld(
     clientArena: Arena,
     clientCharacters: Character[],
     clientObjects: GameObject[]
   ): void {
-    // 1. Replicate Arena dimensions and walls
-    this.arena.width = clientArena.width;
-    this.arena.height = clientArena.height;
-    this.arena.tileSize = clientArena.tileSize;
-    this.arena.setStandardWallHeight(clientArena.wallHeight);
-    this.arena.tileGrid = clientArena.tileGrid.map((row) => [...row]);
-    this.arena.rebuildWalls();
+    this.pendingCharacterTelemetry.clear();
+    this.lastAppliedTelemetryTick.clear();
+    ServerWorldInitializer.initializeFromWorld(this, clientArena, clientCharacters, clientObjects);
+  }
 
-    // 2. Replicate Characters
-    this.characters.clear();
-    for (const c of clientCharacters) {
-      const serverChar = new Character({
-        x: c.position.x,
-        y: c.position.y,
-        color: c.playerColor || c.color || "#f59e0b",
-        colliderRadius: c.colliderRadius,
-        mass: c.baseMass || 1.2,
-        strength: c.strength,
-        playerId: c.playerId || "keyboard",
-        playerNumber: c.playerNumber || 1,
-        name: c.name || "Server Character",
-      });
-      serverChar.position.z = c.position.z;
-      serverChar.velocity.x = c.velocity.x;
-      serverChar.velocity.y = c.velocity.y;
-      serverChar.verticalVelocity = c.verticalVelocity;
-      serverChar.facingAngle = c.facingAngle;
-      serverChar.isClimbing = c.isClimbing;
-      serverChar.isSprinting = c.isSprinting;
-      this.characters.set(serverChar.playerId, serverChar);
-    }
-
-    // 3. Replicate Freebody Objects
-    this.objects = clientObjects.map((o) => {
-      const serverObj = new GameObject({
-        id: o.id,
-        name: o.name,
-        position: { x: o.position.x, y: o.position.y, z: o.position.z },
-        velocity: { x: o.velocity.x, y: o.velocity.y },
-        verticalVelocity: o.verticalVelocity,
-        mass: o.mass,
-        colliderRadius: o.colliderRadius,
-        color: o.color,
-        bounceMod: o.bounceMod,
-        staticGroundFrictionMod: o.staticGroundFrictionMod,
-        dynamicGroundFrictionMod: o.dynamicGroundFrictionMod,
-        visualShape: o.visualShape,
-        rollModule: o.rollModule
-          ? new RollModule({
-              rollResistance: o.rollModule.rollResistance,
-              angularVelocity: { ...o.rollModule.angularVelocity },
-            })
-          : undefined,
-        consumableModule: o.consumableModule
-          ? new ConsumableModule({
-              tag: o.consumableModule.tag,
-              totalEnergyJoules: o.consumableModule.getTotalEnergy(o.properties),
-              remainingEnergyJoules: o.consumableModule.getRemainingEnergy(o.properties),
-              consumeRateWatts: o.consumableModule.getConsumeRate(o.properties),
-              healRate: o.consumableModule.getHealRate(o.properties),
-              minScaleFloor: o.consumableModule.minScaleFloor,
-              minRadiusFloor: o.consumableModule.minRadiusFloor,
-              enabled: o.consumableModule.enabled,
-            })
-          : undefined,
-      });
-      serverObj.isSleeping = o.isSleeping;
-      return serverObj;
-    });
-
-    // 4. Synchronize held object relations
-    for (const clientChar of clientCharacters) {
-      if (clientChar.heldObject) {
-        const sChar = this.characters.get(clientChar.playerId || "keyboard");
-        const sObj = this.objects.find((o) => o.id === clientChar.heldObject!.id);
-        if (sChar && sObj) {
-          sChar.heldObject = sObj;
-          sObj.isHeld = true;
-          sObj.heldBy = sChar;
-        }
-      }
-    }
-
-    this.arena.syncEntitiesWithWalls([...this.allCharacters, ...this.objects]);
-    this.jitterBuffer.clear();
+  public initializeDefaultScenario(): void {
+    this.pendingCharacterTelemetry.clear();
+    this.lastAppliedTelemetryTick.clear();
+    ServerWorldInitializer.initializeDefaultScenario(this);
   }
 
   /**
-   * Initializes default standard arena and freebodies if starting standalone without client.
+   * Buffers incoming client character telemetry keyed by client simulation tick so it is
+   * applied in strict chronological order when ServerJitterBuffer consumes that exact tick.
    */
-  public initializeDefaultScenario(): void {
-    // Generate Standard preset walls
-    this.arena.loadWallPreset("standard");
+  public queueCharacterTelemetry(serverCharId: string, clientTick: number, clientChar: GhostEntityState): void {
+    if (!serverCharId || !clientChar) return;
+    if (!Number.isFinite(clientTick) || clientTick <= 0) {
+      this.syncCharacterFromPacket(clientChar);
+      return;
+    }
+    const lastApplied = this.lastAppliedTelemetryTick.get(serverCharId) ?? 0;
+    if (lastApplied > 0 && clientTick <= lastApplied) {
+      if (lastApplied - clientTick > 120) {
+        // Client tick counter restarted (reconnect/reload): reset chronology tracker
+        this.lastAppliedTelemetryTick.delete(serverCharId);
+        this.pendingCharacterTelemetry.delete(serverCharId);
+      } else {
+        // Out-of-order or duplicate older packet: strictly reject to prevent backward rewinds
+        return;
+      }
+    }
+    let map = this.pendingCharacterTelemetry.get(serverCharId);
+    if (!map) {
+      map = new Map<number, GhostEntityState>();
+      this.pendingCharacterTelemetry.set(serverCharId, map);
+    }
+    map.set(clientTick, clientChar);
+    if (map.size > 48) {
+      let oldest = Infinity;
+      for (const t of map.keys()) {
+        if (t < oldest) oldest = t;
+      }
+      if (oldest !== Infinity) map.delete(oldest);
+    }
+  }
 
-    // Spawn player 1
-    const player1 = new Character({
-      x: 4.8,
-      y: 7.0,
-      color: "#f59e0b",
-      colliderRadius: 0.44,
-      mass: 1.2,
-      strength: 1.0,
-      playerId: "player-1",
-      playerNumber: 1,
-      name: "Server Player 1",
-    });
-    this.characters.set(player1.playerId, player1);
+  /**
+   * Consumes and applies the chronological character telemetry matching the tick just popped
+   * from ServerJitterBuffer, purging all older buffered entries to guarantee monotonic progression.
+   */
+  private consumeQueuedCharacterTelemetry(serverCharId: string, consumedTick: number): void {
+    const map = this.pendingCharacterTelemetry.get(serverCharId);
+    if (!map || map.size === 0) return;
 
-    // Spawn authoritative Sparring Dummy (inert character with controllerType "none")
-    const dummy = new Character({
-      id: "dummy-1",
-      x: 6.8,
-      y: 7.0,
-      color: "#64748b",
-      colliderRadius: 0.44,
-      mass: 1.5,
-      strength: 0,
-      name: "Sparring Dummy",
-      controllerType: "none",
-      role: "dummy",
-    });
-    this.characters.set(dummy.id, dummy);
+    const lastApplied = this.lastAppliedTelemetryTick.get(serverCharId) ?? 0;
+    let bestTick = -1;
+    let bestChar: GhostEntityState | null = null;
+    for (const [t, c] of map.entries()) {
+      if (t <= consumedTick) {
+        if (t > bestTick) {
+          bestTick = t;
+          bestChar = c;
+        }
+        map.delete(t);
+      }
+    }
+    if (bestChar && bestTick > lastApplied) {
+      this.lastAppliedTelemetryTick.set(serverCharId, bestTick);
+      this.syncCharacterFromPacket(bestChar);
+    }
+  }
 
-    // Spawn default freebody test objects
-    this.objects = [
-      new GameObject({
-        id: "stone-1",
-        name: "Light Blue Box",
-        position: { x: 6.8, y: 4.4, z: 0 },
-        mass: 0.7,
-        colliderRadius: 0.26,
-        color: "#38bdf8",
-        bounceMod: 0.25,
-        visualShape: "box",
-      }),
-      new GameObject({
-        id: "boulder-1",
-        name: "Heavy Red Box",
-        position: { x: 7.0, y: 9.2, z: 0 },
-        mass: 2.6,
-        colliderRadius: 0.40,
-        color: "#f87171",
-        bounceMod: 0.05,
-        visualShape: "box",
-      }),
-      new GameObject({
-        id: "bouncy-1",
-        name: "Super Bouncy Ball",
-        position: { x: 5.2, y: 3.0, z: 0.6 },
-        mass: 0.5,
-        colliderRadius: 0.24,
-        color: "#4ade80",
-        bounceMod: 0.85,
-        verticalVelocity: 1.0,
-      }),
-      new GameObject({
-        id: "rolling-1",
-        name: "Rolling Ball",
-        position: { x: 13.6, y: 7.0, z: 0 },
-        velocity: { x: 4.5, y: 1.5 },
-        mass: 0.6,
-        colliderRadius: 0.28,
-        color: "#a855f7",
-        bounceMod: 0.95,
-        rollModule: new RollModule({
-          rollResistance: 0.0,
-          angularVelocity: { x: -1.5 / 0.28, y: 4.5 / 0.28, z: 0 },
-        }),
-      }),
-      new GameObject({
-        id: "hazard-orb-1",
-        name: "Hazard Orb (Damage Aura)",
-        position: { x: 10.0, y: 7.0, z: 0 },
-        mass: 5.0,
-        colliderRadius: 0.35,
-        color: "#ef4444",
-        bounceMod: 0.1,
-        damageAuraModule: new DamageAuraModule({
-          damageRadius: 2.2,
-          damageRate: 25.0,
-        }),
-      }),
-      new GameObject({
-        id: "apple-default-1",
-        name: "Apple",
-        prefabId: "prefab_apple",
-        position: { x: 5.5, y: 7.0, z: 0 },
-        color: "#22c55e",
-        visualShape: "circle",
-        mass: 0.35,
-        colliderRadius: 0.25,
-        bounceMod: 0.2,
-        hasGravity: true,
-        hasVerticalPosition: true,
-        consumableModule: new ConsumableModule({
-          tag: "food",
-          totalEnergyJoules: 2000,
-          remainingEnergyJoules: 2000,
-          consumeRateWatts: 400,
-          healRate: 0,
-          minScaleFloor: 0.35,
-          minRadiusFloor: 0.12,
-        }),
-      }),
-    ];
+  public clearCharacterTelemetry(serverCharId: string): void {
+    this.pendingCharacterTelemetry.delete(serverCharId);
+    this.lastAppliedTelemetryTick.delete(serverCharId);
+  }
 
-    this.arena.syncEntitiesWithWalls([...this.allCharacters, ...this.objects]);
-    this.jitterBuffer.clear();
+  public initializeFromConfig(config: WorldConfig): void {
+    ServerWorldInitializer.initializeFromConfig(this, config);
   }
 
   /**
    * Enqueues an incoming input packet from a player into the server jitter buffer.
-   * Also tracks client acknowledged server ticks (Phase 7.3).
+   * Also tracks client acknowledged server ticks (Phase 7.3) and pending throw guard window.
    */
   public queueInput(packet: PlayerInputPacket): boolean {
     if (packet.lastReceivedServerTick !== undefined) {
@@ -332,30 +235,26 @@ export class ServerGameSimulation {
         this.clientAckedTicks.set(packet.playerId, packet.lastReceivedServerTick);
       }
     }
-    if (packet.playerId && !this.characters.has(packet.playerId)) {
+    const sChar = packet.playerId ? this.characters.get(packet.playerId) : undefined;
+    if (packet.playerId && !sChar) {
       // In authoritative server mode, ignore input for unknown or unregistered characters
       return false;
+    }
+    if (sChar && packet.isThrow) {
+      // Guard against raw telemetry unholding the object before the throw executes
+      (sChar as any)._pendingThrowUntilMs = performance.now() + 250;
     }
     return this.jitterBuffer.push(packet);
   }
 
-  /**
-   * Retrieves the highest server tick confirmed acknowledged by a client (Phase 7.3).
-   */
   public getClientAckedTick(playerId: string): number {
     return this.clientAckedTicks.get(playerId) ?? 0;
   }
 
-  /**
-   * Retrieves telemetry stats for a player's jitter buffer.
-   */
   public getJitterStats(playerId: string): JitterBufferStats | null {
     return this.jitterBuffer.getStats(playerId);
   }
 
-  /**
-   * Retrieves telemetry stats for all active jitter buffers.
-   */
   public getAllJitterStats(): JitterBufferStats[] {
     return this.jitterBuffer.getAllStats();
   }
@@ -368,579 +267,260 @@ export class ServerGameSimulation {
       const syncPacket = this.jitterBuffer.evaluateClockSync(pId, this.currentTick);
       this.latestClockSync.set(pId, syncPacket);
     }
-    // Fallback for default keyboard player if not explicitly in characters map
     if (!this.characters.has("keyboard")) {
       const syncPacket = this.jitterBuffer.evaluateClockSync("keyboard", this.currentTick);
       this.latestClockSync.set("keyboard", syncPacket);
     }
   }
 
-  /**
-   * Retrieves the latest ClockSyncPacket for a player.
-   */
   public getLatestClockSync(playerId: string): ClockSyncPacket | null {
     return this.latestClockSync.get(playerId) ?? null;
   }
 
-  /**
-   * Synchronizes server simulation objects from incoming client telemetry packets.
-   * Synchronizes positions AND velocities, 3D roll angular velocity, and held/resting states
-   * so the server runs physics independently with accurate momentum and coordinates.
-   */
   public syncObjectsFromPacket(clientObjects: GhostEntityState[], senderClientId?: string): void {
-    if (!clientObjects || clientObjects.length === 0) return;
-
-    for (const cObj of clientObjects) {
-      if (this.deletedObjectIds.has(cObj.id)) {
-        continue;
-      }
-      if (cObj.remainingEnergyJoules !== undefined && cObj.remainingEnergyJoules <= 0.001) {
-        this.triggerObjectDeletion(cObj.id);
-        continue;
-      }
-      let sObj = this.objects.find((o) => o.id === cObj.id);
-      if (!sObj) {
-        const pId = cObj.prefabId || (cObj.name === "Apple" || cObj.id.startsWith("apple-") ? "prefab_apple" : undefined);
-        const prefab = pId ? this.prefabManager.get(pId) : undefined;
-        if (prefab) {
-          sObj = prefab.instantiate({ x: cObj.x, y: cObj.y, z: cObj.z }, this.arena);
-          sObj.id = cObj.id;
-          sObj.velocity.x = cObj.vx;
-          sObj.velocity.y = cObj.vy;
-          sObj.verticalVelocity = cObj.vz ?? 0;
-          if (cObj.name !== undefined) sObj.name = cObj.name;
-          if (cObj.color !== undefined) sObj.color = cObj.color;
-          if (cObj.shape !== undefined) sObj.visualShape = cObj.shape;
-          if (cObj.radius !== undefined) {
-            sObj.colliderRadius = cObj.radius;
-            if (sObj.consumableModule) {
-              sObj.consumableModule.initialColliderRadius = cObj.radius;
-            }
-          }
-          if (cObj.mass !== undefined) sObj.mass = cObj.mass;
-          if (cObj.bounceMod !== undefined) sObj.bounceMod = cObj.bounceMod;
-        } else {
-          sObj = new GameObject({
-            id: cObj.id,
-            name: cObj.name || "Object",
-            position: { x: cObj.x, y: cObj.y, z: cObj.z },
-            mass: cObj.mass ?? 1.0,
-            bounceMod: cObj.bounceMod ?? 0.0,
-            color: cObj.color || "#38bdf8",
-            colliderRadius: cObj.radius || 0.35,
-            visualShape: cObj.shape || "circle",
-            consumableModule: cObj.consumableTag
-              ? new ConsumableModule({
-                  tag: cObj.consumableTag,
-                  totalEnergyJoules: cObj.totalEnergyJoules ?? 2000,
-                  remainingEnergyJoules: cObj.remainingEnergyJoules ?? cObj.totalEnergyJoules ?? 2000,
-                })
-              : undefined,
-          });
-        }
-        this.objects.push(sObj);
-        this.arena.entities = [...this.allCharacters, ...this.objects];
-      }
-
-      if (sObj.consumableModule && cObj.remainingEnergyJoules !== undefined) {
-        sObj.consumableModule.remainingEnergyJoulesProp.set(cObj.remainingEnergyJoules, sObj.properties);
-      }
-
-      // 1. Synchronize Held State
-      if (cObj.isHeld) {
-        const holderId = cObj.heldBy || senderClientId;
-        const sChar = holderId
-          ? (this.characters.get(holderId) || this.allCharacters.find((c) => c.playerId === holderId || c.id === holderId))
-          : null;
-        if (sChar) {
-          sObj.isHeld = true;
-          sObj.heldBy = sChar;
-          sChar.heldObject = sObj;
-          const relPos = sChar.calculateHeldObjectPosition(this.arena);
-          sObj.position.x = relPos.x;
-          sObj.position.y = relPos.y;
-          sObj.position.z = relPos.z;
-          sObj.velocity.x = sChar.velocity.x;
-          sObj.velocity.y = sChar.velocity.y;
-          sObj.verticalVelocity = 0;
-        }
-        continue;
-      } else if (sObj.isHeld) {
-        // Was held on server: only the character holding it can release it via their packet!
-        const holderId = sObj.heldBy instanceof Character ? (sObj.heldBy.playerId || sObj.heldBy.id) : null;
-        if (senderClientId && holderId && holderId !== senderClientId) {
-          // Packet from another client who is NOT holding this object: DO NOT ungrab!
-          continue;
-        }
-        sObj.isHeld = false;
-        if (sObj.heldBy && sObj.heldBy instanceof Character) {
-          sObj.heldBy.heldObject = null;
-        }
-        sObj.heldBy = null;
-
-        // If the object being dropped/released was a consumed/depleted item, trigger authoritative deletion immediately!
-        if (sObj.consumableModule && (sObj.consumableModule.isConsumed || sObj.consumableModule.getRemainingEnergy(sObj.properties) <= 0.001)) {
-          this.triggerObjectDeletion(sObj.id);
-          continue;
-        }
-      }
-
-      // STRICT MULTIPLAYER AUTHORITY RULE:
-      // Freebody objects in the arena (in flight, resting, rolling) are simulated authoritatively
-      // by the 60Hz server engine. Non-holding clients CANNOT overwrite freebody position or velocity!
-      // This completely eliminates cross-client tug-of-wars, delayed teleports, and settling desyncs.
-      continue;
-    }
+    ServerObjectSync.syncObjectsFromPacket(this, clientObjects, senderClientId);
   }
 
-  /**
-   * Synchronizes all authoritative server characters from client telemetry packets.
-   */
   public syncCharactersFromPacket(clientChars: GhostEntityState[]): void {
-    if (!Array.isArray(clientChars) || clientChars.length === 0) return;
-    for (const c of clientChars) {
-      this.syncCharacterFromPacket(c);
-    }
+    ServerCharacterSync.syncCharactersFromPacket(this, clientChars);
   }
 
-  /**
-   * Synchronizes the authoritative server character from client telemetry packets.
-   * Updates velocity and coordinates directly so the server player ghost stays locked to the client.
-   * If a character is not yet registered on the server, dynamically instantiates it.
-   */
   public syncCharacterFromPacket(clientChar: GhostEntityState): void {
-    if (!clientChar) return;
-
-    const charId = clientChar.id || "keyboard";
-    const sChar = this.characters.get(charId);
-    if (!sChar) {
-      // In authoritative server mode, ignore telemetry for unknown/unregistered characters
-      return;
-    }
-
-    // Server-authoritative death respawn lock:
-    // If character is marked respawn-locked, only unlock when incoming packet is aligned with respawn coordinates!
-    if ((sChar as any).isRespawnLocked && (sChar as any).authoritativeRespawnPos) {
-      const respawnPos = (sChar as any).authoritativeRespawnPos;
-      const distToRespawn = Math.hypot(clientChar.x - respawnPos.x, clientChar.y - respawnPos.y);
-      if (distToRespawn > 1.2) {
-        // Keep character firmly locked at respawn coordinates
-        sChar.position.x = respawnPos.x;
-        sChar.position.y = respawnPos.y;
-        sChar.position.z = respawnPos.z;
-        sChar.velocity.x = 0;
-        sChar.velocity.y = 0;
-        if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
-        return;
-      }
-      // Incoming packet is aligned with respawn position: unlock character!
-      (sChar as any).isRespawnLocked = false;
-    }
-
-    // Secondary check against active unacknowledged pending death events
-    for (const pending of this.pendingDeathRespawnEvents.values()) {
-      const isTarget = pending.event.targetEntityId === charId ||
-                       pending.event.targetEntityId === sChar.id ||
-                       pending.event.targetEntityId === sChar.playerId ||
-                       pending.event.targetEntityId === (sChar as any).serverCharId;
-      if (isTarget && !pending.acks.has(charId)) {
-        sChar.position.x = pending.event.respawnX;
-        sChar.position.y = pending.event.respawnY;
-        sChar.position.z = pending.event.respawnZ;
-        sChar.velocity.x = 0;
-        sChar.velocity.y = 0;
-        if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
-        return;
-      }
-    }
-
-    const now = performance.now();
-    const hasRecentImpact = sChar.lastCollisionTime > 0 && (now - sChar.lastCollisionTime < 400);
-
-    const isClientMoving = Math.hypot(clientChar.vx, clientChar.vy) > 0.1;
-
-    // 1. Synchronize Linear and Vertical Velocity
-    if (hasRecentImpact) {
-      // Character has an active collision impulse on the server (e.g. was pushed or hit by thrown object).
-      // Blend voluntary client velocity with impulse velocity instead of wiping out the impulse!
-      if (isClientMoving) {
-        sChar.velocity.x += (clientChar.vx - sChar.velocity.x) * 0.3;
-        sChar.velocity.y += (clientChar.vy - sChar.velocity.y) * 0.3;
-      }
-    } else {
-      sChar.velocity.x = clientChar.vx;
-      sChar.velocity.y = clientChar.vy;
-    }
-
-    if (sChar.hasVerticalVelocity && clientChar.vz !== undefined) {
-      const surfaceZ = sChar.supportingSurfaceHeight ?? 0;
-      const isServerGrounded = sChar.isRestingOnSurface ||
-        (Math.abs(sChar.position.z - surfaceZ) <= 0.08 && Math.abs(sChar.verticalVelocity) <= 0.8);
-
-      // If client took off jumping while server character was grounded, authoritatively execute jump
-      // so energy and stamina are deducted and synchronized on the authoritative server
-      if (
-        isServerGrounded &&
-        !sChar.isClimbing &&
-        !sChar.isHeld &&
-        !hasRecentImpact &&
-        clientChar.vz > 1.0
-      ) {
-        const moveInput = isClientMoving ? { x: clientChar.vx, y: clientChar.vy } : undefined;
-        sChar.jump(this.arena, moveInput);
-      }
-
-      if (!hasRecentImpact || clientChar.vz > sChar.verticalVelocity) {
-        sChar.verticalVelocity = clientChar.vz;
-      }
-    }
-
-    // 2. Synchronize Physical Coordinates
-    const dx = clientChar.x - sChar.position.x;
-    const dy = clientChar.y - sChar.position.y;
-    const dist = Math.hypot(dx, dy);
-
-    if (dist > 2.5) {
-      // Large difference (teleport or initial join): snap
-      sChar.position.x = clientChar.x;
-      sChar.position.y = clientChar.y;
-      sChar.position.z = clientChar.z;
-    } else if (hasRecentImpact) {
-      // During active collision on the server, preserve the physical push!
-      // Only blend client position if the client is actively steering/walking:
-      if (isClientMoving) {
-        sChar.position.x += dx * 0.25;
-        sChar.position.y += dy * 0.25;
-      }
-      sChar.position.z = clientChar.z;
-    } else {
-      // When not colliding, sync directly to eliminate drift
-      sChar.position.x = clientChar.x;
-      sChar.position.y = clientChar.y;
-      sChar.position.z = clientChar.z;
-    }
-
-
-    // 3. Synchronize Surface & Elevation States
-    if (clientChar.surfaceZ !== undefined) {
-      sChar.supportingSurfaceHeight = clientChar.surfaceZ;
-    }
-    if (clientChar.isGrounded) {
-      const surfaceZ = clientChar.surfaceZ ?? 0;
-      if (sChar.position.z <= surfaceZ + 0.1) {
-        sChar.position.z = surfaceZ;
-        sChar.verticalVelocity = 0;
-      }
-    }
-    if (clientChar.isClimbing !== undefined) {
-      sChar.isClimbing = clientChar.isClimbing;
-    }
-    if (clientChar.facingAngle !== undefined) {
-      sChar.facingAngle = clientChar.facingAngle;
-    }
-    if (clientChar.isUsingItem !== undefined) {
-      sChar.isUsingItem = Boolean(clientChar.isUsingItem);
-    }
-    // Note: client packets are NOT permitted to override the server's authoritative player color.
-
-    // 4. Synchronize Held Object state
-    // Authoritative Server Protection: A client cannot simply claim an object upon joining or telemetry.
-    // An object is only kept held if the server's authoritative state already has it held by this character,
-    // or if the client explicitly releases/drops an object it was holding.
-    if (clientChar.heldObjectId) {
-      const sObj = this.objects.find((o) => o.id === clientChar.heldObjectId);
-      if (sObj && sObj.heldBy === sChar && sChar.heldObject === sObj) {
-        // Keep synced with hands
-        const relPos = sChar.calculateHeldObjectPosition(this.arena);
-        sObj.position.x = relPos.x;
-        sObj.position.y = relPos.y;
-        sObj.position.z = relPos.z;
-        sObj.velocity.x = sChar.velocity.x;
-        sObj.velocity.y = sChar.velocity.y;
-        sObj.verticalVelocity = 0;
-      }
-    } else if (sChar.heldObject && clientChar.isHolding === false) {
-      const sObj = sChar.heldObject;
-      if (sObj.consumableModule && (sObj.consumableModule.isConsumed || sObj.consumableModule.getRemainingEnergy(sObj.properties) <= 0.05)) {
-        this.triggerObjectDeletion(sObj.id);
-      } else {
-        sObj.isHeld = false;
-        sObj.heldBy = null;
-        sChar.heldObject = null;
-      }
-    }
+    ServerCharacterSync.syncCharacterFromPacket(this, clientChar);
   }
 
-  /**
-   * Authoritatively processes high-priority reliable action commands (pickup, drop, throw).
-   * Idempotent: Deduplicates actions so retransmissions are acknowledged without re-executing.
-   */
   public processReliableActions(actions: ReliableActionCommand[]): string[] {
-    const newlyAcked: string[] = [];
-
-    for (const act of actions) {
-      newlyAcked.push(act.actionId);
-      if (!this.recentAckedActionIds.includes(act.actionId)) {
-        this.recentAckedActionIds.push(act.actionId);
-        if (this.recentAckedActionIds.length > 100) {
-          this.recentAckedActionIds.shift();
-        }
-      }
-
-      // Idempotency: skip if already processed
-      if (this.processedActionIds.has(act.actionId)) {
-        continue;
-      }
-      this.processedActionIds.add(act.actionId);
-      if (this.processedActionIds.size > 2000) {
-        const first = this.processedActionIds.values().next().value;
-        if (first) this.processedActionIds.delete(first);
-      }
-
-      // Execute authoritative action
-      let char = this.characters.get(act.playerId || "keyboard");
-      if (!char && act.playerId) {
-        char = this.allCharacters.find(
-          (c) => c.playerId === act.playerId ||
-                 c.playerId.endsWith(`:${act.playerId}`) ||
-                 c.id === act.playerId
-        );
-      }
-      if (!char) {
-        char = this.allCharacters[0];
-      }
-      if (!char) continue;
-
-      if (act.type === "pickup") {
-        if (!char.heldObject && char.pickupModule && act.targetObjectId) {
-          const target = this.objects.find((o) => o.id === act.targetObjectId);
-          if (target && (!target.isHeld || target.heldBy === char)) {
-            let itemToHold = target;
-            if (target.spawnerModule && target.spawnerModule.enabled) {
-              const clone = target.spawnerModule.triggerClone(target, this.arena, this.objects);
-              if (clone) itemToHold = clone;
-            }
-            char.pickupModule.pickup(char, itemToHold);
-          }
-        }
-      } else if (act.type === "drop") {
-        let dropTarget = char.heldObject;
-        if (!dropTarget && act.targetObjectId) {
-          const candidate = this.objects.find((o) => o.id === act.targetObjectId);
-          if (candidate && (!candidate.isHeld || candidate.heldBy === char)) {
-            candidate.isHeld = true;
-            candidate.heldBy = char;
-            char.heldObject = candidate;
-            dropTarget = candidate;
-          }
-        }
-        if (dropTarget && char.pickupModule) {
-          char.pickupModule.drop(char);
-        }
-      } else if (act.type === "throw") {
-        let throwTarget = char.heldObject;
-        if (!throwTarget && act.targetObjectId) {
-          const candidate = this.objects.find((o) => o.id === act.targetObjectId);
-          if (candidate && (!candidate.isHeld || candidate.heldBy === char)) {
-            candidate.isHeld = true;
-            candidate.heldBy = char;
-            char.heldObject = candidate;
-            throwTarget = candidate;
-          }
-        }
-        if (throwTarget && char.throwModule) {
-          const aimX = act.aimX ?? (char.position.x + Math.cos(char.facingAngle) * 3);
-          const aimY = act.aimY ?? (char.position.y + Math.sin(char.facingAngle) * 3);
-          const launchVel = (act as any).launchVx !== undefined ? {
-            vx: (act as any).launchVx,
-            vy: (act as any).launchVy,
-            vz: (act as any).launchVz ?? 0
-          } : undefined;
-          const launchPos = (act as any).launchStartX !== undefined ? {
-            x: (act as any).launchStartX,
-            y: (act as any).launchStartY,
-            z: (act as any).launchStartZ ?? 0
-          } : undefined;
-          char.throwModule.throwHeldObject(
-            char,
-            aimX,
-            aimY,
-            this.arena,
-            undefined,
-            undefined,
-            act.isLockHeld ?? false,
-            launchVel,
-            launchPos
-          );
-        }
-      }
-    }
-
-    return newlyAcked;
+    const acked = ServerReliableActionProcessor.processReliableActions(
+      this,
+      actions,
+      this.processedActionIds,
+      this.recentAckedActionIds
+    );
+    this.syncGrappleTransitions();
+    return acked;
   }
 
   public getRecentAckedActionIds(): string[] {
     return [...this.recentAckedActionIds];
   }
 
-  /**
-   * Resolves contested grabs when multiple characters attempt to grab the same object on this tick (Phase 4.3).
-   * Keeps active unacknowledged events in pendingContestedEvents until all involved clients acknowledge them.
-   */
   private arbitrateContestedGrabs(
     grabRequests: { char: Character; target: GameObject; pkt: PlayerInputPacket }[]
   ): void {
-    const results = ContestedGrabArbiter.arbitrate(grabRequests, this.currentTick, this.contestedGrabEvents, this.arena, this.objects);
-    for (const res of results) {
-      this.pendingContestedEvents.set(res.eventId, {
-        event: res,
-        createdTick: this.currentTick,
-        acks: new Set<string>(),
+    ServerEventQueueManager.arbitrateContestedGrabs(this, grabRequests);
+  }
+
+  public acknowledgeContestedEvents(clientCharId: string, eventIds: string[]): void {
+    ServerEventQueueManager.acknowledgeContestedEvents(this, clientCharId, eventIds);
+  }
+
+  public getActiveContestedEvents(): ContestedGrabResult[] {
+    return ServerEventQueueManager.getActiveContestedEvents(this);
+  }
+
+  public acknowledgeDeathRespawnEvents(clientCharId: string, eventIds: string[]): void {
+    ServerEventQueueManager.acknowledgeDeathRespawnEvents(this, clientCharId, eventIds);
+  }
+
+  public getActiveDeathRespawnEvents(): DeathRespawnEvent[] {
+    return ServerEventQueueManager.getActiveDeathRespawnEvents(this);
+  }
+
+  public triggerObjectDeletion(objectId: string): void {
+    ServerEventQueueManager.triggerObjectDeletion(this, objectId);
+  }
+
+  public syncGrappleTransitions(): void {
+    ServerEventQueueManager.syncGrappleTransitions(this);
+  }
+
+  public acknowledgeGrappleEvents(clientIdOrCharId: string, eventIds: string[]): void {
+    ServerEventQueueManager.acknowledgeGrappleEvents(this, clientIdOrCharId, eventIds);
+  }
+
+  public getActiveGrappleEvents(forClientId?: string): GrappleStateEvent[] {
+    return ServerEventQueueManager.getActiveGrappleEvents(this, forClientId);
+  }
+
+  public forceEmitGrappleDisconnect(grapplerId: string, targetId: string): void {
+    ServerEventQueueManager.forceEmitGrappleDisconnect(this, grapplerId, targetId);
+  }
+
+  public emitActiveGrapplesForClient(clientId: string): void {
+    ServerEventQueueManager.emitActiveGrapplesForClient(this, clientId);
+  }
+
+  public acknowledgeObjectDeletionEvents(clientCharId: string, eventIds: string[]): void {
+    ServerEventQueueManager.acknowledgeObjectDeletionEvents(this, clientCharId, eventIds);
+  }
+
+  public getActiveObjectDeletionEvents(): ObjectDeletionEvent[] {
+    return ServerEventQueueManager.getActiveObjectDeletionEvents(this);
+  }
+
+  public recordBulletShot(event: BulletShotEvent): void {
+    if (!this.recentBulletShotEvents.some((r) => r.event.bulletId === event.bulletId)) {
+      this.recentBulletShotEvents.push({ event, createdTick: this.currentTick });
+      if (this.recentBulletShotEvents.length > 64) {
+        this.recentBulletShotEvents.shift();
+      }
+    }
+  }
+
+  public getActiveBulletShotEvents(): BulletShotEvent[] {
+    const active: BulletShotEvent[] = [];
+    const remaining: Array<{ event: BulletShotEvent; createdTick: number }> = [];
+    for (const r of this.recentBulletShotEvents) {
+      if (this.currentTick - r.createdTick <= 18) {
+        remaining.push(r);
+        active.push(r.event);
+      }
+    }
+    this.recentBulletShotEvents = remaining;
+    return active;
+  }
+
+  public registerPlayerForLeaderboard(serverCharId: string): void {
+    if (!serverCharId) return;
+    if (!this.playerKills.has(serverCharId)) {
+      this.playerKills.set(serverCharId, 0);
+    }
+  }
+
+  public removePlayerFromLeaderboard(serverCharId: string): void {
+    if (!serverCharId) return;
+    this.playerKills.delete(serverCharId);
+  }
+
+  public clearLeaderboard(): void {
+    this.playerKills.clear();
+  }
+
+  private findServerCharacterEntry(refId: string | null | undefined): [string, Character] | null {
+    if (!refId) return null;
+    const direct = this.characters.get(refId);
+    if (direct) return [refId, direct];
+    for (const [key, ch] of this.characters.entries()) {
+      if (ch.playerId === refId || (ch as any).serverCharId === refId || ch.id === refId) {
+        return [key, ch];
+      }
+    }
+    return null;
+  }
+
+  public recordCharacterDeath(victim: Character): void {
+    if (!victim || isDummyEntity(victim)) return;
+
+    let victimKey: string | null = null;
+    for (const [key, ch] of this.characters.entries()) {
+      if (ch === victim) {
+        victimKey = key;
+        break;
+      }
+    }
+    if (!victimKey) {
+      victimKey = (victim as any).serverCharId || victim.playerId || victim.id || null;
+    }
+
+    const rawKillerId = victim.healthModule?.lethalAttackerId ?? null;
+    const killerEntry = this.findServerCharacterEntry(rawKillerId);
+    if (killerEntry) {
+      const [killerKey, killerChar] = killerEntry;
+      if (!isDummyEntity(killerChar) && killerKey !== victimKey) {
+        this.playerKills.set(killerKey, (this.playerKills.get(killerKey) ?? 0) + 1);
+      }
+    }
+
+    if (victimKey && this.characters.has(victimKey)) {
+      this.playerKills.set(victimKey, 0);
+    }
+    victim.healthModule?.clearAttackerState();
+  }
+
+  public getLeaderboard(limit: number = 10): LeaderboardEntry[] {
+    const entries: Array<Omit<LeaderboardEntry, "rank">> = [];
+    for (const [key, ch] of this.characters.entries()) {
+      if (isDummyEntity(ch)) continue;
+      const pNum = ch.playerNumber || 1;
+      const displayName = resolvePlayerDisplayName(ch.name, pNum, this.prefabManager);
+      entries.push({
+        id: key,
+        playerNumber: pNum,
+        name: displayName,
+        color: ch.playerColor || ch.color || "#38bdf8",
+        kills: this.playerKills.get(key) ?? 0,
       });
     }
+    entries.sort((a, b) => (
+      b.kills - a.kills ||
+      a.playerNumber - b.playerNumber ||
+      a.id.localeCompare(b.id)
+    ));
+    return entries.slice(0, Math.max(0, limit)).map((entry, idx) => ({
+      rank: idx + 1,
+      ...entry,
+    }));
+  }
+
+  public ensureDeathRespawnHook(char: Character): void {
+    (char as any).isServerEntity = true;
+    if (char.healthModule && !char.healthModule.onDeathRespawn) {
+      char.healthModule.onDeathRespawn = (entity, respawnPos) => {
+        this.recordCharacterDeath(entity as Character);
+        this.syncGrappleTransitions();
+        const charId = (entity as Character).playerId || (entity as any).serverCharId || entity.id;
+        const eventId = `death-${charId}-${this.currentTick}`;
+        this.pendingDeathRespawnEvents.set(eventId, {
+          event: {
+            eventId,
+            targetEntityId: charId,
+            tick: this.currentTick,
+            respawnX: respawnPos.x,
+            respawnY: respawnPos.y,
+            respawnZ: respawnPos.z,
+            maxHp: entity.healthModule ? entity.healthModule.getMaxHp(entity.properties) : 100,
+          },
+          createdTick: this.currentTick,
+          acks: new Set<string>(),
+        });
+      };
+    }
   }
 
   /**
-   * Acknowledges that a client character has received and processed contested grab events.
+   * Applies exactly one tick of held-item primary ability use (e.g. eating for consumables) for a character.
    */
-  public acknowledgeContestedEvents(clientCharId: string, eventIds: string[]): void {
-    if (!eventIds || !Array.isArray(eventIds)) return;
-    for (const id of eventIds) {
-      const pending = this.pendingContestedEvents.get(id);
-      if (pending) {
-        pending.acks.add(clientCharId);
-        // Check if all involved parties (winner + all losers) have acknowledged
-        const needed = [pending.event.winnerPlayerId, ...pending.event.loserPlayerIds];
-        const allAcked = needed.every((pId) => pending.acks.has(pId));
-        if (allAcked) {
-          this.pendingContestedEvents.delete(id);
+  private applyItemUse(char: Character, isUsing: boolean, dt: number): void {
+    if (!isUsing || (!char.heldObject && !char.grappledTarget && !char.telekineticTarget)) return;
+    const heldObj = char.heldObject || char.grappledTarget || char.telekineticTarget;
+    if (!heldObj) return;
+    if (heldObj.hasOwnPrimaryItemAbility?.()) {
+      const res = heldObj.usePrimaryItemAbility(dt, char, this.objects, this.arena);
+      if (res.isDepleted && !heldObj.consumableModule?.unlimited) {
+        if (char.grappledTarget === heldObj) {
+          char.releaseGrapple();
         }
-      }
-    }
-  }
-
-  /**
-   * Returns all active unacknowledged contested grab events for broadcast.
-   * Evicts expired events older than 180 ticks (3 seconds) to prevent infinite accumulation.
-   */
-  public getActiveContestedEvents(): ContestedGrabResult[] {
-    const active: ContestedGrabResult[] = [];
-    const nowTick = this.currentTick;
-    for (const [id, record] of this.pendingContestedEvents.entries()) {
-      if (nowTick - record.createdTick > 180) {
-        // Expired after 3 seconds of continuous transmission
-        this.pendingContestedEvents.delete(id);
-      } else {
-        active.push(record.event);
-      }
-    }
-    return active;
-  }
-
-  /**
-   * Acknowledges that a client character has received and processed death & respawn events.
-   */
-  public acknowledgeDeathRespawnEvents(clientCharId: string, eventIds: string[]): void {
-    if (!eventIds || !Array.isArray(eventIds)) return;
-    for (const id of eventIds) {
-      const pending = this.pendingDeathRespawnEvents.get(id);
-      if (pending) {
-        pending.acks.add(clientCharId);
-        // Clean up once all registered connected players have acknowledged
-        const allClientChars = Array.from(this.characters.keys()).filter((k) => k !== "dummy-1");
-        const allAcked = allClientChars.length === 0 || allClientChars.every((cId) => pending.acks.has(cId));
-        if (allAcked) {
-          this.pendingDeathRespawnEvents.delete(id);
+        if (char.telekineticTarget === heldObj) {
+          TelekinesisCapability.releaseTarget(char);
         }
+        this.triggerObjectDeletion(heldObj.id);
       }
-    }
-  }
-
-  /**
-   * Returns all active unacknowledged death respawn events for continuous broadcast.
-   */
-  public getActiveDeathRespawnEvents(): DeathRespawnEvent[] {
-    const active: DeathRespawnEvent[] = [];
-    const nowTick = this.currentTick;
-    for (const [id, record] of this.pendingDeathRespawnEvents.entries()) {
-      if (nowTick - record.createdTick > 300) {
-        // Expired after 5 seconds of continuous retransmission
-        this.pendingDeathRespawnEvents.delete(id);
-      } else {
-        active.push(record.event);
-      }
-    }
-    return active;
-  }
-
-  /**
-   * Triggers an authoritative object deletion event broadcasted reliably until acknowledged.
-   */
-  public triggerObjectDeletion(objectId: string): void {
-    this.deletedObjectIds.add(objectId);
-    // Remove from simulation objects and arena
-    const idx = this.objects.findIndex((o) => o.id === objectId);
-    if (idx !== -1) {
-      const obj = this.objects[idx];
-      if (obj.heldBy && (obj.heldBy as Character).heldObject === obj) {
-        (obj.heldBy as Character).heldObject = null;
-      }
-      obj.isHeld = false;
-      obj.heldBy = null;
-      this.objects.splice(idx, 1);
-    }
-    if (Array.isArray((this.arena as any).entities)) {
-      const eIdx = (this.arena as any).entities.findIndex((e: any) => e.id === objectId);
-      if (eIdx !== -1) {
-        (this.arena as any).entities.splice(eIdx, 1);
-      }
-    }
-    const eventId = `del_${objectId}_${this.currentTick}`;
-    const event: ObjectDeletionEvent = {
-      eventId,
-      objectId,
-      tick: this.currentTick,
-    };
-    this.pendingObjectDeletionEvents.set(eventId, {
-      event,
-      createdTick: this.currentTick,
-      acks: new Set(),
-    });
-  }
-
-  /**
-   * Acknowledges that a client character has received and processed object deletion events.
-   */
-  public acknowledgeObjectDeletionEvents(clientCharId: string, eventIds: string[]): void {
-    if (!eventIds || !Array.isArray(eventIds)) return;
-    for (const id of eventIds) {
-      const pending = this.pendingObjectDeletionEvents.get(id);
-      if (pending) {
-        pending.acks.add(clientCharId);
-        const allClientChars = Array.from(this.characters.keys()).filter((k) => k !== "dummy-1");
-        const allAcked = allClientChars.length === 0 || allClientChars.every((cId) => pending.acks.has(cId));
-        if (allAcked) {
-          this.pendingObjectDeletionEvents.delete(id);
+    } else if (char.consumeModule && char.consumeModule.canConsume(heldObj)) {
+      const result = char.consumeModule.consume(dt, char, heldObj, this.objects, this.arena);
+      if (result.isDepleted && !heldObj.consumableModule?.unlimited) {
+        if (char.grappledTarget === heldObj) {
+          char.releaseGrapple();
         }
+        if (char.telekineticTarget === heldObj) {
+          TelekinesisCapability.releaseTarget(char);
+        }
+        this.triggerObjectDeletion(heldObj.id);
       }
     }
   }
 
-  /**
-   * Returns all active unacknowledged object deletion events for continuous broadcast.
-   */
-  public getActiveObjectDeletionEvents(): ObjectDeletionEvent[] {
-    const active: ObjectDeletionEvent[] = [];
-    const nowTick = this.currentTick;
-    for (const [id, record] of this.pendingObjectDeletionEvents.entries()) {
-      if (nowTick - record.createdTick > 300) {
-        // Expired after 5 seconds of continuous retransmission
-        this.pendingObjectDeletionEvents.delete(id);
-      } else {
-        active.push(record.event);
-      }
-    }
-    return active;
+  public settleClientConsumedObject(serverCharId: string, objectId: string): void {
+    ServerObjectSync.settleClientConsumedObject(this, serverCharId, objectId);
   }
 
   /**
@@ -950,18 +530,105 @@ export class ServerGameSimulation {
   public step(dt: number = this.fixedDt): WorldSnapshot {
     this.currentTick++;
 
-    // 1. Synchronize active entities on arena
+    // 1. Synchronize active entities on arena and ensure authoritative server entity tags
     this.arena.entities = [...this.allCharacters, ...this.objects];
+    for (const c of this.allCharacters) {
+      (c as any).isServerEntity = true;
+    }
+    for (const o of this.objects) {
+      (o as any).isServerEntity = true;
+    }
 
     // 2. Consume queued inputs per character
     const grabRequests: { char: Character; target: GameObject; pkt: PlayerInputPacket }[] = [];
+    const inputDrivenChars = new Set<Character>();
+
+    const applyPacketCapabilities = (char: Character, p: any, isStarvedPkt: boolean = false) => {
+      if (p.locomotionMode !== undefined) {
+        char.locomotionMode = p.locomotionMode;
+      }
+      if (p.isBraking !== undefined) {
+        (char as any).isBraking = Boolean(p.isBraking);
+      }
+      if (char.flightModule && p.flightEnabled !== undefined) {
+        char.flightModule.enabled = Boolean(p.flightEnabled);
+      }
+      if (p.isFlightAscendHeld !== undefined) {
+        char.isFlightAscendHeld = Boolean(p.isFlightAscendHeld);
+      }
+      if (p.isFlightDescendHeld !== undefined) {
+        char.isFlightDescendHeld = Boolean(p.isFlightDescendHeld);
+      }
+      if (p.hasFlightControlBlock !== undefined) {
+        char.hasFlightControlBlock = Boolean(p.hasFlightControlBlock);
+      }
+      if (p.flightAltitudeMode !== undefined) {
+        char.flightAltitudeMode = p.flightAltitudeMode;
+      }
+      if (p.flightCoastHeight !== undefined) {
+        char.flightCoastHeight = p.flightCoastHeight;
+      }
+      if (p.tkElevationMode !== undefined) {
+        char.tkElevationMode = p.tkElevationMode;
+      }
+      if (p.tkFloatHeight !== undefined) {
+        char.tkFloatHeight = p.tkFloatHeight;
+      }
+      if (p.isTelekineticObjectControl !== undefined) {
+        char.isTelekineticObjectControl = Boolean(p.isTelekineticObjectControl);
+      }
+      if (p.isTelekineticElevationControl !== undefined) {
+        char.isTelekineticElevationControl = Boolean(p.isTelekineticElevationControl);
+      }
+      if (char.telekinesisModule) {
+        if (p.tkIsGroundedHold !== undefined) {
+          char.telekinesisModule.isGroundedHold = Boolean(p.tkIsGroundedHold);
+        }
+        if (p.tkTargetHoldZ !== undefined) {
+          char.telekinesisModule.targetHoldZ = p.tkTargetHoldZ;
+        }
+      }
+      const hasExplicitFrozenPos = p.tkFrozenX !== undefined && p.tkFrozenY !== undefined;
+      if (hasExplicitFrozenPos) {
+        char.telekineticFrozenPos = { x: p.tkFrozenX, y: p.tkFrozenY };
+      } else if (!char.isTelekineticObjectControl && !char.isTelekineticElevationControl) {
+        char.telekineticFrozenPos = null;
+      } else if (!char.telekineticFrozenPos && char.telekineticTarget) {
+        const tkMod = char.telekinesisModule;
+        char.telekineticFrozenPos = {
+          x: char.telekineticTarget.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
+          y: char.telekineticTarget.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
+        };
+      }
+      if ((char.isTelekineticObjectControl || char.isTelekineticElevationControl || hasExplicitFrozenPos) && char.telekineticFrozenPos) {
+        char.telekineticAimPos = { x: char.telekineticFrozenPos.x, y: char.telekineticFrozenPos.y };
+      } else if (!isStarvedPkt && p.aimX !== undefined && p.aimY !== undefined) {
+        char.telekineticAimPos = { x: p.aimX, y: p.aimY };
+      }
+    };
 
     for (const [pId, char] of this.characters) {
       // Consume input from the server jitter buffer (Phase 5.2)
-      const { packet: pkt, drainedPackets } = this.jitterBuffer.consume(pId, this.currentTick);
+      const { packet: pkt, drainedPackets, isStarved } = this.jitterBuffer.consume(pId, this.currentTick);
+      inputDrivenChars.add(char);
 
-      // Fast-forward movement / aim from drained burst packets so state stays synchronized with client stream
+      // Fast-forward movement / aim from drained burst packets unless fresh client flight telemetry already supersedes them
+      const hasFreshFlightTelemetryThisStep = Boolean(
+        char.flightModule?.enabled &&
+        (char as any)._freshClientFlightState &&
+        ((char as any)._freshClientFlightState.tick === this.currentTick ||
+          (char as any)._freshClientFlightState.tick === this.currentTick - 1)
+      );
       for (const catchupPkt of drainedPackets) {
+        if (char.isDying) continue;
+        applyPacketCapabilities(char, catchupPkt);
+        char.isMeleeRequested = false;
+        if (hasFreshFlightTelemetryThisStep) {
+          if (catchupPkt.facingAngle !== undefined) {
+            char.facingAngle = catchupPkt.facingAngle;
+          }
+          continue;
+        }
         char.updateCharacter(
           dt,
           { x: catchupPkt.moveX, y: catchupPkt.moveY },
@@ -972,13 +639,7 @@ export class ServerGameSimulation {
           this.arena.entities,
           catchupPkt.isLockHeld
         );
-        if ((catchupPkt as any).isUsingItem && char.heldObject && char.consumeModule && char.consumeModule.canConsume(char.heldObject)) {
-          const heldObj = char.heldObject;
-          const result = char.consumeModule.consume(dt, char, heldObj, this.objects, this.arena);
-          if (result.isDepleted) {
-            this.triggerObjectDeletion(heldObj.id);
-          }
-        }
+
         if (catchupPkt.facingAngle !== undefined) {
           char.facingAngle = catchupPkt.facingAngle;
         }
@@ -988,12 +649,19 @@ export class ServerGameSimulation {
           char.heldObject.position.y = heldPos.y;
           char.heldObject.position.z = heldPos.z;
         }
+        this.applyItemUse(char, Boolean((catchupPkt as any).isUsingItem), dt);
+      }
+
+      if (pkt && char.isDying) {
+        char.updateCharacter(dt, { x: 0, y: 0 }, false, null, this.arena, false, this.arena.entities, false);
+        continue;
       }
 
       if (pkt) {
+        applyPacketCapabilities(char, pkt, isStarved);
         if ((pkt as any).isUsingItem !== undefined) {
           char.isUsingItem = Boolean((pkt as any).isUsingItem);
-        } else if (!char.heldObject || !char.canConsumeHeldObject()) {
+        } else if ((!char.heldObject && !char.grappledTarget && !char.telekineticTarget) || !char.canConsumeHeldObject()) {
           char.isUsingItem = false;
         }
         if (char.isSprinting !== pkt.isSprinting) {
@@ -1002,13 +670,38 @@ export class ServerGameSimulation {
 
         const aimTarget = pkt.aimX !== undefined && pkt.aimY !== undefined ? { x: pkt.aimX, y: pkt.aimY } : null;
 
-        // Process dedicated Drop (Q / Y)
-        if (pkt.isDrop && char.heldObject && char.pickupModule) {
-          char.pickupModule.drop(char);
+        // Process dedicated Drop (Q / Y) across all grab modes
+        if (pkt.isDrop) {
+          const nowDropMs = performance.now();
+          const recentlyHandedByReliable =
+            nowDropMs - ((char as any)._lastServerDropTime ?? 0) < 300 ||
+            nowDropMs - ((char as any)._lastServerPickupTime ?? 0) < 300;
+          if (!recentlyHandedByReliable) {
+            if (char.heldObject && char.pickupModule) {
+              char.pickupModule.drop(char);
+            } else if (char.grappledTarget) {
+              GrappleCapability.releaseGrapple(char);
+            } else if (char.telekineticTarget) {
+              TelekinesisCapability.releaseTarget(char);
+            }
+          }
         }
 
-        // Process dedicated Throw (RT / RB / Left Click)
-        if (pkt.isThrow && char.heldObject && char.throwModule) {
+        // Process dedicated Throw (RT / RB / Left Click) for held objects or telekinetic fling
+        if (pkt.isThrow && !char.heldObject && char.telekineticTarget) {
+          const aimX = aimTarget ? aimTarget.x : (char.position.x + Math.cos(char.facingAngle) * 5);
+          const aimY = aimTarget ? aimTarget.y : (char.position.y + Math.sin(char.facingAngle) * 5);
+          const launchVel = (pkt as any).launchVx !== undefined ? {
+            vx: (pkt as any).launchVx,
+            vy: (pkt as any).launchVy,
+            vz: (pkt as any).launchVz ?? 0,
+          } : undefined;
+          const flung = TelekinesisCapability.flingTarget(char, { x: aimX, y: aimY }, this.arena, 1.0, launchVel);
+          if (flung) {
+            (char as any)._lastServerThrowTime = performance.now();
+            (char as any)._pendingThrowUntilMs = 0;
+          }
+        } else if (pkt.isThrow && char.heldObject && char.throwModule) {
           const aimX = aimTarget ? aimTarget.x : (pkt.aimX !== undefined ? pkt.aimX : (char.position.x + Math.cos(char.facingAngle) * 3));
           const aimY = aimTarget ? aimTarget.y : (pkt.aimY !== undefined ? pkt.aimY : (char.position.y + Math.sin(char.facingAngle) * 3));
           const launchVel = (pkt as any).launchVx !== undefined ? {
@@ -1021,7 +714,25 @@ export class ServerGameSimulation {
             y: (pkt as any).launchStartY,
             z: (pkt as any).launchStartZ ?? 0
           } : undefined;
-          char.throwModule.throwHeldObject(
+          if (char.energyPool && launchVel) {
+            const pool = char.energyPool;
+            const heldMass = char.heldObject.hasMass ? Math.max(0.1, char.heldObject.mass) : 1.0;
+            const launchSpeed = Math.hypot(launchVel.vx, launchVel.vy, launchVel.vz);
+            const poolEfficiency = Math.max(0.01, pool.getMuscleEfficiency(char.properties));
+            const neededJoules = (0.5 * heldMass * launchSpeed * launchSpeed) / poolEfficiency + 100;
+            pool.isExhausted = false;
+            const curStam = pool.getCurrentStamina(char.properties);
+            if (curStam < neededJoules) {
+              pool.currentStaminaProp.set(neededJoules, char.properties);
+            }
+            if (!pool.infiniteEnergy && pool.getCurrentEnergy(char.properties) < neededJoules) {
+              pool.currentEnergyProp.set(neededJoules, char.properties);
+            }
+            if (char.throwModule && char.throwModule.maxPowerProp.get(char.properties) < neededJoules) {
+              char.throwModule.maxPowerProp.set(neededJoules, char.properties);
+            }
+          }
+          const thrown = char.throwModule.throwHeldObject(
             char,
             aimX,
             aimY,
@@ -1032,54 +743,214 @@ export class ServerGameSimulation {
             launchVel,
             launchPos
           );
+          if (thrown) {
+            thrown.applyKnockbackWindow(2500);
+            thrown.isInFlight = true;
+            thrown.wakeUp();
+            (char as any)._lastServerThrowTime = performance.now();
+            (char as any)._pendingThrowUntilMs = 0;
+          }
         }
 
-        // Collect explicit grab requests for authoritative arbitration
-        if (pkt.isGrabHeld && !char.heldObject && char.pickupModule) {
-          const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
-          let target: GameObject | null = null;
-          if (pkt.grabTargetObjectId !== undefined) {
-            // Explicit intent from client: only grab the exact requested object
-            if (pkt.grabTargetObjectId !== null) {
-              const explicitTarget = others.find((o) => o.id === pkt.grabTargetObjectId);
-              if (explicitTarget) {
-                const maxReach = char.pickupModule.pickupReach * 1.35;
-                const charZ = Math.max(char.position.z, char.supportingSurfaceHeight ?? 0);
-                const targetZ = Math.max(explicitTarget.position.z, explicitTarget.supportingSurfaceHeight ?? 0);
-                const dist3D = Math.hypot(
-                  explicitTarget.position.x - char.position.x,
-                  explicitTarget.position.y - char.position.y,
-                  targetZ - charZ
-                );
-                if (dist3D <= maxReach) {
-                  target = explicitTarget;
-                }
+        const hasAnyGrabCapability = Boolean(
+          char.pickupModule?.enabled || char.grappleModule?.enabled || char.telekinesisModule?.enabled
+        );
+        const resolveUnifiedTarget = (others: GameObject[], explicitId?: string | null): GameObject | null => {
+          if (explicitId) {
+            const explicitTarget = others.find(
+              (o) =>
+                o.id === explicitId ||
+                (o instanceof Character && (o.playerId === explicitId || (o as any).serverCharId === explicitId))
+            );
+            if (
+              explicitTarget &&
+              (!explicitTarget.isHeld || explicitTarget.heldBy === char) &&
+              (!(explicitTarget as any).grappledBy || (explicitTarget as any).grappledBy === char) &&
+              (!(explicitTarget as any).telekinesedBy || (explicitTarget as any).telekinesedBy === char)
+            ) {
+              const pickupR = char.pickupModule?.enabled ? char.pickupModule.pickupReachProp.get(char.properties) : 0;
+              const grappleR = char.grappleModule?.enabled ? char.grappleModule.getGrappleReach(char.properties) : 0;
+              const tkR = char.telekinesisModule?.enabled ? char.telekinesisModule.getTelekinesisReach(char.properties) : 0;
+              const maxReach = Math.max(pickupR, grappleR, tkR) * 1.4;
+              const charZ = Math.max(char.position.z, char.supportingSurfaceHeight ?? 0);
+              const targetZ = Math.max(explicitTarget.position.z, explicitTarget.supportingSurfaceHeight ?? 0);
+              const dist3D = Math.hypot(
+                explicitTarget.position.x - char.position.x,
+                explicitTarget.position.y - char.position.y,
+                targetZ - charZ
+              );
+              if (dist3D <= maxReach) {
+                return explicitTarget;
               }
             }
-          } else {
-            // Fallback for legacy test harness packets
-            const grabAimX = aimTarget ? aimTarget.x : char.position.x;
-            const grabAimY = aimTarget ? aimTarget.y : char.position.y;
-            target = char.pickupModule.findTargetObject(char, grabAimX, grabAimY, others, this.arena.wallHeight);
+            return null;
           }
+          const grabAimX = aimTarget ? aimTarget.x : char.position.x + Math.cos(char.facingAngle);
+          const grabAimY = aimTarget ? aimTarget.y : char.position.y + Math.sin(char.facingAngle);
+          return GrabIntentArbiter.findTarget(
+            char,
+            grabAimX,
+            grabAimY,
+            others,
+            this.arena.wallHeight
+          );
+        };
 
-          if (target) {
+        // Collect explicit grab requests for authoritative arbitration
+        if (
+          pkt.isGrabHeld &&
+          !char.heldObject &&
+          !char.grappledTarget &&
+          !char.telekineticTarget &&
+          hasAnyGrabCapability
+        ) {
+          const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
+          const target = pkt.grabTargetObjectId === null ? null : resolveUnifiedTarget(others, pkt.grabTargetObjectId);
+          if (
+            target &&
+            !char.isDying &&
+            (!target.isHeld || target.heldBy === char) &&
+            (!(target as any).grappledBy || (target as any).grappledBy === char) &&
+            (!(target as any).telekinesedBy || (target as any).telekinesedBy === char)
+          ) {
             grabRequests.push({ char, target, pkt });
+          }
+        }
+
+        // Process Swap Item (drop held object, then arbitrate grab excluding dropped object)
+        if ((pkt as any).isSwap && hasAnyGrabCapability) {
+          const nowSwapMs = performance.now();
+          const activeHeld = char.heldObject || char.grappledTarget || char.telekineticTarget;
+          const alreadyHoldingSwapTarget = Boolean(
+            activeHeld &&
+            pkt.grabTargetObjectId &&
+            (activeHeld.id === pkt.grabTargetObjectId ||
+              (activeHeld as any).playerId === pkt.grabTargetObjectId ||
+              (activeHeld as any).serverCharId === pkt.grabTargetObjectId)
+          );
+          const recentlyHandledByReliable =
+            nowSwapMs - ((char as any)._lastServerDropTime ?? 0) < 300 ||
+            nowSwapMs - ((char as any)._lastServerPickupTime ?? 0) < 300;
+          if (!recentlyHandledByReliable && !alreadyHoldingSwapTarget) {
+            const dropped = activeHeld;
+            if (char.heldObject && char.pickupModule) {
+              char.pickupModule.drop(char);
+            } else if (char.grappledTarget) {
+              GrappleCapability.releaseGrapple(char);
+            } else if (char.telekineticTarget) {
+              TelekinesisCapability.releaseTarget(char);
+            }
+            const others = [...this.allCharacters.filter((c) => c !== char), ...this.objects].filter((o) => o !== dropped);
+            const target =
+              pkt.grabTargetObjectId && pkt.grabTargetObjectId === dropped?.id
+                ? null
+                : resolveUnifiedTarget(others, pkt.grabTargetObjectId);
+            if (
+              target &&
+              !char.isDying &&
+              (!target.isHeld || target.heldBy === char) &&
+              (!(target as any).grappledBy || (target as any).grappledBy === char) &&
+              (!(target as any).telekinesedBy || (target as any).telekinesedBy === char)
+            ) {
+              grabRequests.push({ char, target, pkt });
+            }
+          }
+        }
+
+        // Laser inputs
+        if (char.laserModule) {
+          char.isLaserAiming = Boolean((pkt as any).isLaserAiming);
+          char.isLaserFiring = Boolean((pkt as any).isLaserFiring);
+          (char as any).laserStarvedTicks = 0;
+          if ((pkt as any).laserAimX !== undefined && (pkt as any).laserAimY !== undefined) {
+            char.laserAimTarget = { x: (pkt as any).laserAimX, y: (pkt as any).laserAimY };
+          }
+          char.laserPowerFraction = typeof (pkt as any).laserPowerFraction === "number"
+            ? (pkt as any).laserPowerFraction
+            : 1.0;
+          char.laserCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
+        }
+
+        // Melee inputs
+        if (char.meleeModule) {
+          const recentlyPunchedByReliable =
+            performance.now() - ((char as any)._lastServerPunchTime ?? 0) < 350;
+          char.isMeleeRequested = Boolean((pkt as any).isMeleeRequested) && !recentlyPunchedByReliable;
+          char.meleeAimDir = (pkt as any).meleeAimDirX !== undefined && (pkt as any).meleeAimDirY !== undefined
+            ? { x: (pkt as any).meleeAimDirX, y: (pkt as any).meleeAimDirY }
+            : ((pkt as any).meleeAimX !== undefined
+              ? { x: (pkt as any).meleeAimX - char.position.x, y: (pkt as any).meleeAimY - char.position.y }
+              : null);
+          char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
+        }
+
+        // Telepunch inputs
+        if (char.telepunchModule) {
+          char.telepunchBulletManager = this.bulletManager;
+          const recentlyTelepunchedByReliable =
+            performance.now() - ((char as any)._lastServerTelepunchTime ?? 0) < 350;
+          char.isTelepunchRequested =
+            Boolean((pkt as any).isTelepunchRequested) &&
+            !recentlyTelepunchedByReliable &&
+            !char.telepunchModule.isBlockedByHeldItem(char);
+          char.telepunchAimDir = (pkt as any).telepunchAimDirX !== undefined && (pkt as any).telepunchAimDirY !== undefined
+            ? { x: (pkt as any).telepunchAimDirX, y: (pkt as any).telepunchAimDirY }
+            : null;
+        }
+
+        let moveX = pkt.moveX;
+        let moveY = pkt.moveY;
+        let jumpHeld = pkt.isJumpHeld;
+        if (!isStarved) {
+          (char as any)._lastMoveInput = {
+            moveX: pkt.moveX,
+            moveY: pkt.moveY,
+            isJumpHeld: pkt.isJumpHeld,
+            isFlightAscendHeld: char.isFlightAscendHeld,
+            isFlightDescendHeld: char.isFlightDescendHeld,
+            starvedTicks: 0,
+          };
+        } else {
+          const lastMove = (char as any)._lastMoveInput;
+          const isFlyingMove = Boolean(
+            char.flightModule?.enabled &&
+            (char.flightModule.isActivelyFlying || char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05)
+          );
+          const isTetheredMove = Boolean(
+            (char as any).grappledBy ||
+            (char as any).telekinesedBy ||
+            char.grappledTarget instanceof Character ||
+            char.telekineticTarget instanceof Character
+          );
+          const maxStarvedGrace = isFlyingMove ? 6 : (isTetheredMove ? 4 : 0);
+          if (maxStarvedGrace > 0 && lastMove && lastMove.starvedTicks < maxStarvedGrace) {
+            lastMove.starvedTicks++;
+            char.isFlightAscendHeld = lastMove.isFlightAscendHeld;
+            char.isFlightDescendHeld = lastMove.isFlightDescendHeld;
+            moveX = lastMove.moveX;
+            moveY = lastMove.moveY;
+            jumpHeld = lastMove.isJumpHeld;
           }
         }
 
         // Integrate character movement & climbing
         char.updateCharacter(
           dt,
-          { x: pkt.moveX, y: pkt.moveY },
+          { x: moveX, y: moveY },
           pkt.isAiming,
           aimTarget,
           this.arena,
-          pkt.isJumpHeld,
+          jumpHeld,
           this.arena.entities,
           pkt.isLockHeld,
           (pkt as any).lockedAimPos ?? null
         );
+
+        // Apply matching chronological client telemetry AFTER updateCharacter for this exact consumed tick
+        // so server never double-steps ahead or rewinds backwards on network packet clumps.
+        if (!isStarved && typeof pkt.tick === "number" && pkt.tick > 0) {
+          this.consumeQueuedCharacterTelemetry(pId, pkt.tick);
+        }
 
         // Explicitly enforce facing angle sent by client packet (or locked target if active)
         if ((pkt as any).lockedAimPos) {
@@ -1098,12 +969,113 @@ export class ServerGameSimulation {
           char.heldObject.position.y = heldPos.y;
           char.heldObject.position.z = heldPos.z;
         }
+        if (!isStarved) {
+          this.applyItemUse(char, char.isUsingItem, dt);
+        }
       } else {
         // Neutral step for character without input packet this tick
-        if (!char.heldObject || !char.canConsumeHeldObject()) {
+        if ((!char.heldObject && !char.grappledTarget && !char.telekineticTarget) || !char.canConsumeHeldObject()) {
           char.isUsingItem = false;
         }
-        char.updateCharacter(dt, { x: 0, y: 0 }, false, null, this.arena, false, this.arena.entities, false);
+        if (char.laserModule) {
+          const starved = ((char as any).laserStarvedTicks ?? 0) + 1;
+          (char as any).laserStarvedTicks = starved;
+          if (starved > 8 || !char.isLaserFiring) {
+            char.isLaserAiming = false;
+            char.isLaserFiring = false;
+            char.laserAimTarget = null;
+          }
+        }
+        if (char.meleeModule) {
+          char.isMeleeRequested = false;
+          char.meleeAimDir = null;
+        }
+        const lastMove = (char as any)._lastMoveInput;
+        const isFlyingMove = Boolean(
+          char.flightModule?.enabled &&
+          (char.flightModule.isActivelyFlying || char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05)
+        );
+        const isTetheredMove = Boolean(
+          (char as any).grappledBy ||
+          (char as any).telekinesedBy ||
+          char.grappledTarget instanceof Character ||
+          char.telekineticTarget instanceof Character
+        );
+        const maxStarvedGrace = isFlyingMove ? 6 : (isTetheredMove ? 4 : 0);
+        if (maxStarvedGrace > 0 && lastMove && lastMove.starvedTicks < maxStarvedGrace) {
+          lastMove.starvedTicks++;
+          char.isFlightAscendHeld = lastMove.isFlightAscendHeld;
+          char.isFlightDescendHeld = lastMove.isFlightDescendHeld;
+          char.updateCharacter(
+            dt,
+            { x: lastMove.moveX, y: lastMove.moveY },
+            false,
+            null,
+            this.arena,
+            lastMove.isJumpHeld,
+            this.arena.entities,
+            false
+          );
+        } else {
+          char.updateCharacter(dt, { x: 0, y: 0 }, false, null, this.arena, false, this.arena.entities, false);
+        }
+      }
+
+      // Anchor fresh client flight telemetry after server energy/ability integration so server
+      // never double-steps or introduces sawtooth jitter relative to the flying client's motion.
+      // Never overwrite position/velocity during an active collision push window (< 400ms).
+      const freshFlight = (char as any)._freshClientFlightState;
+      (char as any)._freshClientFlightState = null;
+      const nowFlightMs = performance.now();
+      const hasRecentFlightCollision =
+        char.lastCollisionTime > 0 && nowFlightMs - char.lastCollisionTime < 400;
+      if (
+        freshFlight &&
+        (freshFlight.tick === this.currentTick || freshFlight.tick === this.currentTick - 1) &&
+        char.flightModule?.enabled &&
+        (char.flightModule.isActivelyFlying || freshFlight.z > (freshFlight.surfaceZ ?? 0) + 0.03) &&
+        !char.isUnderKnockback &&
+        !hasRecentFlightCollision &&
+        !char.isHeld &&
+        !char.isInFlight &&
+        !(char as any).grappledBy &&
+        !(char as any).telekinesedBy &&
+        !(char.grappledTarget instanceof Character) &&
+        !(char.telekineticTarget instanceof Character) &&
+        !char.isDying &&
+        !(char as any).isAwaitingRespawn
+      ) {
+        char.position.x = freshFlight.x;
+        char.position.y = freshFlight.y;
+        char.position.z = freshFlight.z;
+        char.velocity.x = freshFlight.vx;
+        char.velocity.y = freshFlight.vy;
+        if (char.hasVerticalVelocity) {
+          char.verticalVelocity = freshFlight.vz;
+        }
+        if (freshFlight.waveOffsetZ !== undefined) {
+          char.flightModule.appliedWaveOffsetZ = freshFlight.waveOffsetZ;
+        }
+        if (freshFlight.waveVz !== undefined) {
+          char.flightModule.appliedWaveVz = freshFlight.waveVz;
+        }
+        if (freshFlight.surfaceZ !== undefined) {
+          char.supportingSurfaceHeight = freshFlight.surfaceZ;
+        }
+      }
+    }
+
+    // Ensure every character has its death respawn hook before any damage sources resolve
+    for (const char of this.allCharacters) {
+      this.ensureDeathRespawnHook(char);
+      if (char.heldObject && char.heldObject instanceof Character) {
+        const relPos = char.calculateHeldObjectPosition(this.arena);
+        char.heldObject.position.x = relPos.x;
+        char.heldObject.position.y = relPos.y;
+        char.heldObject.position.z = relPos.z;
+        char.heldObject.velocity.x = char.velocity.x;
+        char.heldObject.velocity.y = char.velocity.y;
+        if (char.heldObject.hasVerticalVelocity) char.heldObject.verticalVelocity = 0;
       }
     }
 
@@ -1112,7 +1084,11 @@ export class ServerGameSimulation {
       this.arbitrateContestedGrabs(grabRequests);
     }
 
-    // 4. Update all freebody objects
+    // 4. Update all freebody objects & character-level gun cooldowns (object guns are updated inside bulletManager.update)
+    for (const c of this.allCharacters) {
+      if (c.isDying) continue;
+      c.gunModule?.update(dt, Boolean(c.isUsingItem));
+    }
     for (const obj of this.objects) {
       if (obj.isHeld && obj.heldBy && obj.heldBy instanceof Character) {
         const relPos = obj.heldBy.calculateHeldObjectPosition(this.arena);
@@ -1125,26 +1101,25 @@ export class ServerGameSimulation {
         continue;
       }
       obj.updatePosition(dt, this.arena);
-      // Process health logic on objects that are not characters
       if (obj.healthModule && obj.healthModule.enabled && !obj.isCharacter) {
         obj.healthModule.update(dt, obj as any, this.arena);
       }
     }
 
-    // 4b. Process Consumable consumption for held items
+    // 4a. Step authoritative bullets (cooldown, ray-swept damage & knockback)
+    this.bulletManager.update(dt, this.arena, this.allCharacters, this.objects);
+
+    // 4b. Consumption for non-player characters
     for (const char of this.allCharacters) {
-      if (char.isUsingItem && char.consumeModule && char.consumeModule.canConsume(char.heldObject)) {
-        const heldObj = char.heldObject!;
-        const result = char.consumeModule.consume(dt, char, heldObj, this.objects, this.arena);
-        if (result.isDepleted) {
-          this.triggerObjectDeletion(heldObj.id);
-        }
+      if (!inputDrivenChars.has(char)) {
+        this.applyItemUse(char, char.isUsingItem, dt);
       }
     }
 
     // 4c. Process Damage Aura emitters across all entities
     const allEntities = [...this.allCharacters, ...this.objects];
     for (const ent of allEntities) {
+      if ((ent as any).isDying) continue;
       if (ent.damageAuraModule && ent.damageAuraModule.enabled) {
         ent.damageAuraModule.update(dt, ent, this.arena);
       }
@@ -1153,27 +1128,9 @@ export class ServerGameSimulation {
     // 4d. Update background scene spawners (periodic item dispensing on authoritative server)
     this.sceneSpawnerManager.update(dt, this.arena, this.objects);
 
-    // 4c. Process death respawns hook setup for characters
+    // 4e. Ensure death respawns hook setup for characters
     for (const char of this.allCharacters) {
-      if (char.healthModule && !char.healthModule.onDeathRespawn) {
-        char.healthModule.onDeathRespawn = (entity, respawnPos) => {
-          const charId = (entity as Character).playerId || (entity as any).serverCharId || entity.id;
-          const eventId = `death-${charId}-${this.currentTick}`;
-          this.pendingDeathRespawnEvents.set(eventId, {
-            event: {
-              eventId,
-              targetEntityId: charId,
-              tick: this.currentTick,
-              respawnX: respawnPos.x,
-              respawnY: respawnPos.y,
-              respawnZ: respawnPos.z,
-              maxHp: entity.healthModule ? entity.healthModule.getMaxHp(entity.properties) : 100,
-            },
-            createdTick: this.currentTick,
-            acks: new Set<string>(),
-          });
-        };
-      }
+      this.ensureDeathRespawnHook(char);
     }
 
     // 5. Deterministic collision resolution across all entities
@@ -1185,10 +1142,26 @@ export class ServerGameSimulation {
       this.collisionMode
     );
 
+    // 5b. Resolve any lethal damage dealt after updateCharacter (bullets, damage aura, entity/wall impacts) on the exact same tick
+    for (const char of this.allCharacters) {
+      if (
+        !char.isDying &&
+        char.healthModule &&
+        char.healthModule.enabled &&
+        char.healthModule.getCurrentHp(char.properties) <= 0.0001
+      ) {
+        this.ensureDeathRespawnHook(char);
+        char.dieAndRespawn(this.arena);
+      }
+    }
+
     // 6. Update physical islands of influence & sleeping bodies
     this.islandManager.updateIslands(this.allCharacters, this.objects, this.currentTick, this.arena);
 
-    // 6b. Phase 6.1: Periodic Server Buffer Depth Measurement & Clock Sync Evaluation
+    // 6b. Sync authoritative grapple connect/disconnect priority transitions
+    this.syncGrappleTransitions();
+
+    // 6c. Phase 6.1: Periodic Server Buffer Depth Measurement & Clock Sync Evaluation
     if (this.currentTick % this.clockSyncCheckInterval === 0) {
       this.evaluateClockSync();
     }
@@ -1197,17 +1170,10 @@ export class ServerGameSimulation {
     return SnapshotManager.capture(this.currentTick, this.allCharacters, this.objects, false);
   }
 
-  /**
-   * Generates a quantized, delta-compressed AuthoritativeWorldSnapshot for network broadcast (Phase 7).
-   */
   public getAuthoritativeWorldSnapshot(forceKeyframe: boolean = false): AuthoritativeWorldSnapshot {
     return ServerTelemetryBroadcaster.createAuthoritativeWorldSnapshot(this, forceKeyframe);
   }
 
-  /**
-   * Produces a GhostSnapshot suitable for rendering or network broadcast.
-   * Directly reflects the true physical state of the authoritative simulation.
-   */
   public getGhostSnapshot(rttMs: number = 0, forPlayerId?: string): GhostSnapshot {
     return ServerTelemetryBroadcaster.createGhostSnapshot(
       this.currentTick,
@@ -1222,7 +1188,10 @@ export class ServerGameSimulation {
       forPlayerId,
       this.getActiveDeathRespawnEvents(),
       this.getActiveObjectDeletionEvents(),
-      this.prefabManager
+      this.prefabManager,
+      this.getActiveBulletShotEvents(),
+      this.getActiveGrappleEvents(forPlayerId),
+      this.getLeaderboard(10)
     );
   }
 }

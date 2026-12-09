@@ -13,8 +13,10 @@ import { DamageSolverModule } from "./DamageSolverModule.js";
 import type { ImpactEvent } from "./DamageSolverModule.js";
 import type { HealthModule } from "../character/HealthModule.js";
 import type { CharacterModule } from "../character/CharacterModule.js";
+import type { Character } from "../character/Character.js";
 import type { ConsumableModule } from "./ConsumableModule.js";
 import type { SpawnerModule } from "./SpawnerModule.js";
+import { GunModule } from "./GunModule.js";
 
 import { ObjectPropertiesRegistry } from "./properties/DynamicProperty.js";
 
@@ -35,10 +37,29 @@ export class GameObject {
   public position: Vector3D;
   public color: string;
   public isHeld: boolean;
-  public heldBy: GameObject | null;
+  private _heldBy: GameObject | null = null;
+  public lastHolder: GameObject | null = null;
+  public lastDroppedTime: number = 0;
+
+  public get heldBy(): GameObject | null {
+    return this._heldBy;
+  }
+
+  public set heldBy(val: GameObject | null) {
+    if (val) {
+      this.lastHolder = val;
+    } else if (this._heldBy) {
+      this.lastHolder = this._heldBy;
+      this.lastDroppedTime = performance.now();
+    }
+    this._heldBy = val;
+  }
+
   public lastThrower: GameObject | null = null;
   public originalThrower: GameObject | null = null;
   public isInFlight: boolean = false;
+  public lastHostileAttackerId: string | null = null;
+  public lastHostileImpulseTimeMs: number = 0;
   public isCharacter = false;
   public isClimbing = false;
   public visualShape: "circle" | "box" = "circle";
@@ -52,6 +73,9 @@ export class GameObject {
   public isSleeping: boolean = false;
   public sleepTimer: number = 0; // Number of consecutive ticks with near-zero kinetic energy
 
+  /** True when created at runtime (by spawners, vomit, cloning, etc.) rather than loaded from saved scene config */
+  public isRuntimeSpawned: boolean = false;
+
   // Phase 8: Client Prediction Reconciliation & Visual Smoothing Dampener
   public visualOffset: Vector2D = { x: 0, y: 0 };
 
@@ -61,8 +85,29 @@ export class GameObject {
   public isImmovable: boolean = false;
   public serverCharId?: string;
 
+  /** Timestamp until which the entity is considered under involuntary knockback / flung momentum */
+  public knockbackUntilTime: number = 0;
+
+  /**
+   * Applies an involuntary knockback momentum window to this entity (in milliseconds).
+   * While under knockback, characters are eligible for high-impact wall-collision shock.
+   */
+  public applyKnockbackWindow(durationMs: number = 600): void {
+    const until = performance.now() + durationMs;
+    if (until > this.knockbackUntilTime) {
+      this.knockbackUntilTime = until;
+    }
+  }
+
+  /**
+   * Returns true if the entity is currently within an involuntary knockback momentum window.
+   */
+  public get isUnderKnockback(): boolean {
+    return performance.now() <= this.knockbackUntilTime;
+  }
+
   /** Global world scale for converting absorbed collision shock to raw HP damage */
-  public static globalWorldCollisionDamageScale: number = 0.05;
+  public static globalWorldCollisionDamageScale: number = 0.1;
 
   // Phase 11: Dynamic Properties Registry (Blender Socket Architecture)
   public properties: ObjectPropertiesRegistry = new ObjectPropertiesRegistry();
@@ -96,6 +141,7 @@ export class GameObject {
     if (this.isCharacter || this.isHeld || this.heldBy !== null) return;
     this.isSleeping = true;
     this.isInFlight = false;
+    this.knockbackUntilTime = 0;
     this.velocity.x = 0;
     this.velocity.y = 0;
     this.verticalVelocity = 0;
@@ -122,6 +168,7 @@ export class GameObject {
   public characterModule: CharacterModule | null = null;
   public foodModule: ConsumableModule | null = null;
   public consumableModule: ConsumableModule | null = null;
+  public gunModule: GunModule | null = null;
   public spawnerModule: SpawnerModule | null = null;
 
   /** Reference to the Scene Prefab archetype this object was instantiated from (if any) */
@@ -153,6 +200,7 @@ export class GameObject {
     characterModule?: CharacterModule | null;
     consumableModule?: ConsumableModule | null;
     foodModule?: ConsumableModule | null;
+    gunModule?: GunModule | null;
     spawnerModule?: SpawnerModule | null;
     // Convenience option shorthands
     mass?: number;
@@ -184,44 +232,44 @@ export class GameObject {
     this.rigidbodyModule = options.rigidbodyModule !== undefined
       ? options.rigidbodyModule
       : (options.hasRigidbody === false
-          ? null
-          : new RigidbodyModule({
-              mass: options.mass ?? 1.0,
-              velocity: options.velocity ? { x: options.velocity.x ?? 0, y: options.velocity.y ?? 0 } : undefined,
-              hasVerticalVelocity: options.hasVerticalVelocity !== false,
-              verticalVelocity: options.verticalVelocity ?? 0,
-              collisionMode: options.collisionMode ?? "dynamic",
-            }));
+        ? null
+        : new RigidbodyModule({
+          mass: options.mass ?? 1.0,
+          velocity: options.velocity ? { x: options.velocity.x ?? 0, y: options.velocity.y ?? 0 } : undefined,
+          hasVerticalVelocity: options.hasVerticalVelocity !== false,
+          verticalVelocity: options.verticalVelocity ?? 0,
+          collisionMode: options.collisionMode ?? "dynamic",
+        }));
 
     // Initialize modules
     this.colliderModule = options.colliderModule !== undefined
       ? options.colliderModule
       : (options.colliderRadius !== undefined
-          ? new ColliderModule({ radius: options.colliderRadius })
-          : new ColliderModule({ radius: 0.35 }));
+        ? new ColliderModule({ radius: options.colliderRadius })
+        : new ColliderModule({ radius: 0.35 }));
 
     this.frictionModule = options.frictionModule !== undefined
       ? options.frictionModule
       : new FrictionModule({
-          staticFrictionMod: options.staticGroundFrictionMod ?? 1.0,
-          dynamicFrictionMod: options.dynamicGroundFrictionMod ?? 1.0,
-        });
+        staticFrictionMod: options.staticGroundFrictionMod ?? 1.0,
+        dynamicFrictionMod: options.dynamicGroundFrictionMod ?? 1.0,
+      });
 
     this.bounceModule = options.bounceModule !== undefined
       ? options.bounceModule
       : (options.bounceMod !== undefined && options.bounceMod !== null
-          ? new BounceModule({ bounceMod: options.bounceMod })
-          : new BounceModule({ bounceMod: 0.4 }));
+        ? new BounceModule({ bounceMod: options.bounceMod })
+        : new BounceModule({ bounceMod: 0.4 }));
 
     this.verticalPositionModule = options.verticalPositionModule !== undefined
       ? options.verticalPositionModule
       : (options.hasVerticalPosition === false
-          ? null
-          : new VerticalPositionModule({
-              z: this.position.z,
-              hasVerticalVelocity: options.hasVerticalVelocity !== false,
-              verticalVelocity: options.verticalVelocity ?? 0,
-            }));
+        ? null
+        : new VerticalPositionModule({
+          z: this.position.z,
+          hasVerticalVelocity: options.hasVerticalVelocity !== false,
+          verticalVelocity: options.verticalVelocity ?? 0,
+        }));
 
     if (!this.hasVerticalPosition) {
       this.position.z = 0;
@@ -238,6 +286,10 @@ export class GameObject {
     this.characterModule = options.characterModule ?? null;
     this.consumableModule = options.consumableModule ?? options.foodModule ?? null;
     this.foodModule = this.consumableModule;
+    this.gunModule = options.gunModule ?? null;
+    if (this.gunModule) {
+      this.gunModule.registerProperties(this.properties);
+    }
     this.spawnerModule = options.spawnerModule ?? null;
     if (this.spawnerModule && (this.spawnerModule.spawnPosition.x === 0 && this.spawnerModule.spawnPosition.y === 0 && this.spawnerModule.spawnPosition.z === 0)) {
       this.spawnerModule.spawnPosition = { ...this.position };
@@ -255,6 +307,74 @@ export class GameObject {
       return this.damageSolverModule.handleImpact(event, this, this.healthModule, worldCollisionDamageScale);
     }
     return 0;
+  }
+
+  /**
+   * Returns whether this object ITSELF has a primary item ability when held by a creature
+   * (never delegates to objects carried by a Character subclass).
+   */
+  public hasOwnPrimaryItemAbility(): boolean {
+    if (this.gunModule && this.gunModule.enabled) {
+      return true;
+    }
+    if (this.consumableModule && this.consumableModule.enabled && !this.consumableModule.isConsumed) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Returns whether this object has a primary item ability when held by a creature.
+   * Any consumable object has a primary item ability.
+   */
+  public hasPrimaryItemAbility(): boolean {
+    return this.hasOwnPrimaryItemAbility();
+  }
+
+  /**
+   * Returns the primary item ability type of this object.
+   * For any consumable object, its primary item ability is 'consume'.
+   * For any gun object, its primary item ability is 'gun'.
+   */
+  public getPrimaryItemAbilityType(): string | null {
+    if (this.gunModule && this.gunModule.enabled) {
+      return "gun";
+    }
+    if (this.consumableModule && this.consumableModule.enabled && !this.consumableModule.isConsumed) {
+      return "consume";
+    }
+    return null;
+  }
+
+  /**
+   * Actuates the primary item ability of this held object when used by a holder.
+   * For a consumable object, its primary ability is to be consumed by the holder.
+   */
+  public usePrimaryItemAbility(
+    dt: number,
+    holder: Character,
+    objects?: GameObject[],
+    arena?: Arena
+  ): { success: boolean; abilityType: string; isDepleted?: boolean; watts?: number; joules?: number } {
+    if (this.gunModule && this.gunModule.enabled) {
+      return {
+        success: true,
+        abilityType: "gun",
+      };
+    }
+    if (this.consumableModule && this.consumableModule.enabled && !this.consumableModule.isConsumed) {
+      if (holder.consumeModule && holder.consumeModule.canConsume(this)) {
+        const result = holder.consumeModule.consume(dt, holder, this, objects, arena);
+        return {
+          success: true,
+          abilityType: "consume",
+          isDepleted: result.isDepleted,
+          watts: result.watts,
+          joules: result.joules,
+        };
+      }
+    }
+    return { success: false, abilityType: "none" };
   }
 
   // --- Convenience Getters & Setters ---
@@ -456,6 +576,12 @@ export class GameObject {
   /** The specific wall the entity is currently standing on (if supported on layer 2) */
   public standingWall: Wall | null = null;
 
+  /** The wall the entity recently stood on or dismounted from (exempt from edge-snapping while falling) */
+  public lastDismountedWall: Wall | null = null;
+
+  /** True while entity is falling off an elevated wall until it reaches ground or another surface */
+  public isDismountFreefall = false;
+
   /** True if entity is actively resting on a supporting surface (ground or wall top) */
   public get isRestingOnSurface(): boolean {
     return Math.abs(this.position.z - this.supportingSurfaceHeight) <= 0.02 && Math.abs(this.verticalVelocity) <= 0.1;
@@ -544,6 +670,10 @@ export class GameObject {
 
     if (this.isInFlight && (this.isRestingOnSurface || this.isHeld)) {
       this.isInFlight = false;
+      if (this.isHeld) {
+        this.originalThrower = null;
+      }
+    } else if (this.isHeld && this.originalThrower) {
       this.originalThrower = null;
     }
 
@@ -551,11 +681,27 @@ export class GameObject {
       this.position.z = 0;
       this.verticalVelocity = 0;
       this.supportingSurfaceHeight = 0;
+      this.isDismountFreefall = false;
+    }
+
+    if (this.position.z <= 0.05) {
+      this.isDismountFreefall = false;
     }
 
     // 0. Supporting surface evaluation (delegated to SurfaceSupportModule)
     const { surfaceHeight, standingWall } = SurfaceSupportModule.evaluateSupportingSurface(this, arena);
     let effectiveSurfaceHeight = surfaceHeight;
+    if (standingWall) {
+      this.lastDismountedWall = standingWall;
+    } else if (this.position.z <= 0.01 && !this.isDismountFreefall && this.lastDismountedWall) {
+      const w = this.lastDismountedWall;
+      const cx = Math.max(w.x, Math.min(this.position.x, w.x + w.width));
+      const cy = Math.max(w.y, Math.min(this.position.y, w.y + w.height));
+      const dist = Math.hypot(this.position.x - cx, this.position.y - cy);
+      if (dist >= this.colliderRadius) {
+        this.lastDismountedWall = null;
+      }
+    }
     this.standingWall = standingWall;
 
     if (this.isClimbing) {
@@ -565,6 +711,7 @@ export class GameObject {
     this.supportingSurfaceHeight = effectiveSurfaceHeight;
 
     // 1. Vertical Motion & Gravity (delegated to MotionIntegrator)
+    const prevZ = this.position.z;
     MotionIntegrator.integrateVerticalMotion(this, effectiveSurfaceHeight, dt, arena);
 
     // 2. Surface Friction & Rolling Dynamics (delegated to MotionIntegrator)
@@ -587,6 +734,7 @@ export class GameObject {
       this.isRestingOnSurface
     );
     const hangDistance = Math.max(0.01, edgeMod?.hangDistance ?? 0.10);
+    const supportRadius = this.colliderRadius;
 
     if (edgeMod) {
       if (!isStandingOnWallTop) {
@@ -630,7 +778,7 @@ export class GameObject {
           let centerInsideWall = false;
           for (const w of platformWalls) {
             if (this.position.x >= w.x && this.position.x <= w.x + w.width &&
-                this.position.y >= w.y && this.position.y <= w.y + w.height) {
+              this.position.y >= w.y && this.position.y <= w.y + w.height) {
               centerInsideWall = true;
               break;
             }
@@ -716,8 +864,8 @@ export class GameObject {
 
             // Dismounting / disabling wall assist ONLY occurs if actively pushing against the guardrail,
             // and the character has moved onto the wall platform first!
-            const canDismount = !edgeMod || edgeMod.hasMovedOntoWall;
-            if (isPushingAgainstGuardrail && char?.isClimbInputHeld && canDismount) {
+            const canDismount = !edgeMod || !edgeMod.preventWalkOff || edgeMod.hasMovedOntoWall || !char?.climbingModule;
+            if (isPushingAgainstGuardrail && (char?.isClimbInputHeld || !char?.climbingModule) && canDismount) {
               if (edgeMod) {
                 edgeMod.isAssistClampArmed = false;
                 edgeMod.hasLeftClampZoneSinceDismount = false;
@@ -757,18 +905,24 @@ export class GameObject {
         }
       } else {
         // Sub-step interpolation approach (continuous collision detection):
-        // Step by at most 1 cm per sub-step to catch any gaps or wall transitions between current point and next point
-        const stepSize = 0.01;
-        const numSteps = Math.max(1, Math.ceil(moveDist / stepSize));
-        const stepDx = deltaX / numSteps;
-        const stepDy = deltaY / numSteps;
+        // Step by at most 1 cm per sub-step for platform dismounts, or swept radius-fractions for ground-level wall CCD
+        let currentWall = this.standingWall ?? (isStandingOnWallTop ? arena.getSupportingWall(this.position.x, this.position.y, supportRadius) : null);
+        const isDismountFallingStart = Boolean(this.isDismountFreefall || char?.climbingModule?.isDismountFreefall);
+        const needsFineEdgeSweep = Boolean(currentWall || isDismountFallingStart);
+        const shouldSweepWalls = !this.isClimbing && this.hasCollider && arena.walls.length > 0 && this.position.z < arena.wallHeight - 0.05 && prevZ < arena.wallHeight - 0.05;
+        const stepSize = needsFineEdgeSweep
+          ? 0.01
+          : (shouldSweepWalls ? Math.max(0.05, Math.min(0.15, this.colliderRadius * 0.45)) : moveDist);
+        const maxSteps = needsFineEdgeSweep ? 2000 : (shouldSweepWalls ? 200 : 1);
+        const numSteps = Math.min(maxSteps, Math.max(1, Math.ceil(moveDist / Math.max(0.0001, stepSize))));
+        let stepDx = deltaX / numSteps;
+        let stepDy = deltaY / numSteps;
         // Standard movement / dismount / airborne:
         // Interpolate continuously. If at any point between current point and next point the collider
         // wouldn't be touching a wall and they have just dismounted a wall, they should collide with
         // the wall they're heading towards and fall.
-        let currentWall = this.standingWall ?? (isStandingOnWallTop ? arena.getSupportingWall(this.position.x, this.position.y, this.colliderRadius) : null);
         let hasDismountedIntoGap = false;
-        const canDismount = !edgeMod || edgeMod.hasMovedOntoWall;
+        const canDismount = !edgeMod || !edgeMod.preventWalkOff || edgeMod.hasMovedOntoWall || !char?.climbingModule;
 
         for (let s = 1; s <= numSteps; s++) {
           let candX = this.position.x + stepDx;
@@ -776,11 +930,11 @@ export class GameObject {
 
           if (currentWall) {
             let nextSupport: Wall | null = null;
-            if (arena.testWallOverlap(candX, candY, this.colliderRadius, currentWall)) {
+            if (arena.testWallOverlap(candX, candY, supportRadius, currentWall)) {
               nextSupport = currentWall;
             } else {
               for (const w of arena.walls) {
-                if (arena.areWallsContiguous(currentWall, w) && arena.testWallOverlap(candX, candY, this.colliderRadius, w)) {
+                if (arena.areWallsContiguous(currentWall, w) && arena.testWallOverlap(candX, candY, supportRadius, w)) {
                   nextSupport = w;
                   break;
                 }
@@ -790,12 +944,14 @@ export class GameObject {
             if (nextSupport) {
               currentWall = nextSupport;
               this.standingWall = nextSupport;
+              this.lastDismountedWall = nextSupport;
             } else if (canDismount) {
               // Collider does not touch current wall or any contiguous wall: dismount into gap!
               hasDismountedIntoGap = true;
               currentWall = null;
               this.standingWall = null;
               this.supportingSurfaceHeight = 0;
+              this.isDismountFreefall = true;
               if (char?.climbingModule) {
                 char.climbingModule.isDismountFreefall = true;
               }
@@ -811,14 +967,59 @@ export class GameObject {
 
           // If dismounted into a gap, airborne, or in dismount falling:
           // Immediately resolve collision with any wall ahead so collider cannot enter another wall across the gap!
+          // Note: Exclude the wall just dismounted from so the entity falls naturally without snapping!
           const isFallingInGap = !this.isClimbing && (hasDismountedIntoGap ||
-            (!this.standingWall && Boolean(char?.climbingModule?.isDismountFreefall || char?.climbingModule?.climbSuppressedUntilRePress)));
+            (!this.standingWall && Boolean(this.isDismountFreefall || char?.climbingModule?.isDismountFreefall)));
 
           if (isFallingInGap && this.hasCollider) {
             for (const wall of arena.walls) {
               if (this.position.z <= wall.wallHeight) {
+                if (this.lastDismountedWall && (this.lastDismountedWall.id === wall.id || arena.areWallsContiguous(this.lastDismountedWall, wall))) {
+                  continue;
+                }
                 this.resolveWallCollision(wall);
               }
+            }
+          } else if (shouldSweepWalls && !currentWall && this.hasCollider) {
+            const r = this.colliderRadius;
+            let impacted = false;
+            for (const wall of arena.walls) {
+              if (this.position.z < wall.wallHeight - 0.05 && prevZ < wall.wallHeight - 0.05) {
+                if (
+                  this.position.x + r > wall.x &&
+                  this.position.x - r < wall.x + wall.width &&
+                  this.position.y + r > wall.y &&
+                  this.position.y - r < wall.y + wall.height
+                ) {
+                  if (this.lastDismountedWall && (this.lastDismountedWall.id === wall.id || arena.areWallsContiguous(this.lastDismountedWall, wall))) {
+                    const cx = Math.max(wall.x, Math.min(this.position.x, wall.x + wall.width));
+                    const cy = Math.max(wall.y, Math.min(this.position.y, wall.y + wall.height));
+                    const wdx = this.position.x - cx;
+                    const wdy = this.position.y - cy;
+                    const wDist = Math.hypot(wdx, wdy);
+                    if (wDist > 0.0001) {
+                      const nx = wdx / wDist;
+                      const ny = wdy / wDist;
+                      const outwardVel = this.velocity.x * nx + this.velocity.y * ny;
+                      if (outwardVel >= -0.01 || this.position.z > 0.05) {
+                        continue;
+                      }
+                    } else if (this.position.z > 0.05) {
+                      continue;
+                    }
+                  }
+                  const preX = this.position.x;
+                  const preY = this.position.y;
+                  this.resolveWallCollision(wall);
+                  if (this.position.x !== preX || this.position.y !== preY) {
+                    impacted = true;
+                  }
+                }
+              }
+            }
+            if (impacted) {
+              stepDx = (this.velocity.x * dt) / numSteps;
+              stepDy = (this.velocity.y * dt) / numSteps;
             }
           }
         }
@@ -827,13 +1028,36 @@ export class GameObject {
 
     // 4 & 5. Boundary & Wall Collisions (Only if ColliderModule is active!)
     if (this.hasCollider) {
+      const isDismountFallingNow = Boolean(this.isDismountFreefall || char?.climbingModule?.isDismountFreefall);
+      if (
+        !this.isClimbing &&
+        !isDismountFallingNow &&
+        this.standingWall === null &&
+        this.hasVerticalPosition &&
+        this.verticalVelocity <= 0.5 &&
+        (prevZ >= arena.wallHeight - 0.05 || this.position.z >= arena.wallHeight - 0.05)
+      ) {
+        const landedWall = arena.getSupportingWall(this.position.x, this.position.y, supportRadius);
+        if (landedWall && (prevZ >= landedWall.wallHeight - 0.05 || this.position.z >= landedWall.wallHeight - 0.05)) {
+          this.standingWall = landedWall;
+          this.lastDismountedWall = landedWall;
+          this.supportingSurfaceHeight = landedWall.wallHeight;
+          if (this.position.z < landedWall.wallHeight && this.verticalVelocity <= 0) {
+            this.position.z = landedWall.wallHeight;
+            this.verticalVelocity = 0;
+          }
+        }
+      }
+
       const r = this.colliderRadius;
       const minX = r;
       const maxX = arena.width - r;
       const minY = r;
       const maxY = arena.height - r;
 
-      const bRestitution = this.isCharacter ? 0 : (this.hasBounce && this.bounceMod !== null ? this.bounceMod : 0);
+      const bRestitution = this.isCharacter
+        ? ((this as any).rollMovementModule && this.hasBounce && this.bounceMod !== null ? this.bounceMod : 0)
+        : (this.hasBounce && this.bounceMod !== null ? this.bounceMod : 0);
 
       if (this.position.x < minX) {
         this.position.x = minX;
@@ -870,11 +1094,10 @@ export class GameObject {
       // Internal arena walls collision:
       // A wall only exists physically from z=0 up to wall.wallHeight.
       // If an entity or thrown object is elevated above the wall (z > wall.wallHeight), it flies cleanly over the wall!
-      const isDismountFallingNow = Boolean(char?.climbingModule?.isDismountFreefall || char?.climbingModule?.climbSuppressedUntilRePress);
       for (const wall of arena.walls) {
         if (this.position.z <= wall.wallHeight) {
           const isAtWallTop = this.position.z >= wall.wallHeight - 0.05 && !isDismountFallingNow;
-          if (isAtWallTop && (this.standingWall?.id === wall.id || arena.testWallOverlap(this.position.x, this.position.y, this.colliderRadius, wall))) {
+          if (isAtWallTop && (this.standingWall?.id === wall.id || arena.testWallOverlap(this.position.x, this.position.y, supportRadius, wall))) {
             continue;
           }
           if (this.position.z < wall.wallHeight - 0.05 || isDismountFallingNow || this.standingWall === null) {
@@ -882,14 +1105,32 @@ export class GameObject {
             if (this.standingWall && (this.standingWall.id === wall.id || arena.areWallsContiguous(this.standingWall, wall))) {
               continue;
             }
+            if (this.lastDismountedWall && (this.lastDismountedWall.id === wall.id || arena.areWallsContiguous(this.lastDismountedWall, wall))) {
+              const cx = Math.max(wall.x, Math.min(this.position.x, wall.x + wall.width));
+              const cy = Math.max(wall.y, Math.min(this.position.y, wall.y + wall.height));
+              const dx = this.position.x - cx;
+              const dy = this.position.y - cy;
+              const dist = Math.hypot(dx, dy);
+              if (dist > 0.0001) {
+                const nx = dx / dist;
+                const ny = dy / dist;
+                const outwardVel = this.velocity.x * nx + this.velocity.y * ny;
+                // While falling or moving away from the wall just dismounted, do NOT snap pushout!
+                if (outwardVel >= -0.01 || this.position.z > 0.05 || this.isDismountFreefall) {
+                  continue;
+                }
+              } else if (this.position.z > 0.05 || this.isDismountFreefall) {
+                continue;
+              }
+            }
             this.resolveWallCollision(wall);
           }
         }
       }
     }
 
-    // 6. Absolute physical speed bounds
-    const maxLinearSpeed = 16.0;
+    // 6. Absolute physical speed bounds (governed by max throw speed capacity)
+    const maxLinearSpeed = 100.0;
     const currentSpeed = Math.hypot(this.velocity.x, this.velocity.y);
     if (currentSpeed > maxLinearSpeed) {
       const scale = maxLinearSpeed / currentSpeed;
@@ -978,6 +1219,38 @@ export class GameObject {
   }
 
   /**
+   * Computes and dispatches physical wall-impact shock damage from normal velocity.
+   * Extracted so authoritative server character sync can reuse identical damage math
+   * when client telemetry arrives after a local wall bounce.
+   */
+  public applyWallImpactDamage(normalX: number, normalY: number, impactSpeed: number): void {
+    // Deceleration shock = deltaV / dt (normalized to 1 frame @ 60Hz: impactSpeed * 60).
+    // Cushioning from bounciness (elasticity): absorbed shock is reduced by (1 - bounce).
+    const bMod = this.hasBounce && this.bounceMod !== null ? this.bounceMod : (this.isCharacter ? 0.2 : 0);
+    const absorbedFraction = Math.max(0, 1.0 - Math.min(1.0, bMod * bMod));
+    const isThreat = Boolean(
+      (this.isUnderKnockback || this.isInFlight) &&
+      !(this as any).grappledBy &&
+      (!this.isCharacter || impactSpeed > 2.5)
+    );
+    const kSelf = isThreat
+      ? 1.0
+      : (this.damageSolverModule ? Math.max(0, Math.min(1.0, this.damageSolverModule.getSelfImpactWeight(this.properties))) : 0.0);
+    const effectiveSpeed = impactSpeed * kSelf;
+    const shockDeceleration = effectiveSpeed * 60 * absorbedFraction;
+
+    if (shockDeceleration > 0.01) {
+      this.dispatchImpact({
+        absorbedShock: shockDeceleration,
+        impactSpeed: effectiveSpeed,
+        otherEntity: null,
+        normalX,
+        normalY,
+      });
+    }
+  }
+
+  /**
    * Applies realistic wall/boundary impact dynamics
    */
   protected resolveWallImpact(normalX: number, normalY: number, restitution: number): void {
@@ -999,21 +1272,7 @@ export class GameObject {
     }
 
     // Physical Impact Damage Calculation:
-    // Deceleration shock = deltaV / dt (normalized to 1 frame @ 60Hz: impactSpeed * 60).
-    // Cushioning from bounciness (elasticity): absorbed shock is reduced by (1 - bounce).
-    const bMod = this.hasBounce && this.bounceMod !== null ? this.bounceMod : 0;
-    const absorbedFraction = Math.max(0, 1.0 - Math.min(1.0, bMod));
-    const shockDeceleration = impactSpeed * 60 * absorbedFraction;
-
-    if (shockDeceleration > 0.01) {
-      this.dispatchImpact({
-        absorbedShock: shockDeceleration,
-        impactSpeed,
-        otherEntity: null,
-        normalX,
-        normalY,
-      });
-    }
+    this.applyWallImpactDamage(normalX, normalY, impactSpeed);
 
     // Tangential friction and 3D angular velocity coupling on wall
     if (this.hasFriction && this.rollModule && this.rollModule.enabled) {
@@ -1097,7 +1356,9 @@ export class GameObject {
       this.lastCollisionType = this.isSweptActive ? "continuous_swept" : "discrete_toi";
       this.lastCollisionTime = performance.now();
 
-      const restitution = this.isCharacter ? 0 : (this.hasBounce && this.bounceMod !== null ? this.bounceMod : 0);
+      const restitution = this.isCharacter
+        ? ((this as any).rollMovementModule && this.hasBounce && this.bounceMod !== null ? this.bounceMod : 0)
+        : (this.hasBounce && this.bounceMod !== null ? this.bounceMod : 0);
       this.resolveWallImpact(normalX, normalY, restitution);
     }
   }

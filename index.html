@@ -62,10 +62,20 @@
             <a href="https://pcg-arena-teal.loca.lt" target="_blank" id="btn-open-public-url" class="btn-mini-action" title="Open public link in new browser tab">↗</a>
             <button id="btn-phone-connect" class="btn-mini-action btn-qr-action" title="Scan QR code on phone">📱 QR</button>
           </div>
+          <span class="controller-status-badge hidden" id="controller-badge" title="Gamepad Connected">🎮 GAMEPAD</span>
+          <button class="controller-status-badge" id="btn-quick-players" title="Arena Players & Controllers (P)" style="cursor: pointer; border: 1px solid var(--border-glass);">👥 0 PLAYERS</button>
+          <button id="btn-controls-guide" class="sidebar-toggle-btn" title="Toggle Graphical Control Map (Tab / View)">
+            <span class="sidebar-btn-icon">ℹ️</span>
+            <span class="sidebar-btn-text">Guide</span>
+          </button>
           <button id="toggle-players-btn" class="sidebar-toggle-btn" title="Arena Players & Controllers (P)">
             <span class="sidebar-btn-icon">👥</span>
             <span class="sidebar-btn-text" id="players-badge-text">Players (1)</span>
             <span class="sidebar-btn-counter" id="players-count-pill">1</span>
+          </button>
+          <button id="btn-open-controls-builder" class="sidebar-toggle-btn" title="Open Control Builder Window">
+            <span class="sidebar-btn-icon">🎮</span>
+            <span class="sidebar-btn-text">Controls</span>
           </button>
           <button id="toggle-feedback-btn" class="sidebar-toggle-btn" title="Bugs & Suggestions Log">
             <span class="sidebar-btn-icon">🐞</span>
@@ -91,6 +101,13 @@
         <span class="reload-dot"></span>
         <span class="reload-icon">🔄</span>
         <span class="reload-text">Update Live</span>
+      </button>
+
+      <!-- Floating Mobile Online Reconnect Button (immediately accessible in mobile/fullscreen Online mode) -->
+      <button id="mobile-reconnect-float-btn" class="mobile-reconnect-btn hidden" type="button" aria-label="Reconnect to Online Room" title="Reconnect to Online Room">
+        <span class="reconnect-dot"></span>
+        <span class="reconnect-icon">🔄</span>
+        <span id="mobile-reconnect-float-text" class="reconnect-text">Reconnect</span>
       </button>
 
       <!-- Floating Fullscreen Button (Mobile Ratio & Small Screens) -->
@@ -168,6 +185,9 @@
                     <span>🌐 Online</span>
                   </button>
                 </div>
+                <button id="mobile-menu-reconnect-btn" class="mobile-menu-reconnect-btn hidden" type="button">
+                  🔄 Reconnect to Online Room
+                </button>
               </div>
 
               <div class="mobile-menu-section">
@@ -241,6 +261,11 @@
                     <span class="nav-btn-text">Players & Controllers</span>
                     <span id="mobile-players-badge" class="badge">1 Active</span>
                   </button>
+                  <button id="mobile-btn-controls-builder" class="mobile-nav-btn">
+                    <span class="nav-btn-icon">🎮</span>
+                    <span class="nav-btn-text">Controls Builder</span>
+                    <span class="badge">Edit</span>
+                  </button>
                   <button id="mobile-btn-feedback" class="mobile-nav-btn">
                     <span class="nav-btn-icon">🐞</span>
                     <span class="nav-btn-text">Bugs & Suggestions</span>
@@ -267,41 +292,15 @@
               <div class="mobile-menu-section">
                 <div class="section-title-row">
                   <span class="section-icon">🎮</span>
-                  <h3>Controls Reference</h3>
+                  <h3 id="mobile-controls-heading">Character Controls</h3>
                 </div>
-                <div class="mobile-controls-list">
-                  <div class="mobile-ctrl-row">
-                    <span class="ctrl-k"><span class="key-badge kb-badge">WASD</span> / <span class="key-badge pad-badge">L-Stick</span></span>
-                    <span class="ctrl-v">Move Character</span>
-                  </div>
-                  <div class="mobile-ctrl-row">
-                    <span class="ctrl-k"><span class="key-badge kb-badge">Mouse</span> / <span class="key-badge pad-badge">R-Stick</span></span>
-                    <span class="ctrl-v">Aim Reticle / Throw Arc</span>
-                  </div>
-                  <div class="mobile-ctrl-row">
-                    <span class="ctrl-k"><span class="key-badge kb-badge">Space</span> / <span class="key-badge pad-badge">A</span> / <span class="key-badge pad-badge">R-Paddle</span></span>
-                    <span class="ctrl-v">Jump / Scale Wall / Dismount</span>
-                  </div>
-                  <div class="mobile-ctrl-row">
-                    <span class="ctrl-k"><span class="key-badge kb-badge">E</span> / <span class="key-badge pad-badge">B</span></span>
-                    <span class="ctrl-v">Pick Up / Swap with Target</span>
-                  </div>
-                  <div class="mobile-ctrl-row">
-                    <span class="ctrl-k"><span class="key-badge kb-badge">Q</span> / <span class="key-badge pad-badge">Y</span></span>
-                    <span class="ctrl-v">Drop Held Item</span>
-                  </div>
-                  <div class="mobile-ctrl-row">
-                    <span class="ctrl-k"><span class="key-badge kb-badge">L-Click</span> / <span class="key-badge pad-badge">RT</span> / <span class="key-badge pad-badge">RB</span></span>
-                    <span class="ctrl-v">Throw Item / Grab Target</span>
-                  </div>
-                  <div class="mobile-ctrl-row">
-                    <span class="ctrl-k"><span class="key-badge kb-badge">R-Click</span> / <span class="key-badge pad-badge">LT</span></span>
-                    <span class="ctrl-v">Lock Aim</span>
-                  </div>
-                  <div class="mobile-ctrl-row">
-                    <span class="ctrl-k"><span class="key-badge kb-badge">Shift</span> / <span class="key-badge pad-badge">LB</span> / <span class="key-badge pad-badge">L-Paddle</span></span>
-                    <span class="ctrl-v">Sprint (1.55x Speed)</span>
-                  </div>
+                <button id="mobile-btn-control-map" class="mobile-nav-btn" style="margin-bottom: 6px;">
+                  <span class="nav-btn-icon">🗺️</span>
+                  <span class="nav-btn-text">Graphical Control Map</span>
+                  <span class="badge" style="background: rgba(56,189,248,0.2); color: var(--accent-cyan);">Tab / ⧉</span>
+                </button>
+                <div id="mobile-dynamic-controls-list" class="mobile-controls-list">
+                  <div class="dynamic-controls-empty" style="font-size: 0.72rem; color: #64748b; font-style: italic; padding: 6px 4px;">Loading character controls...</div>
                 </div>
                 <div id="mobile-gamepad-status" class="mobile-gamepad-badge hidden">
                   <span>🎮 Controller Connected</span>
@@ -560,96 +559,23 @@
           </div>
 
           <div class="controls-modal-body">
+            <div id="controls-modal-creature-subtitle" style="font-size: 0.78rem; font-weight: 600; color: #38bdf8; margin-bottom: 10px;">Active Character Controls</div>
             <div class="controls-guide-grid">
               <!-- Keyboard & Mouse Column -->
               <div class="controls-guide-col">
                 <h4 class="guide-col-title"><span class="key-badge kb-badge">⌨️</span> Keyboard & Mouse</h4>
-                <div class="guide-rows">
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge kb-badge">WASD</span></span>
-                    <div class="guide-desc"><strong>Move Character</strong><span>8-directional ground navigation</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge kb-badge">Mouse</span></span>
-                    <div class="guide-desc"><strong>Aim Cursor</strong><span>Directs throw arc, target highlight & facing direction</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge kb-badge">Space</span></span>
-                    <div class="guide-desc"><strong>Jump / Climb</strong><span>Jump, scale walls, or steer toward ground to dismount</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge kb-badge">E</span></span>
-                    <div class="guide-desc"><strong>Pick Up / Swap</strong><span>Grabs target; if holding, swaps with targeted ground item</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge kb-badge">Q</span></span>
-                    <div class="guide-desc"><strong>Drop Item</strong><span>Drops held item onto the ground</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge kb-badge">L-Click</span></span>
-                    <div class="guide-desc"><strong>Primary Action / Eat</strong><span>Hold to eat when holding food; throws standard items; grabs when empty-handed</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge kb-badge">Alt</span> + <span class="key-badge kb-badge">L-Click</span></span>
-                    <div class="guide-desc"><strong>Throw Item</strong><span>Throws held item (including food/consumables) in aimed direction</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge kb-badge">R-Click</span></span>
-                    <div class="guide-desc"><strong>Lock Aim</strong><span>Snaps aim cursor directly to closest reachable target</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge kb-badge">Shift</span></span>
-                    <div class="guide-desc"><strong>Sprint</strong><span>1.55x speed boost; auto-resets when releasing movement</span></div>
-                  </div>
-                </div>
+                <div id="controls-modal-kbm-rows" class="guide-rows"></div>
               </div>
 
               <!-- Gamepad / Controller Column -->
               <div class="controls-guide-col">
                 <h4 class="guide-col-title"><span class="key-badge pad-badge">🎮</span> Controller / Gamepad</h4>
-                <div class="guide-rows">
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge pad-badge">LS</span></span>
-                    <div class="guide-desc"><strong>Left Joystick</strong><span>Analog 360° proportional character movement</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge pad-badge">RS</span></span>
-                    <div class="guide-desc"><strong>Virtual Aim Cursor</strong><span>Free-floating cursor across arena; guides throw target</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge pad-badge">A</span> / <span class="key-badge pad-badge">M1</span></span>
-                    <div class="guide-desc"><strong>Jump / Climb</strong><span>Jump, scale walls, or dismount into arena (Right Paddle M1)</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge pad-badge">B</span></span>
-                    <div class="guide-desc"><strong>Pick Up / Swap</strong><span>Grabs target; if holding, swaps with targeted ground item</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge pad-badge">Y</span></span>
-                    <div class="guide-desc"><strong>Drop Item</strong><span>Drops held item onto the ground</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge pad-badge">RT</span></span>
-                    <div class="guide-desc"><strong>Primary Action / Eat</strong><span>Hold to eat when holding food; throws standard items; grabs when empty-handed</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge pad-badge">RB</span></span>
-                    <div class="guide-desc"><strong>Universal Throw</strong><span>Dedicated instant throw for any held item</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge pad-badge">LT</span></span>
-                    <div class="guide-desc"><strong>Lock Aim</strong><span>Snaps aim reticle directly to closest reachable target</span></div>
-                  </div>
-                  <div class="guide-row">
-                    <span class="guide-keys"><span class="key-badge pad-badge">LB</span> / <span class="key-badge pad-badge">M2</span></span>
-                    <div class="guide-desc"><strong>Sprint</strong><span>Hold or tap bumper / paddle (M2) for 1.55x sprint speed</span></div>
-                  </div>
-                </div>
+                <div id="controls-modal-gamepad-rows" class="guide-rows"></div>
               </div>
             </div>
 
             <div class="controls-guide-footer-tip">
-              💡 <strong>Pro-Tip:</strong> While holding an object, your creature dynamically aims toward your cursor and highlights reachable ground items in your player color. Press <strong>E</strong> (Keyboard) or <strong>B</strong> (Gamepad) to instantly swap items!
+              💡 <strong>Dynamic Legend:</strong> Controls shown here and at the bottom of each screen update live based on your character's abilities, input device, and per-input visibility toggles in the <strong>Controls</strong> builder.
             </div>
           </div>
         </div>
@@ -874,45 +800,34 @@
             </div>
           </div>
 
-          <!-- Controls Box above game view -->
-          <div class="controls-overlay-bar">
-            <div class="controls-box" id="game-controls-box">
-              <button class="controls-box-label" id="btn-controls-guide" title="Click to view Full Controls & Mechanics Guide (H)">
-                <span class="ctrl-label-icon">🎮</span>
-                <span>Controls</span>
-                <span class="ctrl-help-icon">ℹ️</span>
-              </button>
-              <div class="controls-box-items">
-                <span class="ctrl-item" title="Move: WASD keys or Gamepad Left Joystick (LS)"><span class="key-badge kb-badge">WASD</span> / <span class="key-badge pad-badge">LS</span> Move</span>
-                <span class="ctrl-divider">•</span>
-                <span class="ctrl-item" title="Aim: Mouse cursor or Gamepad Right Joystick (RS)"><span class="key-badge kb-badge">Mouse</span> / <span class="key-badge pad-badge">RS</span> Aim</span>
-                <span class="ctrl-divider">•</span>
-                <span class="ctrl-item" title="Jump / Climb: Space key or Gamepad A button (or Right Paddle M1)"><span class="key-badge kb-badge">Space</span> / <span class="key-badge pad-badge">A</span> Jump</span>
-                <span class="ctrl-divider">•</span>
-                <span class="ctrl-item" title="Pick Up / Swap: E key or Gamepad B button. Pick up reachable items; when holding, swaps with targeted ground item"><span class="key-badge kb-badge">E</span> / <span class="key-badge pad-badge">B</span> Pick/Swap</span>
-                <span class="ctrl-divider">•</span>
-                <span class="ctrl-item" title="Drop: Q key or Gamepad Y button. Drops held item onto the ground"><span class="key-badge kb-badge">Q</span> / <span class="key-badge pad-badge">Y</span> Drop</span>
-                <span class="ctrl-divider">•</span>
-                <span class="ctrl-item" title="Primary Action: Left Click or Gamepad RT. Eats food when holding food, or throws standard items (or quick-grabs)"><span class="key-badge kb-badge">L-Click</span> / <span class="key-badge pad-badge">RT</span> Use/Eat</span>
-                <span class="ctrl-divider">•</span>
-                <span class="ctrl-item" title="Throw: Alt + Left Click or Gamepad RB. Throws held item"><span class="key-badge kb-badge">Alt</span>+<span class="key-badge kb-badge">L-Click</span> / <span class="key-badge pad-badge">RB</span> Throw</span>
-                <span class="ctrl-divider">•</span>
-                <span class="ctrl-item" title="Aim Lock: Right Click or Gamepad Left Trigger (LT) locks aim reticle onto target"><span class="key-badge kb-badge">R-Click</span> / <span class="key-badge pad-badge">LT</span> Lock</span>
-                <span class="ctrl-divider">•</span>
-                <span class="ctrl-item" title="Sprint: Shift key, Gamepad Left Bumper (LB), or Left Paddle M2 (1.55x speed)"><span class="key-badge kb-badge">Shift</span> / <span class="key-badge pad-badge">LB</span> Sprint</span>
-              </div>
-              <div class="controls-box-status">
-                <button class="controller-status-badge" id="btn-quick-players" title="Arena Players & Controllers (P)" style="cursor: pointer; border: 1px solid var(--border-glass);">👥 0 PLAYERS</button>
-                <span class="controller-status-badge hidden" id="controller-badge" title="Gamepad Connected">🎮 GAMEPAD</span>
-              </div>
-            </div>
-          </div>
-
           <main class="canvas-wrapper">
             <!-- Persistent Top-Left Ping HUD (Always visible in multiplayer modes even when top bar/menus are hidden) -->
             <div id="persistent-ping-hud" class="persistent-ping-hud hidden" title="Multiplayer Ping (always visible in multiplayer)">
               <span class="ping-signal-icon">📶</span>
               <span id="persistent-ping-val">-- ms</span>
+            </div>
+            <!-- Connection Quality Warning / Kicked Banner -->
+            <div id="online-connection-banner" class="online-connection-banner hidden" role="status" aria-live="polite">
+              <span id="online-connection-banner-icon" class="connection-banner-icon">⚠️</span>
+              <span id="online-connection-banner-text" class="connection-banner-text">Weak connection detected</span>
+              <button id="online-connection-banner-reconnect" class="connection-banner-reconnect hidden" type="button" title="Reconnect now">🔄 Reconnect</button>
+              <button id="online-connection-banner-dismiss" class="connection-banner-dismiss hidden" type="button" title="Dismiss">✕</button>
+            </div>
+            <!-- Online Leaderboard HUD (Top-Left, strictly visible in Online Mode, top 10 players) -->
+            <div id="online-leaderboard-hud" class="online-leaderboard-hud hidden" aria-label="Online Kills Leaderboard">
+              <div class="leaderboard-header">
+                <span class="leaderboard-title">🏆 Leaderboard</span>
+              </div>
+              <table class="leaderboard-table">
+                <thead>
+                  <tr>
+                    <th class="lb-col-rank">#</th>
+                    <th class="lb-col-name">Player</th>
+                    <th class="lb-col-kills">Kills</th>
+                  </tr>
+                </thead>
+                <tbody id="online-leaderboard-body"></tbody>
+              </table>
             </div>
             <canvas id="game-canvas"></canvas>
           </main>

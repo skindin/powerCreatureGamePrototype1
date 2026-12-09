@@ -45,6 +45,13 @@ export class ThrowModule {
   public maxThrowAimDistanceProp: DynamicProperty;
   public maxThrowHeightProp: DynamicProperty;
 
+  // Behavior-driven maximum throw power capacity (Watts)
+  public maxPowerProp: DynamicProperty;
+
+  // Backwards-compatible aliases
+  public get throwPowerCapacityProp(): DynamicProperty { return this.maxPowerProp; }
+  public set throwPowerCapacityProp(prop: DynamicProperty) { this.maxPowerProp = prop; }
+
   /**
    * Alias for backward compatibility with baseThrowForceProp.
    */
@@ -56,9 +63,11 @@ export class ThrowModule {
   }
 
   /**
-   * Whether throwing consumes energy from an Energy Bus.
+   * Whether throwing consumes energy from EnergyPool.
    */
   public consumesEnergy: boolean = true;
+
+  // Legacy bus identifier for backwards compatibility
   public energyBusId: string = "bus_main";
 
   /**
@@ -82,17 +91,42 @@ export class ThrowModule {
     baseThrowForce?: number;
     maxThrowAimDistance?: number;
     maxThrowHeight?: number;
+    maxPower?: number;
+    throwPowerCapacity?: number;
     consumesEnergy?: boolean;
-    energyBusId?: string;
     enabled?: boolean;
   }) {
     const initialSpeed = options?.maxThrowSpeed ?? options?.baseThrowForce ?? 100.0;
     this.maxThrowSpeedProp = new DynamicProperty(initialSpeed);
-    this.maxThrowAimDistanceProp = new DynamicProperty(options?.maxThrowAimDistance ?? 13.0);
+    this.maxThrowAimDistanceProp = new DynamicProperty(options?.maxThrowAimDistance ?? 0);
     this.maxThrowHeightProp = new DynamicProperty(options?.maxThrowHeight ?? 5.0);
+    this.maxPowerProp = new DynamicProperty(options?.maxPower ?? options?.throwPowerCapacity ?? 1000.0);
     if (options?.consumesEnergy !== undefined) this.consumesEnergy = options.consumesEnergy;
-    if (options?.energyBusId !== undefined) this.energyBusId = options.energyBusId;
     if (options?.enabled !== undefined) this.enabled = options.enabled;
+  }
+
+  public get maxPower(): number {
+    return this.maxPowerProp.literalValue;
+  }
+
+  public set maxPower(val: number) {
+    this.maxPowerProp.literalValue = val;
+  }
+
+  public getMaxPower(registry?: ObjectPropertiesRegistry): number {
+    return this.maxPowerProp.get(registry);
+  }
+
+  public get throwPowerCapacity(): number {
+    return this.maxPowerProp.literalValue;
+  }
+
+  public set throwPowerCapacity(val: number) {
+    this.maxPowerProp.literalValue = val;
+  }
+
+  public getThrowPowerCapacity(registry?: ObjectPropertiesRegistry): number {
+    return this.maxPowerProp.get(registry);
   }
 
   public get maxThrowSpeed(): number {
@@ -146,7 +180,7 @@ export class ThrowModule {
   /**
    * Helper: tests circle-AABB intersection with a wall tile (matching GameObject collision)
    */
-  private testWallIntersection(x: number, y: number, radius: number, wall: Wall): boolean {
+  public static testWallIntersection(x: number, y: number, radius: number, wall: Wall): boolean {
     const closestX = Math.max(wall.x, Math.min(x, wall.x + wall.width));
     const closestY = Math.max(wall.y, Math.min(y, wall.y + wall.height));
     const dx = x - closestX;
@@ -334,6 +368,93 @@ export class ThrowModule {
   }
 
   /**
+   * Helper: tests if an aim point (aimX, aimY) is directly over a wall tile footprint.
+   * Only considers whether the cursor is over the physical 2D wall tile,
+   * completely ignoring the upward-projected roof sprite depth so that the space
+   * behind the wall can be freely targeted on open ground.
+   */
+  public static findWallOverlappingCollider(
+    aimX: number,
+    aimY: number,
+    _radius = 0,
+    arena: Arena,
+    _hoverScale = 0
+  ): { wall: Wall; targetSurfaceHeight: number; physX: number; physY: number } | null {
+    let bestWall: Wall | null = null;
+    let bestDist = Infinity;
+
+    for (const wall of arena.walls) {
+      // Check if cursor point is within the physical 2D bounds of the wall tile
+      const isOverWallTile =
+        aimX >= wall.x &&
+        aimX <= wall.x + wall.width &&
+        aimY >= wall.y &&
+        aimY <= wall.y + wall.height;
+
+      if (isOverWallTile) {
+        const midX = wall.x + wall.width * 0.5;
+        const midY = wall.y + wall.height * 0.5;
+        const d = Math.hypot(midX - aimX, midY - aimY);
+        if (d < bestDist) {
+          bestDist = d;
+          bestWall = wall;
+        }
+      }
+    }
+
+    if (bestWall) {
+      return {
+        wall: bestWall,
+        targetSurfaceHeight: bestWall.wallHeight,
+        physX: aimX,
+        physY: aimY,
+      };
+    }
+
+    return null;
+  }
+
+  /**
+   * Helper: calculates the distance along ray (startX, startY) + s * (dirX, dirY)
+   * where the ray enters and exits a wall's 2D bounding box.
+   */
+  public static getRayWallEnterDistance(
+    startX: number,
+    startY: number,
+    dirX: number,
+    dirY: number,
+    wall: Wall
+  ): { enterDist: number; exitDist: number } | null {
+    let tNear = -Infinity;
+    let tFar = Infinity;
+
+    if (Math.abs(dirX) > 1e-6) {
+      let t1 = (wall.x - startX) / dirX;
+      let t2 = (wall.x + wall.width - startX) / dirX;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      tNear = Math.max(tNear, t1);
+      tFar = Math.min(tFar, t2);
+    } else {
+      if (startX <= wall.x || startX >= wall.x + wall.width) return null;
+    }
+
+    if (Math.abs(dirY) > 1e-6) {
+      let t1 = (wall.y - startY) / dirY;
+      let t2 = (wall.y + wall.height - startY) / dirY;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      tNear = Math.max(tNear, t1);
+      tFar = Math.min(tFar, t2);
+    } else {
+      if (startY <= wall.y || startY >= wall.y + wall.height) return null;
+    }
+
+    if (tNear <= tFar && tFar >= 0) {
+      return { enterDist: Math.max(0, tNear), exitDist: tFar };
+    }
+    return null;
+  }
+
+  /**
    * Calculates the maximum launch speed for an object given:
    * 1. Character's maxThrowSpeed (governs light objects) scaled by character strength.
    * 2. Object mass and character energy bus power/energy limit (governs heavier objects).
@@ -359,14 +480,22 @@ export class ThrowModule {
     // W_mech = E_metabolic * efficiency * strength
     // v_max = sqrt(2 * W_mech / m)
     if (this.consumesEnergy && thrower) {
-      const bus = thrower.getEnergyBus(this.energyBusId);
-      if (bus && bus.enabled) {
-        const maxPower = bus.getMaxPower(thrower.properties);
-        const efficiency = Math.max(0.01, bus.getMuscleEfficiency(thrower.properties));
-        const maxBurstMetabolicJoules = maxPower * strength; // 500 Joules for max effort burst
-        const availableMechJoules = maxBurstMetabolicJoules * efficiency;
-        const massLimitedSpeed = Math.sqrt((2 * Math.max(1.0, availableMechJoules)) / mass);
-        return Math.min(speedCap, massLimitedSpeed);
+      const ep = thrower.energyPool;
+      if (ep && ep.enabled) {
+        const throwCap = this.maxPowerProp.get(thrower.properties);
+        const efficiency = Math.max(0.01, ep.getMuscleEfficiency(thrower.properties));
+        const currentStamina = ep.currentStaminaProp.get(thrower.properties);
+        const poolEnergy = ep.infiniteEnergy ? Infinity : ep.getCurrentEnergy(thrower.properties);
+        // The maximum metabolic energy deliverable in an instantaneous throw burst:
+        // Capped by throw power rating * strength, available stamina Joules, and reservoir pool energy:
+        const maxDeliverableMetabolicJoules = Math.min(
+          throwCap * strength,
+          currentStamina,
+          poolEnergy
+        );
+        const availableMechJoules = Math.max(0, maxDeliverableMetabolicJoules) * efficiency;
+        const massLimitedSpeed = Math.sqrt((2 * Math.max(0.1, availableMechJoules)) / mass);
+        return massLimitedSpeed;
       }
     }
 
@@ -417,20 +546,49 @@ export class ThrowModule {
     const scale = hoverScale !== undefined ? hoverScale : (arena.visualAltitudeScale ?? 0.5);
 
     // 1. Determine target coordinates:
+    // 1. First figure out if the object at the mouse position would be on a wall or on the ground:
     const effectiveTargetX = lockedTargetPos ? lockedTargetPos.x : targetX;
     const effectiveTargetY = lockedTargetPos ? lockedTargetPos.y : targetY;
+    const radius = _colliderRadius > 0 ? _colliderRadius : 0.35;
 
-    // Check if aiming at a wall top (including 2.5D visual roof and front face):
     let finalTargetX = effectiveTargetX;
     let finalTargetY = effectiveTargetY;
     let targetSurfaceHeight = 0;
-    const wallUnderTarget = ThrowModule.getWallUnderCursor(finalTargetX, finalTargetY, arena, scale);
-    if (wallUnderTarget) {
-      finalTargetX = wallUnderTarget.physX;
-      finalTargetY = wallUnderTarget.physY;
-      targetSurfaceHeight = wallUnderTarget.wall.wallHeight;
+
+    // 1. First figure out if the object at the mouse position would be on a wall or on the ground:
+    // If the collider overlaps a wall AT ALL (ground, wall-top, or visual screen footprint),
+    // assume the player wants to land on the wall:
+    const wallOverlapping = ThrowModule.findWallOverlappingCollider(effectiveTargetX, effectiveTargetY, radius, arena, scale);
+
+    if (wallOverlapping) {
+      targetSurfaceHeight = wallOverlapping.targetSurfaceHeight;
+      const desiredPhysX = wallOverlapping.physX;
+      const desiredPhysY = wallOverlapping.physY;
+      const wall = wallOverlapping.wall;
+
+      const supWall = arena.getSupportingWall(desiredPhysX, desiredPhysY, radius) || wall;
+      if (ThrowModule.testWallIntersection(desiredPhysX, desiredPhysY, radius, supWall)) {
+        finalTargetX = desiredPhysX;
+        finalTargetY = desiredPhysY;
+      } else {
+        const closestX = Math.max(supWall.x, Math.min(supWall.x + supWall.width, desiredPhysX));
+        const closestY = Math.max(supWall.y, Math.min(supWall.y + supWall.height, desiredPhysY));
+        const dx = desiredPhysX - closestX;
+        const dy = desiredPhysY - closestY;
+        const d = Math.hypot(dx, dy);
+        if (d > 0.0001) {
+          finalTargetX = closestX + (dx / d) * (radius - 0.02);
+          finalTargetY = closestY + (dy / d) * (radius - 0.02);
+        } else {
+          finalTargetX = desiredPhysX;
+          finalTargetY = desiredPhysY;
+        }
+      }
     } else {
-      targetSurfaceHeight = arena.getSupportingSurfaceHeight(finalTargetX, finalTargetY);
+      // Object fits cleanly on open ground:
+      targetSurfaceHeight = 0;
+      finalTargetX = effectiveTargetX;
+      finalTargetY = effectiveTargetY;
     }
 
     // Limit how high the player can throw objects (effective max vertical target height above release)
@@ -458,30 +616,78 @@ export class ThrowModule {
       return { vx, vy, vz, totalTime, finalTargetX, finalTargetY, targetSurfaceHeight: startZ, targetObject: null, isAutoLocked: false };
     }
 
-    const deltaZ = targetSurfaceHeight - startZ;
+    const dirX = dist > 0.0001 ? dx / dist : 0;
+    const dirY = dist > 0.0001 ? dy / dist : 0;
 
-    // Ballistic reach limit at max launch speed:
-    const maxReach = (launchSpeed / g) * Math.sqrt(Math.max(0.001, launchSpeed * launchSpeed + 2 * g * Math.max(0, -deltaZ)));
-    if (dist > maxReach) {
-      dist = Math.max(0.1, maxReach);
-      finalTargetX = startX + (dx / Math.hypot(dx, dy)) * dist;
-      finalTargetY = startY + (dy / Math.hypot(dx, dy)) * dist;
-      dx = finalTargetX - startX;
-      dy = finalTargetY - startY;
+    // 2. If on the ground, check if an intermediate wall between thrower and target stops the throw:
+    if (targetSurfaceHeight === 0) {
+      let nearestBlockingWallDist = Infinity;
+      for (const wall of arena.walls) {
+        const rayHit = ThrowModule.getRayWallEnterDistance(startX, startY, dirX, dirY, wall);
+        if (rayHit && rayHit.enterDist < dist && rayHit.enterDist > 0.1) {
+          // Wall is between start and ground target.
+          // Check if throw can clear the wall at maximum apex:
+          const maxApexHeight = (launchSpeed * launchSpeed) / (2 * g);
+          if (startZ + maxApexHeight < wall.wallHeight + 0.15) {
+            if (rayHit.enterDist < nearestBlockingWallDist) {
+              nearestBlockingWallDist = rayHit.enterDist;
+            }
+          }
+        }
+      }
+
+      if (nearestBlockingWallDist < Infinity) {
+        // Intermediate wall stops it: place target cleanly on the ground in front of the wall with safe clearance
+        const safeDist = Math.max(0.2, nearestBlockingWallDist - radius - 0.05);
+        if (dist > safeDist) {
+          dist = safeDist;
+          finalTargetX = startX + dirX * dist;
+          finalTargetY = startY + dirY * dist;
+        }
+      }
     }
 
-    // Clamp aim distance to character reach if configured
-    const maxThrowAimDistance = this.maxThrowAimDistanceProp.get(thrower?.properties);
-    if (maxThrowAimDistance !== undefined && maxThrowAimDistance > 0 && dist > maxThrowAimDistance) {
-      dist = maxThrowAimDistance;
-      finalTargetX = startX + (dx / Math.hypot(dx, dy)) * dist;
-      finalTargetY = startY + (dy / Math.hypot(dx, dy)) * dist;
-      dx = finalTargetX - startX;
-      dy = finalTargetY - startY;
+    // 3. Ensure target is within reachable distance for the target surface height:
+    let deltaZ = targetSurfaceHeight - startZ;
+    const apexMax = (launchSpeed * launchSpeed) / (2 * g) - 0.02;
+
+    if (targetSurfaceHeight > 0) {
+      // Elevated surface (wall top)
+      const canReachHeight = deltaZ <= apexMax;
+      const reachRadicand = canReachHeight ? Math.max(0, launchSpeed * launchSpeed - 2 * g * deltaZ) : 0;
+      const maxReachWall = canReachHeight ? (launchSpeed / g) * Math.sqrt(reachRadicand) : 0;
+
+      if (!canReachHeight || dist > maxReachWall) {
+        if (canReachHeight && maxReachWall > 0.2) {
+          dist = maxReachWall;
+          finalTargetX = startX + dirX * dist;
+          finalTargetY = startY + dirY * dist;
+        } else {
+          // Unreachable wall top: fall back to ground in front of wall
+          targetSurfaceHeight = 0;
+          deltaZ = targetSurfaceHeight - startZ;
+          const groundRadicand = Math.max(0, launchSpeed * launchSpeed - 2 * g * deltaZ);
+          const maxReachGround = (launchSpeed / g) * Math.sqrt(groundRadicand);
+          dist = Math.min(dist, maxReachGround);
+          finalTargetX = startX + dirX * dist;
+          finalTargetY = startY + dirY * dist;
+        }
+      }
+    } else {
+      // Ground surface reach
+      const reachRadicand = Math.max(0, launchSpeed * launchSpeed - 2 * g * deltaZ);
+      const maxReach = (launchSpeed / g) * Math.sqrt(reachRadicand);
+      if (dist > maxReach) {
+        dist = maxReach;
+        finalTargetX = startX + dirX * dist;
+        finalTargetY = startY + dirY * dist;
+      }
     }
 
-    const dirX = dx / dist;
-    const dirY = dy / dist;
+    dx = finalTargetX - startX;
+    dy = finalTargetY - startY;
+    dist = Math.hypot(dx, dy);
+    deltaZ = targetSurfaceHeight - startZ;
 
     // 1. Compute baseline optimal (minimum energy) flight time T_opt:
     const dist3D = Math.sqrt(dist * dist + deltaZ * deltaZ);
@@ -497,12 +703,12 @@ export class ThrowModule {
     const bCoeffMax = -(launchSpeed * launchSpeed - g * deltaZ);
     const cCoeff = dist * dist + deltaZ * deltaZ;
 
-    const discMax = bCoeffMax * bCoeffMax - 4 * aCoeff * cCoeff;
-    const uLow = discMax >= 0 ? (-bCoeffMax - Math.sqrt(discMax)) / (2 * aCoeff) : tOpt * tOpt;
+    const discMax = Math.max(0, bCoeffMax * bCoeffMax - 4 * aCoeff * cCoeff);
+    const uLow = (-bCoeffMax - Math.sqrt(discMax)) / (2 * aCoeff);
     const tFlat = uLow > 0 ? Math.sqrt(uLow) : dist / launchSpeed;
 
-    const uHigh = discMax >= 0 ? (-bCoeffMax + Math.sqrt(discMax)) / (2 * aCoeff) : tOpt * 2.2 * (tOpt * 2.2);
-    const tHigh = uHigh > 0 ? Math.sqrt(uHigh) : tOpt * 2.2;
+    const uHigh = (-bCoeffMax + Math.sqrt(discMax)) / (2 * aCoeff);
+    const tHigh = uHigh > 0 ? Math.sqrt(uHigh) : tFlat;
 
     const tMin = Math.max(0.02, tFlat);
     const tMax = Math.max(tMin, tHigh);
@@ -525,10 +731,23 @@ export class ThrowModule {
     }
     totalTime = Math.max(0.02, totalTime);
 
-    const vz = (deltaZ + 0.5 * g * totalTime * totalTime) / totalTime;
+    const dtFixed = 1 / 60;
+    let vz = (deltaZ + 0.5 * g * totalTime * (totalTime + dtFixed)) / totalTime;
     const horizontalSpeed = dist / totalTime;
-    const vx = dirX * horizontalSpeed;
-    const vy = dirY * horizontalSpeed;
+    let vx = dirX * horizontalSpeed;
+    let vy = dirY * horizontalSpeed;
+
+    // In discrete Euler physics, vz includes a +0.5 * g * dtFixed discrete step correction (~0.082 m/s).
+    // Proportional velocity scaling must allow for this discretization margin so that horizontal flight
+    // velocities (vx = dirX * dist / totalTime) are never degraded, avoiding landing short or drifting.
+    const eulerMargin = 0.5 * g * dtFixed + 0.05;
+    const computedSpeed = Math.hypot(vx, vy, vz);
+    if (computedSpeed > launchSpeed + eulerMargin && computedSpeed > 0.001) {
+      const scale = (launchSpeed + eulerMargin) / computedSpeed;
+      vx *= scale;
+      vy *= scale;
+      vz *= scale;
+    }
 
     return {
       vx,
@@ -602,22 +821,27 @@ export class ThrowModule {
 
     // Check energy/power limits and calculate maximum achievable launch speed
     if (this.consumesEnergy) {
-      const bus = character.getEnergyBus(this.energyBusId);
-      if (bus && bus.enabled) {
-        if (bus.isExhausted) return null;
+      const ep = character.energyPool;
+      if (ep && ep.enabled) {
+        if (ep.isExhausted) return null;
 
-        const poolJoules = character.energyPool ? character.energyPool.getCurrentEnergy(character.properties) : Infinity;
-        const currentStamina = bus.currentStaminaProp.get(character.properties);
-        const maxPower = bus.maxPowerProp.get(character.properties);
-        if (currentStamina <= 0.001 || poolJoules <= 0.001) return null;
+        const poolJoules = ep.infiniteEnergy ? Infinity : ep.getCurrentEnergy(character.properties);
+        const currentStamina = ep.currentStaminaProp.get(character.properties);
+        const throwCap = this.maxPowerProp.get(character.properties);
+        if (currentStamina < 0.5 || poolJoules < 0.5) return null;
 
-        const maxAffordableMetabolicJoules = Math.min(poolJoules, currentStamina * maxPower);
-        const busEfficiency = Math.max(0.01, bus.getMuscleEfficiency(character.properties));
-        const maxAffordableMechWork = maxAffordableMetabolicJoules * busEfficiency;
+        const strength = character.strength ?? 1.0;
+        const maxDeliverableMetabolicJoules = Math.min(
+          throwCap * strength,
+          currentStamina,
+          poolJoules
+        );
+        const busEfficiency = Math.max(0.01, ep.getMuscleEfficiency(character.properties));
+        const maxAffordableMechWork = maxDeliverableMetabolicJoules * busEfficiency;
         const heldMass = held.hasMass ? Math.max(0.1, held.mass) : 1.0;
         const maxSpeedFromEnergy = Math.sqrt((2 * maxAffordableMechWork) / heldMass);
 
-        if (maxSpeedFromEnergy < 0.5) return null;
+        if (maxSpeedFromEnergy < 0.2) return null;
         maxSpeed = Math.min(maxSpeed, maxSpeedFromEnergy);
       }
     }
@@ -644,7 +868,42 @@ export class ThrowModule {
     );
     if (!launch) return null;
 
-    const { vx, vy, vz, totalTime, finalTargetX, finalTargetY, targetSurfaceHeight, tMin, tMax } = launch;
+    let { vx, vy, vz, totalTime, finalTargetX, finalTargetY, targetSurfaceHeight, tMin, tMax } = launch;
+
+    // Verify energy affordance and clamp launch velocity strictly within affordable speed
+    if (this.consumesEnergy) {
+      const ep = character.energyPool;
+      if (ep && ep.enabled) {
+        const heldMass = held.hasMass ? Math.max(0.1, held.mass) : 1.0;
+        const poolEfficiency = Math.max(0.01, ep.getMuscleEfficiency(character.properties));
+        const poolJoules = ep.infiniteEnergy ? Infinity : ep.getCurrentEnergy(character.properties);
+        const currentStamina = ep.currentStaminaProp.get(character.properties);
+        const throwCap = this.maxPowerProp.get(character.properties);
+        const strength = character.strength ?? 1.0;
+        const maxDeliverableMetabolicJoules = Math.min(
+          throwCap * strength,
+          currentStamina,
+          poolJoules
+        );
+
+        const eulerMargin = 0.5 * arena.gravity * (1 / 60) + 0.05;
+        let actualLaunchSpeed = Math.hypot(vx, vy, vz);
+        if (actualLaunchSpeed > maxSpeed + eulerMargin && actualLaunchSpeed > 0.001) {
+          const scale = (maxSpeed + eulerMargin) / actualLaunchSpeed;
+          vx *= scale;
+          vy *= scale;
+          vz *= scale;
+          actualLaunchSpeed = Math.hypot(vx, vy, vz);
+        }
+        const mechWorkJoules = 0.5 * heldMass * (actualLaunchSpeed * actualLaunchSpeed);
+        // Clamp demanded metabolic energy strictly to available deliverable energy so discrete time-step margin in vz does not reject trajectory
+        const metabolicJoules = Math.min(maxDeliverableMetabolicJoules, Math.max(0.1, mechWorkJoules / poolEfficiency));
+
+        if (!ep.canSatisfyFullEnergy(metabolicJoules, 0.08, character.properties)) {
+          return null;
+        }
+      }
+    }
     const resolvedSurfaceHeight = targetSurfaceHeight;
     const deltaZ = targetSurfaceHeight - startZ;
     const g = arena.gravity;
@@ -669,9 +928,10 @@ export class ThrowModule {
       // At the final step, enforce exact final target coordinates
       const currentX = step === steps ? finalTargetX : startX + vx * t;
       const currentY = step === steps ? finalTargetY : startY + vy * t;
-      const calculatedZ = canFlyVertically ? (startZ + vz * t - 0.5 * arena.gravity * t * t) : startZ;
+      const dtFixed = 1 / 60;
+      const calculatedZ = canFlyVertically ? (startZ + (vz - 0.5 * arena.gravity * dtFixed) * t - 0.5 * arena.gravity * t * t) : startZ;
       const currentZ = canFlyVertically ? (step === steps ? resolvedSurfaceHeight : (step > steps - 3 ? Math.max(resolvedSurfaceHeight, calculatedZ) : Math.max(0, calculatedZ))) : startZ;
-      const currentVz = canFlyVertically ? (vz - arena.gravity * t) : 0;
+      const currentVz = canFlyVertically ? (vz - 0.5 * arena.gravity * dtFixed - arena.gravity * t) : 0;
 
       if (currentZ > peakHeight) {
         peakHeight = currentZ;
@@ -684,7 +944,7 @@ export class ThrowModule {
 
       // Check wall collisions along the path
       for (const wall of arena.walls) {
-        if (this.testWallIntersection(currentX, currentY, held.colliderRadius, wall)) {
+        if (ThrowModule.testWallIntersection(currentX, currentY, held.colliderRadius, wall)) {
           isOverWall = true;
           // Only check collision if height is at or below the wall and not yet at the intentional landing step
           if (currentZ <= wall.wallHeight + 0.001) {
@@ -692,8 +952,7 @@ export class ThrowModule {
             if (wasAbove && currentVz <= 0) {
               // Descending onto top of wall
               const isTargetedWall = targetSurfaceHeight > 0 &&
-                finalTargetX >= wall.x - 0.2 && finalTargetX <= wall.x + wall.width + 0.2 &&
-                finalTargetY >= wall.y - 0.2 && finalTargetY <= wall.y + wall.height + 0.2;
+                ThrowModule.testWallIntersection(finalTargetX, finalTargetY, held.colliderRadius + 0.05, wall);
 
               if (isTargetedWall || (targetSurfaceHeight > 0 && step >= steps - 3)) {
                 // This is the intended landing on top of the targeted wall!
@@ -708,8 +967,10 @@ export class ThrowModule {
                 break;
               }
             } else if (currentZ < wall.wallHeight - 0.05) {
-              // Side wall collision (ignore departure at step <= 1 if starting in contact)
-              if (step > 1) {
+              // Side wall collision (ignore departure at step <= 1 if starting in contact,
+              // and ignore touchdown at final steps if intentionally landing on ground)
+              const isGroundTouchdown = targetSurfaceHeight === 0 && step >= steps - 2 && currentZ <= 0.08;
+              if (step > 1 && !isGroundTouchdown) {
                 collidesWall = true;
                 isBlocked = true;
                 blockedWallId = wall.id;
@@ -738,7 +999,8 @@ export class ThrowModule {
     // Helper to simulate boundary arc points for ghost previews
     const simulateGhostArc = (simFlightTime: number): TrajectoryPoint[] => {
       const gTime = Math.max(0.02, simFlightTime);
-      const gVz = (deltaZ + 0.5 * g * gTime * gTime) / gTime;
+      const dtFixed = 1 / 60;
+      const gVz = (deltaZ + 0.5 * g * gTime * (gTime + dtFixed)) / gTime;
       const gHSpd = dist / gTime;
       const gVx = dirX * gHSpd;
       const gVy = dirY * gHSpd;
@@ -751,7 +1013,7 @@ export class ThrowModule {
         const t = s * gDt;
         const curX = s === gSteps ? finalTargetX : startX + gVx * t;
         const curY = s === gSteps ? finalTargetY : startY + gVy * t;
-        const calcZ = canFlyVertically ? (startZ + gVz * t - 0.5 * arena.gravity * t * t) : startZ;
+        const calcZ = canFlyVertically ? (startZ + (gVz - 0.5 * arena.gravity * dtFixed) * t - 0.5 * arena.gravity * t * t) : startZ;
         const curZ = canFlyVertically
           ? (s === gSteps ? resolvedSurfaceHeight : (s > gSteps - 3 ? Math.max(resolvedSurfaceHeight, calcZ) : Math.max(0, calcZ)))
           : startZ;
@@ -760,7 +1022,7 @@ export class ThrowModule {
         let collides = false;
 
         for (const wall of arena.walls) {
-          if (this.testWallIntersection(curX, curY, held.colliderRadius, wall)) {
+          if (ThrowModule.testWallIntersection(curX, curY, held.colliderRadius, wall)) {
             isOver = true;
             if (curZ <= wall.wallHeight + 0.001 && s > 1) {
               collides = true;
@@ -878,22 +1140,27 @@ export class ThrowModule {
     const canFlyVertically = held.hasGravity && held.hasVerticalVelocity;
 
     if (this.consumesEnergy && !launchVel) {
-      const bus = character.getEnergyBus(this.energyBusId);
-      if (bus && bus.enabled) {
-        if (bus.isExhausted) return null;
+      const pool = character.energyPool;
+      if (pool && pool.enabled) {
+        if (pool.isExhausted) return null;
 
-        const poolJoules = character.energyPool ? character.energyPool.getCurrentEnergy(character.properties) : Infinity;
-        const currentStamina = bus.currentStaminaProp.get(character.properties);
-        const maxPower = bus.maxPowerProp.get(character.properties);
-        if (currentStamina <= 0.001 || poolJoules <= 0.001) return null;
+        const poolJoules = pool.infiniteEnergy ? Infinity : pool.getCurrentEnergy(character.properties);
+        const currentStamina = pool.getCurrentStamina(character.properties);
+        const throwCap = this.maxPowerProp.get(character.properties);
+        if (currentStamina < 0.5 || poolJoules < 0.5) return null;
 
-        const maxAffordableMetabolicJoules = Math.min(poolJoules, currentStamina * maxPower);
-        const busEfficiency = Math.max(0.01, bus.getMuscleEfficiency(character.properties));
-        const maxAffordableMechWork = maxAffordableMetabolicJoules * busEfficiency;
+        const strength = character.strength ?? 1.0;
+        const maxDeliverableMetabolicJoules = Math.min(
+          throwCap * strength,
+          currentStamina,
+          poolJoules
+        );
+        const poolEfficiency = Math.max(0.01, pool.getMuscleEfficiency(character.properties));
+        const maxAffordableMechWork = maxDeliverableMetabolicJoules * poolEfficiency;
         const heldMass = held.hasMass ? Math.max(0.1, held.mass) : 1.0;
         const maxSpeedFromEnergy = Math.sqrt((2 * maxAffordableMechWork) / heldMass);
 
-        if (maxSpeedFromEnergy < 0.5) return null;
+        if (maxSpeedFromEnergy < 0.2) return null;
         maxSpeed = Math.min(maxSpeed, maxSpeedFromEnergy);
       }
     }
@@ -951,28 +1218,52 @@ export class ThrowModule {
     if (!launch) return null;
 
     // Energy consumption check based on actual kinetic work of the launch:
-    // Only deduct when launchVel is not provided (authoritative local launch executor):
-    if (this.consumesEnergy && !launchVel) {
-      const bus = character.getEnergyBus(this.energyBusId);
-      if (bus && bus.enabled) {
-        if (bus.isExhausted) {
+    if (this.consumesEnergy) {
+      const pool = character.energyPool;
+      if (pool && pool.enabled) {
+        if (pool.isExhausted) {
           return null;
         }
+        const throwCap = this.maxPowerProp.get(character.properties);
+        const currentStamina = pool.getCurrentStamina(character.properties);
+        const poolEnergy = pool.infiniteEnergy ? Infinity : pool.getCurrentEnergy(character.properties);
+        const maxDeliverableMetabolicJoules = Math.min(
+          throwCap * (character.strength ?? 1.0),
+          currentStamina,
+          poolEnergy
+        );
+
+        if (maxDeliverableMetabolicJoules <= 0.001) {
+          return null;
+        }
+
         const heldMass = held.hasMass ? Math.max(0.1, held.mass) : 1.0;
-        const actualLaunchSpeed = Math.hypot(launch.vx, launch.vy, launch.vz);
-        const mechWorkJoules = 0.5 * heldMass * (actualLaunchSpeed * actualLaunchSpeed);
-        const busEfficiency = Math.max(0.01, bus.getMuscleEfficiency(character.properties));
-        const metabolicJoules = Math.max(5, mechWorkJoules / busEfficiency);
+        const poolEfficiency = Math.max(0.01, pool.getMuscleEfficiency(character.properties));
+        let actualLaunchSpeed = Math.hypot(launch.vx, launch.vy, launch.vz);
+        let mechWorkJoules = 0.5 * heldMass * (actualLaunchSpeed * actualLaunchSpeed);
+        let metabolicJoules = Math.min(maxDeliverableMetabolicJoules, Math.max(0.1, mechWorkJoules / poolEfficiency));
 
-        if (!bus.canSatisfyFullEnergy(metabolicJoules, 0.08, character.energyPool, character.properties)) {
+        const eulerMargin = 0.5 * arena.gravity * (1 / 60) + 0.05;
+        // Strictly clamp launch velocity and metabolic energy to maxDeliverableMetabolicJoules,
+        // allowing the small Euler integration margin so horizontal distance is preserved.
+        if (actualLaunchSpeed > maxSpeed + eulerMargin && actualLaunchSpeed > 0.001) {
+          const scale = (maxSpeed + eulerMargin) / actualLaunchSpeed;
+          launch.vx *= scale;
+          launch.vy *= scale;
+          launch.vz *= scale;
+          actualLaunchSpeed = Math.hypot(launch.vx, launch.vy, launch.vz);
+          mechWorkJoules = 0.5 * heldMass * (actualLaunchSpeed * actualLaunchSpeed);
+          metabolicJoules = Math.min(maxDeliverableMetabolicJoules, Math.max(0.1, mechWorkJoules / poolEfficiency));
+        }
+
+        if (!pool.canSatisfyFullEnergy(metabolicJoules, 0.08, character.properties)) {
           return null;
         }
 
-        const burstRes = bus.requestInstantBurst({
+        const burstRes = pool.requestInstantBurst({
           abilityId: "throw",
           demandedJoules: metabolicJoules,
           allowPartialPower: false,
-          pool: character.energyPool,
           registry: character.properties
         });
 
@@ -1005,7 +1296,9 @@ export class ThrowModule {
     held.velocity.x = launch.vx;
     held.velocity.y = launch.vy;
     held.verticalVelocity = launch.vz;
-    held.position.z = held.hasVerticalPosition ? Math.max(startZ, held.position.z) : 0;
+    held.position.z = held.hasVerticalPosition
+      ? (launchPos ? startZ : Math.max(startZ, held.position.z))
+      : 0;
 
     // If held object is rollable and has friction, impart rolling motion along throw direction
     if (held.hasFriction && held.rollModule && held.rollModule.enabled) {

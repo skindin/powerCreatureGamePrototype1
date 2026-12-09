@@ -3,11 +3,13 @@ import { GameObject, Vector2D } from "./GameObject.js";
 import { Character } from "../character/Character.js";
 import { GhostSnapshot } from "../network/RelayClient.js";
 import { TrajectoryRenderer } from "./rendering/TrajectoryRenderer.js";
+import { LaserRenderer } from "./rendering/LaserRenderer.js";
 import { ShadowPass } from "./rendering/ShadowPass.js";
 import { WallRoofPass } from "./rendering/WallRoofPass.js";
 import { EntityPass } from "./rendering/EntityPass.js";
 import { HudOverlayPass } from "./rendering/HudOverlayPass.js";
 import { prefabManager } from "./prefab/PrefabManager.js";
+import { BulletManager } from "./bullet/BulletManager.js";
 import type { CanvasViewport } from "../ui/InputManager.js";
 
 export type VerticalVisualMode = "bigger" | "hover" | "both";
@@ -24,6 +26,13 @@ export interface ActiveAimCursor {
   playerNumber: number;
   character: Character;
   isGamepad: boolean;
+  aimMode?: "cursor" | "rawVector";
+  boostVisual?: {
+    stickX: number;
+    stickY: number;
+    threshold: number;
+    isBoosted: boolean;
+  } | null;
 }
 
 export interface SplitScreenPlayerView {
@@ -67,6 +76,11 @@ export interface LiveBufferTrailData {
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
   private trajectoryRenderer: TrajectoryRenderer;
+  private laserRenderer: LaserRenderer;
+  public cameraSmoothedPositions: Map<string, { x: number; y: number }> = new Map();
+  public isEditCameraActive: boolean = false;
+  public editCameraPos: { x: number; y: number } | null = null;
+  private lastComputedCameraCenter: { x: number; y: number } = { x: 0, y: 0 };
 
   public viewSettings: ViewSettings = {
     verticalVisuals: "hover",
@@ -92,6 +106,7 @@ export class Renderer {
   constructor(ctx: CanvasRenderingContext2D) {
     this.ctx = ctx;
     this.trajectoryRenderer = new TrajectoryRenderer(ctx);
+    this.laserRenderer = new LaserRenderer(ctx);
   }
 
   public setVerticalVisualMode(mode: VerticalVisualMode): void {
@@ -117,6 +132,114 @@ export class Renderer {
     };
   }
 
+  public beginEditCameraPan(arena: Arena): void {
+    if (!this.isEditCameraActive || !this.editCameraPos) {
+      const hasCenter = this.lastComputedCameraCenter.x !== 0 || this.lastComputedCameraCenter.y !== 0;
+      this.editCameraPos = hasCenter
+        ? { x: this.lastComputedCameraCenter.x, y: this.lastComputedCameraCenter.y }
+        : { x: arena.width / 2, y: arena.height / 2 };
+      this.isEditCameraActive = true;
+    }
+  }
+
+  public panEditCamera(dxWorld: number, dyWorld: number, arena: Arena): void {
+    this.beginEditCameraPan(arena);
+    if (!this.editCameraPos) return;
+
+    const vpW = this.ctx.canvas.width;
+    const vpH = this.ctx.canvas.height;
+    const ppu = Math.max(30, Math.min(60, vpW / 20));
+    const viewWorldW = vpW / ppu;
+    const viewWorldH = vpH / ppu;
+    const halfViewW = viewWorldW / 2;
+    const halfViewH = viewWorldH / 2;
+
+    const nextX = this.editCameraPos.x + dxWorld;
+    const nextY = this.editCameraPos.y + dyWorld;
+
+    this.editCameraPos.x = arena.width > viewWorldW
+      ? Math.max(halfViewW, Math.min(arena.width - halfViewW, nextX))
+      : arena.width / 2;
+    this.editCameraPos.y = arena.height > viewWorldH
+      ? Math.max(halfViewH, Math.min(arena.height - halfViewH, nextY))
+      : arena.height / 2;
+  }
+
+  public resetEditCamera(): void {
+    this.isEditCameraActive = false;
+    this.editCameraPos = null;
+  }
+
+  /**
+   * Computes the camera viewport with border clamping and smooth tracking for a character.
+   * Can advance the smoother during render preparation, or sample without advance during draw passes.
+   */
+  public computeCameraViewport(
+    arena: Arena,
+    char: Character | null,
+    vpX: number = 0,
+    vpY: number = 0,
+    vpW: number = this.ctx.canvas.width,
+    vpH: number = this.ctx.canvas.height,
+    customPpu?: number,
+    advanceSmoother: boolean = true
+  ): CanvasViewport {
+    const ppu = customPpu ?? Math.max(30, Math.min(60, vpW / 20));
+    const viewWorldW = vpW / ppu;
+    const viewWorldH = vpH / ppu;
+    const halfViewW = viewWorldW / 2;
+    const halfViewH = viewWorldH / 2;
+
+    let targetCamX = arena.width / 2;
+    let targetCamY = arena.height / 2;
+    if (this.isEditCameraActive && this.editCameraPos) {
+      targetCamX = this.editCameraPos.x;
+      targetCamY = this.editCameraPos.y;
+    } else if (char) {
+      targetCamX = char.position.x;
+      targetCamY = char.position.y;
+    }
+
+    const clampedCamX = arena.width > viewWorldW
+      ? Math.max(halfViewW, Math.min(arena.width - halfViewW, targetCamX))
+      : arena.width / 2;
+    const clampedCamY = arena.height > viewWorldH
+      ? Math.max(halfViewH, Math.min(arena.height - halfViewH, targetCamY))
+      : arena.height / 2;
+
+    const camKey = char?.playerId || "single-cam";
+    let currentCam = this.cameraSmoothedPositions.get(camKey);
+    if (this.isEditCameraActive && this.editCameraPos) {
+      currentCam = { x: clampedCamX, y: clampedCamY };
+    } else if (!currentCam || Math.hypot(clampedCamX - currentCam.x, clampedCamY - currentCam.y) > 12) {
+      currentCam = { x: clampedCamX, y: clampedCamY };
+    } else if (advanceSmoother) {
+      const dist = Math.hypot(clampedCamX - currentCam.x, clampedCamY - currentCam.y);
+      if (dist < 0.002) {
+        currentCam.x = clampedCamX;
+        currentCam.y = clampedCamY;
+      } else {
+        currentCam.x += (clampedCamX - currentCam.x) * 0.22;
+        currentCam.y += (clampedCamY - currentCam.y) * 0.22;
+      }
+    }
+    this.cameraSmoothedPositions.set(camKey, currentCam);
+    this.lastComputedCameraCenter = { x: currentCam.x, y: currentCam.y };
+
+    const offsetX = vpX + vpW / 2 - currentCam.x * ppu;
+    const offsetY = vpY + vpH / 2 - currentCam.y * ppu;
+
+    return {
+      x: vpX,
+      y: vpY,
+      width: vpW,
+      height: vpH,
+      scale: ppu,
+      offsetX,
+      offsetY,
+    };
+  }
+
   public render(
     arena: Arena,
     characterInput: Character | Character[],
@@ -133,11 +256,10 @@ export class Renderer {
     isPaused = false,
     localHeroCharacter?: Character | null,
     remoteOverrides?: Map<string, { x: number; y: number; z: number; facingAngle?: number; isClimbing?: boolean }>
-  ): void {
+  ): CanvasViewport {
     const ctx = this.ctx;
-    const ppu = ctx.canvas.width / arena.width; // Pixels per unit (e.g. 1000 / 20 = 50 px/u)
-
-    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    const canvasW = ctx.canvas.width;
+    const canvasH = ctx.canvas.height;
 
     const characters: Character[] = Array.isArray(characterInput)
       ? characterInput
@@ -145,11 +267,21 @@ export class Renderer {
 
     const hero = localHeroCharacter !== undefined ? localHeroCharacter : (characters[0] || null);
 
+    // Sample camera viewport without advancing smoother (was already advanced at start of frame)
+    const vp = this.computeCameraViewport(arena, hero, 0, 0, canvasW, canvasH, undefined, false);
+
+    ctx.clearRect(0, 0, canvasW, canvasH);
+    ctx.fillStyle = "#090d16";
+    ctx.fillRect(0, 0, canvasW, canvasH);
+
+    ctx.save();
+    ctx.translate(vp.offsetX, vp.offsetY);
+
     this.renderArenaScene(
       arena,
       characters,
       objects,
-      ppu,
+      vp.scale,
       selectedEntity,
       isEditMode,
       hoverEntity,
@@ -164,13 +296,18 @@ export class Renderer {
       remoteOverrides,
       false
     );
+
+    ctx.restore();
+
+    return vp;
   }
 
   /**
-   * Phase 9: Side-by-Side Split Screen Renderer for Multi-Client Simulation Test
-   * Renders an isolated client view for each local player simultaneously side-by-side on the canvas.
-   * Both viewports render the Server Ghost Clones for real-time comparison.
-   * Returns CanvasViewport[] for precise mouse coordinate transformation across any split screen index.
+   * Split Screen Renderer for 2–4 Local Players:
+   * - 2 Players: Left and Right halves (vertical divider)
+   * - 3–4 Players: 4 Quadrants in a 2x2 grid (P1 top-left, P2 top-right, P3 bottom-left, Q4 overview/waiting or P4)
+   * Camera follows each character smoothly with arena border clamping.
+   * Dedicated HP and Energy HUD is rendered directly inside each player's viewport.
    */
   public renderSplitScreen(
     arena: Arena,
@@ -181,7 +318,8 @@ export class Renderer {
     targetGrabEntities?: GameObject | null | Map<Character, GameObject | null> | Set<GameObject>,
     isEditMode = false,
     hoverEntity?: GameObject | null,
-    selectedEntity?: GameObject | null
+    selectedEntity?: GameObject | null,
+    allSceneCharacters?: Character[]
   ): CanvasViewport[] {
     const ctx = this.ctx;
     const canvasW = ctx.canvas.width;
@@ -192,129 +330,77 @@ export class Renderer {
     ctx.fillStyle = "#090d16";
     ctx.fillRect(0, 0, canvasW, canvasH);
 
-    const count = Math.max(2, playerViews.length);
-    const vpW = canvasW / count;
-    const vpH = canvasH;
-
-    // Determine scale to fit arena in each viewport with comfortable padding
-    const horizPadding = 24;
-    const topMargin = 44; // Space for the client header badge
-    const bottomMargin = 16;
-    const availW = vpW - horizPadding;
-    const availH = vpH - topMargin - bottomMargin;
-    const scale = Math.min(availW / arena.width, availH / arena.height);
-
+    const isQuadrantMode = playerViews.length >= 3;
     const viewports: CanvasViewport[] = [];
-    const allCharacters = playerViews.map((pv) => pv.character);
+    const allCharacters =
+      allSceneCharacters && allSceneCharacters.length > 0
+        ? allSceneCharacters
+        : playerViews.map((pv) => pv.character);
 
-    for (let i = 0; i < playerViews.length; i++) {
-      const pv = playerViews[i];
-      const vpX = i * vpW;
-      const vpY = 0;
+    if (!isQuadrantMode) {
+      // --- 2 Players: Left and Right Halves ---
+      const vpW = canvasW / 2;
+      const vpH = canvasH;
+      const ppu = 44; // Pixels per unit for 2-player split
 
-      const arenaPxW = arena.width * scale;
-      const arenaPxH = arena.height * scale;
-      const offsetX = vpX + (vpW - arenaPxW) / 2;
-      const offsetY = topMargin + (availH - arenaPxH) / 2;
+      for (let i = 0; i < 2; i++) {
+        const pv = playerViews[i];
+        if (!pv) continue;
+        const vpX = i * vpW;
+        const vp = this.computeCameraViewport(arena, pv.character, vpX, 0, vpW, vpH, ppu, false);
+        viewports.push(vp);
 
-      viewports.push({
-        x: vpX,
-        y: vpY,
-        width: vpW,
-        height: vpH,
-        scale,
-        offsetX,
-        offsetY,
-      });
+        // 1. Clip and Render Viewport
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(vpX, 0, vpW, vpH);
+        ctx.clip();
 
-      // 1. Clip and Render Arena
+        ctx.fillStyle = "rgba(15, 23, 42, 0.45)";
+        ctx.fillRect(vpX, 0, vpW, vpH);
+
+        ctx.translate(vp.offsetX, vp.offsetY);
+        const activeAimCursors: ActiveAimCursor[] = pv.activeAimCursor ? [pv.activeAimCursor] : [];
+
+        this.renderArenaScene(
+          arena,
+          allCharacters,
+          objects,
+          ppu,
+          selectedEntity,
+          isEditMode,
+          hoverEntity,
+          targetGrabEntities,
+          false,
+          null,
+          ghostSnapshot,
+          activeAimCursors,
+          null,
+          false,
+          pv.character,
+          remoteOverrides,
+          true
+        );
+        ctx.restore();
+
+        // 2. Viewport Header Overlay
+        this.drawViewportHeader(ctx, vp, pv, ghostSnapshot);
+      }
+
+      // Vertical Divider Line
       ctx.save();
-      ctx.beginPath();
-      ctx.rect(vpX, vpY, vpW, vpH);
-      ctx.clip();
-
-      // Subtle viewport background scrim
-      ctx.fillStyle = "rgba(15, 23, 42, 0.45)";
-      ctx.fillRect(vpX, vpY, vpW, vpH);
-
-      // Translate context to center the arena within this split view
-      ctx.translate(offsetX, offsetY);
-
-      // Only pass aim cursor relevant for this client view
-      const activeAimCursors: ActiveAimCursor[] = pv.activeAimCursor ? [pv.activeAimCursor] : [];
-
-      this.renderArenaScene(
-        arena,
-        allCharacters,
-        objects,
-        scale,
-        selectedEntity,
-        isEditMode,
-        hoverEntity,
-        targetGrabEntities,
-        false,
-        null,
-        ghostSnapshot,
-        activeAimCursors,
-        null,
-        false,
-        pv.character,
-        remoteOverrides,
-        true
-      );
-
-      ctx.restore();
-
-      // 2. Viewport Header Overlay
-      ctx.save();
-      const badgeW = vpW - 24;
-      const badgeH = 28;
-      const badgeX = vpX + 12;
-      const badgeY = 8;
-
-      ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
-      ctx.beginPath();
-      ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 6);
-      ctx.fill();
-
-      ctx.strokeStyle = `${pv.playerColor}88`;
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-
-      // Left Title: Icon + CLIENT 1 / 2 + Name
-      const icon = pv.isKeyboard ? "⌨️" : "🎮";
-      ctx.font = "bold 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-      ctx.fillStyle = pv.playerColor;
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.fillText(`${icon} CLIENT ${pv.playerNumber}: ${pv.playerName} View`, badgeX + 10, badgeY + badgeH / 2);
-
-      // Right Pill: Telemetry Status
-      ctx.font = "9px monospace";
-      ctx.fillStyle = "#94a3b8";
-      ctx.textAlign = "right";
-      const latencyStr = ghostSnapshot ? `${Math.round(ghostSnapshot.rttMs)}ms` : "--ms";
-      ctx.fillText(`0ms Prediction • Server RTT: ${latencyStr}`, badgeX + badgeW - 10, badgeY + badgeH / 2);
-
-      ctx.restore();
-    }
-
-    // 3. Central Vertical Divider Line between viewports
-    ctx.save();
-    for (let i = 1; i < count; i++) {
-      const divX = i * vpW;
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.4)";
+      const divX = canvasW / 2;
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(divX, 0);
       ctx.lineTo(divX, canvasH);
       ctx.stroke();
 
-      // Small central badge at bottom
       const cBadgeW = 140;
       const cBadgeH = 20;
       const cBadgeX = divX - cBadgeW / 2;
-      const cBadgeY = canvasH - 26;
+      const cBadgeY = 8;
 
       ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
       ctx.beginPath();
@@ -329,11 +415,254 @@ export class Renderer {
       ctx.fillStyle = "#38bdf8";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText("⚡ DUAL CLIENT SIMS", divX, cBadgeY + cBadgeH / 2);
+      ctx.fillText("⚡ 2-PLAYER SPLIT", divX, cBadgeY + cBadgeH / 2);
+      ctx.restore();
+
+    } else {
+      // --- 3–4 Players: 4 Quadrants (2x2 Grid) ---
+      const vpW = canvasW / 2;
+      const vpH = canvasH / 2;
+      const ppu = 38; // Pixels per unit for quadrant view
+
+      const quadOffsets = [
+        { x: 0, y: 0 },         // Q0: Top-Left (P1)
+        { x: vpW, y: 0 },       // Q1: Top-Right (P2)
+        { x: 0, y: vpH },       // Q2: Bottom-Left (P3)
+        { x: vpW, y: vpH },     // Q3: Bottom-Right (P4 or Overview/Waiting)
+      ];
+
+      for (let i = 0; i < 4; i++) {
+        const vpX = quadOffsets[i].x;
+        const vpY = quadOffsets[i].y;
+
+        if (i < playerViews.length) {
+          const pv = playerViews[i];
+          const vp = this.computeCameraViewport(arena, pv.character, vpX, vpY, vpW, vpH, ppu, false);
+          viewports.push(vp);
+
+          // 1. Clip and Render
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(vpX, vpY, vpW, vpH);
+          ctx.clip();
+
+          ctx.fillStyle = "rgba(15, 23, 42, 0.45)";
+          ctx.fillRect(vpX, vpY, vpW, vpH);
+
+          ctx.translate(vp.offsetX, vp.offsetY);
+          const activeAimCursors: ActiveAimCursor[] = pv.activeAimCursor ? [pv.activeAimCursor] : [];
+
+          this.renderArenaScene(
+            arena,
+            allCharacters,
+            objects,
+            ppu,
+            selectedEntity,
+            isEditMode,
+            hoverEntity,
+            targetGrabEntities,
+            false,
+            null,
+            ghostSnapshot,
+            activeAimCursors,
+            null,
+            false,
+            pv.character,
+            remoteOverrides,
+            true
+          );
+          ctx.restore();
+
+          // 2. Viewport Header
+          this.drawViewportHeader(ctx, vp, pv, ghostSnapshot);
+
+        } else if (i === 3 && playerViews.length === 3) {
+          // Q3: 3-Player mode - overview minimap & waiting banner
+          const vp: CanvasViewport = {
+            x: vpX,
+            y: vpY,
+            width: vpW,
+            height: vpH,
+            scale: ppu,
+            offsetX: vpX,
+            offsetY: vpY,
+          };
+          viewports.push(vp);
+          this.renderWaitingQuadrant(arena, vp, allCharacters);
+        }
+      }
+
+      // 4-Quadrant Divider Lines (Cross)
+      ctx.save();
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+      ctx.lineWidth = 2;
+
+      // Vertical line
+      ctx.beginPath();
+      ctx.moveTo(canvasW / 2, 0);
+      ctx.lineTo(canvasW / 2, canvasH);
+      ctx.stroke();
+
+      // Horizontal line
+      ctx.beginPath();
+      ctx.moveTo(0, canvasH / 2);
+      ctx.lineTo(canvasW, canvasH / 2);
+      ctx.stroke();
+
+      // Central glowing cross badge
+      const cBadgeW = 140;
+      const cBadgeH = 22;
+      const cBadgeX = canvasW / 2 - cBadgeW / 2;
+      const cBadgeY = canvasH / 2 - cBadgeH / 2;
+
+      ctx.fillStyle = "rgba(15, 23, 42, 0.95)";
+      ctx.beginPath();
+      ctx.roundRect(cBadgeX, cBadgeY, cBadgeW, cBadgeH, 999);
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.75)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.font = "bold 9px monospace";
+      ctx.fillStyle = "#38bdf8";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("⚡ 4-PLAYER ARENA", canvasW / 2, canvasH / 2);
+      ctx.restore();
     }
-    ctx.restore();
 
     return viewports;
+  }
+
+  private drawViewportHeader(
+    ctx: CanvasRenderingContext2D,
+    vp: CanvasViewport,
+    pv: SplitScreenPlayerView,
+    ghostSnapshot?: GhostSnapshot | null
+  ): void {
+    ctx.save();
+    const badgeW = vp.width - 24;
+    const badgeH = 24;
+    const badgeX = vp.x + 12;
+    const badgeY = vp.y + 6;
+
+    ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+    ctx.beginPath();
+    ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 5);
+    ctx.fill();
+
+    ctx.strokeStyle = `${pv.playerColor}88`;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    const icon = pv.isKeyboard ? "⌨️" : "🎮";
+    ctx.font = "bold 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillStyle = pv.playerColor;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`${icon} P${pv.playerNumber}: ${pv.playerName}`, badgeX + 8, badgeY + badgeH / 2);
+
+    if (ghostSnapshot) {
+      ctx.font = "9px monospace";
+      ctx.fillStyle = "#94a3b8";
+      ctx.textAlign = "right";
+      const latencyStr = `${Math.round(ghostSnapshot.rttMs)}ms`;
+      ctx.fillText(`RTT: ${latencyStr}`, badgeX + badgeW - 8, badgeY + badgeH / 2);
+    }
+    ctx.restore();
+  }
+
+  private renderWaitingQuadrant(
+    arena: Arena,
+    vp: CanvasViewport,
+    allCharacters: Character[]
+  ): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(vp.x, vp.y, vp.width, vp.height);
+    ctx.clip();
+
+    // Dark sleek background
+    ctx.fillStyle = "#070b14";
+    ctx.fillRect(vp.x, vp.y, vp.width, vp.height);
+
+    // Subtle radial gradient in center
+    const cx = vp.x + vp.width / 2;
+    const cy = vp.y + vp.height / 2;
+    const bgGrad = ctx.createRadialGradient(cx, cy, 20, cx, cy, vp.width / 2);
+    bgGrad.addColorStop(0, "rgba(56, 189, 248, 0.08)");
+    bgGrad.addColorStop(1, "rgba(15, 23, 42, 0)");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(vp.x, vp.y, vp.width, vp.height);
+
+    // Minimap in upper area
+    const mapPadding = 16;
+    const mapAvailH = vp.height - 80;
+    const mapAvailW = vp.width - mapPadding * 2;
+    const mapScale = Math.min(mapAvailW / arena.width, mapAvailH / arena.height);
+    const mapW = arena.width * mapScale;
+    const mapH = arena.height * mapScale;
+    const mapX = vp.x + (vp.width - mapW) / 2;
+    const mapY = vp.y + 16;
+
+    // Minimap border & floor
+    ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+    ctx.fillRect(mapX, mapY, mapW, mapH);
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(mapX, mapY, mapW, mapH);
+
+    // Minimap walls
+    ctx.fillStyle = "#334155";
+    for (const w of arena.walls) {
+      ctx.fillRect(mapX + w.x * mapScale, mapY + w.y * mapScale, w.width * mapScale, w.height * mapScale);
+    }
+
+    // Moving player dots on minimap
+    for (const char of allCharacters) {
+      if (char.isDying) continue;
+      const dotX = mapX + char.position.x * mapScale;
+      const dotY = mapY + char.position.y * mapScale;
+      const col = char.playerColor || char.color || "#ffffff";
+
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(dotX, dotY, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // Waiting Card Banner
+    const bannerH = 46;
+    const bannerY = vp.y + vp.height - bannerH - 12;
+    const bannerW = Math.min(vp.width - 32, 380);
+    const bannerX = vp.x + (vp.width - bannerW) / 2;
+
+    ctx.fillStyle = "rgba(15, 23, 42, 0.95)";
+    ctx.beginPath();
+    ctx.roundRect(bannerX, bannerY, bannerW, bannerH, 6);
+    ctx.fill();
+
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.5)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.font = "bold 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillStyle = "#38bdf8";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("👥 PLAYER 4 READY TO JOIN", cx, bannerY + 16);
+
+    ctx.font = "10px monospace";
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillText("Press Space on Keyboard or A on Gamepad", cx, bannerY + 32);
+
+    ctx.restore();
   }
 
   /**
@@ -384,6 +713,7 @@ export class Renderer {
   ): void {
     const ctx = this.ctx;
     const character = localHeroCharacter || characters[0] || null;
+    const visibleCharacters = characters.filter((c) => !c.isDying);
 
     // Helper to evaluate if a character is remote from the perspective of THIS view:
     // In split-screen mode: isolated to localHeroCharacter (other players hidden from this viewport's local HUD)
@@ -392,7 +722,28 @@ export class Renderer {
       if (isSplitScreenViewport) {
         return localHeroCharacter ? char !== localHeroCharacter : false;
       }
-      return Boolean(remoteOverrides && remoteOverrides.has(char.playerId));
+      const isFlaggedRemote = Boolean((char as any).isRemotePlayer) || char.controllerType === "remote";
+      return Boolean(
+        isFlaggedRemote ||
+        (remoteOverrides && (remoteOverrides.has(char.playerId) || (char.serverCharId && remoteOverrides.has(char.serverCharId))))
+      );
+    };
+
+    // Helper to evaluate if a character is an actual network-remote player (NEVER true for local split-screen players)
+    const isNetworkRemote = (char: Character): boolean => {
+      const hasRemotePrefix = Boolean(
+        char.playerId &&
+        (char.playerId.startsWith("remote-") || char.playerId.startsWith("client-") || char.playerId.startsWith("client_"))
+      );
+      const isFlaggedRemote = Boolean((char as any).isRemotePlayer) || char.controllerType === "remote" || hasRemotePrefix;
+      if (isSplitScreenViewport) {
+        return isFlaggedRemote;
+      }
+      const hasOverride = Boolean(
+        remoteOverrides &&
+        (remoteOverrides.has(char.playerId) || (char.serverCharId && remoteOverrides.has(char.serverCharId)))
+      );
+      return Boolean((hasOverride && isFlaggedRemote) || isFlaggedRemote);
     };
 
     // Apply remote player state overrides if present, saving original transforms
@@ -400,7 +751,16 @@ export class Renderer {
     if (remoteOverrides) {
       for (const char of characters) {
         if (localHeroCharacter && char === localHeroCharacter) continue;
-        const ovr = remoteOverrides.get(char.playerId);
+        // Held characters are physically carried by their holder; never snap them back to lagged raw overrides
+        const isHeldChar = Boolean(
+          char.isHeld ||
+          char.heldBy !== null ||
+          characters.some((c) => c.heldObject === char)
+        );
+        if (isHeldChar) continue;
+        const ovr =
+          remoteOverrides.get(char.playerId) ??
+          (char.serverCharId ? remoteOverrides.get(char.serverCharId) : undefined);
         if (ovr) {
           savedTransforms.push({
             char,
@@ -424,7 +784,7 @@ export class Renderer {
       WallRoofPass.drawFloorGrid(ctx, arena, ppu);
 
       // 2. Entities sorting
-      const allRenderables = [...characters, ...objects];
+      const allRenderables = [...visibleCharacters, ...objects];
 
       // Phase 8: Decay visual smoothing offset dampeners smoothly toward zero (0.70x / frame)
       for (const entity of allRenderables) {
@@ -432,13 +792,11 @@ export class Renderer {
       }
 
       allRenderables.sort((a, b) => {
-        // Objects held by a character render ON TOP of that character at all times!
-        if (a.isHeld && a.heldBy === b) return 1;
-        if (b.isHeld && b.heldBy === a) return -1;
-        for (const char of characters) {
-          if (char.heldObject === a && b === char) return 1;
-          if (char.heldObject === b && a === char) return -1;
-        }
+        // Objects held by a character render ON TOP of that character at all times (antisymmetric)!
+        const aHeldByB = (a.isHeld && a.heldBy === b) || visibleCharacters.some((c) => c === b && c.heldObject === a);
+        const bHeldByA = (b.isHeld && b.heldBy === a) || visibleCharacters.some((c) => c === a && c.heldObject === b);
+        if (aHeldByB && !bHeldByA) return 1;
+        if (bHeldByA && !aHeldByB) return -1;
 
         // Primary: Objects at higher virtual position (height z) ALWAYS render on top
         if (Math.abs(a.position.z - b.position.z) > 0.001) {
@@ -457,11 +815,19 @@ export class Renderer {
       // 2. Ground Shadows & Hazard Auras (Rendered BELOW wall squares and entities)
       // Only the shadow fill is covered!
       for (const entity of allRenderables) {
+        const isHeld = Boolean(
+          entity.isHeld ||
+          entity.heldBy !== null ||
+          ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
+          visibleCharacters.some((c) => c.heldObject === entity)
+        );
+        if (isHeld) continue;
+
         // Draw Damage Aura zone on the floor if equipped
         if (entity.damageAuraModule && entity.damageAuraModule.enabled) {
           HudOverlayPass.drawDamageAura(ctx, entity, ppu);
         }
-        const effPos = this.getEffectiveObjectPosition(entity, arena, characters);
+        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
         ShadowPass.drawObjectGroundShadowFill(ctx, entity, arena, ppu, effPos, this.viewSettings);
       }
 
@@ -475,27 +841,49 @@ export class Renderer {
 
       // Split entities into ground layer (< wallHeight) and elevated layer (>= wallHeight).
       const groundRenderables = allRenderables.filter(e => {
-        const eff = this.getEffectiveObjectPosition(e, arena, characters);
+        const eff = this.getEffectiveObjectPosition(e, arena, visibleCharacters);
         return eff.z < arena.wallHeight - 0.05;
       });
       const elevatedRenderables = allRenderables.filter(e => {
-        const eff = this.getEffectiveObjectPosition(e, arena, characters);
+        const eff = this.getEffectiveObjectPosition(e, arena, visibleCharacters);
         return eff.z >= arena.wallHeight - 0.05;
       });
+
+      // 3c. Ground-Level Laser Blasts (Rendered BEFORE ground entities so objects at the same position render above the laser!)
+      for (const char of visibleCharacters) {
+        if (char.laserModule && (char.laserModule.isAiming || char.laserModule.isFiring)) {
+          // Aiming guide line is private to the aiming client; other clients must not see it
+          if (!char.laserModule.isFiring && isRemoteForThisView(char)) continue;
+          const isElevated = char.position.z >= arena.wallHeight - 0.05;
+          if (!isElevated) {
+            this.laserRenderer.drawLaser(char, ppu, arena, this.viewSettings);
+          }
+        }
+      }
+
+      // 3d. Ground-Level Melee Punch Strike Effects (Rendered BEFORE ground entities so characters and objects render above the punch visual)
+      for (const char of visibleCharacters) {
+        if (char.meleeModule) {
+          const isElevated = char.position.z >= arena.wallHeight - 0.05;
+          if (!isElevated) {
+            this.drawMeleeEffect(char, ppu, arena);
+          }
+        }
+      }
 
       // 4. Ground Entities (z < wallHeight)
       // Rendered before wall tops so top of wall renders OVER ground objects!
       for (const entity of groundRenderables) {
-        const effPos = this.getEffectiveObjectPosition(entity, arena, characters);
+        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
         if (entity instanceof Character) {
           EntityPass.drawCharacter(
-            ctx, entity, characters, ppu, arena, this.viewSettings, effPos,
+            ctx, entity, visibleCharacters, ppu, arena, this.viewSettings, effPos,
             Renderer.getAltitudeScale, Renderer.isEntityOnLayer2,
             targetGrabEntities, localHeroCharacter, isSplitScreenViewport, remoteOverrides
           );
         } else {
           EntityPass.drawFreebodyObject(
-            ctx, entity, characters, ppu, targetGrabEntities, arena, this.viewSettings, effPos,
+            ctx, entity, visibleCharacters, ppu, targetGrabEntities, arena, this.viewSettings, effPos,
             Renderer.getAltitudeScale, Renderer.isEntityOnLayer2,
             localHeroCharacter, isSplitScreenViewport, remoteOverrides
           );
@@ -503,38 +891,142 @@ export class Renderer {
       }
 
       // 5. Top of Walls (squares representing the tops - renders OVER ground objects and ground shadows!)
-      WallRoofPass.drawWallTops(ctx, arena, ppu, allRenderables, this.viewSettings, (obj) =>
-        this.getEffectiveObjectPosition(obj, arena, characters)
+      const activeAimTargets: { x: number; y: number; z?: number }[] = [];
+      for (const char of visibleCharacters) {
+        if (isRemoteForThisView(char)) continue;
+
+        const isHoldingGun = Boolean(
+          char.heldObject?.gunModule &&
+          char.heldObject.gunModule.enabled &&
+          !(char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing)
+        );
+        if (char.activeTrajectory?.landPoint && !isHoldingGun) {
+          activeAimTargets.push({
+            x: char.activeTrajectory.landPoint.x,
+            y: char.activeTrajectory.landPoint.y,
+            z: char.activeTrajectory.landPoint.z ?? char.activeTrajectory.targetSurfaceHeight ?? 0,
+          });
+        }
+
+        if (char.laserModule && (char.laserModule.isAiming || char.laserModule.isFiring)) {
+          if (char.laserModule.currentEndpoint) {
+            activeAimTargets.push({
+              x: char.laserModule.currentEndpoint.x,
+              y: char.laserModule.currentEndpoint.y,
+              z: char.laserModule.currentEndpoint.z,
+            });
+          }
+        }
+      }
+
+      if (Array.isArray(activeAimCursorsOrIsGamepad)) {
+        for (const cursor of activeAimCursorsOrIsGamepad) {
+          if (cursor.character && (isRemoteForThisView(cursor.character) || cursor.character.isDying)) continue;
+          activeAimTargets.push({ x: cursor.x, y: cursor.y, z: 0 });
+        }
+      }
+
+      WallRoofPass.drawWallTops(
+        ctx,
+        arena,
+        ppu,
+        allRenderables,
+        this.viewSettings,
+        (obj) => this.getEffectiveObjectPosition(obj, arena, visibleCharacters),
+        activeAimTargets
       );
 
       // 6. Wall-Top Shadows (for entities hovering above walls - rendered on wall tops BEFORE elevated entities)
       for (const entity of allRenderables) {
-        const effPos = this.getEffectiveObjectPosition(entity, arena, characters);
+        const isHeld = Boolean(
+          entity.isHeld ||
+          entity.heldBy !== null ||
+          ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
+          visibleCharacters.some((c) => c.heldObject === entity)
+        );
+        if (isHeld) continue;
+
+        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
         ShadowPass.drawObjectWallTopShadowFill(ctx, entity, arena, ppu, effPos, this.viewSettings);
+      }
+
+      // 6b. Elevated Laser Blasts (Rendered AFTER wall tops, but BEFORE elevated entities so elevated objects render above the laser!)
+      for (const char of visibleCharacters) {
+        if (char.laserModule && (char.laserModule.isAiming || char.laserModule.isFiring)) {
+          // Aiming guide line is private to the aiming client; other clients must not see it
+          if (!char.laserModule.isFiring && isRemoteForThisView(char)) continue;
+          const isElevated = char.position.z >= arena.wallHeight - 0.05;
+          if (isElevated) {
+            this.laserRenderer.drawLaser(char, ppu, arena, this.viewSettings);
+          }
+        }
+      }
+
+      // 6c. Elevated Melee Punch Strike Effects (Rendered AFTER wall tops, but BEFORE elevated entities)
+      for (const char of visibleCharacters) {
+        if (char.meleeModule) {
+          const isElevated = char.position.z >= arena.wallHeight - 0.05;
+          if (isElevated) {
+            this.drawMeleeEffect(char, ppu, arena);
+          }
+        }
       }
 
       // 7. Elevated Entities (z >= wallHeight)
       // Standing on the wall roof or flying in the air above walls (renders ON TOP of wall shadows)
       for (const entity of elevatedRenderables) {
-        const effPos = this.getEffectiveObjectPosition(entity, arena, characters);
+        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
         if (entity instanceof Character) {
           EntityPass.drawCharacter(
-            ctx, entity, characters, ppu, arena, this.viewSettings, effPos,
+            ctx, entity, visibleCharacters, ppu, arena, this.viewSettings, effPos,
             Renderer.getAltitudeScale, Renderer.isEntityOnLayer2,
             targetGrabEntities, localHeroCharacter, isSplitScreenViewport, remoteOverrides
           );
         } else {
           EntityPass.drawFreebodyObject(
-            ctx, entity, characters, ppu, targetGrabEntities, arena, this.viewSettings, effPos,
+            ctx, entity, visibleCharacters, ppu, targetGrabEntities, arena, this.viewSettings, effPos,
             Renderer.getAltitudeScale, Renderer.isEntityOnLayer2,
             localHeroCharacter, isSplitScreenViewport, remoteOverrides
           );
         }
       }
 
+      // 7b. Active Grapple & Telekinesis Tethers (Renders ON TOP of all ground and elevated entity sprites!)
+      EntityPass.drawGrappleTethers(
+        ctx,
+        visibleCharacters,
+        ppu,
+        this.viewSettings,
+        (obj) => this.getEffectiveObjectPosition(obj, arena, visibleCharacters)
+      );
+      EntityPass.drawTelekinesisTethers(
+        ctx,
+        visibleCharacters,
+        ppu,
+        this.viewSettings,
+        (obj) => this.getEffectiveObjectPosition(obj, arena, visibleCharacters),
+        arena
+      );
+      EntityPass.drawTelepunchWaves(
+        ctx,
+        visibleCharacters,
+        ppu,
+        this.viewSettings,
+        (obj) => this.getEffectiveObjectPosition(obj, arena, visibleCharacters),
+        arena
+      );
+
       // 8. Collider Position Outlines (Renders ON TOP OF EVERYTHING - only the shadow fill is covered!)
       for (const entity of allRenderables) {
-        const effPos = this.getEffectiveObjectPosition(entity, arena, characters);
+        const isHeld = Boolean(
+          entity.isHeld ||
+          entity.heldBy !== null ||
+          ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
+          visibleCharacters.some((c) => c.heldObject === entity)
+        );
+        if (isHeld) continue;
+
+        const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
         ShadowPass.drawObjectColliderPositionOutline(
           ctx, entity, arena, ppu, effPos, this.viewSettings, Renderer.getAltitudeScale
         );
@@ -543,18 +1035,47 @@ export class Renderer {
       // 9. Vertical connector lines for elevated entities (renders OVER objects and character!)
       if (useHover) {
         for (const entity of allRenderables) {
-          const effPos = this.getEffectiveObjectPosition(entity, arena, characters);
+          const isHeld = Boolean(
+            entity.isHeld ||
+            entity.heldBy !== null ||
+            ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
+            visibleCharacters.some((c) => c.heldObject === entity)
+          );
+          if (isHeld) continue;
+
+          const effPos = this.getEffectiveObjectPosition(entity, arena, visibleCharacters);
           ShadowPass.drawVerticalConnectorLine(ctx, entity, arena, ppu, effPos, this.viewSettings);
         }
       }
 
+      // 9b. Render active ballistic bullet projectiles and vapor streaks
+      BulletManager.getInstance().render(ctx, ppu, arena, this.viewSettings);
+
       // 10. Trajectory Lines and Aim Cursors
       // First: render active trajectories for any character holding an object
-      for (const char of characters) {
+      for (const char of visibleCharacters) {
         // Do NOT show throw trajectory and destination marker to a remote client / other screen
         if (isRemoteForThisView(char)) continue;
 
-        if (char.activeTrajectory) {
+        const isLaserMode = Boolean(
+          char.isLaserAiming ||
+          char.isLaserFiring ||
+          (char.laserModule && (char.laserModule.isAiming || char.laserModule.isFiring))
+        );
+        const isHoldingGun = Boolean(
+          (char.heldObject?.gunModule && char.heldObject.gunModule.enabled) ||
+          (char.telekineticTarget?.gunModule && char.telekineticTarget.gunModule.enabled && char.isTelekineticObjectControl)
+        );
+        const isThrowOverride = isHoldingGun && Boolean(
+          char.isChargingThrow ||
+          char.isAimingWallClear ||
+          char.isHoldingThrowRelease ||
+          char.isTriggerPullThrowing ||
+          char.isVomitAiming ||
+          (char as any).isChargingVomit ||
+          (char as any).isHoldingVomitRelease
+        );
+        if (char.activeTrajectory && !isLaserMode && (!isHoldingGun || isThrowOverride)) {
           // Is this character's cursor currently unhidden and visible?
           const cursor = Array.isArray(activeAimCursorsOrIsGamepad)
             ? activeAimCursorsOrIsGamepad.find((c) => c.character === char)
@@ -568,22 +1089,115 @@ export class Renderer {
       if (Array.isArray(activeAimCursorsOrIsGamepad)) {
         for (const cursor of activeAimCursorsOrIsGamepad) {
           const cChar = cursor.character;
-          if (isRemoteForThisView(cChar)) continue;
+          if (isRemoteForThisView(cChar) || cChar.isDying) continue;
 
           const cursorX = cursor.x * ppu;
           const cursorY = cursor.y * ppu;
 
-          // Draw precision aim reticle if character is not holding an object (when holding, drawTrajectory already drew it with cursorTarget)
-          if (!cChar.activeTrajectory) {
-            this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, cursor.color);
+          const isCursorHoldingGun = Boolean(
+            (cChar.heldObject?.gunModule && cChar.heldObject.gunModule.enabled) ||
+            (cChar.telekineticTarget?.gunModule && cChar.telekineticTarget.gunModule.enabled && cChar.isTelekineticObjectControl)
+          );
+          const isCursorThrowOverride = isCursorHoldingGun && Boolean(
+            cChar.isChargingThrow ||
+            cChar.isAimingWallClear ||
+            cChar.isHoldingThrowRelease ||
+            cChar.isTriggerPullThrowing ||
+            cChar.isVomitAiming ||
+            (cChar as any).isChargingVomit ||
+            (cChar as any).isHoldingVomitRelease
+          );
+
+          const isCursorLaserMode = Boolean(
+            cChar.isLaserAiming ||
+            cChar.isLaserFiring ||
+            (cChar.laserModule && (cChar.laserModule.isAiming || cChar.laserModule.isFiring))
+          );
+
+          // Draw gun ballistic bullet arc from hypothetical facing muzzle to predicted ground/wall/entity hit
+          if (isCursorHoldingGun && !isCursorThrowOverride && !isCursorLaserMode) {
+            const activeGunObj =
+              (cChar.heldObject?.gunModule && cChar.heldObject.gunModule.enabled ? cChar.heldObject : null) ||
+              (cChar.telekineticTarget?.gunModule && cChar.telekineticTarget.gunModule.enabled && cChar.isTelekineticObjectControl
+                ? cChar.telekineticTarget
+                : null);
+            const isCancelZoneNow = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
+            if (activeGunObj?.gunModule && !(activeGunObj === cChar.telekineticTarget && isCancelZoneNow)) {
+              const gunTraj = BulletManager.getInstance().calculateBulletTrajectory(
+                cChar,
+                activeGunObj.gunModule,
+                { x: cursor.x, y: cursor.y },
+                arena,
+                activeGunObj
+              );
+              this.trajectoryRenderer.drawGunTrajectory(
+                gunTraj,
+                ppu,
+                this.viewSettings,
+                activeGunObj.gunModule.bulletColor || cursor.color
+              );
+            }
+          }
+
+          // Draw precision aim reticle if character is not throwing an object (when holding gun, show clean reticle)
+          if (!cChar.activeTrajectory || (isCursorHoldingGun && !isCursorThrowOverride)) {
+            const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
+            const reticleColor = isCancelZone ? "#ef4444" : cursor.color;
+            const cursorAimMode = cursor.aimMode ?? ((cChar as any).effectiveAimInputMode === "rawVector" && cursor.isGamepad ? "rawVector" : "cursor");
+            if (cursorAimMode === "rawVector") {
+              const originEnt = (
+                cChar.telekineticTarget &&
+                cChar.isTelekineticObjectControl &&
+                !cChar.heldObject &&
+                !cChar.grappledTarget
+              ) ? cChar.telekineticTarget : cChar;
+              const hoverScale = (this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both")
+                ? this.viewSettings.visualAltitudeScale : 0;
+              const originScreenX = originEnt.position.x * ppu;
+              const originScreenY = (originEnt.position.y - (originEnt.position.z ?? 0) * hoverScale) * ppu;
+              const originPad = Math.max(14, (originEnt.colliderRadius || 0.35) * ppu + 6);
+              this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "rawVector", originScreenX, originScreenY, originPad);
+            } else {
+              this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "cursor");
+            }
+          }
+
+          if (cursor.boostVisual) {
+            this.trajectoryRenderer.drawCursorBoostCircle(
+              cursorX,
+              cursorY,
+              cursor.boostVisual.stickX,
+              cursor.boostVisual.stickY,
+              cursor.boostVisual.threshold,
+              cursor.boostVisual.isBoosted,
+              cursor.color
+            );
           }
         }
       } else {
         // Legacy singleplayer fallback
         const isUsingGamepad = activeAimCursorsOrIsGamepad;
-        if (character && !isRemoteForThisView(character)) {
+        if (character && !character.isDying && !isRemoteForThisView(character)) {
           const activeAimCursor = character.aimTarget || (isUsingGamepad ? legacyGamepadAimPos : null);
-          if (character.activeTrajectory) {
+          const isCharLaserMode = Boolean(
+            character.isLaserAiming ||
+            character.isLaserFiring ||
+            (character.laserModule && (character.laserModule.isAiming || character.laserModule.isFiring))
+          );
+          const isCharHoldingGun = Boolean(
+            character.heldObject?.gunModule &&
+            character.heldObject.gunModule.enabled
+          );
+          const isCharThrowOverride = isCharHoldingGun && Boolean(
+            character.isChargingThrow ||
+            character.isAimingWallClear ||
+            character.isHoldingThrowRelease ||
+            character.isTriggerPullThrowing ||
+            character.isVomitAiming ||
+            (character as any).isChargingVomit ||
+            (character as any).isHoldingVomitRelease
+          );
+          if (character.activeTrajectory && !isCharLaserMode && (!isCharHoldingGun || isCharThrowOverride)) {
             this.trajectoryRenderer.drawTrajectory(character.activeTrajectory, ppu, arena, this.viewSettings, activeAimCursor, character);
           } else if (isUsingGamepad && activeAimCursor) {
             this.trajectoryRenderer.drawAimReticle(activeAimCursor.x * ppu, activeAimCursor.y * ppu, character.playerColor);
@@ -607,20 +1221,22 @@ export class Renderer {
       }
 
       // 12. Player Name Tags & Overhead Health Bars — drawn LAST so they are always above walls, entities, and everything else
-      for (const char of characters) {
-        const isRemote = isRemoteForThisView(char);
-        HudOverlayPass.drawCharacterNameTag(ctx, char, arena, ppu, this.viewSettings, Renderer.getAltitudeScale, isRemote);
+      for (const char of visibleCharacters) {
+        const isRemote = isNetworkRemote(char);
+        const effPos = this.getEffectiveObjectPosition(char, arena, visibleCharacters);
+        HudOverlayPass.drawCharacterNameTag(ctx, char, arena, ppu, this.viewSettings, Renderer.getAltitudeScale, isRemote, effPos);
       }
 
       // Overhead Health Bars for any non-character objects with a HealthModule
       for (const obj of objects) {
         if (obj.healthModule && obj.healthModule.enabled) {
+          const effPos = this.getEffectiveObjectPosition(obj, arena, visibleCharacters);
           const hoverScale = (this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both")
             ? this.viewSettings.visualAltitudeScale : 0;
           const altitudeScale = (this.viewSettings.verticalVisuals === "bigger" || this.viewSettings.verticalVisuals === "both")
-            ? Renderer.getAltitudeScale(obj.position.z, arena.wallHeight) : 1.0;
-          const px = obj.position.x * ppu;
-          const py = (obj.position.y - obj.position.z * hoverScale) * ppu;
+            ? Renderer.getAltitudeScale(effPos.z, arena.wallHeight) : 1.0;
+          const px = effPos.x * ppu;
+          const py = (effPos.y - effPos.z * hoverScale) * ppu;
           const r = (obj.hasCollider ? obj.colliderRadius : (obj.colliderModule?.radius ?? 0.32)) * ppu * altitudeScale;
           HudOverlayPass.drawHealthBar(ctx, obj, arena, ppu, hoverScale, altitudeScale, r, px, py);
         }
@@ -1524,5 +2140,97 @@ export class Renderer {
    */
   public drawAimReticle(screenX: number, screenY: number, color = "#ffffff", isLocked = false): void {
     this.trajectoryRenderer.drawAimReticle(screenX, screenY, color, isLocked);
+  }
+
+  /**
+   * Renders the dynamic directional shockwave rectangle and impact crescent of an active melee attack.
+   */
+  public drawMeleeEffect(char: Character, ppu: number, arena: Arena, now = performance.now()): void {
+    if (!char.meleeModule) return;
+    const punchTime = char.meleeModule.lastVisualPunchTime;
+    if (!punchTime || punchTime <= 0) return;
+
+    const elapsed = now - punchTime;
+    const duration = 240;
+    // Guard against future timestamps, negative elapsed times, or expired animations
+    if (elapsed < 0 || elapsed > duration) return;
+
+    const progress = Math.max(0, Math.min(1.0, elapsed / duration)); // Clamped strictly to [0, 1]
+    const alpha = Math.max(0, Math.min(1.0, 1.0 - Math.pow(progress, 2.0)));
+
+    const reach = Math.max(0.2, char.meleeModule.lastVisualPunchReach || 1.2);
+    const width = Math.max(0.2, char.meleeModule.lastVisualPunchWidth || 0.8);
+    const dir = char.meleeModule.lastVisualPunchDir || { x: 1, y: 0 };
+    const dirMag = Math.hypot(dir.x, dir.y);
+    const normDirX = dirMag > 0.001 ? dir.x / dirMag : 1;
+    const normDirY = dirMag > 0.001 ? dir.y / dirMag : 0;
+
+    // Visual altitude projection
+    const originX = char.position.x * ppu;
+    const originY = (char.position.y - char.position.z * (arena.visualAltitudeScale ?? 0.5)) * ppu;
+
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(originX, originY);
+    ctx.rotate(Math.atan2(normDirY, normDirX));
+
+    const reachPx = reach * ppu * (0.7 + 0.3 * progress);
+    const halfWidthPx = (width * 0.5) * ppu;
+
+    const startX = Math.max(0, 0.10 * ppu);
+    // Semicircle center is located so that its outer tip reaches reachPx
+    const arcCenterX = Math.max(startX, reachPx - halfWidthPx);
+    const frontTipX = arcCenterX + halfWidthPx;
+
+    const baseColor = char.playerColor || char.color || "#ef4444";
+    const parseRgba = (colorStr: string, a: number): string => {
+      if (colorStr.startsWith("#")) {
+        const h = colorStr.slice(1);
+        let r = 239, g = 68, b = 68;
+        if (h.length === 3 || h.length === 4) {
+          r = parseInt(h[0] + h[0], 16);
+          g = parseInt(h[1] + h[1], 16);
+          b = parseInt(h[2] + h[2], 16);
+        } else if (h.length >= 6) {
+          r = parseInt(h.substring(0, 2), 16);
+          g = parseInt(h.substring(2, 4), 16);
+          b = parseInt(h.substring(4, 6), 16);
+        }
+        return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
+      }
+      if (colorStr.startsWith("rgb")) {
+        const digits = colorStr.match(/[\d.]+/g);
+        if (digits && digits.length >= 3) {
+          return `rgba(${digits[0]}, ${digits[1]}, ${digits[2]}, ${a.toFixed(3)})`;
+        }
+      }
+      return colorStr;
+    };
+
+    // Half-capsule gradient: reaches zero opacity at the back (startX) so no sharp flat edges show,
+    // then rapidly ramps up so it is vividly high opacity across close-range and medium-range targets
+    const grad = ctx.createLinearGradient(startX, 0, frontTipX, 0);
+    grad.addColorStop(0.0, parseRgba(baseColor, 0.0));
+    grad.addColorStop(0.08, parseRgba(baseColor, 0.50));
+    grad.addColorStop(0.20, parseRgba(baseColor, 0.90));
+    grad.addColorStop(0.50, parseRgba(baseColor, 0.96));
+    grad.addColorStop(0.85, parseRgba(baseColor, 0.98));
+    grad.addColorStop(1.0, parseRgba(baseColor, 1.0));
+
+    // Feathered outer aura prevents any harsh razor edges along the perimeter
+    ctx.shadowColor = parseRgba(baseColor, alpha * 0.7);
+    ctx.shadowBlur = Math.max(3, 8 * (ppu / 32));
+
+    ctx.fillStyle = grad;
+    ctx.globalAlpha = Math.max(0, Math.min(1.0, alpha));
+    ctx.beginPath();
+    ctx.moveTo(startX, -halfWidthPx);
+    ctx.lineTo(arcCenterX, -halfWidthPx);
+    ctx.arc(arcCenterX, 0, halfWidthPx, -Math.PI * 0.5, Math.PI * 0.5, false);
+    ctx.lineTo(startX, halfWidthPx);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
   }
 }

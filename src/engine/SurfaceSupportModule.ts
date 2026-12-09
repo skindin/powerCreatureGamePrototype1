@@ -31,8 +31,16 @@ export class SurfaceSupportModule {
     }
 
     const char = entity.isCharacter ? (entity as any) : null;
+    if (entity.verticalVelocity > 0.1 || entity.position.z > arena.wallHeight + 0.02) {
+      entity.isDismountFreefall = false;
+      if (char?.climbingModule) {
+        char.climbingModule.isDismountFreefall = false;
+      }
+    }
+
     const isDismountFalling = Boolean(
-      char?.climbingModule?.isDismountFreefall || char?.climbingModule?.climbSuppressedUntilRePress
+      entity.isDismountFreefall ||
+      char?.climbingModule?.isDismountFreefall
     );
 
     if (isDismountFalling) {
@@ -40,9 +48,11 @@ export class SurfaceSupportModule {
       return { surfaceHeight: 0, standingWall: null };
     }
 
+    const supportRadius = entity.colliderRadius;
+
     if (!entity.isCharacter) {
       // Freebody object: supported if and only if its collider overlaps an active wall in arena
-      const supportingWall = arena.getSupportingWall(entity.position.x, entity.position.y, entity.colliderRadius);
+      const supportingWall = arena.getSupportingWall(entity.position.x, entity.position.y, supportRadius);
       if (supportingWall) {
         return { surfaceHeight: supportingWall.wallHeight, standingWall: supportingWall };
       }
@@ -53,7 +63,6 @@ export class SurfaceSupportModule {
       // Character standing on wall top:
       // Check if entity.standingWall still exists in arena (was not deleted)
       const wallStillExists = arena.walls.find((w) => w.id === entity.standingWall!.id);
-      const supportRadius = entity.colliderRadius;
       const touchesCurrent = wallStillExists
         ? arena.testWallOverlap(entity.position.x, entity.position.y, supportRadius, wallStillExists)
         : false;
@@ -88,19 +97,22 @@ export class SurfaceSupportModule {
       }
 
       // Left the contiguous platform or all supporting walls were deleted: fall into gap!
+      entity.isDismountFreefall = true;
       if (char?.climbingModule) {
         char.climbingModule.isDismountFreefall = true;
       }
       return { surfaceHeight: 0, standingWall: null };
     }
 
-    // standingWall not set yet: acquire if resting at wall height and not climbing
+    // standingWall not set yet: acquire if at/above wall height or resting/falling at wall height and not climbing
     if (
+      !isDismountFalling &&
       !entity.isClimbing &&
-      entity.verticalVelocity <= 0.5 &&
-      (entity.position.z >= arena.wallHeight - 0.05 || (entity.supportingSurfaceHeight ?? 0) >= arena.wallHeight - 0.05)
+      (entity.position.z >= arena.wallHeight ||
+        (entity.verticalVelocity <= 0.5 &&
+          (entity.position.z >= arena.wallHeight - 0.05 || (entity.supportingSurfaceHeight ?? 0) >= arena.wallHeight - 0.05)))
     ) {
-      const wall = arena.getSupportingWall(entity.position.x, entity.position.y, entity.colliderRadius);
+      const wall = arena.getSupportingWall(entity.position.x, entity.position.y, supportRadius);
       if (wall) {
         return { surfaceHeight: wall.wallHeight, standingWall: wall };
       }

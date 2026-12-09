@@ -1,6 +1,7 @@
 import { Arena, Wall } from "../Arena.js";
 import { GameObject } from "../GameObject.js";
 import { SweptMath } from "./SweptMath.js";
+import { getCanonicalEntityId, recordHostileImpulse, resolveEntityOwnerId } from "../KillAttribution.js";
 
 export type CollisionMode = "dynamic" | "discrete" | "continuous" | "naive";
 
@@ -46,9 +47,26 @@ export class CollisionResolver {
         const a = entities[i];
         const b = entities[j];
 
-        // Skip if held or actively dragged in edit mode
-        if (a.isHeld || b.isHeld || a === draggedEntity || b === draggedEntity) continue;
+        // Skip if held, dying, or actively dragged in edit mode
+        if (a.isHeld || b.isHeld || (a as any).isDying || (b as any).isDying || a === draggedEntity || b === draggedEntity) continue;
         if (!a.hasCollider || !b.hasCollider) continue;
+
+        const aSwapIgnore = ((a as any)._swapIgnoreUntilMs ?? 0) > now &&
+          ((a as any)._swapIgnoreTargetId === b.id || (a as any)._swapIgnorePartnerId === b.id || (a as any)._swapIgnoreCharId === b.id);
+        const bSwapIgnore = ((b as any)._swapIgnoreUntilMs ?? 0) > now &&
+          ((b as any)._swapIgnoreTargetId === a.id || (b as any)._swapIgnorePartnerId === a.id || (b as any)._swapIgnoreCharId === a.id);
+        if (aSwapIgnore || bSwapIgnore) continue;
+
+        // Skip self-collision between a thrower and their own departing in-flight projectile
+        if ((a.isInFlight && a.lastThrower === b) || (b.isInFlight && b.lastThrower === a)) {
+          const sepDx = b.position.x - a.position.x;
+          const sepDy = b.position.y - a.position.y;
+          const sepRelVx = b.velocity.x - a.velocity.x;
+          const sepRelVy = b.velocity.y - a.velocity.y;
+          if (sepRelVx * sepDx + sepRelVy * sepDy >= -0.05) {
+            continue;
+          }
+        }
 
         // Phase 3 Optimization: If both bodies are asleep, they cannot collide with each other
         if (a.isSleeping && b.isSleeping) continue;
@@ -194,6 +212,11 @@ export class CollisionResolver {
     // Combined restitution: Character-on-character contact is purely inelastic (restitution = 0)
     // to prevent artificial elastic bouncing or slingshotting during walking/pushing
     const isCharCharContact = a.isCharacter && b.isCharacter;
+    if (isCharCharContact || velAlongNormal < 0 || closingVertSpeed > 0.05) {
+      const nowContact = performance.now();
+      a.lastCollisionTime = nowContact;
+      b.lastCollisionTime = nowContact;
+    }
     const bounceA = a.hasBounce && a.bounceMod !== null ? a.bounceMod : 0;
     const bounceB = b.hasBounce && b.bounceMod !== null ? b.bounceMod : 0;
     const restitution = isCharCharContact ? 0 : Math.max(bounceA, bounceB);
@@ -364,7 +387,7 @@ export class CollisionResolver {
     }
 
     const { tHitFraction: alpha, cx, cy, normX, normY } = wallHit;
-    const bRestitution = entity.isCharacter ? 0 : (entity.hasBounce && entity.bounceMod !== null ? entity.bounceMod : 0);
+    const bRestitution = entity.hasBounce && entity.bounceMod !== null ? entity.bounceMod : (entity.isCharacter ? 0.2 : 0);
 
     if (mode === "naive") {
       // Legacy push-out
@@ -402,12 +425,19 @@ export class CollisionResolver {
 
     if (vn < 0) {
       const impactSpeed = Math.abs(vn);
-      const absFrac = Math.max(0, 1.0 - Math.min(1.0, bRestitution));
-      const shock = impactSpeed * 60 * absFrac;
+      // Plasticity fraction: bouncier entity absorbs far less injury (elastic rebound vs plastic damage: 1 - e^2)
+      const absFrac = Math.max(0, 1.0 - Math.min(1.0, bRestitution * bRestitution));
+      const isThreat = Boolean((entity.isUnderKnockback || entity.isInFlight) && !(entity as any).grappledBy && impactSpeed > 2.5);
+      const kSelf = isThreat
+        ? 1.0
+        : (entity.damageSolverModule ? Math.max(0, Math.min(1.0, entity.damageSolverModule.getSelfImpactWeight(entity.properties))) : 0.0);
+      const threatRatio = CollisionResolver.calculateThreatRatio(impactSpeed, 0, kSelf, 0, isThreat, false);
+      const effectiveSpeed = impactSpeed * threatRatio;
+      const shock = effectiveSpeed * 60 * absFrac;
       if (shock > 0.01) {
         entity.dispatchImpact({
           absorbedShock: shock,
-          impactSpeed,
+          impactSpeed: effectiveSpeed,
           otherEntity: null,
           normalX: normX,
           normalY: normY,
@@ -416,6 +446,35 @@ export class CollisionResolver {
     }
 
     return true;
+  }
+
+  /**
+   * Calculates the threat ratio [0.0, 1.0] for an entity in a collision.
+   *
+   * uSelf: this entity's forward velocity towards the other entity along normal.
+   * uOther: the other entity's forward velocity towards this entity along normal.
+   * kSelf: this entity's voluntary multiplier (0.0 = arcade self-damage immunity, 1.0 = Newtonian).
+   * kOther: the other entity's threat multiplier (0.0 = voluntary bump, 1.0 = active projectile / knockback).
+   * isThreatSelf / isThreatOther: whether each entity is an active physical threat (in flight or under knockback).
+   *
+   * Symmetrical guarantee:
+   * If Character A voluntarily walks into resting Character B with kSelfA = 0, both A and B experience threatRatio = 0.
+   * If kSelfA is decreased or removed due to gamification, the threat delivered to B scales down by that exact same proportion.
+   */
+  public static calculateThreatRatio(
+    uSelf: number,
+    uOther: number,
+    kSelf: number,
+    kOther: number,
+    isThreatSelf: boolean = false,
+    isThreatOther: boolean = false
+  ): number {
+    const totalClosing = uSelf + uOther;
+    if (totalClosing <= 0.0001) return 0.0;
+    const effectiveThreatFromOther = isThreatOther ? uOther : (uOther * kOther);
+    const effectiveSelfRecoil = isThreatSelf ? uSelf : (uSelf * kSelf);
+    const effectiveSpeed = effectiveThreatFromOther + effectiveSelfRecoil;
+    return Math.max(0, Math.min(1.0, effectiveSpeed / totalClosing));
   }
 
   /**
@@ -434,6 +493,12 @@ export class CollisionResolver {
   ): void {
     const isClosingIn2D = velAlongNormal < 0;
     const impactSpeed = customImpactSpeed !== undefined ? customImpactSpeed : (isClosingIn2D ? Math.abs(velAlongNormal) : 0);
+
+    // Pre-impulse velocity components along normal (norm points from A toward B)
+    const vAn0 = a.isImmovable ? 0 : (a.velocity.x * normX + a.velocity.y * normY);
+    const vBn0 = b.isImmovable ? 0 : (b.velocity.x * normX + b.velocity.y * normY);
+    const vzA0 = (!a.isImmovable && a.hasVerticalVelocity) ? a.verticalVelocity : 0;
+    const vzB0 = (!b.isImmovable && b.hasVerticalVelocity) ? b.verticalVelocity : 0;
 
     // Only apply impulse if closing towards each other in 2D or 3D
     if (!isClosingIn2D && impactSpeed <= 0.05) return;
@@ -513,7 +578,10 @@ export class CollisionResolver {
         b.velocity.y += normalImpulse * invMassB * normY;
 
         // Tangential relative velocity (perpendicular to normal)
-        const isCharCharContact = a.isCharacter && b.isCharacter;
+        const nowContact = performance.now();
+    a.lastCollisionTime = nowContact;
+    b.lastCollisionTime = nowContact;
+    const isCharCharContact = a.isCharacter && b.isCharacter;
         const tangX = -normY;
         const tangY = normX;
         const relVx = b.velocity.x - a.velocity.x;
@@ -551,15 +619,19 @@ export class CollisionResolver {
     // Physical Impact Shock Calculation:
     // Change in velocity along normal for each body:
     // deltaVa = effectiveImpactSpeed * invMassA / invMassSum
-    // Deceleration shock = deltaV / dt (scaled to 1 frame @ 60Hz: deltaV * 60)
-    // Elastic cushioning: absorbedFraction = (1 - bounceMod)
+    // Deceleration shock based on Plastic Energy Dissipation:
+    // Injury is caused by plasticity (permanent deformation / tissue trauma), whereas bounce implies elasticity.
+    // The bouncier an entity is (higher restitution e), the less plastic damage it sustains: absFrac = (1 - e^2).
     const relSpeed = impactSpeed;
-    const bModA = a.hasBounce && a.bounceMod !== null ? a.bounceMod : 0;
-    const bModB = b.hasBounce && b.bounceMod !== null ? b.bounceMod : 0;
-    const absFracA = Math.max(0, 1.0 - Math.min(1.0, bModA));
-    const absFracB = Math.max(0, 1.0 - Math.min(1.0, bModB));
+    const bModA = a.hasBounce && a.bounceMod !== null ? a.bounceMod : (a.isCharacter ? 0.2 : 0);
+    const bModB = b.hasBounce && b.bounceMod !== null ? b.bounceMod : (b.isCharacter ? 0.2 : 0);
+    const absFracA = Math.max(0, 1.0 - Math.min(1.0, bModA * bModA));
+    const absFracB = Math.max(0, 1.0 - Math.min(1.0, bModB * bModB));
 
-    // Compute effective deltaV for A and B based on 3D relative speed and mass ratios
+    // Compute effective deltaV for A and B based on 3D relative speed and mass ratios.
+    // For characters whose mass is dynamically scaled down (e.g. EnergyGrowthModule at small size),
+    // use at least their unscaled baseMass for shock partitioning so they don't suffer a double
+    // lethality penalty (higher deltaV from tiny mass AND lower maxHp from tiny mass).
     let deltaVa = relSpeed * 0.5;
     let deltaVb = relSpeed * 0.5;
     if (a.isImmovable && !b.isImmovable) {
@@ -569,8 +641,13 @@ export class CollisionResolver {
       deltaVa = relSpeed;
       deltaVb = 0;
     } else if (!isMasslessA && !isMasslessB && invMassSum > 0.0001) {
-      deltaVa = relSpeed * (invMassA / invMassSum);
-      deltaVb = relSpeed * (invMassB / invMassSum);
+      const shockMassA = a.isCharacter ? Math.max(mA, (a as any).baseMass ?? mA) : mA;
+      const shockMassB = b.isCharacter ? Math.max(mB, (b as any).baseMass ?? mB) : mB;
+      const shockInvA = shockMassA > 0 ? 1 / shockMassA : invMassA;
+      const shockInvB = shockMassB > 0 ? 1 / shockMassB : invMassB;
+      const shockInvSum = shockInvA + shockInvB;
+      deltaVa = shockInvSum > 0.0001 ? relSpeed * (shockInvA / shockInvSum) : relSpeed * 0.5;
+      deltaVb = shockInvSum > 0.0001 ? relSpeed * (shockInvB / shockInvSum) : relSpeed * 0.5;
     } else if (isMasslessA && !isMasslessB) {
       deltaVa = relSpeed;
       deltaVb = 0;
@@ -579,27 +656,119 @@ export class CollisionResolver {
       deltaVb = relSpeed;
     }
 
-    const shockA = Math.abs(deltaVa) * 60 * absFracA;
-    const shockB = Math.abs(deltaVb) * 60 * absFracB;
+    // Active grapple / drag pair immunity:
+    // An entity being actively dragged via grapple tether (or colliding with its own grappler)
+    // is under voluntary tether control and never inflicts or receives impact shock from its partner.
+    const isGrappledPair = Boolean(
+      (a as any).grappledTarget === b ||
+      (b as any).grappledTarget === a ||
+      (a as any).grappledBy === b ||
+      (b as any).grappledBy === a
+    );
+    if (isGrappledPair) {
+      return;
+    }
+
+    // Material Hardness & Cushioning:
+    // Soft food/consumables (e.g. apples) deform mushily and do not deliver blunt fracture trauma like stones/rocks.
+    const hardnessA = a.consumableModule?.tag === "food" ? 0.20 : 1.0;
+    const hardnessB = b.consumableModule?.tag === "food" ? 0.20 : 1.0;
+
+    // Symmetrical closing threat breakdown along contact normal:
+    // Uses pre-impulse velocities (vAn0, vBn0) before momentum impulses altered them
+    const relNorm0 = vAn0 - vBn0; // Positive when closing in 2D
+    let uA = 0;
+    let uB = 0;
+    if (relNorm0 > 0.0001) {
+      if (vAn0 > 0 && vBn0 < 0) {
+        // Head-on closing: both contribute their forward velocity
+        uA = vAn0;
+        uB = -vBn0;
+      } else if (vAn0 > 0 && vBn0 >= 0) {
+        // A is chasing / pushing B
+        uA = relNorm0;
+        uB = 0;
+      } else if (vAn0 <= 0 && vBn0 < 0) {
+        // B is reversing into A
+        uA = 0;
+        uB = relNorm0;
+      } else {
+        uA = relNorm0 * 0.5;
+        uB = relNorm0 * 0.5;
+      }
+    }
+
+    // Include vertical closing velocity if closing vertically (e.g. landing on top)
+    const relVz0 = vzB0 - vzA0;
+    if (b.position.z >= a.position.z && relVz0 < -0.05) {
+      uB = Math.hypot(uB, Math.abs(relVz0));
+    } else if (a.position.z >= b.position.z && relVz0 > 0.05) {
+      uA = Math.hypot(uA, Math.abs(relVz0));
+    }
+
+    // Gamification threat multipliers:
+    // Active threats (1.0): bodies in flight (thrown items/projectiles) or under knockback (hurled bodies)
+    // that are not currently being dragged by a grappler and have meaningful closing speed (> 2.5 u/s).
+    // Resting obstacles, props, or low-speed bumped items deliver 0 active threat to a character.
+    // Characters under voluntary locomotion use their selfImpactWeight multiplier (default 0.0 = arcade bump immunity).
+    const isThreatA = Boolean((a.isUnderKnockback || a.isInFlight) && !(a as any).grappledBy && relSpeed > 2.5);
+    const isThreatB = Boolean((b.isUnderKnockback || b.isInFlight) && !(b as any).grappledBy && relSpeed > 2.5);
+
+    const multA = isThreatA
+      ? 1.0
+      : (a.damageSolverModule ? Math.max(0, Math.min(1.0, a.damageSolverModule.getSelfImpactWeight(a.properties))) : 0.0);
+    const multB = isThreatB
+      ? 1.0
+      : (b.damageSolverModule ? Math.max(0, Math.min(1.0, b.damageSolverModule.getSelfImpactWeight(b.properties))) : 0.0);
+
+    const threatRatioA = CollisionResolver.calculateThreatRatio(uA, uB, multA, multB, isThreatA, isThreatB);
+    const threatRatioB = CollisionResolver.calculateThreatRatio(uB, uA, multB, multA, isThreatB, isThreatA);
+
+    const effectiveDeltaVa = deltaVa * threatRatioA;
+    const effectiveDeltaVb = deltaVb * threatRatioB;
+
+    const shockA = Math.abs(effectiveDeltaVa) * 60 * absFracA * hardnessB;
+    const shockB = Math.abs(effectiveDeltaVb) * 60 * absFracB * hardnessA;
+
+    if (uB > 0.5 || isThreatB || shockA > 10) {
+      const ownerB = resolveEntityOwnerId(b, getCanonicalEntityId(a), new Set(), now);
+      if (ownerB) {
+        recordHostileImpulse(a, ownerB, now);
+      }
+    }
+    if (uA > 0.5 || isThreatA || shockB > 10) {
+      const ownerA = resolveEntityOwnerId(a, getCanonicalEntityId(b), new Set(), now);
+      if (ownerA) {
+        recordHostileImpulse(b, ownerA, now);
+      }
+    }
 
     if (shockA > 0.01) {
       a.dispatchImpact({
         absorbedShock: shockA,
-        impactSpeed: relSpeed,
+        impactSpeed: relSpeed * threatRatioA,
         otherEntity: b,
         normalX: -normX,
         normalY: -normY,
       });
+      // Knockback window is only applied when struck by an actual external threat at high impact
+      if (isThreatB && (b.isInFlight || shockA > 150)) {
+        a.applyKnockbackWindow(600);
+      }
     }
 
     if (shockB > 0.01) {
       b.dispatchImpact({
         absorbedShock: shockB,
-        impactSpeed: relSpeed,
+        impactSpeed: relSpeed * threatRatioB,
         otherEntity: a,
         normalX: normX,
         normalY: normY,
       });
+      // Knockback window is only applied when struck by an actual external threat at high impact
+      if (isThreatA && (a.isInFlight || shockB > 150)) {
+        b.applyKnockbackWindow(600);
+      }
     }
   }
 
@@ -619,7 +788,7 @@ export class CollisionResolver {
         for (let j = i + 1; j < count; j++) {
           const a = entities[i];
           const b = entities[j];
-          if (a.isHeld || b.isHeld || a === draggedEntity || b === draggedEntity) continue;
+          if (a.isHeld || b.isHeld || (a as any).isDying || (b as any).isDying || a === draggedEntity || b === draggedEntity) continue;
           if (!a.hasCollider || !b.hasCollider) continue;
 
           const layerA = GameObject.getEntityLayer(a, arena.wallHeight);
