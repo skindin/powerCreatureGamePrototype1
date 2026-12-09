@@ -687,6 +687,8 @@ export class EntityModuleCardsHtml {
             Converts physical impacts, wall collisions, and collisions with freebodies into shock damage.
           </div>
           <div id="prop-socket-impact-susceptibility"></div>
+          <div id="prop-socket-wall-impact-multiplier"></div>
+          <div id="prop-socket-melee-multiplier"></div>
           <div id="prop-socket-piercing-multiplier"></div>
           <div id="prop-socket-min-shock-thresh"></div>
           <div id="prop-socket-self-impact-weight"></div>

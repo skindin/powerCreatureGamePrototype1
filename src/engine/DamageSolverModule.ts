@@ -20,10 +20,14 @@ export interface ImpactEvent {
   normalY: number;
   /** Optional override to bypass the 60ms collision cooldown (used for direct melee strikes) */
   bypassCooldown?: boolean;
+  /** Impact origin category for fine-grained damage tuning ("wall" | "entity" | "melee" | "telepunch") */
+  source?: "wall" | "entity" | "melee" | "telepunch";
 }
 
 export interface DamageSolverModuleOptions {
   impactSusceptibility?: number;
+  wallImpactMultiplier?: number;
+  meleeMultiplier?: number;
   piercingMultiplier?: number;
   /** Flat HP threshold absorbed/subtracted before health damage occurs */
   damageThresholdHp?: number;
@@ -59,6 +63,18 @@ export class DamageSolverModule {
   public impactSusceptibilityProp: DynamicProperty;
 
   /**
+   * Additional multiplier for blunt impacts against walls & arena boundaries (otherEntity === null).
+   * 1.0 = normal wall damage, 0.0 = immune to wall impacts, 0.5 = half wall damage.
+   */
+  public wallImpactMultiplierProp: DynamicProperty;
+
+  /**
+   * Additional multiplier for direct melee punch impacts (source === "melee").
+   * 1.0 = normal punch damage, 2.0 = double punch damage, 0.5 = half punch damage.
+   */
+  public meleeMultiplierProp: DynamicProperty;
+
+  /**
    * Multiplier for piercing damage (ballistic bullets, projectiles).
    * 1.0 = 100% normal damage, 0.0 = immune, 0.5 = 50% armored resistance, 1.5 = 150% vulnerability.
    */
@@ -84,6 +100,8 @@ export class DamageSolverModule {
 
   constructor(options?: DamageSolverModuleOptions) {
     this.impactSusceptibilityProp = new DynamicProperty(options?.impactSusceptibility ?? 1.0);
+    this.wallImpactMultiplierProp = new DynamicProperty(options?.wallImpactMultiplier ?? 1.0);
+    this.meleeMultiplierProp = new DynamicProperty(options?.meleeMultiplier ?? 1.0);
     this.piercingMultiplierProp = new DynamicProperty(options?.piercingMultiplier ?? 1.0);
     const initialThresh = options?.damageThresholdHp ?? options?.minShockThreshold ?? 5.0;
     this.damageThresholdHpProp = new DynamicProperty(initialThresh);
@@ -102,6 +120,14 @@ export class DamageSolverModule {
 
   public getImpactSusceptibility(registry?: ObjectPropertiesRegistry): number {
     return this.impactSusceptibilityProp.get(registry);
+  }
+
+  public getWallImpactMultiplier(registry?: ObjectPropertiesRegistry): number {
+    return this.wallImpactMultiplierProp.get(registry);
+  }
+
+  public getMeleeMultiplier(registry?: ObjectPropertiesRegistry): number {
+    return this.meleeMultiplierProp.get(registry);
   }
 
   public getPiercingMultiplier(registry?: ObjectPropertiesRegistry): number {
@@ -146,8 +172,17 @@ export class DamageSolverModule {
     const susceptibility = this.getImpactSusceptibility(registry);
     if (susceptibility <= 0) return 0;
 
+    const isWallImpact = event.source === "wall" || event.otherEntity === null;
+    const isMeleeImpact = event.source === "melee";
+    const sourceMult = isWallImpact
+      ? Math.max(0, this.getWallImpactMultiplier(registry))
+      : isMeleeImpact
+        ? Math.max(0, this.getMeleeMultiplier(registry))
+        : 1.0;
+    if (sourceMult <= 0) return 0;
+
     // 1. Convert physical shock directly into base raw HP damage
-    const baseDamage = event.absorbedShock * worldCollisionDamageScale * susceptibility;
+    const baseDamage = event.absorbedShock * worldCollisionDamageScale * susceptibility * sourceMult;
     if (baseDamage <= 0.0001) return 0;
 
     // 2. Subtract flat HP threshold buffer (clamped at 0)

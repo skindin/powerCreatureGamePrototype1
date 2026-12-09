@@ -216,6 +216,40 @@ export class HealthAndDamageInspector {
         suscSocketEl.appendChild(suscCtrl.element);
       }
 
+      const wallMultSocketEl = container.querySelector("#prop-socket-wall-impact-multiplier");
+      if (wallMultSocketEl) {
+        const wallMultCtrl = new PropertyControl({
+          property: ds.wallImpactMultiplierProp,
+          owner: e,
+          label: "Wall Impact Multiplier",
+          step: 0.1,
+          min: 0,
+          onUserChange: () => {
+            if (!(e instanceof Character)) {
+              panel.markDirty("objects", e);
+            }
+          },
+        });
+        wallMultSocketEl.appendChild(wallMultCtrl.element);
+      }
+
+      const meleeMultSocketEl = container.querySelector("#prop-socket-melee-multiplier");
+      if (meleeMultSocketEl) {
+        const meleeMultCtrl = new PropertyControl({
+          property: ds.meleeMultiplierProp,
+          owner: e,
+          label: "Melee Damage Multiplier",
+          step: 0.1,
+          min: 0,
+          onUserChange: () => {
+            if (!(e instanceof Character)) {
+              panel.markDirty("objects", e);
+            }
+          },
+        });
+        meleeMultSocketEl.appendChild(meleeMultCtrl.element);
+      }
+
       const piercingSocketEl = container.querySelector("#prop-socket-piercing-multiplier");
       if (piercingSocketEl) {
         const piercingCtrl = new PropertyControl({

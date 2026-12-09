@@ -100,14 +100,14 @@ export class RemotePlayerNetReconciler {
     const serverRemoteController = c.heldBy || c.grappledBy || c.telekinesedBy;
     const isServerControlledByLocal = serverRemoteController
       ? Boolean(
-          Array.from(gameLoop.players.values()).some(
-            (p) =>
-              p.id === serverRemoteController ||
-              p.character.playerId === serverRemoteController ||
-              p.character.serverCharId === serverRemoteController ||
-              p.character.id === serverRemoteController
-          )
+        Array.from(gameLoop.players.values()).some(
+          (p) =>
+            p.id === serverRemoteController ||
+            p.character.playerId === serverRemoteController ||
+            p.character.serverCharId === serverRemoteController ||
+            p.character.id === serverRemoteController
         )
+      )
       : false;
 
     // Sync physical coordinates and velocities
@@ -397,10 +397,10 @@ export class RemotePlayerNetReconciler {
         const originOverride =
           c.telepunchOriginX !== undefined && c.telepunchOriginY !== undefined
             ? {
-                x: c.telepunchOriginX,
-                y: c.telepunchOriginY,
-                z: c.telepunchOriginZ ?? remChar.position.z,
-              }
+              x: c.telepunchOriginX,
+              y: c.telepunchOriginY,
+              z: c.telepunchOriginZ ?? remChar.position.z,
+            }
             : undefined;
         remChar.telepunchBulletManager = BulletManager.getInstance();
         const wave = remChar.telepunchModule.fire(

@@ -106,7 +106,7 @@ export class UniversalRoomManager {
         if (targetClient && targetClient.ws.readyState === WebSocket.OPEN) {
           try {
             targetClient.ws.send(JSON.stringify({ type: "grapple_state_event", event }));
-          } catch (_) {}
+          } catch (_) { }
         }
         return;
       }
@@ -385,7 +385,7 @@ export class UniversalRoomManager {
               kickInMs,
             })
           );
-        } catch (_) {}
+        } catch (_) { }
       }
 
       // 4. Issue authoritative server RTT probe (server clock -> client echo -> server clock)
@@ -444,7 +444,7 @@ export class UniversalRoomManager {
             pingMs,
           })
         );
-      } catch (_) {}
+      } catch (_) { }
     }
 
     // Evict characters immediately so no other player sees a lingering attacker
@@ -454,14 +454,14 @@ export class UniversalRoomManager {
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
         ws.close(4001, reason.slice(0, 120));
       }
-    } catch (_) {}
+    } catch (_) { }
 
     setTimeout(() => {
       try {
         if (ws.readyState !== WebSocket.CLOSED) {
           ws.terminate();
         }
-      } catch (_) {}
+      } catch (_) { }
     }, 250);
   }
 
@@ -559,7 +559,7 @@ export class UniversalRoomManager {
           if (targetClient && targetClient.ws.readyState === WebSocket.OPEN) {
             try {
               targetClient.ws.send(JSON.stringify({ type: "grapple_state_event", event: record.event }));
-            } catch (_) {}
+            } catch (_) { }
           }
           record.lastPushMs = now;
         }
@@ -575,7 +575,7 @@ export class UniversalRoomManager {
           if (!record.acks.has(clientId) && client.ws.readyState === WebSocket.OPEN) {
             try {
               client.ws.send(payload);
-            } catch (_) {}
+            } catch (_) { }
           }
         }
         record.lastPushMs = now;
@@ -1213,7 +1213,7 @@ export class UniversalRoomManager {
                     spawnPos: confirmedPos,
                     spawnEpoch: nextEpoch,
                   }));
-                } catch (_) {}
+                } catch (_) { }
               }
             }
             this.simulation.syncGrappleTransitions();
@@ -1437,7 +1437,7 @@ export class UniversalRoomManager {
                 type: "reliable_action_ack",
                 actionIds: ackedIds,
               }));
-            } catch (_) {}
+            } catch (_) { }
           }
           return;
         }

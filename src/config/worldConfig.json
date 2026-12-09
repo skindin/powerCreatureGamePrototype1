@@ -1,6 +1,6 @@
 {
-  "version": 602,
-  "lastSaved": "2026-12-08T05:15:23.852Z",
+  "version": 604,
+  "lastSaved": "2026-12-09T05:47:59.951Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -12078,10 +12078,12 @@
         "hasDamageSolverModule": true,
         "damageSolverModule": {
           "enabled": true,
-          "impactSusceptibility": 0.5,
+          "impactSusceptibility": 0.8,
+          "wallImpactMultiplier": 0.45,
+          "meleeMultiplier": 2.0,
           "piercingMultiplier": 1.15,
           "minShockThreshold": 7,
-          "selfImpactWeight": 0.5
+          "selfImpactWeight": 0
         },
         "hasBounce": true,
         "bounceMod": 0.85,

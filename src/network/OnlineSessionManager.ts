@@ -834,7 +834,7 @@ export class OnlineSessionManager {
           return saved.trim();
         }
       }
-    } catch {}
+    } catch { }
     return undefined;
   }
 

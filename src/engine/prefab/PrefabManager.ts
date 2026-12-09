@@ -380,6 +380,8 @@ export class PrefabManager {
       damageSolverModule: {
         enabled: true,
         impactSusceptibility: 0.75,
+        wallImpactMultiplier: 0.45,
+        meleeMultiplier: 2.0,
         piercingMultiplier: 1.15,
         minShockThreshold: 7,
         selfImpactWeight: 0.85,

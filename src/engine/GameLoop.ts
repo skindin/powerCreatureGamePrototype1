@@ -602,8 +602,8 @@ export class GameLoop {
 
     const isRecentlyLaunchedByLocal = Boolean(
       (char.isInFlight || nowMs < char.knockbackUntilTime) &&
-        char.lastThrower &&
-        isLocalPlayerChar(char.lastThrower)
+      char.lastThrower &&
+      isLocalPlayerChar(char.lastThrower)
     );
     if (isRecentlyLaunchedByLocal) return true;
 
@@ -713,8 +713,8 @@ export class GameLoop {
         isLocalPlayerChar((rc as any).telekinesedBy);
       const isRecentlyLaunchedByLocal = Boolean(
         (rc.isInFlight || nowPhys < rc.knockbackUntilTime) &&
-          rc.lastThrower &&
-          isLocalPlayerChar(rc.lastThrower)
+        rc.lastThrower &&
+        isLocalPlayerChar(rc.lastThrower)
       );
 
       const interp =
