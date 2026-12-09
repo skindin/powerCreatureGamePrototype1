@@ -1,6 +1,6 @@
 {
-  "version": 18,
-  "lastSaved": "2026-12-09T08:37:22.230Z",
+  "version": 25,
+  "lastSaved": "2026-12-09T11:33:38.986Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2591,7 +2591,7 @@
               "code": "MouseRight"
             },
             "cancelTrigger": {
-              "code": "KeyX",
+              "code": "MouseRight",
               "requireCleanPress": true
             },
             "arcModulation": {
@@ -3083,7 +3083,7 @@
               "requireCleanPress": true
             },
             "cancelTrigger": {
-              "code": "GamepadRS",
+              "code": "GamepadX",
               "requireCleanPress": true
             },
             "triggerMargin": 0.15,
@@ -6091,7 +6091,7 @@
                   "code": "MouseRight"
                 },
                 "cancelTrigger": {
-                  "code": "KeyX",
+                  "code": "MouseRight",
                   "requireCleanPress": true
                 },
                 "arcModulation": {
@@ -6583,7 +6583,7 @@
                   "requireCleanPress": true
                 },
                 "cancelTrigger": {
-                  "code": "GamepadRS",
+                  "code": "GamepadX",
                   "requireCleanPress": true
                 },
                 "triggerMargin": 0.15,
@@ -8761,7 +8761,7 @@
                 "code": "MouseRight"
               },
               "cancelTrigger": {
-                "code": "KeyX",
+                "code": "MouseRight",
                 "requireCleanPress": true
               },
               "arcModulation": {
@@ -9253,7 +9253,7 @@
                 "requireCleanPress": true
               },
               "cancelTrigger": {
-                "code": "GamepadRS",
+                "code": "GamepadX",
                 "requireCleanPress": true
               },
               "triggerMargin": 0.15,
@@ -12111,8 +12111,8 @@
           "maxSprintSpeed": 28,
           "brakeDeceleration": 60,
           "freeRollResistance": 0.06,
-          "brakeRollResistance": 10,
-          "antiDriftResistance": 11,
+          "brakeRollResistance": 15,
+          "antiDriftResistance": 30,
           "rollPowerCapacity": 700,
           "sprintPowerCapacity": 1700,
           "brakePowerCapacity": 400,
@@ -25601,6 +25601,22 @@
           "allowPartialPower": true
         },
         "hasTelepunch": true,
+        "telepunchModule": {
+          "enabled": true,
+          "startOffset": 0.75,
+          "maxRange": 7.5,
+          "waveSpeed": 13,
+          "arcAngleDeg": 70,
+          "impactForce": 240,
+          "maxPower": 900,
+          "frequency": 2,
+          "damageMultiplier": 0.45,
+          "kickbackMultiplier": 0.45,
+          "verticalLayerSpan": 1,
+          "requireEmptyHanded": true,
+          "deflectBullets": true,
+          "allowPartialPower": true
+        },
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -25700,21 +25716,6 @@
           "groundAnchorRange": 5.5,
           "stability": 0.9,
           "consumesEnergy": true,
-          "allowPartialPower": true
-        },
-        "telepunchModule": {
-          "enabled": true,
-          "startOffset": 0.75,
-          "maxRange": 7.5,
-          "waveSpeed": 13,
-          "arcAngleDeg": 70,
-          "impactForce": 240,
-          "maxPower": 900,
-          "frequency": 2,
-          "damageMultiplier": 0.45,
-          "verticalLayerSpan": 1,
-          "requireEmptyHanded": true,
-          "deflectBullets": true,
           "allowPartialPower": true
         }
       },
