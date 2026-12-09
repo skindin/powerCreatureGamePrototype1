@@ -352,12 +352,12 @@ export class MeleeModule {
         const attackerId = getCanonicalEntityId(attacker);
         recordHostileImpulse(target, attackerId, now);
 
-        // Apply HP damage via target's DamageSolverModule
-        const targetBounce = target.hasBounce && target.bounceMod !== null ? target.bounceMod : (target.isCharacter ? 0.2 : 0);
-        const absFrac = Math.max(0.1, 1.0 - Math.min(1.0, targetBounce * targetBounce));
+        // Apply HP damage via target's DamageSolverModule.
+        // Direct melee strikes deliver full trauma shock without target bounciness cushioning
+        // (per-creature melee resistance/vulnerability is controlled cleanly via DamageSolverModule.meleeMultiplier).
         const damageRefMass = target.isCharacter ? 1.2 : Math.min(1.5, targetMass);
         const traumaDv = impulsePerTarget / damageRefMass;
-        const shock = traumaDv * 60 * absFrac;
+        const shock = traumaDv * 60;
 
         const damageDealt = target.dispatchImpact({
           absorbedShock: shock,

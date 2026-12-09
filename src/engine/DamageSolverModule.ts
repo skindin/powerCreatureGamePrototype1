@@ -186,20 +186,23 @@ export class DamageSolverModule {
     }
 
     const registry = entity.properties;
-    const susceptibility = this.getImpactSusceptibility(registry);
-    if (susceptibility <= 0) return 0;
-
     const isWallImpact = event.source === "wall" || event.otherEntity === null;
     const isMeleeImpact = event.source === "melee";
-    const sourceMult = isWallImpact
-      ? Math.max(0, this.getWallImpactMultiplier(registry))
-      : isMeleeImpact
-        ? Math.max(0, this.getMeleeMultiplier(registry))
-        : 1.0;
-    if (sourceMult <= 0) return 0;
+
+    let effectiveMultiplier: number;
+    if (isMeleeImpact) {
+      // Melee multiplier acts independently of impactSusceptibility (just like piercingMultiplier)
+      effectiveMultiplier = Math.max(0, this.getMeleeMultiplier(registry));
+    } else {
+      const susceptibility = this.getImpactSusceptibility(registry);
+      if (susceptibility <= 0) return 0;
+      const wallMult = isWallImpact ? Math.max(0, this.getWallImpactMultiplier(registry)) : 1.0;
+      effectiveMultiplier = susceptibility * wallMult;
+    }
+    if (effectiveMultiplier <= 0) return 0;
 
     // 1. Convert physical shock directly into base raw HP damage
-    const baseDamage = event.absorbedShock * worldCollisionDamageScale * susceptibility * sourceMult;
+    const baseDamage = event.absorbedShock * worldCollisionDamageScale * effectiveMultiplier;
     if (baseDamage <= 0.0001) return 0;
 
     // 2. Subtract flat HP threshold buffer (clamped at 0)

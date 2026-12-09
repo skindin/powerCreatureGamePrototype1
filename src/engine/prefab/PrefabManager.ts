@@ -381,7 +381,7 @@ export class PrefabManager {
         enabled: true,
         impactSusceptibility: 0.75,
         wallImpactMultiplier: 0.45,
-        meleeMultiplier: 2.0,
+        meleeMultiplier: 1.25,
         piercingMultiplier: 1.15,
         minShockThreshold: 7,
         selfImpactWeight: 0,
