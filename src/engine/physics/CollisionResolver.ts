@@ -623,8 +623,11 @@ export class CollisionResolver {
     // Injury is caused by plasticity (permanent deformation / tissue trauma), whereas bounce implies elasticity.
     // The bouncier an entity is (higher restitution e), the less plastic damage it sustains: absFrac = (1 - e^2).
     const relSpeed = impactSpeed;
-    const bModA = a.hasBounce && a.bounceMod !== null ? a.bounceMod : (a.isCharacter ? 0.2 : 0);
-    const bModB = b.hasBounce && b.bounceMod !== null ? b.bounceMod : (b.isCharacter ? 0.2 : 0);
+    // Character-on-character collisions are solved inelastically (restitution = 0), so bounciness
+    // must NOT cushion character-vs-character shock (fixes high-bounce Speed Balls dealing 0 to each other).
+    const isCharCharShock = a.isCharacter && b.isCharacter;
+    const bModA = isCharCharShock ? 0 : (a.hasBounce && a.bounceMod !== null ? a.bounceMod : (a.isCharacter ? 0.2 : 0));
+    const bModB = isCharCharShock ? 0 : (b.hasBounce && b.bounceMod !== null ? b.bounceMod : (b.isCharacter ? 0.2 : 0));
     const absFracA = Math.max(0, 1.0 - Math.min(1.0, bModA * bModA));
     const absFracB = Math.max(0, 1.0 - Math.min(1.0, bModB * bModB));
 
