@@ -21,41 +21,19 @@ export class EnergyGrowthCapability {
       mod.applyStartingScaleToEnergyPool(char);
     }
 
-    const pool = char.energyPool;
-    const curEnergy = pool && pool.enabled ? Math.max(0, pool.getCurrentEnergy(char.properties)) : 0;
-    const maxEnergy = pool && pool.enabled ? Math.max(1, pool.getMaxEnergy(char.properties)) : 10000;
-    const tEnergy = Math.max(0, Math.min(1, curEnergy / maxEnergy));
+    // 1. Compute both configured display volumeMult and relative scale relVolumeMult.
+    // Scaling is anchored at startingScaleMultiplier (relVolumeMult === 1.0 at load/spawn),
+    // so saved/loaded properties are NEVER mutated on load and never pop on first energy spend.
+    const { tEnergy, volumeMult, relVolumeMult, relRadiusMult, relCrossSectionMult } =
+      mod.getScaleMultipliers(char);
 
     mod.currentEnergyFraction = tEnergy;
-
-    // 1. Master Volume/Mass Scale Multiplier M (linearly interpolated between min and max)
-    const minM = Math.max(0.05, mod.minScaleMultiplier);
-    const maxM = Math.max(minM + 0.01, mod.maxScaleMultiplier);
-    const volumeMult = minM + tEnergy * (maxM - minM);
-    const radiusMult = Math.cbrt(volumeMult);
-    const crossSectionMult = Math.pow(volumeMult, 2 / 3);
-
-    // Load gate: keep every loaded/saved value untouched until stored energy first changes.
-    // (Only gates a module that has never applied scaling; once armed it never re-gates.)
-    if (mod.isAwaitingFirstEnergyChange) {
-      const neverScaled = Object.keys(mod.lastAppliedValues).length === 0;
-      if (!neverScaled) {
-        mod.isAwaitingFirstEnergyChange = false;
-      } else if (mod.loadedEnergyJoules === null || !Number.isFinite(mod.loadedEnergyJoules)) {
-        mod.loadedEnergyJoules = curEnergy;
-        return;
-      } else if (Math.abs(curEnergy - mod.loadedEnergyJoules) < 0.5) {
-        return;
-      } else {
-        mod.isAwaitingFirstEnergyChange = false;
-      }
-    }
-
+    mod.isAwaitingFirstEnergyChange = false;
     mod.currentVolumeMultiplier = volumeMult;
-    mod.currentRadiusMultiplier = radiusMult;
-    mod.currentCrossSectionMultiplier = crossSectionMult;
+    mod.currentRadiusMultiplier = relRadiusMult;
+    mod.currentCrossSectionMultiplier = relCrossSectionMult;
 
-    // Helper to resolve 1.0x base value without corrupting unscaled properties when newly connected
+    // Helper to resolve saved starting-scale base value without corrupting unscaled properties
     const resolveBaseValue = (
       key: string,
       currentLiveVal: number,
@@ -63,31 +41,31 @@ export class EnergyGrowthCapability {
       currentMult = 1.0
     ): number => {
       if (mod.baseValues[key] === undefined || !Number.isFinite(mod.baseValues[key])) {
-        // Property was not yet scaled: capture its current unscaled 1.0x value directly
+        // First tick: capture the exact loaded/saved value at starting scale (relMult === 1.0 on spawn)
         mod.baseValues[key] = Math.max(minFallback, currentLiveVal);
       } else if (
         mod.lastAppliedValues[key] !== undefined &&
         Math.abs(currentLiveVal - mod.lastAppliedValues[key]) > 0.05
       ) {
-        // User edited this property directly in the inspector: convert back to 1.0x base value
+        // User edited this property directly in the inspector: convert back to starting-scale base value
         mod.baseValues[key] = Math.max(minFallback, currentLiveVal / Math.max(0.05, currentMult));
       }
       return mod.baseValues[key];
     };
 
-    // 2. Apply Mass Scaling (linear with volume multiplier M)
-    const baseMass = resolveBaseValue("mass", char.baseMass, 0.1, volumeMult);
+    // 2. Apply Mass Scaling (linear with relative volume multiplier relVolumeMult)
+    const baseMass = resolveBaseValue("mass", char.baseMass, 0.1, relVolumeMult);
     if (mod.scaleMass) {
-      const targetMass = Math.max(0.1, baseMass * volumeMult);
+      const targetMass = Math.max(0.1, baseMass * relVolumeMult);
       if (Math.abs(char.baseMass - targetMass) > 0.002) {
         char.mass = targetMass;
       }
       mod.lastAppliedValues["mass"] = char.baseMass;
     }
 
-    // 3. Apply Collider & Sprite Scaling (cube-root of volume multiplier M)
-    const baseRadius = resolveBaseValue("colliderRadius", char.colliderRadius, 0.08, radiusMult);
-    const scaledRadius = Math.max(0.08, baseRadius * radiusMult);
+    // 3. Apply Collider & Sprite Scaling (cube-root of relative volume multiplier relVolumeMult)
+    const baseRadius = resolveBaseValue("colliderRadius", char.colliderRadius, 0.08, relRadiusMult);
+    const scaledRadius = Math.max(0.08, baseRadius * relRadiusMult);
     mod.currentComputedSpriteRadius = scaledRadius;
 
     if (mod.scaleCollider) {
@@ -153,7 +131,7 @@ export class EnergyGrowthCapability {
       delete char.visualSpriteRadius;
     }
 
-    // 4. Apply User-Configured Connected Module Properties
+    // 4. Apply User-Configured Connected Module Properties (strictly relative to starting scale)
     if (mod.scaledProperties.length > 0) {
       const available = EnergyGrowthModule.getAvailableProperties(char);
       const map = new Map(available.map((item) => [item.key, item]));
@@ -165,7 +143,7 @@ export class EnergyGrowthCapability {
         if (!target) continue;
 
         const propMult = mod.evaluatePropertyMultiplier(
-          volumeMult,
+          relVolumeMult,
           rule.curveMode || rule.curve || "cross_section",
           rule.rateMultiplier ?? 1.0,
           rule.customExponent ?? 1.0

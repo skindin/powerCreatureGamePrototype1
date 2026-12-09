@@ -1,6 +1,6 @@
 {
-  "version": 13,
-  "lastSaved": "2026-12-09T08:09:01.031Z",
+  "version": 17,
+  "lastSaved": "2026-12-09T08:21:33.298Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -20730,7 +20730,7 @@
         "energyPool": {
           "enabled": true,
           "staminaCapacity": 11000,
-          "staminaRegenRate": 166.23324116355087,
+          "staminaRegenRate": 1000,
           "regenStaminaWhileUsingEnergy": true,
           "recoveryThresholdRatio": 0.2,
           "energyPoolCapacity": 42000,
@@ -27988,10 +27988,10 @@
     {
       "id": "spawner_apple_default",
       "name": "Apple Spawner",
+      "enabled": true,
       "prefabId": "prefab_apple",
       "intervalMinutes": 0.15,
       "maxCount": 10,
-      "enabled": true,
       "designatedSpawnPoints": [
         {
           "x": 15,
@@ -28078,10 +28078,10 @@
     {
       "id": "spawner_super_apple_default",
       "name": "Super Apple Spawner",
+      "enabled": true,
       "prefabId": "prefab_super_apple",
       "intervalMinutes": 1,
       "maxCount": 1,
-      "enabled": true,
       "designatedSpawnPoints": [
         {
           "x": 15,
@@ -28113,10 +28113,10 @@
     {
       "id": "spawner_gun_default",
       "name": "Gun Weapon Spawner",
+      "enabled": true,
       "prefabId": "prefab_blaster",
       "intervalMinutes": 0.5,
       "maxCount": 2,
-      "enabled": true,
       "designatedSpawnPoints": [
         {
           "x": 13.5,

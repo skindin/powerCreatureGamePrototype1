@@ -544,8 +544,17 @@ function stripInheritedControlSchemaBlocks(schema: ControlSchema): ControlSchema
 
 /**
  * Serializes a live runtime Character into a persistent JSON-safe configuration object.
+ * Always serializes unscaled starting-scale base values when EnergyGrowthModule is active
+ * so saving mid-game never bakes temporary runtime growth/shrinkage into saved configs.
  */
 export function serializeCharacter(char: Character): SerializedCharacterConfig {
+  if (char.energyGrowthModule && char.energyGrowthModule.enabled) {
+    return char.energyGrowthModule.withUnscaledBaseValues(char, () => serializeCharacterCore(char));
+  }
+  return serializeCharacterCore(char);
+}
+
+function serializeCharacterCore(char: Character): SerializedCharacterConfig {
   const result: SerializedCharacterConfig = {
     id: char.id,
     name: char.name,
