@@ -11325,6 +11325,8 @@ class TelepunchModule {
     __publicField(this, "frequencyProp");
     /** Shock damage scale relative to a standard physical punch */
     __publicField(this, "damageMultiplierProp");
+    /** Recoil kickback multiplier applied to the caster opposite the wave direction (0 = none, 1 = full impulse) */
+    __publicField(this, "kickbackMultiplierProp");
     /** Layer reach above & below caster elevation (1 = current + 1 above + 1 below = 3 layers) */
     __publicField(this, "verticalLayerSpan", 1);
     /** When enabled, Telepunch cannot fire while holding, grappling, or telekinesing a target */
@@ -11355,6 +11357,7 @@ class TelepunchModule {
     this.maxPowerProp = new DynamicProperty((options == null ? void 0 : options.maxPower) ?? 900);
     this.frequencyProp = new DynamicProperty((options == null ? void 0 : options.frequency) ?? 2);
     this.damageMultiplierProp = new DynamicProperty((options == null ? void 0 : options.damageMultiplier) ?? 0.45);
+    this.kickbackMultiplierProp = new DynamicProperty((options == null ? void 0 : options.kickbackMultiplier) ?? 0.45);
   }
   registerProperties(registry) {
     registry.add("telepunchStartOffset", this.startOffsetProp.literalValue);
@@ -11365,6 +11368,7 @@ class TelepunchModule {
     registry.add("telepunchMaxPower", this.maxPowerProp.literalValue);
     registry.add("telepunchFrequency", this.frequencyProp.literalValue);
     registry.add("telepunchDamageMultiplier", this.damageMultiplierProp.literalValue);
+    registry.add("telepunchKickbackMultiplier", this.kickbackMultiplierProp.literalValue);
   }
   getStartOffset(registry) {
     return Math.max(0, Math.min(3, this.startOffsetProp.get(registry)));
@@ -11389,6 +11393,9 @@ class TelepunchModule {
   }
   getDamageMultiplier(registry) {
     return Math.max(0, Math.min(3, this.damageMultiplierProp.get(registry)));
+  }
+  getKickbackMultiplier(registry) {
+    return Math.max(0, Math.min(3, this.kickbackMultiplierProp.get(registry)));
   }
   /**
    * Smoothly evaluates ease-out radial wave kinematics: brisk launch decelerating smoothly
@@ -11535,6 +11542,18 @@ class TelepunchModule {
     };
     if (!isVisualOnly) {
       this.lastFireTime = now;
+      const kickbackMult = this.getKickbackMultiplier(reg);
+      if (kickbackMult > 1e-3 && !caster.isImmovable) {
+        const contactDt = 0.05;
+        const recoilImpulse = effectiveForce * contactDt * kickbackMult;
+        const casterMass = Math.max(0.2, caster.mass);
+        const recoilDv = recoilImpulse / casterMass;
+        caster.velocity.x -= uX * recoilDv;
+        caster.velocity.y -= uY * recoilDv;
+        if (typeof caster.wakeUp === "function") {
+          caster.wakeUp();
+        }
+      }
     }
     this.lastVisualTime = now;
     this.lastVisualDir = { x: uX, y: uY };
@@ -11554,6 +11573,7 @@ class TelepunchModule {
       maxPower: this.maxPowerProp.get(registry),
       frequency: this.frequencyProp.get(registry),
       damageMultiplier: this.damageMultiplierProp.get(registry),
+      kickbackMultiplier: this.kickbackMultiplierProp.get(registry),
       verticalLayerSpan: this.verticalLayerSpan,
       requireEmptyHanded: this.requireEmptyHanded,
       deflectBullets: this.deflectBullets,
@@ -17690,6 +17710,7 @@ function applyCharacterConfig(char, config) {
       if (cfg.maxPower !== void 0) char.telepunchModule.maxPowerProp.set(cfg.maxPower, char.properties);
       if (cfg.frequency !== void 0) char.telepunchModule.frequencyProp.set(cfg.frequency, char.properties);
       if (cfg.damageMultiplier !== void 0) char.telepunchModule.damageMultiplierProp.set(cfg.damageMultiplier, char.properties);
+      if (cfg.kickbackMultiplier !== void 0) char.telepunchModule.kickbackMultiplierProp.set(cfg.kickbackMultiplier, char.properties);
       if (cfg.verticalLayerSpan !== void 0) {
         char.telepunchModule.verticalLayerSpan = Math.max(0, Math.min(4, Math.round(cfg.verticalLayerSpan)));
       }
@@ -18532,6 +18553,7 @@ class PlayerDeltaBuilder {
         if (prop === char.telepunchModule.maxPowerProp) return "telepunchModule.maxPower";
         if (prop === char.telepunchModule.frequencyProp) return "telepunchModule.frequency";
         if (prop === char.telepunchModule.damageMultiplierProp) return "telepunchModule.damageMultiplier";
+        if (prop === char.telepunchModule.kickbackMultiplierProp) return "telepunchModule.kickbackMultiplier";
       }
       if (char.healthModule) {
         if (prop === char.healthModule.maxHpProp) return "healthModule.maxHp";
@@ -18678,6 +18700,7 @@ class PlayerDeltaBuilder {
       if (l.includes("max wave power")) return "telepunchModule.maxPower";
       if (l.includes("wave frequency")) return "telepunchModule.frequency";
       if (l.includes("damage shock multiplier")) return "telepunchModule.damageMultiplier";
+      if (l.includes("kickback multiplier")) return "telepunchModule.kickbackMultiplier";
       if (l.includes("current hp") || l.includes("current health")) return "healthModule.currentHp";
       if (l.includes("max hp") || l.includes("max health")) return "healthModule.maxHp";
       if (l.includes("heal rate") || l.includes("natural heal")) return "healthModule.naturalHealRate";
@@ -18800,6 +18823,7 @@ class PlayerDeltaBuilder {
       telepunchMaxPower: "telepunchModule.maxPower",
       telepunchFrequency: "telepunchModule.frequency",
       telepunchDamageMultiplier: "telepunchModule.damageMultiplier",
+      telepunchKickbackMultiplier: "telepunchModule.kickbackMultiplier",
       consumptionSpeedMultiplier: "consumeModule.consumptionSpeedMultiplier",
       "Consumption Speed Multiplier (x)": "consumeModule.consumptionSpeedMultiplier",
       "Consumption Speed Multiplier": "consumeModule.consumptionSpeedMultiplier",
@@ -19799,6 +19823,7 @@ class EntityModuleLifecycle {
             destChar.telepunchModule.maxPowerProp.set(srcChar.telepunchModule.maxPowerProp.get(src.properties), dest.properties);
             destChar.telepunchModule.frequencyProp.set(srcChar.telepunchModule.frequencyProp.get(src.properties), dest.properties);
             destChar.telepunchModule.damageMultiplierProp.set(srcChar.telepunchModule.damageMultiplierProp.get(src.properties), dest.properties);
+            destChar.telepunchModule.kickbackMultiplierProp.set(srcChar.telepunchModule.kickbackMultiplierProp.get(src.properties), dest.properties);
             destChar.telepunchModule.verticalLayerSpan = srcChar.telepunchModule.verticalLayerSpan;
             destChar.telepunchModule.requireEmptyHanded = srcChar.telepunchModule.requireEmptyHanded;
             destChar.telepunchModule.deflectBullets = srcChar.telepunchModule.deflectBullets;

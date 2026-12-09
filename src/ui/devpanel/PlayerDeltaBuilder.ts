@@ -81,6 +81,7 @@ export class PlayerDeltaBuilder {
         if (prop === char.telepunchModule.maxPowerProp) return "telepunchModule.maxPower";
         if (prop === char.telepunchModule.frequencyProp) return "telepunchModule.frequency";
         if (prop === char.telepunchModule.damageMultiplierProp) return "telepunchModule.damageMultiplier";
+        if (prop === char.telepunchModule.kickbackMultiplierProp) return "telepunchModule.kickbackMultiplier";
       }
       if (char.healthModule) {
         if (prop === char.healthModule.maxHpProp) return "healthModule.maxHp";
@@ -230,6 +231,7 @@ export class PlayerDeltaBuilder {
       if (l.includes("max wave power")) return "telepunchModule.maxPower";
       if (l.includes("wave frequency")) return "telepunchModule.frequency";
       if (l.includes("damage shock multiplier")) return "telepunchModule.damageMultiplier";
+      if (l.includes("kickback multiplier")) return "telepunchModule.kickbackMultiplier";
       if (l.includes("current hp") || l.includes("current health")) return "healthModule.currentHp";
       if (l.includes("max hp") || l.includes("max health")) return "healthModule.maxHp";
       if (l.includes("heal rate") || l.includes("natural heal")) return "healthModule.naturalHealRate";
@@ -354,6 +356,7 @@ export class PlayerDeltaBuilder {
       telepunchMaxPower: "telepunchModule.maxPower",
       telepunchFrequency: "telepunchModule.frequency",
       telepunchDamageMultiplier: "telepunchModule.damageMultiplier",
+      telepunchKickbackMultiplier: "telepunchModule.kickbackMultiplier",
       consumptionSpeedMultiplier: "consumeModule.consumptionSpeedMultiplier",
       "Consumption Speed Multiplier (x)": "consumeModule.consumptionSpeedMultiplier",
       "Consumption Speed Multiplier": "consumeModule.consumptionSpeedMultiplier",

@@ -805,6 +805,7 @@ export class EntityModuleCardsHtml {
           <div id="prop-socket-telepunch-max-power"></div>
           <div id="prop-socket-telepunch-frequency"></div>
           <div id="prop-socket-telepunch-damage-mult"></div>
+          <div id="prop-socket-telepunch-kickback-mult"></div>
 
           <div class="slider-group" style="margin-top: 6px; margin-bottom: 6px;">
             <div class="slider-label" style="display: flex; align-items: center; justify-content: space-between;">

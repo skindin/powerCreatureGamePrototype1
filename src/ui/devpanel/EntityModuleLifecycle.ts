@@ -987,6 +987,7 @@ export class EntityModuleLifecycle {
             destChar.telepunchModule.maxPowerProp.set(srcChar.telepunchModule.maxPowerProp.get(src.properties), dest.properties);
             destChar.telepunchModule.frequencyProp.set(srcChar.telepunchModule.frequencyProp.get(src.properties), dest.properties);
             destChar.telepunchModule.damageMultiplierProp.set(srcChar.telepunchModule.damageMultiplierProp.get(src.properties), dest.properties);
+            destChar.telepunchModule.kickbackMultiplierProp.set(srcChar.telepunchModule.kickbackMultiplierProp.get(src.properties), dest.properties);
             destChar.telepunchModule.verticalLayerSpan = srcChar.telepunchModule.verticalLayerSpan;
             destChar.telepunchModule.requireEmptyHanded = srcChar.telepunchModule.requireEmptyHanded;
             destChar.telepunchModule.deflectBullets = srcChar.telepunchModule.deflectBullets;

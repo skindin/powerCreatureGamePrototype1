@@ -14,6 +14,7 @@ export interface TelepunchModuleOptions {
   maxPower?: number;
   frequency?: number;
   damageMultiplier?: number;
+  kickbackMultiplier?: number;
   verticalLayerSpan?: number;
   requireEmptyHanded?: boolean;
   deflectBullets?: boolean;
@@ -95,6 +96,8 @@ export class TelepunchModule {
   public frequencyProp: DynamicProperty;
   /** Shock damage scale relative to a standard physical punch */
   public damageMultiplierProp: DynamicProperty;
+  /** Recoil kickback multiplier applied to the caster opposite the wave direction (0 = none, 1 = full impulse) */
+  public kickbackMultiplierProp: DynamicProperty;
 
   /** Layer reach above & below caster elevation (1 = current + 1 above + 1 below = 3 layers) */
   public verticalLayerSpan: number = 1;
@@ -130,6 +133,7 @@ export class TelepunchModule {
     this.maxPowerProp = new DynamicProperty(options?.maxPower ?? 900.0);
     this.frequencyProp = new DynamicProperty(options?.frequency ?? 2.0);
     this.damageMultiplierProp = new DynamicProperty(options?.damageMultiplier ?? 0.45);
+    this.kickbackMultiplierProp = new DynamicProperty(options?.kickbackMultiplier ?? 0.45);
   }
 
   public registerProperties(registry: ObjectPropertiesRegistry): void {
@@ -141,6 +145,7 @@ export class TelepunchModule {
     registry.add("telepunchMaxPower", this.maxPowerProp.literalValue);
     registry.add("telepunchFrequency", this.frequencyProp.literalValue);
     registry.add("telepunchDamageMultiplier", this.damageMultiplierProp.literalValue);
+    registry.add("telepunchKickbackMultiplier", this.kickbackMultiplierProp.literalValue);
   }
 
   public getStartOffset(registry?: ObjectPropertiesRegistry): number {
@@ -173,6 +178,10 @@ export class TelepunchModule {
 
   public getDamageMultiplier(registry?: ObjectPropertiesRegistry): number {
     return Math.max(0, Math.min(3.0, this.damageMultiplierProp.get(registry)));
+  }
+
+  public getKickbackMultiplier(registry?: ObjectPropertiesRegistry): number {
+    return Math.max(0, Math.min(3.0, this.kickbackMultiplierProp.get(registry)));
   }
 
   /**
@@ -358,6 +367,19 @@ export class TelepunchModule {
 
     if (!isVisualOnly) {
       this.lastFireTime = now;
+      // Apply physical kickback recoil impulse opposite the wave launch direction
+      const kickbackMult = this.getKickbackMultiplier(reg);
+      if (kickbackMult > 0.001 && !caster.isImmovable) {
+        const contactDt = 0.05;
+        const recoilImpulse = effectiveForce * contactDt * kickbackMult;
+        const casterMass = Math.max(0.2, caster.mass);
+        const recoilDv = recoilImpulse / casterMass;
+        caster.velocity.x -= uX * recoilDv;
+        caster.velocity.y -= uY * recoilDv;
+        if (typeof (caster as any).wakeUp === "function") {
+          (caster as any).wakeUp();
+        }
+      }
     }
     this.lastVisualTime = now;
     this.lastVisualDir = { x: uX, y: uY };
@@ -379,6 +401,7 @@ export class TelepunchModule {
       maxPower: this.maxPowerProp.get(registry),
       frequency: this.frequencyProp.get(registry),
       damageMultiplier: this.damageMultiplierProp.get(registry),
+      kickbackMultiplier: this.kickbackMultiplierProp.get(registry),
       verticalLayerSpan: this.verticalLayerSpan,
       requireEmptyHanded: this.requireEmptyHanded,
       deflectBullets: this.deflectBullets,

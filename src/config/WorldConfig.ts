@@ -1376,6 +1376,7 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
       if (cfg.maxPower !== undefined) char.telepunchModule.maxPowerProp.set(cfg.maxPower, char.properties);
       if (cfg.frequency !== undefined) char.telepunchModule.frequencyProp.set(cfg.frequency, char.properties);
       if (cfg.damageMultiplier !== undefined) char.telepunchModule.damageMultiplierProp.set(cfg.damageMultiplier, char.properties);
+      if (cfg.kickbackMultiplier !== undefined) char.telepunchModule.kickbackMultiplierProp.set(cfg.kickbackMultiplier, char.properties);
       if (cfg.verticalLayerSpan !== undefined) {
         char.telepunchModule.verticalLayerSpan = Math.max(0, Math.min(4, Math.round(cfg.verticalLayerSpan)));
       }
