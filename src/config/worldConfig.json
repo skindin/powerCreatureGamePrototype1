@@ -1,6 +1,6 @@
 {
-  "version": 17,
-  "lastSaved": "2026-12-09T08:21:33.298Z",
+  "version": 18,
+  "lastSaved": "2026-12-09T08:37:22.230Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -24789,6 +24789,17 @@
                 "coastHeight": 1.5
               },
               {
+                "type": "telepunch",
+                "id": "block-kestrel-telepunch",
+                "name": "Telepunch (Psychokinetic Wave)",
+                "enabled": true,
+                "trigger": {
+                  "code": "MouseRight",
+                  "requireCleanPress": true
+                },
+                "punchInMovementDirection": false
+              },
+              {
                 "type": "itemInteraction",
                 "id": "block-items",
                 "name": "Item Interaction",
@@ -24799,13 +24810,6 @@
                 "type": "throw",
                 "id": "block-throw",
                 "name": "Throwing & Ballistics",
-                "enabled": true,
-                "inheritFromPrefabId": "prefab_player"
-              },
-              {
-                "type": "melee",
-                "id": "block-melee",
-                "name": "Melee Combat",
                 "enabled": true,
                 "inheritFromPrefabId": "prefab_player"
               },
@@ -25136,6 +25140,17 @@
                 "inheritFromPrefabId": "prefab_player"
               },
               {
+                "type": "telepunch",
+                "id": "block-kestrel-telepunch-gp",
+                "name": "Telepunch (Psychokinetic Wave)",
+                "enabled": true,
+                "trigger": {
+                  "code": "GamepadLB",
+                  "requireCleanPress": true
+                },
+                "punchInMovementDirection": false
+              },
+              {
                 "type": "itemInteraction",
                 "id": "block-items-gp",
                 "name": "Item Interaction",
@@ -25146,13 +25161,6 @@
                 "type": "throw",
                 "id": "block-throw-gp",
                 "name": "Throwing & Ballistics",
-                "enabled": true,
-                "inheritFromPrefabId": "prefab_player"
-              },
-              {
-                "type": "melee",
-                "id": "block-melee-gp",
-                "name": "Melee Combat",
                 "enabled": true,
                 "inheritFromPrefabId": "prefab_player"
               },
@@ -25584,15 +25592,15 @@
         "hasLaser": false,
         "hasMelee": true,
         "meleeModule": {
-          "enabled": true,
-          "impactForce": 220,
-          "maxPower": 900,
-          "punchFrequency": 2,
-          "reach": 2.6,
-          "width": 1.8,
+          "enabled": false,
+          "impactForce": 350,
+          "maxPower": 2000,
+          "punchFrequency": 4,
+          "reach": 1.2,
+          "width": 0.8,
           "allowPartialPower": true
         },
-        "hasTelepunch": false,
+        "hasTelepunch": true,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -25692,6 +25700,21 @@
           "groundAnchorRange": 5.5,
           "stability": 0.9,
           "consumesEnergy": true,
+          "allowPartialPower": true
+        },
+        "telepunchModule": {
+          "enabled": true,
+          "startOffset": 0.75,
+          "maxRange": 7.5,
+          "waveSpeed": 13,
+          "arcAngleDeg": 70,
+          "impactForce": 240,
+          "maxPower": 900,
+          "frequency": 2,
+          "damageMultiplier": 0.45,
+          "verticalLayerSpan": 1,
+          "requireEmptyHanded": true,
+          "deflectBullets": true,
           "allowPartialPower": true
         }
       },
@@ -27240,6 +27263,17 @@
               "coastHeight": 1.5
             },
             {
+              "type": "telepunch",
+              "id": "block-kestrel-telepunch",
+              "name": "Telepunch (Psychokinetic Wave)",
+              "enabled": true,
+              "trigger": {
+                "code": "MouseRight",
+                "requireCleanPress": true
+              },
+              "punchInMovementDirection": false
+            },
+            {
               "type": "itemInteraction",
               "id": "block-items",
               "name": "Item Interaction",
@@ -27250,13 +27284,6 @@
               "type": "throw",
               "id": "block-throw",
               "name": "Throwing & Ballistics",
-              "enabled": true,
-              "inheritFromPrefabId": "prefab_player"
-            },
-            {
-              "type": "melee",
-              "id": "block-melee",
-              "name": "Melee Combat",
               "enabled": true,
               "inheritFromPrefabId": "prefab_player"
             },
@@ -27295,7 +27322,8 @@
               "faceHeldObject": true,
               "elevationMode": "fixedSurfaceOffset",
               "floatHeight": 1.5,
-              "floatActivationMode": "hold"
+              "floatActivationMode": "hold",
+              "frozenObjectAnchor": "player"
             }
           ]
         },
@@ -27587,6 +27615,17 @@
               "inheritFromPrefabId": "prefab_player"
             },
             {
+              "type": "telepunch",
+              "id": "block-kestrel-telepunch-gp",
+              "name": "Telepunch (Psychokinetic Wave)",
+              "enabled": true,
+              "trigger": {
+                "code": "GamepadLB",
+                "requireCleanPress": true
+              },
+              "punchInMovementDirection": false
+            },
+            {
               "type": "itemInteraction",
               "id": "block-items-gp",
               "name": "Item Interaction",
@@ -27597,13 +27636,6 @@
               "type": "throw",
               "id": "block-throw-gp",
               "name": "Throwing & Ballistics",
-              "enabled": true,
-              "inheritFromPrefabId": "prefab_player"
-            },
-            {
-              "type": "melee",
-              "id": "block-melee-gp",
-              "name": "Melee Combat",
               "enabled": true,
               "inheritFromPrefabId": "prefab_player"
             },
@@ -27652,7 +27684,8 @@
               "floatActivationMode": "hold",
               "aimInputModeOverride": "cursor",
               "objectAimModeOverride": "inherit",
-              "cursorPresetId": "cursor_precision"
+              "cursorPresetId": "cursor_precision",
+              "frozenObjectAnchor": "inherit"
             }
           ],
           "hasCursorBlockMigrated": true

@@ -366,6 +366,7 @@ export class MeleeModule {
           normalX: -uX,
           normalY: -uY,
           bypassCooldown: true,
+          source: "melee",
         });
 
         // Ensure punch attack damage is registered even if target lacks damageSolverModule
