@@ -157,6 +157,7 @@ export interface SerializedGameObjectConfig {
     piercingMultiplier?: number;
     minShockThreshold: number;
     selfImpactWeight?: number;
+    ramImpactWeight?: number;
   } | null;
 
   // Backwards compatibility legacy fields
@@ -365,6 +366,7 @@ export interface SerializedCharacterConfig {
     piercingMultiplier?: number;
     minShockThreshold?: number;
     selfImpactWeight?: number;
+    ramImpactWeight?: number;
   } | null;
 
   hasBounce?: boolean;
@@ -766,6 +768,7 @@ export function serializeCharacter(char: Character): SerializedCharacterConfig {
       piercingMultiplier: char.damageSolverModule.piercingMultiplierProp.get(char.properties),
       minShockThreshold: char.damageSolverModule.damageThresholdHpProp.get(char.properties),
       selfImpactWeight: char.damageSolverModule.selfImpactWeightProp.get(char.properties),
+      ramImpactWeight: char.damageSolverModule.ramImpactWeightProp.get(char.properties),
     };
   } else {
     result.hasDamageSolverModule = false;
@@ -1652,6 +1655,7 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
       if (config.damageSolverModule.piercingMultiplier !== undefined) char.damageSolverModule.piercingMultiplierProp.set(config.damageSolverModule.piercingMultiplier, char.properties);
       if (config.damageSolverModule.minShockThreshold !== undefined) char.damageSolverModule.damageThresholdHpProp.set(config.damageSolverModule.minShockThreshold, char.properties);
       if (config.damageSolverModule.selfImpactWeight !== undefined) char.damageSolverModule.selfImpactWeightProp.set(config.damageSolverModule.selfImpactWeight, char.properties);
+      if (config.damageSolverModule.ramImpactWeight !== undefined) char.damageSolverModule.ramImpactWeightProp.set(config.damageSolverModule.ramImpactWeight, char.properties);
     }
   }
 
@@ -1875,6 +1879,7 @@ export function serializeGameObject(obj: GameObject): SerializedGameObjectConfig
       piercingMultiplier: obj.damageSolverModule.piercingMultiplierProp.get(obj.properties),
       minShockThreshold: obj.damageSolverModule.damageThresholdHpProp.get(obj.properties),
       selfImpactWeight: obj.damageSolverModule.selfImpactWeightProp.get(obj.properties),
+      ramImpactWeight: obj.damageSolverModule.ramImpactWeightProp.get(obj.properties),
     };
   }
 
@@ -2066,6 +2071,7 @@ export function deserializeGameObject(config: SerializedGameObjectConfig): GameO
       piercingMultiplier: config.damageSolverModule.piercingMultiplier,
       damageThresholdHp: config.damageSolverModule.minShockThreshold,
       selfImpactWeight: config.damageSolverModule.selfImpactWeight,
+      ramImpactWeight: config.damageSolverModule.ramImpactWeight,
     });
   }
 

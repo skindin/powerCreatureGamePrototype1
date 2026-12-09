@@ -1,6 +1,6 @@
 {
-  "version": 604,
-  "lastSaved": "2026-12-09T05:47:59.951Z",
+  "version": 580,
+  "lastSaved": "2026-12-05T17:10:21.051Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2660,7 +2660,7 @@
             "consumeMode": "toggle",
             "pickupAndConsume": {
               "code": "KeyE",
-              "requireCleanPress": false
+              "requireCleanPress": true
             },
             "pickupAndConsumeWhenEmpty": true
           },
@@ -4502,7 +4502,7 @@
     {
       "id": "prefab_player",
       "name": "Laser Goat",
-      "icon": "☢️",
+      "icon": "🐐",
       "archetype": {
         "id": "obj-a0git3s",
         "name": "Laser Goat",
@@ -6095,7 +6095,7 @@
                 "consumeMode": "toggle",
                 "pickupAndConsume": {
                   "code": "KeyE",
-                  "requireCleanPress": false
+                  "requireCleanPress": true
                 },
                 "pickupAndConsumeWhenEmpty": true
               },
@@ -7103,7 +7103,6 @@
           "width": 0.75,
           "allowPartialPower": true
         },
-        "hasTelepunch": false,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -8762,7 +8761,7 @@
               "consumeMode": "toggle",
               "pickupAndConsume": {
                 "code": "KeyE",
-                "requireCleanPress": false
+                "requireCleanPress": true
               },
               "pickupAndConsumeWhenEmpty": true
             },
@@ -9671,7 +9670,7 @@
     {
       "id": "prefab_speed_ball",
       "name": "Speed Ball",
-      "icon": "🛞",
+      "icon": "⚡",
       "archetype": {
         "id": "archetype_speed_ball",
         "name": "Speed Ball",
@@ -12053,7 +12052,6 @@
           "width": 0.7,
           "allowPartialPower": true
         },
-        "hasTelepunch": false,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -12078,12 +12076,13 @@
         "hasDamageSolverModule": true,
         "damageSolverModule": {
           "enabled": true,
-          "impactSusceptibility": 0.8,
+          "impactSusceptibility": 0.5,
           "wallImpactMultiplier": 0.45,
           "meleeMultiplier": 2.0,
           "piercingMultiplier": 1.15,
           "minShockThreshold": 7,
-          "selfImpactWeight": 0
+          "selfImpactWeight": 0,
+          "ramImpactWeight": 1
         },
         "hasBounce": true,
         "bounceMod": 0.85,
@@ -15265,7 +15264,6 @@
           "width": 0.8,
           "allowPartialPower": true
         },
-        "hasTelepunch": false,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -17230,7 +17228,6 @@
           "width": 0.8,
           "allowPartialPower": true
         },
-        "hasTelepunch": false,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -18389,7 +18386,7 @@
     {
       "id": "prefab_grower_character",
       "name": "Bulker",
-      "icon": "💪",
+      "icon": "🦖",
       "archetype": {
         "id": "grower_archetype",
         "name": "Bulker",
@@ -20745,17 +20742,16 @@
           "width": 0.9,
           "allowPartialPower": true
         },
-        "hasTelepunch": false,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
-          "staminaCapacity": 6000,
-          "staminaRegenRate": 300,
+          "staminaCapacity": 11000,
+          "staminaRegenRate": 166.23324116355087,
           "regenStaminaWhileUsingEnergy": true,
           "recoveryThresholdRatio": 0.2,
           "energyPoolCapacity": 42000,
-          "currentStamina": 6000,
-          "currentEnergy": 12000,
+          "currentStamina": 11000,
+          "currentEnergy": 12133,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
           "debugAutoRefillOnEmpty": false
@@ -20818,11 +20814,37 @@
           "enabled": true,
           "minScaleMultiplier": 0.5,
           "maxScaleMultiplier": 2.75,
-          "startingScaleMultiplier": 1.1428571428571428,
+          "startingScaleMultiplier": 1.15,
           "scaleMass": true,
           "scaleCollider": true,
           "scaleSprite": true,
           "autoScaleReachWithCollider": true,
+          "baseValues": {
+            "mass": 1.4,
+            "colliderRadius": 0.44,
+            "pickupReach": 1.35,
+            "grappleReach": 1.35,
+            "grapple.shoveImpulse": 20,
+            "walk.maxWalkForce": 42,
+            "walk.maxWalkSpeed": 5,
+            "walk.maxSprintSpeed": 7.8,
+            "walk.maxWalkPower": 350,
+            "walk.maxSprintPower": 650,
+            "jump.jumpStrength": 22,
+            "jump.maxPower": 1200,
+            "throw.maxPower": 1100,
+            "throw.maxThrowSpeed": 36,
+            "melee.maxForce": 135,
+            "melee.maxPower": 750,
+            "melee.reach": 1.25,
+            "melee.width": 0.9,
+            "health.maxHealth": 115,
+            "stamina.maxStamina": 11000,
+            "stamina.regenRate": 166.23324116355087,
+            "vomit.energyPerGlob": 2200,
+            "vomit.launchSpeed": 15,
+            "consume.speedMult": 3
+          },
           "scaledProperties": [
             {
               "propertyKey": "walk.maxWalkForce",
@@ -20930,6 +20952,24 @@
               "curveMode": "cross_section",
               "curve": "cross_section",
               "rateMultiplier": 1,
+              "customExponent": 0.67
+            },
+            {
+              "propertyKey": "stamina.maxStamina",
+              "key": "stamina.maxStamina",
+              "enabled": true,
+              "curveMode": "cross_section",
+              "curve": "cross_section",
+              "rateMultiplier": 1,
+              "customExponent": 0.67
+            },
+            {
+              "propertyKey": "stamina.regenRate",
+              "key": "stamina.regenRate",
+              "enabled": true,
+              "curveMode": "cross_section",
+              "curve": "cross_section",
+              "rateMultiplier": -1,
               "customExponent": 0.67
             },
             {
@@ -23235,7 +23275,7 @@
     {
       "id": "prefab_flyer_character",
       "name": "Telepath Hummingbird",
-      "icon": "🪄",
+      "icon": "🦅",
       "archetype": {
         "id": "archetype_flyer_character",
         "name": "Telepath Hummingbird",
@@ -24788,17 +24828,6 @@
                 "coastHeight": 1.5
               },
               {
-                "type": "telepunch",
-                "id": "block-kestrel-telepunch",
-                "name": "Telepunch (Psychokinetic Wave)",
-                "enabled": true,
-                "trigger": {
-                  "code": "MouseRight",
-                  "requireCleanPress": true
-                },
-                "punchInMovementDirection": false
-              },
-              {
                 "type": "itemInteraction",
                 "id": "block-items",
                 "name": "Item Interaction",
@@ -24809,6 +24838,13 @@
                 "type": "throw",
                 "id": "block-throw",
                 "name": "Throwing & Ballistics",
+                "enabled": true,
+                "inheritFromPrefabId": "prefab_player"
+              },
+              {
+                "type": "melee",
+                "id": "block-melee",
+                "name": "Melee Combat",
                 "enabled": true,
                 "inheritFromPrefabId": "prefab_player"
               },
@@ -25139,17 +25175,6 @@
                 "inheritFromPrefabId": "prefab_player"
               },
               {
-                "type": "telepunch",
-                "id": "block-kestrel-telepunch-gp",
-                "name": "Telepunch (Psychokinetic Wave)",
-                "enabled": true,
-                "trigger": {
-                  "code": "GamepadLB",
-                  "requireCleanPress": true
-                },
-                "punchInMovementDirection": false
-              },
-              {
                 "type": "itemInteraction",
                 "id": "block-items-gp",
                 "name": "Item Interaction",
@@ -25160,6 +25185,13 @@
                 "type": "throw",
                 "id": "block-throw-gp",
                 "name": "Throwing & Ballistics",
+                "enabled": true,
+                "inheritFromPrefabId": "prefab_player"
+              },
+              {
+                "type": "melee",
+                "id": "block-melee-gp",
+                "name": "Melee Combat",
                 "enabled": true,
                 "inheritFromPrefabId": "prefab_player"
               },
@@ -25591,26 +25623,15 @@
         "hasLaser": false,
         "hasMelee": true,
         "meleeModule": {
-          "enabled": false,
-          "impactForce": 350,
-          "maxPower": 2000,
-          "punchFrequency": 4,
-          "reach": 1.2,
-          "width": 0.8,
-          "allowPartialPower": true
-        },
-        "hasTelepunch": true,
-        "telepunchModule": {
           "enabled": true,
-          "startOffset": 0.75,
-          "maxRange": 7.5,
-          "waveSpeed": 13,
-          "arcAngleDeg": 70,
-          "impactForce": 240,
+          "attackStyle": "pulse_wave",
+          "impactForce": 220,
           "maxPower": 900,
-          "frequency": 2,
-          "damageMultiplier": 0.45,
-          "verticalLayerSpan": 1,
+          "punchFrequency": 2.0,
+          "reach": 2.6,
+          "width": 1.8,
+          "pulseArcDeg": 135,
+          "damageMultiplier": 0.55,
           "requireEmptyHanded": true,
           "deflectBullets": true,
           "allowPartialPower": true
@@ -27259,17 +27280,6 @@
               "coastHeight": 1.5
             },
             {
-              "type": "telepunch",
-              "id": "block-kestrel-telepunch",
-              "name": "Telepunch (Psychokinetic Wave)",
-              "enabled": true,
-              "trigger": {
-                "code": "MouseRight",
-                "requireCleanPress": true
-              },
-              "punchInMovementDirection": false
-            },
-            {
               "type": "itemInteraction",
               "id": "block-items",
               "name": "Item Interaction",
@@ -27280,6 +27290,13 @@
               "type": "throw",
               "id": "block-throw",
               "name": "Throwing & Ballistics",
+              "enabled": true,
+              "inheritFromPrefabId": "prefab_player"
+            },
+            {
+              "type": "melee",
+              "id": "block-melee",
+              "name": "Melee Combat",
               "enabled": true,
               "inheritFromPrefabId": "prefab_player"
             },
@@ -27318,8 +27335,7 @@
               "faceHeldObject": true,
               "elevationMode": "fixedSurfaceOffset",
               "floatHeight": 1.5,
-              "floatActivationMode": "hold",
-              "frozenObjectAnchor": "player"
+              "floatActivationMode": "hold"
             }
           ]
         },
@@ -27611,17 +27627,6 @@
               "inheritFromPrefabId": "prefab_player"
             },
             {
-              "type": "telepunch",
-              "id": "block-kestrel-telepunch-gp",
-              "name": "Telepunch (Psychokinetic Wave)",
-              "enabled": true,
-              "trigger": {
-                "code": "GamepadLB",
-                "requireCleanPress": true
-              },
-              "punchInMovementDirection": false
-            },
-            {
               "type": "itemInteraction",
               "id": "block-items-gp",
               "name": "Item Interaction",
@@ -27632,6 +27637,13 @@
               "type": "throw",
               "id": "block-throw-gp",
               "name": "Throwing & Ballistics",
+              "enabled": true,
+              "inheritFromPrefabId": "prefab_player"
+            },
+            {
+              "type": "melee",
+              "id": "block-melee-gp",
+              "name": "Melee Combat",
               "enabled": true,
               "inheritFromPrefabId": "prefab_player"
             },
@@ -27680,8 +27692,7 @@
               "floatActivationMode": "hold",
               "aimInputModeOverride": "cursor",
               "objectAimModeOverride": "inherit",
-              "cursorPresetId": "cursor_precision",
-              "frozenObjectAnchor": "inherit"
+              "cursorPresetId": "cursor_precision"
             }
           ],
           "hasCursorBlockMigrated": true

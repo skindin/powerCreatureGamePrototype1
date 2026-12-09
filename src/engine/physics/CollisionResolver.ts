@@ -714,15 +714,27 @@ export class CollisionResolver {
     const isThreatA = Boolean((a.isUnderKnockback || a.isInFlight) && !(a as any).grappledBy && relSpeed > 2.5);
     const isThreatB = Boolean((b.isUnderKnockback || b.isInFlight) && !(b as any).grappledBy && relSpeed > 2.5);
 
-    const multA = isThreatA
+    const selfWeightA = isThreatA
       ? 1.0
       : (a.damageSolverModule ? Math.max(0, Math.min(1.0, a.damageSolverModule.getSelfImpactWeight(a.properties))) : 0.0);
-    const multB = isThreatB
+    const ramWeightA = isThreatA
+      ? 1.0
+      : Math.max(
+          selfWeightA,
+          a.damageSolverModule ? Math.max(0, Math.min(1.0, a.damageSolverModule.getRamImpactWeight(a.properties))) : 0.0
+        );
+    const selfWeightB = isThreatB
       ? 1.0
       : (b.damageSolverModule ? Math.max(0, Math.min(1.0, b.damageSolverModule.getSelfImpactWeight(b.properties))) : 0.0);
+    const ramWeightB = isThreatB
+      ? 1.0
+      : Math.max(
+          selfWeightB,
+          b.damageSolverModule ? Math.max(0, Math.min(1.0, b.damageSolverModule.getRamImpactWeight(b.properties))) : 0.0
+        );
 
-    const threatRatioA = CollisionResolver.calculateThreatRatio(uA, uB, multA, multB, isThreatA, isThreatB);
-    const threatRatioB = CollisionResolver.calculateThreatRatio(uB, uA, multB, multA, isThreatB, isThreatA);
+    const threatRatioA = CollisionResolver.calculateThreatRatio(uA, uB, selfWeightA, ramWeightB, isThreatA, isThreatB);
+    const threatRatioB = CollisionResolver.calculateThreatRatio(uB, uA, selfWeightB, ramWeightA, isThreatB, isThreatA);
 
     const effectiveDeltaVa = deltaVa * threatRatioA;
     const effectiveDeltaVb = deltaVb * threatRatioB;
@@ -751,9 +763,9 @@ export class CollisionResolver {
         normalX: -normX,
         normalY: -normY,
       });
-      // Knockback window is only applied when struck by an actual external threat at high impact
-      if (isThreatB && (b.isInFlight || shockA > 150)) {
-        a.applyKnockbackWindow(600);
+      // Knockback window is applied when struck by an active threat or high-impact ramming attack
+      if ((isThreatB || ramWeightB > 0.5) && (b.isInFlight || shockA > 150)) {
+        a.applyKnockbackWindow(isThreatB ? 600 : 350);
       }
     }
 
@@ -765,9 +777,9 @@ export class CollisionResolver {
         normalX: normX,
         normalY: normY,
       });
-      // Knockback window is only applied when struck by an actual external threat at high impact
-      if (isThreatA && (a.isInFlight || shockB > 150)) {
-        b.applyKnockbackWindow(600);
+      // Knockback window is applied when struck by an active threat or high-impact ramming attack
+      if ((isThreatA || ramWeightA > 0.5) && (a.isInFlight || shockB > 150)) {
+        b.applyKnockbackWindow(isThreatA ? 600 : 350);
       }
     }
   }

@@ -34,11 +34,16 @@ export interface DamageSolverModuleOptions {
   /** Backwards compatibility alias for damageThresholdHp */
   minShockThreshold?: number;
   /**
-   * Sensitivity factor (0.0 to 1.0) for how much self-directed closing speed contributes to collision damage.
-   * 0.0 = Arcade mode: self-velocity does not cause damage against walls or stationary objects.
-   * 1.0 = Full realism: relative velocity applies symmetrically.
+   * Sensitivity factor (0.0 to 1.0) for how much self-directed closing speed causes self-damage.
+   * 0.0 = Arcade mode: voluntary velocity does not cause self-damage against walls or stationary objects.
+   * 1.0 = Full realism: self-velocity deals full shock recoil to self.
    */
   selfImpactWeight?: number;
+  /**
+   * Outgoing threat factor (0.0 to 1.0) for how much voluntary closing speed inflicts impact damage on OTHER entities.
+   * 0.0 = Harmless bump (normal walking). 1.0 = Full ramming attack (e.g. Speed Ball crashing into targets without self-damage).
+   */
+  ramImpactWeight?: number;
   enabled?: boolean;
 }
 
@@ -87,12 +92,19 @@ export class DamageSolverModule {
   public damageThresholdHpProp: DynamicProperty;
 
   /**
-   * Symmetrical multiplier [0.0, 1.0] for voluntary locomotion (walking/running) impact damage.
-   * 0.0 = arcade (voluntary walking into walls or stationary characters inflicts 0 damage on self and other).
-   * 1.0 = Newtonian simulation (walking/sprinting into walls or characters deals full physical shock to both).
+   * Multiplier [0.0, 1.0] for voluntary locomotion self-damage (walking/rolling into walls or entities).
+   * 0.0 = arcade self-damage immunity.
+   * 1.0 = full Newtonian self-damage recoil.
    * Note: Active threats (airborne projectiles, bodies under knockback) always use 1.0.
    */
   public selfImpactWeightProp: DynamicProperty;
+
+  /**
+   * Multiplier [0.0, 1.0] for outgoing ramming threat inflicted on OTHER entities during voluntary locomotion.
+   * 0.0 = harmless voluntary bump (default for walking creatures).
+   * 1.0 = full ramming attack damage dealt to targets on collision (independent of selfImpactWeight).
+   */
+  public ramImpactWeightProp: DynamicProperty;
 
   /** Cooldown timer to prevent multi-substep collision spam in a single frame */
   private lastImpactTime: number = 0;
@@ -106,6 +118,7 @@ export class DamageSolverModule {
     const initialThresh = options?.damageThresholdHp ?? options?.minShockThreshold ?? 5.0;
     this.damageThresholdHpProp = new DynamicProperty(initialThresh);
     this.selfImpactWeightProp = new DynamicProperty(options?.selfImpactWeight ?? 0.0);
+    this.ramImpactWeightProp = new DynamicProperty(options?.ramImpactWeight ?? 0.0);
     if (options?.enabled !== undefined) this.enabled = options.enabled;
   }
 
@@ -140,6 +153,10 @@ export class DamageSolverModule {
 
   public getSelfImpactWeight(registry?: ObjectPropertiesRegistry): number {
     return this.selfImpactWeightProp.get(registry);
+  }
+
+  public getRamImpactWeight(registry?: ObjectPropertiesRegistry): number {
+    return this.ramImpactWeightProp.get(registry);
   }
 
   /** Backwards compatibility alias for getDamageThresholdHp */

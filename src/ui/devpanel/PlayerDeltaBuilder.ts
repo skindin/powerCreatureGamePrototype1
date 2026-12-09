@@ -184,6 +184,7 @@ export class PlayerDeltaBuilder {
       if (prop === owner.damageSolverModule.piercingMultiplierProp) return "damageSolverModule.piercingMultiplier";
       if (prop === owner.damageSolverModule.damageThresholdHpProp) return "damageSolverModule.minShockThreshold";
       if (prop === owner.damageSolverModule.selfImpactWeightProp) return "damageSolverModule.selfImpactWeight";
+      if (prop === owner.damageSolverModule.ramImpactWeightProp) return "damageSolverModule.ramImpactWeight";
     }
 
     if (prop.referenceKey && prop.referenceKey.trim().length > 0) {

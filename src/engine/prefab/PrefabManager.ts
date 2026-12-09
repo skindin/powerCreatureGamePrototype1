@@ -384,7 +384,8 @@ export class PrefabManager {
         meleeMultiplier: 2.0,
         piercingMultiplier: 1.15,
         minShockThreshold: 7,
-        selfImpactWeight: 0.85,
+        selfImpactWeight: 0,
+        ramImpactWeight: 1.0,
       },
       hasEnergyPool: true,
       energyPool: {

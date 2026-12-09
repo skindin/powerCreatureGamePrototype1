@@ -1118,6 +1118,7 @@ export class EntityModuleLifecycle {
           dest.damageSolverModule.piercingMultiplierProp.set(src.damageSolverModule.piercingMultiplierProp.get(src.properties), dest.properties);
           dest.damageSolverModule.damageThresholdHpProp.set(src.damageSolverModule.damageThresholdHpProp.get(src.properties), dest.properties);
           dest.damageSolverModule.selfImpactWeightProp.set(src.damageSolverModule.selfImpactWeightProp.get(src.properties), dest.properties);
+          dest.damageSolverModule.ramImpactWeightProp.set(src.damageSolverModule.ramImpactWeightProp.get(src.properties), dest.properties);
         } else {
           dest.damageSolverModule = null;
         }
