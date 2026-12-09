@@ -487,11 +487,21 @@ function autoTunnelPlugin(): Plugin {
           parseJsonBody(req).then((delta: any) => {
             const configPath = path.resolve(__dirname, 'src/config/worldConfig.json');
             let currentConfig: any = {};
-            try {
-              if (fs.existsSync(configPath)) {
-                currentConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+            if (fs.existsSync(configPath)) {
+              try {
+                const rawExisting = fs.readFileSync(configPath, 'utf8');
+                if (!rawExisting.trim()) {
+                  throw new Error('Existing worldConfig.json is empty');
+                }
+                currentConfig = JSON.parse(rawExisting);
+              } catch (readErr: any) {
+                console.error('[DevSave] Aborting save to avoid wiping worldConfig.json:', readErr?.message || readErr);
+                res.statusCode = 409;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ error: 'Failed to parse existing worldConfig.json; save aborted to preserve map data.' }));
+                return;
               }
-            } catch {}
+            }
 
             function deepMerge(target: any, source: any): any {
               if (!source || typeof source !== 'object' || Array.isArray(source)) return source;
@@ -561,7 +571,9 @@ function autoTunnelPlugin(): Plugin {
             }
 
             const jsonStr = JSON.stringify(updatedConfig, null, 2);
-            fs.writeFileSync(configPath, jsonStr, 'utf8');
+            const tmpConfigPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
+            fs.writeFileSync(tmpConfigPath, jsonStr, 'utf8');
+            fs.renameSync(tmpConfigPath, configPath);
 
             // Keep moduleGraph fresh for future reads without triggering HMR reload
             try {
