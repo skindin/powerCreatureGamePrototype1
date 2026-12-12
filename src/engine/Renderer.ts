@@ -81,7 +81,7 @@ export class Renderer {
   private trajectoryRenderer: TrajectoryRenderer;
   private laserRenderer: LaserRenderer;
   public cameraSmoothedPositions: Map<string, { x: number; y: number }> = new Map();
-  private cameraLookAheadOffsets: Map<string, { x: number; y: number }> = new Map();
+  private cameraLookAheadOffsets: Map<string, { x: number; y: number; vx: number; vy: number; lastTimeMs: number }> = new Map();
   public isEditCameraActive: boolean = false;
   public editCameraPos: { x: number; y: number } | null = null;
   private lastComputedCameraCenter: { x: number; y: number } = { x: 0, y: 0 };
@@ -233,7 +233,14 @@ export class Renderer {
       maxSafeOffsetX = Math.max(0, halfViewW - safeMarginX);
       maxSafeOffsetY = Math.max(0, halfViewH - safeMarginY);
 
-      let smoothLead = this.cameraLookAheadOffsets.get(camKey) || { x: 0, y: 0 };
+      let smoothLead = this.cameraLookAheadOffsets.get(camKey);
+      const nowCamMs = performance.now();
+      if (!smoothLead) {
+        smoothLead = { x: 0, y: 0, vx: 0, vy: 0, lastTimeMs: nowCamMs };
+      }
+
+      let desiredLeadX = 0;
+      let desiredLeadY = 0;
       if (this.viewSettings.cameraLookAheadEnabled && this.viewSettings.cameraLookAheadStrength > 0.001) {
         const strength = Math.max(0, Math.min(1, this.viewSettings.cameraLookAheadStrength));
         const vx = char.velocity ? char.velocity.x : 0;
@@ -247,8 +254,6 @@ export class Renderer {
         const rawLeadX = vx * leadTime * speedGain;
         const rawLeadY = vy * leadTime * speedGain;
 
-        let desiredLeadX = 0;
-        let desiredLeadY = 0;
         if (maxSafeOffsetX > 0.01 && maxSafeOffsetY > 0.01) {
           const nx = rawLeadX / maxSafeOffsetX;
           const ny = rawLeadY / maxSafeOffsetY;
@@ -260,23 +265,57 @@ export class Renderer {
             desiredLeadY = rawLeadY * scale;
           }
         }
+      }
 
-        if (advanceSmoother) {
-          const leadAlpha = Math.max(0.01, Math.min(1.0, this.viewSettings.cameraLookAheadLerpSpeed));
-          smoothLead = {
-            x: smoothLead.x + (desiredLeadX - smoothLead.x) * leadAlpha,
-            y: smoothLead.y + (desiredLeadY - smoothLead.y) * leadAlpha,
-          };
-          if (Math.hypot(smoothLead.x, smoothLead.y) < 0.002 && Math.hypot(desiredLeadX, desiredLeadY) < 0.002) {
-            smoothLead.x = 0;
-            smoothLead.y = 0;
+      if (advanceSmoother) {
+        const dtSec = Math.max(1 / 240, Math.min(0.05, (nowCamMs - smoothLead.lastTimeMs) / 1000 || 1 / 60));
+        smoothLead.lastTimeMs = nowCamMs;
+
+        const lerpSlider = Math.max(0.01, Math.min(1.0, this.viewSettings.cameraLookAheadLerpSpeed));
+        if (lerpSlider >= 0.995) {
+          smoothLead.x = desiredLeadX;
+          smoothLead.y = desiredLeadY;
+          smoothLead.vx = 0;
+          smoothLead.vy = 0;
+        } else {
+          // Exponentially mapped smoothTime (s=0.02 -> ~1.84s slow glide, s=0.14 -> ~1.1s, s=0.50 -> ~0.25s, s=0.80 -> ~0.07s)
+          // Critically damped spring (2nd-order SmoothDamp) on the relative offset ONLY:
+          // camera stays 1:1 anchored to char.position while the look-ahead offset glides smoothly with zero sharp direction kinks.
+          const smoothTime = 2.0 * Math.pow(0.015, lerpSlider);
+          const omega = 2.0 / smoothTime;
+          const x = omega * dtSec;
+          const exp = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x);
+
+          const dx = smoothLead.x - desiredLeadX;
+          const dy = smoothLead.y - desiredLeadY;
+          const tempX = (smoothLead.vx + omega * dx) * dtSec;
+          const tempY = (smoothLead.vy + omega * dy) * dtSec;
+
+          smoothLead.vx = (smoothLead.vx - omega * tempX) * exp;
+          smoothLead.vy = (smoothLead.vy - omega * tempY) * exp;
+          smoothLead.x = desiredLeadX + (dx + tempX) * exp;
+          smoothLead.y = desiredLeadY + (dy + tempY) * exp;
+
+          // Keep relative offset inside safe visibility bounds even during abrupt velocity reversals
+          if (maxSafeOffsetX > 0.01 && maxSafeOffsetY > 0.01) {
+            const cnx = smoothLead.x / maxSafeOffsetX;
+            const cny = smoothLead.y / maxSafeOffsetY;
+            const cMag = Math.hypot(cnx, cny);
+            if (cMag > 1.0) {
+              smoothLead.x /= cMag;
+              smoothLead.y /= cMag;
+            }
           }
-        }
-      } else if (advanceSmoother) {
-        smoothLead = { x: smoothLead.x * 0.82, y: smoothLead.y * 0.82 };
-        if (Math.hypot(smoothLead.x, smoothLead.y) < 0.002) {
-          smoothLead.x = 0;
-          smoothLead.y = 0;
+
+          if (
+            Math.hypot(smoothLead.x - desiredLeadX, smoothLead.y - desiredLeadY) < 0.001 &&
+            Math.hypot(smoothLead.vx, smoothLead.vy) < 0.005
+          ) {
+            smoothLead.x = desiredLeadX;
+            smoothLead.y = desiredLeadY;
+            smoothLead.vx = 0;
+            smoothLead.vy = 0;
+          }
         }
       }
       this.cameraLookAheadOffsets.set(camKey, smoothLead);
