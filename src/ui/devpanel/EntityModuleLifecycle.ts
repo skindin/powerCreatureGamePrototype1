@@ -459,8 +459,6 @@ export class EntityModuleLifecycle {
       case "damageSolver":
         e.damageSolverModule = new DamageSolverModule({
           impactSusceptibility: 1.0,
-          wallImpactMultiplier: 1.0,
-          meleeMultiplier: 1.0,
           piercingMultiplier: 1.0,
           damageThresholdHp: 5.0,
         });
@@ -1114,12 +1112,9 @@ export class EntityModuleLifecycle {
           if (!dest.damageSolverModule) dest.damageSolverModule = new DamageSolverModule();
           dest.damageSolverModule.enabled = src.damageSolverModule.enabled;
           dest.damageSolverModule.impactSusceptibilityProp.set(src.damageSolverModule.impactSusceptibilityProp.get(src.properties), dest.properties);
-          dest.damageSolverModule.wallImpactMultiplierProp.set(src.damageSolverModule.wallImpactMultiplierProp.get(src.properties), dest.properties);
-          dest.damageSolverModule.meleeMultiplierProp.set(src.damageSolverModule.meleeMultiplierProp.get(src.properties), dest.properties);
           dest.damageSolverModule.piercingMultiplierProp.set(src.damageSolverModule.piercingMultiplierProp.get(src.properties), dest.properties);
           dest.damageSolverModule.damageThresholdHpProp.set(src.damageSolverModule.damageThresholdHpProp.get(src.properties), dest.properties);
           dest.damageSolverModule.selfImpactWeightProp.set(src.damageSolverModule.selfImpactWeightProp.get(src.properties), dest.properties);
-          dest.damageSolverModule.ramImpactWeightProp.set(src.damageSolverModule.ramImpactWeightProp.get(src.properties), dest.properties);
         } else {
           dest.damageSolverModule = null;
         }

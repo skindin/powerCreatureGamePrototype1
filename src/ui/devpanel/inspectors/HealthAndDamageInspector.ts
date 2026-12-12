@@ -205,8 +205,9 @@ export class HealthAndDamageInspector {
         const suscCtrl = new PropertyControl({
           property: ds.impactSusceptibilityProp,
           owner: e,
-          label: "Impact Susceptibility (Multiplier)",
+          label: "Collision / Melee Damage Multiplier",
           step: 0.1,
+          min: 0,
           onUserChange: () => {
             if (!(e instanceof Character)) {
               panel.markDirty("objects", e);
@@ -214,40 +215,6 @@ export class HealthAndDamageInspector {
           },
         });
         suscSocketEl.appendChild(suscCtrl.element);
-      }
-
-      const wallMultSocketEl = container.querySelector("#prop-socket-wall-impact-multiplier");
-      if (wallMultSocketEl) {
-        const wallMultCtrl = new PropertyControl({
-          property: ds.wallImpactMultiplierProp,
-          owner: e,
-          label: "Wall Impact Multiplier",
-          step: 0.1,
-          min: 0,
-          onUserChange: () => {
-            if (!(e instanceof Character)) {
-              panel.markDirty("objects", e);
-            }
-          },
-        });
-        wallMultSocketEl.appendChild(wallMultCtrl.element);
-      }
-
-      const meleeMultSocketEl = container.querySelector("#prop-socket-melee-multiplier");
-      if (meleeMultSocketEl) {
-        const meleeMultCtrl = new PropertyControl({
-          property: ds.meleeMultiplierProp,
-          owner: e,
-          label: "Melee Damage Multiplier",
-          step: 0.1,
-          min: 0,
-          onUserChange: () => {
-            if (!(e instanceof Character)) {
-              panel.markDirty("objects", e);
-            }
-          },
-        });
-        meleeMultSocketEl.appendChild(meleeMultCtrl.element);
       }
 
       const piercingSocketEl = container.querySelector("#prop-socket-piercing-multiplier");
@@ -288,7 +255,7 @@ export class HealthAndDamageInspector {
         const selfWeightCtrl = new PropertyControl({
           property: ds.selfImpactWeightProp,
           owner: e,
-          label: "Voluntary Self-Damage Weight (0 = None, 1 = Full)",
+          label: "Voluntary Motion Weight (0 = Subtract Self Vel, 1 = Full)",
           step: 0.05,
           min: 0.0,
           max: 1.0,
@@ -299,24 +266,6 @@ export class HealthAndDamageInspector {
           },
         });
         selfWeightSocketEl.appendChild(selfWeightCtrl.element);
-      }
-
-      const ramWeightSocketEl = container.querySelector("#prop-socket-ram-impact-weight");
-      if (ramWeightSocketEl) {
-        const ramWeightCtrl = new PropertyControl({
-          property: ds.ramImpactWeightProp,
-          owner: e,
-          label: "Voluntary Ramming Threat Weight (0 = Harmless, 1 = Ram Attack)",
-          step: 0.05,
-          min: 0.0,
-          max: 1.0,
-          onUserChange: () => {
-            if (!(e instanceof Character)) {
-              panel.markDirty("objects", e);
-            }
-          },
-        });
-        ramWeightSocketEl.appendChild(ramWeightCtrl.element);
       }
 
       (panel as any).setupScrubber("scrub-container-mod-collision-damage-scale", {

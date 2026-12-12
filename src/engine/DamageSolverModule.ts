@@ -25,25 +25,21 @@ export interface ImpactEvent {
 }
 
 export interface DamageSolverModuleOptions {
+  /** Unified multiplier for blunt collision, wall, and melee impacts */
   impactSusceptibility?: number;
-  wallImpactMultiplier?: number;
-  meleeMultiplier?: number;
   piercingMultiplier?: number;
   /** Flat HP threshold absorbed/subtracted before health damage occurs */
   damageThresholdHp?: number;
   /** Backwards compatibility alias for damageThresholdHp */
   minShockThreshold?: number;
   /**
-   * Sensitivity factor (0.0 to 1.0) for how much self-directed closing speed causes self-damage.
-   * 0.0 = Arcade mode: voluntary velocity does not cause self-damage against walls or stationary objects.
-   * 1.0 = Full realism: self-velocity deals full shock recoil to self.
+   * Voluntary motion / context weight (0.0 to 1.0).
+   * Subtracts this entity's voluntary global velocity and adds back `weight * globalVelocity` when
+   * computing incoming collision impact speed (thrown / knockback motion always uses 1.0).
+   * 0.0 = Voluntary self-velocity ignored (0 wall/stationary self-damage; head-on takes only other's speed).
+   * 1.0 = Full Newtonian relative velocity.
    */
   selfImpactWeight?: number;
-  /**
-   * Outgoing threat factor (0.0 to 1.0) for how much voluntary closing speed inflicts impact damage on OTHER entities.
-   * 0.0 = Harmless bump (normal walking). 1.0 = Full ramming attack (e.g. Speed Ball crashing into targets without self-damage).
-   */
-  ramImpactWeight?: number;
   enabled?: boolean;
 }
 
@@ -62,22 +58,10 @@ export class DamageSolverModule {
   public enabled = true;
 
   /**
-   * Multiplier / susceptibility percentage for blunt physical impacts.
+   * Unified multiplier for blunt physical impacts (entity collisions, wall impacts, and melee strikes).
    * 1.0 = 100% normal damage, 0.0 = completely immune, 0.5 = 50% armored resistance.
    */
   public impactSusceptibilityProp: DynamicProperty;
-
-  /**
-   * Additional multiplier for blunt impacts against walls & arena boundaries (otherEntity === null).
-   * 1.0 = normal wall damage, 0.0 = immune to wall impacts, 0.5 = half wall damage.
-   */
-  public wallImpactMultiplierProp: DynamicProperty;
-
-  /**
-   * Additional multiplier for direct melee punch impacts (source === "melee").
-   * 1.0 = normal punch damage, 2.0 = double punch damage, 0.5 = half punch damage.
-   */
-  public meleeMultiplierProp: DynamicProperty;
 
   /**
    * Multiplier for piercing damage (ballistic bullets, projectiles).
@@ -92,19 +76,13 @@ export class DamageSolverModule {
   public damageThresholdHpProp: DynamicProperty;
 
   /**
-   * Multiplier [0.0, 1.0] for voluntary locomotion self-damage (walking/rolling into walls or entities).
-   * 0.0 = arcade self-damage immunity.
-   * 1.0 = full Newtonian self-damage recoil.
-   * Note: Active threats (airborne projectiles, bodies under knockback) always use 1.0.
+   * Multiplier [0.0, 1.0] controlling how much of this entity's voluntary global velocity contributes
+   * to incoming collision damage (and context mitigation for unthrown ground props).
+   * 0.0 = subtract full voluntary self-velocity (take damage only as if stationary and hit by the other).
+   * 1.0 = full Newtonian relative collision velocity.
+   * Note: Involuntary motion (thrown / under knockback) always uses 1.0.
    */
   public selfImpactWeightProp: DynamicProperty;
-
-  /**
-   * Multiplier [0.0, 1.0] for outgoing ramming threat inflicted on OTHER entities during voluntary locomotion.
-   * 0.0 = harmless voluntary bump (default for walking creatures).
-   * 1.0 = full ramming attack damage dealt to targets on collision (independent of selfImpactWeight).
-   */
-  public ramImpactWeightProp: DynamicProperty;
 
   /** Cooldown timer to prevent multi-substep collision spam in a single frame */
   private lastImpactTime: number = 0;
@@ -112,13 +90,10 @@ export class DamageSolverModule {
 
   constructor(options?: DamageSolverModuleOptions) {
     this.impactSusceptibilityProp = new DynamicProperty(options?.impactSusceptibility ?? 1.0);
-    this.wallImpactMultiplierProp = new DynamicProperty(options?.wallImpactMultiplier ?? 1.0);
-    this.meleeMultiplierProp = new DynamicProperty(options?.meleeMultiplier ?? 1.0);
     this.piercingMultiplierProp = new DynamicProperty(options?.piercingMultiplier ?? 1.0);
     const initialThresh = options?.damageThresholdHp ?? options?.minShockThreshold ?? 5.0;
     this.damageThresholdHpProp = new DynamicProperty(initialThresh);
     this.selfImpactWeightProp = new DynamicProperty(options?.selfImpactWeight ?? 0.0);
-    this.ramImpactWeightProp = new DynamicProperty(options?.ramImpactWeight ?? 0.0);
     if (options?.enabled !== undefined) this.enabled = options.enabled;
   }
 
@@ -135,14 +110,6 @@ export class DamageSolverModule {
     return this.impactSusceptibilityProp.get(registry);
   }
 
-  public getWallImpactMultiplier(registry?: ObjectPropertiesRegistry): number {
-    return this.wallImpactMultiplierProp.get(registry);
-  }
-
-  public getMeleeMultiplier(registry?: ObjectPropertiesRegistry): number {
-    return this.meleeMultiplierProp.get(registry);
-  }
-
   public getPiercingMultiplier(registry?: ObjectPropertiesRegistry): number {
     return this.piercingMultiplierProp.get(registry);
   }
@@ -153,10 +120,6 @@ export class DamageSolverModule {
 
   public getSelfImpactWeight(registry?: ObjectPropertiesRegistry): number {
     return this.selfImpactWeightProp.get(registry);
-  }
-
-  public getRamImpactWeight(registry?: ObjectPropertiesRegistry): number {
-    return this.ramImpactWeightProp.get(registry);
   }
 
   /** Backwards compatibility alias for getDamageThresholdHp */
@@ -186,19 +149,7 @@ export class DamageSolverModule {
     }
 
     const registry = entity.properties;
-    const isWallImpact = event.source === "wall" || event.otherEntity === null;
-    const isMeleeImpact = event.source === "melee";
-
-    let effectiveMultiplier: number;
-    if (isMeleeImpact) {
-      // Melee multiplier acts independently of impactSusceptibility (just like piercingMultiplier)
-      effectiveMultiplier = Math.max(0, this.getMeleeMultiplier(registry));
-    } else {
-      const susceptibility = this.getImpactSusceptibility(registry);
-      if (susceptibility <= 0) return 0;
-      const wallMult = isWallImpact ? Math.max(0, this.getWallImpactMultiplier(registry)) : 1.0;
-      effectiveMultiplier = susceptibility * wallMult;
-    }
+    const effectiveMultiplier = Math.max(0, this.getImpactSusceptibility(registry));
     if (effectiveMultiplier <= 0) return 0;
 
     // 1. Convert physical shock directly into base raw HP damage

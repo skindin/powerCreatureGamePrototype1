@@ -180,12 +180,9 @@ export class PlayerDeltaBuilder {
     }
     if (owner.damageSolverModule) {
       if (prop === owner.damageSolverModule.impactSusceptibilityProp) return "damageSolverModule.impactSusceptibility";
-      if (prop === owner.damageSolverModule.wallImpactMultiplierProp) return "damageSolverModule.wallImpactMultiplier";
-      if (prop === owner.damageSolverModule.meleeMultiplierProp) return "damageSolverModule.meleeMultiplier";
       if (prop === owner.damageSolverModule.piercingMultiplierProp) return "damageSolverModule.piercingMultiplier";
       if (prop === owner.damageSolverModule.damageThresholdHpProp) return "damageSolverModule.minShockThreshold";
       if (prop === owner.damageSolverModule.selfImpactWeightProp) return "damageSolverModule.selfImpactWeight";
-      if (prop === owner.damageSolverModule.ramImpactWeightProp) return "damageSolverModule.ramImpactWeight";
     }
 
     if (prop.referenceKey && prop.referenceKey.trim().length > 0) {
