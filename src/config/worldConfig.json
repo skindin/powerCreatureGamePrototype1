@@ -1,6 +1,6 @@
 {
-  "version": 25,
-  "lastSaved": "2026-12-09T11:33:38.986Z",
+  "version": 30,
+  "lastSaved": "2026-12-12T08:47:13.985Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -3058,7 +3058,7 @@
               "code": "GamepadRT"
             },
             "rawVectorPresetId": "raw_clamped_close",
-            "gunRawVectorPresetId": "raw_full_view"
+            "gunRawVectorPresetId": "raw_clamped_close"
           },
           {
             "type": "throw",
@@ -4456,7 +4456,7 @@
           "enabled": true,
           "fireRate": 10,
           "damagePerBullet": 12,
-          "bulletSpeed": 28,
+          "bulletSpeed": 50,
           "firingSeconds": 3,
           "cooldownTime": 1.8,
           "cooldownDelay": 0.4,
@@ -6558,7 +6558,7 @@
                   "code": "GamepadRT"
                 },
                 "rawVectorPresetId": "raw_clamped_close",
-                "gunRawVectorPresetId": "raw_full_view"
+                "gunRawVectorPresetId": "raw_clamped_close"
               },
               {
                 "type": "throw",
@@ -9228,7 +9228,7 @@
                 "code": "GamepadRT"
               },
               "rawVectorPresetId": "raw_clamped_close",
-              "gunRawVectorPresetId": "raw_full_view"
+              "gunRawVectorPresetId": "raw_clamped_close"
             },
             {
               "type": "throw",
@@ -11546,13 +11546,6 @@
                 "inheritFromPrefabId": "prefab_player"
               },
               {
-                "type": "laser",
-                "id": "block-laser-gp",
-                "name": "Laser Beam",
-                "enabled": true,
-                "inheritFromPrefabId": "prefab_player"
-              },
-              {
                 "type": "facing",
                 "id": "block-facing-gp",
                 "name": "Aim / Heading Facing",
@@ -11577,7 +11570,7 @@
                   "requireCleanPress": false
                 },
                 "sprint": {
-                  "code": "GamepadLS",
+                  "code": "GamepadX",
                   "mode": "hold",
                   "requireCleanPress": false
                 },
@@ -14035,13 +14028,6 @@
               "inheritFromPrefabId": "prefab_player"
             },
             {
-              "type": "laser",
-              "id": "block-laser-gp",
-              "name": "Laser Beam",
-              "enabled": true,
-              "inheritFromPrefabId": "prefab_player"
-            },
-            {
               "type": "facing",
               "id": "block-facing-gp",
               "name": "Aim / Heading Facing",
@@ -14066,7 +14052,7 @@
                 "requireCleanPress": false
               },
               "sprint": {
-                "code": "GamepadLS",
+                "code": "GamepadX",
                 "mode": "hold",
                 "requireCleanPress": false
               },
