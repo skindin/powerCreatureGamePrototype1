@@ -1,6 +1,6 @@
 {
-  "version": 39,
-  "lastSaved": "2026-12-12T10:34:45.509Z",
+  "version": 40,
+  "lastSaved": "2026-12-12T10:47:40.092Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -3041,7 +3041,7 @@
             },
             "consume": {
               "code": "GamepadY",
-              "requireCleanPress": true
+              "requireCleanPress": false
             },
             "swapRequiresHolding": false,
             "triggerPickupWhenEmptyHanded": true,
@@ -6542,7 +6542,7 @@
                 },
                 "consume": {
                   "code": "GamepadY",
-                  "requireCleanPress": true
+                  "requireCleanPress": false
                 },
                 "swapRequiresHolding": false,
                 "triggerPickupWhenEmptyHanded": true,
@@ -9213,7 +9213,7 @@
               },
               "consume": {
                 "code": "GamepadY",
-                "requireCleanPress": true
+                "requireCleanPress": false
               },
               "swapRequiresHolding": false,
               "triggerPickupWhenEmptyHanded": true,
@@ -11260,6 +11260,18 @@
                 "flyTrigger": {
                   "code": null
                 }
+              },
+              {
+                "type": "stanceAbilityGate",
+                "id": "block-stanceGate-roll-kbm",
+                "name": "Disable Melee While Rolling",
+                "enabled": true,
+                "whenStances": [
+                  "roll"
+                ],
+                "disabledBlockTypes": [
+                  "melee"
+                ]
               }
             ]
           },
@@ -11573,12 +11585,12 @@
                   "requireCleanPress": false
                 },
                 "sprint": {
-                  "code": "GamepadX",
+                  "code": "GamepadLB",
                   "mode": "hold",
                   "requireCleanPress": false
                 },
                 "brake": {
-                  "code": "GamepadLB",
+                  "code": "GamepadLT",
                   "requireCleanPress": false
                 },
                 "faceRollDirection": true,
@@ -11595,7 +11607,7 @@
                 "name": "Locomotion Stance Switcher",
                 "enabled": true,
                 "cycleTrigger": {
-                  "code": "GamepadDpadDown",
+                  "code": "GamepadLS",
                   "requireCleanPress": true
                 },
                 "walkTrigger": {
@@ -11607,6 +11619,18 @@
                 "flyTrigger": {
                   "code": null
                 }
+              },
+              {
+                "type": "stanceAbilityGate",
+                "id": "block-stanceGate-roll-gp",
+                "name": "Disable Melee While Rolling",
+                "enabled": true,
+                "whenStances": [
+                  "roll"
+                ],
+                "disabledBlockTypes": [
+                  "melee"
+                ]
               }
             ],
             "hasCursorBlockMigrated": true
