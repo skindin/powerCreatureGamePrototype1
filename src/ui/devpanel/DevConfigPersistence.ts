@@ -87,14 +87,20 @@ export class DevConfigPersistence {
     const isChar = owner instanceof Character || (owner as any).isCharacter;
     if (isChar) {
       const char = owner as Character;
+      const isNonPrefabTempChar =
+        !char.prefabId &&
+        (Boolean((char as any).isDummy) ||
+          Boolean((char as any).isRemote) ||
+          char.id.startsWith("remote_") ||
+          char.id.startsWith("dummy_"));
+      if (isNonPrefabTempChar) {
+        return;
+      }
       const targetPrefabId = char.prefabId || "prefab_player";
       const playerPrefab = prefabManager.get(targetPrefabId);
       const allChars = getAllCharacters ? getAllCharacters() : [char];
       let valueForPrefab = value;
       if (playerPrefab) {
-        if (!char.energyGrowthModule) {
-          EntityModuleLifecycle.syncAllModules(char, playerPrefab.archetype);
-        }
         if (playerPrefab.archetype instanceof Character) {
           if (
             canonicalPath === "energyPool.currentEnergy" &&
@@ -259,12 +265,18 @@ export class DevConfigPersistence {
       const isChar = owner instanceof Character || (owner as any).isCharacter;
       if (isChar) {
         const char = owner as Character;
+        const isNonPrefabTempChar =
+          !char.prefabId &&
+          (Boolean((char as any).isDummy) ||
+            Boolean((char as any).isRemote) ||
+            char.id.startsWith("remote_") ||
+            char.id.startsWith("dummy_"));
+        if (isNonPrefabTempChar) {
+          return;
+        }
         const targetPrefabId = char.prefabId || "prefab_player";
         const playerPrefab = prefabManager.get(targetPrefabId);
         if (playerPrefab) {
-          if (!char.energyGrowthModule) {
-            EntityModuleLifecycle.syncAllModules(char, playerPrefab.archetype);
-          }
           playerPrefab.setProperty(keyPath, value, getAllCharacters ? getAllCharacters() : [char]);
         }
 
