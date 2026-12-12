@@ -478,6 +478,7 @@ export interface SerializedViewSettingsConfig {
   visualAltitudeScale: number;
   cameraLookAheadEnabled: boolean;
   cameraLookAheadStrength: number;
+  cameraLookAheadLerpSpeed?: number;
   hudOpacity: number;
 }
 

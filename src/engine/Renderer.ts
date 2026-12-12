@@ -19,6 +19,7 @@ export interface ViewSettings {
   visualAltitudeScale: number;
   cameraLookAheadEnabled: boolean;
   cameraLookAheadStrength: number;
+  cameraLookAheadLerpSpeed: number;
 }
 
 export interface ActiveAimCursor {
@@ -90,6 +91,7 @@ export class Renderer {
     visualAltitudeScale: 0.5,
     cameraLookAheadEnabled: true,
     cameraLookAheadStrength: 0.5,
+    cameraLookAheadLerpSpeed: 0.14,
   };
   public showCollisionDebug = false;
   public showGhostClones = true;
@@ -122,10 +124,13 @@ export class Renderer {
     this.viewSettings.visualAltitudeScale = Math.max(0, Math.min(1, scale));
   }
 
-  public setCameraLookAhead(enabled: boolean, strength?: number): void {
+  public setCameraLookAhead(enabled: boolean, strength?: number, lerpSpeed?: number): void {
     this.viewSettings.cameraLookAheadEnabled = Boolean(enabled);
     if (typeof strength === "number" && Number.isFinite(strength)) {
       this.viewSettings.cameraLookAheadStrength = Math.max(0, Math.min(1, strength));
+    }
+    if (typeof lerpSpeed === "number" && Number.isFinite(lerpSpeed)) {
+      this.viewSettings.cameraLookAheadLerpSpeed = Math.max(0.01, Math.min(1, lerpSpeed));
     }
     if (!this.viewSettings.cameraLookAheadEnabled) {
       this.cameraLookAheadOffsets.clear();
@@ -257,7 +262,7 @@ export class Renderer {
         }
 
         if (advanceSmoother) {
-          const leadAlpha = 0.14;
+          const leadAlpha = Math.max(0.01, Math.min(1.0, this.viewSettings.cameraLookAheadLerpSpeed));
           smoothLead = {
             x: smoothLead.x + (desiredLeadX - smoothLead.x) * leadAlpha,
             y: smoothLead.y + (desiredLeadY - smoothLead.y) * leadAlpha,

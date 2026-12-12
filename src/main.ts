@@ -1562,14 +1562,18 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  // Camera Velocity Look-Ahead Toggle & Strength Slider
+  // Camera Velocity Look-Ahead Toggle, Strength & Lerp Speed Sliders
   const chkCameraLookAhead = document.getElementById("chk-camera-lookahead") as HTMLInputElement | null;
   const slideCameraLookAhead = document.getElementById("slide-camera-lookahead") as HTMLInputElement | null;
   const valCameraLookAhead = document.getElementById("val-camera-lookahead");
+  const slideCameraLookAheadLerp = document.getElementById("slide-camera-lookahead-lerp") as HTMLInputElement | null;
+  const valCameraLookAheadLerp = document.getElementById("val-camera-lookahead-lerp");
   const cameraLookAheadSliderRow = document.getElementById("camera-lookahead-slider-row");
   const mobileChkCameraLookAhead = document.getElementById("mobile-chk-camera-lookahead") as HTMLInputElement | null;
   const mobileSlideCameraLookAhead = document.getElementById("mobile-slide-camera-lookahead") as HTMLInputElement | null;
   const mobileValCameraLookAhead = document.getElementById("mobile-val-camera-lookahead");
+  const mobileSlideCameraLookAheadLerp = document.getElementById("mobile-slide-camera-lookahead-lerp") as HTMLInputElement | null;
+  const mobileValCameraLookAheadLerp = document.getElementById("mobile-val-camera-lookahead-lerp");
 
   let savedLookAheadEnabled =
     typeof cfgView?.cameraLookAheadEnabled === "boolean" ? cfgView.cameraLookAheadEnabled : true;
@@ -1577,6 +1581,10 @@ async function bootstrap(): Promise<void> {
     typeof cfgView?.cameraLookAheadStrength === "number" && cfgView.cameraLookAheadStrength >= 0 && cfgView.cameraLookAheadStrength <= 1.0
       ? cfgView.cameraLookAheadStrength
       : 0.5;
+  let savedLookAheadLerp =
+    typeof cfgView?.cameraLookAheadLerpSpeed === "number" && cfgView.cameraLookAheadLerpSpeed >= 0.01 && cfgView.cameraLookAheadLerpSpeed <= 1.0
+      ? cfgView.cameraLookAheadLerpSpeed
+      : 0.14;
   try {
     if (!useConfigViewDefaults) {
       const storedEnabled = localStorage.getItem("pcg_camera_lookahead_enabled");
@@ -1590,45 +1598,66 @@ async function bootstrap(): Promise<void> {
           savedLookAheadStrength = parsedS;
         }
       }
+      const storedLerp = localStorage.getItem("pcg_camera_lookahead_lerp");
+      if (storedLerp !== null) {
+        const parsedL = parseFloat(storedLerp);
+        if (!isNaN(parsedL) && parsedL >= 0.01 && parsedL <= 1.0) {
+          savedLookAheadLerp = parsedL;
+        }
+      }
     }
   } catch {
     // Ignore localStorage error
   }
 
-  const applyCameraLookAhead = (enabled: boolean, strength: number) => {
+  const applyCameraLookAhead = (enabled: boolean, strength: number, lerpSpeed?: number) => {
     const clampedStrength = Math.max(0.05, Math.min(1.0, strength));
-    renderer.setCameraLookAhead(enabled, clampedStrength);
+    const clampedLerp = Math.max(0.02, Math.min(1.0, lerpSpeed ?? renderer.viewSettings.cameraLookAheadLerpSpeed));
+    renderer.setCameraLookAhead(enabled, clampedStrength, clampedLerp);
     const labelText = enabled ? `${Math.round(clampedStrength * 100)}%` : "OFF";
+    const lerpLabel = `${Math.round(clampedLerp * 100)}%`;
     if (chkCameraLookAhead) chkCameraLookAhead.checked = enabled;
     if (slideCameraLookAhead) {
       slideCameraLookAhead.value = clampedStrength.toFixed(2);
       slideCameraLookAhead.disabled = !enabled;
     }
+    if (slideCameraLookAheadLerp) {
+      slideCameraLookAheadLerp.value = clampedLerp.toFixed(2);
+      slideCameraLookAheadLerp.disabled = !enabled;
+    }
     if (cameraLookAheadSliderRow) {
       cameraLookAheadSliderRow.style.opacity = enabled ? "1" : "0.45";
     }
     if (valCameraLookAhead) valCameraLookAhead.textContent = labelText;
+    if (valCameraLookAheadLerp) valCameraLookAheadLerp.textContent = lerpLabel;
 
     if (mobileChkCameraLookAhead) mobileChkCameraLookAhead.checked = enabled;
     if (mobileSlideCameraLookAhead) {
       mobileSlideCameraLookAhead.value = clampedStrength.toFixed(2);
       mobileSlideCameraLookAhead.disabled = !enabled;
     }
+    if (mobileSlideCameraLookAheadLerp) {
+      mobileSlideCameraLookAheadLerp.value = clampedLerp.toFixed(2);
+      mobileSlideCameraLookAheadLerp.disabled = !enabled;
+    }
     if (mobileValCameraLookAhead) mobileValCameraLookAhead.textContent = labelText;
+    if (mobileValCameraLookAheadLerp) mobileValCameraLookAheadLerp.textContent = lerpLabel;
 
     try {
       localStorage.setItem("pcg_camera_lookahead_enabled", String(enabled));
       localStorage.setItem("pcg_camera_lookahead_strength", clampedStrength.toString());
+      localStorage.setItem("pcg_camera_lookahead_lerp", clampedLerp.toString());
     } catch {
       // Ignore localStorage error
     }
   };
 
-  applyCameraLookAhead(savedLookAheadEnabled, savedLookAheadStrength);
+  applyCameraLookAhead(savedLookAheadEnabled, savedLookAheadStrength, savedLookAheadLerp);
 
   chkCameraLookAhead?.addEventListener("change", () => {
     const curStrength = slideCameraLookAhead ? parseFloat(slideCameraLookAhead.value) : renderer.viewSettings.cameraLookAheadStrength;
-    applyCameraLookAhead(chkCameraLookAhead.checked, isNaN(curStrength) ? 0.5 : curStrength);
+    const curLerp = slideCameraLookAheadLerp ? parseFloat(slideCameraLookAheadLerp.value) : renderer.viewSettings.cameraLookAheadLerpSpeed;
+    applyCameraLookAhead(chkCameraLookAhead.checked, isNaN(curStrength) ? 0.5 : curStrength, isNaN(curLerp) ? 0.14 : curLerp);
   });
 
   slideCameraLookAhead?.addEventListener("input", () => {
@@ -1638,15 +1667,32 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  slideCameraLookAheadLerp?.addEventListener("input", () => {
+    const val = parseFloat(slideCameraLookAheadLerp.value);
+    if (!isNaN(val)) {
+      const curStrength = slideCameraLookAhead ? parseFloat(slideCameraLookAhead.value) : renderer.viewSettings.cameraLookAheadStrength;
+      applyCameraLookAhead(chkCameraLookAhead ? chkCameraLookAhead.checked : true, isNaN(curStrength) ? 0.5 : curStrength, val);
+    }
+  });
+
   mobileChkCameraLookAhead?.addEventListener("change", () => {
     const curStrength = mobileSlideCameraLookAhead ? parseFloat(mobileSlideCameraLookAhead.value) : renderer.viewSettings.cameraLookAheadStrength;
-    applyCameraLookAhead(mobileChkCameraLookAhead.checked, isNaN(curStrength) ? 0.5 : curStrength);
+    const curLerp = mobileSlideCameraLookAheadLerp ? parseFloat(mobileSlideCameraLookAheadLerp.value) : renderer.viewSettings.cameraLookAheadLerpSpeed;
+    applyCameraLookAhead(mobileChkCameraLookAhead.checked, isNaN(curStrength) ? 0.5 : curStrength, isNaN(curLerp) ? 0.14 : curLerp);
   });
 
   mobileSlideCameraLookAhead?.addEventListener("input", () => {
     const val = parseFloat(mobileSlideCameraLookAhead.value);
     if (!isNaN(val)) {
       applyCameraLookAhead(mobileChkCameraLookAhead ? mobileChkCameraLookAhead.checked : true, val);
+    }
+  });
+
+  mobileSlideCameraLookAheadLerp?.addEventListener("input", () => {
+    const val = parseFloat(mobileSlideCameraLookAheadLerp.value);
+    if (!isNaN(val)) {
+      const curStrength = mobileSlideCameraLookAhead ? parseFloat(mobileSlideCameraLookAhead.value) : renderer.viewSettings.cameraLookAheadStrength;
+      applyCameraLookAhead(mobileChkCameraLookAhead ? mobileChkCameraLookAhead.checked : true, isNaN(curStrength) ? 0.5 : curStrength, val);
     }
   });
 
@@ -1713,10 +1759,15 @@ async function bootstrap(): Promise<void> {
     if (typeof vs.visualAltitudeScale === "number") {
       applyVisualWallHeight(vs.visualAltitudeScale);
     }
-    if (typeof vs.cameraLookAheadEnabled === "boolean" || typeof vs.cameraLookAheadStrength === "number") {
+    if (
+      typeof vs.cameraLookAheadEnabled === "boolean" ||
+      typeof vs.cameraLookAheadStrength === "number" ||
+      typeof vs.cameraLookAheadLerpSpeed === "number"
+    ) {
       applyCameraLookAhead(
         typeof vs.cameraLookAheadEnabled === "boolean" ? vs.cameraLookAheadEnabled : renderer.viewSettings.cameraLookAheadEnabled,
-        typeof vs.cameraLookAheadStrength === "number" ? vs.cameraLookAheadStrength : renderer.viewSettings.cameraLookAheadStrength
+        typeof vs.cameraLookAheadStrength === "number" ? vs.cameraLookAheadStrength : renderer.viewSettings.cameraLookAheadStrength,
+        typeof vs.cameraLookAheadLerpSpeed === "number" ? vs.cameraLookAheadLerpSpeed : renderer.viewSettings.cameraLookAheadLerpSpeed
       );
     }
     if (typeof vs.hudOpacity === "number") {
@@ -1736,6 +1787,7 @@ async function bootstrap(): Promise<void> {
       visualAltitudeScale: renderer.viewSettings.visualAltitudeScale,
       cameraLookAheadEnabled: renderer.viewSettings.cameraLookAheadEnabled,
       cameraLookAheadStrength: renderer.viewSettings.cameraLookAheadStrength,
+      cameraLookAheadLerpSpeed: renderer.viewSettings.cameraLookAheadLerpSpeed,
       hudOpacity: currentHudOpacity,
     };
     if (btnSaveViewSettings) btnSaveViewSettings.disabled = true;
