@@ -32,6 +32,9 @@ import type {
   FacingControlBlock,
   CursorControlBlock,
   LocomotionStanceControlBlock,
+  StanceAbilityGateControlBlock,
+  StanceGateMode,
+  StanceGateTargetBlockType,
   VomitControlBlock,
   StickCursorPreset,
   RawVectorPreset,
@@ -3630,6 +3633,66 @@ export class ControlsInspector {
           </div>
         `;
       }
+
+      case "stanceAbilityGate": {
+        const b = block as StanceAbilityGateControlBlock;
+        const whenStances: StanceGateMode[] = Array.isArray(b.whenStances) ? b.whenStances : ["roll"];
+        const disabledTypes: StanceGateTargetBlockType[] = Array.isArray(b.disabledBlockTypes) ? b.disabledBlockTypes : ["melee"];
+        const stanceOptions: { id: StanceGateMode; label: string }[] = [
+          { id: "roll", label: "🌀 Roll Mode" },
+          { id: "walk", label: "🏃 Walk Mode" },
+          { id: "fly", label: "🪽 Fly Mode" },
+        ];
+        const targetOptions: { id: StanceGateTargetBlockType; label: string }[] = [
+          { id: "melee", label: "🥊 Melee" },
+          { id: "telepunch", label: "🔮 Telepunch" },
+          { id: "laser", label: "⚡ Laser" },
+          { id: "throw", label: "🏹 Throw" },
+          { id: "itemInteraction", label: "📦 Items / Gun" },
+          { id: "jump", label: "🦘 Jump" },
+          { id: "vomit", label: "🤮 Vomit" },
+          { id: "grapple", label: "🪢 Grapple" },
+          { id: "telekinesis", label: "🔮 Telekinesis" },
+          { id: "flight", label: "🪽 Flight" },
+          { id: "walkSprint", label: "🏃 Walk & Sprint" },
+          { id: "rollMovement", label: "🌀 Roll Movement" },
+        ];
+        return `
+          <div style="display: flex; flex-direction: column; gap: 10px;">
+            <div style="font-size: 0.68rem; color: #94a3b8;">
+              Automatically disables selected control modules whenever the creature is in any checked locomotion stance.
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <span style="font-size: 0.62rem; font-weight: 700; color: #cbd5e1; text-transform: uppercase;">When in Stance(s)</span>
+              <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                ${stanceOptions.map((st) => {
+                  const checked = whenStances.includes(st.id);
+                  return `
+                    <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.70rem; padding: 3px 8px; border-radius: 4px; cursor: pointer; background: ${checked ? "rgba(56,189,248,0.18)" : "rgba(15,23,42,0.7)"}; border: 1px solid ${checked ? "rgba(56,189,248,0.55)" : "rgba(148,163,184,0.22)"}; color: ${checked ? "#e0f2fe" : "#94a3b8"};">
+                      <input type="checkbox" class="block-stance-gate-stance" data-block-id="${b.id}" data-stance="${st.id}" ${checked ? "checked" : ""} />
+                      <span>${st.label}</span>
+                    </label>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px dashed rgba(148,163,184,0.2);">
+              <span style="font-size: 0.62rem; font-weight: 700; color: #fca5a5; text-transform: uppercase;">Disable Control Modules</span>
+              <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                ${targetOptions.map((tgt) => {
+                  const checked = disabledTypes.includes(tgt.id);
+                  return `
+                    <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.68rem; padding: 3px 8px; border-radius: 4px; cursor: pointer; background: ${checked ? "rgba(239,68,68,0.18)" : "rgba(15,23,42,0.7)"}; border: 1px solid ${checked ? "rgba(239,68,68,0.55)" : "rgba(148,163,184,0.22)"}; color: ${checked ? "#fecaca" : "#94a3b8"};">
+                      <input type="checkbox" class="block-stance-gate-target" data-block-id="${b.id}" data-target="${tgt.id}" ${checked ? "checked" : ""} />
+                      <span>${tgt.label}</span>
+                    </label>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+          </div>
+        `;
+      }
     }
     return "";
   }
@@ -3724,6 +3787,7 @@ export class ControlsInspector {
               <option value="walkSprint">+ Walk & Sprint (Movement & Speed)</option>
               <option value="rollMovement">+ Roll Movement & Brake (Spin & Torque)</option>
               <option value="locomotionStance">+ Locomotion Stance Switcher (Walk, Roll, Fly)</option>
+              <option value="stanceAbilityGate">+ Stance Ability Gate (Disable Modules in Mode)</option>
               <option value="cursor">+ Game Cursor / Reticle (Mouse / Stick Cursor)</option>
               <option value="jump">+ Jump (Vertical Leap)</option>
               <option value="flight">+ Flight & Glide (Ascend, Descend, Toggle)</option>
@@ -3760,6 +3824,7 @@ export class ControlsInspector {
             locomotion: "🏃",
             rollMovement: "🌀",
             locomotionStance: "🔄",
+            stanceAbilityGate: "🚫",
             cursor: "🖱️",
             jump: "🦘",
             flight: "🪽",
@@ -4807,6 +4872,15 @@ export class ControlsInspector {
               rollTrigger: { code: "Digit2" },
               flyTrigger: { code: "Digit3" },
             });
+          } else if (type === "stanceAbilityGate") {
+            rawBlocks.push({
+              type: "stanceAbilityGate",
+              id: newId,
+              name: "Stance Ability Gate",
+              enabled: true,
+              whenStances: ["roll"],
+              disabledBlockTypes: ["melee"],
+            });
           } else if (type === "flight") {
             rawBlocks.push(isGamepad ? {
               type: "flight",
@@ -5544,6 +5618,44 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as LocomotionStanceControlBlock;
           if (block) {
             block.holdToShiftMode = (e.target as HTMLSelectElement).value as any;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Stance Ability Gate: toggle trigger stances
+      root.querySelectorAll(".block-stance-gate-stance").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const el = chk as HTMLElement;
+          const bId = el.dataset.blockId;
+          const stance = el.dataset.stance as StanceGateMode | undefined;
+          const block = blocks.find((b) => b.id === bId) as StanceAbilityGateControlBlock | undefined;
+          if (block && stance) {
+            const checked = (e.target as HTMLInputElement).checked;
+            const cur = new Set<StanceGateMode>(Array.isArray(block.whenStances) ? block.whenStances : []);
+            if (checked) cur.add(stance);
+            else cur.delete(stance);
+            block.whenStances = Array.from(cur);
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Stance Ability Gate: toggle disabled control module types
+      root.querySelectorAll(".block-stance-gate-target").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const el = chk as HTMLElement;
+          const bId = el.dataset.blockId;
+          const target = el.dataset.target as StanceGateTargetBlockType | undefined;
+          const block = blocks.find((b) => b.id === bId) as StanceAbilityGateControlBlock | undefined;
+          if (block && target) {
+            const checked = (e.target as HTMLInputElement).checked;
+            const cur = new Set<StanceGateTargetBlockType>(Array.isArray(block.disabledBlockTypes) ? block.disabledBlockTypes : []);
+            if (checked) cur.add(target);
+            else cur.delete(target);
+            block.disabledBlockTypes = Array.from(cur);
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }

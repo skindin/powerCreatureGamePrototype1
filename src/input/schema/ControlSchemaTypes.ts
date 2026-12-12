@@ -560,6 +560,54 @@ export interface LocomotionStanceControlBlock extends ControlBlockBase {
   availableModes?: ("walk" | "roll" | "fly")[]; // default ["walk", "roll"]
 }
 
+export type StanceGateMode = "walk" | "roll" | "fly";
+
+export type StanceGateTargetBlockType =
+  | "melee"
+  | "telepunch"
+  | "laser"
+  | "throw"
+  | "itemInteraction"
+  | "jump"
+  | "vomit"
+  | "grapple"
+  | "telekinesis"
+  | "flight"
+  | "walkSprint"
+  | "rollMovement";
+
+export interface StanceAbilityGateControlBlock extends ControlBlockBase {
+  type: "stanceAbilityGate";
+  /** Locomotion stances during which `disabledBlockTypes` are suppressed (e.g. ["roll"]). */
+  whenStances: StanceGateMode[];
+  /** Control module types disabled while the character is in any of `whenStances` (e.g. ["melee"]). */
+  disabledBlockTypes: StanceGateTargetBlockType[];
+}
+
+/**
+ * Computes the set of ControlBlock `type`s suppressed by active `stanceAbilityGate`
+ * control modules for the given locomotion stance (`"walk" | "roll" | "fly"`).
+ */
+export function getStanceDisabledBlockTypes(
+  blocks: ControlBlock[] | undefined | null,
+  activeStance: StanceGateMode | undefined | null
+): Set<string> {
+  const disabled = new Set<string>();
+  if (!blocks || blocks.length === 0) return disabled;
+  const stance: StanceGateMode = activeStance || "walk";
+  for (const blk of blocks) {
+    if (!blk || blk.enabled === false || blk.type !== "stanceAbilityGate") continue;
+    const gate = blk as StanceAbilityGateControlBlock;
+    const stances = Array.isArray(gate.whenStances) ? gate.whenStances : [];
+    if (!stances.includes(stance)) continue;
+    for (const target of gate.disabledBlockTypes || []) {
+      disabled.add(target);
+      if (target === "walkSprint") disabled.add("locomotion");
+    }
+  }
+  return disabled;
+}
+
 export interface FlightControlBlock extends ControlBlockBase {
   type: "flight";
   mode?: "wasd" | "walkToMouse" | "analogStick" | "stickDirectionDriveButton" | "inheritLocomotion";
@@ -618,6 +666,7 @@ export type ControlBlock =
   | WalkSprintControlBlock
   | RollMovementControlBlock
   | LocomotionStanceControlBlock
+  | StanceAbilityGateControlBlock
   | JumpControlBlock
   | FlightControlBlock
   | TelekinesisControlBlock

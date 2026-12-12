@@ -1,23 +1,24 @@
 import type { Character } from "../../character/Character.js";
-import type {
-  BlockInputSlot,
-  ControlBlock,
-  ControlBlockBase,
-  CursorControlBlock,
-  FacingControlBlock,
-  FlightControlBlock,
-  GrappleControlBlock,
-  ItemInteractionControlBlock,
-  JumpControlBlock,
-  LaserControlBlock,
-  LocomotionStanceControlBlock,
-  MeleeControlBlock,
-  RollMovementControlBlock,
-  TelekinesisControlBlock,
-  TelepunchControlBlock,
-  ThrowControlBlock,
-  VomitControlBlock,
-  WalkSprintControlBlock,
+import {
+  getStanceDisabledBlockTypes,
+  type BlockInputSlot,
+  type ControlBlock,
+  type ControlBlockBase,
+  type CursorControlBlock,
+  type FacingControlBlock,
+  type FlightControlBlock,
+  type GrappleControlBlock,
+  type ItemInteractionControlBlock,
+  type JumpControlBlock,
+  type LaserControlBlock,
+  type LocomotionStanceControlBlock,
+  type MeleeControlBlock,
+  type RollMovementControlBlock,
+  type TelekinesisControlBlock,
+  type TelepunchControlBlock,
+  type ThrowControlBlock,
+  type VomitControlBlock,
+  type WalkSprintControlBlock,
 } from "./ControlSchemaTypes.js";
 import { ControlBlockInheritance, type BlockDeviceChannel } from "./ControlBlockInheritance.js";
 import { DefaultControlBlocks, DefaultGamepadControlBlocks } from "./presets/DefaultControlSchemas.js";
@@ -175,6 +176,8 @@ export function isBlockRelevantToCharacter(
       );
     case "locomotionStance":
       return Boolean(char.locomotionStanceModule?.enabled);
+    case "stanceAbilityGate":
+      return false;
     case "jump":
       return Boolean(char.jumpModule?.enabled);
     case "flight":
@@ -238,6 +241,7 @@ export function buildDynamicControlLegend(
   device: BlockDeviceChannel
 ): ControlLegendItem[] {
   const blocks = getResolvedBlocksForCharacter(char, device);
+  const disabledByStance = getStanceDisabledBlockTypes(blocks, char.locomotionMode);
   const items: ControlLegendItem[] = [];
   const seenSignatures = new Set<string>();
 
@@ -331,6 +335,7 @@ export function buildDynamicControlLegend(
 
   for (const block of blocks) {
     if (!block || block.enabled === false) continue;
+    if (disabledByStance.has(block.type)) continue;
     if (!isBlockRelevantToCharacter(block, char, device)) continue;
 
     switch (block.type) {

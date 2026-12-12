@@ -1,26 +1,27 @@
-import type {
-  ControlBlock,
-  ControlExecutionContext,
-  BlockInputSlot,
-  WalkSprintControlBlock,
-  RollMovementControlBlock,
-  JumpControlBlock,
-  FlightControlBlock,
-  TelekinesisControlBlock,
-  GrappleControlBlock,
-  MeleeControlBlock,
-  TelepunchControlBlock,
-  VomitControlBlock,
-  LaserControlBlock,
-  ThrowControlBlock,
-  ItemInteractionControlBlock,
-  FacingControlBlock,
-  CursorControlBlock,
-  LocomotionStanceControlBlock,
-  ControllerAimInputMode,
-  ControllerAimModeOverride,
-  StickCursorPreset,
-  RawVectorPreset,
+import {
+  getStanceDisabledBlockTypes,
+  type ControlBlock,
+  type ControlExecutionContext,
+  type BlockInputSlot,
+  type WalkSprintControlBlock,
+  type RollMovementControlBlock,
+  type JumpControlBlock,
+  type FlightControlBlock,
+  type TelekinesisControlBlock,
+  type GrappleControlBlock,
+  type MeleeControlBlock,
+  type TelepunchControlBlock,
+  type VomitControlBlock,
+  type LaserControlBlock,
+  type ThrowControlBlock,
+  type ItemInteractionControlBlock,
+  type FacingControlBlock,
+  type CursorControlBlock,
+  type LocomotionStanceControlBlock,
+  type ControllerAimInputMode,
+  type ControllerAimModeOverride,
+  type StickCursorPreset,
+  type RawVectorPreset,
 } from "./ControlSchemaTypes.js";
 import type { InputManager } from "../../ui/InputManager.js";
 import { InputPressTokenManager } from "./InputPressTokenManager.js";
@@ -70,7 +71,11 @@ export class ModularBlockEvaluator {
     const char = execCtx.character;
     const deviceChannel = execCtx.gamepadStates ? "gamepad" : "keyboardMouse";
     const ownerPrefabId = char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
-    const blocks = ControlBlockInheritance.resolveBlocks(rawBlocks, deviceChannel, ownerPrefabId);
+    const resolvedBlocks = ControlBlockInheritance.resolveBlocks(rawBlocks, deviceChannel, ownerPrefabId);
+    const disabledByStancePreEval = getStanceDisabledBlockTypes(resolvedBlocks, char.locomotionMode);
+    const blocks = disabledByStancePreEval.size > 0
+      ? resolvedBlocks.map((b) => (b && disabledByStancePreEval.has(b.type) ? { ...b, enabled: false } : b))
+      : resolvedBlocks;
     const now = performance.now();
     const isEditMode = typeof window !== "undefined" && Boolean((window as any).__DEV_PANEL_OPEN);
 
@@ -1960,17 +1965,20 @@ export class ModularBlockEvaluator {
 
     // Order blocks deterministically so stance switching, vomit, flight, and roll run before walk locomotion/combat, and facing runs after movement vectors are computed
     const orderedBlocks = [
-      ...blocks.filter((b) => b.type === "locomotionStance"),
-      ...blocks.filter((b) => b.type === "vomit"),
-      ...blocks.filter((b) => b.type === "flight"),
-      ...blocks.filter((b) => b.type === "rollMovement"),
-      ...blocks.filter((b) => b.type !== "locomotionStance" && b.type !== "vomit" && b.type !== "flight" && b.type !== "rollMovement" && b.type !== "facing"),
-      ...blocks.filter((b) => b.type === "facing"),
+      ...resolvedBlocks.filter((b) => b.type === "locomotionStance"),
+      ...resolvedBlocks.filter((b) => b.type === "vomit"),
+      ...resolvedBlocks.filter((b) => b.type === "flight"),
+      ...resolvedBlocks.filter((b) => b.type === "rollMovement"),
+      ...resolvedBlocks.filter((b) => b.type !== "locomotionStance" && b.type !== "vomit" && b.type !== "flight" && b.type !== "rollMovement" && b.type !== "facing" && b.type !== "stanceAbilityGate"),
+      ...resolvedBlocks.filter((b) => b.type === "facing"),
     ];
+
+    let activeDisabledByStance = disabledByStancePreEval;
 
     // Process blocks in order
     for (const block of orderedBlocks) {
       if (!block.enabled) continue;
+      if (block.type !== "locomotionStance" && activeDisabledByStance.has(block.type)) continue;
 
       const canUseWalkBlockNow = Boolean(
         char.locomotionMode === "walk" &&
@@ -4315,6 +4323,8 @@ export class ModularBlockEvaluator {
               }
             }
           }
+          // Recompute stance-gated disabled control modules immediately so stance changes take effect this frame
+          activeDisabledByStance = getStanceDisabledBlockTypes(resolvedBlocks, char.locomotionMode);
           break;
         }
       }

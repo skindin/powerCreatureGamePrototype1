@@ -12011,7 +12011,7 @@
         "hasLaser": false,
         "hasMelee": true,
         "meleeModule": {
-          "enabled": false,
+          "enabled": true,
           "impactForce": 75,
           "maxPower": 350,
           "punchFrequency": 2,
@@ -13739,6 +13739,18 @@
               "flyTrigger": {
                 "code": null
               }
+            },
+            {
+              "type": "stanceAbilityGate",
+              "id": "block-stanceGate-roll-kbm",
+              "name": "Disable Melee While Rolling",
+              "enabled": true,
+              "whenStances": [
+                "roll"
+              ],
+              "disabledBlockTypes": [
+                "melee"
+              ]
             }
           ]
         },
@@ -14086,6 +14098,18 @@
               "flyTrigger": {
                 "code": null
               }
+            },
+            {
+              "type": "stanceAbilityGate",
+              "id": "block-stanceGate-roll-gp",
+              "name": "Disable Melee While Rolling",
+              "enabled": true,
+              "whenStances": [
+                "roll"
+              ],
+              "disabledBlockTypes": [
+                "melee"
+              ]
             }
           ],
           "hasCursorBlockMigrated": true
