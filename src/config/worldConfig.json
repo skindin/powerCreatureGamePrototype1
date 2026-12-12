@@ -2902,9 +2902,9 @@
               "requireCleanPress": false
             },
             "sprint": {
-              "code": "GamepadLS",
-              "mode": "toggle",
-              "requireCleanPress": true
+              "code": "GamepadLB",
+              "mode": "hold",
+              "requireCleanPress": false
             },
             "forwardTrigger": {
               "code": "GamepadLT"
@@ -3032,24 +3032,24 @@
               "requireCleanPress": true
             },
             "drop": {
-              "code": "GamepadY",
-              "requireCleanPress": true
-            },
-            "swap": {
               "code": "GamepadB",
               "requireCleanPress": true
             },
-            "consume": {
+            "swap": {
               "code": "GamepadRB",
-              "requireCleanPress": false
+              "requireCleanPress": true
+            },
+            "consume": {
+              "code": "GamepadY",
+              "requireCleanPress": true
             },
             "swapRequiresHolding": false,
             "triggerPickupWhenEmptyHanded": true,
             "additionalPickup": {
-              "code": "GamepadRT"
+              "code": null
             },
             "pickupAndConsume": {
-              "code": "GamepadRB",
+              "code": "GamepadY",
               "requireCleanPress": true
             },
             "pickupAndConsumeWhenEmpty": true,
@@ -3083,7 +3083,7 @@
               "requireCleanPress": true
             },
             "cancelTrigger": {
-              "code": "GamepadX",
+              "code": "GamepadB",
               "requireCleanPress": true
             },
             "triggerMargin": 0.15,
@@ -3095,13 +3095,14 @@
             "enableProximityCancel": true,
             "cancelRadius": 1.5,
             "throwOverrideTrigger": {
-              "code": "GamepadLT",
+              "code": "GamepadB",
               "requireCleanPress": false
             },
             "aimInputModeOverride": "cursor",
             "cursorPresetId": "cursor_precision",
             "rawVectorPresetId": "raw_full_view",
-            "rawVectorReleaseTrigger": "throwButton"
+            "rawVectorReleaseTrigger": "throwButton",
+            "latchThrowOverride": true
           },
           {
             "type": "melee",
@@ -3120,7 +3121,7 @@
             "name": "Laser Beam",
             "enabled": true,
             "aimTrigger": {
-              "code": "GamepadLB",
+              "code": "GamepadLT",
               "requireCleanPress": false
             },
             "aimMode": "mouseWorldPos",
@@ -6402,9 +6403,9 @@
                   "requireCleanPress": false
                 },
                 "sprint": {
-                  "code": "GamepadLS",
-                  "mode": "toggle",
-                  "requireCleanPress": true
+                  "code": "GamepadLB",
+                  "mode": "hold",
+                  "requireCleanPress": false
                 },
                 "forwardTrigger": {
                   "code": "GamepadLT"
@@ -6532,24 +6533,24 @@
                   "requireCleanPress": true
                 },
                 "drop": {
-                  "code": "GamepadY",
-                  "requireCleanPress": true
-                },
-                "swap": {
                   "code": "GamepadB",
                   "requireCleanPress": true
                 },
-                "consume": {
+                "swap": {
                   "code": "GamepadRB",
-                  "requireCleanPress": false
+                  "requireCleanPress": true
+                },
+                "consume": {
+                  "code": "GamepadY",
+                  "requireCleanPress": true
                 },
                 "swapRequiresHolding": false,
                 "triggerPickupWhenEmptyHanded": true,
                 "additionalPickup": {
-                  "code": "GamepadRT"
+                  "code": null
                 },
                 "pickupAndConsume": {
-                  "code": "GamepadRB",
+                  "code": "GamepadY",
                   "requireCleanPress": true
                 },
                 "pickupAndConsumeWhenEmpty": true,
@@ -6583,7 +6584,7 @@
                   "requireCleanPress": true
                 },
                 "cancelTrigger": {
-                  "code": "GamepadX",
+                  "code": "GamepadB",
                   "requireCleanPress": true
                 },
                 "triggerMargin": 0.15,
@@ -6595,13 +6596,14 @@
                 "enableProximityCancel": true,
                 "cancelRadius": 1.5,
                 "throwOverrideTrigger": {
-                  "code": "GamepadLT",
+                  "code": "GamepadB",
                   "requireCleanPress": false
                 },
                 "aimInputModeOverride": "cursor",
                 "cursorPresetId": "cursor_precision",
                 "rawVectorPresetId": "raw_full_view",
-                "rawVectorReleaseTrigger": "throwButton"
+                "rawVectorReleaseTrigger": "throwButton",
+                "latchThrowOverride": true
               },
               {
                 "type": "melee",
@@ -6620,7 +6622,7 @@
                 "name": "Laser Beam",
                 "enabled": true,
                 "aimTrigger": {
-                  "code": "GamepadLB",
+                  "code": "GamepadLT",
                   "requireCleanPress": false
                 },
                 "aimMode": "mouseWorldPos",
@@ -9001,9 +9003,9 @@
                 "requireCleanPress": false
               },
               "sprint": {
-                "code": "GamepadLS",
-                "mode": "toggle",
-                "requireCleanPress": true
+                "code": "GamepadLB",
+                "mode": "hold",
+                "requireCleanPress": false
               },
               "forwardTrigger": {
                 "code": "GamepadLT"
@@ -9131,24 +9133,24 @@
                 "requireCleanPress": true
               },
               "drop": {
-                "code": "GamepadY",
-                "requireCleanPress": true
-              },
-              "swap": {
                 "code": "GamepadB",
                 "requireCleanPress": true
               },
-              "consume": {
+              "swap": {
                 "code": "GamepadRB",
-                "requireCleanPress": false
+                "requireCleanPress": true
+              },
+              "consume": {
+                "code": "GamepadY",
+                "requireCleanPress": true
               },
               "swapRequiresHolding": false,
               "triggerPickupWhenEmptyHanded": true,
               "additionalPickup": {
-                "code": "GamepadRT"
+                "code": null
               },
               "pickupAndConsume": {
-                "code": "GamepadRB",
+                "code": "GamepadY",
                 "requireCleanPress": true
               },
               "pickupAndConsumeWhenEmpty": true,
@@ -9182,7 +9184,7 @@
                 "requireCleanPress": true
               },
               "cancelTrigger": {
-                "code": "GamepadX",
+                "code": "GamepadB",
                 "requireCleanPress": true
               },
               "triggerMargin": 0.15,
@@ -9194,13 +9196,14 @@
               "enableProximityCancel": true,
               "cancelRadius": 1.5,
               "throwOverrideTrigger": {
-                "code": "GamepadLT",
+                "code": "GamepadB",
                 "requireCleanPress": false
               },
               "aimInputModeOverride": "cursor",
               "cursorPresetId": "cursor_precision",
               "rawVectorPresetId": "raw_full_view",
-              "rawVectorReleaseTrigger": "throwButton"
+              "rawVectorReleaseTrigger": "throwButton",
+              "latchThrowOverride": true
             },
             {
               "type": "melee",
@@ -9219,7 +9222,7 @@
               "name": "Laser Beam",
               "enabled": true,
               "aimTrigger": {
-                "code": "GamepadLB",
+                "code": "GamepadLT",
                 "requireCleanPress": false
               },
               "aimMode": "mouseWorldPos",
@@ -13993,12 +13996,12 @@
                 "requireCleanPress": false
               },
               "sprint": {
-                "code": "GamepadX",
+                "code": "GamepadLB",
                 "mode": "hold",
                 "requireCleanPress": false
               },
               "brake": {
-                "code": "GamepadLB",
+                "code": "GamepadLT",
                 "requireCleanPress": false
               },
               "faceRollDirection": true,
@@ -14015,7 +14018,7 @@
               "name": "Locomotion Stance Switcher",
               "enabled": true,
               "cycleTrigger": {
-                "code": "GamepadDpadDown",
+                "code": "GamepadLS",
                 "requireCleanPress": true
               },
               "walkTrigger": {
@@ -15490,69 +15493,21 @@
               "id": "block-walk-gp",
               "name": "Walk & Sprint",
               "enabled": true,
-              "mode": "stickDirectionDriveButton",
-              "moveKeys": {
-                "upKey": "GamepadDpadUp",
-                "downKey": "GamepadDpadDown",
-                "leftKey": "GamepadDpadLeft",
-                "rightKey": "GamepadDpadRight",
-                "requireCleanPress": false
-              },
-              "sprint": {
-                "code": "GamepadLS",
-                "mode": "hold",
-                "requireCleanPress": false
-              },
-              "forwardTrigger": {
-                "code": "GamepadRT"
-              },
-              "cursorSteerTrigger": {
-                "code": "GamepadLB"
-              },
-              "cursorSteerMode": "toggleButton",
-              "rawDirectionWhileWalking": true
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "cursor",
               "id": "block-cursor-gp",
               "name": "Game Cursor",
               "enabled": true,
-              "stick": "rightStick",
-              "controlMode": "freeCursor",
-              "activationMode": "always",
-              "activationTrigger": {
-                "code": null,
-                "requireCleanPress": false
-              },
-              "recenterTrigger": {
-                "code": null,
-                "requireCleanPress": true
-              },
-              "cursorSpeed": 17,
-              "maxDistance": 0,
-              "lockDistanceToMax": false,
-              "followCharacter": true,
-              "speedBoostEnabled": true,
-              "speedBoostThreshold": 0.8,
-              "speedBoostMultiplier": 2,
-              "showBoostCircle": true,
-              "defaultAimMode": "rawVector",
-              "modeToggleTrigger": {
-                "code": "GamepadRS",
-                "requireCleanPress": true
-              },
-              "anchorMode": "player"
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "jump",
               "id": "block-jump-gp",
               "name": "Jump",
               "enabled": true,
-              "jump": {
-                "code": "GamepadA",
-                "requireCleanPress": false
-              },
-              "requireCleanPress": false
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "locomotionStance",
@@ -15560,7 +15515,7 @@
               "name": "Locomotion Stance Switcher",
               "enabled": true,
               "cycleTrigger": {
-                "code": "GamepadLB",
+                "code": "GamepadLS",
                 "requireCleanPress": true
               }
             },
@@ -15569,92 +15524,28 @@
               "id": "block-items-gp",
               "name": "Item Interaction",
               "enabled": true,
-              "pickup": {
-                "code": "GamepadX",
-                "requireCleanPress": true
-              },
-              "drop": {
-                "code": "GamepadY",
-                "requireCleanPress": true
-              },
-              "swap": {
-                "code": "GamepadB",
-                "requireCleanPress": true
-              },
-              "consume": {
-                "code": "GamepadRB",
-                "requireCleanPress": false,
-                "mode": "toggle"
-              },
-              "consumeMode": "toggle",
-              "fireWeapon": {
-                "code": "GamepadRT",
-                "requireCleanPress": false
-              },
-              "swapRequiresHolding": false,
-              "triggerPickupWhenEmptyHanded": true,
-              "pickupAndConsume": {
-                "code": "GamepadRB",
-                "requireCleanPress": true
-              },
-              "pickupAndConsumeWhenEmpty": true
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "throw",
               "id": "block-throw-gp",
               "name": "Throwing & Ballistics",
               "enabled": true,
-              "mode": "chargeAndRelease",
-              "chargeTrigger": {
-                "code": "GamepadRT",
-                "requireCleanPress": true
-              },
-              "aimTrigger": {
-                "code": "GamepadLT",
-                "requireCleanPress": false
-              },
-              "fireTrigger": {
-                "code": "GamepadRT",
-                "requireCleanPress": true
-              },
-              "quickTrigger": {
-                "code": "GamepadRT",
-                "requireCleanPress": true
-              },
-              "cancelTrigger": {
-                "code": null,
-                "requireCleanPress": true
-              },
-              "throwOverrideTrigger": {
-                "code": null,
-                "requireCleanPress": false
-              },
-              "triggerMargin": 0.15,
-              "arcModulation": {
-                "source": "none",
-                "autoCursorLock": false,
-                "sensitivity": 0.005
-              },
-              "enableProximityCancel": true,
-              "cancelRadius": 1.5
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "melee",
               "id": "block-melee-gp",
               "name": "Melee Combat",
               "enabled": true,
-              "punch": {
-                "code": "GamepadB",
-                "requireCleanPress": true
-              },
-              "punchInMovementDirection": true
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "vomit",
               "id": "block-vomit-gp",
               "name": "Throw Up",
               "enabled": true,
-              "mode": "holdAndRelease",
+              "mode": "aimAndFire",
               "chargeTrigger": {
                 "code": "GamepadRT",
                 "gateButtons": [
@@ -15678,7 +15569,7 @@
                 "requireCleanPress": true
               },
               "cancelTrigger": {
-                "code": null,
+                "code": "GamepadB",
                 "requireCleanPress": true
               },
               "triggerMargin": 0.15,
@@ -15688,34 +15579,23 @@
                 "sensitivity": 0.005
               },
               "enableProximityCancel": true,
-              "cancelRadius": 1.5
+              "cancelRadius": 1.5,
+              "aimInputModeOverride": "cursor",
+              "cursorPresetId": "cursor_precision"
             },
             {
               "type": "laser",
               "id": "block-laser-gp",
               "name": "Laser Beam",
               "enabled": true,
-              "aimTrigger": {
-                "code": "GamepadLT",
-                "requireCleanPress": false
-              },
-              "aimMode": "mouseWorldPos",
-              "fireTrigger": {
-                "code": "GamepadRT",
-                "autoFireWhenAiming": false,
-                "requireCleanPress": false
-              },
-              "powerLevel": {
-                "source": "none",
-                "sensitivity": 1
-              }
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "facing",
               "id": "block-facing-gp",
               "name": "Aim / Heading Facing",
               "enabled": true,
-              "mode": "fromMovement"
+              "inheritFromPrefabId": "prefab_player"
             }
           ],
           "hasCursorBlockMigrated": true,
@@ -17830,69 +17710,21 @@
               "id": "block-walk-gp",
               "name": "Walk & Sprint",
               "enabled": true,
-              "mode": "stickDirectionDriveButton",
-              "moveKeys": {
-                "upKey": "GamepadDpadUp",
-                "downKey": "GamepadDpadDown",
-                "leftKey": "GamepadDpadLeft",
-                "rightKey": "GamepadDpadRight",
-                "requireCleanPress": false
-              },
-              "sprint": {
-                "code": "GamepadLS",
-                "mode": "hold",
-                "requireCleanPress": false
-              },
-              "forwardTrigger": {
-                "code": "GamepadRT"
-              },
-              "cursorSteerTrigger": {
-                "code": "GamepadLB"
-              },
-              "cursorSteerMode": "toggleButton",
-              "rawDirectionWhileWalking": true
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "cursor",
               "id": "block-cursor-gp",
               "name": "Game Cursor",
               "enabled": true,
-              "stick": "rightStick",
-              "controlMode": "freeCursor",
-              "activationMode": "always",
-              "activationTrigger": {
-                "code": null,
-                "requireCleanPress": false
-              },
-              "recenterTrigger": {
-                "code": null,
-                "requireCleanPress": true
-              },
-              "cursorSpeed": 17,
-              "maxDistance": 0,
-              "lockDistanceToMax": false,
-              "followCharacter": true,
-              "speedBoostEnabled": true,
-              "speedBoostThreshold": 0.8,
-              "speedBoostMultiplier": 2,
-              "showBoostCircle": true,
-              "defaultAimMode": "rawVector",
-              "modeToggleTrigger": {
-                "code": "GamepadRS",
-                "requireCleanPress": true
-              },
-              "anchorMode": "player"
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "jump",
               "id": "block-jump-gp",
               "name": "Jump",
               "enabled": true,
-              "jump": {
-                "code": "GamepadA",
-                "requireCleanPress": false
-              },
-              "requireCleanPress": false
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "locomotionStance",
@@ -17900,7 +17732,7 @@
               "name": "Locomotion Stance Switcher",
               "enabled": true,
               "cycleTrigger": {
-                "code": "GamepadLB",
+                "code": "GamepadLS",
                 "requireCleanPress": true
               }
             },
@@ -17909,92 +17741,28 @@
               "id": "block-items-gp",
               "name": "Item Interaction",
               "enabled": true,
-              "pickup": {
-                "code": "GamepadX",
-                "requireCleanPress": true
-              },
-              "drop": {
-                "code": "GamepadY",
-                "requireCleanPress": true
-              },
-              "swap": {
-                "code": "GamepadB",
-                "requireCleanPress": true
-              },
-              "consume": {
-                "code": "GamepadRB",
-                "requireCleanPress": false,
-                "mode": "toggle"
-              },
-              "consumeMode": "toggle",
-              "fireWeapon": {
-                "code": "GamepadRT",
-                "requireCleanPress": false
-              },
-              "swapRequiresHolding": false,
-              "triggerPickupWhenEmptyHanded": true,
-              "pickupAndConsume": {
-                "code": "GamepadRB",
-                "requireCleanPress": true
-              },
-              "pickupAndConsumeWhenEmpty": true
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "throw",
               "id": "block-throw-gp",
               "name": "Throwing & Ballistics",
               "enabled": true,
-              "mode": "chargeAndRelease",
-              "chargeTrigger": {
-                "code": "GamepadRT",
-                "requireCleanPress": true
-              },
-              "aimTrigger": {
-                "code": "GamepadLT",
-                "requireCleanPress": false
-              },
-              "fireTrigger": {
-                "code": "GamepadRT",
-                "requireCleanPress": true
-              },
-              "quickTrigger": {
-                "code": "GamepadRT",
-                "requireCleanPress": true
-              },
-              "cancelTrigger": {
-                "code": null,
-                "requireCleanPress": true
-              },
-              "throwOverrideTrigger": {
-                "code": null,
-                "requireCleanPress": false
-              },
-              "triggerMargin": 0.15,
-              "arcModulation": {
-                "source": "none",
-                "autoCursorLock": false,
-                "sensitivity": 0.005
-              },
-              "enableProximityCancel": true,
-              "cancelRadius": 1.5
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "melee",
               "id": "block-melee-gp",
               "name": "Melee Combat",
               "enabled": true,
-              "punch": {
-                "code": "GamepadB",
-                "requireCleanPress": true
-              },
-              "punchInMovementDirection": true
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "vomit",
               "id": "block-vomit-gp",
               "name": "Throw Up",
               "enabled": true,
-              "mode": "holdAndRelease",
+              "mode": "aimAndFire",
               "chargeTrigger": {
                 "code": "GamepadRT",
                 "gateButtons": [
@@ -18018,7 +17786,7 @@
                 "requireCleanPress": true
               },
               "cancelTrigger": {
-                "code": null,
+                "code": "GamepadB",
                 "requireCleanPress": true
               },
               "triggerMargin": 0.15,
@@ -18028,34 +17796,23 @@
                 "sensitivity": 0.005
               },
               "enableProximityCancel": true,
-              "cancelRadius": 1.5
+              "cancelRadius": 1.5,
+              "aimInputModeOverride": "cursor",
+              "cursorPresetId": "cursor_precision"
             },
             {
               "type": "laser",
               "id": "block-laser-gp",
               "name": "Laser Beam",
               "enabled": true,
-              "aimTrigger": {
-                "code": "GamepadLT",
-                "requireCleanPress": false
-              },
-              "aimMode": "mouseWorldPos",
-              "fireTrigger": {
-                "code": "GamepadRT",
-                "autoFireWhenAiming": false,
-                "requireCleanPress": false
-              },
-              "powerLevel": {
-                "source": "none",
-                "sensitivity": 1
-              }
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "facing",
               "id": "block-facing-gp",
               "name": "Aim / Heading Facing",
               "enabled": true,
-              "mode": "fromMovement"
+              "inheritFromPrefabId": "prefab_player"
             }
           ],
           "hasCursorBlockMigrated": true,
@@ -22805,11 +22562,11 @@
               "id": "block-vomit-gp",
               "name": "Throw Up / Vomit",
               "enabled": true,
-              "mode": "holdAndRelease",
+              "mode": "aimAndFire",
               "chargeTrigger": {
                 "code": "GamepadRT",
                 "gateButtons": [
-                  "GamepadLB"
+                  "GamepadLT"
                 ],
                 "requireCleanPress": true
               },
@@ -22829,7 +22586,7 @@
                 "requireCleanPress": true
               },
               "cancelTrigger": {
-                "code": null,
+                "code": "GamepadB",
                 "requireCleanPress": true
               },
               "triggerMargin": 0.15,
@@ -27560,7 +27317,7 @@
               "name": "Telepunch (Psychokinetic Wave)",
               "enabled": true,
               "trigger": {
-                "code": "GamepadLB",
+                "code": "GamepadRT",
                 "requireCleanPress": true
               },
               "punchInMovementDirection": false
@@ -27603,7 +27360,7 @@
                 "requireCleanPress": false
               },
               "elevationControlTrigger": {
-                "code": "GamepadLB",
+                "code": "GamepadLT",
                 "requireCleanPress": false
               },
               "grabTrigger": {

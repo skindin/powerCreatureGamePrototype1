@@ -640,13 +640,62 @@ export class ModularBlockEvaluator {
     const throwBlockForPreEval = blocks.find((blk) => blk.enabled && blk.type === "throw") as ThrowControlBlock | undefined;
     const heldGunForPreEval = char.heldObject?.gunModule?.enabled
       ? char.heldObject
-      : (isTkObjectControlNow && char.telekineticTarget?.gunModule?.enabled ? char.telekineticTarget : null);
+      : (char.telekineticTarget?.gunModule?.enabled ? char.telekineticTarget : null);
+    const throwOvSlotPreEval = throwBlockForPreEval?.throwOverrideTrigger;
+    const throwOvCodePreEval = throwOvSlotPreEval?.code ?? null;
+    const useLatchThrowOverride = Boolean(throwBlockForPreEval?.latchThrowOverride && throwOvCodePreEval);
+    const isRawGunThrowOverrideDown = Boolean(
+      heldGunForPreEval &&
+      throwOvSlotPreEval &&
+      throwOvCodePreEval &&
+      (isSlotActive(throwOvSlotPreEval, "hold", false, throwBlockForPreEval!.id, "check") ||
+        isSlotActive(throwOvSlotPreEval, "down", false, throwBlockForPreEval!.id, "check") ||
+        getSlotAnalogValue(throwOvSlotPreEval) > 0.15)
+    );
+    const throwMainSlotPreEval = throwBlockForPreEval
+      ? (throwBlockForPreEval.mode === "aimAndFire" || throwBlockForPreEval.mode === "aimWallClear"
+        ? throwBlockForPreEval.aimTrigger
+        : (throwBlockForPreEval.mode === "quickOptimal" || throwBlockForPreEval.mode === "quickWallClear"
+          ? throwBlockForPreEval.quickTrigger
+          : throwBlockForPreEval.chargeTrigger))
+      : undefined;
+    const isThrowMainSlotHeldPreEval = Boolean(
+      throwMainSlotPreEval?.code &&
+      (isSlotActive(throwMainSlotPreEval, "hold", false, throwBlockForPreEval!.id, "check") ||
+        isSlotActive(throwMainSlotPreEval, "down", false, throwBlockForPreEval!.id, "check") ||
+        getSlotAnalogValue(throwMainSlotPreEval) > 0.05)
+    );
+    const isThrowStateActivePreEval = Boolean(
+      char.isChargingThrow ||
+      char.isHoldingThrowRelease ||
+      char.isAimingWallClear ||
+      char.isTriggerPullThrowing
+    );
+
+    if (!heldGunForPreEval || !useLatchThrowOverride) {
+      (char as any)._gunThrowOverrideLatched = false;
+      (char as any)._gunThrowOvHadReleaseSinceLatch = false;
+    } else {
+      if (isRawGunThrowOverrideDown && isThrowMainSlotHeldPreEval && !(char as any)._gunThrowOverrideLatched) {
+        (char as any)._gunThrowOverrideLatched = true;
+        (char as any)._gunThrowOvHadReleaseSinceLatch = false;
+        (char as any)._pendingReleaseDropCode = null;
+        (char as any)._suppressDropUntilReleaseCode = throwOvCodePreEval;
+      }
+      if ((char as any)._gunThrowOverrideLatched) {
+        if (!isRawGunThrowOverrideDown) {
+          (char as any)._gunThrowOvHadReleaseSinceLatch = true;
+        }
+        if (!isThrowMainSlotHeldPreEval && !isThrowStateActivePreEval) {
+          (char as any)._gunThrowOverrideLatched = false;
+          (char as any)._gunThrowOvHadReleaseSinceLatch = false;
+        }
+      }
+    }
+
     const isGunThrowOverrideHeldPreEval = Boolean(
       heldGunForPreEval &&
-      throwBlockForPreEval?.throwOverrideTrigger?.code &&
-      (isSlotActive(throwBlockForPreEval.throwOverrideTrigger, "hold", false, throwBlockForPreEval.id, "check") ||
-        isSlotActive(throwBlockForPreEval.throwOverrideTrigger, "down", false, throwBlockForPreEval.id, "check") ||
-        getSlotAnalogValue(throwBlockForPreEval.throwOverrideTrigger) > 0.15)
+      (isRawGunThrowOverrideDown || (useLatchThrowOverride && Boolean((char as any)._gunThrowOverrideLatched)))
     );
     const suppressVomitAimForGunThrowOverride = Boolean(
       isGunThrowOverrideHeldPreEval &&
@@ -2933,11 +2982,7 @@ export class ModularBlockEvaluator {
               );
               const isTkGun = Boolean(char.telekineticTarget.gunModule && char.telekineticTarget.gunModule.enabled);
               const isOverrideActive = isTkGun && Boolean(
-                b.throwOverrideTrigger &&
-                b.throwOverrideTrigger.code &&
-                (isSlotActive(b.throwOverrideTrigger, "hold", false, b.id, "check") ||
-                  isSlotActive(b.throwOverrideTrigger, "down", false, b.id, "check") ||
-                  getSlotAnalogValue(b.throwOverrideTrigger) > 0.15)
+                isGunThrowOverrideHeldPreEval
               );
               if (isTkGun && !isOverrideActive) {
                 break;
@@ -3168,13 +3213,7 @@ export class ModularBlockEvaluator {
           // If not active, show gun aiming reticle and suppress physical throwing.
           const controlledGunTarget = char.heldObject || (isTkControlSession ? char.telekineticTarget : null);
           const isHoldingGun = Boolean(controlledGunTarget?.gunModule && controlledGunTarget.gunModule.enabled);
-          const isThrowOverrideActive = isHoldingGun && Boolean(
-            b.throwOverrideTrigger &&
-            b.throwOverrideTrigger.code &&
-            (isSlotActive(b.throwOverrideTrigger, "hold", false, b.id, "check") ||
-              isSlotActive(b.throwOverrideTrigger, "down", false, b.id, "check") ||
-              getSlotAnalogValue(b.throwOverrideTrigger) > 0.15)
-          );
+          const isThrowOverrideActive = isHoldingGun && isGunThrowOverrideHeldPreEval;
 
           if (isHoldingGun && !isThrowOverrideActive) {
             // Still clear pickup / fresh-press lockouts once the throw trigger is released
@@ -3283,7 +3322,15 @@ export class ModularBlockEvaluator {
             (b.mode === "triggerPullForce" && getSlotAnalogValue(b.chargeTrigger) > 0.05)
           );
 
-          if (isAimingOrCharging && b.cancelTrigger && isSlotActive(b.cancelTrigger, "down", true, b.id, "throw.cancelButton")) {
+          const isSameBtnAsInitialLatchHold = Boolean(
+            isHoldingGun &&
+            b.latchThrowOverride &&
+            b.throwOverrideTrigger?.code &&
+            b.cancelTrigger?.code === b.throwOverrideTrigger.code &&
+            !(char as any)._gunThrowOvHadReleaseSinceLatch
+          );
+
+          if (!isSameBtnAsInitialLatchHold && isAimingOrCharging && b.cancelTrigger && isSlotActive(b.cancelTrigger, "down", true, b.id, "throw.cancelButton")) {
             isThrow = false;
             isAimingTrajectory = false;
             char.isAimingTrajectory = false;
@@ -3297,6 +3344,13 @@ export class ModularBlockEvaluator {
             char.activeTrajectory = null;
             char.isThrowCancelZone = false;
             (char as any)._throwRequiresFreshPress = true;
+            (char as any)._fireRequiresFreshPress = true;
+            (char as any)._gunThrowOverrideLatched = false;
+            (char as any)._gunThrowOvHadReleaseSinceLatch = false;
+            (char as any)._pendingReleaseDropCode = null;
+            if (b.cancelTrigger.code) {
+              (char as any)._suppressDropUntilReleaseCode = b.cancelTrigger.code;
+            }
             clearRawThrowStickState();
             claimSlot(b.cancelTrigger, b.id, "throw.cancelButton", true);
             break;
@@ -3800,8 +3854,68 @@ export class ModularBlockEvaluator {
             claimSlot(pickupAndConsumeSlot, b.id, "pickup.grabAndConsume", true);
           }
 
-          // Drop
-          if ((execCtx.isHoldingItem || char.grappledTarget || char.telekineticTarget) && isSlotActive(b.drop, "down", true, b.id, "pickup.drop")) {
+          // Drop (defers to release when drop shares a button with latched gun-throw override, and never drops when canceling an active throw)
+          const dropCode = b.drop?.code ?? null;
+          if ((char as any)._suppressDropUntilReleaseCode && !isButtonCodePhysicallyDown((char as any)._suppressDropUntilReleaseCode)) {
+            (char as any)._suppressDropUntilReleaseCode = null;
+          }
+          const activeDropThrowBlock = blocks.find((blk) => blk.enabled && blk.type === "throw") as ThrowControlBlock | undefined;
+          const activeDropGunObj =
+            (char.heldObject?.gunModule && char.heldObject.gunModule.enabled ? char.heldObject : null) ||
+            (char.telekineticTarget?.gunModule && char.telekineticTarget.gunModule.enabled ? char.telekineticTarget : null);
+          const isThrowPreviewActiveForDrop = Boolean(
+            isAimingTrajectory ||
+            isThrowSlotAimingNow ||
+            char.isChargingThrow ||
+            char.isHoldingThrowRelease ||
+            char.isAimingWallClear ||
+            char.isTriggerPullThrowing ||
+            char.isAimingTrajectory
+          );
+          const isDropCanceledByThrowPreview = Boolean(
+            dropCode &&
+            isThrowPreviewActiveForDrop &&
+            activeDropThrowBlock?.cancelTrigger?.code === dropCode
+          );
+          if (isDropCanceledByThrowPreview && isButtonCodePhysicallyDown(dropCode)) {
+            (char as any)._suppressDropUntilReleaseCode = dropCode;
+            (char as any)._pendingReleaseDropCode = null;
+          }
+
+          const shouldDeferDropToRelease = Boolean(
+            activeDropGunObj &&
+            dropCode &&
+            activeDropThrowBlock?.latchThrowOverride &&
+            activeDropThrowBlock?.throwOverrideTrigger?.code === dropCode
+          );
+
+          let shouldTriggerDropNow = false;
+          if (execCtx.isHoldingItem || char.grappledTarget || char.telekineticTarget) {
+            if (shouldDeferDropToRelease && dropCode) {
+              const isDropPhysDown = isButtonCodePhysicallyDown(dropCode);
+              if ((char as any)._gunThrowOverrideLatched || (char as any)._suppressDropUntilReleaseCode === dropCode || isDropCanceledByThrowPreview) {
+                (char as any)._pendingReleaseDropCode = null;
+              } else if (isDropPhysDown && isSlotActive(b.drop, "down", true, b.id, "pickup.dropHold")) {
+                (char as any)._pendingReleaseDropCode = dropCode;
+              } else if (!isDropPhysDown && (char as any)._pendingReleaseDropCode === dropCode) {
+                (char as any)._pendingReleaseDropCode = null;
+                shouldTriggerDropNow = true;
+              }
+            } else {
+              (char as any)._pendingReleaseDropCode = null;
+              if (
+                !isDropCanceledByThrowPreview &&
+                (!dropCode || (char as any)._suppressDropUntilReleaseCode !== dropCode) &&
+                isSlotActive(b.drop, "down", true, b.id, "pickup.drop")
+              ) {
+                shouldTriggerDropNow = true;
+              }
+            }
+          } else {
+            (char as any)._pendingReleaseDropCode = null;
+          }
+
+          if (shouldTriggerDropNow) {
             if (char.telekineticTarget) {
               releasedTkTargetId = getNetEntityId(char.telekineticTarget);
               TelekinesisCapability.releaseTarget(char);
@@ -3952,14 +4066,7 @@ export class ModularBlockEvaluator {
             (char.heldObject?.gunModule && char.heldObject.gunModule.enabled ? char.heldObject : null) ||
             (char.telekineticTarget?.gunModule && char.telekineticTarget.gunModule.enabled ? char.telekineticTarget : null);
           const isHoldingGunItem = Boolean(activeGunObj);
-          const throwBlock = blocks.find((blk) => blk.enabled && blk.type === "throw") as ThrowControlBlock | undefined;
-          const isThrowOverrideActive = isHoldingGunItem && Boolean(
-            throwBlock?.throwOverrideTrigger &&
-            throwBlock.throwOverrideTrigger.code &&
-            (isSlotActive(throwBlock.throwOverrideTrigger, "hold", false, throwBlock.id, "check") ||
-              isSlotActive(throwBlock.throwOverrideTrigger, "down", false, throwBlock.id, "check") ||
-              getSlotAnalogValue(throwBlock.throwOverrideTrigger) > 0.15)
-          );
+          const isThrowOverrideActive = isHoldingGunItem && isGunThrowOverrideHeldPreEval;
 
           // If the button pressed to pick up or swap this item is STILL held down,
           // firing is strictly locked out until that button is fully released!

@@ -3067,6 +3067,10 @@ export class ControlsInspector {
             <div style="font-size: 0.62rem; color: #64748b; margin-top: 3px;">
               When holding a gun/weapon, hold this button to throw the weapon instead of firing it.
             </div>
+            <label style="display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 0.68rem; color: #cbd5e1; cursor: pointer;">
+              <input type="checkbox" class="block-throw-latch-override" data-block-id="${b.id}" ${b.latchThrowOverride ? "checked" : ""} />
+              <span>Latch Throw Override (Hold + Throw, then release modifier to keep aiming until Throw is released)</span>
+            </label>
           </div>
         `;
 
@@ -5670,6 +5674,19 @@ export class ControlsInspector {
           if (block) {
             block.enableProximityCancel = (e.target as HTMLInputElement).checked;
             if (block.cancelRadius === undefined) block.cancelRadius = 1.5;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Throw latch override toggle (Hold modifier + Throw, release modifier to keep aiming gun throw)
+      root.querySelectorAll(".block-throw-latch-override").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as ThrowControlBlock | undefined;
+          if (block) {
+            block.latchThrowOverride = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }

@@ -479,6 +479,7 @@ export interface ThrowControlBlock extends ControlBlockBase {
   quickTrigger?: BlockInputSlot;  // For quickOptimal and quickWallClear
   cancelTrigger?: BlockInputSlot; // Optional button to cancel active throw trajectory preview/charging
   throwOverrideTrigger?: BlockInputSlot; // Optional button required to override weapon firing and throw held gun
+  latchThrowOverride?: boolean; // When true, holding throwOverrideTrigger + pressing throw latches gun-throw mode so releasing the modifier keeps aiming until throw is released or canceled
   triggerMargin?: number;         // Deadzone margin (default 0.15) before analog trigger increases force
   arcModulation?: {
     source?: "mouseDeltaY" | "mouseWheel" | "none";
