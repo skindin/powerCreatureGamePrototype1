@@ -17,7 +17,7 @@
     <meta name="description" content="A top-down 2D action arena and interactive physics sandbox where creatures fight, sprint, climb, and throw dynamic freebodies across an arena with physical wall heights." />
     <meta property="og:title" content="Power Creature Game" />
     <meta property="og:description" content="A top-down 2D action arena and interactive physics sandbox where creatures fight, sprint, climb, and throw dynamic freebodies across an arena with physical wall heights." />
-    <script type="module" crossorigin src="/assets/index-rSKMen8S.js"></script>
+    <script type="module" crossorigin src="/assets/index-BZt5dhuK.js"></script>
     <link rel="stylesheet" crossorigin href="/assets/index-DyQtUbfW.css">
   </head>
   <body>
@@ -687,6 +687,16 @@
                 <span style="font-size: 0.72rem; color: var(--text-muted); font-family: monospace;">20%</span>
                 <input type="range" id="slide-hud-opacity" min="0.20" max="1.00" step="0.05" value="0.70" style="flex: 1; accent-color: var(--accent-cyan); cursor: pointer;" />
                 <span style="font-size: 0.72rem; color: var(--text-muted); font-family: monospace;">100%</span>
+              </div>
+            </div>
+
+            <!-- Save View Settings to World Config (Included in Push Data) -->
+            <div class="settings-section" id="visual-save-world-section" style="padding-top: 10px; border-top: 1px solid rgba(148, 163, 184, 0.16);">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px;">
+                <button type="button" id="btn-save-view-settings" class="btn-secondary-action" style="padding: 6px 12px; font-size: 0.78rem; font-weight: 700; border-color: rgba(56, 189, 248, 0.45); color: #38bdf8; cursor: pointer;">
+                  💾 Save View Settings to World Data
+                </button>
+                <span id="view-settings-save-status" style="font-size: 0.72rem; color: var(--text-muted); text-align: right;">Included in Push Data (worldConfig.json)</span>
               </div>
             </div>
           </div>

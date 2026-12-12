@@ -522,6 +522,9 @@ function autoTunnelPlugin(): Plugin {
               lastSaved: new Date().toISOString(),
               arena: { ...(currentConfig.arena || {}), ...(delta.arena || {}) },
               globalPhysics: { ...(currentConfig.globalPhysics || {}), ...(delta.globalPhysics || {}) },
+              ...(currentConfig.viewSettings || delta.viewSettings
+                ? { viewSettings: { ...(currentConfig.viewSettings || {}), ...(delta.viewSettings || {}) } }
+                : {}),
               player: delta.player ? deepMerge(currentConfig.player || {}, delta.player) : currentConfig.player,
               objects: [...(currentConfig.objects || [])],
               prefabs: delta.prefabs ? [...delta.prefabs] : (currentConfig.prefabs ? [...currentConfig.prefabs] : undefined),

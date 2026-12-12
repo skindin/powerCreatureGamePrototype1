@@ -15,6 +15,7 @@ import {
   type WorldConfig,
   type WorldConfigDelta,
   type SerializedPrefabConfig,
+  type SerializedViewSettingsConfig,
   serializeGameObject,
   deserializeGameObject,
   serializePrefab,
@@ -984,6 +985,10 @@ export class DevConfigPersistence {
       }
     }
 
+    if (config?.viewSettings) {
+      window.dispatchEvent(new CustomEvent("pcg-apply-view-settings", { detail: config.viewSettings }));
+    }
+
     if (config?.prefabs && Array.isArray(config.prefabs)) {
       prefabManager.loadFromConfig(config.prefabs);
     }
@@ -1124,6 +1129,43 @@ export class DevConfigPersistence {
     panel.showSaveToast(autoPlay ? "🔁 Game restarted & running" : "↺ Game reset to saved scene (Stopped)");
   }
 
+  public static async persistViewSettingsDelta(
+    panel: DevPanel | null | undefined,
+    viewSettings: SerializedViewSettingsConfig
+  ): Promise<{ ok: boolean; error?: string }> {
+    const delta: WorldConfigDelta = {
+      clientVersion: panel ? ((panel as any).currentConfigVersion ?? 1) : 1,
+      sections: ["viewSettings"],
+      viewSettings,
+    };
+    try {
+      const resp = await fetch("/api/dev/save-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(delta),
+      });
+      if (!resp.ok) {
+        let msg = `Server returned ${resp.status}`;
+        try {
+          const errBody = await resp.json();
+          if (errBody?.error) msg = errBody.error;
+        } catch {}
+        return { ok: false, error: msg };
+      }
+      const res = await resp.json();
+      if (panel) {
+        if (res.version) {
+          (panel as any).currentConfigVersion = res.version;
+        }
+        panel.showSaveToast?.("💾 View Settings saved to worldConfig.json (ready to Push Data)");
+        (panel as any).pollGitStatus?.();
+      }
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  }
+
   public static async pushDataToGit(panel: DevPanel): Promise<void> {
     if ((panel as any).isOnlineLocked) {
       panel.showSaveToast("🔒 Git operations disabled in online mode", true);
@@ -1189,6 +1231,10 @@ export class DevConfigPersistence {
         if (loop) {
           loop.worldCollisionDamageScale = config.globalPhysics.collisionDamageScale;
         }
+      }
+
+      if (config.viewSettings) {
+        window.dispatchEvent(new CustomEvent("pcg-apply-view-settings", { detail: config.viewSettings }));
       }
 
       if (Array.isArray(config.objects)) {

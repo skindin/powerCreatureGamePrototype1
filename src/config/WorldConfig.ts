@@ -476,6 +476,14 @@ export interface SerializedSpawnerConfig {
   designatedSpawnPoints?: { x: number; y: number; z?: number }[];
 }
 
+export interface SerializedViewSettingsConfig {
+  verticalVisuals: "bigger" | "hover" | "both";
+  visualAltitudeScale: number;
+  cameraLookAheadEnabled: boolean;
+  cameraLookAheadStrength: number;
+  hudOpacity: number;
+}
+
 export interface WorldConfig {
   version: number;
   lastSaved: string;
@@ -491,6 +499,7 @@ export interface WorldConfig {
     collisionDamageScale: number;
     collisionMode?: "dynamic" | "discrete" | "continuous" | "naive";
   };
+  viewSettings?: SerializedViewSettingsConfig;
   player?: SerializedCharacterConfig;
   objects: SerializedGameObjectConfig[];
   prefabs?: SerializedPrefabConfig[];
@@ -499,9 +508,10 @@ export interface WorldConfig {
 
 export interface WorldConfigDelta {
   clientVersion: number;
-  sections: ("arena" | "globalPhysics" | "player" | "objects" | "prefabs" | "spawners")[];
+  sections: ("arena" | "globalPhysics" | "viewSettings" | "player" | "objects" | "prefabs" | "spawners")[];
   arena?: Partial<WorldConfig["arena"]>;
   globalPhysics?: Partial<WorldConfig["globalPhysics"]>;
+  viewSettings?: Partial<SerializedViewSettingsConfig>;
   player?: SerializedCharacterConfig;
   objectsDelta?: {
     upsert?: SerializedGameObjectConfig[];

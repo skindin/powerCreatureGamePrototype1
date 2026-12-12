@@ -1429,17 +1429,35 @@ async function bootstrap(): Promise<void> {
     setViewSettingsOpen(false);
   });
 
-  // Apply saved or default vertical visuals mode (default is orthographic "hover" mode without scale)
+  // Apply saved or default view settings (worldConfig.viewSettings provides shared/pushed defaults;
+  // localStorage preserves local tweaks until a newer worldConfig.viewSettings snapshot is pushed)
   const validModes: VerticalVisualMode[] = ["bigger", "hover", "both"];
-  let savedMode: VerticalVisualMode = "hover";
+  const cfgView = worldConfig.viewSettings;
+  const cfgViewSig = cfgView ? JSON.stringify(cfgView) : "";
+  let useConfigViewDefaults = false;
   try {
-    if (localStorage.getItem("pcg_view_default_ortho_v1") !== "true") {
-      localStorage.setItem("pcg_vertical_visuals", "hover");
-      localStorage.setItem("pcg_view_default_ortho_v1", "true");
+    if (cfgViewSig && localStorage.getItem("pcg_view_settings_world_sig") !== cfgViewSig) {
+      useConfigViewDefaults = true;
+      localStorage.setItem("pcg_view_settings_world_sig", cfgViewSig);
     }
-    const stored = localStorage.getItem("pcg_vertical_visuals") as VerticalVisualMode;
-    if (stored && validModes.includes(stored)) {
-      savedMode = stored;
+  } catch {
+    // Ignore localStorage errors
+  }
+
+  let savedMode: VerticalVisualMode =
+    cfgView?.verticalVisuals && validModes.includes(cfgView.verticalVisuals)
+      ? cfgView.verticalVisuals
+      : "hover";
+  try {
+    if (!useConfigViewDefaults) {
+      if (localStorage.getItem("pcg_view_default_ortho_v1") !== "true") {
+        localStorage.setItem("pcg_vertical_visuals", savedMode);
+        localStorage.setItem("pcg_view_default_ortho_v1", "true");
+      }
+      const stored = localStorage.getItem("pcg_vertical_visuals") as VerticalVisualMode;
+      if (stored && validModes.includes(stored)) {
+        savedMode = stored;
+      }
     }
   } catch {
     // Ignore localStorage errors
@@ -1494,16 +1512,21 @@ async function bootstrap(): Promise<void> {
   const mobileSlideWallHeight = document.getElementById("mobile-slide-wall-height") as HTMLInputElement | null;
   const mobileValWallHeight = document.getElementById("mobile-val-wall-height");
 
-  let savedVisualWallHeight = 0.5;
+  let savedVisualWallHeight =
+    typeof cfgView?.visualAltitudeScale === "number" && cfgView.visualAltitudeScale >= 0 && cfgView.visualAltitudeScale <= 1.0
+      ? cfgView.visualAltitudeScale
+      : 0.5;
   try {
-    const storedH = localStorage.getItem("pcg_visual_wall_height");
-    if (storedH !== null) {
-      const parsedH = parseFloat(storedH);
-      // If user had old default 1.0, update to new default 0.5; if custom, respect it
-      if (!isNaN(parsedH) && parsedH >= 0 && parsedH <= 1.0 && parsedH !== 1.0) {
-        savedVisualWallHeight = parsedH;
-      } else if (parsedH === 1.0) {
-        savedVisualWallHeight = 0.5;
+    if (!useConfigViewDefaults) {
+      const storedH = localStorage.getItem("pcg_visual_wall_height");
+      if (storedH !== null) {
+        const parsedH = parseFloat(storedH);
+        // If user had old default 1.0, update to new default 0.5; if custom, respect it
+        if (!isNaN(parsedH) && parsedH >= 0 && parsedH <= 1.0 && parsedH !== 1.0) {
+          savedVisualWallHeight = parsedH;
+        } else if (parsedH === 1.0) {
+          savedVisualWallHeight = 0.5;
+        }
       }
     }
   } catch {
@@ -1548,18 +1571,24 @@ async function bootstrap(): Promise<void> {
   const mobileSlideCameraLookAhead = document.getElementById("mobile-slide-camera-lookahead") as HTMLInputElement | null;
   const mobileValCameraLookAhead = document.getElementById("mobile-val-camera-lookahead");
 
-  let savedLookAheadEnabled = true;
-  let savedLookAheadStrength = 0.5;
+  let savedLookAheadEnabled =
+    typeof cfgView?.cameraLookAheadEnabled === "boolean" ? cfgView.cameraLookAheadEnabled : true;
+  let savedLookAheadStrength =
+    typeof cfgView?.cameraLookAheadStrength === "number" && cfgView.cameraLookAheadStrength >= 0 && cfgView.cameraLookAheadStrength <= 1.0
+      ? cfgView.cameraLookAheadStrength
+      : 0.5;
   try {
-    const storedEnabled = localStorage.getItem("pcg_camera_lookahead_enabled");
-    if (storedEnabled !== null) {
-      savedLookAheadEnabled = storedEnabled === "true";
-    }
-    const storedStrength = localStorage.getItem("pcg_camera_lookahead_strength");
-    if (storedStrength !== null) {
-      const parsedS = parseFloat(storedStrength);
-      if (!isNaN(parsedS) && parsedS >= 0 && parsedS <= 1.0) {
-        savedLookAheadStrength = parsedS;
+    if (!useConfigViewDefaults) {
+      const storedEnabled = localStorage.getItem("pcg_camera_lookahead_enabled");
+      if (storedEnabled !== null) {
+        savedLookAheadEnabled = storedEnabled === "true";
+      }
+      const storedStrength = localStorage.getItem("pcg_camera_lookahead_strength");
+      if (storedStrength !== null) {
+        const parsedS = parseFloat(storedStrength);
+        if (!isNaN(parsedS) && parsedS >= 0 && parsedS <= 1.0) {
+          savedLookAheadStrength = parsedS;
+        }
       }
     }
   } catch {
@@ -1641,25 +1670,93 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  let savedHudOpacity = 0.70;
+  let savedHudOpacity =
+    typeof cfgView?.hudOpacity === "number" && cfgView.hudOpacity >= 0.1 && cfgView.hudOpacity <= 1.0
+      ? cfgView.hudOpacity
+      : 0.70;
+  let currentHudOpacity = savedHudOpacity;
   try {
-    const storedO = localStorage.getItem("pcg_hud_opacity") || localStorage.getItem("pcg_ui_opacity");
-    if (storedO !== null) {
-      const parsedO = parseFloat(storedO);
-      if (!isNaN(parsedO) && parsedO >= 0.1 && parsedO <= 1.0) {
-        savedHudOpacity = parsedO;
+    if (!useConfigViewDefaults) {
+      const storedO = localStorage.getItem("pcg_hud_opacity") || localStorage.getItem("pcg_ui_opacity");
+      if (storedO !== null) {
+        const parsedO = parseFloat(storedO);
+        if (!isNaN(parsedO) && parsedO >= 0.1 && parsedO <= 1.0) {
+          savedHudOpacity = parsedO;
+        }
       }
     }
   } catch {
     // Ignore localStorage error
   }
 
-  applyHudOpacity(savedHudOpacity);
+  const applyHudOpacityWithState = (opacity: number) => {
+    currentHudOpacity = Math.max(0.1, Math.min(1.0, opacity));
+    applyHudOpacity(currentHudOpacity);
+  };
+
+  applyHudOpacityWithState(savedHudOpacity);
 
   slideHudOpacity?.addEventListener("input", () => {
     const val = parseFloat(slideHudOpacity.value);
     if (!isNaN(val)) {
-      applyHudOpacity(val);
+      applyHudOpacityWithState(val);
+    }
+  });
+
+  // Listen for worldConfig hot-reload / reset view settings updates
+  window.addEventListener("pcg-apply-view-settings", (e: Event) => {
+    const vs = (e as CustomEvent).detail;
+    if (!vs || typeof vs !== "object") return;
+    if (vs.verticalVisuals && validModes.includes(vs.verticalVisuals)) {
+      applyVisualMode(vs.verticalVisuals);
+    }
+    if (typeof vs.visualAltitudeScale === "number") {
+      applyVisualWallHeight(vs.visualAltitudeScale);
+    }
+    if (typeof vs.cameraLookAheadEnabled === "boolean" || typeof vs.cameraLookAheadStrength === "number") {
+      applyCameraLookAhead(
+        typeof vs.cameraLookAheadEnabled === "boolean" ? vs.cameraLookAheadEnabled : renderer.viewSettings.cameraLookAheadEnabled,
+        typeof vs.cameraLookAheadStrength === "number" ? vs.cameraLookAheadStrength : renderer.viewSettings.cameraLookAheadStrength
+      );
+    }
+    if (typeof vs.hudOpacity === "number") {
+      applyHudOpacityWithState(vs.hudOpacity);
+    }
+    try {
+      localStorage.setItem("pcg_view_settings_world_sig", JSON.stringify(vs));
+    } catch {}
+  });
+
+  // Save View Settings into worldConfig.json so they can be pushed via DevPanel "Push Data"
+  const btnSaveViewSettings = document.getElementById("btn-save-view-settings") as HTMLButtonElement | null;
+  const viewSettingsSaveStatus = document.getElementById("view-settings-save-status");
+  btnSaveViewSettings?.addEventListener("click", async () => {
+    const payload = {
+      verticalVisuals: renderer.viewSettings.verticalVisuals,
+      visualAltitudeScale: renderer.viewSettings.visualAltitudeScale,
+      cameraLookAheadEnabled: renderer.viewSettings.cameraLookAheadEnabled,
+      cameraLookAheadStrength: renderer.viewSettings.cameraLookAheadStrength,
+      hudOpacity: currentHudOpacity,
+    };
+    if (btnSaveViewSettings) btnSaveViewSettings.disabled = true;
+    if (viewSettingsSaveStatus) {
+      viewSettingsSaveStatus.textContent = "Saving...";
+      viewSettingsSaveStatus.style.color = "#94a3b8";
+    }
+    const { DevConfigPersistence } = await import("./ui/devpanel/DevConfigPersistence.js");
+    const result = await DevConfigPersistence.persistViewSettingsDelta(devPanel, payload);
+    if (btnSaveViewSettings) btnSaveViewSettings.disabled = false;
+    if (result.ok) {
+      try {
+        localStorage.setItem("pcg_view_settings_world_sig", JSON.stringify(payload));
+      } catch {}
+      if (viewSettingsSaveStatus) {
+        viewSettingsSaveStatus.textContent = "✅ Saved! Ready to Push Data";
+        viewSettingsSaveStatus.style.color = "#4ade80";
+      }
+    } else if (viewSettingsSaveStatus) {
+      viewSettingsSaveStatus.textContent = `❌ ${result.error || "Save failed"}`;
+      viewSettingsSaveStatus.style.color = "#f87171";
     }
   });
 

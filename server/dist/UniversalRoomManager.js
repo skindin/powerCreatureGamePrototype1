@@ -29459,6 +29459,9 @@ class DevConfigPersistence {
         loop.worldCollisionDamageScale = config.globalPhysics.collisionDamageScale;
       }
     }
+    if (config == null ? void 0 : config.viewSettings) {
+      window.dispatchEvent(new CustomEvent("pcg-apply-view-settings", { detail: config.viewSettings }));
+    }
     if ((config == null ? void 0 : config.prefabs) && Array.isArray(config.prefabs)) {
       prefabManager.loadFromConfig(config.prefabs);
     }
@@ -29582,6 +29585,41 @@ class DevConfigPersistence {
     (_b = panel.updateSceneSaveButtonState) == null ? void 0 : _b.call(panel);
     panel.showSaveToast(autoPlay ? "🔁 Game restarted & running" : "↺ Game reset to saved scene (Stopped)");
   }
+  static async persistViewSettingsDelta(panel, viewSettings) {
+    var _a, _b;
+    const delta = {
+      clientVersion: panel ? panel.currentConfigVersion ?? 1 : 1,
+      sections: ["viewSettings"],
+      viewSettings
+    };
+    try {
+      const resp = await fetch("/api/dev/save-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(delta)
+      });
+      if (!resp.ok) {
+        let msg = `Server returned ${resp.status}`;
+        try {
+          const errBody = await resp.json();
+          if (errBody == null ? void 0 : errBody.error) msg = errBody.error;
+        } catch {
+        }
+        return { ok: false, error: msg };
+      }
+      const res = await resp.json();
+      if (panel) {
+        if (res.version) {
+          panel.currentConfigVersion = res.version;
+        }
+        (_a = panel.showSaveToast) == null ? void 0 : _a.call(panel, "💾 View Settings saved to worldConfig.json (ready to Push Data)");
+        (_b = panel.pollGitStatus) == null ? void 0 : _b.call(panel);
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: (err == null ? void 0 : err.message) || String(err) };
+    }
+  }
   static async pushDataToGit(panel) {
     if (panel.isOnlineLocked) {
       panel.showSaveToast("🔒 Git operations disabled in online mode", true);
@@ -29641,6 +29679,9 @@ class DevConfigPersistence {
         if (loop2) {
           loop2.worldCollisionDamageScale = config.globalPhysics.collisionDamageScale;
         }
+      }
+      if (config.viewSettings) {
+        window.dispatchEvent(new CustomEvent("pcg-apply-view-settings", { detail: config.viewSettings }));
       }
       if (Array.isArray(config.objects)) {
         panel.onClearObjects();
