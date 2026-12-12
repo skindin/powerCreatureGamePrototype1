@@ -1,6 +1,6 @@
 {
-  "version": 38,
-  "lastSaved": "2026-12-12T10:28:45.873Z",
+  "version": 39,
+  "lastSaved": "2026-12-12T10:34:45.509Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2903,8 +2903,8 @@
             },
             "sprint": {
               "code": "GamepadLB",
-              "mode": "hold",
-              "requireCleanPress": false
+              "mode": "toggle",
+              "requireCleanPress": true
             },
             "forwardTrigger": {
               "code": "GamepadLT"
@@ -6404,8 +6404,8 @@
                 },
                 "sprint": {
                   "code": "GamepadLB",
-                  "mode": "hold",
-                  "requireCleanPress": false
+                  "mode": "toggle",
+                  "requireCleanPress": true
                 },
                 "forwardTrigger": {
                   "code": "GamepadLT"
@@ -9075,8 +9075,8 @@
               },
               "sprint": {
                 "code": "GamepadLB",
-                "mode": "hold",
-                "requireCleanPress": false
+                "mode": "toggle",
+                "requireCleanPress": true
               },
               "forwardTrigger": {
                 "code": "GamepadLT"
