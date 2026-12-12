@@ -223,8 +223,8 @@ export class Renderer {
       charVisY = char.position.y - (char.position.z || 0) * hoverScale;
 
       // Safe viewport margin so the character (+ altitude & name/HUD bars) always stays clearly visible on screen
-      const safeMarginX = Math.min(halfViewW * 0.45, Math.max(1.6, charRadius * 2.4 + 0.9));
-      const safeMarginY = Math.min(halfViewH * 0.45, Math.max(2.0, charRadius * 2.8 + 1.2));
+      const safeMarginX = Math.min(halfViewW * 0.35, Math.max(1.3, charRadius * 2.0 + 0.6));
+      const safeMarginY = Math.min(halfViewH * 0.35, Math.max(1.6, charRadius * 2.2 + 0.8));
       maxSafeOffsetX = Math.max(0, halfViewW - safeMarginX);
       maxSafeOffsetY = Math.max(0, halfViewH - safeMarginY);
 
@@ -233,19 +233,20 @@ export class Renderer {
         const strength = Math.max(0, Math.min(1, this.viewSettings.cameraLookAheadStrength));
         const vx = char.velocity ? char.velocity.x : 0;
         const vy = char.velocity ? char.velocity.y : 0;
+        const speed = Math.hypot(vx, vy);
 
-        // Lead scales linearly with velocity at normal speeds and softly saturates via tanh before the safe viewport limit
-        const leadTime = 0.06 + strength * 0.44; // ~0.28s at 0.5, ~0.50s at 1.0
-        const maxLeadX = maxSafeOffsetX * (0.30 + strength * 0.70);
-        const maxLeadY = maxSafeOffsetY * (0.30 + strength * 0.70);
-        const rawLeadX = vx * leadTime;
-        const rawLeadY = vy * leadTime;
+        // Speed-scaled look-ahead: subtle at walk, moderate at sprint, strong at high roll speeds,
+        // softly saturating via tanh against the full safe visibility bounds so the character stays on-screen.
+        const leadTime = 0.04 + strength * 0.36; // 0.22s at 50%, 0.40s at 100%
+        const speedGain = 0.65 + 0.35 * Math.min(2.2, speed / 12);
+        const rawLeadX = vx * leadTime * speedGain;
+        const rawLeadY = vy * leadTime * speedGain;
 
         let desiredLeadX = 0;
         let desiredLeadY = 0;
-        if (maxLeadX > 0.01 && maxLeadY > 0.01) {
-          const nx = rawLeadX / maxLeadX;
-          const ny = rawLeadY / maxLeadY;
+        if (maxSafeOffsetX > 0.01 && maxSafeOffsetY > 0.01) {
+          const nx = rawLeadX / maxSafeOffsetX;
+          const ny = rawLeadY / maxSafeOffsetY;
           const normMag = Math.hypot(nx, ny);
           if (normMag > 1e-4) {
             const satMag = Math.tanh(normMag);
@@ -256,7 +257,7 @@ export class Renderer {
         }
 
         if (advanceSmoother) {
-          const leadAlpha = 0.11;
+          const leadAlpha = 0.14;
           smoothLead = {
             x: smoothLead.x + (desiredLeadX - smoothLead.x) * leadAlpha,
             y: smoothLead.y + (desiredLeadY - smoothLead.y) * leadAlpha,
@@ -287,13 +288,24 @@ export class Renderer {
       : arena.height / 2;
 
     let currentCam = this.cameraSmoothedPositions.get(camKey);
+    const useLookAheadDirectTrack = Boolean(
+      char &&
+      !(this.isEditCameraActive && this.editCameraPos) &&
+      this.viewSettings.cameraLookAheadEnabled &&
+      this.viewSettings.cameraLookAheadStrength > 0.001
+    );
     if (this.isEditCameraActive && this.editCameraPos) {
       currentCam = { x: clampedCamX, y: clampedCamY };
     } else if (!currentCam || Math.hypot(clampedCamX - currentCam.x, clampedCamY - currentCam.y) > 12) {
       currentCam = { x: clampedCamX, y: clampedCamY };
     } else if (advanceSmoother) {
       const dist = Math.hypot(clampedCamX - currentCam.x, clampedCamY - currentCam.y);
-      if (dist < 0.002) {
+      if (useLookAheadDirectTrack && dist < 2.5) {
+        // When velocity look-ahead is active, smoothLead already handles camera glide;
+        // tracking directly avoids exponential trailing lag (-0.059 * v) that otherwise cancels high-speed lead.
+        currentCam.x = clampedCamX;
+        currentCam.y = clampedCamY;
+      } else if (dist < 0.002) {
         currentCam.x = clampedCamX;
         currentCam.y = clampedCamY;
       } else {
