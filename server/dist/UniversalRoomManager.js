@@ -14304,138 +14304,31 @@ const _BulletManager = class _BulletManager {
     return { dirX, dirY, angle: Math.atan2(dirY, dirX) };
   }
   /**
-   * Computes a 3D unit launch direction (dirX, dirY, dirZ) and world bullet velocity (vx, vy, vz)
-   * that aims onto the shooter's / gun's own elevation plane (dz = 0), compensating for gravity
-   * and emitter velocity so bullets reach (targetX, targetY) at launch elevation and only drop
-   * afterward (or earlier if the cursor is beyond the gun's maximum ballistic range).
+   * Computes a strictly horizontal unit launch direction (dirX, dirY, dirZ = 0) and world
+   * bullet velocity (vx, vy, vz = 0) along the aim direction dictated by input, compensating
+   * for lateral emitter velocity without using input magnitude to lob or determine landing distance.
    */
-  static computeSamePlaneBulletLaunch(originX, originY, targetX, targetY, emitVx, emitVy, emitVz, bulletSpeed, gravity, fallbackAngle = 0) {
+  static computeSamePlaneBulletLaunch(originX, originY, targetX, targetY, emitVx, emitVy, _emitVz, bulletSpeed, _gravity, fallbackAngle = 0) {
     const s = Math.max(0.01, bulletSpeed);
-    const g = Math.max(0, gravity);
-    const rawDx = targetX - originX;
-    const rawDy = targetY - originY;
-    const rawDist = Math.hypot(rawDx, rawDy);
-    if (rawDist < 0.05) {
-      const dirX2 = Math.cos(fallbackAngle);
-      const dirY2 = Math.sin(fallbackAngle);
-      return {
-        dirX: dirX2,
-        dirY: dirY2,
-        dirZ: 0,
-        vx: dirX2 * s + emitVx,
-        vy: dirY2 * s + emitVy,
-        vz: emitVz,
-        angle: fallbackAngle
-      };
-    }
-    const dtFixed = 1 / 60;
-    const evalMuzzleVel = (t, dx, dy) => {
-      const mvx = dx / t - emitVx;
-      const mvy = dy / t - emitVy;
-      const mvz = 0.5 * g * (t + dtFixed) - emitVz;
-      const mag = Math.hypot(mvx, mvy, mvz);
-      return { mvx, mvy, mvz, mag };
+    const { dirX, dirY, angle } = _BulletManager.calculateCompensatedAimDirection(
+      originX,
+      originY,
+      targetX,
+      targetY,
+      emitVx,
+      emitVy,
+      s,
+      fallbackAngle
+    );
+    return {
+      dirX,
+      dirY,
+      dirZ: 0,
+      vx: dirX * s + emitVx,
+      vy: dirY * s + emitVy,
+      vz: 0,
+      angle
     };
-    const solveForHorizontal = (dx, dy) => {
-      const dist = Math.hypot(dx, dy);
-      if (dist < 0.01) return null;
-      if (g <= 0.01) {
-        const mvx = dx / dist * s - emitVx;
-        const mvy = dy / dist * s - emitVy;
-        const mvz = -emitVz;
-        return { mvx, mvy, mvz };
-      }
-      const candidates = [];
-      const tMinScan = Math.max(5e-3, dist / (s * 4 + Math.hypot(emitVx, emitVy, emitVz) + 1));
-      const tMaxScan = Math.max(1.2, (2 * s + Math.abs(emitVz)) / g + 0.5);
-      let tPow = tMinScan;
-      while (tPow < tMaxScan) {
-        candidates.push(tPow);
-        tPow *= 1.18;
-      }
-      candidates.push(tMaxScan);
-      const aCoeff = 0.25 * g * g;
-      const bCoeff = -(s * s);
-      const cCoeff = dist * dist;
-      const disc = bCoeff * bCoeff - 4 * aCoeff * cCoeff;
-      if (disc >= 0) {
-        const sqrtDisc = Math.sqrt(disc);
-        const uLow = (-bCoeff - sqrtDisc) / (2 * aCoeff);
-        const uMid = -bCoeff / (2 * aCoeff);
-        if (uLow > 0) candidates.push(Math.sqrt(uLow));
-        if (uMid > 0) candidates.push(Math.sqrt(uMid));
-      } else {
-        candidates.push(Math.sqrt(-bCoeff / (2 * aCoeff)));
-      }
-      candidates.sort((a, b) => a - b);
-      let prevT = candidates[0];
-      const prevEval = evalMuzzleVel(prevT, dx, dy);
-      if (prevEval.mag <= s) {
-        return { mvx: prevEval.mvx, mvy: prevEval.mvy, mvz: prevEval.mvz };
-      }
-      for (let i = 1; i < candidates.length; i++) {
-        const curT = candidates[i];
-        if (curT - prevT < 1e-6) continue;
-        const curEval = evalMuzzleVel(curT, dx, dy);
-        if (curEval.mag <= s) {
-          let lo = prevT;
-          let hi = curT;
-          let bestEval = curEval;
-          for (let iter = 0; iter < 18; iter++) {
-            const mid = 0.5 * (lo + hi);
-            const midEval = evalMuzzleVel(mid, dx, dy);
-            if (midEval.mag <= s) {
-              hi = mid;
-              bestEval = midEval;
-            } else {
-              lo = mid;
-            }
-          }
-          return { mvx: bestEval.mvx, mvy: bestEval.mvy, mvz: bestEval.mvz };
-        }
-        prevT = curT;
-      }
-      return null;
-    };
-    let solved = solveForHorizontal(rawDx, rawDy);
-    if (!solved && g > 0.01) {
-      const maxReach = s * s / g;
-      if (maxReach > 0.2) {
-        const capDist = Math.min(rawDist, maxReach);
-        for (const factor of [0.97, 0.92, 0.85, 0.72, 0.55]) {
-          const clampedDx = rawDx / rawDist * capDist * factor;
-          const clampedDy = rawDy / rawDist * capDist * factor;
-          solved = solveForHorizontal(clampedDx, clampedDy);
-          if (solved) break;
-        }
-      }
-      if (!solved) {
-        const tPeak = Math.min(2.5, Math.sqrt(2 * rawDist / g));
-        const peakEval = evalMuzzleVel(tPeak, rawDx, rawDy);
-        if (peakEval.mag > 1e-6) {
-          solved = { mvx: peakEval.mvx, mvy: peakEval.mvy, mvz: peakEval.mvz };
-        }
-      }
-    }
-    let dirX;
-    let dirY;
-    let dirZ;
-    if (solved && Math.hypot(solved.mvx, solved.mvy, solved.mvz) > 1e-6) {
-      const len = Math.hypot(solved.mvx, solved.mvy, solved.mvz);
-      dirX = solved.mvx / len;
-      dirY = solved.mvy / len;
-      dirZ = solved.mvz / len;
-    } else {
-      dirX = rawDx / rawDist;
-      dirY = rawDy / rawDist;
-      dirZ = 0;
-    }
-    const vx = dirX * s + emitVx;
-    const vy = dirY * s + emitVy;
-    const vz = dirZ * s + emitVz;
-    const horizLen = Math.hypot(dirX, dirY);
-    const angle = horizLen > 1e-4 ? Math.atan2(dirY, dirX) : Math.atan2(rawDy, rawDx);
-    return { dirX, dirY, dirZ, vx, vy, vz, angle };
   }
   /**
    * Fires a bullet from a character wielding a gun towards aimPos, OR from a remotely
@@ -14458,16 +14351,8 @@ const _BulletManager = class _BulletManager {
     const emitterZ = emitter.position.z ?? 0;
     const planeTargetX = aimPos.x;
     const planeTargetY = aimPos.y + emitterZ * hoverScale;
-    let aimOriginX = launchPos.x;
-    let aimOriginY = launchPos.y;
-    if (!isRemoteGun) {
-      const aimDistFromChar = Math.hypot(planeTargetX - char.position.x, planeTargetY - char.position.y);
-      const muzzleDistFromChar = Math.hypot(launchPos.x - char.position.x, launchPos.y - char.position.y);
-      if (aimDistFromChar < muzzleDistFromChar + 0.25) {
-        aimOriginX = char.position.x;
-        aimOriginY = char.position.y;
-      }
-    }
+    const aimOriginX = emitter.position.x;
+    const aimOriginY = emitter.position.y;
     const { dirX, dirY, dirZ, vx, vy, vz, angle } = _BulletManager.computeSamePlaneBulletLaunch(
       aimOriginX,
       aimOriginY,
@@ -14567,11 +14452,8 @@ const _BulletManager = class _BulletManager {
       }
       launchPos.z = Math.max(char.position.z + 0.45, launchPos.z);
     }
-    const aimDistFromEmitter = Math.hypot(planeTargetX - emitter.position.x, planeTargetY - emitter.position.y);
-    const muzzleDistFromEmitter = Math.hypot(launchPos.x - emitter.position.x, launchPos.y - emitter.position.y);
-    const useEmitterOrigin = !isRemoteGun && aimDistFromEmitter < muzzleDistFromEmitter + 0.25;
-    const aimOriginX = useEmitterOrigin ? emitter.position.x : launchPos.x;
-    const aimOriginY = useEmitterOrigin ? emitter.position.y : launchPos.y;
+    const aimOriginX = emitter.position.x;
+    const aimOriginY = emitter.position.y;
     const { vx, vy, vz } = _BulletManager.computeSamePlaneBulletLaunch(
       aimOriginX,
       aimOriginY,
