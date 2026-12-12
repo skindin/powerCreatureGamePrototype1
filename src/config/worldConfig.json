@@ -1,6 +1,6 @@
 {
-  "version": 41,
-  "lastSaved": "2026-12-12T11:09:05.399Z",
+  "version": 46,
+  "lastSaved": "2026-12-12T19:32:23.374Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -972,6 +972,13 @@
   "globalPhysics": {
     "gravity": 30,
     "collisionDamageScale": 0.1
+  },
+  "viewSettings": {
+    "verticalVisuals": "hover",
+    "visualAltitudeScale": 0.5,
+    "cameraLookAheadEnabled": true,
+    "cameraLookAheadStrength": 0.25,
+    "hudOpacity": 0.7
   },
   "player": {
     "id": "obj-a0git3s",
@@ -2500,8 +2507,8 @@
             },
             "sprint": {
               "code": "ShiftLeft",
-              "mode": "hold",
-              "requireCleanPress": false
+              "mode": "toggle",
+              "requireCleanPress": true
             },
             "mode": "wasd",
             "forwardTrigger": {
@@ -2627,7 +2634,7 @@
             "name": "Laser Beam",
             "enabled": true,
             "aimTrigger": {
-              "code": "MouseRight",
+              "code": "MouseLeft",
               "gateButtons": []
             },
             "aimMode": "mouseWorldPos",
@@ -2636,7 +2643,7 @@
               "autoFireWhenAiming": false
             },
             "powerLevel": {
-              "source": "mouseWheel",
+              "source": "none",
               "sensitivity": 1
             }
           },
@@ -6005,8 +6012,8 @@
                 },
                 "sprint": {
                   "code": "ShiftLeft",
-                  "mode": "hold",
-                  "requireCleanPress": false
+                  "mode": "toggle",
+                  "requireCleanPress": true
                 },
                 "mode": "wasd",
                 "forwardTrigger": {
@@ -6132,7 +6139,7 @@
                 "name": "Laser Beam",
                 "enabled": true,
                 "aimTrigger": {
-                  "code": "MouseRight",
+                  "code": "MouseLeft",
                   "gateButtons": []
                 },
                 "aimMode": "mouseWorldPos",
@@ -6141,7 +6148,7 @@
                   "autoFireWhenAiming": false
                 },
                 "powerLevel": {
-                  "source": "mouseWheel",
+                  "source": "none",
                   "sensitivity": 1
                 }
               },
@@ -8680,8 +8687,8 @@
               },
               "sprint": {
                 "code": "ShiftLeft",
-                "mode": "hold",
-                "requireCleanPress": false
+                "mode": "toggle",
+                "requireCleanPress": true
               },
               "mode": "wasd",
               "forwardTrigger": {
@@ -8807,7 +8814,7 @@
               "name": "Laser Beam",
               "enabled": true,
               "aimTrigger": {
-                "code": "MouseRight",
+                "code": "MouseLeft",
                 "gateButtons": []
               },
               "aimMode": "mouseWorldPos",
@@ -8816,7 +8823,7 @@
                 "autoFireWhenAiming": false
               },
               "powerLevel": {
-                "source": "mouseWheel",
+                "source": "none",
                 "sensitivity": 1
               }
             },
@@ -19738,12 +19745,12 @@
                 "chargeTrigger": {
                   "code": "MouseLeft",
                   "gateButtons": [
-                    "AltLeft"
+                    "MouseRight"
                   ],
                   "requireCleanPress": true
                 },
                 "aimTrigger": {
-                  "code": "AltLeft",
+                  "code": "MouseRight",
                   "requireCleanPress": false
                 },
                 "fireTrigger": {
@@ -19758,7 +19765,7 @@
                   "requireCleanPress": true
                 },
                 "cancelTrigger": {
-                  "code": "KeyX",
+                  "code": "KeyQ",
                   "requireCleanPress": true
                 },
                 "arcModulation": {
@@ -20076,11 +20083,11 @@
                 "id": "block-vomit-gp",
                 "name": "Throw Up / Vomit",
                 "enabled": true,
-                "mode": "holdAndRelease",
+                "mode": "aimAndFire",
                 "chargeTrigger": {
                   "code": "GamepadRT",
                   "gateButtons": [
-                    "GamepadLB"
+                    "GamepadLT"
                   ],
                   "requireCleanPress": true
                 },
@@ -20100,7 +20107,7 @@
                   "requireCleanPress": true
                 },
                 "cancelTrigger": {
-                  "code": null,
+                  "code": "GamepadB",
                   "requireCleanPress": true
                 },
                 "triggerMargin": 0.15,
@@ -22327,7 +22334,7 @@
               "id": "block-vomit",
               "name": "Throw Up / Vomit",
               "enabled": true,
-              "mode": "aimAndFire",
+              "mode": "holdAndRelease",
               "chargeTrigger": {
                 "code": "MouseLeft",
                 "gateButtons": [
