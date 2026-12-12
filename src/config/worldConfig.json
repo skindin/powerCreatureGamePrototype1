@@ -1,6 +1,6 @@
 {
-  "version": 40,
-  "lastSaved": "2026-12-12T10:47:40.092Z",
+  "version": 41,
+  "lastSaved": "2026-12-12T11:09:05.399Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2500,8 +2500,8 @@
             },
             "sprint": {
               "code": "ShiftLeft",
-              "mode": "toggle",
-              "requireCleanPress": true
+              "mode": "hold",
+              "requireCleanPress": false
             },
             "mode": "wasd",
             "forwardTrigger": {
@@ -2543,24 +2543,26 @@
               "code": null
             },
             "drop": {
-              "code": "KeyQ"
+              "code": "KeyQ",
+              "requireCleanPress": true
             },
             "swap": {
-              "code": "KeyF"
+              "code": "KeyF",
+              "requireCleanPress": true
             },
             "consume": {
               "code": "KeyE",
-              "requireCleanPress": false
+              "requireCleanPress": true
             },
             "swapRequiresHolding": false,
             "triggerPickupWhenEmptyHanded": true,
             "additionalPickup": {
-              "code": "MouseLeft",
+              "code": null,
               "gateButtons": []
             },
             "fireWeapon": {
               "code": "MouseLeft",
-              "requireCleanPress": true
+              "requireCleanPress": false
             },
             "consumeMode": "toggle",
             "pickupAndConsume": {
@@ -2603,9 +2605,10 @@
             "cancelRadius": 1.5,
             "triggerMargin": 0.15,
             "throwOverrideTrigger": {
-              "code": "KeyR",
+              "code": "KeyQ",
               "requireCleanPress": false
-            }
+            },
+            "latchThrowOverride": true
           },
           {
             "type": "melee",
@@ -2613,7 +2616,8 @@
             "name": "Melee Combat",
             "enabled": true,
             "punch": {
-              "code": "MouseRight"
+              "code": "KeyR",
+              "requireCleanPress": true
             },
             "punchInMovementDirection": false
           },
@@ -2623,7 +2627,7 @@
             "name": "Laser Beam",
             "enabled": true,
             "aimTrigger": {
-              "code": "AltLeft",
+              "code": "MouseRight",
               "gateButtons": []
             },
             "aimMode": "mouseWorldPos",
@@ -3083,7 +3087,7 @@
               "requireCleanPress": true
             },
             "cancelTrigger": {
-              "code": "GamepadB",
+              "code": "KeyX",
               "requireCleanPress": true
             },
             "triggerMargin": 0.15,
@@ -6001,8 +6005,8 @@
                 },
                 "sprint": {
                   "code": "ShiftLeft",
-                  "mode": "toggle",
-                  "requireCleanPress": true
+                  "mode": "hold",
+                  "requireCleanPress": false
                 },
                 "mode": "wasd",
                 "forwardTrigger": {
@@ -6044,24 +6048,26 @@
                   "code": null
                 },
                 "drop": {
-                  "code": "KeyQ"
+                  "code": "KeyQ",
+                  "requireCleanPress": true
                 },
                 "swap": {
-                  "code": "KeyF"
+                  "code": "KeyF",
+                  "requireCleanPress": true
                 },
                 "consume": {
                   "code": "KeyE",
-                  "requireCleanPress": false
+                  "requireCleanPress": true
                 },
                 "swapRequiresHolding": false,
                 "triggerPickupWhenEmptyHanded": true,
                 "additionalPickup": {
-                  "code": "MouseLeft",
+                  "code": null,
                   "gateButtons": []
                 },
                 "fireWeapon": {
                   "code": "MouseLeft",
-                  "requireCleanPress": true
+                  "requireCleanPress": false
                 },
                 "consumeMode": "toggle",
                 "pickupAndConsume": {
@@ -6104,9 +6110,10 @@
                 "cancelRadius": 1.5,
                 "triggerMargin": 0.15,
                 "throwOverrideTrigger": {
-                  "code": "KeyR",
+                  "code": "KeyQ",
                   "requireCleanPress": false
-                }
+                },
+                "latchThrowOverride": true
               },
               {
                 "type": "melee",
@@ -6114,7 +6121,8 @@
                 "name": "Melee Combat",
                 "enabled": true,
                 "punch": {
-                  "code": "MouseRight"
+                  "code": "KeyR",
+                  "requireCleanPress": true
                 },
                 "punchInMovementDirection": false
               },
@@ -6124,7 +6132,7 @@
                 "name": "Laser Beam",
                 "enabled": true,
                 "aimTrigger": {
-                  "code": "AltLeft",
+                  "code": "MouseRight",
                   "gateButtons": []
                 },
                 "aimMode": "mouseWorldPos",
@@ -6584,7 +6592,7 @@
                   "requireCleanPress": true
                 },
                 "cancelTrigger": {
-                  "code": "GamepadB",
+                  "code": "KeyX",
                   "requireCleanPress": true
                 },
                 "triggerMargin": 0.15,
@@ -8672,8 +8680,8 @@
               },
               "sprint": {
                 "code": "ShiftLeft",
-                "mode": "toggle",
-                "requireCleanPress": true
+                "mode": "hold",
+                "requireCleanPress": false
               },
               "mode": "wasd",
               "forwardTrigger": {
@@ -8715,24 +8723,26 @@
                 "code": null
               },
               "drop": {
-                "code": "KeyQ"
+                "code": "KeyQ",
+                "requireCleanPress": true
               },
               "swap": {
-                "code": "KeyF"
+                "code": "KeyF",
+                "requireCleanPress": true
               },
               "consume": {
                 "code": "KeyE",
-                "requireCleanPress": false
+                "requireCleanPress": true
               },
               "swapRequiresHolding": false,
               "triggerPickupWhenEmptyHanded": true,
               "additionalPickup": {
-                "code": "MouseLeft",
+                "code": null,
                 "gateButtons": []
               },
               "fireWeapon": {
                 "code": "MouseLeft",
-                "requireCleanPress": true
+                "requireCleanPress": false
               },
               "consumeMode": "toggle",
               "pickupAndConsume": {
@@ -8775,9 +8785,10 @@
               "cancelRadius": 1.5,
               "triggerMargin": 0.15,
               "throwOverrideTrigger": {
-                "code": "KeyR",
+                "code": "KeyQ",
                 "requireCleanPress": false
-              }
+              },
+              "latchThrowOverride": true
             },
             {
               "type": "melee",
@@ -8785,7 +8796,8 @@
               "name": "Melee Combat",
               "enabled": true,
               "punch": {
-                "code": "MouseRight"
+                "code": "KeyR",
+                "requireCleanPress": true
               },
               "punchInMovementDirection": false
             },
@@ -8795,7 +8807,7 @@
               "name": "Laser Beam",
               "enabled": true,
               "aimTrigger": {
-                "code": "AltLeft",
+                "code": "MouseRight",
                 "gateButtons": []
               },
               "aimMode": "mouseWorldPos",
@@ -9255,7 +9267,7 @@
                 "requireCleanPress": true
               },
               "cancelTrigger": {
-                "code": "GamepadB",
+                "code": "KeyX",
                 "requireCleanPress": true
               },
               "triggerMargin": 0.15,
@@ -13743,7 +13755,7 @@
                 "requireCleanPress": false
               },
               "brake": {
-                "code": "AltLeft",
+                "code": "KeyZ",
                 "requireCleanPress": false
               },
               "faceRollDirection": true
@@ -22315,16 +22327,16 @@
               "id": "block-vomit",
               "name": "Throw Up / Vomit",
               "enabled": true,
-              "mode": "holdAndRelease",
+              "mode": "aimAndFire",
               "chargeTrigger": {
                 "code": "MouseLeft",
                 "gateButtons": [
-                  "AltLeft"
+                  "MouseRight"
                 ],
                 "requireCleanPress": true
               },
               "aimTrigger": {
-                "code": "AltLeft",
+                "code": "MouseRight",
                 "requireCleanPress": false
               },
               "fireTrigger": {
@@ -22339,7 +22351,7 @@
                 "requireCleanPress": true
               },
               "cancelTrigger": {
-                "code": "KeyX",
+                "code": "KeyQ",
                 "requireCleanPress": true
               },
               "arcModulation": {
@@ -27060,7 +27072,7 @@
               "name": "Telepunch (Psychokinetic Wave)",
               "enabled": true,
               "trigger": {
-                "code": "MouseRight",
+                "code": "MouseLeft",
                 "requireCleanPress": true
               },
               "punchInMovementDirection": false
