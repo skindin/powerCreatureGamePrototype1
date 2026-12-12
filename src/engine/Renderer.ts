@@ -17,6 +17,8 @@ export type VerticalVisualMode = "bigger" | "hover" | "both";
 export interface ViewSettings {
   verticalVisuals: VerticalVisualMode;
   visualAltitudeScale: number;
+  cameraLookAheadEnabled: boolean;
+  cameraLookAheadStrength: number;
 }
 
 export interface ActiveAimCursor {
@@ -78,6 +80,7 @@ export class Renderer {
   private trajectoryRenderer: TrajectoryRenderer;
   private laserRenderer: LaserRenderer;
   public cameraSmoothedPositions: Map<string, { x: number; y: number }> = new Map();
+  private cameraLookAheadOffsets: Map<string, { x: number; y: number }> = new Map();
   public isEditCameraActive: boolean = false;
   public editCameraPos: { x: number; y: number } | null = null;
   private lastComputedCameraCenter: { x: number; y: number } = { x: 0, y: 0 };
@@ -85,6 +88,8 @@ export class Renderer {
   public viewSettings: ViewSettings = {
     verticalVisuals: "hover",
     visualAltitudeScale: 0.5,
+    cameraLookAheadEnabled: true,
+    cameraLookAheadStrength: 0.5,
   };
   public showCollisionDebug = false;
   public showGhostClones = true;
@@ -115,6 +120,16 @@ export class Renderer {
 
   public setVisualAltitudeScale(scale: number): void {
     this.viewSettings.visualAltitudeScale = Math.max(0, Math.min(1, scale));
+  }
+
+  public setCameraLookAhead(enabled: boolean, strength?: number): void {
+    this.viewSettings.cameraLookAheadEnabled = Boolean(enabled);
+    if (typeof strength === "number" && Number.isFinite(strength)) {
+      this.viewSettings.cameraLookAheadStrength = Math.max(0, Math.min(1, strength));
+    }
+    if (!this.viewSettings.cameraLookAheadEnabled) {
+      this.cameraLookAheadOffsets.clear();
+    }
   }
 
   public getHoverScale(): number {
@@ -190,14 +205,78 @@ export class Renderer {
     const halfViewW = viewWorldW / 2;
     const halfViewH = viewWorldH / 2;
 
+    const camKey = char?.playerId || "single-cam";
     let targetCamX = arena.width / 2;
     let targetCamY = arena.height / 2;
+    let charVisX = targetCamX;
+    let charVisY = targetCamY;
+    let maxSafeOffsetX = halfViewW;
+    let maxSafeOffsetY = halfViewH;
+
     if (this.isEditCameraActive && this.editCameraPos) {
       targetCamX = this.editCameraPos.x;
       targetCamY = this.editCameraPos.y;
     } else if (char) {
-      targetCamX = char.position.x;
-      targetCamY = char.position.y;
+      const hoverScale = this.getHoverScale();
+      const charRadius = Math.max(0.35, char.colliderRadius || 0.44);
+      charVisX = char.position.x;
+      charVisY = char.position.y - (char.position.z || 0) * hoverScale;
+
+      // Safe viewport margin so the character (+ altitude & name/HUD bars) always stays clearly visible on screen
+      const safeMarginX = Math.min(halfViewW * 0.45, Math.max(1.6, charRadius * 2.4 + 0.9));
+      const safeMarginY = Math.min(halfViewH * 0.45, Math.max(2.0, charRadius * 2.8 + 1.2));
+      maxSafeOffsetX = Math.max(0, halfViewW - safeMarginX);
+      maxSafeOffsetY = Math.max(0, halfViewH - safeMarginY);
+
+      let smoothLead = this.cameraLookAheadOffsets.get(camKey) || { x: 0, y: 0 };
+      if (this.viewSettings.cameraLookAheadEnabled && this.viewSettings.cameraLookAheadStrength > 0.001) {
+        const strength = Math.max(0, Math.min(1, this.viewSettings.cameraLookAheadStrength));
+        const vx = char.velocity ? char.velocity.x : 0;
+        const vy = char.velocity ? char.velocity.y : 0;
+
+        // Lead scales linearly with velocity at normal speeds and softly saturates via tanh before the safe viewport limit
+        const leadTime = 0.06 + strength * 0.44; // ~0.28s at 0.5, ~0.50s at 1.0
+        const maxLeadX = maxSafeOffsetX * (0.30 + strength * 0.70);
+        const maxLeadY = maxSafeOffsetY * (0.30 + strength * 0.70);
+        const rawLeadX = vx * leadTime;
+        const rawLeadY = vy * leadTime;
+
+        let desiredLeadX = 0;
+        let desiredLeadY = 0;
+        if (maxLeadX > 0.01 && maxLeadY > 0.01) {
+          const nx = rawLeadX / maxLeadX;
+          const ny = rawLeadY / maxLeadY;
+          const normMag = Math.hypot(nx, ny);
+          if (normMag > 1e-4) {
+            const satMag = Math.tanh(normMag);
+            const scale = satMag / normMag;
+            desiredLeadX = rawLeadX * scale;
+            desiredLeadY = rawLeadY * scale;
+          }
+        }
+
+        if (advanceSmoother) {
+          const leadAlpha = 0.11;
+          smoothLead = {
+            x: smoothLead.x + (desiredLeadX - smoothLead.x) * leadAlpha,
+            y: smoothLead.y + (desiredLeadY - smoothLead.y) * leadAlpha,
+          };
+          if (Math.hypot(smoothLead.x, smoothLead.y) < 0.002 && Math.hypot(desiredLeadX, desiredLeadY) < 0.002) {
+            smoothLead.x = 0;
+            smoothLead.y = 0;
+          }
+        }
+      } else if (advanceSmoother) {
+        smoothLead = { x: smoothLead.x * 0.82, y: smoothLead.y * 0.82 };
+        if (Math.hypot(smoothLead.x, smoothLead.y) < 0.002) {
+          smoothLead.x = 0;
+          smoothLead.y = 0;
+        }
+      }
+      this.cameraLookAheadOffsets.set(camKey, smoothLead);
+
+      targetCamX = char.position.x + smoothLead.x;
+      targetCamY = char.position.y + smoothLead.y;
     }
 
     const clampedCamX = arena.width > viewWorldW
@@ -207,7 +286,6 @@ export class Renderer {
       ? Math.max(halfViewH, Math.min(arena.height - halfViewH, targetCamY))
       : arena.height / 2;
 
-    const camKey = char?.playerId || "single-cam";
     let currentCam = this.cameraSmoothedPositions.get(camKey);
     if (this.isEditCameraActive && this.editCameraPos) {
       currentCam = { x: clampedCamX, y: clampedCamY };
@@ -223,6 +301,25 @@ export class Renderer {
         currentCam.y += (clampedCamY - currentCam.y) * 0.22;
       }
     }
+
+    // Safety clamp: never let look-ahead or smoother lag push the tracked character outside the visible frame
+    if (char && !(this.isEditCameraActive && this.editCameraPos)) {
+      if (arena.width > viewWorldW && maxSafeOffsetX > 0) {
+        const minCamX = Math.max(halfViewW, charVisX - maxSafeOffsetX);
+        const maxCamX = Math.min(arena.width - halfViewW, charVisX + maxSafeOffsetX);
+        if (minCamX <= maxCamX) {
+          currentCam.x = Math.max(minCamX, Math.min(maxCamX, currentCam.x));
+        }
+      }
+      if (arena.height > viewWorldH && maxSafeOffsetY > 0) {
+        const minCamY = Math.max(halfViewH, charVisY - maxSafeOffsetY);
+        const maxCamY = Math.min(arena.height - halfViewH, charVisY + maxSafeOffsetY);
+        if (minCamY <= maxCamY) {
+          currentCam.y = Math.max(minCamY, Math.min(maxCamY, currentCam.y));
+        }
+      }
+    }
+
     this.cameraSmoothedPositions.set(camKey, currentCam);
     this.lastComputedCameraCenter = { x: currentCam.x, y: currentCam.y };
 

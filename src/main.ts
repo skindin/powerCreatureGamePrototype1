@@ -1539,6 +1539,88 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  // Camera Velocity Look-Ahead Toggle & Strength Slider
+  const chkCameraLookAhead = document.getElementById("chk-camera-lookahead") as HTMLInputElement | null;
+  const slideCameraLookAhead = document.getElementById("slide-camera-lookahead") as HTMLInputElement | null;
+  const valCameraLookAhead = document.getElementById("val-camera-lookahead");
+  const cameraLookAheadSliderRow = document.getElementById("camera-lookahead-slider-row");
+  const mobileChkCameraLookAhead = document.getElementById("mobile-chk-camera-lookahead") as HTMLInputElement | null;
+  const mobileSlideCameraLookAhead = document.getElementById("mobile-slide-camera-lookahead") as HTMLInputElement | null;
+  const mobileValCameraLookAhead = document.getElementById("mobile-val-camera-lookahead");
+
+  let savedLookAheadEnabled = true;
+  let savedLookAheadStrength = 0.5;
+  try {
+    const storedEnabled = localStorage.getItem("pcg_camera_lookahead_enabled");
+    if (storedEnabled !== null) {
+      savedLookAheadEnabled = storedEnabled === "true";
+    }
+    const storedStrength = localStorage.getItem("pcg_camera_lookahead_strength");
+    if (storedStrength !== null) {
+      const parsedS = parseFloat(storedStrength);
+      if (!isNaN(parsedS) && parsedS >= 0 && parsedS <= 1.0) {
+        savedLookAheadStrength = parsedS;
+      }
+    }
+  } catch {
+    // Ignore localStorage error
+  }
+
+  const applyCameraLookAhead = (enabled: boolean, strength: number) => {
+    const clampedStrength = Math.max(0.05, Math.min(1.0, strength));
+    renderer.setCameraLookAhead(enabled, clampedStrength);
+    const labelText = enabled ? `${Math.round(clampedStrength * 100)}%` : "OFF";
+    if (chkCameraLookAhead) chkCameraLookAhead.checked = enabled;
+    if (slideCameraLookAhead) {
+      slideCameraLookAhead.value = clampedStrength.toFixed(2);
+      slideCameraLookAhead.disabled = !enabled;
+    }
+    if (cameraLookAheadSliderRow) {
+      cameraLookAheadSliderRow.style.opacity = enabled ? "1" : "0.45";
+    }
+    if (valCameraLookAhead) valCameraLookAhead.textContent = labelText;
+
+    if (mobileChkCameraLookAhead) mobileChkCameraLookAhead.checked = enabled;
+    if (mobileSlideCameraLookAhead) {
+      mobileSlideCameraLookAhead.value = clampedStrength.toFixed(2);
+      mobileSlideCameraLookAhead.disabled = !enabled;
+    }
+    if (mobileValCameraLookAhead) mobileValCameraLookAhead.textContent = labelText;
+
+    try {
+      localStorage.setItem("pcg_camera_lookahead_enabled", String(enabled));
+      localStorage.setItem("pcg_camera_lookahead_strength", clampedStrength.toString());
+    } catch {
+      // Ignore localStorage error
+    }
+  };
+
+  applyCameraLookAhead(savedLookAheadEnabled, savedLookAheadStrength);
+
+  chkCameraLookAhead?.addEventListener("change", () => {
+    const curStrength = slideCameraLookAhead ? parseFloat(slideCameraLookAhead.value) : renderer.viewSettings.cameraLookAheadStrength;
+    applyCameraLookAhead(chkCameraLookAhead.checked, isNaN(curStrength) ? 0.5 : curStrength);
+  });
+
+  slideCameraLookAhead?.addEventListener("input", () => {
+    const val = parseFloat(slideCameraLookAhead.value);
+    if (!isNaN(val)) {
+      applyCameraLookAhead(chkCameraLookAhead ? chkCameraLookAhead.checked : true, val);
+    }
+  });
+
+  mobileChkCameraLookAhead?.addEventListener("change", () => {
+    const curStrength = mobileSlideCameraLookAhead ? parseFloat(mobileSlideCameraLookAhead.value) : renderer.viewSettings.cameraLookAheadStrength;
+    applyCameraLookAhead(mobileChkCameraLookAhead.checked, isNaN(curStrength) ? 0.5 : curStrength);
+  });
+
+  mobileSlideCameraLookAhead?.addEventListener("input", () => {
+    const val = parseFloat(mobileSlideCameraLookAhead.value);
+    if (!isNaN(val)) {
+      applyCameraLookAhead(mobileChkCameraLookAhead ? mobileChkCameraLookAhead.checked : true, val);
+    }
+  });
+
   // HUD Opacity Slider (Default 70%, scoped exclusively to status screen HUD stat bars)
   const slideHudOpacity = (document.getElementById("slide-hud-opacity") || document.getElementById("slide-ui-opacity")) as HTMLInputElement | null;
   const valHudOpacity = document.getElementById("val-hud-opacity") || document.getElementById("val-ui-opacity");

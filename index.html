@@ -246,6 +246,20 @@
                   <span>1.0</span>
                 </div>
               </div>
+              <div class="mobile-menu-section">
+                <div class="mobile-menu-label" style="display:flex; justify-content:space-between; align-items:center;">
+                  <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+                    <input type="checkbox" id="mobile-chk-camera-lookahead" checked style="accent-color: var(--accent-cyan);" />
+                    <span>Camera Look-Ahead</span>
+                  </label>
+                  <span id="mobile-val-camera-lookahead" class="mobile-val">50%</span>
+                </div>
+                <div class="mobile-slider-wrapper">
+                  <span>0%</span>
+                  <input type="range" id="mobile-slide-camera-lookahead" min="0.05" max="1.0" step="0.05" value="0.5" />
+                  <span>100%</span>
+                </div>
+              </div>
             </div>
 
             <!-- Column 3: Panels, Tools & Controls Reference -->
@@ -637,6 +651,25 @@
                 <span style="font-size: 0.72rem; color: var(--text-muted); font-family: monospace;">0.0</span>
                 <input type="range" id="slide-visual-wall-height" min="0.0" max="1.0" step="0.05" value="0.5" style="flex: 1; accent-color: var(--accent-cyan); cursor: pointer;" />
                 <span style="font-size: 0.72rem; color: var(--text-muted); font-family: monospace;">1.0</span>
+              </div>
+            </div>
+
+            <!-- Camera Velocity Look-Ahead Toggle & Strength Slider -->
+            <div class="settings-section" id="visual-camera-lookahead-section">
+              <div class="settings-section-header">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+                  <label for="chk-camera-lookahead" style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer;">
+                    <input type="checkbox" id="chk-camera-lookahead" checked style="width: 15px; height: 15px; accent-color: var(--accent-cyan); cursor: pointer;" />
+                    <h3 style="margin: 0;">Camera Velocity Look-Ahead</h3>
+                  </label>
+                  <span id="val-camera-lookahead" style="font-family: monospace; font-size: 0.82rem; color: var(--accent-cyan); font-weight: 700;">50%</span>
+                </div>
+                <p class="settings-section-desc">Shifts the camera ahead in your movement direction based on velocity, stopping safely before your character leaves view.</p>
+              </div>
+              <div id="camera-lookahead-slider-row" style="display: flex; align-items: center; gap: 8px; margin-top: 4px;">
+                <span style="font-size: 0.72rem; color: var(--text-muted); font-family: monospace;">Subtle</span>
+                <input type="range" id="slide-camera-lookahead" min="0.05" max="1.0" step="0.05" value="0.50" style="flex: 1; accent-color: var(--accent-cyan); cursor: pointer;" />
+                <span style="font-size: 0.72rem; color: var(--text-muted); font-family: monospace;">Extreme</span>
               </div>
             </div>
 
