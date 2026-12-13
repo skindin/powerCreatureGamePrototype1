@@ -2668,16 +2668,18 @@ export class ModularBlockEvaluator {
           };
           const advanceVomitSizeCharge = () => {
             if (!chargeSizeEnabled) return;
+            const wasCharging = Boolean((char as any).isChargingVomitSize);
             (char as any).isChargingVomitSize = true;
-            if (!(char as any).vomitSizeChargeStartTime) {
+            if (!wasCharging || !(char as any).vomitSizeChargeStartTime) {
               (char as any).vomitSizeChargeStartTime = now;
+              (char as any).vomitSizeChargeProgress = 0;
             }
             const elapsedMs = Math.max(0, now - ((char as any).vomitSizeChargeStartTime as number));
             if (typeof b.sizeChargeRate === "number" && b.sizeChargeRate > 0 && char.vomitModule) {
               const { minBallEnergy, maxBallEnergyBudget } = VomitCapability.getMaxBallEnergyBudget(char);
               const spanJ = Math.max(1, maxBallEnergyBudget - minBallEnergy);
               const addedJ = (elapsedMs / 1000) * b.sizeChargeRate;
-              (char as any).vomitSizeChargeProgress = maxBallEnergyBudget <= minBallEnergy ? 1.0 : Math.min(1.0, addedJ / spanJ);
+              (char as any).vomitSizeChargeProgress = maxBallEnergyBudget <= minBallEnergy ? 0 : Math.min(1.0, addedJ / spanJ);
             } else {
               (char as any).vomitSizeChargeProgress = Math.min(1.0, elapsedMs / sizeChargeDurationMs);
             }
@@ -2876,11 +2878,14 @@ export class ModularBlockEvaluator {
                 } else {
                   isVomitRequested = true;
                   (char as any).isChargingVomit = false;
+                  (char as any).isChargingVomitSize = false;
                   (char as any)._vomitHadAimGate = false;
                   (char as any).vomitChargeStartTime = null;
                   (char as any).isVomitCancelZone = false;
                   claimSlot(chargeSlot, b.id, "vomit.fire", true);
                 }
+              } else if (!isHoldingCharge && !(char as any).isChargingVomit) {
+                clearVomitSizeCharge();
               }
               break;
             }
@@ -2951,10 +2956,13 @@ export class ModularBlockEvaluator {
                 } else {
                   isVomitRequested = true;
                   (char as any).isHoldingVomitRelease = false;
+                  (char as any).isChargingVomitSize = false;
                   (char as any)._vomitHadAimGate = false;
                   (char as any).isVomitCancelZone = false;
                   claimSlot(holdSlot, b.id, "vomit.fire", true);
                 }
+              } else if (!isHolding && !(char as any).isHoldingVomitRelease) {
+                clearVomitSizeCharge();
               }
               break;
             }
@@ -3011,14 +3019,18 @@ export class ModularBlockEvaluator {
                       (char as any).isVomitCancelZone = false;
                     } else {
                       isVomitRequested = true;
+                      (char as any).isChargingVomitSize = false;
                       (char as any).isVomitCancelZone = false;
                       claimSlot(b.fireTrigger, b.id, "vomit.fire", true);
                     }
                   } else if (hasAimBtn && !isAimGateHeldNow) {
                     cancelVomitAction(b.fireTrigger);
                   }
-                } else if (hasAimBtn && !isAimGateHeldNow) {
-                  isVomitAiming = false;
+                } else {
+                  clearVomitSizeCharge();
+                  if (hasAimBtn && !isAimGateHeldNow) {
+                    isVomitAiming = false;
+                  }
                 }
               } else {
                 clearVomitSizeCharge();
@@ -4719,6 +4731,13 @@ export class ModularBlockEvaluator {
     char.isVomitRequested = isVomitRequested;
     if (wasVomitAiming && !isVomitAiming && !isVomitRequested && !isAimingTrajectory) {
       char.activeTrajectory = null;
+    }
+    if (!isVomitAiming && !isVomitRequested) {
+      (char as any).isChargingVomitSize = false;
+      (char as any).vomitSizeChargeStartTime = null;
+      (char as any).vomitSizeChargeProgress = 0;
+      (char as any).vomitPreviewGlobPos = null;
+      (char as any).vomitPreviewGlobRadius = 0;
     }
 
     // Track active movement input heading and return to input movement facing when not actively shooting a held gun

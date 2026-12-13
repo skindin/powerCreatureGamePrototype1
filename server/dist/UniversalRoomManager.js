@@ -9795,13 +9795,22 @@ const _VomitCapability = class _VomitCapability {
   }
   static executeVomit(char, objects2, arena2, aimAngleOverride) {
     var _a, _b, _c, _d, _e, _f, _g, _h;
+    const clearVomitSizeChargeState = () => {
+      char.isChargingVomitSize = false;
+      char.vomitSizeChargeStartTime = null;
+      char.vomitSizeChargeProgress = 0;
+      char.vomitPreviewGlobPos = null;
+      char.vomitPreviewGlobRadius = 0;
+    };
     const mod = char.vomitModule;
     if (!mod || !mod.enabled || !char.energyPool || !char.energyPool.enabled) {
+      clearVomitSizeChargeState();
       return null;
     }
     const now = performance.now();
     const cooldownMs = mod.getCooldownSeconds(char.properties) * 1e3;
     if (now - mod.lastVomitTimestamp < cooldownMs) {
+      clearVomitSizeChargeState();
       return null;
     }
     const pool = char.energyPool;
@@ -9810,6 +9819,7 @@ const _VomitCapability = class _VomitCapability {
     const availableEnergy = curEnergy - minFloor;
     const requestedEnergy = mod.getEnergyPerGlob(char.properties);
     if (availableEnergy < 50) {
+      clearVomitSizeChargeState();
       pool.notifyInsufficientEnergy({
         abilityId: "vomit",
         demandedAmount: requestedEnergy,
@@ -9822,11 +9832,7 @@ const _VomitCapability = class _VomitCapability {
     const stats = this.computeProspectiveGlobStats(char);
     const expelledEnergy = stats ? Math.min(stats.expelledEnergy, availableEnergy) : Math.min(requestedEnergy, availableEnergy);
     mod.lastVomitTimestamp = now;
-    char.isChargingVomitSize = false;
-    char.vomitSizeChargeStartTime = null;
-    char.vomitSizeChargeProgress = 0;
-    char.vomitPreviewGlobPos = null;
-    char.vomitPreviewGlobRadius = 0;
+    clearVomitSizeChargeState();
     const newEnergy = Math.max(0, curEnergy - expelledEnergy);
     pool.currentEnergyProp.set(newEnergy, char.properties);
     pool.recordInstantConsumption("vomit", expelledEnergy);

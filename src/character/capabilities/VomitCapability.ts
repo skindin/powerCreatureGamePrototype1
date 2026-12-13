@@ -425,14 +425,24 @@ export class VomitCapability {
     arena?: Arena,
     aimAngleOverride?: number
   ): GameObject | null {
+    const clearVomitSizeChargeState = () => {
+      (char as any).isChargingVomitSize = false;
+      (char as any).vomitSizeChargeStartTime = null;
+      (char as any).vomitSizeChargeProgress = 0;
+      (char as any).vomitPreviewGlobPos = null;
+      (char as any).vomitPreviewGlobRadius = 0;
+    };
+
     const mod = char.vomitModule;
     if (!mod || !mod.enabled || !char.energyPool || !char.energyPool.enabled) {
+      clearVomitSizeChargeState();
       return null;
     }
 
     const now = performance.now();
     const cooldownMs = mod.getCooldownSeconds(char.properties) * 1000;
     if (now - mod.lastVomitTimestamp < cooldownMs) {
+      clearVomitSizeChargeState();
       return null;
     }
 
@@ -443,6 +453,7 @@ export class VomitCapability {
     const requestedEnergy = mod.getEnergyPerGlob(char.properties);
 
     if (availableEnergy < 50) {
+      clearVomitSizeChargeState();
       pool.notifyInsufficientEnergy({
         abilityId: "vomit",
         demandedAmount: requestedEnergy,
@@ -460,11 +471,7 @@ export class VomitCapability {
     mod.lastVomitTimestamp = now;
 
     // Reset simultaneous size charge state now that we captured the charged barf stats
-    (char as any).isChargingVomitSize = false;
-    (char as any).vomitSizeChargeStartTime = null;
-    (char as any).vomitSizeChargeProgress = 0;
-    (char as any).vomitPreviewGlobPos = null;
-    (char as any).vomitPreviewGlobRadius = 0;
+    clearVomitSizeChargeState();
 
     // 1. Deduct stored food energy directly from EnergyPool
     const newEnergy = Math.max(0, curEnergy - expelledEnergy);
