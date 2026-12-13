@@ -482,43 +482,6 @@ export class EntityPass {
 
     ctx.restore();
 
-    // Compact pie-circle charge indicator showing barf ball charge ratio (0% -> 100%)
-    if (char.isVomitAiming && (char as any).isChargingVomitSize) {
-      const chargeFrac = Math.max(0, Math.min(1, Number((char as any).vomitSizeChargeProgress) || 0));
-      const pieR = 11;
-      const pieX = x + r + pieR + 6;
-      const pieY = y - r * 0.55;
-      const startAngle = -Math.PI / 2;
-      const endAngle = startAngle + chargeFrac * Math.PI * 2;
-      const fillColor = char.vomitModule?.globColor || "#65a30d";
-      const isFull = chargeFrac >= 0.98;
-
-      ctx.save();
-      // Dark translucent backing disk
-      ctx.beginPath();
-      ctx.arc(pieX, pieY, pieR, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
-      ctx.fill();
-
-      // Filled pie wedge representing charge ratio
-      if (chargeFrac > 0.005) {
-        ctx.beginPath();
-        ctx.moveTo(pieX, pieY);
-        ctx.arc(pieX, pieY, pieR - 1.5, startAngle, endAngle);
-        ctx.closePath();
-        ctx.fillStyle = isFull ? "#a3e635" : fillColor;
-        ctx.fill();
-      }
-
-      // Clean outer border ring
-      ctx.beginPath();
-      ctx.arc(pieX, pieY, pieR, 0, Math.PI * 2);
-      ctx.strokeStyle = isFull ? "#bef264" : "rgba(255, 255, 255, 0.75)";
-      ctx.lineWidth = isFull ? 2.2 : 1.5;
-      ctx.stroke();
-      ctx.restore();
-    }
-
     if (isTargetGrab && !isHeld) {
       const primaryTargetChar = targetingChars[0];
       const themeColor = primaryTargetChar.playerColor || "#38bdf8";
