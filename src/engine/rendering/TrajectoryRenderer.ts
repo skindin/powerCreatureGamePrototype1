@@ -217,8 +217,9 @@ export class TrajectoryRenderer {
     const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;
 
     // Direction-only horizontal vomit preview:
-    // Hide the parabolic arc & shrinking landing contact point; show a fixed-length directional
-    // aim line + stationary growing ball size indicator while preserving full mass/energy launch physics.
+    // Hide the parabolic arc & shrinking landing contact point; show a clean dotted sightline
+    // extending until it first hits a wall, an object/character, or the world boundary,
+    // plus a stationary growing ball size indicator in front of the character.
     if ((traj as any).isHorizontalDirectionOnly) {
       const dirAngle = typeof (traj as any).dirAngle === "number"
         ? (traj as any).dirAngle
@@ -231,43 +232,114 @@ export class TrajectoryRenderer {
       const charR = character?.colliderRadius ?? 0.35;
       const globR = traj.colliderRadius ?? 0.24;
 
-      // Fixed-length directional sightline (does not shrink over time as ball mass grows)
       const lineStartDist = charR + 0.12;
-      const lineEndDist = charR + 5.2;
-      const sx = (originX + dirX * lineStartDist) * ppu;
-      const sy = (originY + dirY * lineStartDist - startZ * hoverScale) * ppu;
-      const ex = (originX + dirX * lineEndDist) * ppu;
-      const ey = (originY + dirY * lineEndDist - startZ * hoverScale) * ppu;
 
-      const grad = ctx.createLinearGradient(sx, sy, ex, ey);
-      grad.addColorStop(0, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.85)`);
-      grad.addColorStop(0.7, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.45)`);
-      grad.addColorStop(1, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.08)`);
+      // 1. Ray vs World Boundary [0, arena.width] x [0, arena.height]
+      let hitDist = Infinity;
+      if (dirX > 1e-6) hitDist = Math.min(hitDist, (arena.width - originX) / dirX);
+      else if (dirX < -1e-6) hitDist = Math.min(hitDist, (0 - originX) / dirX);
+      if (dirY > 1e-6) hitDist = Math.min(hitDist, (arena.height - originY) / dirY);
+      else if (dirY < -1e-6) hitDist = Math.min(hitDist, (0 - originY) / dirY);
+      if (!Number.isFinite(hitDist) || hitDist < lineStartDist) {
+        hitDist = Math.max(lineStartDist, Math.hypot(arena.width, arena.height));
+      }
 
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = Math.max(2.0, 0.055 * ppu);
-      ctx.lineCap = "round";
-      ctx.setLineDash([Math.max(6, 0.18 * ppu), Math.max(5, 0.14 * ppu)]);
-      ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.lineTo(ex, ey);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      // 2. Ray vs Walls (only walls tall enough to block at startZ)
+      const rayAabb = (minX: number, minY: number, maxX: number, maxY: number): number | null => {
+        let tmin = -Infinity;
+        let tmax = Infinity;
+        if (Math.abs(dirX) > 1e-8) {
+          const tx1 = (minX - originX) / dirX;
+          const tx2 = (maxX - originX) / dirX;
+          tmin = Math.max(tmin, Math.min(tx1, tx2));
+          tmax = Math.min(tmax, Math.max(tx1, tx2));
+        } else if (originX < minX || originX > maxX) {
+          return null;
+        }
+        if (Math.abs(dirY) > 1e-8) {
+          const ty1 = (minY - originY) / dirY;
+          const ty2 = (maxY - originY) / dirY;
+          tmin = Math.max(tmin, Math.min(ty1, ty2));
+          tmax = Math.min(tmax, Math.max(ty1, ty2));
+        } else if (originY < minY || originY > maxY) {
+          return null;
+        }
+        if (tmax < 0 || tmin > tmax) return null;
+        return tmin >= 0 ? tmin : (tmax >= 0 ? 0 : null);
+      };
 
-      // Directional chevron arrow at fixed distance ahead
-      const arrowDist = charR + 2.35;
-      const ax = (originX + dirX * arrowDist) * ppu;
-      const ay = (originY + dirY * arrowDist - startZ * hoverScale) * ppu;
-      const arrowLen = Math.max(7, 0.20 * ppu);
-      ctx.strokeStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.90)`;
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(ax - Math.cos(dirAngle - 0.55) * arrowLen, ay - Math.sin(dirAngle - 0.55) * arrowLen);
-      ctx.lineTo(ax, ay);
-      ctx.lineTo(ax - Math.cos(dirAngle + 0.55) * arrowLen, ay - Math.sin(dirAngle + 0.55) * arrowLen);
-      ctx.stroke();
+      for (const wall of arena.walls) {
+        if (startZ >= wall.wallHeight - 0.02) continue;
+        const t = rayAabb(wall.x, wall.y, wall.x + wall.width, wall.y + wall.height);
+        if (t !== null && t >= 0 && t < hitDist) {
+          hitDist = t;
+        }
+      }
 
-      // Stationary growing barf ball size indicator anchored at a fixed offset in front of the character
+      // 3. Ray vs Objects & Characters in the horizontal plane
+      const seenEntities = new Set<any>();
+      const entityLists: any[][] = [];
+      if (Array.isArray(arena.entities)) entityLists.push(arena.entities);
+      const worldObjs = (arena as any).worldObjects;
+      if (Array.isArray(worldObjs)) entityLists.push(worldObjs);
+      const winObjs = typeof window !== "undefined" ? (window as any).gameObjects : undefined;
+      if (Array.isArray(winObjs)) entityLists.push(winObjs);
+
+      for (const list of entityLists) {
+        for (const ent of list) {
+          if (!ent || seenEntities.has(ent)) continue;
+          seenEntities.add(ent);
+          if (ent === character) continue;
+          if (character && (ent === character.heldObject || ent === character.grappledTarget)) continue;
+          if ((ent as any).isDying || (ent as any).isHeld) continue;
+          const entR = Number(ent.colliderRadius ?? 0);
+          if (entR <= 0.01 || !ent.position) continue;
+
+          const entZ = Number(ent.position.z ?? 0);
+          const entHeight = Math.max(0.7, entR * 2.2);
+          if (startZ < entZ - globR || startZ > entZ + entHeight + globR) continue;
+
+          const ocX = originX - ent.position.x;
+          const ocY = originY - ent.position.y;
+          const bDot = ocX * dirX + ocY * dirY;
+          const cVal = ocX * ocX + ocY * ocY - entR * entR;
+          const disc = bDot * bDot - cVal;
+          if (disc < 0) continue;
+          const sqrtDisc = Math.sqrt(disc);
+          const t1 = -bDot - sqrtDisc;
+          const t2 = -bDot + sqrtDisc;
+          const tHit = t1 >= lineStartDist * 0.5 ? t1 : (t2 >= lineStartDist * 0.5 ? t2 : -1);
+          if (tHit >= 0 && tHit < hitDist) {
+            hitDist = tHit;
+          }
+        }
+      }
+
+      hitDist = Math.max(lineStartDist, hitDist);
+
+      // Draw crisp dotted sightline from character all the way to the first wall, object, or boundary hit
+      const dotSpacing = Math.max(base3DSpacing, 16 / Math.max(1, ppu));
+      const dotRadius = baseRadius;
+      const isLayer2 = startZ >= layer2Threshold;
+      ctx.fillStyle = isLayer2 ? colorTransparent : colorOpaque;
+
+      for (let d = lineStartDist + dotSpacing * 0.5; d <= hitDist - dotSpacing * 0.25; d += dotSpacing) {
+        const px = (originX + dirX * d) * ppu;
+        const py = (originY + dirY * d - startZ * hoverScale) * ppu;
+        ctx.beginPath();
+        ctx.arc(px, py, dotRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Crisp terminating dot right at the contact point
+      if (hitDist > lineStartDist + 0.05) {
+        const ex = (originX + dirX * hitDist) * ppu;
+        const ey = (originY + dirY * hitDist - startZ * hoverScale) * ppu;
+        ctx.beginPath();
+        ctx.arc(ex, ey, dotRadius * 1.15, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Stationary growing barf ball size indicator anchored in front of the character
       const ghostDist = charR + 1.05;
       const gx = (originX + dirX * ghostDist) * ppu;
       const gy = (originY + dirY * ghostDist - startZ * hoverScale) * ppu;
