@@ -1,6 +1,6 @@
 {
-  "version": 62,
-  "lastSaved": "2026-12-13T11:02:24.589Z",
+  "version": 73,
+  "lastSaved": "2026-12-13T14:27:41.834Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -12089,12 +12089,9 @@
         "damageSolverModule": {
           "enabled": true,
           "impactSusceptibility": 0.5,
-          "wallImpactMultiplier": 0.45,
-          "meleeMultiplier": 1.25,
           "piercingMultiplier": 1.15,
           "minShockThreshold": 7,
-          "selfImpactWeight": 0,
-          "ramImpactWeight": 1
+          "selfImpactWeight": 0
         },
         "hasBounce": true,
         "bounceMod": 0.85,
@@ -15319,12 +15316,9 @@
         "damageSolverModule": {
           "enabled": true,
           "impactSusceptibility": 1,
-          "wallImpactMultiplier": 1,
-          "meleeMultiplier": 1,
           "piercingMultiplier": 1,
           "minShockThreshold": 5,
-          "selfImpactWeight": 0,
-          "ramImpactWeight": 0
+          "selfImpactWeight": 0
         },
         "hasBounce": true,
         "bounceMod": 0.1,
@@ -17164,12 +17158,9 @@
         "damageSolverModule": {
           "enabled": true,
           "impactSusceptibility": 1,
-          "wallImpactMultiplier": 1,
-          "meleeMultiplier": 1,
           "piercingMultiplier": 1,
           "minShockThreshold": 5,
-          "selfImpactWeight": 0,
-          "ramImpactWeight": 0
+          "selfImpactWeight": 0
         },
         "hasBounce": true,
         "bounceMod": 0.1,
@@ -19827,30 +19818,48 @@
                 "punchInMovementDirection": false
               },
               {
-                "type": "laser",
-                "id": "block-laser",
-                "name": "Laser Beam",
-                "enabled": true,
-                "aimTrigger": {
-                  "code": "MouseLeft",
-                  "gateButtons": []
-                },
-                "aimMode": "mouseWorldPos",
-                "fireTrigger": {
-                  "code": "MouseLeft",
-                  "autoFireWhenAiming": false
-                },
-                "powerLevel": {
-                  "source": "none",
-                  "sensitivity": 1
-                }
-              },
-              {
                 "type": "facing",
                 "id": "block-facing",
                 "name": "Aim / Heading Facing",
                 "enabled": true,
                 "mode": "fromMovement"
+              },
+              {
+                "type": "vomit",
+                "id": "block-vomit-mxlt6aw7",
+                "name": "Throw Up / Vomit",
+                "enabled": true,
+                "mode": "holdAndRelease",
+                "chargeTrigger": {
+                  "code": "MouseLeft",
+                  "gateButtons": [],
+                  "requireCleanPress": true
+                },
+                "aimTrigger": {
+                  "code": "AltLeft",
+                  "requireCleanPress": false
+                },
+                "fireTrigger": {
+                  "code": "MouseLeft",
+                  "requireCleanPress": true
+                },
+                "quickTrigger": {
+                  "code": "MouseLeft",
+                  "gateButtons": [
+                    "AltLeft"
+                  ],
+                  "requireCleanPress": true
+                },
+                "arcModulation": {
+                  "source": "mouseDeltaY",
+                  "autoCursorLock": true,
+                  "sensitivity": 0.005
+                },
+                "enableProximityCancel": false,
+                "cancelRadius": 1.5,
+                "chargeBallSize": true,
+                "sizeChargeRate": 20000,
+                "arcStrategy": "horizontalDirection"
               }
             ]
           },
@@ -20368,9 +20377,10 @@
                 "cancelRadius": 1.5,
                 "chargeBallSize": true,
                 "sizeChargeRate": 20000,
-                "arcStrategy": "shortestFastest",
-                "aimInputModeOverride": "cursor",
-                "cursorPresetId": "cursor_precision"
+                "arcStrategy": "horizontalDirection",
+                "aimInputModeOverride": "inherit",
+                "cursorPresetId": "cursor_precision",
+                "rawVectorPresetId": "raw_clamped_close"
               }
             ],
             "hasCursorBlockMigrated": true
@@ -21015,17 +21025,17 @@
         "vomitModule": {
           "enabled": true,
           "energyPerGlob": 1200,
-          "maxBallEnergy": 8000,
-          "maxLaunchEnergy": 2200,
+          "maxBallEnergy": 4000,
+          "maxLaunchEnergy": 1000,
           "minRemainingEnergyFloor": 500,
-          "launchSpeed": 15,
-          "launchVerticalSpeed": 5,
-          "cooldownSeconds": 0.3,
+          "launchSpeed": 11,
+          "launchVerticalSpeed": 4.5,
+          "cooldownSeconds": 0.35,
           "recoilMultiplier": 1,
           "globColor": "#65a30d",
           "globBumpiness": 0.65,
           "consumableTag": "vomit",
-          "consumeRateWatts": 1800
+          "consumeRateWatts": 900
         },
         "hasZeroEnergyDeath": false,
         "hasFlight": false,
@@ -22673,30 +22683,48 @@
               "punchInMovementDirection": false
             },
             {
-              "type": "laser",
-              "id": "block-laser",
-              "name": "Laser Beam",
-              "enabled": true,
-              "aimTrigger": {
-                "code": "MouseLeft",
-                "gateButtons": []
-              },
-              "aimMode": "mouseWorldPos",
-              "fireTrigger": {
-                "code": "MouseLeft",
-                "autoFireWhenAiming": false
-              },
-              "powerLevel": {
-                "source": "none",
-                "sensitivity": 1
-              }
-            },
-            {
               "type": "facing",
               "id": "block-facing",
               "name": "Aim / Heading Facing",
               "enabled": true,
               "mode": "fromMovement"
+            },
+            {
+              "type": "vomit",
+              "id": "block-vomit-mxlt6aw7",
+              "name": "Throw Up / Vomit",
+              "enabled": true,
+              "mode": "holdAndRelease",
+              "chargeTrigger": {
+                "code": "MouseLeft",
+                "gateButtons": [],
+                "requireCleanPress": true
+              },
+              "aimTrigger": {
+                "code": "AltLeft",
+                "requireCleanPress": false
+              },
+              "fireTrigger": {
+                "code": "MouseLeft",
+                "requireCleanPress": true
+              },
+              "quickTrigger": {
+                "code": "MouseLeft",
+                "gateButtons": [
+                  "AltLeft"
+                ],
+                "requireCleanPress": true
+              },
+              "arcModulation": {
+                "source": "mouseDeltaY",
+                "autoCursorLock": true,
+                "sensitivity": 0.005
+              },
+              "enableProximityCancel": false,
+              "cancelRadius": 1.5,
+              "chargeBallSize": true,
+              "sizeChargeRate": 20000,
+              "arcStrategy": "horizontalDirection"
             }
           ]
         },
@@ -23214,9 +23242,10 @@
               "cancelRadius": 1.5,
               "chargeBallSize": true,
               "sizeChargeRate": 20000,
-              "arcStrategy": "shortestFastest",
-              "aimInputModeOverride": "cursor",
-              "cursorPresetId": "cursor_precision"
+              "arcStrategy": "horizontalDirection",
+              "aimInputModeOverride": "inherit",
+              "cursorPresetId": "cursor_precision",
+              "rawVectorPresetId": "raw_clamped_close"
             }
           ],
           "hasCursorBlockMigrated": true
@@ -25956,12 +25985,9 @@
         "damageSolverModule": {
           "enabled": true,
           "impactSusceptibility": 1.05,
-          "wallImpactMultiplier": 1,
-          "meleeMultiplier": 1,
           "piercingMultiplier": 1.05,
           "minShockThreshold": 3,
-          "selfImpactWeight": 0,
-          "ramImpactWeight": 0
+          "selfImpactWeight": 0
         },
         "hasBounce": true,
         "bounceMod": 0.15,
