@@ -1,6 +1,6 @@
 {
-  "version": 50,
-  "lastSaved": "2026-12-12T20:10:15.940Z",
+  "version": 52,
+  "lastSaved": "2026-12-13T07:57:11.335Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -979,7 +979,7 @@
     "cameraLookAheadEnabled": true,
     "cameraLookAheadStrength": 0.25,
     "hudOpacity": 0.7,
-    "cameraLookAheadLerpSpeed": 0.12
+    "cameraLookAheadLerpSpeed": 0.5
   },
   "player": {
     "id": "obj-a0git3s",
