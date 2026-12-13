@@ -1,6 +1,6 @@
 {
-  "version": 55,
-  "lastSaved": "2026-12-13T08:14:14.564Z",
+  "version": 62,
+  "lastSaved": "2026-12-13T11:02:24.589Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -19851,51 +19851,6 @@
                 "name": "Aim / Heading Facing",
                 "enabled": true,
                 "mode": "fromMovement"
-              },
-              {
-                "type": "vomit",
-                "id": "block-vomit-bulker-kbm",
-                "name": "Throw Up / Barf Ball",
-                "enabled": true,
-                "mode": "aimAndFire",
-                "arcStrategy": "shortestFastest",
-                "chargeBallSize": true,
-                "sizeChargeDurationSec": 1.2,
-                "aimTrigger": {
-                  "code": "MouseRight",
-                  "requireCleanPress": false
-                },
-                "fireTrigger": {
-                  "code": "MouseLeft",
-                  "requireCleanPress": true
-                },
-                "chargeTrigger": {
-                  "code": "MouseLeft",
-                  "gateButtons": [
-                    "MouseRight"
-                  ],
-                  "requireCleanPress": true
-                },
-                "quickTrigger": {
-                  "code": "MouseLeft",
-                  "gateButtons": [
-                    "MouseRight"
-                  ],
-                  "requireCleanPress": true
-                },
-                "cancelTrigger": {
-                  "code": "KeyQ",
-                  "requireCleanPress": true
-                },
-                "arcModulation": {
-                  "source": "none",
-                  "autoCursorLock": false,
-                  "sensitivity": 0.005
-                },
-                "enableProximityCancel": true,
-                "cancelRadius": 1.5,
-                "triggerMargin": 0.15,
-                "sizeChargeRate": 4500
               }
             ]
           },
@@ -20337,7 +20292,7 @@
                   "requireCleanPress": true
                 },
                 "cancelTrigger": {
-                  "code": "GamepadX",
+                  "code": "KeyX",
                   "requireCleanPress": true
                 },
                 "triggerMargin": 0.15,
@@ -20370,27 +20325,6 @@
                 "punchInMovementDirection": true
               },
               {
-                "type": "laser",
-                "id": "block-laser-gp",
-                "name": "Laser Beam",
-                "enabled": true,
-                "aimTrigger": {
-                  "code": "GamepadLT",
-                  "requireCleanPress": false
-                },
-                "aimMode": "mouseWorldPos",
-                "fireTrigger": {
-                  "code": "GamepadRT",
-                  "autoFireWhenAiming": false,
-                  "requireCleanPress": false
-                },
-                "powerLevel": {
-                  "source": "none",
-                  "sensitivity": 1
-                },
-                "rawVectorPresetId": "raw_clamped_close"
-              },
-              {
                 "type": "facing",
                 "id": "block-facing-gp",
                 "name": "Aim / Heading Facing",
@@ -20399,26 +20333,23 @@
               },
               {
                 "type": "vomit",
-                "id": "block-vomit-bulker-gp",
-                "name": "Throw Up / Barf Ball",
+                "id": "block-vomit-mxlqena9",
+                "name": "Throw Up / Vomit",
                 "enabled": true,
-                "mode": "aimAndFire",
-                "arcStrategy": "shortestFastest",
-                "chargeBallSize": true,
-                "sizeChargeDurationSec": 1.2,
+                "mode": "holdAndRelease",
+                "chargeTrigger": {
+                  "code": "GamepadRT",
+                  "gateButtons": [
+                    "GamepadLT"
+                  ],
+                  "requireCleanPress": true
+                },
                 "aimTrigger": {
                   "code": "GamepadLT",
                   "requireCleanPress": false
                 },
                 "fireTrigger": {
                   "code": "GamepadRT",
-                  "requireCleanPress": true
-                },
-                "chargeTrigger": {
-                  "code": "GamepadRT",
-                  "gateButtons": [
-                    "GamepadLT"
-                  ],
                   "requireCleanPress": true
                 },
                 "quickTrigger": {
@@ -20428,21 +20359,18 @@
                   ],
                   "requireCleanPress": true
                 },
-                "cancelTrigger": {
-                  "code": "GamepadB",
-                  "requireCleanPress": true
-                },
                 "arcModulation": {
                   "source": "none",
                   "autoCursorLock": false,
                   "sensitivity": 0.005
                 },
-                "enableProximityCancel": true,
+                "enableProximityCancel": false,
                 "cancelRadius": 1.5,
-                "triggerMargin": 0.15,
+                "chargeBallSize": true,
+                "sizeChargeRate": 20000,
+                "arcStrategy": "shortestFastest",
                 "aimInputModeOverride": "cursor",
-                "cursorPresetId": "cursor_precision",
-                "sizeChargeRate": 4500
+                "cursorPresetId": "cursor_precision"
               }
             ],
             "hasCursorBlockMigrated": true
@@ -21087,17 +21015,17 @@
         "vomitModule": {
           "enabled": true,
           "energyPerGlob": 1200,
+          "maxBallEnergy": 8000,
+          "maxLaunchEnergy": 2200,
           "minRemainingEnergyFloor": 500,
           "launchSpeed": 15,
           "launchVerticalSpeed": 5,
           "cooldownSeconds": 0.3,
           "recoilMultiplier": 1,
           "globColor": "#65a30d",
+          "globBumpiness": 0.65,
           "consumableTag": "vomit",
-          "consumeRateWatts": 1800,
-          "maxBallEnergy": 8000,
-          "maxLaunchEnergy": 2200,
-          "globBumpiness": 0.24
+          "consumeRateWatts": 1800
         },
         "hasZeroEnergyDeath": false,
         "hasFlight": false,
@@ -22769,51 +22697,6 @@
               "name": "Aim / Heading Facing",
               "enabled": true,
               "mode": "fromMovement"
-            },
-            {
-              "type": "vomit",
-              "id": "block-vomit-bulker-kbm",
-              "name": "Throw Up / Barf Ball",
-              "enabled": true,
-              "mode": "aimAndFire",
-              "arcStrategy": "shortestFastest",
-              "chargeBallSize": true,
-              "sizeChargeDurationSec": 1.2,
-              "aimTrigger": {
-                "code": "MouseRight",
-                "requireCleanPress": false
-              },
-              "fireTrigger": {
-                "code": "MouseLeft",
-                "requireCleanPress": true
-              },
-              "chargeTrigger": {
-                "code": "MouseLeft",
-                "gateButtons": [
-                  "MouseRight"
-                ],
-                "requireCleanPress": true
-              },
-              "quickTrigger": {
-                "code": "MouseLeft",
-                "gateButtons": [
-                  "MouseRight"
-                ],
-                "requireCleanPress": true
-              },
-              "cancelTrigger": {
-                "code": "KeyQ",
-                "requireCleanPress": true
-              },
-              "arcModulation": {
-                "source": "none",
-                "autoCursorLock": false,
-                "sensitivity": 0.005
-              },
-              "enableProximityCancel": true,
-              "cancelRadius": 1.5,
-              "triggerMargin": 0.15,
-              "sizeChargeRate": 4500
             }
           ]
         },
@@ -23255,7 +23138,7 @@
                 "requireCleanPress": true
               },
               "cancelTrigger": {
-                "code": "GamepadX",
+                "code": "KeyX",
                 "requireCleanPress": true
               },
               "triggerMargin": 0.15,
@@ -23288,27 +23171,6 @@
               "punchInMovementDirection": true
             },
             {
-              "type": "laser",
-              "id": "block-laser-gp",
-              "name": "Laser Beam",
-              "enabled": true,
-              "aimTrigger": {
-                "code": "GamepadLT",
-                "requireCleanPress": false
-              },
-              "aimMode": "mouseWorldPos",
-              "fireTrigger": {
-                "code": "GamepadRT",
-                "autoFireWhenAiming": false,
-                "requireCleanPress": false
-              },
-              "powerLevel": {
-                "source": "none",
-                "sensitivity": 1
-              },
-              "rawVectorPresetId": "raw_clamped_close"
-            },
-            {
               "type": "facing",
               "id": "block-facing-gp",
               "name": "Aim / Heading Facing",
@@ -23317,26 +23179,23 @@
             },
             {
               "type": "vomit",
-              "id": "block-vomit-bulker-gp",
-              "name": "Throw Up / Barf Ball",
+              "id": "block-vomit-mxlqena9",
+              "name": "Throw Up / Vomit",
               "enabled": true,
-              "mode": "aimAndFire",
-              "arcStrategy": "shortestFastest",
-              "chargeBallSize": true,
-              "sizeChargeDurationSec": 1.2,
+              "mode": "holdAndRelease",
+              "chargeTrigger": {
+                "code": "GamepadRT",
+                "gateButtons": [
+                  "GamepadLT"
+                ],
+                "requireCleanPress": true
+              },
               "aimTrigger": {
                 "code": "GamepadLT",
                 "requireCleanPress": false
               },
               "fireTrigger": {
                 "code": "GamepadRT",
-                "requireCleanPress": true
-              },
-              "chargeTrigger": {
-                "code": "GamepadRT",
-                "gateButtons": [
-                  "GamepadLT"
-                ],
                 "requireCleanPress": true
               },
               "quickTrigger": {
@@ -23346,21 +23205,18 @@
                 ],
                 "requireCleanPress": true
               },
-              "cancelTrigger": {
-                "code": "GamepadB",
-                "requireCleanPress": true
-              },
               "arcModulation": {
                 "source": "none",
                 "autoCursorLock": false,
                 "sensitivity": 0.005
               },
-              "enableProximityCancel": true,
+              "enableProximityCancel": false,
               "cancelRadius": 1.5,
-              "triggerMargin": 0.15,
+              "chargeBallSize": true,
+              "sizeChargeRate": 20000,
+              "arcStrategy": "shortestFastest",
               "aimInputModeOverride": "cursor",
-              "cursorPresetId": "cursor_precision",
-              "sizeChargeRate": 4500
+              "cursorPresetId": "cursor_precision"
             }
           ],
           "hasCursorBlockMigrated": true
