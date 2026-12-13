@@ -1758,8 +1758,11 @@ export class ModularBlockEvaluator {
         if (locoBlock?.stickCursorInFront) {
           return targetAimPos;
         }
+        const isVomitHorizontalDir = Boolean(isVomitAiming && vomitBlock?.arcStrategy === "horizontalDirection");
         const isPositional = purpose === "positional" || (
-          purpose !== "directional" && Boolean(
+          purpose !== "directional" &&
+          !isVomitHorizontalDir &&
+          Boolean(
             isAimingTrajectory ||
             isThrowSlotAimingNow ||
             char.isChargingThrow ||
@@ -1775,22 +1778,33 @@ export class ModularBlockEvaluator {
           if (rawAimProj.deflected) {
             return { x: rawAimProj.x, y: rawAimProj.y };
           }
-          // At stick center: stay inside proximity cancel zone if cancel-at-origin or TK-gun deadzone applies;
-          // otherwise project forward in facing direction so non-cancelable throws don't launch at zero distance.
+          // At stick center: stay inside proximity cancel zone only if the ACTIVE ability has proximity cancel enabled;
+          // otherwise project forward in facing direction so non-cancelable throws/vomits don't snap behind moving characters.
           const isTkGunControlActive = Boolean(isTkGunControlPreEval && char.telekineticTarget?.gunModule?.enabled);
-          const hasProxCancel = Boolean(
-            throwBlockForPreEval?.enableProximityCancel ||
-            vomitBlock?.enableProximityCancel ||
-            isTkGunControlActive ||
-            (!isVomitAiming && isStickReleaseThrowModeActive)
-          );
+          const hasProxCancel = isVomitAiming
+            ? Boolean(vomitBlock?.enableProximityCancel && vomitBlock?.arcStrategy !== "horizontalDirection")
+            : Boolean(
+                throwBlockForPreEval?.enableProximityCancel ||
+                isTkGunControlActive ||
+                isStickReleaseThrowModeActive
+              );
           if (hasProxCancel) {
             return { x: rawOrigin.x, y: rawOrigin.y };
           }
           const projFwd = projectDirectionToViewport(rawOrigin, char.facingAngle ?? 0, 0.55, activeCursorVp, execCtx.arena, 10);
-          return { x: projFwd.x, y: projFwd.y };
+          const fwdDist = Math.max(8.0, Math.hypot(projFwd.x - rawOrigin.x, projFwd.y - rawOrigin.y));
+          return {
+            x: rawOrigin.x + Math.cos(char.facingAngle ?? 0) * fwdDist,
+            y: rawOrigin.y + Math.sin(char.facingAngle ?? 0) * fwdDist,
+          };
         }
         if (rawAimProj.deflected) {
+          if (isVomitHorizontalDir) {
+            return {
+              x: rawOrigin.x + rawAimProj.dirX * 8.0,
+              y: rawOrigin.y + rawAimProj.dirY * 8.0,
+            };
+          }
           if (purpose === "directional") {
             const projDist = Math.hypot(rawAimProj.x - rawOrigin.x, rawAimProj.y - rawOrigin.y);
             if (projDist < 0.05) {
@@ -1807,7 +1821,7 @@ export class ModularBlockEvaluator {
         }
         const rawAngle = char.facingAngle ?? 0;
         const projFwd = projectDirectionToViewport(rawOrigin, rawAngle, 0.55, activeCursorVp, execCtx.arena, 10);
-        const dirDist = Math.max(4.5, Math.hypot(projFwd.x - rawOrigin.x, projFwd.y - rawOrigin.y));
+        const dirDist = Math.max(8.0, Math.hypot(projFwd.x - rawOrigin.x, projFwd.y - rawOrigin.y));
         return {
           x: rawOrigin.x + Math.cos(rawAngle) * dirDist,
           y: rawOrigin.y + Math.sin(rawAngle) * dirDist,
