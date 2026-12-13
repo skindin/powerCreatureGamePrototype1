@@ -1,6 +1,6 @@
 {
-  "version": 73,
-  "lastSaved": "2026-12-13T14:27:41.834Z",
+  "version": 76,
+  "lastSaved": "2026-12-13T15:39:03.871Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -3095,7 +3095,7 @@
               "requireCleanPress": true
             },
             "cancelTrigger": {
-              "code": "KeyX",
+              "code": "GamepadX",
               "requireCleanPress": true
             },
             "triggerMargin": 0.15,
@@ -6600,7 +6600,7 @@
                   "requireCleanPress": true
                 },
                 "cancelTrigger": {
-                  "code": "KeyX",
+                  "code": "GamepadX",
                   "requireCleanPress": true
                 },
                 "triggerMargin": 0.15,
@@ -9272,7 +9272,7 @@
                 "requireCleanPress": true
               },
               "cancelTrigger": {
-                "code": "KeyX",
+                "code": "GamepadX",
                 "requireCleanPress": true
               },
               "triggerMargin": 0.15,
@@ -20301,7 +20301,7 @@
                   "requireCleanPress": true
                 },
                 "cancelTrigger": {
-                  "code": "KeyX",
+                  "code": "GamepadX",
                   "requireCleanPress": true
                 },
                 "triggerMargin": 0.15,
@@ -23166,7 +23166,7 @@
                 "requireCleanPress": true
               },
               "cancelTrigger": {
-                "code": "KeyX",
+                "code": "GamepadX",
                 "requireCleanPress": true
               },
               "triggerMargin": 0.15,
@@ -25137,7 +25137,7 @@
                 "name": "Telepunch (Psychokinetic Wave)",
                 "enabled": true,
                 "trigger": {
-                  "code": "MouseRight",
+                  "code": "MouseLeft",
                   "requireCleanPress": true
                 },
                 "punchInMovementDirection": false
@@ -25191,7 +25191,8 @@
                 "faceHeldObject": true,
                 "elevationMode": "fixedSurfaceOffset",
                 "floatHeight": 1.5,
-                "floatActivationMode": "hold"
+                "floatActivationMode": "hold",
+                "frozenObjectAnchor": "player"
               }
             ]
           },
@@ -25488,7 +25489,7 @@
                 "name": "Telepunch (Psychokinetic Wave)",
                 "enabled": true,
                 "trigger": {
-                  "code": "GamepadLB",
+                  "code": "GamepadRT",
                   "requireCleanPress": true
                 },
                 "punchInMovementDirection": false
@@ -25531,7 +25532,7 @@
                   "requireCleanPress": false
                 },
                 "elevationControlTrigger": {
-                  "code": "GamepadLB",
+                  "code": "GamepadLT",
                   "requireCleanPress": false
                 },
                 "grabTrigger": {
@@ -25552,7 +25553,8 @@
                 "floatActivationMode": "hold",
                 "aimInputModeOverride": "cursor",
                 "objectAimModeOverride": "inherit",
-                "cursorPresetId": "cursor_precision"
+                "cursorPresetId": "cursor_precision",
+                "frozenObjectAnchor": "inherit"
               }
             ],
             "hasCursorBlockMigrated": true
