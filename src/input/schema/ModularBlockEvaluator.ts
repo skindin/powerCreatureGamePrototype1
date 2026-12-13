@@ -432,6 +432,7 @@ export class ModularBlockEvaluator {
     })();
 
     const initTkScreenAnchor = (center: { x: number; y: number }): void => {
+      (char as any)._tkUsingPlayerAnchor = Boolean(usePlayerAnchorForTkFreeze || !activeCursorVp);
       char.telekineticFrozenPos = { x: center.x, y: center.y };
       (char as any)._tkObjectControlCharOffset = {
         dx: center.x - char.position.x,
@@ -449,6 +450,7 @@ export class ModularBlockEvaluator {
     };
 
     const syncTkScreenAnchor = (fallbackPos: { x: number; y: number }): { x: number; y: number; dx: number; dy: number } => {
+      (char as any)._tkUsingPlayerAnchor = Boolean(usePlayerAnchorForTkFreeze || !activeCursorVp);
       const prevX = char.telekineticFrozenPos?.x ?? fallbackPos.x;
       const prevY = char.telekineticFrozenPos?.y ?? fallbackPos.y;
       let nextX = prevX;

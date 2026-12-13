@@ -11531,6 +11531,7 @@ class TelekinesisCapability {
     if (target.position.z < 0) target.position.z = 0;
   }
   static computePlan(char, target, aimTargetPos, dt, arena2) {
+    var _a, _b;
     const mod = char.telekinesisModule;
     if (!mod) return null;
     const reg = char.properties;
@@ -11539,8 +11540,6 @@ class TelekinesisCapability {
     const reach = mod.getTelekinesisReach(reg);
     const maxMoveSpeed = mod.getMaxMoveSpeed(reg);
     const hoverOffset = mod.getHoldHoverHeight(reg);
-    const maxHorizCreateAccel = 36;
-    const maxVertCreateAccel = 36;
     const mObj = Math.max(0.2, target.hasMass ? target.mass : 1);
     const efficiency = Math.max(0.01, char.energyPool ? char.energyPool.getMuscleEfficiency(reg) : 0.25);
     const cap = mod.getMaxPower(reg);
@@ -11549,6 +11548,8 @@ class TelekinesisCapability {
     const horizBudgetAtHover = cap > hoverWattsCapEst ? Math.sqrt(Math.max(0, cap * cap - hoverWattsCapEst * hoverWattsCapEst)) : 0;
     const aHorizAvail = horizBudgetAtHover * efficiency / (forcePowerFactor * mObj);
     const aVertAvail = !mod.isGroundedHold && cap > hoverWattsCapEst ? (cap - hoverWattsCapEst) * efficiency / (forcePowerFactor * mObj) : 0;
+    const maxHorizCreateAccel = Math.max(36, Math.min(140, aHorizAvail > 0.05 ? aHorizAvail : 36));
+    const maxVertCreateAccel = 36;
     const meanPosX = target.position.x - mod.appliedWaveOffsetX;
     const meanPosY = target.position.y - mod.appliedWaveOffsetY;
     const meanPosZ = Math.max(0, target.position.z - mod.appliedWaveOffsetZ);
@@ -11616,10 +11617,22 @@ class TelekinesisCapability {
     const staticSpeed = target.hasFriction && !(target.rollModule && target.rollModule.enabled) ? (arena2.staticFrictionThreshold ?? 0.16) * (target.staticGroundFrictionMod ?? 1) : 0;
     const groundedDeadzone = Math.max(0.04, staticSpeed / kpHoriz * 1.25);
     const inGroundedDeadzone = mod.isGroundedHold && errDist <= groundedDeadzone;
+    const isPlayerAnchoredGoal = Boolean(
+      (char.isTelekineticObjectControl || char.isTelekineticElevationControl || Boolean(char.isHoldingTkGunFire)) && char.telekineticFrozenPos && char._tkUsingPlayerAnchor !== false
+    );
+    const feedVx = !inGroundedDeadzone && isPlayerAnchoredGoal ? ((_a = char.velocity) == null ? void 0 : _a.x) ?? 0 : 0;
+    const feedVy = !inGroundedDeadzone && isPlayerAnchoredGoal ? ((_b = char.velocity) == null ? void 0 : _b.y) ?? 0 : 0;
     const vStopSafe = aHorizAvail > 0.05 ? Math.sqrt(2 * (0.72 * Math.min(maxHorizCreateAccel, aHorizAvail)) * errDist) : maxMoveSpeed;
     const wantHorizSpeed = inGroundedDeadzone || errDist <= 4e-3 ? 0 : Math.min(maxMoveSpeed, errDist * kpHoriz, vStopSafe);
-    const vxWant = errDist > 1e-6 && wantHorizSpeed > 0 ? errX / errDist * wantHorizSpeed : 0;
-    const vyWant = errDist > 1e-6 && wantHorizSpeed > 0 ? errY / errDist * wantHorizSpeed : 0;
+    let vxWant = feedVx + (errDist > 1e-6 && wantHorizSpeed > 0 ? errX / errDist * wantHorizSpeed : 0);
+    let vyWant = feedVy + (errDist > 1e-6 && wantHorizSpeed > 0 ? errY / errDist * wantHorizSpeed : 0);
+    const wantTotalSpeed = Math.hypot(vxWant, vyWant);
+    const maxCombinedSpeed = isPlayerAnchoredGoal ? Math.max(maxMoveSpeed, Math.hypot(feedVx, feedVy) + maxMoveSpeed * 0.5) : maxMoveSpeed;
+    if (wantTotalSpeed > maxCombinedSpeed && wantTotalSpeed > 1e-6) {
+      const s = maxCombinedSpeed / wantTotalSpeed;
+      vxWant *= s;
+      vyWant *= s;
+    }
     const rawAx = inGroundedDeadzone ? 0 : (vxWant - vx0) / safeDt;
     const rawAy = inGroundedDeadzone ? 0 : (vyWant - vy0) / safeDt;
     const rawAHMag = Math.hypot(rawAx, rawAy);
