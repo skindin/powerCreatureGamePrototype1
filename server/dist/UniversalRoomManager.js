@@ -4436,7 +4436,8 @@ const ABILITY_METADATA = {
   laser_blast: { name: "☀️", color: "#06b6d4" },
   melee: { name: "🥊", color: "#f97316" },
   grapple: { name: "🥌", color: "#f97316" },
-  vomit: { name: "🤮", color: "#84cc16" },
+  vomit: { name: "🤮", color: "#65a30d" },
+  vomit_launch: { name: "🤮", color: "#65a30d" },
   flight: { name: "🦅", color: "#38bdf8" },
   telekinesis: { name: "🔮", color: "#a855f7" },
   telepunch: { name: "🔮", color: "#c084fc" }
@@ -4799,7 +4800,7 @@ class EnergyPool {
       if (effectiveAbilityId) {
         this.registerDemand(effectiveAbilityId, requestedPowerWatts, allowPartialPower);
         const meta = ABILITY_METADATA[effectiveAbilityId] || {
-          name: effectiveAbilityId.charAt(0).toUpperCase() + effectiveAbilityId.slice(1),
+          name: effectiveAbilityId.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
           color: "#06b6d4"
         };
         this._activeAllocations.set(effectiveAbilityId, {
@@ -4891,7 +4892,7 @@ class EnergyPool {
     if (effectiveAbilityId) {
       if (grantedWatts > 1e-3) {
         const meta = ABILITY_METADATA[effectiveAbilityId] || {
-          name: effectiveAbilityId.charAt(0).toUpperCase() + effectiveAbilityId.slice(1),
+          name: effectiveAbilityId.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
           color: "#06b6d4"
         };
         this._activeAllocations.set(effectiveAbilityId, {
@@ -4944,7 +4945,7 @@ class EnergyPool {
       if (demandedJoules > 1e-3) {
         this._nextOrderId++;
         const meta = ABILITY_METADATA[abilityId] || {
-          name: abilityId ? abilityId.charAt(0).toUpperCase() + abilityId.slice(1) : "Burst",
+          name: abilityId ? abilityId.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Burst",
           color: "#ec4899"
         };
         this._activeAllocations.set(abilityId, {
@@ -5004,7 +5005,7 @@ class EnergyPool {
     if (grantedJoules > 1e-3) {
       this._nextOrderId++;
       const meta = ABILITY_METADATA[abilityId] || {
-        name: abilityId ? abilityId.charAt(0).toUpperCase() + abilityId.slice(1) : "Burst",
+        name: abilityId ? abilityId.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Burst",
         color: "#ec4899"
       };
       this._activeAllocations.set(abilityId, {
