@@ -906,6 +906,8 @@ export class BallisticTrajectorySolver {
                   optimalRatio: 0,
                   savedArcRatio: 0,
                   hasUserSetArcRatio: false,
+                  isHorizontalDirectionOnly: true,
+                  dirAngle,
                 } as any;
               } else if (step > 0 && currentZ < wall.wallHeight - 0.02) {
                 collidesWall = true;
@@ -961,6 +963,8 @@ export class BallisticTrajectorySolver {
       optimalRatio: 0,
       savedArcRatio: 0,
       hasUserSetArcRatio: false,
+      isHorizontalDirectionOnly: true,
+      dirAngle,
     } as any;
   }
 }

@@ -216,6 +216,82 @@ export class TrajectoryRenderer {
     const useBigger = viewSettings.verticalVisuals === "bigger" || viewSettings.verticalVisuals === "both";
     const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;
 
+    // Direction-only horizontal vomit preview:
+    // Hide the parabolic arc & shrinking landing contact point; show a fixed-length directional
+    // aim line + stationary growing ball size indicator while preserving full mass/energy launch physics.
+    if ((traj as any).isHorizontalDirectionOnly) {
+      const dirAngle = typeof (traj as any).dirAngle === "number"
+        ? (traj as any).dirAngle
+        : (character?.facingAngle ?? 0);
+      const dirX = Math.cos(dirAngle);
+      const dirY = Math.sin(dirAngle);
+      const originX = character ? character.position.x : (traj.launchPos?.x ?? points[0].x);
+      const originY = character ? character.position.y : (traj.launchPos?.y ?? points[0].y);
+      const startZ = traj.launchPos?.z ?? (character ? Math.max(0, (character.position.z || 0) + (character.colliderRadius ?? 0.35) * 0.45) : 0);
+      const charR = character?.colliderRadius ?? 0.35;
+      const globR = traj.colliderRadius ?? 0.24;
+
+      // Fixed-length directional sightline (does not shrink over time as ball mass grows)
+      const lineStartDist = charR + 0.12;
+      const lineEndDist = charR + 5.2;
+      const sx = (originX + dirX * lineStartDist) * ppu;
+      const sy = (originY + dirY * lineStartDist - startZ * hoverScale) * ppu;
+      const ex = (originX + dirX * lineEndDist) * ppu;
+      const ey = (originY + dirY * lineEndDist - startZ * hoverScale) * ppu;
+
+      const grad = ctx.createLinearGradient(sx, sy, ex, ey);
+      grad.addColorStop(0, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.85)`);
+      grad.addColorStop(0.7, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.45)`);
+      grad.addColorStop(1, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.08)`);
+
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = Math.max(2.0, 0.055 * ppu);
+      ctx.lineCap = "round";
+      ctx.setLineDash([Math.max(6, 0.18 * ppu), Math.max(5, 0.14 * ppu)]);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Directional chevron arrow at fixed distance ahead
+      const arrowDist = charR + 2.35;
+      const ax = (originX + dirX * arrowDist) * ppu;
+      const ay = (originY + dirY * arrowDist - startZ * hoverScale) * ppu;
+      const arrowLen = Math.max(7, 0.20 * ppu);
+      ctx.strokeStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.90)`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(ax - Math.cos(dirAngle - 0.55) * arrowLen, ay - Math.sin(dirAngle - 0.55) * arrowLen);
+      ctx.lineTo(ax, ay);
+      ctx.lineTo(ax - Math.cos(dirAngle + 0.55) * arrowLen, ay - Math.sin(dirAngle + 0.55) * arrowLen);
+      ctx.stroke();
+
+      // Stationary growing barf ball size indicator anchored at a fixed offset in front of the character
+      const ghostDist = charR + 1.05;
+      const gx = (originX + dirX * ghostDist) * ppu;
+      const gy = (originY + dirY * ghostDist - startZ * hoverScale) * ppu;
+      const ghostRadiusPx = globR * ppu;
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "rgba(132, 204, 22, 0.24)";
+      ctx.strokeStyle = "#84cc16";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(gx, gy, ghostRadiusPx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Center pinpoint inside growing size ring
+      ctx.fillStyle = "#a3e635";
+      ctx.beginPath();
+      ctx.arc(gx, gy, Math.min(3.5, Math.max(2.0, ghostRadiusPx * 0.16)), 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+      return;
+    }
+
     // Helper to draw a dotted arc path
     const drawDottedArc = (arcPoints: TrajectoryPoint[], opColor: string, transColor: string, isGhost: boolean = false) => {
       let lastX = arcPoints[0].x;
