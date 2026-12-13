@@ -21089,7 +21089,7 @@
           "launchSpeed": 15,
           "launchVerticalSpeed": 5,
           "cooldownSeconds": 0.3,
-          "recoilMultiplier": 0.3,
+          "recoilMultiplier": 1,
           "globColor": "#65a30d",
           "consumableTag": "vomit",
           "consumeRateWatts": 1800,
