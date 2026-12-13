@@ -597,27 +597,20 @@ export class VomitCapability {
     }
     char.onSpawnWorldObject?.(glob);
 
-    // 5. Apply physical recoil (kickback) impulse to the character
+    // 5. Apply physical recoil (kickback) impulse to the character using true horizontal momentum
     const recoilMult = mod.getRecoilMultiplier(char.properties);
     if (recoilMult > 0) {
       const charMass = Math.max(0.25, char.mass);
-      const effectiveGlobMass = Math.max(globMass, (expelledEnergy / 1000) * 0.45);
-      const actual3DSpeed = Math.hypot(vx, vy, vz);
-      const effectiveJetSpeed = Math.max(actual3DSpeed, launchSpeed * 0.8);
-      const recoilDeltaV = (effectiveGlobMass * effectiveJetSpeed * recoilMult) / charMass;
+      const horizSpeed = Math.hypot(vx, vy);
+      const recoilDirX = horizSpeed > 0.001 ? vx / horizSpeed : dirX;
+      const recoilDirY = horizSpeed > 0.001 ? vy / horizSpeed : dirY;
+      const recoilDeltaV = (globMass * horizSpeed * recoilMult) / charMass;
 
-      // Dampen any forward velocity component opposing the kickback so recoil is always crisp
-      const fwdDot = char.velocity.x * dirX + char.velocity.y * dirY;
-      if (fwdDot > 0) {
-        char.velocity.x -= dirX * fwdDot * 0.75;
-        char.velocity.y -= dirY * fwdDot * 0.75;
-      }
-
-      char.velocity.x -= dirX * recoilDeltaV;
-      char.velocity.y -= dirY * recoilDeltaV;
+      char.velocity.x -= recoilDirX * recoilDeltaV;
+      char.velocity.y -= recoilDirY * recoilDeltaV;
 
       if (char.isAboveGround) {
-        const recoilRatio = (effectiveGlobMass * recoilMult) / charMass;
+        const recoilRatio = (globMass * recoilMult) / charMass;
         const deltaVz = vz - char.verticalVelocity;
         char.verticalVelocity -= deltaVz * recoilRatio * 0.5;
       }
@@ -731,20 +724,12 @@ export class VomitCapability {
         const dirX = horizSpeed > 0.001 ? params.vx / horizSpeed : Math.cos(char.facingAngle ?? 0);
         const dirY = horizSpeed > 0.001 ? params.vy / horizSpeed : Math.sin(char.facingAngle ?? 0);
         const charMass = Math.max(0.25, char.mass);
-        const effectiveGlobMass = Math.max(params.globMass, (params.expelledEnergy / 1000) * 0.45);
-        const actual3DSpeed = Math.hypot(params.vx, params.vy, params.vz);
-        const effectiveJetSpeed = Math.max(actual3DSpeed, mod.getLaunchSpeed(char.properties) * 0.8);
-        const recoilDeltaV = (effectiveGlobMass * effectiveJetSpeed * recoilMult) / charMass;
+        const recoilDeltaV = (params.globMass * horizSpeed * recoilMult) / charMass;
 
-        const fwdDot = char.velocity.x * dirX + char.velocity.y * dirY;
-        if (fwdDot > 0) {
-          char.velocity.x -= dirX * fwdDot * 0.75;
-          char.velocity.y -= dirY * fwdDot * 0.75;
-        }
         char.velocity.x -= dirX * recoilDeltaV;
         char.velocity.y -= dirY * recoilDeltaV;
         if (char.isAboveGround) {
-          const recoilRatio = (effectiveGlobMass * recoilMult) / charMass;
+          const recoilRatio = (params.globMass * recoilMult) / charMass;
           const deltaVz = params.vz - char.verticalVelocity;
           char.verticalVelocity -= deltaVz * recoilRatio * 0.5;
         }
