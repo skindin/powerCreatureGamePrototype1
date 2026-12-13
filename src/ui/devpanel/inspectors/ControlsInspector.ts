@@ -2850,6 +2850,30 @@ export class ControlsInspector {
           </div>
         `;
 
+        const arcAndSizeHtml = `
+          <div style="display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(132, 204, 22, 0.25); border-radius: 5px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+              <span style="font-size: 0.68rem; font-weight: 700; color: #a3e635;">Arc Solver Strategy:</span>
+              <select class="block-vomit-arc-strategy dev-select" data-block-id="${b.id}" style="font-size: 0.70rem; padding: 3px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(132, 204, 22, 0.4); border-radius: 4px;">
+                <option value="lowestEnergy" ${b.arcStrategy !== "shortestFastest" ? "selected" : ""}>🪶 Lowest Energy Clear Arc</option>
+                <option value="shortestFastest" ${b.arcStrategy === "shortestFastest" ? "selected" : ""}>💥 Shortest / Hardest Clear Arc (Max Affordable Speed)</option>
+              </select>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
+              <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.70rem; color: #e2e8f0; cursor: pointer;">
+                <input type="checkbox" class="block-vomit-charge-size" data-block-id="${b.id}" ${b.chargeBallSize ? "checked" : ""} />
+                <span>Simultaneous Barf Size / Mass Charge (Hold Fire/Charge to Grow)</span>
+              </label>
+              ${b.chargeBallSize ? `
+                <div style="display: inline-flex; align-items: center; gap: 5px;">
+                  <span style="font-size: 0.64rem; color: #94a3b8;">Max Charge (s):</span>
+                  <input type="number" class="block-vomit-size-duration" data-block-id="${b.id}" min="0.2" max="5.0" step="0.1" value="${(b.sizeChargeDurationSec ?? 1.2).toFixed(1)}" style="width: 54px; font-size: 0.68rem; padding: 2px 5px; background: #0f172a; color: #fff; border: 1px solid rgba(132, 204, 22, 0.4); border-radius: 3px;" />
+                </div>
+              ` : ""}
+            </div>
+          </div>
+        `;
+
         return `
           <div style="display: flex; flex-direction: column; gap: 10px;">
             <div style="display: flex; align-items: center; gap: 8px;">
@@ -2858,12 +2882,13 @@ export class ControlsInspector {
                 <option value="holdAndRelease" ${b.mode === "holdAndRelease" ? "selected" : ""}>🏹 Hold & Release (Static Lowest Energy Arc)</option>
                 <option value="chargeAndRelease" ${b.mode === "chargeAndRelease" ? "selected" : ""}>🏹 Charge and Release (Bow style)</option>
                 <option value="triggerPullForce" ${b.mode === "triggerPullForce" ? "selected" : ""}>🎮 Analog Trigger Pull Force (Scale Force with Trigger, Release to Fire)</option>
-                <option value="aimAndFire" ${b.mode === "aimAndFire" ? "selected" : ""}>🎯 Aim & Fire (Preview button + Launch button)</option>
+                <option value="aimAndFire" ${b.mode === "aimAndFire" ? "selected" : ""}>🎯 Aim & Fire (Preview button + Launch/Charge button)</option>
                 <option value="quickOptimal" ${b.mode === "quickOptimal" ? "selected" : ""}>⚡ Most Efficient (Quick Optimal Arc)</option>
                 <option value="quickWallClear" ${b.mode === "quickWallClear" ? "selected" : ""}>🧱 Quick Wall-Clear (Lowest Energy No Wall Collision)</option>
                 <option value="aimWallClear" ${b.mode === "aimWallClear" ? "selected" : ""}>🏹 Aim Wall-Clear (Aim Lowest Energy, Release to Fire)</option>
               </select>
             </div>
+            ${arcAndSizeHtml}
             ${modeSpecificHtml}
             ${cancelSlotHtml}
             ${proximityCancelHtml}
@@ -5584,6 +5609,46 @@ export class ControlsInspector {
             block.mode = (e.target as HTMLSelectElement).value as any;
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
+          }
+        });
+      });
+
+      // Vomit arc solver strategy (lowestEnergy vs shortestFastest)
+      root.querySelectorAll(".block-vomit-arc-strategy").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as VomitControlBlock | undefined;
+          if (block) {
+            block.arcStrategy = (e.target as HTMLSelectElement).value === "shortestFastest" ? "shortestFastest" : "lowestEnergy";
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Vomit simultaneous ball size / mass charge toggle
+      root.querySelectorAll(".block-vomit-charge-size").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as VomitControlBlock | undefined;
+          if (block) {
+            block.chargeBallSize = (e.target as HTMLInputElement).checked;
+            if (block.sizeChargeDurationSec === undefined) block.sizeChargeDurationSec = 1.2;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Vomit ball size charge duration (seconds)
+      root.querySelectorAll(".block-vomit-size-duration").forEach((inp) => {
+        inp.addEventListener("change", (e) => {
+          const bId = (inp as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as VomitControlBlock | undefined;
+          if (block) {
+            const val = parseFloat((e.target as HTMLInputElement).value);
+            block.sizeChargeDurationSec = isNaN(val) ? 1.2 : Math.max(0.2, Math.min(5.0, val));
+            ControlsInspector.syncLiveWorkingSchema();
           }
         });
       });

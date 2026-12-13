@@ -228,6 +228,22 @@ export class EntityPass {
     } else {
       ctx.beginPath();
       const roll = obj.rollModule;
+      // Ensure network-replicated barf balls also get rock-style bumpy surface even if bumpyRollEnabled wasn't in snapshot
+      if (
+        roll &&
+        roll.enabled &&
+        !roll.bumpyRollEnabled &&
+        (obj.id.startsWith("vomit_glob_") || obj.consumableModule?.tag === "vomit" || obj.consumableModule?.tag === "barf")
+      ) {
+        let h = 2166136261 >>> 0;
+        for (let ci = 0; ci < obj.id.length; ci++) {
+          h ^= obj.id.charCodeAt(ci);
+          h = Math.imul(h, 16777619) >>> 0;
+        }
+        roll.bumpyRollEnabled = true;
+        roll.bumpinessProp.set(0.24, obj.properties);
+        roll.seed = (h % 99999) + 1;
+      }
       if (roll && roll.enabled && roll.bumpyRollEnabled && roll.getBumpiness(obj.properties) > 0.01) {
         const steps = 24;
         for (let i = 0; i <= steps; i++) {
@@ -465,6 +481,39 @@ export class EntityPass {
     ctx.fill();
 
     ctx.restore();
+
+    // Live growing bumpy throw-up green blob preview while charging barf ball size
+    if (char.isVomitAiming && (char as any).isChargingVomitSize && (char as any).vomitPreviewGlobPos && (char as any).vomitPreviewGlobRadius > 0) {
+      const pPos = (char as any).vomitPreviewGlobPos as { x: number; y: number; z: number };
+      const pRad = ((char as any).vomitPreviewGlobRadius as number) * ppu * altitudeScale;
+      const px = pPos.x * ppu;
+      const py = (pPos.y - (pPos.z || 0) * hoverScale) * ppu;
+      const chargeFrac = Math.max(0, Math.min(1, Number((char as any).vomitSizeChargeProgress) || 0));
+      const blobColor = char.vomitModule?.globColor || "#65a30d";
+      const bumpAmp = Math.max(0.06, Math.min(0.28, (char.vomitModule?.globBumpiness ?? 0.24) * 0.85));
+      const phase = performance.now() * 0.004;
+
+      ctx.save();
+      ctx.beginPath();
+      const steps = 22;
+      for (let i = 0; i <= steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        const wobble = 1 - bumpAmp * (0.5 + 0.35 * Math.sin(a * 3 + phase) + 0.25 * Math.cos(a * 5 - phase * 0.7));
+        const br = pRad * wobble;
+        const bx = px + Math.cos(a) * br;
+        const by = py + Math.sin(a) * br;
+        if (i === 0) ctx.moveTo(bx, by);
+        else ctx.lineTo(bx, by);
+      }
+      ctx.closePath();
+      ctx.globalAlpha = 0.72 + chargeFrac * 0.25;
+      ctx.fillStyle = blobColor;
+      ctx.fill();
+      ctx.strokeStyle = chargeFrac >= 0.98 ? "#bef264" : "rgba(255, 255, 255, 0.65)";
+      ctx.lineWidth = chargeFrac >= 0.98 ? 2.5 : 1.6;
+      ctx.stroke();
+      ctx.restore();
+    }
 
     if (isTargetGrab && !isHeld) {
       const primaryTargetChar = targetingChars[0];

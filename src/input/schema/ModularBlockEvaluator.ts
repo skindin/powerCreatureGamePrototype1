@@ -70,6 +70,7 @@ export class ModularBlockEvaluator {
   ): PlayerInputPacket {
     const char = execCtx.character;
     const deviceChannel = execCtx.gamepadStates ? "gamepad" : "keyboardMouse";
+    (char as any)._lastControlDevice = deviceChannel;
     const ownerPrefabId = char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
     const resolvedBlocks = ControlBlockInheritance.resolveBlocks(rawBlocks, deviceChannel, ownerPrefabId);
     const disabledByStancePreEval = getStanceDisabledBlockTypes(resolvedBlocks, char.locomotionMode);
@@ -2602,6 +2603,25 @@ export class ModularBlockEvaluator {
         case "vomit": {
           const b = block as VomitControlBlock;
           const mode = b.mode || "holdAndRelease";
+          const chargeSizeEnabled = Boolean(b.chargeBallSize);
+          const sizeChargeDurationMs = Math.max(150, (b.sizeChargeDurationSec ?? 1.2) * 1000);
+          const clearVomitSizeCharge = () => {
+            (char as any).isChargingVomitSize = false;
+            (char as any).vomitSizeChargeStartTime = null;
+            (char as any).vomitSizeChargeProgress = 0;
+            (char as any).vomitPreviewGlobPos = null;
+            (char as any).vomitPreviewGlobRadius = 0;
+          };
+          const advanceVomitSizeCharge = () => {
+            if (!chargeSizeEnabled) return;
+            (char as any).isChargingVomitSize = true;
+            if (!(char as any).vomitSizeChargeStartTime) {
+              (char as any).vomitSizeChargeStartTime = now;
+            }
+            const elapsed = Math.max(0, now - ((char as any).vomitSizeChargeStartTime as number));
+            (char as any).vomitSizeChargeProgress = Math.min(1.0, elapsed / sizeChargeDurationMs);
+          };
+
           if (isLaserAiming || isLaserFiring || !char.vomitModule || !char.vomitModule.enabled) {
             (char as any).isChargingVomit = false;
             (char as any).isHoldingVomitRelease = false;
@@ -2610,6 +2630,7 @@ export class ModularBlockEvaluator {
             (char as any).triggerVomitPower = 0;
             (char as any).vomitChargeStartTime = null;
             (char as any).vomitChargeProgress = 0;
+            clearVomitSizeCharge();
             (char as any)._vomitRequiresFreshPress = true;
             break;
           }
@@ -2663,6 +2684,7 @@ export class ModularBlockEvaluator {
             (char as any).triggerVomitPower = 0;
             (char as any).vomitChargeStartTime = null;
             (char as any).vomitChargeProgress = 0;
+            clearVomitSizeCharge();
             (char as any).isVomitCancelZone = false;
             char.activeTrajectory = null;
             (char as any)._vomitRequiresFreshPress = true;
@@ -2691,6 +2713,7 @@ export class ModularBlockEvaluator {
                 if (!(char as any).vomitChargeStartTime) {
                   (char as any).vomitChargeStartTime = now;
                 }
+                advanceVomitSizeCharge();
                 claimSlot(chargeSlot, b.id, "vomit.chargeBow", false);
               }
               if (b.chargeTrigger?.gateButtons) {
@@ -2710,6 +2733,7 @@ export class ModularBlockEvaluator {
                   (char as any).isChargingVomit = false;
                   (char as any).vomitChargeStartTime = null;
                   (char as any).vomitChargeProgress = 0;
+                  clearVomitSizeCharge();
                   char.activeTrajectory = null;
                   (char as any).lastVomitTrajectory = null;
                   (char as any).isVomitCancelZone = false;
@@ -2742,6 +2766,7 @@ export class ModularBlockEvaluator {
                 (char as any).isChargingVomit = false;
                 (char as any).vomitChargeStartTime = null;
                 char.hasUserSetArcRatio = false;
+                advanceVomitSizeCharge();
                 claimSlot(holdSlot, b.id, "vomit.holdAndRelease", false);
               }
               if (b.chargeTrigger?.gateButtons) {
@@ -2759,6 +2784,7 @@ export class ModularBlockEvaluator {
                 if (b.enableProximityCancel && distToAim < cancelDistance) {
                   isVomitRequested = false;
                   (char as any).isHoldingVomitRelease = false;
+                  clearVomitSizeCharge();
                   char.activeTrajectory = null;
                   (char as any).lastVomitTrajectory = null;
                   (char as any).isVomitCancelZone = false;
@@ -2781,9 +2807,48 @@ export class ModularBlockEvaluator {
                 claimSlot(b.aimTrigger, b.id, "vomit.aim", false);
               }
 
-              if ((!hasAimTrigger || isVomitAiming) && isSlotActive(b.fireTrigger, "down", true, b.id, "vomit.fire")) {
-                isVomitRequested = true;
-                claimSlot(b.fireTrigger, b.id, "vomit.fire", true);
+              if (chargeSizeEnabled) {
+                const isHoldingFire = Boolean(
+                  (!hasAimTrigger || isVomitAiming) &&
+                  b.fireTrigger?.code &&
+                  (isSlotActive(b.fireTrigger, "hold", false, b.id, "vomit.chargeSize") ||
+                    isSlotActive(b.fireTrigger, "down", false, b.id, "vomit.chargeSize"))
+                );
+                if (isHoldingFire) {
+                  isVomitAiming = true;
+                  isAimingTrajectory = true;
+                  advanceVomitSizeCharge();
+                  claimSlot(b.fireTrigger, b.id, "vomit.chargeSize", false);
+                } else if ((char as any).isChargingVomitSize) {
+                  if (hasAimTrigger && !isVomitAiming) {
+                    // Aim trigger was released before fire trigger -> cancel charge cleanly
+                    clearVomitSizeCharge();
+                    (char as any)._vomitRequiresFreshPress = true;
+                  } else if (isSlotAnyJustReleased(b.fireTrigger) || !b.fireTrigger?.code) {
+                    // Released fire trigger while aiming -> launch charged barf ball!
+                    const aimDx = effAim.x - char.position.x;
+                    const aimDy = effAim.y - char.position.y;
+                    const distToAim = Math.hypot(aimDx, aimDy);
+                    const cancelDistance = b.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + 0.65);
+                    if (b.enableProximityCancel && distToAim < cancelDistance) {
+                      isVomitRequested = false;
+                      clearVomitSizeCharge();
+                      char.activeTrajectory = null;
+                      (char as any).lastVomitTrajectory = null;
+                      (char as any).isVomitCancelZone = false;
+                    } else {
+                      isVomitRequested = true;
+                      (char as any).isVomitCancelZone = false;
+                      claimSlot(b.fireTrigger, b.id, "vomit.fire", true);
+                    }
+                  }
+                }
+              } else {
+                clearVomitSizeCharge();
+                if ((!hasAimTrigger || isVomitAiming) && isSlotActive(b.fireTrigger, "down", true, b.id, "vomit.fire")) {
+                  isVomitRequested = true;
+                  claimSlot(b.fireTrigger, b.id, "vomit.fire", true);
+                }
               }
 
               if (b.arcModulation && b.arcModulation.source !== "none" && isVomitAiming) {

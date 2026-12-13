@@ -574,6 +574,84 @@ export class BallisticTrajectorySolver {
   }
 
   /**
+   * Finds the shortest / flattest / hardest unobstructed trajectory that clears obstacles
+   * and reaches (targetX, targetY) at the projectile's maximum affordable speed.
+   * When no obstacle blocks the flattest arc (savedArcRatio = 0.0), returns it directly;
+   * otherwise finds the lowest arcRatio in [0.0, 1.0] that clears all walls.
+   */
+  public static findFlattestWallClearForParams(
+    params: BallisticProjectileParams,
+    targetX: number,
+    targetY: number,
+    arena: Arena,
+    hoverScale?: number
+  ): { trajectory: TrajectoryCalculation | null; bestRatio: number | null; savedArcRatio: number } {
+    const flatTraj = this.calculateTrajectoryFromParams(
+      { ...params, hasUserSetArcRatio: true, savedArcRatio: 0.0 },
+      targetX,
+      targetY,
+      arena,
+      hoverScale
+    );
+    if (!flatTraj) {
+      return { trajectory: null, bestRatio: null, savedArcRatio: 0.0 };
+    }
+
+    const isFlatClear = !flatTraj.isBlockedByWall && !flatTraj.points.some((p) => p.collidesWall);
+    if (isFlatClear) {
+      return { trajectory: flatTraj, bestRatio: 0.0, savedArcRatio: 0.0 };
+    }
+
+    // Scan upward from flattest (0.0) to steepest (1.0) and pick the FIRST unobstructed arc
+    const samples = 25;
+    let firstClearR: number | null = null;
+    let firstClearTraj: TrajectoryCalculation | null = null;
+    for (let i = 1; i <= samples; i++) {
+      const r = i / samples;
+      const candTraj = this.calculateTrajectoryFromParams(
+        { ...params, hasUserSetArcRatio: true, savedArcRatio: r },
+        targetX,
+        targetY,
+        arena,
+        hoverScale
+      );
+      if (candTraj && !candTraj.isBlockedByWall && !candTraj.points.some((p) => p.collidesWall)) {
+        firstClearR = r;
+        firstClearTraj = candTraj;
+        break;
+      }
+    }
+
+    if (firstClearR !== null) {
+      // Binary-refine between (firstClearR - 1/samples) and firstClearR for tightest obstacle clearance
+      let lo = Math.max(0.0, firstClearR - 1 / samples);
+      let hi = firstClearR;
+      let bestR = firstClearR;
+      let bestTraj = firstClearTraj;
+      for (let iter = 0; iter < 6; iter++) {
+        const mid = 0.5 * (lo + hi);
+        const midTraj = this.calculateTrajectoryFromParams(
+          { ...params, hasUserSetArcRatio: true, savedArcRatio: mid },
+          targetX,
+          targetY,
+          arena,
+          hoverScale
+        );
+        if (midTraj && !midTraj.isBlockedByWall && !midTraj.points.some((p) => p.collidesWall)) {
+          hi = mid;
+          bestR = mid;
+          bestTraj = midTraj;
+        } else {
+          lo = mid;
+        }
+      }
+      return { trajectory: bestTraj, bestRatio: bestR, savedArcRatio: bestR };
+    }
+
+    return { trajectory: flatTraj, bestRatio: 0.0, savedArcRatio: 0.0 };
+  }
+
+  /**
    * Finds the lowest-energy wall-clearing trajectory for a character's ThrowModule (held object).
    */
   public static findLowestEnergyWallClearForCharacterThrow(

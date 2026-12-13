@@ -398,17 +398,17 @@ export class EnergyGrowthAndVomitInspector {
     root.innerHTML = `
       <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 6px;">
         <div id="prop-socket-vomit-energy"></div>
+        <div id="prop-socket-vomit-max-ball-energy"></div>
+        <div id="prop-socket-vomit-max-launch-energy"></div>
         <div id="prop-socket-vomit-floor"></div>
-        <div id="prop-socket-vomit-speed"></div>
-        <div id="prop-socket-vomit-vert-speed"></div>
         <div id="prop-socket-vomit-cooldown"></div>
         <div id="prop-socket-vomit-recoil"></div>
         <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 4px;">
-          <span style="font-size: 0.76rem; color: #cbd5e1;">Glob Color</span>
+          <span style="font-size: 0.76rem; color: #cbd5e1;">Barf Blob Color</span>
           <input type="color" id="input-vomit-color" value="${vm.globColor}" style="width: 44px; height: 22px; background: transparent; border: none; cursor: pointer;" />
         </div>
         <button type="button" id="btn-test-vomit" class="btn-secondary-action" style="margin-top: 6px; padding: 5px 8px; font-size: 0.75rem; color: #84cc16; border-color: rgba(132, 204, 22, 0.4);">
-          🤮 Eject Vomit Glob Now
+          🤮 Eject Barf Ball Now
         </button>
       </div>
     `;
@@ -426,10 +426,10 @@ export class EnergyGrowthAndVomitInspector {
       }
     };
 
-    bindProp("#prop-socket-vomit-energy", vm.energyPerGlobProp, "Energy Per Glob (J)", 100);
+    bindProp("#prop-socket-vomit-energy", vm.energyPerGlobProp, "Min / Base Barf Ball Energy (J)", 100);
+    bindProp("#prop-socket-vomit-max-ball-energy", vm.maxBallEnergyProp, "Max Barf Ball Energy Cap (J)", 250);
+    bindProp("#prop-socket-vomit-max-launch-energy", vm.maxLaunchEnergyProp, "Max Launch Velocity Energy Cap (J)", 100);
     bindProp("#prop-socket-vomit-floor", vm.minRemainingEnergyFloorProp, "Min Remaining Energy Floor (J)", 100);
-    bindProp("#prop-socket-vomit-speed", vm.launchSpeedProp, "Launch Speed (u/s)", 0.5);
-    bindProp("#prop-socket-vomit-vert-speed", vm.launchVerticalSpeedProp, "Vertical Launch Speed (u/s)", 0.5);
     bindProp("#prop-socket-vomit-cooldown", vm.cooldownSecondsProp, "Cooldown (s)", 0.05);
     bindProp("#prop-socket-vomit-recoil", vm.recoilMultiplierProp, "Recoil Multiplier (×)", 0.1);
 

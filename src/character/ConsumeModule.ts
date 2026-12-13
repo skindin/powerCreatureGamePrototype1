@@ -69,7 +69,13 @@ export class ConsumeModule {
     const itemTag = (mod.tag || "").trim().toLowerCase();
     if (!itemTag) return false;
 
-    const matches = this.acceptedTags.some((t) => t.trim().toLowerCase() === itemTag);
+    const matches = this.acceptedTags.some((t) => {
+      const norm = t.trim().toLowerCase();
+      if (norm === itemTag) return true;
+      // Hardened vomit/barf blobs remain edible by any creature that accepts food
+      if ((itemTag === "vomit" || itemTag === "barf") && norm === "food") return true;
+      return false;
+    });
     return matches;
   }
 

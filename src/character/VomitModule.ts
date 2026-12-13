@@ -4,13 +4,19 @@ type PropertyMap = ObjectPropertiesRegistry;
 
 export interface VomitModuleConfig {
   enabled?: boolean;
+  /** Minimum / uncharged caloric energy (Joules) expelled per barf ball */
   energyPerGlob?: number;
+  /** Maximum caloric energy cap (Joules) that can be packed into a single emitted barf ball */
+  maxBallEnergy?: number;
+  /** Maximum metabolic energy cap (Joules) put into the barf ball's initial launch velocity force */
+  maxLaunchEnergy?: number;
   minRemainingEnergyFloor?: number;
   launchSpeed?: number;
   launchVerticalSpeed?: number;
   cooldownSeconds?: number;
   recoilMultiplier?: number;
   globColor?: string;
+  globBumpiness?: number;
   consumableTag?: string;
   consumeRateWatts?: number;
 }
@@ -24,16 +30,22 @@ export interface VomitModuleConfig {
 export class VomitModule {
   public enabled: boolean;
 
-  /** Caloric energy (Joules) expelled per vomit glob (default: 1200 J). */
+  /** Base / minimum caloric energy (Joules) expelled per vomit glob (default: 1200 J). */
   public energyPerGlobProp: DynamicProperty;
+
+  /** Maximum caloric energy cap (Joules) that can be packed into a single barf ball (default: 4000 J). */
+  public maxBallEnergyProp: DynamicProperty;
+
+  /** Maximum metabolic energy cap (Joules) put into barf ball initial launch velocity (default: 2000 J). */
+  public maxLaunchEnergyProp: DynamicProperty;
 
   /** Minimum remaining energy floor (Joules) below which the character cannot vomit (default: 500 J). */
   public minRemainingEnergyFloorProp: DynamicProperty;
 
-  /** Horizontal launch speed (u/s) of the expelled glob (default: 11.0 u/s). */
+  /** Fallback / baseline horizontal launch speed (u/s) when energy budget is unlimited (default: 11.0 u/s). */
   public launchSpeedProp: DynamicProperty;
 
-  /** Vertical takeoff speed (u/s) of the expelled glob (default: 4.5 u/s). */
+  /** Vertical takeoff speed (u/s) fallback when untargeted (default: 4.5 u/s). */
   public launchVerticalSpeedProp: DynamicProperty;
 
   /** Minimum cooldown time (seconds) between vomit globs (default: 0.35 s). */
@@ -42,10 +54,13 @@ export class VomitModule {
   /** Multiplier on physical conservation-of-momentum recoil applied to the character (default: 1.0). */
   public recoilMultiplierProp: DynamicProperty;
 
-  /** Visual color of the spawned vomit glob. */
+  /** Visual color of the spawned vomit glob (throw-up green blob). */
   public globColor: string;
 
-  /** Consumable tag assigned to the spawned glob so creatures can eat it back up. */
+  /** Surface rock-style bumpiness for spawned barf balls (0 = smooth, ~0.24 = bumpy rock blob). */
+  public globBumpiness: number;
+
+  /** Consumable tag assigned to the spawned glob ("vomit" = rock hardness + no apple stem, still edible). */
   public consumableTag: string;
 
   /** Rate (Watts) at which the spawned glob can be re-consumed. */
@@ -59,19 +74,31 @@ export class VomitModule {
 
   constructor(config?: VomitModuleConfig) {
     this.enabled = config?.enabled ?? true;
-    this.energyPerGlobProp = new DynamicProperty(config?.energyPerGlob ?? 1200);
+    const baseGlobEnergy = config?.energyPerGlob ?? 1200;
+    this.energyPerGlobProp = new DynamicProperty(baseGlobEnergy);
+    this.maxBallEnergyProp = new DynamicProperty(config?.maxBallEnergy ?? Math.max(4000, baseGlobEnergy));
+    this.maxLaunchEnergyProp = new DynamicProperty(config?.maxLaunchEnergy ?? 2000);
     this.minRemainingEnergyFloorProp = new DynamicProperty(config?.minRemainingEnergyFloor ?? 500);
     this.launchSpeedProp = new DynamicProperty(config?.launchSpeed ?? 11.0);
     this.launchVerticalSpeedProp = new DynamicProperty(config?.launchVerticalSpeed ?? 4.5);
     this.cooldownSecondsProp = new DynamicProperty(config?.cooldownSeconds ?? 0.35);
     this.recoilMultiplierProp = new DynamicProperty(config?.recoilMultiplier ?? 1.0);
-    this.globColor = config?.globColor ?? "#84cc16";
-    this.consumableTag = config?.consumableTag ?? "food";
+    this.globColor = config?.globColor ?? "#65a30d";
+    this.globBumpiness = config?.globBumpiness ?? 0.24;
+    this.consumableTag = config?.consumableTag ?? "vomit";
     this.consumeRateWatts = config?.consumeRateWatts ?? 900;
   }
 
   public getEnergyPerGlob(props?: PropertyMap): number {
     return Math.max(50, this.energyPerGlobProp.get(props));
+  }
+
+  public getMaxBallEnergy(props?: PropertyMap): number {
+    return Math.max(50, this.maxBallEnergyProp.get(props));
+  }
+
+  public getMaxLaunchEnergy(props?: PropertyMap): number {
+    return Math.max(50, this.maxLaunchEnergyProp.get(props));
   }
 
   public getMinRemainingEnergyFloor(props?: PropertyMap): number {
@@ -98,12 +125,15 @@ export class VomitModule {
     return {
       enabled: this.enabled,
       energyPerGlob: this.getEnergyPerGlob(props),
+      maxBallEnergy: this.getMaxBallEnergy(props),
+      maxLaunchEnergy: this.getMaxLaunchEnergy(props),
       minRemainingEnergyFloor: this.getMinRemainingEnergyFloor(props),
       launchSpeed: this.getLaunchSpeed(props),
       launchVerticalSpeed: this.getLaunchVerticalSpeed(props),
       cooldownSeconds: this.getCooldownSeconds(props),
       recoilMultiplier: this.getRecoilMultiplier(props),
       globColor: this.globColor,
+      globBumpiness: this.globBumpiness,
       consumableTag: this.consumableTag,
       consumeRateWatts: this.consumeRateWatts,
     };

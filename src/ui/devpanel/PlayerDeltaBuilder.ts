@@ -116,6 +116,8 @@ export class PlayerDeltaBuilder {
       }
       if (char.vomitModule) {
         if (prop === char.vomitModule.energyPerGlobProp) return "vomitModule.energyPerGlob";
+        if (prop === char.vomitModule.maxBallEnergyProp) return "vomitModule.maxBallEnergy";
+        if (prop === char.vomitModule.maxLaunchEnergyProp) return "vomitModule.maxLaunchEnergy";
         if (prop === char.vomitModule.minRemainingEnergyFloorProp) return "vomitModule.minRemainingEnergyFloor";
         if (prop === char.vomitModule.launchSpeedProp) return "vomitModule.launchSpeed";
         if (prop === char.vomitModule.launchVerticalSpeedProp) return "vomitModule.launchVerticalSpeed";

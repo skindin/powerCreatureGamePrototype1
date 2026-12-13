@@ -427,6 +427,12 @@ export interface TelepunchControlBlock extends ControlBlockBase {
 export interface VomitControlBlock extends ControlBlockBase {
   type: "vomit";
   mode?: ThrowBlockMode;          // Defaults to "holdAndRelease"
+  /** Arc preference: "lowestEnergy" (gentle optimal lob) or "shortestFastest" (flattest/hardest unobstructed throw affordable) */
+  arcStrategy?: "lowestEnergy" | "shortestFastest";
+  /** When true, holding the fire/charge trigger simultaneously charges up barf ball size & mass up to maxBallEnergy */
+  chargeBallSize?: boolean;
+  /** Seconds of holding to charge barf ball from base/min energy up to maxBallEnergy (default 1.2s) */
+  sizeChargeDurationSec?: number;
   chargeTrigger?: BlockInputSlot; // For holdAndRelease, chargeAndRelease, and triggerPullForce
   aimTrigger?: BlockInputSlot;    // For aimAndFire and aimWallClear
   fireTrigger?: BlockInputSlot;   // For aimAndFire

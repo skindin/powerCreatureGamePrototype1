@@ -19851,6 +19851,50 @@
                 "name": "Aim / Heading Facing",
                 "enabled": true,
                 "mode": "fromMovement"
+              },
+              {
+                "type": "vomit",
+                "id": "block-vomit-bulker-kbm",
+                "name": "Throw Up / Barf Ball",
+                "enabled": true,
+                "mode": "aimAndFire",
+                "arcStrategy": "shortestFastest",
+                "chargeBallSize": true,
+                "sizeChargeDurationSec": 1.2,
+                "aimTrigger": {
+                  "code": "MouseRight",
+                  "requireCleanPress": false
+                },
+                "fireTrigger": {
+                  "code": "MouseLeft",
+                  "requireCleanPress": true
+                },
+                "chargeTrigger": {
+                  "code": "MouseLeft",
+                  "gateButtons": [
+                    "MouseRight"
+                  ],
+                  "requireCleanPress": true
+                },
+                "quickTrigger": {
+                  "code": "MouseLeft",
+                  "gateButtons": [
+                    "MouseRight"
+                  ],
+                  "requireCleanPress": true
+                },
+                "cancelTrigger": {
+                  "code": "KeyQ",
+                  "requireCleanPress": true
+                },
+                "arcModulation": {
+                  "source": "none",
+                  "autoCursorLock": false,
+                  "sensitivity": 0.005
+                },
+                "enableProximityCancel": true,
+                "cancelRadius": 1.5,
+                "triggerMargin": 0.15
               }
             ]
           },
@@ -20351,6 +20395,52 @@
                 "name": "Aim / Heading Facing",
                 "enabled": true,
                 "mode": "fromMovement"
+              },
+              {
+                "type": "vomit",
+                "id": "block-vomit-bulker-gp",
+                "name": "Throw Up / Barf Ball",
+                "enabled": true,
+                "mode": "aimAndFire",
+                "arcStrategy": "shortestFastest",
+                "chargeBallSize": true,
+                "sizeChargeDurationSec": 1.2,
+                "aimTrigger": {
+                  "code": "GamepadLT",
+                  "requireCleanPress": false
+                },
+                "fireTrigger": {
+                  "code": "GamepadRT",
+                  "requireCleanPress": true
+                },
+                "chargeTrigger": {
+                  "code": "GamepadRT",
+                  "gateButtons": [
+                    "GamepadLT"
+                  ],
+                  "requireCleanPress": true
+                },
+                "quickTrigger": {
+                  "code": "GamepadRT",
+                  "gateButtons": [
+                    "GamepadLT"
+                  ],
+                  "requireCleanPress": true
+                },
+                "cancelTrigger": {
+                  "code": "GamepadB",
+                  "requireCleanPress": true
+                },
+                "arcModulation": {
+                  "source": "none",
+                  "autoCursorLock": false,
+                  "sensitivity": 0.005
+                },
+                "enableProximityCancel": true,
+                "cancelRadius": 1.5,
+                "triggerMargin": 0.15,
+                "aimInputModeOverride": "cursor",
+                "cursorPresetId": "cursor_precision"
               }
             ],
             "hasCursorBlockMigrated": true
@@ -20994,15 +21084,18 @@
         "hasVomit": true,
         "vomitModule": {
           "enabled": true,
-          "energyPerGlob": 2200,
+          "energyPerGlob": 1200,
           "minRemainingEnergyFloor": 500,
           "launchSpeed": 15,
           "launchVerticalSpeed": 5,
           "cooldownSeconds": 0.3,
           "recoilMultiplier": 1.35,
-          "globColor": "#84cc16",
-          "consumableTag": "food",
-          "consumeRateWatts": 1800
+          "globColor": "#65a30d",
+          "consumableTag": "vomit",
+          "consumeRateWatts": 1800,
+          "maxBallEnergy": 8000,
+          "maxLaunchEnergy": 2200,
+          "globBumpiness": 0.24
         },
         "hasZeroEnergyDeath": false,
         "hasFlight": false,
@@ -22674,6 +22767,50 @@
               "name": "Aim / Heading Facing",
               "enabled": true,
               "mode": "fromMovement"
+            },
+            {
+              "type": "vomit",
+              "id": "block-vomit-bulker-kbm",
+              "name": "Throw Up / Barf Ball",
+              "enabled": true,
+              "mode": "aimAndFire",
+              "arcStrategy": "shortestFastest",
+              "chargeBallSize": true,
+              "sizeChargeDurationSec": 1.2,
+              "aimTrigger": {
+                "code": "MouseRight",
+                "requireCleanPress": false
+              },
+              "fireTrigger": {
+                "code": "MouseLeft",
+                "requireCleanPress": true
+              },
+              "chargeTrigger": {
+                "code": "MouseLeft",
+                "gateButtons": [
+                  "MouseRight"
+                ],
+                "requireCleanPress": true
+              },
+              "quickTrigger": {
+                "code": "MouseLeft",
+                "gateButtons": [
+                  "MouseRight"
+                ],
+                "requireCleanPress": true
+              },
+              "cancelTrigger": {
+                "code": "KeyQ",
+                "requireCleanPress": true
+              },
+              "arcModulation": {
+                "source": "none",
+                "autoCursorLock": false,
+                "sensitivity": 0.005
+              },
+              "enableProximityCancel": true,
+              "cancelRadius": 1.5,
+              "triggerMargin": 0.15
             }
           ]
         },
@@ -23174,6 +23311,52 @@
               "name": "Aim / Heading Facing",
               "enabled": true,
               "mode": "fromMovement"
+            },
+            {
+              "type": "vomit",
+              "id": "block-vomit-bulker-gp",
+              "name": "Throw Up / Barf Ball",
+              "enabled": true,
+              "mode": "aimAndFire",
+              "arcStrategy": "shortestFastest",
+              "chargeBallSize": true,
+              "sizeChargeDurationSec": 1.2,
+              "aimTrigger": {
+                "code": "GamepadLT",
+                "requireCleanPress": false
+              },
+              "fireTrigger": {
+                "code": "GamepadRT",
+                "requireCleanPress": true
+              },
+              "chargeTrigger": {
+                "code": "GamepadRT",
+                "gateButtons": [
+                  "GamepadLT"
+                ],
+                "requireCleanPress": true
+              },
+              "quickTrigger": {
+                "code": "GamepadRT",
+                "gateButtons": [
+                  "GamepadLT"
+                ],
+                "requireCleanPress": true
+              },
+              "cancelTrigger": {
+                "code": "GamepadB",
+                "requireCleanPress": true
+              },
+              "arcModulation": {
+                "source": "none",
+                "autoCursorLock": false,
+                "sensitivity": 0.005
+              },
+              "enableProximityCancel": true,
+              "cancelRadius": 1.5,
+              "triggerMargin": 0.15,
+              "aimInputModeOverride": "cursor",
+              "cursorPresetId": "cursor_precision"
             }
           ],
           "hasCursorBlockMigrated": true
