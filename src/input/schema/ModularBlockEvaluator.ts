@@ -369,10 +369,14 @@ export class ModularBlockEvaluator {
         getSlotAnalogValue(tkObjCtrlSlot) > 0.15
       )
     );
+    if (!char.telekineticTarget || !isTkObjectControlTriggerDown) {
+      (char as any)._tkObjectControlRequiresFreshPress = false;
+    }
 
-    const isTkObjectControlNow = Boolean(
+    let isTkObjectControlNow = Boolean(
       char.telekineticTarget &&
       isTkObjectControlTriggerDown &&
+      !(char as any)._tkObjectControlRequiresFreshPress &&
       !char.heldObject &&
       !char.grappledTarget
     );
@@ -432,7 +436,6 @@ export class ModularBlockEvaluator {
     })();
 
     const initTkScreenAnchor = (center: { x: number; y: number }): void => {
-      (char as any)._tkUsingPlayerAnchor = Boolean(usePlayerAnchorForTkFreeze || !activeCursorVp);
       char.telekineticFrozenPos = { x: center.x, y: center.y };
       (char as any)._tkObjectControlCharOffset = {
         dx: center.x - char.position.x,
@@ -450,7 +453,6 @@ export class ModularBlockEvaluator {
     };
 
     const syncTkScreenAnchor = (fallbackPos: { x: number; y: number }): { x: number; y: number; dx: number; dy: number } => {
-      (char as any)._tkUsingPlayerAnchor = Boolean(usePlayerAnchorForTkFreeze || !activeCursorVp);
       const prevX = char.telekineticFrozenPos?.x ?? fallbackPos.x;
       const prevY = char.telekineticFrozenPos?.y ?? fallbackPos.y;
       let nextX = prevX;
@@ -733,6 +735,7 @@ export class ModularBlockEvaluator {
       const isAimingThrowPreEval = Boolean(
         isThrowStateActivePreEval ||
         char.isAimingTrajectory ||
+        (isTkObjectControlNow && !heldGunForPreEval) ||
         (isGunThrowOverrideHeldPreEval && isThrowMainSlotHeldPreEval)
       );
       const isSameBtnAsInitialLatchHoldPreEval = Boolean(
@@ -765,6 +768,10 @@ export class ModularBlockEvaluator {
         (char as any)._gunThrowOverrideLatched = false;
         (char as any)._gunThrowOvHadReleaseSinceLatch = false;
         (char as any)._gunThrowOverrideRequiresFreshPress = Boolean(heldGunForPreEval);
+        if (isTkObjectControlNow) {
+          (char as any)._tkObjectControlRequiresFreshPress = true;
+          isTkObjectControlNow = false;
+        }
         (char as any)._pendingReleaseDropCode = null;
         (char as any)._suppressThrowCancelKeyUntilReleaseCode = throwBlockForPreEval.cancelTrigger.code;
         if (heldGunForPreEval && isRawGunThrowOverrideDown && throwOvCodePreEval) {
@@ -3693,7 +3700,7 @@ export class ModularBlockEvaluator {
             }
           }
 
-          if (!throwLockout && !isTkControlSession && (char as any)._throwRequiresFreshPress) {
+          if (!throwLockout && (char as any)._throwRequiresFreshPress) {
             const getThrowModeFreshPressSlots = (): (BlockInputSlot | undefined)[] => {
               switch (b.mode) {
                 case "quickOptimal":
@@ -5106,14 +5113,29 @@ export class ModularBlockEvaluator {
       !char.grappledTarget &&
       !(char.telekineticTarget.gunModule && char.telekineticTarget.gunModule.enabled)
     );
-    if (isTkObjectControlNow && isTkNonGunTarget && !char.isChargingThrow && !char.isHoldingThrowRelease) {
+    if (
+      isTkObjectControlNow &&
+      isTkNonGunTarget &&
+      !wasThrowCanceledThisFrame &&
+      !(char as any)._throwRequiresFreshPress &&
+      !char.isChargingThrow &&
+      !char.isHoldingThrowRelease
+    ) {
       isAimingTrajectory = true;
       char.isAimingTrajectory = true;
       char.isChargingThrow = true;
       if (!char.throwChargeStartTime) {
         char.throwChargeStartTime = now;
       }
-    } else if (wasTkObjectControlActive && !isTkObjectControlNow && isTkNonGunTarget && !isThrow && !isStickReleaseThrowModeActive) {
+    } else if (
+      wasTkObjectControlActive &&
+      !isTkObjectControlNow &&
+      isTkNonGunTarget &&
+      !wasThrowCanceledThisFrame &&
+      !(char as any)._throwRequiresFreshPress &&
+      !isThrow &&
+      !isStickReleaseThrowModeActive
+    ) {
       const tkObj = char.telekineticTarget!;
       const effAim = getEffectiveAimPos();
       const distToAim = Math.hypot(effAim.x - tkObj.position.x, effAim.y - tkObj.position.y);

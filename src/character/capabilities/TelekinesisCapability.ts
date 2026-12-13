@@ -632,6 +632,8 @@ export class TelekinesisCapability {
     const maxMoveSpeed = mod.getMaxMoveSpeed(reg);
     const hoverOffset = mod.getHoldHoverHeight(reg);
 
+    const maxHorizCreateAccel = 36.0;
+    const maxVertCreateAccel = 36.0;
     const mObj = Math.max(0.2, target.hasMass ? target.mass : 1.0);
     const efficiency = Math.max(0.01, char.energyPool ? char.energyPool.getMuscleEfficiency(reg) : 0.25);
     const cap = mod.getMaxPower(reg);
@@ -640,10 +642,6 @@ export class TelekinesisCapability {
     const horizBudgetAtHover = cap > hoverWattsCapEst ? Math.sqrt(Math.max(0, cap * cap - hoverWattsCapEst * hoverWattsCapEst)) : 0;
     const aHorizAvail = (horizBudgetAtHover * efficiency) / (forcePowerFactor * mObj);
     const aVertAvail = (!mod.isGroundedHold && cap > hoverWattsCapEst) ? ((cap - hoverWattsCapEst) * efficiency) / (forcePowerFactor * mObj) : 0;
-    // Allow horizontal acceleration up to the caster's real power-limited budget (capped at 140 m/s^2 for stability)
-    // so rapid-fire gun recoil (e.g. 36.4 m/s^2 on Rapid Blaster) cannot overpower a high-wattage telepath and pin the gun behind them.
-    const maxHorizCreateAccel = Math.max(36.0, Math.min(140.0, aHorizAvail > 0.05 ? aHorizAvail : 36.0));
-    const maxVertCreateAccel = 36.0;
 
     const meanPosX = target.position.x - mod.appliedWaveOffsetX;
     const meanPosY = target.position.y - mod.appliedWaveOffsetY;
@@ -736,27 +734,10 @@ export class TelekinesisCapability {
     const groundedDeadzone = Math.max(0.04, (staticSpeed / kpHoriz) * 1.25);
     const inGroundedDeadzone = mod.isGroundedHold && errDist <= groundedDeadzone;
 
-    const isPlayerAnchoredGoal = Boolean(
-      (char.isTelekineticObjectControl || char.isTelekineticElevationControl || Boolean((char as any).isHoldingTkGunFire)) &&
-      char.telekineticFrozenPos &&
-      (char as any)._tkUsingPlayerAnchor !== false
-    );
-    const feedVx = (!inGroundedDeadzone && isPlayerAnchoredGoal) ? (char.velocity?.x ?? 0) : 0;
-    const feedVy = (!inGroundedDeadzone && isPlayerAnchoredGoal) ? (char.velocity?.y ?? 0) : 0;
-
     const vStopSafe = aHorizAvail > 0.05 ? Math.sqrt(2.0 * (0.72 * Math.min(maxHorizCreateAccel, aHorizAvail)) * errDist) : maxMoveSpeed;
     const wantHorizSpeed = (inGroundedDeadzone || errDist <= 0.004) ? 0 : Math.min(maxMoveSpeed, errDist * kpHoriz, vStopSafe);
-    let vxWant = feedVx + ((errDist > 1e-6 && wantHorizSpeed > 0) ? (errX / errDist) * wantHorizSpeed : 0);
-    let vyWant = feedVy + ((errDist > 1e-6 && wantHorizSpeed > 0) ? (errY / errDist) * wantHorizSpeed : 0);
-    const wantTotalSpeed = Math.hypot(vxWant, vyWant);
-    const maxCombinedSpeed = isPlayerAnchoredGoal
-      ? Math.max(maxMoveSpeed, Math.hypot(feedVx, feedVy) + maxMoveSpeed * 0.5)
-      : maxMoveSpeed;
-    if (wantTotalSpeed > maxCombinedSpeed && wantTotalSpeed > 1e-6) {
-      const s = maxCombinedSpeed / wantTotalSpeed;
-      vxWant *= s;
-      vyWant *= s;
-    }
+    const vxWant = (errDist > 1e-6 && wantHorizSpeed > 0) ? (errX / errDist) * wantHorizSpeed : 0;
+    const vyWant = (errDist > 1e-6 && wantHorizSpeed > 0) ? (errY / errDist) * wantHorizSpeed : 0;
 
     // Paid 3D acceleration directly toward (vxWant, vyWant, vzWant)
     const rawAx = inGroundedDeadzone ? 0 : (vxWant - vx0) / safeDt;
