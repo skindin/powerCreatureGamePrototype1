@@ -235,7 +235,13 @@ export class VomitCapability {
     }
     (char as any).isVomitCancelZone = false;
 
-    if (aimTargetPos && distToAim > 0.05) {
+    const directHorizAngle = useHorizontalDirection && typeof (char as any)._vomitHorizontalAimAngle === "number"
+      ? ((char as any)._vomitHorizontalAimAngle as number)
+      : null;
+
+    if (directHorizAngle !== null) {
+      char.facingAngle = directHorizAngle;
+    } else if (aimTargetPos && distToAim > 0.05) {
       char.facingAngle = Math.atan2(aimDy, aimDx);
     }
 
@@ -501,8 +507,11 @@ export class VomitCapability {
     const globMass = stats?.globMass ?? Math.max(0.15, Math.min(8.5, expelledEnergy / 2200));
 
     // 2. Determine launch direction and ballistic trajectory velocity
-    let angle = aimAngleOverride ?? char.facingAngle ?? 0;
-    if (aimAngleOverride === undefined && char.aimTarget) {
+    const directExecHorizAngle = typeof (char as any)._vomitHorizontalAimAngle === "number"
+      ? ((char as any)._vomitHorizontalAimAngle as number)
+      : null;
+    let angle = aimAngleOverride ?? directExecHorizAngle ?? char.facingAngle ?? 0;
+    if (aimAngleOverride === undefined && directExecHorizAngle === null && char.aimTarget) {
       const dx = char.aimTarget.x - char.position.x;
       const dy = char.aimTarget.y - char.position.y;
       if (Math.hypot(dx, dy) > 0.05) {

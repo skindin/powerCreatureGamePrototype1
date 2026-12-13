@@ -1855,12 +1855,6 @@ export class ModularBlockEvaluator {
           };
         }
         if (rawAimProj.deflected) {
-          if (isVomitHorizontalDir) {
-            return {
-              x: rawOrigin.x + rawAimProj.dirX * 8.0,
-              y: rawOrigin.y + rawAimProj.dirY * 8.0,
-            };
-          }
           if (purpose === "directional") {
             const projDist = Math.hypot(rawAimProj.x - rawOrigin.x, rawAimProj.y - rawOrigin.y);
             if (projDist < 0.05) {
@@ -5127,11 +5121,18 @@ export class ModularBlockEvaluator {
       !char.isSteeringCursor &&
       !isRightStickCursorActive
     );
+    if (isRawDirectionMode && vomitBlock?.arcStrategy === "horizontalDirection") {
+      (char as any)._vomitHorizontalAimAngle = rawAimProj.deflected
+        ? Math.atan2(rawAimProj.dirY, rawAimProj.dirX)
+        : (char.facingAngle ?? 0);
+    } else {
+      (char as any)._vomitHorizontalAimAngle = undefined;
+    }
     if (execCtx.gamepadStates) {
       const gpSlot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
       if (gpSlot) {
         if (effectiveAimMode === "rawVector") {
-          gpSlot.rawAimTargetPos = rawAimProj.deflected ? { x: finalAimPos.x, y: finalAimPos.y } : null;
+          gpSlot.rawAimTargetPos = rawAimProj.deflected ? { x: rawAimProj.x, y: rawAimProj.y } : null;
           gpSlot.showRawAimReticle = Boolean(
             rawAimProj.deflected && (
               isAimingTrajectory ||
