@@ -675,6 +675,13 @@ export class GameObject {
       }
     } else if (this.isHeld && this.originalThrower) {
       this.originalThrower = null;
+    } else if (
+      this.originalThrower &&
+      !this.isInFlight &&
+      this.isRestingOnSurface &&
+      Math.hypot(this.velocity.x, this.velocity.y) < 1.0
+    ) {
+      this.originalThrower = null;
     }
 
     if (!this.hasVerticalPosition) {

@@ -1426,6 +1426,8 @@ const _GameObject = class _GameObject {
       }
     } else if (this.isHeld && this.originalThrower) {
       this.originalThrower = null;
+    } else if (this.originalThrower && !this.isInFlight && this.isRestingOnSurface && Math.hypot(this.velocity.x, this.velocity.y) < 1) {
+      this.originalThrower = null;
     }
     if (!this.hasVerticalPosition) {
       this.position.z = 0;
@@ -14051,8 +14053,17 @@ class CollisionResolver {
       vSelfZB = vzB0;
       vOtherZB = -vzA0;
     }
-    const isThreatA = Boolean((a.isUnderKnockback || a.isInFlight) && !a.grappledBy && relSpeed > 2.5);
-    const isThreatB = Boolean((b.isUnderKnockback || b.isInFlight) && !b.grappledBy && relSpeed > 2.5);
+    const ROLLING_PROJECTILE_THREAT_MIN_SPEED = 4;
+    const ownSpeedA = a.isImmovable ? 0 : Math.hypot(a.velocity.x, a.velocity.y);
+    const ownSpeedB = b.isImmovable ? 0 : Math.hypot(b.velocity.x, b.velocity.y);
+    const isRollingProjectileA = Boolean(
+      !a.isCharacter && a.originalThrower && !a.isInFlight && ownSpeedA >= ROLLING_PROJECTILE_THREAT_MIN_SPEED
+    );
+    const isRollingProjectileB = Boolean(
+      !b.isCharacter && b.originalThrower && !b.isInFlight && ownSpeedB >= ROLLING_PROJECTILE_THREAT_MIN_SPEED
+    );
+    const isThreatA = Boolean((a.isUnderKnockback || a.isInFlight || isRollingProjectileA) && !a.grappledBy && relSpeed > 2.5);
+    const isThreatB = Boolean((b.isUnderKnockback || b.isInFlight || isRollingProjectileB) && !b.grappledBy && relSpeed > 2.5);
     const selfWeightA = a.damageSolverModule ? Math.max(0, Math.min(1, a.damageSolverModule.getSelfImpactWeight(a.properties))) : 0;
     const selfWeightB = b.damageSolverModule ? Math.max(0, Math.min(1, b.damageSolverModule.getSelfImpactWeight(b.properties))) : 0;
     const threatRatioA = CollisionResolver.calculateEffectiveImpactRatio(
@@ -14101,7 +14112,7 @@ class CollisionResolver {
         normalX: -normX,
         normalY: -normY
       });
-      if ((isThreatB || b.isCharacter) && (b.isInFlight || shockA > 150)) {
+      if ((isThreatB || b.isCharacter) && (b.isInFlight || isRollingProjectileB || shockA > 150)) {
         a.applyKnockbackWindow(isThreatB ? 600 : 350);
       }
     }
@@ -14113,7 +14124,7 @@ class CollisionResolver {
         normalX: normX,
         normalY: normY
       });
-      if ((isThreatA || a.isCharacter) && (a.isInFlight || shockB > 150)) {
+      if ((isThreatA || a.isCharacter) && (a.isInFlight || isRollingProjectileA || shockB > 150)) {
         b.applyKnockbackWindow(isThreatA ? 600 : 350);
       }
     }

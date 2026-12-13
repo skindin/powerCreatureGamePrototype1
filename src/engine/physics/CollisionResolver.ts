@@ -728,10 +728,27 @@ export class CollisionResolver {
     }
 
     // Context detection:
-    // Active threats are bodies in flight (thrown projectiles) or under knockback (punched/hurled bodies)
-    // not currently being dragged by a grappler, with meaningful closing speed (> 2.5 u/s).
-    const isThreatA = Boolean((a.isUnderKnockback || a.isInFlight) && !(a as any).grappledBy && relSpeed > 2.5);
-    const isThreatB = Boolean((b.isUnderKnockback || b.isInFlight) && !(b as any).grappledBy && relSpeed > 2.5);
+    // Active threats are:
+    // 1. Bodies in flight (thrown/vomited airborne projectiles) or under knockback (punched/hurled bodies)
+    // 2. Recently thrown/vomited non-character projectiles still rolling/sliding fast (>= 4.0 u/s own ground speed)
+    //    so fast rolling rocks/barf balls still deal impact damage, while gently rolling props (< 4.0 u/s) do not.
+    const ROLLING_PROJECTILE_THREAT_MIN_SPEED = 4.0;
+    const ownSpeedA = a.isImmovable ? 0 : Math.hypot(a.velocity.x, a.velocity.y);
+    const ownSpeedB = b.isImmovable ? 0 : Math.hypot(b.velocity.x, b.velocity.y);
+    const isRollingProjectileA = Boolean(
+      !a.isCharacter &&
+      a.originalThrower &&
+      !a.isInFlight &&
+      ownSpeedA >= ROLLING_PROJECTILE_THREAT_MIN_SPEED
+    );
+    const isRollingProjectileB = Boolean(
+      !b.isCharacter &&
+      b.originalThrower &&
+      !b.isInFlight &&
+      ownSpeedB >= ROLLING_PROJECTILE_THREAT_MIN_SPEED
+    );
+    const isThreatA = Boolean((a.isUnderKnockback || a.isInFlight || isRollingProjectileA) && !(a as any).grappledBy && relSpeed > 2.5);
+    const isThreatB = Boolean((b.isUnderKnockback || b.isInFlight || isRollingProjectileB) && !(b as any).grappledBy && relSpeed > 2.5);
 
     const selfWeightA = a.damageSolverModule
       ? Math.max(0, Math.min(1.0, a.damageSolverModule.getSelfImpactWeight(a.properties)))
@@ -791,7 +808,7 @@ export class CollisionResolver {
         normalY: -normY,
       });
       // Knockback window is applied when struck by an active threat or high-impact character collision
-      if ((isThreatB || b.isCharacter) && (b.isInFlight || shockA > 150)) {
+      if ((isThreatB || b.isCharacter) && (b.isInFlight || isRollingProjectileB || shockA > 150)) {
         a.applyKnockbackWindow(isThreatB ? 600 : 350);
       }
     }
@@ -805,7 +822,7 @@ export class CollisionResolver {
         normalY: normY,
       });
       // Knockback window is applied when struck by an active threat or high-impact character collision
-      if ((isThreatA || a.isCharacter) && (a.isInFlight || shockB > 150)) {
+      if ((isThreatA || a.isCharacter) && (a.isInFlight || isRollingProjectileA || shockB > 150)) {
         b.applyKnockbackWindow(isThreatA ? 600 : 350);
       }
     }
