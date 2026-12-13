@@ -394,31 +394,41 @@ export class ModularBlockEvaluator {
       if (explicitFrozenAnchor === "player") return true;
       if (explicitFrozenAnchor === "screen") return false;
       if (execCtx.gamepadStates) {
-        const tkCursorPresets: StickCursorPreset[] =
-          cursorControlBlock?.cursorPresets && cursorControlBlock.cursorPresets.length > 0
-            ? cursorControlBlock.cursorPresets
-            : DEFAULT_STICK_CURSOR_PRESETS;
-        const candidatePresetIds = [
-          tkControlBlock?.objectCursorPresetId,
+        const candidatePresets: Array<{ pid?: string; source?: ControlBlock }> = [
+          { pid: tkControlBlock?.objectCursorPresetId, source: tkControlBlock },
           char.telekineticTarget?.gunModule?.enabled
-            ? itemBlockForTk?.gunCursorPresetId
-            : throwBlockForTk?.cursorPresetId,
-          tkControlBlock?.cursorPresetId,
+            ? { pid: itemBlockForTk?.gunCursorPresetId, source: itemBlockForTk }
+            : { pid: throwBlockForTk?.cursorPresetId, source: throwBlockForTk },
+          { pid: tkControlBlock?.cursorPresetId, source: tkControlBlock },
         ];
-        for (const pid of candidatePresetIds) {
+        for (const { pid, source } of candidatePresets) {
           if (!pid) continue;
+          const resolvedCursorBlk = ControlBlockInheritance.resolvePresetCursorBlockForBlock(
+            source,
+            cursorBlockForPresets,
+            deviceChannel,
+            ownerPrefabId
+          );
+          const tkCursorPresets: StickCursorPreset[] =
+            resolvedCursorBlk?.cursorPresets && resolvedCursorBlk.cursorPresets.length > 0
+              ? resolvedCursorBlk.cursorPresets
+              : (cursorControlBlock?.cursorPresets && cursorControlBlock.cursorPresets.length > 0
+                ? cursorControlBlock.cursorPresets
+                : DEFAULT_STICK_CURSOR_PRESETS);
           const matched = tkCursorPresets.find((p) => p.id === pid);
           if (matched) return isPresetPlayerAnchored(matched);
         }
         if (cursorControlBlock) {
           return isCursorBlockPlayerAnchored(cursorControlBlock);
         }
-        return false;
+        return true;
       }
       if (cursorControlBlock) {
         return isCursorBlockPlayerAnchored(cursorControlBlock);
       }
-      return explicitFrozenAnchor === "inherit" ? false : true;
+      // Without an active KBM Game Cursor block, "inherit" defaults to player-relative anchoring
+      // so frozen telekinetic guns/objects move with the character instead of sticking to a global point.
+      return true;
     })();
 
     const initTkScreenAnchor = (center: { x: number; y: number }): void => {
@@ -536,6 +546,7 @@ export class ModularBlockEvaluator {
             slot.aimPos.y += synced.dy;
             input.clampWorldPosToView(slot.aimPos, activeCursorVp, 10, execCtx.arena);
             input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+            slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
             execCtx.reticleAimPos = { x: slot.aimPos.x, y: slot.aimPos.y };
             execCtx.mouseAimPos = { x: slot.aimPos.x, y: slot.aimPos.y };
           }
@@ -1034,6 +1045,7 @@ export class ModularBlockEvaluator {
             input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
             slot.pinToScreen = false;
             slot.stickToPlayer = false;
+            slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
             targetAimPos.x = slot.aimPos.x;
             targetAimPos.y = slot.aimPos.y;
           }
@@ -1617,7 +1629,7 @@ export class ModularBlockEvaluator {
             }
           }
         } else {
-          if (isStickToPlayerActive) {
+          if (isStickToPlayerActive && !isTkObjectControlNow && !isTkElevationControlNow) {
             const anchorPos = slotForAnchor?.lastPlayerAnchorPos ?? prevCursorCharPos;
             if (anchorPos) {
               targetAimPos.x += char.position.x - anchorPos.x;

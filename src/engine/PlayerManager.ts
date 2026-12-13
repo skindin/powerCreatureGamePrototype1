@@ -1716,16 +1716,23 @@ export class PlayerManager {
           char.telekineticTarget.gunModule?.enabled
         );
         if ((char.isTelekineticObjectControl || char.isTelekineticElevationControl || isFiringTkGun) && char.telekineticFrozenPos) {
+          (char as any)._tkFiringFallbackOffset = null;
           char.telekineticAimPos = { x: char.telekineticFrozenPos.x, y: char.telekineticFrozenPos.y };
         } else if (isFiringTkGun) {
-          if (!char.telekineticAimPos) {
-            char.telekineticAimPos = { x: char.telekineticTarget.position.x, y: char.telekineticTarget.position.y };
+          let offset = (char as any)._tkFiringFallbackOffset as { dx: number; dy: number } | null | undefined;
+          if (!offset) {
+            const basePos = char.telekineticAimPos ?? char.telekineticTarget.position;
+            offset = { dx: basePos.x - char.position.x, dy: basePos.y - char.position.y };
+            (char as any)._tkFiringFallbackOffset = offset;
           }
+          char.telekineticAimPos = { x: char.position.x + offset.dx, y: char.position.y + offset.dy };
         } else if (aimTarget) {
+          (char as any)._tkFiringFallbackOffset = null;
           char.telekineticAimPos = { x: aimTarget.x, y: aimTarget.y };
         }
       } else {
         (char as any).isHoldingTkGunFire = false;
+        (char as any)._tkFiringFallbackOffset = null;
         char.telekineticAimPos = aimTarget ? { x: aimTarget.x, y: aimTarget.y } : null;
       }
 
