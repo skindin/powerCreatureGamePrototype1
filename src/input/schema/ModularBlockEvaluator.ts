@@ -2618,8 +2618,21 @@ export class ModularBlockEvaluator {
             if (!(char as any).vomitSizeChargeStartTime) {
               (char as any).vomitSizeChargeStartTime = now;
             }
-            const elapsed = Math.max(0, now - ((char as any).vomitSizeChargeStartTime as number));
-            (char as any).vomitSizeChargeProgress = Math.min(1.0, elapsed / sizeChargeDurationMs);
+            const elapsedMs = Math.max(0, now - ((char as any).vomitSizeChargeStartTime as number));
+            if (typeof b.sizeChargeRate === "number" && b.sizeChargeRate > 0 && char.vomitModule) {
+              const baseJ = char.vomitModule.getEnergyPerGlob(char.properties);
+              const maxJ = Math.max(baseJ, char.vomitModule.getMaxBallEnergy(char.properties));
+              const availJ = char.energyPool
+                ? Math.max(0, char.energyPool.getCurrentEnergy(char.properties) - char.vomitModule.getMinRemainingEnergyFloor(char.properties))
+                : maxJ;
+              const cappedMaxJ = availJ > 0 ? Math.min(maxJ, availJ) : maxJ;
+              const minJ = Math.min(baseJ, cappedMaxJ);
+              const spanJ = Math.max(1, cappedMaxJ - minJ);
+              const addedJ = (elapsedMs / 1000) * b.sizeChargeRate;
+              (char as any).vomitSizeChargeProgress = Math.min(1.0, addedJ / spanJ);
+            } else {
+              (char as any).vomitSizeChargeProgress = Math.min(1.0, elapsedMs / sizeChargeDurationMs);
+            }
           };
 
           if (isLaserAiming || isLaserFiring || !char.vomitModule || !char.vomitModule.enabled) {

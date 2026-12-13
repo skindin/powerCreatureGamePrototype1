@@ -19894,7 +19894,8 @@
                 },
                 "enableProximityCancel": true,
                 "cancelRadius": 1.5,
-                "triggerMargin": 0.15
+                "triggerMargin": 0.15,
+                "sizeChargeRate": 4500
               }
             ]
           },
@@ -20440,7 +20441,8 @@
                 "cancelRadius": 1.5,
                 "triggerMargin": 0.15,
                 "aimInputModeOverride": "cursor",
-                "cursorPresetId": "cursor_precision"
+                "cursorPresetId": "cursor_precision",
+                "sizeChargeRate": 4500
               }
             ],
             "hasCursorBlockMigrated": true
@@ -22810,7 +22812,8 @@
               },
               "enableProximityCancel": true,
               "cancelRadius": 1.5,
-              "triggerMargin": 0.15
+              "triggerMargin": 0.15,
+              "sizeChargeRate": 4500
             }
           ]
         },
@@ -23356,7 +23359,8 @@
               "cancelRadius": 1.5,
               "triggerMargin": 0.15,
               "aimInputModeOverride": "cursor",
-              "cursorPresetId": "cursor_precision"
+              "cursorPresetId": "cursor_precision",
+              "sizeChargeRate": 4500
             }
           ],
           "hasCursorBlockMigrated": true

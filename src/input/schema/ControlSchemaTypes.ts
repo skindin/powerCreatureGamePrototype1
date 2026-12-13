@@ -431,7 +431,9 @@ export interface VomitControlBlock extends ControlBlockBase {
   arcStrategy?: "lowestEnergy" | "shortestFastest";
   /** When true, holding the fire/charge trigger simultaneously charges up barf ball size & mass up to maxBallEnergy */
   chargeBallSize?: boolean;
-  /** Seconds of holding to charge barf ball from base/min energy up to maxBallEnergy (default 1.2s) */
+  /** Rate at which barf ball energy/size increases while holding charge (Joules per second, e.g. 4500 J/s) */
+  sizeChargeRate?: number;
+  /** Legacy fallback duration (seconds) to reach full charge if sizeChargeRate is unset */
   sizeChargeDurationSec?: number;
   chargeTrigger?: BlockInputSlot; // For holdAndRelease, chargeAndRelease, and triggerPullForce
   aimTrigger?: BlockInputSlot;    // For aimAndFire and aimWallClear

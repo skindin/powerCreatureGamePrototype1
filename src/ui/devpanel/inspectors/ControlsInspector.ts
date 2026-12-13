@@ -2864,12 +2864,10 @@ export class ControlsInspector {
                 <input type="checkbox" class="block-vomit-charge-size" data-block-id="${b.id}" ${b.chargeBallSize ? "checked" : ""} />
                 <span>Simultaneous Barf Size / Mass Charge (Hold Fire/Charge to Grow)</span>
               </label>
-              ${b.chargeBallSize ? `
-                <div style="display: inline-flex; align-items: center; gap: 5px;">
-                  <span style="font-size: 0.64rem; color: #94a3b8;">Max Charge (s):</span>
-                  <input type="number" class="block-vomit-size-duration" data-block-id="${b.id}" min="0.2" max="5.0" step="0.1" value="${(b.sizeChargeDurationSec ?? 1.2).toFixed(1)}" style="width: 54px; font-size: 0.68rem; padding: 2px 5px; background: #0f172a; color: #fff; border: 1px solid rgba(132, 204, 22, 0.4); border-radius: 3px;" />
-                </div>
-              ` : ""}
+              <div style="display: inline-flex; align-items: center; gap: 6px; opacity: ${b.chargeBallSize ? "1" : "0.45"};">
+                <span style="font-size: 0.66rem; font-weight: 600; color: #cbd5e1;">Size Charge Speed (J/s):</span>
+                <input type="number" class="block-vomit-size-rate" data-block-id="${b.id}" min="100" max="50000" step="250" value="${Math.round(b.sizeChargeRate ?? 4500)}" ${b.chargeBallSize ? "" : "disabled"} style="width: 72px; font-size: 0.70rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(132, 204, 22, 0.45); border-radius: 3px;" />
+              </div>
             </div>
           </div>
         `;
@@ -5633,21 +5631,21 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as VomitControlBlock | undefined;
           if (block) {
             block.chargeBallSize = (e.target as HTMLInputElement).checked;
-            if (block.sizeChargeDurationSec === undefined) block.sizeChargeDurationSec = 1.2;
+            if (block.sizeChargeRate === undefined) block.sizeChargeRate = 4500;
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
         });
       });
 
-      // Vomit ball size charge duration (seconds)
-      root.querySelectorAll(".block-vomit-size-duration").forEach((inp) => {
+      // Vomit ball size charge speed (Joules per second)
+      root.querySelectorAll(".block-vomit-size-rate").forEach((inp) => {
         inp.addEventListener("change", (e) => {
           const bId = (inp as HTMLElement).dataset.blockId;
           const block = blocks.find((b) => b.id === bId) as VomitControlBlock | undefined;
           if (block) {
             const val = parseFloat((e.target as HTMLInputElement).value);
-            block.sizeChargeDurationSec = isNaN(val) ? 1.2 : Math.max(0.2, Math.min(5.0, val));
+            block.sizeChargeRate = isNaN(val) ? 4500 : Math.max(100, Math.min(50000, val));
             ControlsInspector.syncLiveWorkingSchema();
           }
         });
