@@ -1317,7 +1317,7 @@ export class Renderer {
 
           if (cChar.isVomitAiming && (cChar as any).isChargingVomitSize) {
             const chargeFrac = Math.max(0, Math.min(1, Number((cChar as any).vomitSizeChargeProgress) || 0));
-            const ringR = 16;
+            const ringR = 24;
             const startAngle = -Math.PI / 2;
             const endAngle = startAngle + chargeFrac * Math.PI * 2;
             const fillColor = cChar.vomitModule?.globColor || "#65a30d";
@@ -1328,7 +1328,7 @@ export class Renderer {
             ctx.beginPath();
             ctx.arc(cursorX, cursorY, ringR, 0, Math.PI * 2);
             ctx.strokeStyle = "rgba(15, 23, 42, 0.72)";
-            ctx.lineWidth = 4.5;
+            ctx.lineWidth = 6.0;
             ctx.stroke();
 
             // Sweeping radial progress arc ring
@@ -1336,7 +1336,7 @@ export class Renderer {
               ctx.beginPath();
               ctx.arc(cursorX, cursorY, ringR, startAngle, endAngle);
               ctx.strokeStyle = isFull ? "#a3e635" : fillColor;
-              ctx.lineWidth = 3.2;
+              ctx.lineWidth = 4.5;
               ctx.lineCap = "round";
               ctx.stroke();
             }
@@ -1344,9 +1344,9 @@ export class Renderer {
             // Bright outer highlight ring when fully charged
             if (isFull) {
               ctx.beginPath();
-              ctx.arc(cursorX, cursorY, ringR + 2.5, 0, Math.PI * 2);
+              ctx.arc(cursorX, cursorY, ringR + 3.5, 0, Math.PI * 2);
               ctx.strokeStyle = "rgba(190, 242, 100, 0.8)";
-              ctx.lineWidth = 1.5;
+              ctx.lineWidth = 2.0;
               ctx.stroke();
             }
             ctx.restore();
