@@ -523,7 +523,7 @@ export class VomitCapability {
     // 3. Create physical rock-hard bumpy green freebody barf ball with ConsumableModule so it can be re-eaten
     const globId = `vomit_glob_${Date.now()}_${VomitCapability._globCounter++}`;
     const bumpSeed = this.deterministicSeedFromId(globId);
-    const bumpiness = Math.max(0, Math.min(0.45, mod.globBumpiness ?? 0.24));
+    const bumpiness = Math.max(0, Math.min(1.0, mod.globBumpiness ?? 0.65));
     const glob = new GameObject({
       id: globId,
       name: `Barf Ball (${Math.round(expelledEnergy)}J)`,
@@ -654,7 +654,7 @@ export class VomitCapability {
     }
 
     const bumpSeed = this.deterministicSeedFromId(params.globId);
-    const bumpiness = Math.max(0, Math.min(0.45, mod?.globBumpiness ?? 0.24));
+    const bumpiness = Math.max(0, Math.min(1.0, mod?.globBumpiness ?? 0.65));
     const glob = new GameObject({
       id: params.globId,
       name: `Barf Ball (${Math.round(params.expelledEnergy)}J)`,

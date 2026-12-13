@@ -241,7 +241,7 @@ export class EntityPass {
           h = Math.imul(h, 16777619) >>> 0;
         }
         roll.bumpyRollEnabled = true;
-        roll.bumpinessProp.set(0.24, obj.properties);
+        roll.bumpinessProp.set(0.65, obj.properties);
         roll.seed = (h % 99999) + 1;
       }
       if (roll && roll.enabled && roll.bumpyRollEnabled && roll.getBumpiness(obj.properties) > 0.01) {
@@ -482,35 +482,39 @@ export class EntityPass {
 
     ctx.restore();
 
-    // Live growing bumpy throw-up green blob preview while charging barf ball size
-    if (char.isVomitAiming && (char as any).isChargingVomitSize && (char as any).vomitPreviewGlobPos && (char as any).vomitPreviewGlobRadius > 0) {
-      const pPos = (char as any).vomitPreviewGlobPos as { x: number; y: number; z: number };
-      const pRad = ((char as any).vomitPreviewGlobRadius as number) * ppu * altitudeScale;
-      const px = pPos.x * ppu;
-      const py = (pPos.y - (pPos.z || 0) * hoverScale) * ppu;
+    // Compact pie-circle charge indicator showing barf ball charge ratio (0% -> 100%)
+    if (char.isVomitAiming && (char as any).isChargingVomitSize) {
       const chargeFrac = Math.max(0, Math.min(1, Number((char as any).vomitSizeChargeProgress) || 0));
-      const blobColor = char.vomitModule?.globColor || "#65a30d";
-      const bumpAmp = Math.max(0.06, Math.min(0.28, (char.vomitModule?.globBumpiness ?? 0.24) * 0.85));
-      const phase = performance.now() * 0.004;
+      const pieR = 11;
+      const pieX = x + r + pieR + 6;
+      const pieY = y - r * 0.55;
+      const startAngle = -Math.PI / 2;
+      const endAngle = startAngle + chargeFrac * Math.PI * 2;
+      const fillColor = char.vomitModule?.globColor || "#65a30d";
+      const isFull = chargeFrac >= 0.98;
 
       ctx.save();
+      // Dark translucent backing disk
       ctx.beginPath();
-      const steps = 22;
-      for (let i = 0; i <= steps; i++) {
-        const a = (i / steps) * Math.PI * 2;
-        const wobble = 1 - bumpAmp * (0.5 + 0.35 * Math.sin(a * 3 + phase) + 0.25 * Math.cos(a * 5 - phase * 0.7));
-        const br = pRad * wobble;
-        const bx = px + Math.cos(a) * br;
-        const by = py + Math.sin(a) * br;
-        if (i === 0) ctx.moveTo(bx, by);
-        else ctx.lineTo(bx, by);
-      }
-      ctx.closePath();
-      ctx.globalAlpha = 0.72 + chargeFrac * 0.25;
-      ctx.fillStyle = blobColor;
+      ctx.arc(pieX, pieY, pieR, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
       ctx.fill();
-      ctx.strokeStyle = chargeFrac >= 0.98 ? "#bef264" : "rgba(255, 255, 255, 0.65)";
-      ctx.lineWidth = chargeFrac >= 0.98 ? 2.5 : 1.6;
+
+      // Filled pie wedge representing charge ratio
+      if (chargeFrac > 0.005) {
+        ctx.beginPath();
+        ctx.moveTo(pieX, pieY);
+        ctx.arc(pieX, pieY, pieR - 1.5, startAngle, endAngle);
+        ctx.closePath();
+        ctx.fillStyle = isFull ? "#a3e635" : fillColor;
+        ctx.fill();
+      }
+
+      // Clean outer border ring
+      ctx.beginPath();
+      ctx.arc(pieX, pieY, pieR, 0, Math.PI * 2);
+      ctx.strokeStyle = isFull ? "#bef264" : "rgba(255, 255, 255, 0.75)";
+      ctx.lineWidth = isFull ? 2.2 : 1.5;
       ctx.stroke();
       ctx.restore();
     }

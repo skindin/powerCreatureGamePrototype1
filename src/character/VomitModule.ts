@@ -84,7 +84,7 @@ export class VomitModule {
     this.cooldownSecondsProp = new DynamicProperty(config?.cooldownSeconds ?? 0.35);
     this.recoilMultiplierProp = new DynamicProperty(config?.recoilMultiplier ?? 1.0);
     this.globColor = config?.globColor ?? "#65a30d";
-    this.globBumpiness = config?.globBumpiness ?? 0.24;
+    this.globBumpiness = config?.globBumpiness ?? 0.65;
     this.consumableTag = config?.consumableTag ?? "vomit";
     this.consumeRateWatts = config?.consumeRateWatts ?? 900;
   }
