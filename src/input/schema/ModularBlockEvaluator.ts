@@ -326,6 +326,7 @@ export class ModularBlockEvaluator {
     const flightControlBlock = blocks.find((blk) => blk.enabled && blk.type === "flight") as FlightControlBlock | undefined;
     const rollControlBlock = blocks.find((blk) => blk.enabled && blk.type === "rollMovement") as RollMovementControlBlock | undefined;
     const cursorControlBlock = blocks.find((blk) => blk.enabled && blk.type === "cursor") as CursorControlBlock | undefined;
+    const cursorBlockForPresets = blocks.find((blk) => blk && blk.type === "cursor") as CursorControlBlock | undefined;
     char.hasFlightControlBlock = Boolean(flightControlBlock);
     let flightHandledHorizontal = false;
     let rollHandledHorizontal = false;
@@ -1172,11 +1173,15 @@ export class ModularBlockEvaluator {
     let activeModeOverride: ControllerAimModeOverride = "inherit";
     let activeCursorPresetId: string | undefined;
     let activeRawVectorPresetId: string | undefined;
+    let activeCursorPresetSourceBlock: ControlBlock | undefined;
+    let activeRawPresetSourceBlock: ControlBlock | undefined;
     if (execCtx.gamepadStates) {
       if (isLaserAiming || isLaserFiring) {
         activeModeOverride = laserBlock?.aimInputModeOverride ?? "inherit";
         activeCursorPresetId = laserBlock?.cursorPresetId;
         activeRawVectorPresetId = laserBlock?.rawVectorPresetId;
+        activeCursorPresetSourceBlock = laserBlock;
+        activeRawPresetSourceBlock = laserBlock;
       } else if (
         isVomitAiming ||
         char.isVomitAiming ||
@@ -1191,6 +1196,8 @@ export class ModularBlockEvaluator {
             : (vomitBlock?.aimInputModeOverride ?? "inherit");
         activeCursorPresetId = vomitBlock?.cursorPresetId;
         activeRawVectorPresetId = vomitBlock?.rawVectorPresetId;
+        activeCursorPresetSourceBlock = vomitBlock;
+        activeRawPresetSourceBlock = vomitBlock;
       } else if (isTkAimingNowPreEval) {
         const tkObjOverride = tkControlBlock?.objectAimModeOverride ?? "inherit";
         if (tkObjOverride !== "inherit") {
@@ -1200,57 +1207,106 @@ export class ModularBlockEvaluator {
         } else {
           activeModeOverride = throwBlockForPreEval?.aimInputModeOverride ?? "inherit";
         }
-        activeCursorPresetId = tkControlBlock?.objectCursorPresetId
-          || (isTkGunControlPreEval ? itemBlockForTk?.gunCursorPresetId : throwBlockForPreEval?.cursorPresetId);
-        activeRawVectorPresetId = tkControlBlock?.objectRawVectorPresetId
-          || (isTkGunControlPreEval ? itemBlockForTk?.gunRawVectorPresetId : throwBlockForPreEval?.rawVectorPresetId);
+        if (tkControlBlock?.objectCursorPresetId) {
+          activeCursorPresetId = tkControlBlock.objectCursorPresetId;
+          activeCursorPresetSourceBlock = tkControlBlock;
+        } else if (isTkGunControlPreEval) {
+          activeCursorPresetId = itemBlockForTk?.gunCursorPresetId;
+          activeCursorPresetSourceBlock = itemBlockForTk;
+        } else {
+          activeCursorPresetId = throwBlockForPreEval?.cursorPresetId;
+          activeCursorPresetSourceBlock = throwBlockForPreEval;
+        }
+        if (tkControlBlock?.objectRawVectorPresetId) {
+          activeRawVectorPresetId = tkControlBlock.objectRawVectorPresetId;
+          activeRawPresetSourceBlock = tkControlBlock;
+        } else if (isTkGunControlPreEval) {
+          activeRawVectorPresetId = itemBlockForTk?.gunRawVectorPresetId;
+          activeRawPresetSourceBlock = itemBlockForTk;
+        } else {
+          activeRawVectorPresetId = throwBlockForPreEval?.rawVectorPresetId;
+          activeRawPresetSourceBlock = throwBlockForPreEval;
+        }
       } else if (isTkHoldingObjNow) {
         activeModeOverride = tkControlBlock?.aimInputModeOverride ?? "cursor";
         activeCursorPresetId = tkControlBlock?.cursorPresetId;
         activeRawVectorPresetId = tkControlBlock?.rawVectorPresetId;
+        activeCursorPresetSourceBlock = tkControlBlock;
+        activeRawPresetSourceBlock = tkControlBlock;
       } else if (isThrowOrShoveActivePreEval) {
         if (char.isChargingShove) {
           activeModeOverride = grappleBlockForMode?.aimInputModeOverride ?? throwBlockForPreEval?.aimInputModeOverride ?? "inherit";
           activeCursorPresetId = grappleBlockForMode?.cursorPresetId || throwBlockForPreEval?.cursorPresetId;
           activeRawVectorPresetId = grappleBlockForMode?.rawVectorPresetId || throwBlockForPreEval?.rawVectorPresetId;
+          activeCursorPresetSourceBlock = grappleBlockForMode?.cursorPresetId ? grappleBlockForMode : throwBlockForPreEval;
+          activeRawPresetSourceBlock = grappleBlockForMode?.rawVectorPresetId ? grappleBlockForMode : throwBlockForPreEval;
         } else {
           activeModeOverride = throwBlockForPreEval?.aimInputModeOverride ?? "inherit";
           activeCursorPresetId = throwBlockForPreEval?.cursorPresetId;
           activeRawVectorPresetId = throwBlockForPreEval?.rawVectorPresetId;
+          activeCursorPresetSourceBlock = throwBlockForPreEval;
+          activeRawPresetSourceBlock = throwBlockForPreEval;
         }
       } else if ((isFireWeaponDownPreEval && activeGunObjPreEval) || (isHoldingGunForAimPreEval && !isMeleePreEval)) {
         activeModeOverride = itemBlockForTk?.gunAimInputModeOverride ?? "inherit";
         activeCursorPresetId = itemBlockForTk?.gunCursorPresetId;
         activeRawVectorPresetId = itemBlockForTk?.gunRawVectorPresetId;
+        activeCursorPresetSourceBlock = itemBlockForTk;
+        activeRawPresetSourceBlock = itemBlockForTk;
       } else if (isMeleePreEval) {
         activeModeOverride = meleeBlockForMode?.aimInputModeOverride ?? "inherit";
         activeCursorPresetId = meleeBlockForMode?.cursorPresetId;
         activeRawVectorPresetId = meleeBlockForMode?.rawVectorPresetId;
+        activeCursorPresetSourceBlock = meleeBlockForMode;
+        activeRawPresetSourceBlock = meleeBlockForMode;
       } else if (isTelepunchPreEval) {
         activeModeOverride = telepunchBlockForMode?.aimInputModeOverride ?? "inherit";
         activeCursorPresetId = telepunchBlockForMode?.cursorPresetId;
         activeRawVectorPresetId = telepunchBlockForMode?.rawVectorPresetId;
+        activeCursorPresetSourceBlock = telepunchBlockForMode;
+        activeRawPresetSourceBlock = telepunchBlockForMode;
       } else {
         const itemOv = itemBlockForTk?.aimInputModeOverride ?? "inherit";
         activeModeOverride = itemOv !== "inherit" ? itemOv : (facingBlockForMode?.aimInputModeOverride ?? "inherit");
         activeCursorPresetId = itemBlockForTk?.cursorPresetId || facingBlockForMode?.cursorPresetId;
         activeRawVectorPresetId = itemBlockForTk?.rawVectorPresetId || facingBlockForMode?.rawVectorPresetId;
+        activeCursorPresetSourceBlock = itemBlockForTk?.cursorPresetId ? itemBlockForTk : facingBlockForMode;
+        activeRawPresetSourceBlock = itemBlockForTk?.rawVectorPresetId ? itemBlockForTk : facingBlockForMode;
       }
     }
 
+    const effectivePresetCursorForCursor = ControlBlockInheritance.resolvePresetCursorBlockForBlock(
+      activeCursorPresetSourceBlock,
+      cursorBlockForPresets,
+      deviceChannel,
+      ownerPrefabId
+    );
+    const effectivePresetCursorForRaw = ControlBlockInheritance.resolvePresetCursorBlockForBlock(
+      activeRawPresetSourceBlock,
+      cursorBlockForPresets,
+      deviceChannel,
+      ownerPrefabId
+    );
+
     const cursorPresetPool: StickCursorPreset[] =
-      cursorControlBlock?.cursorPresets && cursorControlBlock.cursorPresets.length > 0
-        ? cursorControlBlock.cursorPresets
-        : DEFAULT_STICK_CURSOR_PRESETS;
+      effectivePresetCursorForCursor?.cursorPresets && effectivePresetCursorForCursor.cursorPresets.length > 0
+        ? effectivePresetCursorForCursor.cursorPresets
+        : (cursorBlockForPresets?.cursorPresets && cursorBlockForPresets.cursorPresets.length > 0
+          ? cursorBlockForPresets.cursorPresets
+          : DEFAULT_STICK_CURSOR_PRESETS);
     const rawPresetPool: RawVectorPreset[] =
-      cursorControlBlock?.rawVectorPresets && cursorControlBlock.rawVectorPresets.length > 0
-        ? cursorControlBlock.rawVectorPresets
-        : DEFAULT_RAW_VECTOR_PRESETS;
+      effectivePresetCursorForRaw?.rawVectorPresets && effectivePresetCursorForRaw.rawVectorPresets.length > 0
+        ? effectivePresetCursorForRaw.rawVectorPresets
+        : (cursorBlockForPresets?.rawVectorPresets && cursorBlockForPresets.rawVectorPresets.length > 0
+          ? cursorBlockForPresets.rawVectorPresets
+          : DEFAULT_RAW_VECTOR_PRESETS);
     const activeCursorPreset = activeCursorPresetId
-      ? cursorPresetPool.find((p) => p.id === activeCursorPresetId)
+      ? (cursorPresetPool.find((p) => p.id === activeCursorPresetId)
+        ?? cursorBlockForPresets?.cursorPresets?.find((p) => p.id === activeCursorPresetId))
       : undefined;
     const activeRawVectorPreset = activeRawVectorPresetId
-      ? rawPresetPool.find((p) => p.id === activeRawVectorPresetId)
+      ? (rawPresetPool.find((p) => p.id === activeRawVectorPresetId)
+        ?? cursorBlockForPresets?.rawVectorPresets?.find((p) => p.id === activeRawVectorPresetId))
       : undefined;
 
     const effectiveAimMode: ControllerAimInputMode = execCtx.gamepadStates
@@ -1784,10 +1840,10 @@ export class ModularBlockEvaluator {
           const hasProxCancel = isVomitAiming
             ? Boolean(vomitBlock?.enableProximityCancel && vomitBlock?.arcStrategy !== "horizontalDirection")
             : Boolean(
-                throwBlockForPreEval?.enableProximityCancel ||
-                isTkGunControlActive ||
-                isStickReleaseThrowModeActive
-              );
+              throwBlockForPreEval?.enableProximityCancel ||
+              isTkGunControlActive ||
+              isStickReleaseThrowModeActive
+            );
           if (hasProxCancel) {
             return { x: rawOrigin.x, y: rawOrigin.y };
           }

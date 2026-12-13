@@ -1,7 +1,7 @@
 import { Character } from "../../character/Character.js";
 import type { Prefab } from "../../engine/prefab/Prefab.js";
 import { prefabManager } from "../../engine/prefab/PrefabManager.js";
-import type { ControlBlock, ControlSchema } from "./ControlSchemaTypes.js";
+import type { ControlBlock, ControlSchema, CursorControlBlock } from "./ControlSchemaTypes.js";
 import {
   DefaultControlSchema,
   DefaultControlBlocks,
@@ -180,6 +180,45 @@ export class ControlBlockInheritance {
     }
 
     return (deepClone ? cloneVal(merged) : merged) as T;
+  }
+
+  /**
+   * Resolves the effective CursorControlBlock that owns presets referenced by `sourceBlock` (read-only).
+   * When `sourceBlock` inherits from another prefab, walks the inheritance chain to its root prefab
+   * and resolves that prefab's cursor block (including any inheritance on that cursor block) so
+   * inherited ability blocks always resolve preset IDs against their inherited module's own presets
+   * rather than shadowed local cursor presets.
+   */
+  public static resolvePresetCursorBlockForBlock(
+    sourceBlock: ControlBlock | undefined,
+    localCursorBlock: CursorControlBlock | undefined,
+    device: BlockDeviceChannel,
+    ownerPrefabId?: string
+  ): CursorControlBlock | undefined {
+    if (sourceBlock?.inheritFromPrefabId) {
+      const visited = new Set<string>();
+      if (ownerPrefabId) visited.add(ownerPrefabId);
+
+      let nextParentId: string | null | undefined = sourceBlock.inheritFromPrefabId;
+      let rootPrefab: Prefab | undefined;
+      while (nextParentId && !visited.has(nextParentId)) {
+        visited.add(nextParentId);
+        const parentPrefab = prefabManager.get(nextParentId);
+        if (!parentPrefab) break;
+        rootPrefab = parentPrefab;
+        const match = this.findMatchingBlock(this.getPrefabBlocksForDevice(parentPrefab, device), sourceBlock.type);
+        nextParentId = match?.inheritFromPrefabId;
+      }
+
+      if (rootPrefab) {
+        const parentBlocks = this.getPrefabBlocksForDevice(rootPrefab, device);
+        const parentCursorRaw = this.findMatchingBlock(parentBlocks, "cursor") as CursorControlBlock | undefined;
+        if (parentCursorRaw) {
+          return this.resolveBlock(parentCursorRaw, device, rootPrefab.id, false);
+        }
+      }
+    }
+    return localCursorBlock;
   }
 
   /** Resolves all blocks for runtime evaluation, returning the original array directly when none inherit. */

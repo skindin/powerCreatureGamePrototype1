@@ -2720,6 +2720,7 @@ export class PlayerManager {
     const ownerPrefabId = char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
     const gpBlocks = ControlBlockInheritance.resolveBlocks(schema?.gamepad?.blocks || [], "gamepad", ownerPrefabId);
     const cursorBlock = gpBlocks.find((b) => b && b.enabled && b.type === "cursor") as any;
+    const cursorBlockForPresets = gpBlocks.find((b) => b && b.type === "cursor") as any;
     const itemBlock = gpBlocks.find((b) => b && b.enabled && b.type === "itemInteraction") as any;
     const facingBlock = gpBlocks.find((b) => b && b.enabled && b.type === "facing") as any;
     const itemOv = itemBlock?.aimInputModeOverride;
@@ -2746,10 +2747,22 @@ export class PlayerManager {
     const aimStick = cursorBlock?.stick === "leftStick" ? slot.movementVector : slot.aimStickVector;
     if (aimStick && Math.hypot(aimStick.x, aimStick.y) > 0.02) {
       const rawPresetId = itemBlock?.rawVectorPresetId || facingBlock?.rawVectorPresetId;
-      const rawPool = cursorBlock?.rawVectorPresets && cursorBlock.rawVectorPresets.length > 0
-        ? cursorBlock.rawVectorPresets
-        : DEFAULT_RAW_VECTOR_PRESETS;
-      const activeRawPreset = rawPresetId ? rawPool.find((p: any) => p.id === rawPresetId) : undefined;
+      const rawPresetSource = itemBlock?.rawVectorPresetId ? itemBlock : facingBlock;
+      const effectivePresetCursor = ControlBlockInheritance.resolvePresetCursorBlockForBlock(
+        rawPresetSource,
+        cursorBlockForPresets,
+        "gamepad",
+        ownerPrefabId
+      );
+      const rawPool = effectivePresetCursor?.rawVectorPresets && effectivePresetCursor.rawVectorPresets.length > 0
+        ? effectivePresetCursor.rawVectorPresets
+        : (cursorBlockForPresets?.rawVectorPresets && cursorBlockForPresets.rawVectorPresets.length > 0
+          ? cursorBlockForPresets.rawVectorPresets
+          : DEFAULT_RAW_VECTOR_PRESETS);
+      const activeRawPreset = rawPresetId
+        ? (rawPool.find((p: any) => p.id === rawPresetId)
+          ?? cursorBlockForPresets?.rawVectorPresets?.find((p: any) => p.id === rawPresetId))
+        : undefined;
       const activeVp = this.inputManager.getGamepadViewport(slotIndex) || this.inputManager.keyboardViewport;
       const rawProj = projectStickToViewportEdge(char.position, aimStick, activeVp, this.arena, {
         marginPx: 10,

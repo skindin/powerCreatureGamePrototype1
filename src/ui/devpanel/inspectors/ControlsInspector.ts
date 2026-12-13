@@ -3740,16 +3740,26 @@ export class ControlsInspector {
       .replace(/'/g, "&#39;");
   }
 
-  private static getActiveCursorPresets(schema: ControlSchema | null | undefined): {
+  private static getActiveCursorPresets(
+    schema: ControlSchema | null | undefined,
+    sourceBlockId?: string
+  ): {
     cursorPresets: StickCursorPreset[];
     rawVectorPresets: RawVectorPreset[];
   } {
     const gpBlocks = schema?.gamepad?.blocks || [];
     const rawCursor = gpBlocks.find((b) => b && b.type === "cursor") as CursorControlBlock | undefined;
     const ownerPrefabId = this.getTargetPrefabId(this.modalChar);
-    const resolvedCursor = rawCursor
+    const localResolvedCursor = rawCursor
       ? ControlBlockInheritance.resolveBlock(rawCursor, "gamepad", ownerPrefabId)
       : undefined;
+    const sourceBlock = sourceBlockId ? gpBlocks.find((b) => b && b.id === sourceBlockId) : undefined;
+    const resolvedCursor = ControlBlockInheritance.resolvePresetCursorBlockForBlock(
+      sourceBlock,
+      localResolvedCursor,
+      "gamepad",
+      ownerPrefabId
+    );
     const cursorPresets =
       resolvedCursor?.cursorPresets && resolvedCursor.cursorPresets.length > 0
         ? resolvedCursor.cursorPresets
@@ -3774,7 +3784,7 @@ export class ControlsInspector {
     if (this.activeTab !== "gamepad") return "";
     const curOverride = overrideValue || "inherit";
     const schema = this.workingSchema || (this.modalChar ? this.getActiveSchema(this.modalChar) : null);
-    const { cursorPresets, rawVectorPresets } = this.getActiveCursorPresets(schema);
+    const { cursorPresets, rawVectorPresets } = this.getActiveCursorPresets(schema, blockId);
     return `
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.18);">
         <div style="display: flex; flex-direction: column; gap: 3px;">

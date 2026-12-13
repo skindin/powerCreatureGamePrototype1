@@ -28563,6 +28563,37 @@ class ControlBlockInheritance {
     }
     return deepClone ? cloneVal(merged) : merged;
   }
+  /**
+   * Resolves the effective CursorControlBlock that owns presets referenced by `sourceBlock` (read-only).
+   * When `sourceBlock` inherits from another prefab, walks the inheritance chain to its root prefab
+   * and resolves that prefab's cursor block (including any inheritance on that cursor block) so
+   * inherited ability blocks always resolve preset IDs against their inherited module's own presets
+   * rather than shadowed local cursor presets.
+   */
+  static resolvePresetCursorBlockForBlock(sourceBlock, localCursorBlock, device, ownerPrefabId) {
+    if (sourceBlock == null ? void 0 : sourceBlock.inheritFromPrefabId) {
+      const visited = /* @__PURE__ */ new Set();
+      if (ownerPrefabId) visited.add(ownerPrefabId);
+      let nextParentId = sourceBlock.inheritFromPrefabId;
+      let rootPrefab;
+      while (nextParentId && !visited.has(nextParentId)) {
+        visited.add(nextParentId);
+        const parentPrefab = prefabManager.get(nextParentId);
+        if (!parentPrefab) break;
+        rootPrefab = parentPrefab;
+        const match = this.findMatchingBlock(this.getPrefabBlocksForDevice(parentPrefab, device), sourceBlock.type);
+        nextParentId = match == null ? void 0 : match.inheritFromPrefabId;
+      }
+      if (rootPrefab) {
+        const parentBlocks = this.getPrefabBlocksForDevice(rootPrefab, device);
+        const parentCursorRaw = this.findMatchingBlock(parentBlocks, "cursor");
+        if (parentCursorRaw) {
+          return this.resolveBlock(parentCursorRaw, device, rootPrefab.id, false);
+        }
+      }
+    }
+    return localCursorBlock;
+  }
   /** Resolves all blocks for runtime evaluation, returning the original array directly when none inherit. */
   static resolveBlocks(rawBlocks, device, ownerPrefabId) {
     if (!rawBlocks.some((b) => Boolean(b.inheritFromPrefabId))) {
@@ -33492,12 +33523,19 @@ const _ControlsInspector = class _ControlsInspector {
   static escHtml(str) {
     return (str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
-  static getActiveCursorPresets(schema) {
+  static getActiveCursorPresets(schema, sourceBlockId) {
     var _a;
     const gpBlocks = ((_a = schema == null ? void 0 : schema.gamepad) == null ? void 0 : _a.blocks) || [];
     const rawCursor = gpBlocks.find((b) => b && b.type === "cursor");
     const ownerPrefabId = this.getTargetPrefabId(this.modalChar);
-    const resolvedCursor = rawCursor ? ControlBlockInheritance.resolveBlock(rawCursor, "gamepad", ownerPrefabId) : void 0;
+    const localResolvedCursor = rawCursor ? ControlBlockInheritance.resolveBlock(rawCursor, "gamepad", ownerPrefabId) : void 0;
+    const sourceBlock = sourceBlockId ? gpBlocks.find((b) => b && b.id === sourceBlockId) : void 0;
+    const resolvedCursor = ControlBlockInheritance.resolvePresetCursorBlockForBlock(
+      sourceBlock,
+      localResolvedCursor,
+      "gamepad",
+      ownerPrefabId
+    );
     const cursorPresets = (resolvedCursor == null ? void 0 : resolvedCursor.cursorPresets) && resolvedCursor.cursorPresets.length > 0 ? resolvedCursor.cursorPresets : DEFAULT_STICK_CURSOR_PRESETS;
     const rawVectorPresets = (resolvedCursor == null ? void 0 : resolvedCursor.rawVectorPresets) && resolvedCursor.rawVectorPresets.length > 0 ? resolvedCursor.rawVectorPresets : DEFAULT_RAW_VECTOR_PRESETS;
     return { cursorPresets, rawVectorPresets };
@@ -33506,7 +33544,7 @@ const _ControlsInspector = class _ControlsInspector {
     if (this.activeTab !== "gamepad") return "";
     const curOverride = overrideValue || "inherit";
     const schema = this.workingSchema || (this.modalChar ? this.getActiveSchema(this.modalChar) : null);
-    const { cursorPresets, rawVectorPresets } = this.getActiveCursorPresets(schema);
+    const { cursorPresets, rawVectorPresets } = this.getActiveCursorPresets(schema, blockId);
     return `
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.18);">
         <div style="display: flex; flex-direction: column; gap: 3px;">
@@ -37319,8 +37357,8 @@ const PLAYER_COLORS = [
   "#3b82f6"
   // P6: Blue
 ];
-const version = 71;
-const lastSaved = "2026-12-13T12:40:03.710Z";
+const version = 72;
+const lastSaved = "2026-12-13T12:48:40.855Z";
 const arena = { "width": 30, "height": 30, "wallHeight": 1, "presetId": "standard", "tileGrid": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]] };
 const globalPhysics = { "gravity": 30, "collisionDamageScale": 0.1 };
 const viewSettings = { "verticalVisuals": "hover", "visualAltitudeScale": 0.5, "cameraLookAheadEnabled": true, "cameraLookAheadStrength": 0.25, "hudOpacity": 0.7, "cameraLookAheadLerpSpeed": 0.5 };
