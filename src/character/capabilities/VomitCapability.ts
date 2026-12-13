@@ -31,6 +31,51 @@ export class VomitCapability {
     return (h % 99999) + 1;
   }
 
+  /**
+   * Computes the remaining energy budget available for vomit ball size/mass
+   * AFTER reserving energy for the throw launch force first.
+   */
+  public static getMaxBallEnergyBudget(char: Character): {
+    availableEnergy: number;
+    reservedLaunchEnergy: number;
+    minBallEnergy: number;
+    maxBallEnergyBudget: number;
+  } {
+    const mod = char.vomitModule;
+    const pool = char.energyPool;
+    if (!mod || !pool) {
+      return { availableEnergy: 0, reservedLaunchEnergy: 0, minBallEnergy: 50, maxBallEnergyBudget: 50 };
+    }
+    const curEnergy = pool.getCurrentEnergy(char.properties);
+    const minFloor = mod.getMinRemainingEnergyFloor(char.properties);
+    const availableEnergy = Math.max(0, curEnergy - minFloor);
+    const baseBallEnergy = mod.getEnergyPerGlob(char.properties);
+    const maxBallCap = Math.max(baseBallEnergy, mod.getMaxBallEnergy(char.properties));
+
+    // Reserve launch/throw force energy FIRST (leaving at least minViableBallEnergy to form a glob)
+    const maxLaunchCap = mod.getMaxLaunchEnergy(char.properties);
+    const curStamina = pool.getCurrentStamina(char.properties);
+    const minViableBallEnergy = availableEnergy > 0 ? Math.min(50, availableEnergy) : 50;
+    const maxPoolForLaunch = Math.max(0, availableEnergy - minViableBallEnergy);
+    const reservedLaunchEnergy = pool.infiniteEnergy
+      ? maxLaunchCap
+      : (pool.isExhausted ? 0 : Math.max(0, Math.min(maxLaunchCap, curStamina, maxPoolForLaunch)));
+
+    // Ball size/mass receives whatever pool energy remains after prioritizing throw force
+    const remainingForBall = pool.infiniteEnergy
+      ? maxBallCap
+      : (availableEnergy > 0 ? Math.max(minViableBallEnergy, availableEnergy - reservedLaunchEnergy) : maxBallCap);
+    const maxBallEnergyBudget = Math.min(maxBallCap, remainingForBall);
+    const minBallEnergy = Math.min(baseBallEnergy, maxBallEnergyBudget);
+
+    return {
+      availableEnergy,
+      reservedLaunchEnergy,
+      minBallEnergy,
+      maxBallEnergyBudget,
+    };
+  }
+
   public static computeProspectiveGlobStats(char: Character): {
     availableEnergy: number;
     requestedEnergy: number;
@@ -44,22 +89,23 @@ export class VomitCapability {
     const pool = char.energyPool;
     if (!mod || !mod.enabled || !pool || !pool.enabled) return null;
 
-    const curEnergy = pool.getCurrentEnergy(char.properties);
-    const minFloor = mod.getMinRemainingEnergyFloor(char.properties);
-    const availableEnergy = Math.max(0, curEnergy - minFloor);
-    const baseBallEnergy = mod.getEnergyPerGlob(char.properties);
-    const maxBallEnergy = Math.max(baseBallEnergy, mod.getMaxBallEnergy(char.properties));
+    const {
+      availableEnergy,
+      reservedLaunchEnergy: affordableLaunchEnergy,
+      minBallEnergy,
+      maxBallEnergyBudget,
+    } = this.getMaxBallEnergyBudget(char);
 
-    // Simultaneous size/mass charge interpolation between baseBallEnergy and min(maxBallEnergy, availableEnergy)
+    // Simultaneous size/mass charge interpolates strictly within the post-launch-priority ball budget
     const sizeCharge = Math.max(0, Math.min(1, Number((char as any).vomitSizeChargeProgress) || 0));
     const isSizeCharging = Boolean((char as any).isChargingVomitSize) || sizeCharge > 0.001;
-    const cappedMaxEnergy = availableEnergy > 0 ? Math.min(maxBallEnergy, availableEnergy) : maxBallEnergy;
-    const effectiveMinEnergy = Math.min(baseBallEnergy, cappedMaxEnergy);
     const requestedEnergy = isSizeCharging
-      ? effectiveMinEnergy + (cappedMaxEnergy - effectiveMinEnergy) * sizeCharge
-      : Math.min(baseBallEnergy, maxBallEnergy);
+      ? minBallEnergy + (maxBallEnergyBudget - minBallEnergy) * sizeCharge
+      : minBallEnergy;
 
-    const expelledEnergy = Math.max(50, Math.min(requestedEnergy, availableEnergy > 0 ? availableEnergy : requestedEnergy));
+    const expelledEnergy = availableEnergy > 0
+      ? Math.max(Math.min(50, availableEnergy), Math.min(requestedEnergy, maxBallEnergyBudget))
+      : Math.max(50, requestedEnergy);
 
     const growthMod = char.energyGrowthModule;
     let globRadius = 0.24;
@@ -79,14 +125,6 @@ export class VomitCapability {
     } else {
       globRadius = Math.max(0.16, Math.min(0.80, 0.22 * Math.cbrt(expelledEnergy / 1000)));
     }
-
-    // Compute maximum launch velocity strictly from the barf launch energy cap & remaining affordable energy/stamina
-    const maxLaunchCap = mod.getMaxLaunchEnergy(char.properties);
-    const remainingPoolAfterBall = Math.max(0, availableEnergy - expelledEnergy);
-    const curStamina = pool.getCurrentStamina(char.properties);
-    const affordableLaunchEnergy = pool.infiniteEnergy
-      ? maxLaunchCap
-      : (pool.isExhausted ? 0 : Math.max(0, Math.min(maxLaunchCap, curStamina, remainingPoolAfterBall)));
 
     const muscleEff = Math.max(0.05, pool.getMuscleEfficiency(char.properties));
     const maxKineticJ = affordableLaunchEnergy * muscleEff;
@@ -139,7 +177,22 @@ export class VomitCapability {
     arena: Arena,
     aimTargetPos: Vector2D | null
   ): void {
-    if (!char.isVomitAiming || !this.canVomit(char) || !aimTargetPos) {
+    if (!char.isVomitAiming || !this.canVomit(char)) {
+      return;
+    }
+
+    const kbmVomitBlock = char.controlSchema?.keyboardMouse?.blocks?.find(
+      (b) => b.type === "vomit" && b.enabled
+    ) as VomitControlBlock | undefined;
+    const gpVomitBlock = char.controlSchema?.gamepad?.blocks?.find(
+      (b) => b.type === "vomit" && b.enabled
+    ) as VomitControlBlock | undefined;
+    const isGamepadControlled = Boolean((char as any)._lastControlDevice === "gamepad");
+    const vomitBlock = isGamepadControlled ? (gpVomitBlock || kbmVomitBlock) : (kbmVomitBlock || gpVomitBlock);
+    const useHorizontalDirection = vomitBlock?.arcStrategy === "horizontalDirection";
+    const useShortestFastestArc = vomitBlock?.arcStrategy === "shortestFastest";
+
+    if (!aimTargetPos && !useHorizontalDirection) {
       return;
     }
 
@@ -150,21 +203,11 @@ export class VomitCapability {
     }
 
     const preservedFacing = char.facingAngle;
-    const aimDx = aimTargetPos.x - char.position.x;
-    const aimDy = aimTargetPos.y - char.position.y;
-    const distToAim = Math.hypot(aimDx, aimDy);
+    const aimDx = aimTargetPos ? (aimTargetPos.x - char.position.x) : Math.cos(char.facingAngle);
+    const aimDy = aimTargetPos ? (aimTargetPos.y - char.position.y) : Math.sin(char.facingAngle);
+    const distToAim = aimTargetPos ? Math.hypot(aimDx, aimDy) : 1.0;
 
-    const kbmVomitBlock = char.controlSchema?.keyboardMouse?.blocks?.find(
-      (b) => b.type === "vomit" && b.enabled
-    ) as VomitControlBlock | undefined;
-    const gpVomitBlock = char.controlSchema?.gamepad?.blocks?.find(
-      (b) => b.type === "vomit" && b.enabled
-    ) as VomitControlBlock | undefined;
-    const isGamepadControlled = Boolean((char as any)._lastControlDevice === "gamepad");
-    const vomitBlock = isGamepadControlled ? (gpVomitBlock || kbmVomitBlock) : (kbmVomitBlock || gpVomitBlock);
-    const useShortestFastestArc = vomitBlock?.arcStrategy === "shortestFastest";
-
-    if (vomitBlock?.enableProximityCancel) {
+    if (!useHorizontalDirection && vomitBlock?.enableProximityCancel) {
       const cancelRadius = vomitBlock.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + stats.globRadius + 0.3);
       if (distToAim < cancelRadius) {
         char.activeTrajectory = null;
@@ -175,7 +218,7 @@ export class VomitCapability {
     }
     (char as any).isVomitCancelZone = false;
 
-    if (distToAim > 0.05) {
+    if (aimTargetPos && distToAim > 0.05) {
       char.facingAngle = Math.atan2(aimDy, aimDx);
     }
 
@@ -216,19 +259,39 @@ export class VomitCapability {
       savedArcRatio: char.savedArcRatio,
     };
 
+    if (useHorizontalDirection) {
+      // Perfectly horizontal direction-only launch (vz = 0, ignores 2D target distance)
+      char.throwChargingTowards = undefined;
+      char.hasUserSetArcRatio = false;
+      char.activeTrajectory = BallisticTrajectorySolver.simulateHorizontalTrajectoryForParams(
+        baseParams,
+        char.facingAngle,
+        arena
+      );
+      if (char.activeTrajectory) {
+        (char as any).lastVomitTrajectory = char.activeTrajectory;
+      }
+      if (char.isSteeringCursor) {
+        char.facingAngle = preservedFacing;
+      }
+      return;
+    }
+
+    if (!aimTargetPos) return;
+    const targetPos = aimTargetPos;
     const solveAutoWallClear = () =>
       useShortestFastestArc
         ? BallisticTrajectorySolver.findFlattestWallClearForParams(
             { ...baseParams, hasUserSetArcRatio: false },
-            aimTargetPos.x,
-            aimTargetPos.y,
+            targetPos.x,
+            targetPos.y,
             arena,
             arena.visualAltitudeScale
           )
         : BallisticTrajectorySolver.findLowestEnergyWallClearForParams(
             { ...baseParams, hasUserSetArcRatio: false },
-            aimTargetPos.x,
-            aimTargetPos.y,
+            targetPos.x,
+            targetPos.y,
             arena,
             arena.visualAltitudeScale
           );
@@ -439,6 +502,12 @@ export class VomitCapability {
     let vz = defaultVz;
 
     // If staged with trajectory preview, use the exact solved ballistic launch velocity and origin!
+    const kbmVomitBlk = char.controlSchema?.keyboardMouse?.blocks?.find((b) => b.type === "vomit" && b.enabled) as VomitControlBlock | undefined;
+    const gpVomitBlk = char.controlSchema?.gamepad?.blocks?.find((b) => b.type === "vomit" && b.enabled) as VomitControlBlock | undefined;
+    const activeVomitBlk = (char as any)._lastControlDevice === "gamepad" ? (gpVomitBlk || kbmVomitBlk) : (kbmVomitBlk || gpVomitBlk);
+    const useHorizontalDirection = activeVomitBlk?.arcStrategy === "horizontalDirection";
+    const useShortestFastest = activeVomitBlk?.arcStrategy === "shortestFastest";
+
     const stagedTraj = char.activeTrajectory || (char as any).lastVomitTrajectory;
     if (stagedTraj && stagedTraj.launchVel && stagedTraj.launchPos) {
       spawnX = stagedTraj.launchPos.x;
@@ -446,7 +515,25 @@ export class VomitCapability {
       spawnZ = stagedTraj.launchPos.z;
       vx = stagedTraj.launchVel.vx;
       vy = stagedTraj.launchVel.vy;
-      vz = stagedTraj.launchVel.vz;
+      vz = useHorizontalDirection ? 0 : stagedTraj.launchVel.vz;
+    } else if (useHorizontalDirection) {
+      if (arena && char.position.z < arena.wallHeight) {
+        const clamped = ThrowModule.clampStartOutsideWalls(
+          spawnX,
+          spawnY,
+          globRadius,
+          arena,
+          char.position.z,
+          char.position.x,
+          char.position.y
+        );
+        spawnX = clamped.x;
+        spawnY = clamped.y;
+      }
+      const hSpeed = stats?.launchSpeed ?? launchSpeed;
+      vx = dirX * hSpeed;
+      vy = dirY * hSpeed;
+      vz = 0;
     } else if (arena && char.aimTarget) {
       if (char.position.z < arena.wallHeight) {
         const clamped = ThrowModule.clampStartOutsideWalls(
@@ -461,10 +548,6 @@ export class VomitCapability {
         spawnX = clamped.x;
         spawnY = clamped.y;
       }
-      const kbmVomitBlk = char.controlSchema?.keyboardMouse?.blocks?.find((b) => b.type === "vomit" && b.enabled) as VomitControlBlock | undefined;
-      const gpVomitBlk = char.controlSchema?.gamepad?.blocks?.find((b) => b.type === "vomit" && b.enabled) as VomitControlBlock | undefined;
-      const activeVomitBlk = (char as any)._lastControlDevice === "gamepad" ? (gpVomitBlk || kbmVomitBlk) : (kbmVomitBlk || gpVomitBlk);
-      const useShortestFastest = activeVomitBlk?.arcStrategy === "shortestFastest";
       const solveParams = {
         startX: spawnX,
         startY: spawnY,

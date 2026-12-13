@@ -1185,7 +1185,10 @@ export class ModularBlockEvaluator {
         Boolean((char as any).isAimingVomitWallClear) ||
         Boolean((char as any).isTriggerPullVomiting)
       ) {
-        activeModeOverride = vomitBlock?.aimInputModeOverride ?? "inherit";
+        activeModeOverride =
+          vomitBlock?.arcStrategy === "horizontalDirection"
+            ? "rawVector"
+            : (vomitBlock?.aimInputModeOverride ?? "inherit");
         activeCursorPresetId = vomitBlock?.cursorPresetId;
         activeRawVectorPresetId = vomitBlock?.rawVectorPresetId;
       } else if (isTkAimingNowPreEval) {
@@ -2657,16 +2660,10 @@ export class ModularBlockEvaluator {
             }
             const elapsedMs = Math.max(0, now - ((char as any).vomitSizeChargeStartTime as number));
             if (typeof b.sizeChargeRate === "number" && b.sizeChargeRate > 0 && char.vomitModule) {
-              const baseJ = char.vomitModule.getEnergyPerGlob(char.properties);
-              const maxJ = Math.max(baseJ, char.vomitModule.getMaxBallEnergy(char.properties));
-              const availJ = char.energyPool
-                ? Math.max(0, char.energyPool.getCurrentEnergy(char.properties) - char.vomitModule.getMinRemainingEnergyFloor(char.properties))
-                : maxJ;
-              const cappedMaxJ = availJ > 0 ? Math.min(maxJ, availJ) : maxJ;
-              const minJ = Math.min(baseJ, cappedMaxJ);
-              const spanJ = Math.max(1, cappedMaxJ - minJ);
+              const { minBallEnergy, maxBallEnergyBudget } = VomitCapability.getMaxBallEnergyBudget(char);
+              const spanJ = Math.max(1, maxBallEnergyBudget - minBallEnergy);
               const addedJ = (elapsedMs / 1000) * b.sizeChargeRate;
-              (char as any).vomitSizeChargeProgress = Math.min(1.0, addedJ / spanJ);
+              (char as any).vomitSizeChargeProgress = maxBallEnergyBudget <= minBallEnergy ? 1.0 : Math.min(1.0, addedJ / spanJ);
             } else {
               (char as any).vomitSizeChargeProgress = Math.min(1.0, elapsedMs / sizeChargeDurationMs);
             }
@@ -2793,6 +2790,7 @@ export class ModularBlockEvaluator {
           }
 
           const effAim = getEffectiveAimPos();
+          const allowProximityCancel = Boolean(b.enableProximityCancel) && b.arcStrategy !== "horizontalDirection";
 
           switch (mode) {
             case "chargeAndRelease": {
@@ -2850,7 +2848,7 @@ export class ModularBlockEvaluator {
                 const distToAim = Math.hypot(aimDx, aimDy);
                 const cancelDistance = b.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + 0.65);
 
-                if (b.enableProximityCancel && distToAim < cancelDistance) {
+                if (allowProximityCancel && distToAim < cancelDistance) {
                   isVomitRequested = false;
                   (char as any).isChargingVomit = false;
                   (char as any)._vomitHadAimGate = false;
@@ -2927,7 +2925,7 @@ export class ModularBlockEvaluator {
                 const distToAim = Math.hypot(aimDx, aimDy);
                 const cancelDistance = b.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + 0.65);
 
-                if (b.enableProximityCancel && distToAim < cancelDistance) {
+                if (allowProximityCancel && distToAim < cancelDistance) {
                   isVomitRequested = false;
                   (char as any).isHoldingVomitRelease = false;
                   (char as any)._vomitHadAimGate = false;
@@ -2991,7 +2989,7 @@ export class ModularBlockEvaluator {
                     const aimDy = effAim.y - char.position.y;
                     const distToAim = Math.hypot(aimDx, aimDy);
                     const cancelDistance = b.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + 0.65);
-                    if (b.enableProximityCancel && distToAim < cancelDistance) {
+                    if (allowProximityCancel && distToAim < cancelDistance) {
                       isVomitRequested = false;
                       clearVomitSizeCharge();
                       char.activeTrajectory = null;
@@ -3082,7 +3080,7 @@ export class ModularBlockEvaluator {
                 const distToAim = Math.hypot(aimDx, aimDy);
                 const cancelDistance = b.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + 0.65);
 
-                if (b.enableProximityCancel && distToAim < cancelDistance) {
+                if (allowProximityCancel && distToAim < cancelDistance) {
                   isVomitRequested = false;
                   (char as any).isAimingVomitWallClear = false;
                   char.activeTrajectory = null;
@@ -3140,7 +3138,7 @@ export class ModularBlockEvaluator {
                 const distToAim = Math.hypot(aimDx, aimDy);
                 const cancelDistance = b.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + 0.65);
 
-                if (b.enableProximityCancel && distToAim < cancelDistance) {
+                if (allowProximityCancel && distToAim < cancelDistance) {
                   isVomitRequested = false;
                   (char as any).isTriggerPullVomiting = false;
                   (char as any)._vomitHadAimGate = false;

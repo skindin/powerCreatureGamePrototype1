@@ -427,8 +427,13 @@ export interface TelepunchControlBlock extends ControlBlockBase {
 export interface VomitControlBlock extends ControlBlockBase {
   type: "vomit";
   mode?: ThrowBlockMode;          // Defaults to "holdAndRelease"
-  /** Arc preference: "lowestEnergy" (gentle optimal lob) or "shortestFastest" (flattest/hardest unobstructed throw affordable) */
-  arcStrategy?: "lowestEnergy" | "shortestFastest";
+  /**
+   * Arc / launch preference:
+   * - "lowestEnergy": gentle optimal lob to 2D target coordinate
+   * - "shortestFastest": flattest/hardest unobstructed throw affordable to 2D target coordinate
+   * - "horizontalDirection": shoots perfectly horizontal (vz = 0) in aimed direction only (no 2D target coordinate)
+   */
+  arcStrategy?: "lowestEnergy" | "shortestFastest" | "horizontalDirection";
   /** When true, holding the fire/charge trigger simultaneously charges up barf ball size & mass up to maxBallEnergy */
   chargeBallSize?: boolean;
   /** Rate at which barf ball energy/size increases while holding charge (Joules per second, e.g. 4500 J/s) */

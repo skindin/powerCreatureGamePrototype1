@@ -780,4 +780,187 @@ export class BallisticTrajectorySolver {
     if (char.isSteeringCursor) char.facingAngle = preservedFacing;
     return baseTraj;
   }
+
+  /**
+   * Simulates a perfectly horizontal launch (vz = 0) along a 1D direction angle at maxSpeed.
+   * Does not take a 2D landing coordinate; forward-simulates under gravity until touching ground,
+   * hitting a wall side, landing on a wall top, or hitting arena bounds.
+   */
+  public static simulateHorizontalTrajectoryForParams(
+    params: BallisticProjectileParams,
+    dirAngle: number,
+    arena: Arena
+  ): TrajectoryCalculation {
+    const {
+      startX,
+      startY,
+      startZ,
+      colliderRadius,
+      maxSpeed,
+      hasGravity = true,
+      hasVerticalVelocity = true,
+      visualShape = "circle",
+    } = params;
+
+    const radius = colliderRadius > 0 ? colliderRadius : 0.25;
+    const speed = Math.max(1.0, maxSpeed);
+    const dirX = Math.cos(dirAngle);
+    const dirY = Math.sin(dirAngle);
+    const vx = dirX * speed;
+    const vy = dirY * speed;
+    const vz = 0;
+
+    const g = arena.gravity;
+    const dtFixed = 1 / 60;
+    const canFall = hasGravity && hasVerticalVelocity && g > 0.001;
+
+    // Exact touchdown time when z hits 0 under discrete Verlet-stepped gravity:
+    // z(t) = startZ - 0.5 * g * dtFixed * t - 0.5 * g * t^2
+    let maxFlightTime = 1.8;
+    if (canFall) {
+      if (startZ > 0.001) {
+        const disc = 0.25 * dtFixed * dtFixed + (2 * startZ) / g;
+        maxFlightTime = Math.max(0.04, -0.5 * dtFixed + Math.sqrt(Math.max(0, disc)));
+      } else {
+        maxFlightTime = 0.05;
+      }
+    }
+
+    const steps = Math.max(16, Math.min(90, Math.ceil(maxFlightTime * 90)));
+    const dt = maxFlightTime / steps;
+    const points: TrajectoryPoint[] = [];
+
+    let isBlocked = false;
+    let isLandingOnWallTop = false;
+    let blockedWallId: string | null = null;
+    let peakHeight = startZ;
+
+    for (let step = 0; step <= steps; step++) {
+      const t = step * dt;
+      const currentX = startX + vx * t;
+      const currentY = startY + vy * t;
+      const rawZ = canFall
+        ? startZ - 0.5 * g * dtFixed * t - 0.5 * g * t * t
+        : startZ;
+      const currentZ = Math.max(0, rawZ);
+      const currentVz = canFall ? -0.5 * g * dtFixed - g * t : 0;
+
+      if (currentZ > peakHeight) {
+        peakHeight = currentZ;
+      }
+
+      const couldClearWall = currentZ > arena.wallHeight;
+      let isOverWall = false;
+      let collidesWall = false;
+
+      // Arena perimeter bounds check
+      if (
+        step > 0 &&
+        (currentX - radius < 0 ||
+          currentX + radius > arena.width ||
+          currentY - radius < 0 ||
+          currentY + radius > arena.height)
+      ) {
+        collidesWall = true;
+        isBlocked = true;
+      }
+
+      if (!collidesWall) {
+        for (const wall of arena.walls) {
+          if (ThrowModule.testWallIntersection(currentX, currentY, radius, wall)) {
+            isOverWall = true;
+            if (currentZ <= wall.wallHeight + 0.001) {
+              const wasAbove = points.length > 0 && points[points.length - 1].z >= wall.wallHeight - 0.05;
+              if (wasAbove && currentVz <= 0) {
+                isLandingOnWallTop = true;
+                points.push({
+                  x: currentX,
+                  y: currentY,
+                  z: wall.wallHeight,
+                  t,
+                  couldClearWall: false,
+                  isOverWall: true,
+                  collidesWall: false,
+                });
+                const lastPt = points[points.length - 1];
+                return {
+                  points,
+                  landPoint: { x: lastPt.x, y: lastPt.y, z: lastPt.z },
+                  isBlockedByWall: false,
+                  isLandingOnWallTop: true,
+                  blockedAtWallId: null,
+                  targetObject: null,
+                  targetSurfaceHeight: wall.wallHeight,
+                  isAutoLocked: false,
+                  peakHeight,
+                  flightTime: t,
+                  colliderRadius: radius,
+                  visualShape,
+                  launchVel: { vx, vy, vz },
+                  launchPos: { x: startX, y: startY, z: startZ },
+                  lockedTargetPos: null,
+                  maxSpeed: speed,
+                  tMin: t,
+                  tMax: t,
+                  tOpt: t,
+                  optimalRatio: 0,
+                  savedArcRatio: 0,
+                  hasUserSetArcRatio: false,
+                } as any;
+              } else if (step > 0 && currentZ < wall.wallHeight - 0.02) {
+                collidesWall = true;
+                isBlocked = true;
+                blockedWallId = wall.id;
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      points.push({
+        x: currentX,
+        y: currentY,
+        z: currentZ,
+        t,
+        couldClearWall,
+        isOverWall,
+        collidesWall,
+      });
+
+      if (collidesWall) {
+        break;
+      }
+    }
+
+    const lastPoint = points[points.length - 1] ?? { x: startX, y: startY, z: startZ, t: 0 };
+    return {
+      points,
+      landPoint: {
+        x: lastPoint.x,
+        y: lastPoint.y,
+        z: lastPoint.z,
+      },
+      isBlockedByWall: isBlocked,
+      isLandingOnWallTop,
+      blockedAtWallId: blockedWallId,
+      targetObject: null,
+      targetSurfaceHeight: isLandingOnWallTop ? lastPoint.z : 0,
+      isAutoLocked: false,
+      peakHeight,
+      flightTime: lastPoint.t,
+      colliderRadius: radius,
+      visualShape,
+      launchVel: { vx, vy, vz },
+      launchPos: { x: startX, y: startY, z: startZ },
+      lockedTargetPos: null,
+      maxSpeed: speed,
+      tMin: lastPoint.t,
+      tMax: lastPoint.t,
+      tOpt: lastPoint.t,
+      optimalRatio: 0,
+      savedArcRatio: 0,
+      hasUserSetArcRatio: false,
+    } as any;
+  }
 }

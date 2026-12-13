@@ -2819,8 +2819,9 @@ export class ControlsInspector {
           `;
         }
 
+        const isHorizontalDirMode = b.arcStrategy === "horizontalDirection";
         const isHoldAndReleaseMode = b.mode === "chargeAndRelease" || b.mode === "aimWallClear" || b.mode === "holdAndRelease" || b.mode === "triggerPullForce";
-        const proximityCancelHtml = isHoldAndReleaseMode
+        const proximityCancelHtml = isHoldAndReleaseMode && !isHorizontalDirMode
           ? `
             <div style="margin-top: 6px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.15); display: flex; flex-wrap: wrap; align-items: center; gap: 12px;">
               <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 0.72rem; color: #e2e8f0;">
@@ -2853,12 +2854,18 @@ export class ControlsInspector {
         const arcAndSizeHtml = `
           <div style="display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(132, 204, 22, 0.25); border-radius: 5px;">
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
-              <span style="font-size: 0.68rem; font-weight: 700; color: #a3e635;">Arc Solver Strategy:</span>
+              <span style="font-size: 0.68rem; font-weight: 700; color: #a3e635;">Arc / Launch Strategy:</span>
               <select class="block-vomit-arc-strategy dev-select" data-block-id="${b.id}" style="font-size: 0.70rem; padding: 3px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(132, 204, 22, 0.4); border-radius: 4px;">
-                <option value="lowestEnergy" ${b.arcStrategy !== "shortestFastest" ? "selected" : ""}>🪶 Lowest Energy Clear Arc</option>
-                <option value="shortestFastest" ${b.arcStrategy === "shortestFastest" ? "selected" : ""}>💥 Shortest / Hardest Clear Arc (Max Affordable Speed)</option>
+                <option value="lowestEnergy" ${b.arcStrategy !== "shortestFastest" && b.arcStrategy !== "horizontalDirection" ? "selected" : ""}>🪶 Lowest Energy Clear Arc (2D Target)</option>
+                <option value="shortestFastest" ${b.arcStrategy === "shortestFastest" ? "selected" : ""}>💥 Shortest / Hardest Clear Arc (2D Target)</option>
+                <option value="horizontalDirection" ${b.arcStrategy === "horizontalDirection" ? "selected" : ""}>➡️ Perfectly Horizontal (Direction Only — No 2D Target)</option>
               </select>
             </div>
+            ${isHorizontalDirMode ? `
+              <div style="font-size: 0.62rem; color: #94a3b8; line-height: 1.35;">
+                Shoots strictly horizontally (vz = 0) in your aimed direction at max affordable speed — ignores 2D target distance and uses direct stick heading on controller.
+              </div>
+            ` : ""}
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
               <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.70rem; color: #e2e8f0; cursor: pointer;">
                 <input type="checkbox" class="block-vomit-charge-size" data-block-id="${b.id}" ${b.chargeBallSize ? "checked" : ""} />
@@ -5611,13 +5618,19 @@ export class ControlsInspector {
         });
       });
 
-      // Vomit arc solver strategy (lowestEnergy vs shortestFastest)
+      // Vomit arc solver strategy (lowestEnergy vs shortestFastest vs horizontalDirection)
       root.querySelectorAll(".block-vomit-arc-strategy").forEach((sel) => {
         sel.addEventListener("change", (e) => {
           const bId = (sel as HTMLElement).dataset.blockId;
           const block = blocks.find((b) => b.id === bId) as VomitControlBlock | undefined;
           if (block) {
-            block.arcStrategy = (e.target as HTMLSelectElement).value === "shortestFastest" ? "shortestFastest" : "lowestEnergy";
+            const val = (e.target as HTMLSelectElement).value;
+            block.arcStrategy =
+              val === "shortestFastest"
+                ? "shortestFastest"
+                : val === "horizontalDirection"
+                  ? "horizontalDirection"
+                  : "lowestEnergy";
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
