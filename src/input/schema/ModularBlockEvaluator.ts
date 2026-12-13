@@ -706,41 +706,78 @@ export class ModularBlockEvaluator {
 
     if (vomitBlock) {
       const vMode = vomitBlock.mode || "holdAndRelease";
-      const isAimTriggerHeld = !suppressVomitAimForGunThrowOverride && Boolean(
-        vomitBlock.aimTrigger?.code &&
-        isSlotActive(vomitBlock.aimTrigger, "hold", false, vomitBlock.id, "vomit.aim")
-      );
-      const isGateButtonsHeld = Boolean(
-        vomitBlock.chargeTrigger?.gateButtons?.length &&
-        vomitBlock.chargeTrigger.gateButtons.every((g) => tokens.isDown(g))
-      ) || Boolean(
-        vomitBlock.fireTrigger?.gateButtons?.length &&
-        vomitBlock.fireTrigger.gateButtons.every((g) => tokens.isDown(g))
-      ) || Boolean(
-        vomitBlock.aimTrigger?.gateButtons?.length &&
-        vomitBlock.aimTrigger.gateButtons.every((g) => tokens.isDown(g))
-      );
-
-      const isChargeSlotHeld = Boolean(
-        (vMode === "chargeAndRelease" || vMode === "holdAndRelease") &&
-        isSlotActive(vomitBlock.chargeTrigger, "hold", false, vomitBlock.id, "vomit.charge")
-      );
-      const isTriggerPullActive = Boolean(
-        vMode === "triggerPullForce" &&
-        getSlotAnalogValue(vomitBlock.chargeTrigger) > 0.05
+      const isCodeDownPreEval = (code?: string | null): boolean => {
+        if (!code) return false;
+        if (tokens.isDown(code)) return true;
+        if (code === "GamepadLT" || code === "GamepadRT") {
+          return getSlotAnalogValue({ code }) > 0.15;
+        }
+        return false;
+      };
+      const vomitSlotsForLockout = [vomitBlock.chargeTrigger, vomitBlock.fireTrigger, vomitBlock.quickTrigger].filter(Boolean);
+      const isVomitLockedOutPreEval = Boolean(
+        (char as any)._vomitRequiresFreshPress &&
+        vomitSlotsForLockout.some((slot) => isCodeDownPreEval(slot?.code))
       );
 
-      if (
-        isAimTriggerHeld ||
-        isGateButtonsHeld ||
-        isChargeSlotHeld ||
-        isTriggerPullActive ||
-        Boolean((char as any).isChargingVomit) ||
-        Boolean((char as any).isHoldingVomitRelease) ||
-        Boolean((char as any).isAimingVomitWallClear) ||
-        Boolean((char as any).isTriggerPullVomiting)
-      ) {
-        isVomitAiming = true;
+      if (!isVomitLockedOutPreEval) {
+        const isAimTriggerHeld = !suppressVomitAimForGunThrowOverride && Boolean(
+          vomitBlock.aimTrigger?.code &&
+          isSlotActive(vomitBlock.aimTrigger, "hold", false, vomitBlock.id, "vomit.aim")
+        );
+        const modePrimarySlot =
+          vMode === "aimAndFire"
+            ? vomitBlock.fireTrigger
+            : (vMode === "chargeAndRelease" || vMode === "holdAndRelease" || vMode === "triggerPullForce")
+              ? (vomitBlock.chargeTrigger?.code ? vomitBlock.chargeTrigger : vomitBlock.aimTrigger)
+              : vomitBlock.aimTrigger;
+        const isModeGateButtonsHeld = Boolean(
+          modePrimarySlot?.gateButtons?.length &&
+          modePrimarySlot.gateButtons.every((g) => isCodeDownPreEval(g))
+        ) || Boolean(
+          vomitBlock.aimTrigger?.gateButtons?.length &&
+          vomitBlock.aimTrigger.gateButtons.every((g) => isCodeDownPreEval(g))
+        );
+
+        const hasDistinctAimOrGatePreEval = Boolean(
+          (!suppressVomitAimForGunThrowOverride && vomitBlock.aimTrigger?.code && vomitBlock.aimTrigger.code !== modePrimarySlot?.code) ||
+          modePrimarySlot?.gateButtons?.some((g) => g && g !== modePrimarySlot?.code)
+        );
+        const isAimOrGateStillHeldPreEval =
+          (!vomitBlock.aimTrigger?.code || suppressVomitAimForGunThrowOverride || vomitBlock.aimTrigger.code === modePrimarySlot?.code || isCodeDownPreEval(vomitBlock.aimTrigger.code)) &&
+          (!modePrimarySlot?.gateButtons?.length || modePrimarySlot.gateButtons.every((g) => !g || g === modePrimarySlot.code || isCodeDownPreEval(g)));
+        const isAimReleaseCancelingPreEval = Boolean(
+          hasDistinctAimOrGatePreEval &&
+          !isAimOrGateStillHeldPreEval &&
+          isCodeDownPreEval(modePrimarySlot?.code)
+        );
+
+        const isChargeSlotHeld = Boolean(
+          !isAimReleaseCancelingPreEval &&
+          (vMode === "chargeAndRelease" || vMode === "holdAndRelease") &&
+          isSlotActive(vomitBlock.chargeTrigger, "hold", false, vomitBlock.id, "vomit.charge")
+        );
+        const isTriggerPullActive = Boolean(
+          !isAimReleaseCancelingPreEval &&
+          vMode === "triggerPullForce" &&
+          getSlotAnalogValue(vomitBlock.chargeTrigger) > 0.05
+        );
+
+        if (
+          !isAimReleaseCancelingPreEval &&
+          (
+            isAimTriggerHeld ||
+            isModeGateButtonsHeld ||
+            isChargeSlotHeld ||
+            isTriggerPullActive ||
+            Boolean((char as any).isChargingVomit) ||
+            Boolean((char as any).isHoldingVomitRelease) ||
+            Boolean((char as any).isAimingVomitWallClear) ||
+            Boolean((char as any).isTriggerPullVomiting)
+          )
+        ) {
+          isVomitAiming = true;
+        }
       }
     }
 
@@ -2635,11 +2672,70 @@ export class ModularBlockEvaluator {
             }
           };
 
+          const isVomitCodeHeld = (code?: string | null): boolean => {
+            if (!code) return false;
+            if (tokens.isDown(code)) return true;
+            if (code === "GamepadLT" || code === "GamepadRT") {
+              return getSlotAnalogValue({ code }) > 0.15;
+            }
+            return false;
+          };
+          const isVomitCodeJustReleased = (code?: string | null): boolean => {
+            if (!code) return false;
+            return isCodeJustReleased(code) || tokens.wasReleased(code);
+          };
+          const hasDistinctVomitAim = (primarySlot?: BlockInputSlot | null): boolean => {
+            const aimCode = !suppressVomitAimForGunThrowOverride ? b.aimTrigger?.code : undefined;
+            const hasAim = Boolean(aimCode && aimCode !== primarySlot?.code);
+            const hasGates = Boolean(primarySlot?.gateButtons?.some((g) => g && g !== primarySlot?.code));
+            return hasAim || hasGates;
+          };
+          const isVomitAimGateHeld = (primarySlot?: BlockInputSlot | null): boolean => {
+            const aimCode = !suppressVomitAimForGunThrowOverride ? b.aimTrigger?.code : undefined;
+            if (aimCode && aimCode !== primarySlot?.code) {
+              if (!isVomitCodeHeld(aimCode) && !isSlotActive(b.aimTrigger, "hold", false, b.id, "check")) {
+                return false;
+              }
+            }
+            if (primarySlot?.gateButtons?.length) {
+              for (const g of primarySlot.gateButtons) {
+                if (g && g !== primarySlot.code && !isVomitCodeHeld(g)) {
+                  return false;
+                }
+              }
+            }
+            return true;
+          };
+          const cancelVomitAction = (primarySlot?: BlockInputSlot | null) => {
+            isVomitRequested = false;
+            isVomitAiming = false;
+            isAimingTrajectory = false;
+            char.isVomitAiming = false;
+            char.isAimingTrajectory = false;
+            (char as any).isChargingVomit = false;
+            (char as any).isHoldingVomitRelease = false;
+            (char as any).isAimingVomitWallClear = false;
+            (char as any).isTriggerPullVomiting = false;
+            (char as any)._vomitHadAimGate = false;
+            (char as any).triggerVomitPower = 0;
+            (char as any).vomitChargeStartTime = null;
+            (char as any).vomitChargeProgress = 0;
+            clearVomitSizeCharge();
+            (char as any).isVomitCancelZone = false;
+            char.activeTrajectory = null;
+            (char as any).lastVomitTrajectory = null;
+            (char as any)._vomitRequiresFreshPress = true;
+            if (primarySlot?.code && isVomitCodeHeld(primarySlot.code)) {
+              tokens.consume(primarySlot.code, b.id, "vomit.cancelLockout");
+            }
+          };
+
           if (isLaserAiming || isLaserFiring || !char.vomitModule || !char.vomitModule.enabled) {
             (char as any).isChargingVomit = false;
             (char as any).isHoldingVomitRelease = false;
             (char as any).isAimingVomitWallClear = false;
             (char as any).isTriggerPullVomiting = false;
+            (char as any)._vomitHadAimGate = false;
             (char as any).triggerVomitPower = 0;
             (char as any).vomitChargeStartTime = null;
             (char as any).vomitChargeProgress = 0;
@@ -2652,19 +2748,25 @@ export class ModularBlockEvaluator {
             const slotsToCheck = [b.chargeTrigger, b.fireTrigger, b.quickTrigger].filter(Boolean);
             const anyHeld = slotsToCheck.some((slot) => {
               const triggerVal = getSlotAnalogValue(slot);
+              const isCodeHeld = isVomitCodeHeld(slot?.code);
               const isDown = isSlotActive(slot, "down", false, b.id, "check");
               const isHold = isSlotActive(slot, "hold", false, b.id, "check");
-              return triggerVal > 0.05 || isDown || isHold;
+              return triggerVal > 0.05 || isCodeHeld || isDown || isHold;
             });
             if (anyHeld) {
+              isVomitAiming = false;
+              isAimingTrajectory = false;
               (char as any).isChargingVomit = false;
               (char as any).isHoldingVomitRelease = false;
               (char as any).isAimingVomitWallClear = false;
               (char as any).isTriggerPullVomiting = false;
+              (char as any)._vomitHadAimGate = false;
               (char as any).triggerVomitPower = 0;
               (char as any).vomitChargeStartTime = null;
               (char as any).vomitChargeProgress = 0;
+              clearVomitSizeCharge();
               char.activeTrajectory = null;
+              (char as any).lastVomitTrajectory = null;
               break;
             } else {
               (char as any)._vomitRequiresFreshPress = false;
@@ -2685,22 +2787,7 @@ export class ModularBlockEvaluator {
           );
 
           if (isAimingOrChargingVomit && b.cancelTrigger && isSlotActive(b.cancelTrigger, "down", true, b.id, "vomit.cancelButton")) {
-            isVomitRequested = false;
-            isVomitAiming = false;
-            isAimingTrajectory = false;
-            char.isVomitAiming = false;
-            char.isAimingTrajectory = false;
-            (char as any).isChargingVomit = false;
-            (char as any).isHoldingVomitRelease = false;
-            (char as any).isAimingVomitWallClear = false;
-            (char as any).isTriggerPullVomiting = false;
-            (char as any).triggerVomitPower = 0;
-            (char as any).vomitChargeStartTime = null;
-            (char as any).vomitChargeProgress = 0;
-            clearVomitSizeCharge();
-            (char as any).isVomitCancelZone = false;
-            char.activeTrajectory = null;
-            (char as any)._vomitRequiresFreshPress = true;
+            cancelVomitAction(mode === "aimAndFire" ? b.fireTrigger : b.chargeTrigger);
             claimSlot(b.cancelTrigger, b.id, "vomit.cancelButton", true);
             break;
           }
@@ -2709,6 +2796,9 @@ export class ModularBlockEvaluator {
 
           switch (mode) {
             case "chargeAndRelease": {
+              const chargeSlot = b.chargeTrigger?.code ? b.chargeTrigger : b.aimTrigger;
+              const hasAimBtn = hasDistinctVomitAim(chargeSlot);
+              const isAimGateHeldNow = isVomitAimGateHeld(chargeSlot);
               const hasAimTrigger = Boolean(b.aimTrigger?.code) && !suppressVomitAimForGunThrowOverride;
               const isAimingStaged = hasAimTrigger && isSlotActive(b.aimTrigger, "hold", false, b.id, "vomit.aim");
               if (isAimingStaged) {
@@ -2716,13 +2806,30 @@ export class ModularBlockEvaluator {
                 claimSlot(b.aimTrigger, b.id, "vomit.aim", false);
               }
 
-              const chargeSlot = b.chargeTrigger?.code ? b.chargeTrigger : b.aimTrigger;
-              const isHoldingCharge = isSlotActive(chargeSlot, "hold", false, b.id, "vomit.chargeBow");
+              // Releasing the aim/gate button BEFORE releasing the vomit button cancels the vomit immediately.
+              const requireAimGate = Boolean(chargeSlot?.gateButtons?.length) || Boolean((char as any)._vomitHadAimGate);
+              if (
+                (char as any).isChargingVomit &&
+                hasAimBtn &&
+                requireAimGate &&
+                !isAimGateHeldNow &&
+                isVomitCodeHeld(chargeSlot?.code)
+              ) {
+                cancelVomitAction(chargeSlot);
+                break;
+              }
+
+              const isHoldingCharge =
+                (!hasAimBtn || !requireAimGate || isAimGateHeldNow) &&
+                isSlotActive(chargeSlot, "hold", false, b.id, "vomit.chargeBow");
               if (isHoldingCharge) {
                 isVomitAiming = true;
                 isAimingTrajectory = true;
                 (char as any).isChargingVomit = true;
                 (char as any).isHoldingVomitRelease = false;
+                if (hasAimBtn && isAimGateHeldNow) {
+                  (char as any)._vomitHadAimGate = true;
+                }
                 if (!(char as any).vomitChargeStartTime) {
                   (char as any).vomitChargeStartTime = now;
                 }
@@ -2735,7 +2842,9 @@ export class ModularBlockEvaluator {
                 }
               }
 
-              if (isSlotAnyJustReleased(chargeSlot) && (char as any).isChargingVomit) {
+              const isPrimaryChargeReleased =
+                isVomitCodeJustReleased(chargeSlot?.code) || !isVomitCodeHeld(chargeSlot?.code);
+              if (isPrimaryChargeReleased && (char as any).isChargingVomit) {
                 const aimDx = effAim.x - char.position.x;
                 const aimDy = effAim.y - char.position.y;
                 const distToAim = Math.hypot(aimDx, aimDy);
@@ -2744,6 +2853,7 @@ export class ModularBlockEvaluator {
                 if (b.enableProximityCancel && distToAim < cancelDistance) {
                   isVomitRequested = false;
                   (char as any).isChargingVomit = false;
+                  (char as any)._vomitHadAimGate = false;
                   (char as any).vomitChargeStartTime = null;
                   (char as any).vomitChargeProgress = 0;
                   clearVomitSizeCharge();
@@ -2754,6 +2864,7 @@ export class ModularBlockEvaluator {
                 } else {
                   isVomitRequested = true;
                   (char as any).isChargingVomit = false;
+                  (char as any)._vomitHadAimGate = false;
                   (char as any).vomitChargeStartTime = null;
                   (char as any).isVomitCancelZone = false;
                   claimSlot(chargeSlot, b.id, "vomit.fire", true);
@@ -2763,6 +2874,9 @@ export class ModularBlockEvaluator {
             }
 
             case "holdAndRelease": {
+              const holdSlot = b.chargeTrigger?.code ? b.chargeTrigger : b.aimTrigger;
+              const hasAimBtn = hasDistinctVomitAim(holdSlot);
+              const isAimGateHeldNow = isVomitAimGateHeld(holdSlot);
               const hasAimTrigger = Boolean(b.aimTrigger?.code) && !suppressVomitAimForGunThrowOverride;
               const isAimingStaged = hasAimTrigger && isSlotActive(b.aimTrigger, "hold", false, b.id, "vomit.aim");
               if (isAimingStaged) {
@@ -2770,13 +2884,30 @@ export class ModularBlockEvaluator {
                 claimSlot(b.aimTrigger, b.id, "vomit.aim", false);
               }
 
-              const holdSlot = b.chargeTrigger?.code ? b.chargeTrigger : b.aimTrigger;
-              const isHolding = isSlotActive(holdSlot, "hold", false, b.id, "vomit.holdAndRelease");
+              // Releasing the aim/gate button BEFORE releasing the vomit button cancels the vomit immediately.
+              const requireAimGate = Boolean(holdSlot?.gateButtons?.length) || Boolean((char as any)._vomitHadAimGate);
+              if (
+                (char as any).isHoldingVomitRelease &&
+                hasAimBtn &&
+                requireAimGate &&
+                !isAimGateHeldNow &&
+                isVomitCodeHeld(holdSlot?.code)
+              ) {
+                cancelVomitAction(holdSlot);
+                break;
+              }
+
+              const isHolding =
+                (!hasAimBtn || !requireAimGate || isAimGateHeldNow) &&
+                isSlotActive(holdSlot, "hold", false, b.id, "vomit.holdAndRelease");
               if (isHolding) {
                 isVomitAiming = true;
                 isAimingTrajectory = true;
                 (char as any).isHoldingVomitRelease = true;
                 (char as any).isChargingVomit = false;
+                if (hasAimBtn && isAimGateHeldNow) {
+                  (char as any)._vomitHadAimGate = true;
+                }
                 (char as any).vomitChargeStartTime = null;
                 char.hasUserSetArcRatio = false;
                 advanceVomitSizeCharge();
@@ -2788,7 +2919,9 @@ export class ModularBlockEvaluator {
                 }
               }
 
-              if (isSlotAnyJustReleased(holdSlot) && (char as any).isHoldingVomitRelease) {
+              const isPrimaryHoldReleased =
+                isVomitCodeJustReleased(holdSlot?.code) || !isVomitCodeHeld(holdSlot?.code);
+              if (isPrimaryHoldReleased && (char as any).isHoldingVomitRelease) {
                 const aimDx = effAim.x - char.position.x;
                 const aimDy = effAim.y - char.position.y;
                 const distToAim = Math.hypot(aimDx, aimDy);
@@ -2797,6 +2930,7 @@ export class ModularBlockEvaluator {
                 if (b.enableProximityCancel && distToAim < cancelDistance) {
                   isVomitRequested = false;
                   (char as any).isHoldingVomitRelease = false;
+                  (char as any)._vomitHadAimGate = false;
                   clearVomitSizeCharge();
                   char.activeTrajectory = null;
                   (char as any).lastVomitTrajectory = null;
@@ -2805,6 +2939,7 @@ export class ModularBlockEvaluator {
                 } else {
                   isVomitRequested = true;
                   (char as any).isHoldingVomitRelease = false;
+                  (char as any)._vomitHadAimGate = false;
                   (char as any).isVomitCancelZone = false;
                   claimSlot(holdSlot, b.id, "vomit.fire", true);
                 }
@@ -2813,16 +2948,31 @@ export class ModularBlockEvaluator {
             }
 
             case "aimAndFire": {
-              const hasAimTrigger = Boolean(b.aimTrigger?.code);
-              if (hasAimTrigger && isSlotActive(b.aimTrigger, "hold", false, b.id, "vomit.aim")) {
+              const hasAimBtn = hasDistinctVomitAim(b.fireTrigger);
+              const isAimGateHeldNow = isVomitAimGateHeld(b.fireTrigger);
+              const isAimHeldNow = hasAimBtn && isAimGateHeldNow;
+              if (isAimHeldNow) {
                 isVomitAiming = true;
                 isAimingTrajectory = true;
-                claimSlot(b.aimTrigger, b.id, "vomit.aim", false);
+                if (b.aimTrigger?.code && !suppressVomitAimForGunThrowOverride) {
+                  claimSlot(b.aimTrigger, b.id, "vomit.aim", false);
+                }
+                if (b.fireTrigger?.gateButtons) {
+                  for (const g of b.fireTrigger.gateButtons) {
+                    if (tokens.isDown(g)) tokens.claim(g, b.id, "vomit.gate");
+                  }
+                }
               }
 
               if (chargeSizeEnabled) {
+                // Releasing the aim/gate button BEFORE releasing the vomit button cancels immediately.
+                if (hasAimBtn && !isAimGateHeldNow && (char as any).isChargingVomitSize && isVomitCodeHeld(b.fireTrigger?.code)) {
+                  cancelVomitAction(b.fireTrigger);
+                  break;
+                }
+
                 const isHoldingFire = Boolean(
-                  (!hasAimTrigger || isVomitAiming) &&
+                  (!hasAimBtn || isAimGateHeldNow) &&
                   b.fireTrigger?.code &&
                   (isSlotActive(b.fireTrigger, "hold", false, b.id, "vomit.chargeSize") ||
                     isSlotActive(b.fireTrigger, "down", false, b.id, "vomit.chargeSize"))
@@ -2833,11 +2983,9 @@ export class ModularBlockEvaluator {
                   advanceVomitSizeCharge();
                   claimSlot(b.fireTrigger, b.id, "vomit.chargeSize", false);
                 } else if ((char as any).isChargingVomitSize) {
-                  if (hasAimTrigger && !isVomitAiming) {
-                    // Aim trigger was released before fire trigger -> cancel charge cleanly
-                    clearVomitSizeCharge();
-                    (char as any)._vomitRequiresFreshPress = true;
-                  } else if (isSlotAnyJustReleased(b.fireTrigger) || !b.fireTrigger?.code) {
+                  if (hasAimBtn && !isAimGateHeldNow && isVomitCodeHeld(b.fireTrigger?.code)) {
+                    cancelVomitAction(b.fireTrigger);
+                  } else if (isVomitCodeJustReleased(b.fireTrigger?.code) || !isVomitCodeHeld(b.fireTrigger?.code) || !b.fireTrigger?.code) {
                     // Released fire trigger while aiming -> launch charged barf ball!
                     const aimDx = effAim.x - char.position.x;
                     const aimDy = effAim.y - char.position.y;
@@ -2854,11 +3002,17 @@ export class ModularBlockEvaluator {
                       (char as any).isVomitCancelZone = false;
                       claimSlot(b.fireTrigger, b.id, "vomit.fire", true);
                     }
+                  } else if (hasAimBtn && !isAimGateHeldNow) {
+                    cancelVomitAction(b.fireTrigger);
                   }
+                } else if (hasAimBtn && !isAimGateHeldNow) {
+                  isVomitAiming = false;
                 }
               } else {
                 clearVomitSizeCharge();
-                if ((!hasAimTrigger || isVomitAiming) && isSlotActive(b.fireTrigger, "down", true, b.id, "vomit.fire")) {
+                if (hasAimBtn && !isAimGateHeldNow) {
+                  isVomitAiming = false;
+                } else if ((!hasAimBtn || isAimGateHeldNow) && isSlotActive(b.fireTrigger, "down", true, b.id, "vomit.fire")) {
                   isVomitRequested = true;
                   claimSlot(b.fireTrigger, b.id, "vomit.fire", true);
                 }
@@ -2945,14 +3099,31 @@ export class ModularBlockEvaluator {
             }
 
             case "triggerPullForce": {
+              const hasAimBtn = hasDistinctVomitAim(b.chargeTrigger);
+              const isAimGateHeldNow = isVomitAimGateHeld(b.chargeTrigger);
               const triggerVal = getSlotAnalogValue(b.chargeTrigger);
               const margin = b.triggerMargin ?? 0.15;
               const isTouchingTrigger = triggerVal > 0.05;
 
-              if (isTouchingTrigger) {
+              const requireAimGate = Boolean(b.chargeTrigger?.gateButtons?.length) || Boolean((char as any)._vomitHadAimGate);
+              if (
+                (char as any).isTriggerPullVomiting &&
+                hasAimBtn &&
+                requireAimGate &&
+                !isAimGateHeldNow &&
+                isTouchingTrigger
+              ) {
+                cancelVomitAction(b.chargeTrigger);
+                break;
+              }
+
+              if (isTouchingTrigger && (!hasAimBtn || !requireAimGate || isAimGateHeldNow)) {
                 isVomitAiming = true;
                 isAimingTrajectory = true;
                 (char as any).isTriggerPullVomiting = true;
+                if (hasAimBtn && isAimGateHeldNow) {
+                  (char as any)._vomitHadAimGate = true;
+                }
                 const forceFraction = triggerVal <= margin
                   ? 0.0
                   : Math.min(1.0, (triggerVal - margin) / (1.0 - margin));
@@ -2960,7 +3131,9 @@ export class ModularBlockEvaluator {
                 claimSlot(b.chargeTrigger, b.id, "vomit.triggerPull", false);
               }
 
-              const isReleased = isSlotAnyJustReleased(b.chargeTrigger) || (!isTouchingTrigger && Boolean((char as any).isTriggerPullVomiting));
+              const isReleased =
+                isVomitCodeJustReleased(b.chargeTrigger?.code) ||
+                (!isTouchingTrigger && Boolean((char as any).isTriggerPullVomiting));
               if (isReleased && (char as any).isTriggerPullVomiting) {
                 const aimDx = effAim.x - char.position.x;
                 const aimDy = effAim.y - char.position.y;
@@ -2970,6 +3143,7 @@ export class ModularBlockEvaluator {
                 if (b.enableProximityCancel && distToAim < cancelDistance) {
                   isVomitRequested = false;
                   (char as any).isTriggerPullVomiting = false;
+                  (char as any)._vomitHadAimGate = false;
                   (char as any).triggerVomitPower = 0;
                   char.activeTrajectory = null;
                   (char as any).isVomitCancelZone = false;
@@ -2977,6 +3151,7 @@ export class ModularBlockEvaluator {
                 } else {
                   isVomitRequested = true;
                   (char as any).isTriggerPullVomiting = false;
+                  (char as any)._vomitHadAimGate = false;
                   (char as any).isVomitCancelZone = false;
                   claimSlot(b.chargeTrigger, b.id, "vomit.fire", true);
                 }
