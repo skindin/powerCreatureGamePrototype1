@@ -9503,12 +9503,20 @@ const _VomitCapability = class _VomitCapability {
     const availableEnergy = Math.max(0, curEnergy - minFloor);
     const baseBallEnergy = mod.getEnergyPerGlob(char.properties);
     const maxBallCap = Math.max(baseBallEnergy, mod.getMaxBallEnergy(char.properties));
+    if (!pool.infiniteEnergy && availableEnergy < 50) {
+      return {
+        availableEnergy,
+        reservedLaunchEnergy: 0,
+        minBallEnergy: 0,
+        maxBallEnergyBudget: 0
+      };
+    }
     const maxLaunchCap = mod.getMaxLaunchEnergy(char.properties);
     const curStamina = pool.getCurrentStamina(char.properties);
-    const minViableBallEnergy = availableEnergy > 0 ? Math.min(50, availableEnergy) : 50;
-    const maxPoolForLaunch = Math.max(0, availableEnergy - minViableBallEnergy);
+    const minViableBallEnergy = pool.infiniteEnergy ? 50 : Math.min(50, availableEnergy);
+    const maxPoolForLaunch = pool.infiniteEnergy ? maxLaunchCap : Math.max(0, availableEnergy - minViableBallEnergy);
     const reservedLaunchEnergy = pool.infiniteEnergy ? maxLaunchCap : pool.isExhausted ? 0 : Math.max(0, Math.min(maxLaunchCap, curStamina, maxPoolForLaunch));
-    const remainingForBall = pool.infiniteEnergy ? maxBallCap : availableEnergy > 0 ? Math.max(minViableBallEnergy, availableEnergy - reservedLaunchEnergy) : maxBallCap;
+    const remainingForBall = pool.infiniteEnergy ? maxBallCap : Math.max(0, availableEnergy - reservedLaunchEnergy);
     const maxBallEnergyBudget = Math.min(maxBallCap, remainingForBall);
     const minBallEnergy = Math.min(baseBallEnergy, maxBallEnergyBudget);
     return {
@@ -9531,7 +9539,7 @@ const _VomitCapability = class _VomitCapability {
     const sizeCharge = Math.max(0, Math.min(1, Number(char.vomitSizeChargeProgress) || 0));
     const isSizeCharging = Boolean(char.isChargingVomitSize) || sizeCharge > 1e-3;
     const requestedEnergy = isSizeCharging ? minBallEnergy + (maxBallEnergyBudget - minBallEnergy) * sizeCharge : minBallEnergy;
-    const expelledEnergy = availableEnergy > 0 ? Math.max(Math.min(50, availableEnergy), Math.min(requestedEnergy, maxBallEnergyBudget)) : Math.max(50, requestedEnergy);
+    const expelledEnergy = pool.infiniteEnergy ? Math.max(50, Math.min(requestedEnergy, maxBallEnergyBudget)) : maxBallEnergyBudget >= 50 ? Math.max(50, Math.min(requestedEnergy, maxBallEnergyBudget)) : 0;
     const growthMod = char.energyGrowthModule;
     let globRadius = 0.24;
     let globMass = Math.max(0.15, Math.min(8.5, expelledEnergy / 2200));
@@ -9564,11 +9572,12 @@ const _VomitCapability = class _VomitCapability {
     };
   }
   static getAnticipatedModifier(char) {
+    var _a, _b;
     if (!char.isVomitAiming || !this.canVomit(char) || !char.activeTrajectory) {
       return null;
     }
     const stats = this.computeProspectiveGlobStats(char);
-    if (!stats || stats.availableEnergy < 50) return null;
+    if (!stats || !((_a = char.energyPool) == null ? void 0 : _a.infiniteEnergy) && stats.availableEnergy < 50) return null;
     let launchMetabolicJ = 0;
     const lv = char.activeTrajectory.launchVel;
     if (lv && char.energyPool) {
@@ -9576,19 +9585,20 @@ const _VomitCapability = class _VomitCapability {
       const vSq = lv.vx * lv.vx + lv.vy * lv.vy + lv.vz * lv.vz;
       launchMetabolicJ = Math.min(stats.affordableLaunchEnergy, 0.5 * stats.globMass * vSq / eff);
     }
+    const totalAnticipatedJ = ((_b = char.energyPool) == null ? void 0 : _b.infiniteEnergy) ? stats.expelledEnergy + launchMetabolicJ : Math.min(stats.availableEnergy, stats.expelledEnergy + launchMetabolicJ);
     return {
       id: "anticipated_vomit",
       abilityId: "vomit",
       name: "🤮",
       color: "#65a30d",
-      amount: Math.round(stats.expelledEnergy + launchMetabolicJ),
+      amount: Math.round(totalAnticipatedJ),
       isBurst: true,
       isPositive: false,
       order: 950
     };
   }
   static updateTrajectoryPreview(char, arena2, aimTargetPos) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k;
     if (!char.isVomitAiming || !this.canVomit(char)) {
       return;
     }
@@ -9606,8 +9616,10 @@ const _VomitCapability = class _VomitCapability {
       return;
     }
     const stats = this.computeProspectiveGlobStats(char);
-    if (!stats) {
+    if (!stats || !((_g = char.energyPool) == null ? void 0 : _g.infiniteEnergy) && (stats.availableEnergy < 50 || stats.expelledEnergy < 50)) {
       char.activeTrajectory = null;
+      char.vomitPreviewGlobPos = null;
+      char.vomitPreviewGlobRadius = 0;
       return;
     }
     const preservedFacing = char.facingAngle;
@@ -9700,7 +9712,7 @@ const _VomitCapability = class _VomitCapability {
     } else if (char.isChargingVomit) {
       const clearRes = solveAutoWallClear();
       const startRatio = clearRes.bestRatio ?? clearRes.savedArcRatio ?? 0.5;
-      const flattestBlocked = Boolean((_h = (_g = clearRes.trajectory) == null ? void 0 : _g.flattestPoints) == null ? void 0 : _h.some((pt) => pt.collidesWall));
+      const flattestBlocked = Boolean((_i = (_h = clearRes.trajectory) == null ? void 0 : _h.flattestPoints) == null ? void 0 : _i.some((pt) => pt.collidesWall));
       const now = performance.now();
       if (!char.vomitChargeStartTime) {
         char.vomitChargeStartTime = now;
@@ -9737,7 +9749,7 @@ const _VomitCapability = class _VomitCapability {
         arena2.visualAltitudeScale
       );
       const startRatio = clearRes.bestRatio ?? clearRes.savedArcRatio ?? 0.5;
-      const flattestBlocked = Boolean((_j = (_i = clearRes.trajectory) == null ? void 0 : _i.flattestPoints) == null ? void 0 : _j.some((pt) => pt.collidesWall));
+      const flattestBlocked = Boolean((_k = (_j = clearRes.trajectory) == null ? void 0 : _j.flattestPoints) == null ? void 0 : _k.some((pt) => pt.collidesWall));
       const targetRatio = flattestBlocked ? 1 : 0;
       const f = char.triggerVomitPower ?? 0;
       const pulledRatio = startRatio + (targetRatio - startRatio) * f;
@@ -9824,7 +9836,7 @@ const _VomitCapability = class _VomitCapability {
     const minFloor = mod.getMinRemainingEnergyFloor(char.properties);
     const availableEnergy = curEnergy - minFloor;
     const requestedEnergy = mod.getEnergyPerGlob(char.properties);
-    if (availableEnergy < 50) {
+    if (!pool.infiniteEnergy && availableEnergy < 50) {
       clearVomitSizeChargeState();
       pool.notifyInsufficientEnergy({
         abilityId: "vomit",
@@ -9836,7 +9848,7 @@ const _VomitCapability = class _VomitCapability {
       return null;
     }
     const stats = this.computeProspectiveGlobStats(char);
-    const expelledEnergy = stats ? Math.min(stats.expelledEnergy, availableEnergy) : Math.min(requestedEnergy, availableEnergy);
+    const expelledEnergy = stats ? pool.infiniteEnergy ? stats.expelledEnergy : Math.min(stats.expelledEnergy, availableEnergy) : Math.min(requestedEnergy, availableEnergy);
     mod.lastVomitTimestamp = now;
     clearVomitSizeChargeState();
     const newEnergy = Math.max(0, curEnergy - expelledEnergy);

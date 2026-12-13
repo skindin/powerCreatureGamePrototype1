@@ -52,19 +52,28 @@ export class VomitCapability {
     const baseBallEnergy = mod.getEnergyPerGlob(char.properties);
     const maxBallCap = Math.max(baseBallEnergy, mod.getMaxBallEnergy(char.properties));
 
+    if (!pool.infiniteEnergy && availableEnergy < 50) {
+      return {
+        availableEnergy,
+        reservedLaunchEnergy: 0,
+        minBallEnergy: 0,
+        maxBallEnergyBudget: 0,
+      };
+    }
+
     // Reserve launch/throw force energy FIRST (leaving at least minViableBallEnergy to form a glob)
     const maxLaunchCap = mod.getMaxLaunchEnergy(char.properties);
     const curStamina = pool.getCurrentStamina(char.properties);
-    const minViableBallEnergy = availableEnergy > 0 ? Math.min(50, availableEnergy) : 50;
-    const maxPoolForLaunch = Math.max(0, availableEnergy - minViableBallEnergy);
+    const minViableBallEnergy = pool.infiniteEnergy ? 50 : Math.min(50, availableEnergy);
+    const maxPoolForLaunch = pool.infiniteEnergy ? maxLaunchCap : Math.max(0, availableEnergy - minViableBallEnergy);
     const reservedLaunchEnergy = pool.infiniteEnergy
       ? maxLaunchCap
       : (pool.isExhausted ? 0 : Math.max(0, Math.min(maxLaunchCap, curStamina, maxPoolForLaunch)));
 
-    // Ball size/mass receives whatever pool energy remains after prioritizing throw force
+    // Ball size/mass receives strictly whatever pool energy remains after prioritizing throw force
     const remainingForBall = pool.infiniteEnergy
       ? maxBallCap
-      : (availableEnergy > 0 ? Math.max(minViableBallEnergy, availableEnergy - reservedLaunchEnergy) : maxBallCap);
+      : Math.max(0, availableEnergy - reservedLaunchEnergy);
     const maxBallEnergyBudget = Math.min(maxBallCap, remainingForBall);
     const minBallEnergy = Math.min(baseBallEnergy, maxBallEnergyBudget);
 
@@ -103,9 +112,11 @@ export class VomitCapability {
       ? minBallEnergy + (maxBallEnergyBudget - minBallEnergy) * sizeCharge
       : minBallEnergy;
 
-    const expelledEnergy = availableEnergy > 0
-      ? Math.max(Math.min(50, availableEnergy), Math.min(requestedEnergy, maxBallEnergyBudget))
-      : Math.max(50, requestedEnergy);
+    const expelledEnergy = pool.infiniteEnergy
+      ? Math.max(50, Math.min(requestedEnergy, maxBallEnergyBudget))
+      : (maxBallEnergyBudget >= 50
+        ? Math.max(50, Math.min(requestedEnergy, maxBallEnergyBudget))
+        : 0);
 
     const growthMod = char.energyGrowthModule;
     let globRadius = 0.24;
@@ -150,7 +161,7 @@ export class VomitCapability {
       return null;
     }
     const stats = this.computeProspectiveGlobStats(char);
-    if (!stats || stats.availableEnergy < 50) return null;
+    if (!stats || (!char.energyPool?.infiniteEnergy && stats.availableEnergy < 50)) return null;
 
     let launchMetabolicJ = 0;
     const lv = char.activeTrajectory.launchVel;
@@ -160,12 +171,16 @@ export class VomitCapability {
       launchMetabolicJ = Math.min(stats.affordableLaunchEnergy, (0.5 * stats.globMass * vSq) / eff);
     }
 
+    const totalAnticipatedJ = char.energyPool?.infiniteEnergy
+      ? (stats.expelledEnergy + launchMetabolicJ)
+      : Math.min(stats.availableEnergy, stats.expelledEnergy + launchMetabolicJ);
+
     return {
       id: "anticipated_vomit",
       abilityId: "vomit",
       name: "🤮",
       color: "#65a30d",
-      amount: Math.round(stats.expelledEnergy + launchMetabolicJ),
+      amount: Math.round(totalAnticipatedJ),
       isBurst: true,
       isPositive: false,
       order: 950,
@@ -197,8 +212,10 @@ export class VomitCapability {
     }
 
     const stats = this.computeProspectiveGlobStats(char);
-    if (!stats) {
+    if (!stats || (!char.energyPool?.infiniteEnergy && (stats.availableEnergy < 50 || stats.expelledEnergy < 50))) {
       char.activeTrajectory = null;
+      (char as any).vomitPreviewGlobPos = null;
+      (char as any).vomitPreviewGlobRadius = 0;
       return;
     }
 
@@ -452,7 +469,7 @@ export class VomitCapability {
     const availableEnergy = curEnergy - minFloor;
     const requestedEnergy = mod.getEnergyPerGlob(char.properties);
 
-    if (availableEnergy < 50) {
+    if (!pool.infiniteEnergy && availableEnergy < 50) {
       clearVomitSizeChargeState();
       pool.notifyInsufficientEnergy({
         abilityId: "vomit",
@@ -466,7 +483,7 @@ export class VomitCapability {
 
     const stats = this.computeProspectiveGlobStats(char);
     const expelledEnergy = stats
-      ? Math.min(stats.expelledEnergy, availableEnergy)
+      ? (pool.infiniteEnergy ? stats.expelledEnergy : Math.min(stats.expelledEnergy, availableEnergy))
       : Math.min(requestedEnergy, availableEnergy);
     mod.lastVomitTimestamp = now;
 
