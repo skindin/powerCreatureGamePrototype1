@@ -1303,11 +1303,18 @@ export class Renderer {
             const cursorAimMode = cursor.aimMode ?? ((cChar as any).effectiveAimInputMode === "rawVector" && cursor.isGamepad ? "rawVector" : "cursor");
             if (cursorAimMode === "rawVector") {
               const originEnt = (
-                cChar.telekineticTarget &&
-                cChar.isTelekineticObjectControl &&
+                cChar.grappledTarget &&
                 !cChar.heldObject &&
-                !cChar.grappledTarget
-              ) ? cChar.telekineticTarget : cChar;
+                !isCursorLaserMode &&
+                !cChar.isVomitAiming
+              )
+                ? cChar.grappledTarget
+                : (
+                  cChar.telekineticTarget &&
+                  cChar.isTelekineticObjectControl &&
+                  !cChar.heldObject &&
+                  !cChar.grappledTarget
+                ) ? cChar.telekineticTarget : cChar;
               const hoverScale = (this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both")
                 ? this.viewSettings.visualAltitudeScale : 0;
               const originScreenX = originEnt.position.x * ppu;

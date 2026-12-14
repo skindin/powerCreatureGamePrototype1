@@ -1396,7 +1396,7 @@ export class ModularBlockEvaluator {
           (isThrowSlotAimingNow || char.isPowerThrowCharging || char.isHoldingThrowRelease)
         );
         if (isTkPowerThrowPreEval) {
-          activeModeOverride = throwBlockForPreEval?.powerThrowAimInputModeOverride ?? "rawVector";
+          activeModeOverride = throwBlockForPreEval?.powerThrowAimInputModeOverride ?? "inherit";
         } else if (tkObjOverride !== "inherit") {
           activeModeOverride = tkObjOverride;
         } else if (isTkGunControlPreEval) {
@@ -1458,7 +1458,7 @@ export class ModularBlockEvaluator {
             activeRawPresetSourceBlock = grappleBlockForMode;
           }
         } else if (isPowerThrowStylePreEval) {
-          activeModeOverride = throwBlockForPreEval?.powerThrowAimInputModeOverride ?? "rawVector";
+          activeModeOverride = throwBlockForPreEval?.powerThrowAimInputModeOverride ?? "inherit";
           activeCursorPresetId = throwBlockForPreEval?.powerThrowCursorPresetId;
           activeRawVectorPresetId = throwBlockForPreEval?.powerThrowRawVectorPresetId;
           activeCursorPresetSourceBlock = throwBlockForPreEval;
@@ -1981,13 +1981,22 @@ export class ModularBlockEvaluator {
     // Warped circle-to-viewport raw vector aiming projection for controller Raw Vector Mode
     const rawOrigin = (
       execCtx.gamepadStates &&
-      char.telekineticTarget &&
+      char.grappledTarget &&
       !char.heldObject &&
-      !char.grappledTarget &&
-      (isTkObjectControlNow || isTkGunControlPreEval || isThrowOrShoveActivePreEval)
+      !isLaserAiming &&
+      !isLaserFiring &&
+      !isVomitAiming
     )
-      ? (char.telekineticFrozenPos ?? char.telekineticTarget.position)
-      : char.position;
+      ? char.grappledTarget.position
+      : (
+        execCtx.gamepadStates &&
+        char.telekineticTarget &&
+        !char.heldObject &&
+        !char.grappledTarget &&
+        (isTkObjectControlNow || isTkGunControlPreEval || isThrowOrShoveActivePreEval)
+      )
+        ? (char.telekineticFrozenPos ?? char.telekineticTarget.position)
+        : char.position;
     const rawStickSource = cursorControlBlock?.stick === "leftStick"
       ? ((execCtx.gamepadStates as any)?.leftStick ?? (execCtx.gamepadStates ? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick") : null))
       : ((execCtx.gamepadStates as any)?.rightStick ?? (execCtx.gamepadStates ? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick") : null));

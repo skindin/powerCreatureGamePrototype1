@@ -3158,7 +3158,7 @@ export class ControlsInspector {
                 <input type="number" class="block-throw-power-charge-speed" data-block-id="${b.id}" min="10" max="1000" step="10" value="${Math.round(b.powerThrowChargeSpeed ?? 150)}" ${isPowerChargeMode ? "" : "disabled"} style="width: 64px; font-size: 0.70rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(249, 115, 22, 0.45); border-radius: 3px;" />
               </div>
             </div>
-            ${this.renderControllerAimSettings(b.id, "powerThrowAimInputModeOverride", b.powerThrowAimInputModeOverride ?? "rawVector", "powerThrowCursorPresetId", b.powerThrowCursorPresetId, "powerThrowRawVectorPresetId", b.powerThrowRawVectorPresetId, "Power Throw Aim Mode")}
+            ${this.renderControllerAimSettings(b.id, "powerThrowAimInputModeOverride", b.powerThrowAimInputModeOverride, "powerThrowCursorPresetId", b.powerThrowCursorPresetId, "powerThrowRawVectorPresetId", b.powerThrowRawVectorPresetId, "Power Throw Aim Mode")}
           </div>
         `;
 
@@ -5706,6 +5706,7 @@ export class ControlsInspector {
               }
             }
             ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
@@ -5719,6 +5720,7 @@ export class ControlsInspector {
             block.powerThrowMode = (e.target as HTMLSelectElement).value === "chargeToMax" ? "chargeToMax" : "maxForce";
             if (block.powerThrowChargeSpeed === undefined) block.powerThrowChargeSpeed = 150;
             ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
             this.renderActiveView();
           }
         });
@@ -5733,6 +5735,7 @@ export class ControlsInspector {
             const val = parseFloat((e.target as HTMLInputElement).value);
             block.powerThrowChargeSpeed = isNaN(val) ? 150 : Math.max(10, Math.min(1000, val));
             ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
