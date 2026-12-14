@@ -1296,11 +1296,16 @@ export class Renderer {
             }
           }
 
-          // Draw precision aim reticle if character is not throwing an object (when holding gun, show clean reticle)
-          if (!cChar.activeTrajectory || (isCursorHoldingGun && !isCursorThrowOverride)) {
+          // Draw precision aim reticle if character is not throwing an object (when holding gun, show clean reticle;
+          // when using Cursor Mode with directional Power Throw / Shove, keep the cursor visible since the endpoint is far downrange)
+          const cursorAimMode = cursor.aimMode ?? ((cChar as any).effectiveAimInputMode === "rawVector" && cursor.isGamepad ? "rawVector" : "cursor");
+          const isDirectionalCursorPreview = Boolean(
+            (cChar.activeTrajectory as any)?.isPowerThrow &&
+            cursorAimMode === "cursor"
+          );
+          if (!cChar.activeTrajectory || isDirectionalCursorPreview || (isCursorHoldingGun && !isCursorThrowOverride)) {
             const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
             const reticleColor = isCancelZone ? "#ef4444" : cursor.color;
-            const cursorAimMode = cursor.aimMode ?? ((cChar as any).effectiveAimInputMode === "rawVector" && cursor.isGamepad ? "rawVector" : "cursor");
             if (cursorAimMode === "rawVector") {
               const originEnt = (
                 cChar.grappledTarget &&
