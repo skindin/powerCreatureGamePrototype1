@@ -1,6 +1,6 @@
 {
-  "version": 104,
-  "lastSaved": "2026-12-14T11:00:26.276Z",
+  "version": 105,
+  "lastSaved": "2026-12-14T11:12:20.941Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -19781,8 +19781,7 @@
                 },
                 "consume": {
                   "code": "KeyE",
-                  "requireCleanPress": true,
-                  "mode": "hold"
+                  "requireCleanPress": false
                 },
                 "swapRequiresHolding": false,
                 "triggerPickupWhenEmptyHanded": true,
@@ -19794,10 +19793,10 @@
                   "code": "MouseLeft",
                   "requireCleanPress": false
                 },
-                "consumeMode": "hold",
+                "consumeMode": "toggle",
                 "pickupAndConsume": {
                   "code": "KeyE",
-                  "requireCleanPress": false
+                  "requireCleanPress": true
                 },
                 "pickupAndConsumeWhenEmpty": true
               },
@@ -19838,12 +19837,7 @@
                   "code": "KeyQ",
                   "requireCleanPress": false
                 },
-                "latchThrowOverride": true,
-                "throwStyleToggleTrigger": {
-                  "code": "MouseLeft"
-                },
-                "powerThrowMode": "chargeToMax",
-                "powerThrowChargeSpeed": 150
+                "latchThrowOverride": true
               },
               {
                 "type": "melee",
@@ -19857,30 +19851,52 @@
                 "punchInMovementDirection": false
               },
               {
-                "type": "laser",
-                "id": "block-laser",
-                "name": "Laser Beam",
-                "enabled": true,
-                "aimTrigger": {
-                  "code": "MouseLeft",
-                  "gateButtons": []
-                },
-                "aimMode": "mouseWorldPos",
-                "fireTrigger": {
-                  "code": "MouseLeft",
-                  "autoFireWhenAiming": false
-                },
-                "powerLevel": {
-                  "source": "none",
-                  "sensitivity": 1
-                }
-              },
-              {
                 "type": "facing",
                 "id": "block-facing",
                 "name": "Aim / Heading Facing",
                 "enabled": true,
                 "mode": "fromMovement"
+              },
+              {
+                "type": "vomit",
+                "id": "block-vomit-mxlt6aw7",
+                "name": "Throw Up / Vomit",
+                "enabled": true,
+                "mode": "depositInMouth",
+                "depositTrigger": {
+                  "code": "AltLeft",
+                  "requireCleanPress": false
+                },
+                "chargeTrigger": {
+                  "code": "MouseLeft",
+                  "gateButtons": [],
+                  "requireCleanPress": true
+                },
+                "aimTrigger": {
+                  "code": "AltLeft",
+                  "requireCleanPress": false
+                },
+                "fireTrigger": {
+                  "code": "MouseLeft",
+                  "requireCleanPress": true
+                },
+                "quickTrigger": {
+                  "code": "MouseLeft",
+                  "gateButtons": [
+                    "AltLeft"
+                  ],
+                  "requireCleanPress": true
+                },
+                "arcModulation": {
+                  "source": "mouseDeltaY",
+                  "autoCursorLock": true,
+                  "sensitivity": 0.005
+                },
+                "enableProximityCancel": false,
+                "cancelRadius": 1.5,
+                "chargeBallSize": true,
+                "sizeChargeRate": 20000,
+                "arcStrategy": "horizontalDirection"
               }
             ]
           },
@@ -20280,7 +20296,7 @@
                 },
                 "consume": {
                   "code": "GamepadY",
-                  "requireCleanPress": true
+                  "requireCleanPress": false
                 },
                 "swapRequiresHolding": false,
                 "triggerPickupWhenEmptyHanded": true,
@@ -20289,7 +20305,7 @@
                 },
                 "pickupAndConsume": {
                   "code": "GamepadY",
-                  "requireCleanPress": false
+                  "requireCleanPress": true
                 },
                 "pickupAndConsumeWhenEmpty": true,
                 "consumeMode": "toggle",
@@ -20342,12 +20358,11 @@
                 "rawVectorPresetId": "raw_full_view",
                 "rawVectorReleaseTrigger": "throwButton",
                 "latchThrowOverride": true,
-                "powerThrowMode": "chargeToMax",
-                "powerThrowChargeSpeed": 150,
                 "throwStyleToggleTrigger": {
                   "code": "GamepadRS"
                 },
-                "defaultThrowStyle": "power"
+                "powerThrowMode": "chargeToMax",
+                "powerThrowChargeSpeed": 150
               },
               {
                 "type": "melee",
@@ -20361,32 +20376,57 @@
                 "punchInMovementDirection": true
               },
               {
-                "type": "laser",
-                "id": "block-laser-gp",
-                "name": "Laser Beam",
-                "enabled": true,
-                "aimTrigger": {
-                  "code": "GamepadLT",
-                  "requireCleanPress": false
-                },
-                "aimMode": "mouseWorldPos",
-                "fireTrigger": {
-                  "code": "GamepadRT",
-                  "autoFireWhenAiming": false,
-                  "requireCleanPress": false
-                },
-                "powerLevel": {
-                  "source": "none",
-                  "sensitivity": 1
-                },
-                "rawVectorPresetId": "raw_clamped_close"
-              },
-              {
                 "type": "facing",
                 "id": "block-facing-gp",
                 "name": "Aim / Heading Facing",
                 "enabled": true,
                 "mode": "fromMovement"
+              },
+              {
+                "type": "vomit",
+                "id": "block-vomit-mxlqena9",
+                "name": "Throw Up / Vomit",
+                "enabled": true,
+                "mode": "depositInMouth",
+                "depositTrigger": {
+                  "code": "GamepadLT",
+                  "requireCleanPress": false
+                },
+                "chargeTrigger": {
+                  "code": "GamepadRT",
+                  "gateButtons": [
+                    "GamepadLT"
+                  ],
+                  "requireCleanPress": true
+                },
+                "aimTrigger": {
+                  "code": "GamepadLT",
+                  "requireCleanPress": false
+                },
+                "fireTrigger": {
+                  "code": "GamepadRT",
+                  "requireCleanPress": true
+                },
+                "quickTrigger": {
+                  "code": "GamepadRT",
+                  "gateButtons": [
+                    "GamepadLT"
+                  ],
+                  "requireCleanPress": true
+                },
+                "arcModulation": {
+                  "source": "none",
+                  "autoCursorLock": false,
+                  "sensitivity": 0.005
+                },
+                "enableProximityCancel": false,
+                "cancelRadius": 1.5,
+                "chargeBallSize": true,
+                "sizeChargeRate": 20000,
+                "arcStrategy": "horizontalDirection",
+                "aimInputModeOverride": "inherit",
+                "cursorPresetId": "cursor_precision",
+                "rawVectorPresetId": "raw_clamped_close"
               }
             ],
             "hasCursorBlockMigrated": true
@@ -22620,8 +22660,7 @@
               },
               "consume": {
                 "code": "KeyE",
-                "requireCleanPress": true,
-                "mode": "hold"
+                "requireCleanPress": false
               },
               "swapRequiresHolding": false,
               "triggerPickupWhenEmptyHanded": true,
@@ -22633,10 +22672,10 @@
                 "code": "MouseLeft",
                 "requireCleanPress": false
               },
-              "consumeMode": "hold",
+              "consumeMode": "toggle",
               "pickupAndConsume": {
                 "code": "KeyE",
-                "requireCleanPress": false
+                "requireCleanPress": true
               },
               "pickupAndConsumeWhenEmpty": true
             },
@@ -22677,12 +22716,7 @@
                 "code": "KeyQ",
                 "requireCleanPress": false
               },
-              "latchThrowOverride": true,
-              "throwStyleToggleTrigger": {
-                "code": "MouseLeft"
-              },
-              "powerThrowMode": "chargeToMax",
-              "powerThrowChargeSpeed": 150
+              "latchThrowOverride": true
             },
             {
               "type": "melee",
@@ -22696,30 +22730,52 @@
               "punchInMovementDirection": false
             },
             {
-              "type": "laser",
-              "id": "block-laser",
-              "name": "Laser Beam",
-              "enabled": true,
-              "aimTrigger": {
-                "code": "MouseLeft",
-                "gateButtons": []
-              },
-              "aimMode": "mouseWorldPos",
-              "fireTrigger": {
-                "code": "MouseLeft",
-                "autoFireWhenAiming": false
-              },
-              "powerLevel": {
-                "source": "none",
-                "sensitivity": 1
-              }
-            },
-            {
               "type": "facing",
               "id": "block-facing",
               "name": "Aim / Heading Facing",
               "enabled": true,
               "mode": "fromMovement"
+            },
+            {
+              "type": "vomit",
+              "id": "block-vomit-mxlt6aw7",
+              "name": "Throw Up / Vomit",
+              "enabled": true,
+              "mode": "depositInMouth",
+              "depositTrigger": {
+                "code": "AltLeft",
+                "requireCleanPress": false
+              },
+              "chargeTrigger": {
+                "code": "MouseLeft",
+                "gateButtons": [],
+                "requireCleanPress": true
+              },
+              "aimTrigger": {
+                "code": "AltLeft",
+                "requireCleanPress": false
+              },
+              "fireTrigger": {
+                "code": "MouseLeft",
+                "requireCleanPress": true
+              },
+              "quickTrigger": {
+                "code": "MouseLeft",
+                "gateButtons": [
+                  "AltLeft"
+                ],
+                "requireCleanPress": true
+              },
+              "arcModulation": {
+                "source": "mouseDeltaY",
+                "autoCursorLock": true,
+                "sensitivity": 0.005
+              },
+              "enableProximityCancel": false,
+              "cancelRadius": 1.5,
+              "chargeBallSize": true,
+              "sizeChargeRate": 20000,
+              "arcStrategy": "horizontalDirection"
             }
           ]
         },
@@ -23119,7 +23175,7 @@
               },
               "consume": {
                 "code": "GamepadY",
-                "requireCleanPress": true
+                "requireCleanPress": false
               },
               "swapRequiresHolding": false,
               "triggerPickupWhenEmptyHanded": true,
@@ -23128,7 +23184,7 @@
               },
               "pickupAndConsume": {
                 "code": "GamepadY",
-                "requireCleanPress": false
+                "requireCleanPress": true
               },
               "pickupAndConsumeWhenEmpty": true,
               "consumeMode": "toggle",
@@ -23181,12 +23237,11 @@
               "rawVectorPresetId": "raw_full_view",
               "rawVectorReleaseTrigger": "throwButton",
               "latchThrowOverride": true,
-              "powerThrowMode": "chargeToMax",
-              "powerThrowChargeSpeed": 150,
               "throwStyleToggleTrigger": {
                 "code": "GamepadRS"
               },
-              "defaultThrowStyle": "power"
+              "powerThrowMode": "chargeToMax",
+              "powerThrowChargeSpeed": 150
             },
             {
               "type": "melee",
@@ -23200,32 +23255,57 @@
               "punchInMovementDirection": true
             },
             {
-              "type": "laser",
-              "id": "block-laser-gp",
-              "name": "Laser Beam",
-              "enabled": true,
-              "aimTrigger": {
-                "code": "GamepadLT",
-                "requireCleanPress": false
-              },
-              "aimMode": "mouseWorldPos",
-              "fireTrigger": {
-                "code": "GamepadRT",
-                "autoFireWhenAiming": false,
-                "requireCleanPress": false
-              },
-              "powerLevel": {
-                "source": "none",
-                "sensitivity": 1
-              },
-              "rawVectorPresetId": "raw_clamped_close"
-            },
-            {
               "type": "facing",
               "id": "block-facing-gp",
               "name": "Aim / Heading Facing",
               "enabled": true,
               "mode": "fromMovement"
+            },
+            {
+              "type": "vomit",
+              "id": "block-vomit-mxlqena9",
+              "name": "Throw Up / Vomit",
+              "enabled": true,
+              "mode": "depositInMouth",
+              "depositTrigger": {
+                "code": "GamepadLT",
+                "requireCleanPress": false
+              },
+              "chargeTrigger": {
+                "code": "GamepadRT",
+                "gateButtons": [
+                  "GamepadLT"
+                ],
+                "requireCleanPress": true
+              },
+              "aimTrigger": {
+                "code": "GamepadLT",
+                "requireCleanPress": false
+              },
+              "fireTrigger": {
+                "code": "GamepadRT",
+                "requireCleanPress": true
+              },
+              "quickTrigger": {
+                "code": "GamepadRT",
+                "gateButtons": [
+                  "GamepadLT"
+                ],
+                "requireCleanPress": true
+              },
+              "arcModulation": {
+                "source": "none",
+                "autoCursorLock": false,
+                "sensitivity": 0.005
+              },
+              "enableProximityCancel": false,
+              "cancelRadius": 1.5,
+              "chargeBallSize": true,
+              "sizeChargeRate": 20000,
+              "arcStrategy": "horizontalDirection",
+              "aimInputModeOverride": "inherit",
+              "cursorPresetId": "cursor_precision",
+              "rawVectorPresetId": "raw_clamped_close"
             }
           ],
           "hasCursorBlockMigrated": true

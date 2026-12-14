@@ -69,6 +69,7 @@ import { DevConfigPersistence } from "../DevConfigPersistence.js";
  */
 export class ControlsInspector {
   private static modalChar: Character | null = null;
+  private static modalPrefabId: string | undefined = undefined;
   private static modalPanel: DevPanel | null = null;
   public static popoutWindow: Window | null = null;
   public static isParentReloading: boolean = false;
@@ -117,9 +118,20 @@ export class ControlsInspector {
     }
   }
 
-  private static getTargetPrefabId(char: Character | null | undefined): string | undefined {
+  private static getRawCharPrefabId(char: Character | null | undefined): string | undefined {
     if (!char) return undefined;
     return char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
+  }
+
+  private static getTargetPrefabId(char: Character | null | undefined): string | undefined {
+    if (!char) return undefined;
+    // Pin to the prefab that was originally opened/selected in the Controls Inspector so
+    // switching characters in-game (which mutates baseCharacter.prefabId in place) can NEVER
+    // overwrite the newly selected character's controlSchema with the previously opened schema!
+    if (this.modalPrefabId && char === this.modalChar) {
+      return this.modalPrefabId;
+    }
+    return this.getRawCharPrefabId(char);
   }
 
   private static getEditableSchemaOptions(
@@ -180,7 +192,10 @@ export class ControlsInspector {
     if (!nextChar) return;
 
     this.modalChar = nextChar;
-    const nextSchema = this.getActiveSchema(nextChar);
+    this.modalPrefabId = nextPrefabId;
+    const nextSchema = nextPrefab.controlSchema
+      ? JSON.parse(JSON.stringify(nextPrefab.controlSchema))
+      : this.getActiveSchema(nextChar);
     this.ensureChannels(nextSchema);
     this.workingSchema = JSON.parse(JSON.stringify(nextSchema));
 
@@ -619,23 +634,25 @@ export class ControlsInspector {
 
   public static syncLiveWorkingSchema(): void {
     if (!this.modalChar || !this.workingSchema) return;
-    const schemaCopy = JSON.parse(JSON.stringify(this.workingSchema));
-    this.modalChar.controlSchema = schemaCopy;
     const targetPrefabId = this.getTargetPrefabId(this.modalChar);
+    const liveCharPrefabId = this.getRawCharPrefabId(this.modalChar);
+    if (!targetPrefabId || liveCharPrefabId === targetPrefabId) {
+      this.modalChar.controlSchema = JSON.parse(JSON.stringify(this.workingSchema));
+    }
     if (targetPrefabId) {
       this.modifiedPrefabIds.add(targetPrefabId);
     }
     const prefab = targetPrefabId ? prefabManager.get(targetPrefabId) : undefined;
     if (prefab) {
-      prefab.controlSchema = schemaCopy;
+      prefab.controlSchema = JSON.parse(JSON.stringify(this.workingSchema));
       if (prefab.archetype instanceof Character) {
-        (prefab.archetype as Character).controlSchema = schemaCopy;
+        (prefab.archetype as Character).controlSchema = JSON.parse(JSON.stringify(this.workingSchema));
       }
     }
     if (this.modalPanel && targetPrefabId) {
       for (const ent of this.modalPanel.getActiveCharacters()) {
         if (ent.prefabId === targetPrefabId) {
-          ent.controlSchema = schemaCopy;
+          ent.controlSchema = JSON.parse(JSON.stringify(this.workingSchema));
         }
       }
     }
@@ -746,6 +763,7 @@ export class ControlsInspector {
 
   public static openWindow(panel: DevPanel, char: Character): void {
     this.modalChar = char;
+    this.modalPrefabId = this.getRawCharPrefabId(char);
     this.modalPanel = panel;
     const schema = this.getActiveSchema(char);
     this.ensureChannels(schema);
@@ -931,6 +949,7 @@ export class ControlsInspector {
     if (!wasOpen) return;
 
     this.modalChar = char;
+    this.modalPrefabId = this.getRawCharPrefabId(char);
     this.modalPanel = panel;
     const windowName = this.getWindowName(char);
     let popout: Window | null = null;
@@ -957,13 +976,17 @@ export class ControlsInspector {
 
     if (!this.modalChar && (window as any).character) {
       this.modalChar = (window as any).character;
+      this.modalPrefabId = this.getRawCharPrefabId(this.modalChar);
     }
     if (!this.modalPanel && (window as any).devPanel) {
       this.modalPanel = (window as any).devPanel;
     }
 
     if (this.modalChar) {
-      const schema = this.getActiveSchema(this.modalChar);
+      const pinnedPrefab = this.modalPrefabId ? prefabManager.get(this.modalPrefabId) : undefined;
+      const schema = pinnedPrefab?.controlSchema
+        ? JSON.parse(JSON.stringify(pinnedPrefab.controlSchema))
+        : this.getActiveSchema(this.modalChar);
       this.ensureChannels(schema);
       this.workingSchema = JSON.parse(JSON.stringify(schema));
       this.setupPopoutWindow(popout, this.modalChar);
@@ -1043,6 +1066,7 @@ export class ControlsInspector {
     if (popover) popover.remove();
 
     this.modalChar = null;
+    this.modalPrefabId = undefined;
     this.modalPanel = null;
     this.workingSchema = null;
     this.listeningRuleId = null;
@@ -1136,19 +1160,20 @@ export class ControlsInspector {
     }
 
     try {
+      const pinnedPrefabId = this.getTargetPrefabId(char);
       const flushedParents = ControlBlockInheritance.flushAndStripInheritedBlocks(
         schema,
-        this.getTargetPrefabId(char)
+        pinnedPrefabId
       );
       for (const pid of flushedParents) {
         this.modifiedPrefabIds.add(pid);
         this.syncPrefabSchemaToActiveCharacters(pid);
       }
-      await DevConfigPersistence.saveControlSchema(this.modalPanel, char, schema, this.modifiedPrefabIds);
+      await DevConfigPersistence.saveControlSchema(this.modalPanel, char, schema, this.modifiedPrefabIds, pinnedPrefabId);
       this.modifiedPrefabIds.clear();
-      const targetPrefabId = this.getTargetPrefabId(char);
+      const targetPrefabId = pinnedPrefabId;
       const prefab = targetPrefabId ? prefabManager.get(targetPrefabId) : undefined;
-      const targetDesc = prefab ? `${char.name || "Character"} & ${prefab.name} Prefab` : (char.name || "Character");
+      const targetDesc = prefab ? `${prefab.name} Prefab` : (char.name || "Character");
       this.showToast(`✓ Saved & persisted controls for ${targetDesc} to worldConfig.json!`);
     } catch (err: any) {
       console.error("Failed to save controls:", err);

@@ -630,7 +630,8 @@ export class DevConfigPersistence {
     panel: DevPanel | null,
     char: Character,
     schema: ControlSchema,
-    extraPrefabIds?: Iterable<string>
+    extraPrefabIds?: Iterable<string>,
+    explicitTargetPrefabId?: string
   ): Promise<void> {
     if ((panel as any)?.isOnlineLocked) {
       panel?.showSaveToast("🔒 DevTools save disabled in online mode", true);
@@ -639,11 +640,13 @@ export class DevConfigPersistence {
 
     // 1. Flush any overrides onto inherited parent modules and strip child blocks to inheritance stubs
     const schemaToSave: ControlSchema = JSON.parse(JSON.stringify(schema));
-    const targetPrefabId = char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
+    const targetPrefabId = explicitTargetPrefabId || char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
     const flushedParentIds = ControlBlockInheritance.flushAndStripInheritedBlocks(schemaToSave, targetPrefabId);
 
-    // Assign cleaned schema to live character instance immediately
-    char.controlSchema = JSON.parse(JSON.stringify(schemaToSave));
+    // Assign cleaned schema to live character instance ONLY if it still belongs to targetPrefabId
+    if (!targetPrefabId || char.prefabId === targetPrefabId) {
+      char.controlSchema = JSON.parse(JSON.stringify(schemaToSave));
+    }
 
     const sections: ("prefabs" | "player" | "objects")[] = [];
     const clientVersion = (panel as any)?.currentConfigVersion ?? 1;
