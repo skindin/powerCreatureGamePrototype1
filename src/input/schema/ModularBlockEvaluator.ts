@@ -4623,6 +4623,9 @@ export class ModularBlockEvaluator {
             isGrabHeld = true;
             (char as any)._pendingConsumeAfterGrab = true;
             (char as any)._pendingConsumeTargetId = getNetEntityId(targetInReach) || targetInReach!.id;
+            (char as any)._consumeHoldPressStartTime = now;
+            (char as any)._consumeTempHoldActive = false;
+            (char as any)._consumeHoldCode = pickupAndConsumeSlot.code;
             (char as any)._pickupPressCode = pickupAndConsumeSlot.code;
             (char as any)._throwRequiresFreshPress = true;
             (char as any)._fireRequiresFreshPress = true;
@@ -4786,6 +4789,7 @@ export class ModularBlockEvaluator {
           );
 
           if (isToggleMode) {
+            const CONSUME_HOLD_THRESHOLD_MS = 220;
             const consumeCode = b.consume?.code;
             const isConsumePhysDown = isButtonCodePhysicallyDown(consumeCode);
             const gatesDown = !b.consume?.gateButtons?.length || b.consume.gateButtons.every((g) => tokens.isDown(g));
@@ -4795,20 +4799,34 @@ export class ModularBlockEvaluator {
             const wasConsumeActive = Boolean((char as any)[prevKey]);
             (char as any)[prevKey] = isConsumeActive;
 
+            // Clear stale temporary-hold tracking if eating stopped externally (finished, dropped, thrown, barfed, etc.)
+            if (!(char as any)._isConsumeToggledOn && !(char as any)._pendingConsumeAfterGrab) {
+              (char as any)._consumeHoldPressStartTime = null;
+              (char as any)._consumeTempHoldActive = false;
+              (char as any)._consumeHoldCode = null;
+            }
+
             // Leading-edge press: strictly true ONLY on the exact frame the button transitions from not-pressed to pressed!
             const isConsumeJustPressed = isConsumeActive && !wasConsumeActive;
 
             if (isConsumeJustPressed) {
               let consumedAction = false;
               if ((char as any)._isConsumeToggledOn) {
-                // Pressing again while eating toggles eating OFF
+                // Pressing again while toggle-eating toggles eating OFF
                 (char as any)._isConsumeToggledOn = false;
                 (char as any)._toggledConsumeItemId = null;
+                (char as any)._consumeHoldPressStartTime = null;
+                (char as any)._consumeTempHoldActive = false;
+                (char as any)._consumeHoldCode = null;
                 consumedAction = true;
               } else if (canConsumeHeld && currentHeldItemId) {
-                // Pressing while holding an edible/primary ability item toggles eating ON
+                // Pressing while holding an edible/primary ability item starts eating
+                // (stays toggled on a quick tap, or temporarily switches to hold-to-eat if held past threshold)
                 (char as any)._isConsumeToggledOn = true;
                 (char as any)._toggledConsumeItemId = currentHeldItemId;
+                (char as any)._consumeHoldPressStartTime = now;
+                (char as any)._consumeTempHoldActive = false;
+                (char as any)._consumeHoldCode = consumeCode ?? null;
                 consumedAction = true;
               }
               // Only consume the press token if consume toggled or hand wasn't empty;
@@ -4818,12 +4836,39 @@ export class ModularBlockEvaluator {
               }
             }
 
+            // Temporary hold-to-eat detection while in toggle mode:
+            // Holding the eat button past CONSUME_HOLD_THRESHOLD_MS switches this eat session to hold mode,
+            // stopping automatically on release and returning cleanly to toggle mode for the next press.
+            const holdStart = (char as any)._consumeHoldPressStartTime as number | null | undefined;
+            if ((char as any)._isConsumeToggledOn && typeof holdStart === "number") {
+              const holdCode = ((char as any)._consumeHoldCode as string | null | undefined) || consumeCode;
+              const isHoldBtnDown = holdCode === consumeCode
+                ? isConsumeActive
+                : isButtonCodePhysicallyDown(holdCode);
+              if (isHoldBtnDown) {
+                if (now - holdStart >= CONSUME_HOLD_THRESHOLD_MS) {
+                  (char as any)._consumeTempHoldActive = true;
+                }
+              } else {
+                if ((char as any)._consumeTempHoldActive) {
+                  (char as any)._isConsumeToggledOn = false;
+                  (char as any)._toggledConsumeItemId = null;
+                }
+                (char as any)._consumeHoldPressStartTime = null;
+                (char as any)._consumeTempHoldActive = false;
+                (char as any)._consumeHoldCode = null;
+              }
+            }
+
             if ((char as any)._isConsumeToggledOn) {
               if (currentHeldItemId && currentHeldItemId === (char as any)._toggledConsumeItemId && canConsumeHeld && !isDrop && !isSwap && !isThrow) {
                 isUsingItem = true;
               } else {
                 (char as any)._isConsumeToggledOn = false;
                 (char as any)._toggledConsumeItemId = null;
+                (char as any)._consumeHoldPressStartTime = null;
+                (char as any)._consumeTempHoldActive = false;
+                (char as any)._consumeHoldCode = null;
               }
             }
           } else {
