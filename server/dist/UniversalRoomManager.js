@@ -11063,7 +11063,7 @@ class GrappleCapability {
    * collider footprint, sightline, and cancel reticle as throwing.
    */
   static updateShoveTrajectoryPreview(character, arena2, aimTargetPos) {
-    var _a, _b, _c, _d, _e;
+    var _a, _b, _c, _d, _e, _f, _g;
     const target = character.grappledTarget;
     if (!character.isChargingShove || !target || !aimTargetPos) {
       character.activeTrajectory = null;
@@ -11089,7 +11089,8 @@ class GrappleCapability {
     const targetAimDx = aimTargetPos.x - target.position.x;
     const targetAimDy = aimTargetPos.y - target.position.y;
     const distToTargetAim = Math.hypot(targetAimDx, targetAimDy);
-    const shoveAngle = distToTargetAim > 0.05 ? Math.atan2(targetAimDy, targetAimDx) : distToCharAim > 0.05 ? Math.atan2(charAimDy, charAimDx) : character.shoveAimAngle ?? character.facingAngle ?? 0;
+    const isRawVectorShove = character.effectiveAimInputMode === "rawVector" && character.shoveAimAngle !== void 0;
+    const shoveAngle = isRawVectorShove ? character.shoveAimAngle : distToTargetAim > 0.05 ? Math.atan2(targetAimDy, targetAimDx) : distToCharAim > 0.05 ? Math.atan2(charAimDy, charAimDx) : character.shoveAimAngle ?? character.facingAngle ?? 0;
     character.shoveAimAngle = shoveAngle;
     const now = performance.now();
     const start = character.shoveChargeStartTime ?? now;
@@ -11100,8 +11101,6 @@ class GrappleCapability {
     const fric = (arena2.frictionCoeff || 10.4) * Math.max(0.25, target.dynamicGroundFrictionMod || 1);
     const isRoller = Boolean(target.rollModule && target.rollModule.enabled && !target.isCharacter);
     const decel = isRoller ? Math.max(3.5, fric * 0.38) : Math.max(6, fric);
-    const maxRollDist = Math.min(14, Math.max(0.8, maxKin.shoveSpeed * maxKin.shoveSpeed / (2 * decel)));
-    const curRollDist = Math.min(maxRollDist, Math.max(0.35, curKin.shoveSpeed * curKin.shoveSpeed / (2 * decel)));
     const startX = target.position.x;
     const startY = target.position.y;
     const startZ = Math.max(
@@ -11109,89 +11108,30 @@ class GrappleCapability {
       target.supportingSurfaceHeight ?? 0,
       target.standingWall ? arena2.wallHeight : 0
     );
-    const dirX = Math.cos(shoveAngle);
-    const dirY = Math.sin(shoveAngle);
     const targetRadius = target.colliderRadius ?? 0.35;
-    const traceGroundRay = (distLimit) => {
-      const pts = [
-        { x: startX, y: startY, z: startZ, t: 0, couldClearWall: false, isOverWall: false, collidesWall: false }
-      ];
-      const steps = Math.max(4, Math.ceil(distLimit / 0.08));
-      let lastX = startX;
-      let lastY = startY;
-      for (let i = 1; i <= steps; i++) {
-        const frac = i / steps;
-        const d = frac * distLimit;
-        const px = startX + dirX * d;
-        const py = startY + dirY * d;
-        let hitsWall = false;
-        if (px - targetRadius < 0 || px + targetRadius > arena2.width || py - targetRadius < 0 || py + targetRadius > arena2.height) {
-          hitsWall = true;
-        } else {
-          for (const w of arena2.walls) {
-            if (w.wallHeight <= startZ + 0.05) continue;
-            const closestX = Math.max(w.x, Math.min(px, w.x + w.width));
-            const closestY = Math.max(w.y, Math.min(py, w.y + w.height));
-            if (Math.hypot(px - closestX, py - closestY) < targetRadius * 0.92) {
-              hitsWall = true;
-              break;
-            }
-          }
-        }
-        if (hitsWall) {
-          pts.push({
-            x: lastX,
-            y: lastY,
-            z: startZ,
-            t: frac,
-            couldClearWall: false,
-            isOverWall: false,
-            collidesWall: true
-          });
-          return {
-            points: pts,
-            landPoint: { x: lastX, y: lastY, z: startZ },
-            isBlockedByWall: true
-          };
-        }
-        lastX = px;
-        lastY = py;
-        pts.push({
-          x: px,
-          y: py,
-          z: startZ,
-          t: frac,
-          couldClearWall: false,
-          isOverWall: false,
-          collidesWall: false
-        });
-      }
-      return {
-        points: pts,
-        landPoint: { x: lastX, y: lastY, z: startZ },
-        isBlockedByWall: false
-      };
-    };
-    const curTrace = traceGroundRay(curRollDist);
-    const maxTrace = traceGroundRay(maxRollDist);
-    const traj = {
-      points: curTrace.points,
-      flattestPoints: maxTrace.points,
-      landPoint: curTrace.landPoint,
-      isBlockedByWall: curTrace.isBlockedByWall,
-      isLandingOnWallTop: startZ >= arena2.wallHeight - 0.05,
-      targetSurfaceHeight: startZ,
-      launchPos: { x: startX, y: startY, z: startZ },
-      launchVel: {
-        vx: dirX * curKin.shoveSpeed,
-        vy: dirY * curKin.shoveSpeed,
-        vz: 0
+    const traj = BallisticTrajectorySolver.simulatePowerThrowTrajectoryForParams(
+      {
+        startX,
+        startY,
+        startZ,
+        colliderRadius: targetRadius,
+        maxSpeed: Math.max(0.5, curKin.shoveSpeed),
+        hasGravity: Boolean(target.hasGravity),
+        hasVerticalVelocity: Boolean(target.hasVerticalVelocity),
+        visualShape: target.visualShape
       },
-      flightTime: curRollDist / Math.max(0.1, curKin.shoveSpeed * 0.5),
-      colliderRadius: targetRadius,
-      visualShape: target.visualShape
-    };
-    traj.chargingTowards = "flattest";
+      shoveAngle,
+      arena2,
+      {
+        entities: arena2.entities,
+        ignoreEntities: [character, target],
+        restitution: ((_f = target.bounceModule) == null ? void 0 : _f.enabled) ? target.bounceModule.getBounceMod(target.properties) : 0.15,
+        verticalBounce: ((_g = target.bounceModule) == null ? void 0 : _g.enabled) ? target.bounceModule.verticalBounce : false,
+        groundDecel: decel,
+        powerChargeProgress: chargeProgress,
+        maxPossibleSpeed: Math.max(0.5, maxKin.shoveSpeed)
+      }
+    );
     traj.isGroundShove = true;
     character.activeTrajectory = traj;
   }

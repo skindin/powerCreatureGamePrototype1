@@ -51,8 +51,7 @@ export class HudOverlayPass {
       } else {
         const displayName = resolvePlayerDisplayName(char.name, char.playerNumber || 1, prefabManager);
         const charIcon = resolveCharacterIcon(char, prefabManager);
-        const baseBadge = charIcon ? `${displayName} ${charIcon}` : displayName;
-        badgeText = !isRemote && char.throwStyleMode === "power" ? `${baseBadge} ⚡PWR` : baseBadge;
+        badgeText = charIcon ? `${displayName} ${charIcon}` : displayName;
       }
       ctx.font = isRemote
         ? "bold 9px monospace, 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji'"
