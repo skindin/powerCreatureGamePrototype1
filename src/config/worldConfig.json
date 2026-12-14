@@ -1,6 +1,6 @@
 {
-  "version": 105,
-  "lastSaved": "2026-12-14T11:12:20.941Z",
+  "version": 157,
+  "lastSaved": "2026-12-14T12:02:57.302Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2937,7 +2937,10 @@
             "rawDirectionWhileWalking": false,
             "stickCursorInFront": false,
             "cursorMaxDistance": 4,
-            "lockCursorDistanceToMax": true
+            "lockCursorDistanceToMax": true,
+            "legendVisibility": {
+              "analogStick": true
+            }
           },
           {
             "type": "cursor",
@@ -2965,7 +2968,7 @@
             "showBoostCircle": true,
             "defaultAimMode": "rawVector",
             "modeToggleTrigger": {
-              "code": "GamepadDpadLeft",
+              "code": "GamepadRS",
               "requireCleanPress": true
             },
             "cursorPresets": [
@@ -3059,7 +3062,7 @@
             },
             "consume": {
               "code": "GamepadY",
-              "requireCleanPress": true
+              "requireCleanPress": false
             },
             "swapRequiresHolding": false,
             "triggerPickupWhenEmptyHanded": true,
@@ -3076,7 +3079,8 @@
               "code": "GamepadRT"
             },
             "rawVectorPresetId": "raw_clamped_close",
-            "gunRawVectorPresetId": "raw_clamped_close"
+            "gunRawVectorPresetId": "raw_clamped_close",
+            "aimInputModeOverride": "inherit"
           },
           {
             "type": "throw",
@@ -3124,8 +3128,9 @@
             "powerThrowMode": "chargeToMax",
             "powerThrowChargeSpeed": 150,
             "throwStyleToggleTrigger": {
-              "code": "GamepadRS"
-            }
+              "code": "GamepadDpadLeft"
+            },
+            "defaultThrowStyle": "power"
           },
           {
             "type": "melee",
@@ -6453,7 +6458,10 @@
                 "rawDirectionWhileWalking": false,
                 "stickCursorInFront": false,
                 "cursorMaxDistance": 4,
-                "lockCursorDistanceToMax": true
+                "lockCursorDistanceToMax": true,
+                "legendVisibility": {
+                  "analogStick": true
+                }
               },
               {
                 "type": "cursor",
@@ -6481,7 +6489,7 @@
                 "showBoostCircle": true,
                 "defaultAimMode": "rawVector",
                 "modeToggleTrigger": {
-                  "code": "GamepadDpadLeft",
+                  "code": "GamepadRS",
                   "requireCleanPress": true
                 },
                 "cursorPresets": [
@@ -6575,7 +6583,7 @@
                 },
                 "consume": {
                   "code": "GamepadY",
-                  "requireCleanPress": true
+                  "requireCleanPress": false
                 },
                 "swapRequiresHolding": false,
                 "triggerPickupWhenEmptyHanded": true,
@@ -6592,7 +6600,8 @@
                   "code": "GamepadRT"
                 },
                 "rawVectorPresetId": "raw_clamped_close",
-                "gunRawVectorPresetId": "raw_clamped_close"
+                "gunRawVectorPresetId": "raw_clamped_close",
+                "aimInputModeOverride": "inherit"
               },
               {
                 "type": "throw",
@@ -6640,8 +6649,9 @@
                 "powerThrowMode": "chargeToMax",
                 "powerThrowChargeSpeed": 150,
                 "throwStyleToggleTrigger": {
-                  "code": "GamepadRS"
-                }
+                  "code": "GamepadDpadLeft"
+                },
+                "defaultThrowStyle": "power"
               },
               {
                 "type": "melee",
@@ -9136,7 +9146,10 @@
               "rawDirectionWhileWalking": false,
               "stickCursorInFront": false,
               "cursorMaxDistance": 4,
-              "lockCursorDistanceToMax": true
+              "lockCursorDistanceToMax": true,
+              "legendVisibility": {
+                "analogStick": true
+              }
             },
             {
               "type": "cursor",
@@ -9164,7 +9177,7 @@
               "showBoostCircle": true,
               "defaultAimMode": "rawVector",
               "modeToggleTrigger": {
-                "code": "GamepadDpadLeft",
+                "code": "GamepadRS",
                 "requireCleanPress": true
               },
               "cursorPresets": [
@@ -9258,7 +9271,7 @@
               },
               "consume": {
                 "code": "GamepadY",
-                "requireCleanPress": true
+                "requireCleanPress": false
               },
               "swapRequiresHolding": false,
               "triggerPickupWhenEmptyHanded": true,
@@ -9275,7 +9288,8 @@
                 "code": "GamepadRT"
               },
               "rawVectorPresetId": "raw_clamped_close",
-              "gunRawVectorPresetId": "raw_clamped_close"
+              "gunRawVectorPresetId": "raw_clamped_close",
+              "aimInputModeOverride": "inherit"
             },
             {
               "type": "throw",
@@ -9323,8 +9337,9 @@
               "powerThrowMode": "chargeToMax",
               "powerThrowChargeSpeed": 150,
               "throwStyleToggleTrigger": {
-                "code": "GamepadRS"
-              }
+                "code": "GamepadDpadLeft"
+              },
+              "defaultThrowStyle": "power"
             },
             {
               "type": "melee",
@@ -20202,7 +20217,7 @@
                 "showBoostCircle": true,
                 "defaultAimMode": "rawVector",
                 "modeToggleTrigger": {
-                  "code": "GamepadDpadLeft",
+                  "code": "GamepadRS",
                   "requireCleanPress": true
                 },
                 "cursorPresets": [
@@ -20296,7 +20311,7 @@
                 },
                 "consume": {
                   "code": "GamepadY",
-                  "requireCleanPress": false
+                  "requireCleanPress": true
                 },
                 "swapRequiresHolding": false,
                 "triggerPickupWhenEmptyHanded": true,
@@ -20305,7 +20320,7 @@
                 },
                 "pickupAndConsume": {
                   "code": "GamepadY",
-                  "requireCleanPress": true
+                  "requireCleanPress": false
                 },
                 "pickupAndConsumeWhenEmpty": true,
                 "consumeMode": "toggle",
@@ -20359,10 +20374,11 @@
                 "rawVectorReleaseTrigger": "throwButton",
                 "latchThrowOverride": true,
                 "throwStyleToggleTrigger": {
-                  "code": "GamepadRS"
+                  "code": "GamepadDpadLeft"
                 },
                 "powerThrowMode": "chargeToMax",
-                "powerThrowChargeSpeed": 150
+                "powerThrowChargeSpeed": 150,
+                "defaultThrowStyle": "power"
               },
               {
                 "type": "melee",
@@ -20422,7 +20438,7 @@
                 "enableProximityCancel": false,
                 "cancelRadius": 1.5,
                 "chargeBallSize": true,
-                "sizeChargeRate": 20000,
+                "sizeChargeRate": 10000,
                 "arcStrategy": "horizontalDirection",
                 "aimInputModeOverride": "inherit",
                 "cursorPresetId": "cursor_precision",
@@ -20851,8 +20867,8 @@
           "regenStaminaWhileUsingEnergy": true,
           "recoveryThresholdRatio": 0.2,
           "energyPoolCapacity": 42000,
-          "currentStamina": 11000,
-          "currentEnergy": 12133,
+          "currentStamina": 6151.335995474538,
+          "currentEnergy": 12133.333333333332,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
           "debugAutoRefillOnEmpty": false
@@ -21071,8 +21087,8 @@
         "vomitModule": {
           "enabled": true,
           "energyPerGlob": 1200,
-          "maxBallEnergy": 10000,
-          "maxBallRadius": 0.55,
+          "maxBallEnergy": 4000,
+          "maxBallRadius": 0.5,
           "maxLaunchEnergy": 2000,
           "minRemainingEnergyFloor": 500,
           "launchSpeed": 11,
@@ -23081,7 +23097,7 @@
               "showBoostCircle": true,
               "defaultAimMode": "rawVector",
               "modeToggleTrigger": {
-                "code": "GamepadDpadLeft",
+                "code": "GamepadRS",
                 "requireCleanPress": true
               },
               "cursorPresets": [
@@ -23175,7 +23191,7 @@
               },
               "consume": {
                 "code": "GamepadY",
-                "requireCleanPress": false
+                "requireCleanPress": true
               },
               "swapRequiresHolding": false,
               "triggerPickupWhenEmptyHanded": true,
@@ -23184,7 +23200,7 @@
               },
               "pickupAndConsume": {
                 "code": "GamepadY",
-                "requireCleanPress": true
+                "requireCleanPress": false
               },
               "pickupAndConsumeWhenEmpty": true,
               "consumeMode": "toggle",
@@ -23238,10 +23254,11 @@
               "rawVectorReleaseTrigger": "throwButton",
               "latchThrowOverride": true,
               "throwStyleToggleTrigger": {
-                "code": "GamepadRS"
+                "code": "GamepadDpadLeft"
               },
               "powerThrowMode": "chargeToMax",
-              "powerThrowChargeSpeed": 150
+              "powerThrowChargeSpeed": 150,
+              "defaultThrowStyle": "power"
             },
             {
               "type": "melee",
@@ -23301,7 +23318,7 @@
               "enableProximityCancel": false,
               "cancelRadius": 1.5,
               "chargeBallSize": true,
-              "sizeChargeRate": 20000,
+              "sizeChargeRate": 10000,
               "arcStrategy": "horizontalDirection",
               "aimInputModeOverride": "inherit",
               "cursorPresetId": "cursor_precision",
