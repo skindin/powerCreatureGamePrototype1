@@ -435,6 +435,7 @@ export interface SerializedCharacterConfig {
     maxFlightAltitude?: number;
     groundAnchorRange?: number;
     stability?: number;
+    minEnergy?: number;
     consumesEnergy?: boolean;
     allowPartialPower?: boolean;
   } | null;
@@ -448,6 +449,7 @@ export interface SerializedCharacterConfig {
     holdHoverHeight?: number;
     groundAnchorRange?: number;
     stability?: number;
+    minEnergy?: number;
     consumesEnergy?: boolean;
     allowPartialPower?: boolean;
   } | null;
@@ -938,6 +940,7 @@ function serializeCharacterCore(char: Character): SerializedCharacterConfig {
       maxFlightAltitude: char.flightModule.getMaxFlightAltitude(char.properties),
       groundAnchorRange: char.flightModule.getGroundAnchorRange(char.properties),
       stability: char.flightModule.getStability(char.properties),
+      minEnergy: char.flightModule.getMinEnergy(char.properties),
       consumesEnergy: char.flightModule.consumesEnergy,
       allowPartialPower: char.flightModule.allowPartialPower,
     };
@@ -955,6 +958,7 @@ function serializeCharacterCore(char: Character): SerializedCharacterConfig {
       holdHoverHeight: char.telekinesisModule.getHoldHoverHeight(char.properties),
       groundAnchorRange: char.telekinesisModule.getGroundAnchorRange(char.properties),
       stability: char.telekinesisModule.getStability(char.properties),
+      minEnergy: char.telekinesisModule.getMinEnergy(char.properties),
       consumesEnergy: char.telekinesisModule.consumesEnergy,
       allowPartialPower: char.telekinesisModule.allowPartialPower,
     };
@@ -1712,6 +1716,7 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
       if (config.flightModule.maxFlightAltitude !== undefined) char.flightModule.maxFlightAltitudeProp.set(config.flightModule.maxFlightAltitude, char.properties);
       if (config.flightModule.groundAnchorRange !== undefined) char.flightModule.groundAnchorRangeProp.set(config.flightModule.groundAnchorRange, char.properties);
       if (config.flightModule.stability !== undefined) char.flightModule.stabilityProp.set(config.flightModule.stability, char.properties);
+      if (config.flightModule.minEnergy !== undefined) char.flightModule.minEnergyProp.set(config.flightModule.minEnergy, char.properties);
       if (config.flightModule.consumesEnergy !== undefined) char.flightModule.consumesEnergy = config.flightModule.consumesEnergy;
       if (config.flightModule.allowPartialPower !== undefined) char.flightModule.allowPartialPower = config.flightModule.allowPartialPower;
     }
@@ -1733,6 +1738,7 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
       if (config.telekinesisModule.holdHoverHeight !== undefined) char.telekinesisModule.holdHoverHeightProp.set(config.telekinesisModule.holdHoverHeight, char.properties);
       if (config.telekinesisModule.groundAnchorRange !== undefined) char.telekinesisModule.groundAnchorRangeProp.set(config.telekinesisModule.groundAnchorRange, char.properties);
       if (config.telekinesisModule.stability !== undefined) char.telekinesisModule.stabilityProp.set(config.telekinesisModule.stability, char.properties);
+      if (config.telekinesisModule.minEnergy !== undefined) char.telekinesisModule.minEnergyProp.set(config.telekinesisModule.minEnergy, char.properties);
       if (config.telekinesisModule.consumesEnergy !== undefined) char.telekinesisModule.consumesEnergy = config.telekinesisModule.consumesEnergy;
       if (config.telekinesisModule.allowPartialPower !== undefined) char.telekinesisModule.allowPartialPower = config.telekinesisModule.allowPartialPower;
     }

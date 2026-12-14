@@ -501,6 +501,7 @@ export class LocomotionModulesInspector {
       attachFlightSocket("#prop-socket-flight-max-alt", fm.maxFlightAltitudeProp, "Max Flight Altitude (u)", 0.5);
       attachFlightSocket("#prop-socket-flight-anchor-range", fm.groundAnchorRangeProp, "Ground Anchor Range (u)", 0.5);
       attachFlightSocket("#prop-socket-flight-stability", fm.stabilityProp, "Telekinetic Stability (0-1)", 0.05);
+      attachFlightSocket("#prop-socket-flight-min-energy", fm.minEnergyProp, "Min Energy Cutoff (J)", 50.0);
 
       const checkFlightEnergy = container.querySelector("#check-flight-consumes-energy") as HTMLInputElement | null;
       checkFlightEnergy?.addEventListener("change", () => {

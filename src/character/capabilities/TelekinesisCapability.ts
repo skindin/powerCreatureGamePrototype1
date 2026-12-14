@@ -44,6 +44,17 @@ export class TelekinesisCapability {
     return Math.max(0, highest);
   }
 
+  public static isBelowMinEnergy(char: Character): boolean {
+    const mod = char.telekinesisModule;
+    if (!mod || !mod.consumesEnergy || !char.energyPool || !char.energyPool.enabled || char.energyPool.infiniteEnergy) {
+      return false;
+    }
+    const reg = char.properties;
+    const minE = mod.getMinEnergy(reg);
+    if (minE <= 0) return false;
+    return char.energyPool.getCurrentEnergy(reg) <= minE;
+  }
+
   public static canUseTelekinesis(char: Character): boolean {
     return Boolean(char.telekinesisModule && char.telekinesisModule.enabled);
   }
@@ -130,10 +141,12 @@ export class TelekinesisCapability {
     mod.waveRamp = 0;
     mod.isGroundedHold = false;
     mod.groundedLiftAccum = 0;
-    mod.targetHoldZ = Math.max(
-      (target.supportingSurfaceHeight ?? 0) + mod.getHoldHoverHeight(char.properties),
-      target.position.z
-    );
+    mod.targetHoldZ = TelekinesisCapability.isBelowMinEnergy(char)
+      ? null
+      : Math.max(
+          (target.supportingSurfaceHeight ?? 0) + mod.getHoldHoverHeight(char.properties),
+          target.position.z
+        );
 
     char.telekineticTarget = target;
     (target as any).telekinesedBy = char;
@@ -287,7 +300,7 @@ export class TelekinesisCapability {
         }
         speedScale = 1.0;
       } else {
-        if (char.energyPool.isExhausted || requestedJoules <= 0) {
+        if (TelekinesisCapability.isBelowMinEnergy(char) || char.energyPool.isExhausted || requestedJoules <= 0) {
           char.energyPool.notifyInsufficientEnergy({
             abilityId: "telekinesis",
             demandedAmount: demandedJoules,
@@ -376,6 +389,9 @@ export class TelekinesisCapability {
     if (!target || !mod || !mod.enabled || !mod.consumesEnergy || !char.energyPool || !char.energyPool.enabled) {
       return Boolean(target && mod && mod.enabled);
     }
+    if (TelekinesisCapability.isBelowMinEnergy(char)) {
+      return true;
+    }
 
     const plan = TelekinesisCapability.computePlan(char, target, aimTargetPos, dt, arena);
     if (!plan) return false;
@@ -458,6 +474,28 @@ export class TelekinesisCapability {
       return;
     }
 
+    // Emergency-stop minimum energy cutoff: keep the item attached so the character can still
+    // interact with it (eat consumables, aim/shoot guns), but shut off all levitation & movement (0 W).
+    if (TelekinesisCapability.isBelowMinEnergy(char)) {
+      if (mod.appliedWaveVx !== 0 || mod.appliedWaveVy !== 0 || mod.appliedWaveVz !== 0) {
+        target.velocity.x -= mod.appliedWaveVx;
+        target.velocity.y -= mod.appliedWaveVy;
+        if (target.hasVerticalVelocity) {
+          target.verticalVelocity -= mod.appliedWaveVz;
+        }
+      }
+      mod.appliedWaveVx = 0;
+      mod.appliedWaveVy = 0;
+      mod.appliedWaveVz = 0;
+      mod.appliedWaveOffsetX = 0;
+      mod.appliedWaveOffsetY = 0;
+      mod.appliedWaveOffsetZ = 0;
+      mod.waveRamp = 0;
+      mod.oscillationPhase = 0;
+      mod.targetHoldZ = null;
+      return;
+    }
+
     target.wakeUp();
     target.isInFlight = false;
     target.knockbackUntilTime = 0;
@@ -494,6 +532,25 @@ export class TelekinesisCapability {
             char.energyPool.getCurrentStamina(reg) <= 0.0001)
         ) {
           TelekinesisCapability.releaseTarget(char);
+          return;
+        }
+        if (TelekinesisCapability.isBelowMinEnergy(char)) {
+          if (mod.appliedWaveVx !== 0 || mod.appliedWaveVy !== 0 || mod.appliedWaveVz !== 0) {
+            target.velocity.x -= mod.appliedWaveVx;
+            target.velocity.y -= mod.appliedWaveVy;
+            if (target.hasVerticalVelocity) {
+              target.verticalVelocity -= mod.appliedWaveVz;
+            }
+          }
+          mod.appliedWaveVx = 0;
+          mod.appliedWaveVy = 0;
+          mod.appliedWaveVz = 0;
+          mod.appliedWaveOffsetX = 0;
+          mod.appliedWaveOffsetY = 0;
+          mod.appliedWaveOffsetZ = 0;
+          mod.waveRamp = 0;
+          mod.oscillationPhase = 0;
+          mod.targetHoldZ = null;
           return;
         }
         budgetWatts = char.energyPool.infiniteEnergy

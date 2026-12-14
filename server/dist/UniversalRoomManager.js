@@ -7080,7 +7080,7 @@ class ThrowCapability {
     if (char.isVomitAiming) {
       return;
     }
-    if (char.telekineticTarget && char.isTelekineticObjectControl && ((_a = char.telekinesisModule) == null ? void 0 : _a.enabled)) {
+    if (char.telekineticTarget && char.isTelekineticObjectControl && ((_a = char.telekinesisModule) == null ? void 0 : _a.enabled) && !char.telekinesisModule.isBelowMinEnergy(char)) {
       const tkObj = char.telekineticTarget;
       const isTkGun = Boolean(tkObj.gunModule && tkObj.gunModule.enabled);
       const isTkThrowOverride = isTkGun && Boolean(
@@ -10736,8 +10736,21 @@ class GrappleCapability {
   }
 }
 class FlightCapability {
+  static isBelowMinEnergy(char) {
+    const mod = char.flightModule;
+    if (!mod || !mod.consumesEnergy || !char.energyPool || !char.energyPool.enabled || char.energyPool.infiniteEnergy) {
+      return false;
+    }
+    const reg = char.properties;
+    const minE = mod.getMinEnergy(reg);
+    if (minE <= 0) return false;
+    return char.energyPool.getCurrentEnergy(reg) <= minE;
+  }
   static canFly(char) {
     if (Boolean(char.telekinesedBy)) {
+      return false;
+    }
+    if (FlightCapability.isBelowMinEnergy(char)) {
       return false;
     }
     return Boolean(char.flightModule && char.flightModule.enabled && char.hasVerticalPosition);
@@ -10972,7 +10985,9 @@ class FlightCapability {
     }
     mod.appliedWaveVx = 0;
     mod.appliedWaveVy = 0;
-    if (checksEnergy && char.energyPool && (char.energyPool.isExhausted || char.energyPool.getCurrentEnergy(reg) <= 1e-4 || char.energyPool.getCurrentStamina(reg) <= 1e-4)) {
+    if (checksEnergy && char.energyPool && (char.energyPool.isExhausted || char.energyPool.getCurrentEnergy(reg) <= 1e-4 || char.energyPool.getCurrentStamina(reg) <= 1e-4 || FlightCapability.isBelowMinEnergy(char))) {
+      mod.appliedWaveOffsetZ = 0;
+      mod.oscillationPhase = 0;
       if (plan.isFlyingActive && plan.rawDemandedWatts > 0.01) {
         char.energyPool.notifyInsufficientEnergy({
           abilityId: "flight",
@@ -10999,7 +11014,9 @@ class FlightCapability {
             "flight",
             mod.allowPartialPower
           );
-          if (grantedWatts <= 1e-4 || char.energyPool.isExhausted || char.energyPool.getCurrentEnergy(reg) <= 1e-4 || char.energyPool.getCurrentStamina(reg) <= 1e-4) {
+          if (grantedWatts <= 1e-4 || char.energyPool.isExhausted || char.energyPool.getCurrentEnergy(reg) <= 1e-4 || char.energyPool.getCurrentStamina(reg) <= 1e-4 || FlightCapability.isBelowMinEnergy(char)) {
+            mod.appliedWaveOffsetZ = 0;
+            mod.oscillationPhase = 0;
             return;
           }
           budgetWatts = grantedWatts;
@@ -11103,6 +11120,16 @@ class TelekinesisCapability {
     }
     return Math.max(0, highest);
   }
+  static isBelowMinEnergy(char) {
+    const mod = char.telekinesisModule;
+    if (!mod || !mod.consumesEnergy || !char.energyPool || !char.energyPool.enabled || char.energyPool.infiniteEnergy) {
+      return false;
+    }
+    const reg = char.properties;
+    const minE = mod.getMinEnergy(reg);
+    if (minE <= 0) return false;
+    return char.energyPool.getCurrentEnergy(reg) <= minE;
+  }
   static canUseTelekinesis(char) {
     return Boolean(char.telekinesisModule && char.telekinesisModule.enabled);
   }
@@ -11166,7 +11193,7 @@ class TelekinesisCapability {
     mod.waveRamp = 0;
     mod.isGroundedHold = false;
     mod.groundedLiftAccum = 0;
-    mod.targetHoldZ = Math.max(
+    mod.targetHoldZ = TelekinesisCapability.isBelowMinEnergy(char) ? null : Math.max(
       (target.supportingSurfaceHeight ?? 0) + mod.getHoldHoverHeight(char.properties),
       target.position.z
     );
@@ -11283,7 +11310,7 @@ class TelekinesisCapability {
         }
         speedScale = 1;
       } else {
-        if (char.energyPool.isExhausted || requestedJoules <= 0) {
+        if (TelekinesisCapability.isBelowMinEnergy(char) || char.energyPool.isExhausted || requestedJoules <= 0) {
           char.energyPool.notifyInsufficientEnergy({
             abilityId: "telekinesis",
             demandedAmount: demandedJoules,
@@ -11360,6 +11387,9 @@ class TelekinesisCapability {
     if (!target || !mod || !mod.enabled || !mod.consumesEnergy || !char.energyPool || !char.energyPool.enabled) {
       return Boolean(target && mod && mod.enabled);
     }
+    if (TelekinesisCapability.isBelowMinEnergy(char)) {
+      return true;
+    }
     const plan = TelekinesisCapability.computePlan(char, target, aimTargetPos, dt, arena2);
     if (!plan) return false;
     if (plan.rawDemandedWatts > 0.01) {
@@ -11418,6 +11448,25 @@ class TelekinesisCapability {
       TelekinesisCapability.releaseTarget(char);
       return;
     }
+    if (TelekinesisCapability.isBelowMinEnergy(char)) {
+      if (mod.appliedWaveVx !== 0 || mod.appliedWaveVy !== 0 || mod.appliedWaveVz !== 0) {
+        target.velocity.x -= mod.appliedWaveVx;
+        target.velocity.y -= mod.appliedWaveVy;
+        if (target.hasVerticalVelocity) {
+          target.verticalVelocity -= mod.appliedWaveVz;
+        }
+      }
+      mod.appliedWaveVx = 0;
+      mod.appliedWaveVy = 0;
+      mod.appliedWaveVz = 0;
+      mod.appliedWaveOffsetX = 0;
+      mod.appliedWaveOffsetY = 0;
+      mod.appliedWaveOffsetZ = 0;
+      mod.waveRamp = 0;
+      mod.oscillationPhase = 0;
+      mod.targetHoldZ = null;
+      return;
+    }
     target.wakeUp();
     target.isInFlight = false;
     target.knockbackUntilTime = 0;
@@ -11444,6 +11493,25 @@ class TelekinesisCapability {
         );
         if (!char.energyPool.infiniteEnergy && (grantedWatts <= 1e-4 || char.energyPool.isExhausted || char.energyPool.getCurrentEnergy(reg) <= 1e-4 || char.energyPool.getCurrentStamina(reg) <= 1e-4)) {
           TelekinesisCapability.releaseTarget(char);
+          return;
+        }
+        if (TelekinesisCapability.isBelowMinEnergy(char)) {
+          if (mod.appliedWaveVx !== 0 || mod.appliedWaveVy !== 0 || mod.appliedWaveVz !== 0) {
+            target.velocity.x -= mod.appliedWaveVx;
+            target.velocity.y -= mod.appliedWaveVy;
+            if (target.hasVerticalVelocity) {
+              target.verticalVelocity -= mod.appliedWaveVz;
+            }
+          }
+          mod.appliedWaveVx = 0;
+          mod.appliedWaveVy = 0;
+          mod.appliedWaveVz = 0;
+          mod.appliedWaveOffsetX = 0;
+          mod.appliedWaveOffsetY = 0;
+          mod.appliedWaveOffsetZ = 0;
+          mod.waveRamp = 0;
+          mod.oscillationPhase = 0;
+          mod.targetHoldZ = null;
           return;
         }
         budgetWatts = char.energyPool.infiniteEnergy ? cap > 0 ? Math.min(plan.rawDemandedWatts, cap) : plan.rawDemandedWatts : grantedWatts;
@@ -13086,10 +13154,15 @@ class Character extends GameObject {
     if (canFly) {
       FlightCapability.actuate(this, movementInput, flightVertIntent, dt, arena2);
     } else if (this.flightModule) {
+      if (this.flightModule.appliedWaveVz !== 0) {
+        this.verticalVelocity -= this.flightModule.appliedWaveVz;
+      }
       this.flightModule.isActivelyFlying = false;
       this.flightModule.appliedWaveVx = 0;
       this.flightModule.appliedWaveVy = 0;
       this.flightModule.appliedWaveVz = 0;
+      this.flightModule.appliedWaveOffsetZ = 0;
+      this.flightModule.oscillationPhase = 0;
     }
     const canJump = !canFly && JumpCapability.canJump(this);
     if (isClimbInput && !this.isClimbing && canJump) {
@@ -16536,6 +16609,8 @@ class FlightModule {
      * < 1.0 = introduces smooth multi-frequency harmonic oscillation proportional to (1 - stability).
      */
     __publicField(this, "stabilityProp");
+    /** Emergency-stop minimum energy reserve (Joules). At or below this level, flight shuts off to preserve remaining energy. */
+    __publicField(this, "minEnergyProp");
     /** Whether active momentum creation and hovering consume energy from EnergyPool */
     __publicField(this, "consumesEnergy", true);
     /**
@@ -16559,6 +16634,7 @@ class FlightModule {
     this.maxFlightAltitudeProp = new DynamicProperty((options == null ? void 0 : options.maxFlightAltitude) ?? 4.5);
     this.groundAnchorRangeProp = new DynamicProperty((options == null ? void 0 : options.groundAnchorRange) ?? 5);
     this.stabilityProp = new DynamicProperty((options == null ? void 0 : options.stability) ?? 0.85);
+    this.minEnergyProp = new DynamicProperty(Math.max(0, (options == null ? void 0 : options.minEnergy) ?? 0));
     this.consumesEnergy = (options == null ? void 0 : options.consumesEnergy) ?? true;
     this.allowPartialPower = (options == null ? void 0 : options.allowPartialPower) ?? true;
     if ((options == null ? void 0 : options.enabled) !== void 0) this.enabled = options.enabled;
@@ -16571,6 +16647,7 @@ class FlightModule {
     registry.add("flightMaxAltitude", this.maxFlightAltitudeProp.literalValue);
     registry.add("flightGroundAnchorRange", this.groundAnchorRangeProp.literalValue);
     registry.add("flightStability", this.stabilityProp.literalValue);
+    registry.add("flightMinEnergy", this.minEnergyProp.literalValue);
   }
   get maxPower() {
     return this.maxPowerProp.literalValue;
@@ -16635,6 +16712,15 @@ class FlightModule {
   getStability(registry) {
     return Math.max(0, Math.min(1, this.stabilityProp.get(registry)));
   }
+  get minEnergy() {
+    return this.minEnergyProp.literalValue;
+  }
+  set minEnergy(val) {
+    this.minEnergyProp.literalValue = Math.max(0, val);
+  }
+  getMinEnergy(registry) {
+    return Math.max(0, this.minEnergyProp.get(registry));
+  }
 }
 class TelekinesisModule {
   constructor(options) {
@@ -16657,6 +16743,8 @@ class TelekinesisModule {
      * < 1.0 = introduces smooth multi-frequency harmonic oscillation to the target hold point.
      */
     __publicField(this, "stabilityProp");
+    /** Emergency-stop minimum energy reserve (Joules). At or below this level, telekinetic levitation/movement/throws shut off while item interaction (eating/shooting) stays available. */
+    __publicField(this, "minEnergyProp");
     /** Whether telekinetic levitation and acceleration consume energy from EnergyPool */
     __publicField(this, "consumesEnergy", true);
     /** Whether telekinesis still operates at scaled force when power-capped or energy is low */
@@ -16684,6 +16772,7 @@ class TelekinesisModule {
     this.holdHoverHeightProp = new DynamicProperty((options == null ? void 0 : options.holdHoverHeight) ?? 0.65);
     this.groundAnchorRangeProp = new DynamicProperty((options == null ? void 0 : options.groundAnchorRange) ?? 5);
     this.stabilityProp = new DynamicProperty((options == null ? void 0 : options.stability) ?? 0.85);
+    this.minEnergyProp = new DynamicProperty(Math.max(0, (options == null ? void 0 : options.minEnergy) ?? 0));
     this.consumesEnergy = (options == null ? void 0 : options.consumesEnergy) ?? true;
     this.allowPartialPower = (options == null ? void 0 : options.allowPartialPower) ?? true;
     if ((options == null ? void 0 : options.enabled) !== void 0) this.enabled = options.enabled;
@@ -16695,6 +16784,7 @@ class TelekinesisModule {
     registry.add("telekinesisHoverHeight", this.holdHoverHeightProp.literalValue);
     registry.add("telekinesisGroundAnchorRange", this.groundAnchorRangeProp.literalValue);
     registry.add("telekinesisStability", this.stabilityProp.literalValue);
+    registry.add("telekinesisMinEnergy", this.minEnergyProp.literalValue);
   }
   get maxPower() {
     return this.maxPowerProp.literalValue;
@@ -16749,6 +16839,24 @@ class TelekinesisModule {
   }
   getStability(registry) {
     return Math.max(0, Math.min(1, this.stabilityProp.get(registry)));
+  }
+  get minEnergy() {
+    return this.minEnergyProp.literalValue;
+  }
+  set minEnergy(val) {
+    this.minEnergyProp.literalValue = Math.max(0, val);
+  }
+  getMinEnergy(registry) {
+    return Math.max(0, this.minEnergyProp.get(registry));
+  }
+  isBelowMinEnergy(character) {
+    if (!this.consumesEnergy || !character.energyPool || !character.energyPool.enabled || character.energyPool.infiniteEnergy) {
+      return false;
+    }
+    const reg = character.properties;
+    const minE = this.getMinEnergy(reg);
+    if (minE <= 0) return false;
+    return character.energyPool.getCurrentEnergy(reg) <= minE;
   }
   grab(character, target) {
     if (!this.enabled || !target || target === character || target.isHeld || target.isImmovable) {
@@ -17574,6 +17682,7 @@ function serializeCharacterCore(char) {
       maxFlightAltitude: char.flightModule.getMaxFlightAltitude(char.properties),
       groundAnchorRange: char.flightModule.getGroundAnchorRange(char.properties),
       stability: char.flightModule.getStability(char.properties),
+      minEnergy: char.flightModule.getMinEnergy(char.properties),
       consumesEnergy: char.flightModule.consumesEnergy,
       allowPartialPower: char.flightModule.allowPartialPower
     };
@@ -17590,6 +17699,7 @@ function serializeCharacterCore(char) {
       holdHoverHeight: char.telekinesisModule.getHoldHoverHeight(char.properties),
       groundAnchorRange: char.telekinesisModule.getGroundAnchorRange(char.properties),
       stability: char.telekinesisModule.getStability(char.properties),
+      minEnergy: char.telekinesisModule.getMinEnergy(char.properties),
       consumesEnergy: char.telekinesisModule.consumesEnergy,
       allowPartialPower: char.telekinesisModule.allowPartialPower
     };
@@ -18314,6 +18424,7 @@ function applyCharacterConfig(char, config) {
       if (config.flightModule.maxFlightAltitude !== void 0) char.flightModule.maxFlightAltitudeProp.set(config.flightModule.maxFlightAltitude, char.properties);
       if (config.flightModule.groundAnchorRange !== void 0) char.flightModule.groundAnchorRangeProp.set(config.flightModule.groundAnchorRange, char.properties);
       if (config.flightModule.stability !== void 0) char.flightModule.stabilityProp.set(config.flightModule.stability, char.properties);
+      if (config.flightModule.minEnergy !== void 0) char.flightModule.minEnergyProp.set(config.flightModule.minEnergy, char.properties);
       if (config.flightModule.consumesEnergy !== void 0) char.flightModule.consumesEnergy = config.flightModule.consumesEnergy;
       if (config.flightModule.allowPartialPower !== void 0) char.flightModule.allowPartialPower = config.flightModule.allowPartialPower;
     }
@@ -18334,6 +18445,7 @@ function applyCharacterConfig(char, config) {
       if (config.telekinesisModule.holdHoverHeight !== void 0) char.telekinesisModule.holdHoverHeightProp.set(config.telekinesisModule.holdHoverHeight, char.properties);
       if (config.telekinesisModule.groundAnchorRange !== void 0) char.telekinesisModule.groundAnchorRangeProp.set(config.telekinesisModule.groundAnchorRange, char.properties);
       if (config.telekinesisModule.stability !== void 0) char.telekinesisModule.stabilityProp.set(config.telekinesisModule.stability, char.properties);
+      if (config.telekinesisModule.minEnergy !== void 0) char.telekinesisModule.minEnergyProp.set(config.telekinesisModule.minEnergy, char.properties);
       if (config.telekinesisModule.consumesEnergy !== void 0) char.telekinesisModule.consumesEnergy = config.telekinesisModule.consumesEnergy;
       if (config.telekinesisModule.allowPartialPower !== void 0) char.telekinesisModule.allowPartialPower = config.telekinesisModule.allowPartialPower;
     }
@@ -18883,6 +18995,7 @@ class PlayerDeltaBuilder {
         if (prop === char.flightModule.maxFlightAltitudeProp) return "flightModule.maxFlightAltitude";
         if (prop === char.flightModule.groundAnchorRangeProp) return "flightModule.groundAnchorRange";
         if (prop === char.flightModule.stabilityProp) return "flightModule.stability";
+        if (prop === char.flightModule.minEnergyProp) return "flightModule.minEnergy";
       }
       if (char.telekinesisModule) {
         if (prop === char.telekinesisModule.maxPowerProp) return "telekinesisModule.maxPower";
@@ -18891,6 +19004,7 @@ class PlayerDeltaBuilder {
         if (prop === char.telekinesisModule.holdHoverHeightProp) return "telekinesisModule.holdHoverHeight";
         if (prop === char.telekinesisModule.groundAnchorRangeProp) return "telekinesisModule.groundAnchorRange";
         if (prop === char.telekinesisModule.stabilityProp) return "telekinesisModule.stability";
+        if (prop === char.telekinesisModule.minEnergyProp) return "telekinesisModule.minEnergy";
       }
       if (char.colliderModule && prop === char.colliderModule.radiusProp) return "colliderRadius";
       if (char.rigidbodyModule && prop === char.rigidbodyModule.massProp) return "mass";
@@ -20269,6 +20383,7 @@ class EntityModuleLifecycle {
             destChar.flightModule.maxFlightAltitudeProp.set(srcChar.flightModule.getMaxFlightAltitude(srcChar.properties), destChar.properties);
             destChar.flightModule.groundAnchorRangeProp.set(srcChar.flightModule.getGroundAnchorRange(srcChar.properties), destChar.properties);
             destChar.flightModule.stabilityProp.set(srcChar.flightModule.getStability(srcChar.properties), destChar.properties);
+            destChar.flightModule.minEnergyProp.set(srcChar.flightModule.getMinEnergy(srcChar.properties), destChar.properties);
             destChar.flightModule.consumesEnergy = srcChar.flightModule.consumesEnergy;
             destChar.flightModule.allowPartialPower = srcChar.flightModule.allowPartialPower;
             destChar.flightModule.registerProperties(destChar.properties);
@@ -20288,6 +20403,7 @@ class EntityModuleLifecycle {
             destChar.telekinesisModule.holdHoverHeightProp.set(srcChar.telekinesisModule.getHoldHoverHeight(srcChar.properties), destChar.properties);
             destChar.telekinesisModule.groundAnchorRangeProp.set(srcChar.telekinesisModule.getGroundAnchorRange(srcChar.properties), destChar.properties);
             destChar.telekinesisModule.stabilityProp.set(srcChar.telekinesisModule.getStability(srcChar.properties), destChar.properties);
+            destChar.telekinesisModule.minEnergyProp.set(srcChar.telekinesisModule.getMinEnergy(srcChar.properties), destChar.properties);
             destChar.telekinesisModule.consumesEnergy = srcChar.telekinesisModule.consumesEnergy;
             destChar.telekinesisModule.allowPartialPower = srcChar.telekinesisModule.allowPartialPower;
             destChar.telekinesisModule.registerProperties(destChar.properties);
@@ -22936,6 +23052,7 @@ class PrefabManager {
         maxFlightAltitude: 5.5,
         groundAnchorRange: 5.5,
         stability: 0.92,
+        minEnergy: 0,
         consumesEnergy: true,
         allowPartialPower: true
       },
@@ -22948,6 +23065,7 @@ class PrefabManager {
         holdHoverHeight: 0.65,
         groundAnchorRange: 5.5,
         stability: 0.9,
+        minEnergy: 0,
         consumesEnergy: true,
         allowPartialPower: true
       },

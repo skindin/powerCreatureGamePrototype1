@@ -1167,6 +1167,7 @@ export class EntityModuleLifecycle {
             destChar.flightModule.maxFlightAltitudeProp.set(srcChar.flightModule.getMaxFlightAltitude(srcChar.properties), destChar.properties);
             destChar.flightModule.groundAnchorRangeProp.set(srcChar.flightModule.getGroundAnchorRange(srcChar.properties), destChar.properties);
             destChar.flightModule.stabilityProp.set(srcChar.flightModule.getStability(srcChar.properties), destChar.properties);
+            destChar.flightModule.minEnergyProp.set(srcChar.flightModule.getMinEnergy(srcChar.properties), destChar.properties);
             destChar.flightModule.consumesEnergy = srcChar.flightModule.consumesEnergy;
             destChar.flightModule.allowPartialPower = srcChar.flightModule.allowPartialPower;
             destChar.flightModule.registerProperties(destChar.properties);
@@ -1187,6 +1188,7 @@ export class EntityModuleLifecycle {
             destChar.telekinesisModule.holdHoverHeightProp.set(srcChar.telekinesisModule.getHoldHoverHeight(srcChar.properties), destChar.properties);
             destChar.telekinesisModule.groundAnchorRangeProp.set(srcChar.telekinesisModule.getGroundAnchorRange(srcChar.properties), destChar.properties);
             destChar.telekinesisModule.stabilityProp.set(srcChar.telekinesisModule.getStability(srcChar.properties), destChar.properties);
+            destChar.telekinesisModule.minEnergyProp.set(srcChar.telekinesisModule.getMinEnergy(srcChar.properties), destChar.properties);
             destChar.telekinesisModule.consumesEnergy = srcChar.telekinesisModule.consumesEnergy;
             destChar.telekinesisModule.allowPartialPower = srcChar.telekinesisModule.allowPartialPower;
             destChar.telekinesisModule.registerProperties(destChar.properties);

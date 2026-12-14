@@ -110,7 +110,7 @@ export class ThrowCapability {
     // Telekinetic Object Control Mode (holding Alt while floating an object):
     // Draws ballistic throw trajectories starting directly from the floating object's 3D position
     // to the virtual mouse cursor, behaving identically to holding that object in hand.
-    if (char.telekineticTarget && char.isTelekineticObjectControl && char.telekinesisModule?.enabled) {
+    if (char.telekineticTarget && char.isTelekineticObjectControl && char.telekinesisModule?.enabled && !char.telekinesisModule.isBelowMinEnergy(char)) {
       const tkObj = char.telekineticTarget;
       const isTkGun = Boolean(tkObj.gunModule && tkObj.gunModule.enabled);
       const isTkThrowOverride = isTkGun && Boolean(

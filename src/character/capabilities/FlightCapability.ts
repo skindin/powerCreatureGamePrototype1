@@ -32,8 +32,22 @@ export interface FlightKinematicsPlan {
  *   `maxPower`, stamina, and caloric energy reserve (vertical lift prioritized over horizontal thrust).
  */
 export class FlightCapability {
+  public static isBelowMinEnergy(char: Character): boolean {
+    const mod = char.flightModule;
+    if (!mod || !mod.consumesEnergy || !char.energyPool || !char.energyPool.enabled || char.energyPool.infiniteEnergy) {
+      return false;
+    }
+    const reg = char.properties;
+    const minE = mod.getMinEnergy(reg);
+    if (minE <= 0) return false;
+    return char.energyPool.getCurrentEnergy(reg) <= minE;
+  }
+
   public static canFly(char: Character): boolean {
     if (Boolean((char as any).telekinesedBy)) {
+      return false;
+    }
+    if (FlightCapability.isBelowMinEnergy(char)) {
       return false;
     }
     return Boolean(char.flightModule && char.flightModule.enabled && char.hasVerticalPosition);
@@ -338,15 +352,18 @@ export class FlightCapability {
     mod.appliedWaveVx = 0;
     mod.appliedWaveVy = 0;
 
-    // When out of energy, out of stamina, or exhausted: no flight lift and no stability wave —
+    // When out of energy, below minEnergy cutoff, out of stamina, or exhausted: no flight lift and no stability wave —
     // character must fall naturally under gravity.
     if (
       checksEnergy &&
       char.energyPool &&
       (char.energyPool.isExhausted ||
         char.energyPool.getCurrentEnergy(reg) <= 0.0001 ||
-        char.energyPool.getCurrentStamina(reg) <= 0.0001)
+        char.energyPool.getCurrentStamina(reg) <= 0.0001 ||
+        FlightCapability.isBelowMinEnergy(char))
     ) {
+      mod.appliedWaveOffsetZ = 0;
+      mod.oscillationPhase = 0;
       if (plan.isFlyingActive && plan.rawDemandedWatts > 0.01) {
         char.energyPool.notifyInsufficientEnergy({
           abilityId: "flight",
@@ -381,8 +398,11 @@ export class FlightCapability {
             grantedWatts <= 0.0001 ||
             char.energyPool.isExhausted ||
             char.energyPool.getCurrentEnergy(reg) <= 0.0001 ||
-            char.energyPool.getCurrentStamina(reg) <= 0.0001
+            char.energyPool.getCurrentStamina(reg) <= 0.0001 ||
+            FlightCapability.isBelowMinEnergy(char)
           ) {
+            mod.appliedWaveOffsetZ = 0;
+            mod.oscillationPhase = 0;
             return;
           }
           budgetWatts = grantedWatts;

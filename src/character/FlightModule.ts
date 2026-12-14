@@ -9,6 +9,7 @@ export interface FlightModuleOptions {
   maxFlightAltitude?: number;
   groundAnchorRange?: number;
   stability?: number;
+  minEnergy?: number;
   consumesEnergy?: boolean;
   allowPartialPower?: boolean;
   enabled?: boolean;
@@ -55,6 +56,9 @@ export class FlightModule {
    */
   public stabilityProp: DynamicProperty;
 
+  /** Emergency-stop minimum energy reserve (Joules). At or below this level, flight shuts off to preserve remaining energy. */
+  public minEnergyProp: DynamicProperty;
+
   /** Whether active momentum creation and hovering consume energy from EnergyPool */
   public consumesEnergy: boolean = true;
 
@@ -84,6 +88,7 @@ export class FlightModule {
     this.maxFlightAltitudeProp = new DynamicProperty(options?.maxFlightAltitude ?? 4.5);
     this.groundAnchorRangeProp = new DynamicProperty(options?.groundAnchorRange ?? 5.0);
     this.stabilityProp = new DynamicProperty(options?.stability ?? 0.85);
+    this.minEnergyProp = new DynamicProperty(Math.max(0, options?.minEnergy ?? 0));
 
     this.consumesEnergy = options?.consumesEnergy ?? true;
     this.allowPartialPower = options?.allowPartialPower ?? true;
@@ -98,6 +103,7 @@ export class FlightModule {
     registry.add("flightMaxAltitude", this.maxFlightAltitudeProp.literalValue);
     registry.add("flightGroundAnchorRange", this.groundAnchorRangeProp.literalValue);
     registry.add("flightStability", this.stabilityProp.literalValue);
+    registry.add("flightMinEnergy", this.minEnergyProp.literalValue);
   }
 
   public get maxPower(): number {
@@ -168,5 +174,15 @@ export class FlightModule {
   }
   public getStability(registry?: ObjectPropertiesRegistry): number {
     return Math.max(0, Math.min(1, this.stabilityProp.get(registry)));
+  }
+
+  public get minEnergy(): number {
+    return this.minEnergyProp.literalValue;
+  }
+  public set minEnergy(val: number) {
+    this.minEnergyProp.literalValue = Math.max(0, val);
+  }
+  public getMinEnergy(registry?: ObjectPropertiesRegistry): number {
+    return Math.max(0, this.minEnergyProp.get(registry));
   }
 }

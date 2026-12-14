@@ -373,12 +373,16 @@ export class ModularBlockEvaluator {
       (char as any)._tkObjectControlRequiresFreshPress = false;
     }
 
+    const isTkEnergyCutoff = TelekinesisCapability.isBelowMinEnergy(char);
+    const isTkTargetGun = Boolean(char.telekineticTarget?.gunModule && char.telekineticTarget.gunModule.enabled);
+
     let isTkObjectControlNow = Boolean(
       char.telekineticTarget &&
       isTkObjectControlTriggerDown &&
       !(char as any)._tkObjectControlRequiresFreshPress &&
       !char.heldObject &&
-      !char.grappledTarget
+      !char.grappledTarget &&
+      (!isTkEnergyCutoff || isTkTargetGun)
     );
     const wasTkObjectControlActive = char.isTelekineticObjectControl;
 
@@ -975,6 +979,7 @@ export class ModularBlockEvaluator {
     }
 
     const isTkElevationControlNow =
+      !isTkEnergyCutoff &&
       tkElevMode !== "fixedSurfaceOffset" &&
       !isTkObjectControlNow &&
       !isLaserAiming &&
@@ -3418,6 +3423,16 @@ export class ModularBlockEvaluator {
             !char.grappledTarget &&
             (isTkObjectControlNow || wasTkObjectControlActive || char.isTelekineticObjectControl)
           );
+          if (char.telekineticTarget && !char.heldObject && !char.grappledTarget && isTkEnergyCutoff) {
+            char.isChargingThrow = false;
+            char.isAimingWallClear = false;
+            char.isHoldingThrowRelease = false;
+            char.isTriggerPullThrowing = false;
+            char.activeTrajectory = null;
+            char.isThrowCancelZone = false;
+            clearRawThrowStickState();
+            break;
+          }
           if (!char.heldObject && !isTkControlSession) {
             if (char.telekineticTarget && !char.grappledTarget && !char.isTelekineticObjectControl) {
               clearRawThrowStickState();
@@ -5108,6 +5123,7 @@ export class ModularBlockEvaluator {
 
     // Direct guarantee for Telekinetic Object Control charge-and-release throw (even if Throw block is absent or in another mode)
     const isTkNonGunTarget = Boolean(
+      !isTkEnergyCutoff &&
       char.telekineticTarget &&
       !char.heldObject &&
       !char.grappledTarget &&
@@ -5147,6 +5163,19 @@ export class ModularBlockEvaluator {
 
     if (
       isThrow &&
+      isTkEnergyCutoff &&
+      char.telekineticTarget &&
+      !char.heldObject &&
+      !char.grappledTarget
+    ) {
+      isThrow = false;
+      char.activeTrajectory = null;
+      char.isThrowCancelZone = false;
+    }
+
+    if (
+      isThrow &&
+      !isTkEnergyCutoff &&
       char.telekineticTarget &&
       !char.heldObject &&
       !char.grappledTarget &&

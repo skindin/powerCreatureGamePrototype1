@@ -1103,6 +1103,7 @@ export class EntityModuleCardsHtml {
             <div id="prop-socket-flight-max-alt"></div>
             <div id="prop-socket-flight-anchor-range"></div>
             <div id="prop-socket-flight-stability"></div>
+            <div id="prop-socket-flight-min-energy"></div>
             ${renderToggleRow("check-flight-consumes-energy", "Consumes Energy", fm.consumesEnergy, "Save Flight Consumes Energy to project")}
             ${renderToggleRow("check-flight-partial-power", "Allow Partial Power", fm.allowPartialPower, "Save Flight Allow Partial Power to project")}
           </div>
@@ -1128,6 +1129,7 @@ export class EntityModuleCardsHtml {
             <div id="prop-socket-tk-hover-height"></div>
             <div id="prop-socket-tk-anchor-range"></div>
             <div id="prop-socket-tk-stability"></div>
+            <div id="prop-socket-tk-min-energy"></div>
             ${renderToggleRow("check-tk-consumes-energy", "Consumes Energy", tm.consumesEnergy, "Save Telekinesis Consumes Energy to project")}
             ${renderToggleRow("check-tk-partial-power", "Allow Partial Power", tm.allowPartialPower, "Save Telekinesis Allow Partial Power to project")}
           </div>

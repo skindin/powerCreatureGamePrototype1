@@ -458,6 +458,7 @@ export class InteractionModulesInspector {
       attachTk("#prop-socket-tk-hover-height", tm.holdHoverHeightProp, "Hold Hover Height (u)", 0.05);
       attachTk("#prop-socket-tk-anchor-range", tm.groundAnchorRangeProp, "Ground Anchor Range (u)", 0.5);
       attachTk("#prop-socket-tk-stability", tm.stabilityProp, "Telekinetic Stability (0-1)", 0.05);
+      attachTk("#prop-socket-tk-min-energy", tm.minEnergyProp, "Min Energy Cutoff (J)", 50.0);
 
       const checkTkEnergy = container.querySelector("#check-tk-consumes-energy") as HTMLInputElement | null;
       checkTkEnergy?.addEventListener("change", () => {

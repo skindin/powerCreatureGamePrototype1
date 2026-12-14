@@ -10,6 +10,7 @@ export interface TelekinesisModuleOptions {
   holdHoverHeight?: number;
   groundAnchorRange?: number;
   stability?: number;
+  minEnergy?: number;
   consumesEnergy?: boolean;
   allowPartialPower?: boolean;
   enabled?: boolean;
@@ -53,6 +54,9 @@ export class TelekinesisModule {
    */
   public stabilityProp: DynamicProperty;
 
+  /** Emergency-stop minimum energy reserve (Joules). At or below this level, telekinetic levitation/movement/throws shut off while item interaction (eating/shooting) stays available. */
+  public minEnergyProp: DynamicProperty;
+
   /** Whether telekinetic levitation and acceleration consume energy from EnergyPool */
   public consumesEnergy: boolean = true;
 
@@ -89,6 +93,7 @@ export class TelekinesisModule {
     this.holdHoverHeightProp = new DynamicProperty(options?.holdHoverHeight ?? 0.65);
     this.groundAnchorRangeProp = new DynamicProperty(options?.groundAnchorRange ?? 5.0);
     this.stabilityProp = new DynamicProperty(options?.stability ?? 0.85);
+    this.minEnergyProp = new DynamicProperty(Math.max(0, options?.minEnergy ?? 0));
 
     this.consumesEnergy = options?.consumesEnergy ?? true;
     this.allowPartialPower = options?.allowPartialPower ?? true;
@@ -102,6 +107,7 @@ export class TelekinesisModule {
     registry.add("telekinesisHoverHeight", this.holdHoverHeightProp.literalValue);
     registry.add("telekinesisGroundAnchorRange", this.groundAnchorRangeProp.literalValue);
     registry.add("telekinesisStability", this.stabilityProp.literalValue);
+    registry.add("telekinesisMinEnergy", this.minEnergyProp.literalValue);
   }
 
   public get maxPower(): number {
@@ -162,6 +168,26 @@ export class TelekinesisModule {
   }
   public getStability(registry?: ObjectPropertiesRegistry): number {
     return Math.max(0, Math.min(1, this.stabilityProp.get(registry)));
+  }
+
+  public get minEnergy(): number {
+    return this.minEnergyProp.literalValue;
+  }
+  public set minEnergy(val: number) {
+    this.minEnergyProp.literalValue = Math.max(0, val);
+  }
+  public getMinEnergy(registry?: ObjectPropertiesRegistry): number {
+    return Math.max(0, this.minEnergyProp.get(registry));
+  }
+
+  public isBelowMinEnergy(character: Character): boolean {
+    if (!this.consumesEnergy || !character.energyPool || !character.energyPool.enabled || character.energyPool.infiniteEnergy) {
+      return false;
+    }
+    const reg = character.properties;
+    const minE = this.getMinEnergy(reg);
+    if (minE <= 0) return false;
+    return character.energyPool.getCurrentEnergy(reg) <= minE;
   }
 
   public grab(character: Character, target: GameObject): boolean {

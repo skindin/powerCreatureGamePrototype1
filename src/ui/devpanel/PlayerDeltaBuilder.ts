@@ -132,6 +132,7 @@ export class PlayerDeltaBuilder {
         if (prop === char.flightModule.maxFlightAltitudeProp) return "flightModule.maxFlightAltitude";
         if (prop === char.flightModule.groundAnchorRangeProp) return "flightModule.groundAnchorRange";
         if (prop === char.flightModule.stabilityProp) return "flightModule.stability";
+        if (prop === char.flightModule.minEnergyProp) return "flightModule.minEnergy";
       }
       if (char.telekinesisModule) {
         if (prop === char.telekinesisModule.maxPowerProp) return "telekinesisModule.maxPower";
@@ -140,6 +141,7 @@ export class PlayerDeltaBuilder {
         if (prop === char.telekinesisModule.holdHoverHeightProp) return "telekinesisModule.holdHoverHeight";
         if (prop === char.telekinesisModule.groundAnchorRangeProp) return "telekinesisModule.groundAnchorRange";
         if (prop === char.telekinesisModule.stabilityProp) return "telekinesisModule.stability";
+        if (prop === char.telekinesisModule.minEnergyProp) return "telekinesisModule.minEnergy";
       }
       if (char.colliderModule && prop === char.colliderModule.radiusProp) return "colliderRadius";
       if (char.rigidbodyModule && prop === char.rigidbodyModule.massProp) return "mass";
