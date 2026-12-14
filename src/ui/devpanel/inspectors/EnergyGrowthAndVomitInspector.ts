@@ -399,6 +399,7 @@ export class EnergyGrowthAndVomitInspector {
       <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 6px;">
         <div id="prop-socket-vomit-energy"></div>
         <div id="prop-socket-vomit-max-ball-energy"></div>
+        <div id="prop-socket-vomit-max-ball-radius"></div>
         <div id="prop-socket-vomit-max-launch-energy"></div>
         <div id="prop-socket-vomit-floor"></div>
         <div id="prop-socket-vomit-cooldown"></div>
@@ -428,6 +429,7 @@ export class EnergyGrowthAndVomitInspector {
 
     bindProp("#prop-socket-vomit-energy", vm.energyPerGlobProp, "Min / Base Barf Ball Energy (J)", 100);
     bindProp("#prop-socket-vomit-max-ball-energy", vm.maxBallEnergyProp, "Max Barf Ball Energy Cap (J)", 250);
+    bindProp("#prop-socket-vomit-max-ball-radius", vm.maxBallRadiusProp, "Max Barf Ball Radius (u)", 0.05);
     bindProp("#prop-socket-vomit-max-launch-energy", vm.maxLaunchEnergyProp, "Max Launch Velocity Energy Cap (J)", 100);
     bindProp("#prop-socket-vomit-floor", vm.minRemainingEnergyFloorProp, "Min Remaining Energy Floor (J)", 100);
     bindProp("#prop-socket-vomit-cooldown", vm.cooldownSecondsProp, "Cooldown (s)", 0.05);

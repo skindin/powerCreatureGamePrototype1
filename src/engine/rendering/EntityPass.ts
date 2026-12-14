@@ -1539,6 +1539,11 @@ export class EntityPass {
     if (!holdingChar) return;
 
     const isEating = Boolean(holdingChar.isUsingItem && holdingChar.canConsumeHeldObject());
+    const isDepositingVomit = Boolean(
+      holdingChar.isVomitDepositing &&
+      holdingChar.heldObject === obj &&
+      cMod.tag === (holdingChar.vomitModule?.consumableTag || "vomit")
+    );
     const totalEnergy = cMod.getTotalEnergy(obj.properties);
     const remainingEnergy = cMod.getRemainingEnergy(obj.properties);
     const ratio = Math.max(0, Math.min(1, remainingEnergy / Math.max(1, totalEnergy)));
@@ -1546,8 +1551,8 @@ export class EntityPass {
     // For unlimited items, they have infinite energy and never deplete — do NOT show a draining pie bar!
     if (cMod.unlimited) return;
 
-    // Only display if actively eating OR if partially eaten (remaining < total - 1.0)
-    if (!isEating && ratio >= 0.999) return;
+    // Display if actively eating, actively depositing into a barf ball, or partially filled/eaten (remaining < total)
+    if (!isEating && !isDepositingVomit && ratio >= 0.999) return;
 
     // Radius positioned cleanly outside the food sprite and stem/leaf
     const stemExtra = (obj.foodModule || cMod.tag === "food") ? Math.max(4, renderRadius * 0.45) : 0;
@@ -1563,7 +1568,11 @@ export class EntityPass {
     ctx.stroke();
 
     // 2. Active progress ring showing portion or infinite eating
-    const activeColor = cMod.unlimited ? "#ff1493" : (isEating ? "#22c55e" : "rgba(34, 197, 94, 0.65)");
+    const activeColor = cMod.unlimited
+      ? "#ff1493"
+      : isDepositingVomit
+        ? "#84cc16"
+        : (isEating ? "#22c55e" : "rgba(34, 197, 94, 0.65)");
     const ringRatio = cMod.unlimited ? 1.0 : ratio;
     if (ringRatio > 0.005) {
       ctx.beginPath();
@@ -1571,7 +1580,7 @@ export class EntityPass {
       ctx.strokeStyle = activeColor;
       ctx.lineWidth = 2.5;
       ctx.lineCap = "round";
-      if (isEating) {
+      if (isEating || isDepositingVomit) {
         ctx.shadowColor = activeColor;
         ctx.shadowBlur = 4;
       }

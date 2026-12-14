@@ -8,6 +8,8 @@ export interface VomitModuleConfig {
   energyPerGlob?: number;
   /** Maximum caloric energy cap (Joules) that can be packed into a single emitted barf ball */
   maxBallEnergy?: number;
+  /** Maximum physical & visual collider radius (tiles/units) reached at maxBallEnergy (independent of energy amount) */
+  maxBallRadius?: number;
   /** Maximum metabolic energy cap (Joules) put into the barf ball's initial launch velocity force */
   maxLaunchEnergy?: number;
   minRemainingEnergyFloor?: number;
@@ -35,6 +37,9 @@ export class VomitModule {
 
   /** Maximum caloric energy cap (Joules) that can be packed into a single barf ball (default: 4000 J). */
   public maxBallEnergyProp: DynamicProperty;
+
+  /** Maximum physical & visual radius (u) reached when the barf ball is full (default: 0.55 u). */
+  public maxBallRadiusProp: DynamicProperty;
 
   /** Maximum metabolic energy cap (Joules) put into barf ball initial launch velocity (default: 2000 J). */
   public maxLaunchEnergyProp: DynamicProperty;
@@ -77,6 +82,7 @@ export class VomitModule {
     const baseGlobEnergy = config?.energyPerGlob ?? 1200;
     this.energyPerGlobProp = new DynamicProperty(baseGlobEnergy);
     this.maxBallEnergyProp = new DynamicProperty(config?.maxBallEnergy ?? Math.max(4000, baseGlobEnergy));
+    this.maxBallRadiusProp = new DynamicProperty(config?.maxBallRadius ?? 0.55);
     this.maxLaunchEnergyProp = new DynamicProperty(config?.maxLaunchEnergy ?? 2000);
     this.minRemainingEnergyFloorProp = new DynamicProperty(config?.minRemainingEnergyFloor ?? 500);
     this.launchSpeedProp = new DynamicProperty(config?.launchSpeed ?? 11.0);
@@ -95,6 +101,10 @@ export class VomitModule {
 
   public getMaxBallEnergy(props?: PropertyMap): number {
     return Math.max(50, this.maxBallEnergyProp.get(props));
+  }
+
+  public getMaxBallRadius(props?: PropertyMap): number {
+    return Math.max(0.14, this.maxBallRadiusProp.get(props));
   }
 
   public getMaxLaunchEnergy(props?: PropertyMap): number {
@@ -126,6 +136,7 @@ export class VomitModule {
       enabled: this.enabled,
       energyPerGlob: this.getEnergyPerGlob(props),
       maxBallEnergy: this.getMaxBallEnergy(props),
+      maxBallRadius: this.getMaxBallRadius(props),
       maxLaunchEnergy: this.getMaxLaunchEnergy(props),
       minRemainingEnergyFloor: this.getMinRemainingEnergyFloor(props),
       launchSpeed: this.getLaunchSpeed(props),

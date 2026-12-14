@@ -37,26 +37,29 @@ export class VomitCapability {
     char: Character,
     totalEnergy: number
   ): { globRadius: number; globMass: number } {
+    const mod = char.vomitModule;
     const pool = char.energyPool;
     const growthMod = char.energyGrowthModule;
     const safeEnergy = Math.max(10, totalEnergy);
-    let globRadius = 0.24;
     let globMass = Math.max(0.15, Math.min(8.5, safeEnergy / 2200));
 
     if (growthMod && growthMod.enabled && pool) {
       const maxEnergy = Math.max(100, pool.getMaxEnergy(char.properties));
-      const baseR = growthMod.baseValues["colliderRadius"] ?? 0.40;
       const baseM = growthMod.baseValues["mass"] ?? char.baseMass;
       const spanM = Math.max(0.1, growthMod.maxScaleMultiplier - growthMod.minScaleMultiplier);
       const deltaVolumeMult = (safeEnergy / maxEnergy) * spanM;
       if (growthMod.scaleMass) {
         globMass = Math.max(0.12, baseM * deltaVolumeMult);
       }
-      const rawR = baseR * Math.cbrt(Math.max(0.02, deltaVolumeMult));
-      globRadius = Math.max(0.16, Math.min(0.85, rawR));
-    } else {
-      globRadius = Math.max(0.16, Math.min(0.80, 0.22 * Math.cbrt(safeEnergy / 1000)));
     }
+
+    // Physical & visual radius scales volumetrically (cube root of fill ratio) up to VomitModule.maxBallRadius,
+    // allowing max size to be tuned independently of maxBallEnergy.
+    const maxBallCap = mod ? Math.max(mod.getEnergyPerGlob(char.properties), mod.getMaxBallEnergy(char.properties)) : 4000;
+    const maxBallRadius = mod ? mod.getMaxBallRadius(char.properties) : 0.55;
+    const fillRatio = Math.max(0.01, Math.min(1.0, safeEnergy / Math.max(50, maxBallCap)));
+    const minRadiusFloor = Math.min(maxBallRadius, 0.14);
+    const globRadius = Math.max(minRadiusFloor, maxBallRadius * Math.cbrt(fillRatio));
 
     return { globRadius, globMass };
   }
@@ -153,16 +156,18 @@ export class VomitCapability {
         glob.bounceModule.verticalBounce = true;
       }
 
+      const { globRadius: maxRadiusAtCap, globMass: maxMassAtCap } = this.computeGlobPhysicalSize(char, maxBallCap);
       glob.consumableModule = new ConsumableModule({
         tag: mod.consumableTag || "vomit",
-        totalEnergyJoules: initialEnergy,
+        totalEnergyJoules: maxBallCap,
         remainingEnergyJoules: initialEnergy,
         consumeRateWatts: mod.consumeRateWatts || 900,
-        minScaleFloor: 0.4,
+        minScaleFloor: 0.25,
         minRadiusFloor: 0.12,
         enabled: true,
       });
-      glob.consumableModule.initialColliderRadius = globRadius;
+      glob.consumableModule.initialColliderRadius = maxRadiusAtCap;
+      glob.consumableModule.initialMass = maxMassAtCap;
 
       // Register in scene object lists
       const worldObjects = (arena as any)?.worldObjects as GameObject[] | undefined;
@@ -229,16 +234,19 @@ export class VomitCapability {
     pool.recordContinuousConsumption("vomit", depositJ / Math.max(dt, 1 / 120));
 
     const newBallEnergy = curBallEnergy + depositJ;
+    const effectiveTotalEnergy = Math.max(maxBallCap, newBallEnergy);
+    cons.totalEnergyJoules = effectiveTotalEnergy;
     cons.remainingEnergyJoules = newBallEnergy;
-    cons.totalEnergyJoules = newBallEnergy;
     cons.isConsumed = false;
 
     const { globRadius, globMass } = this.computeGlobPhysicalSize(char, newBallEnergy);
+    const { globRadius: maxRadiusAtCap, globMass: maxMassAtCap } = this.computeGlobPhysicalSize(char, effectiveTotalEnergy);
     glob.colliderRadius = globRadius;
     if (glob.colliderModule) {
       glob.colliderModule.radiusProp.set(globRadius, glob.properties);
     }
-    cons.initialColliderRadius = globRadius;
+    cons.initialColliderRadius = maxRadiusAtCap;
+    cons.initialMass = maxMassAtCap;
 
     glob.mass = globMass;
     if (glob.rigidbodyModule) {
