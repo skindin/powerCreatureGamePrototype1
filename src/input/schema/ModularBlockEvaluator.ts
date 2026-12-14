@@ -1217,6 +1217,17 @@ export class ModularBlockEvaluator {
         (isTkObjectControlNow && char.telekineticTarget?.gunModule && char.telekineticTarget.gunModule.enabled)) &&
       !isGunThrowOverrideHeldPreEval
     );
+    const powerThrowSlotPreEval = throwControlBlock
+      ? (throwControlBlock.chargeTrigger?.code
+        ? throwControlBlock.chargeTrigger
+        : (throwControlBlock.fireTrigger?.code
+          ? throwControlBlock.fireTrigger
+          : (throwControlBlock.quickTrigger?.code ? throwControlBlock.quickTrigger : throwControlBlock.aimTrigger)))
+      : undefined;
+    const isPowerThrowStylePreEval = Boolean(
+      throwControlBlock &&
+      (char.throwStyleMode === "power" || (char.throwStyleMode === null && throwControlBlock.defaultThrowStyle === "power"))
+    );
     const isThrowSlotAimingNow = Boolean(
       throwControlBlock &&
       !wasThrowCanceledThisFrame &&
@@ -1224,6 +1235,11 @@ export class ModularBlockEvaluator {
       !isHoldingGunWithoutThrowOverride &&
       (char.heldObject || isTkObjectControlNow || char.grappledTarget) &&
       (
+        (isPowerThrowStylePreEval && powerThrowSlotPreEval?.code && (
+          isSlotActive(powerThrowSlotPreEval, "hold", false, throwControlBlock.id, "check") ||
+          isSlotActive(powerThrowSlotPreEval, "down", false, throwControlBlock.id, "check") ||
+          getSlotAnalogValue(powerThrowSlotPreEval) > 0.15
+        )) ||
         (throwControlBlock.mode === "chargeAndRelease" && isSlotActive(throwControlBlock.chargeTrigger, "hold", false, throwControlBlock.id, "check")) ||
         (throwControlBlock.mode === "holdAndRelease" && isSlotActive(throwControlBlock.chargeTrigger, "hold", false, throwControlBlock.id, "check")) ||
         (throwControlBlock.mode === "aimAndFire" && isSlotActive(throwControlBlock.aimTrigger, "hold", false, throwControlBlock.id, "check")) ||
@@ -1241,6 +1257,7 @@ export class ModularBlockEvaluator {
       char.isHoldingThrowRelease ||
       char.isAimingWallClear ||
       char.isTriggerPullThrowing ||
+      char.isPowerThrowCharging ||
       char.isChargingShove ||
       char.isAimingTrajectory ||
       isThrowSlotAimingNow
@@ -1322,6 +1339,7 @@ export class ModularBlockEvaluator {
       char.isHoldingThrowRelease ||
       char.isAimingWallClear ||
       char.isTriggerPullThrowing ||
+      char.isPowerThrowCharging ||
       char.isChargingShove ||
       isTkObjectControlNow
     );
@@ -1360,14 +1378,24 @@ export class ModularBlockEvaluator {
         activeRawPresetSourceBlock = vomitBlock;
       } else if (isTkAimingNowPreEval) {
         const tkObjOverride = tkControlBlock?.objectAimModeOverride ?? "inherit";
-        if (tkObjOverride !== "inherit") {
+        const isTkPowerThrowPreEval = Boolean(
+          isPowerThrowStylePreEval &&
+          !isTkGunControlPreEval &&
+          (isThrowSlotAimingNow || char.isPowerThrowCharging || char.isHoldingThrowRelease)
+        );
+        if (isTkPowerThrowPreEval) {
+          activeModeOverride = throwBlockForPreEval?.powerThrowAimInputModeOverride ?? "rawVector";
+        } else if (tkObjOverride !== "inherit") {
           activeModeOverride = tkObjOverride;
         } else if (isTkGunControlPreEval) {
           activeModeOverride = itemBlockForTk?.gunAimInputModeOverride ?? "inherit";
         } else {
           activeModeOverride = throwBlockForPreEval?.aimInputModeOverride ?? "inherit";
         }
-        if (tkControlBlock?.objectCursorPresetId) {
+        if (isTkPowerThrowPreEval) {
+          activeCursorPresetId = throwBlockForPreEval?.powerThrowCursorPresetId;
+          activeCursorPresetSourceBlock = throwBlockForPreEval;
+        } else if (tkControlBlock?.objectCursorPresetId) {
           activeCursorPresetId = tkControlBlock.objectCursorPresetId;
           activeCursorPresetSourceBlock = tkControlBlock;
         } else if (isTkGunControlPreEval) {
@@ -1377,7 +1405,10 @@ export class ModularBlockEvaluator {
           activeCursorPresetId = throwBlockForPreEval?.cursorPresetId;
           activeCursorPresetSourceBlock = throwBlockForPreEval;
         }
-        if (tkControlBlock?.objectRawVectorPresetId) {
+        if (isTkPowerThrowPreEval) {
+          activeRawVectorPresetId = throwBlockForPreEval?.powerThrowRawVectorPresetId;
+          activeRawPresetSourceBlock = throwBlockForPreEval;
+        } else if (tkControlBlock?.objectRawVectorPresetId) {
           activeRawVectorPresetId = tkControlBlock.objectRawVectorPresetId;
           activeRawPresetSourceBlock = tkControlBlock;
         } else if (isTkGunControlPreEval) {
@@ -1400,6 +1431,12 @@ export class ModularBlockEvaluator {
           activeRawVectorPresetId = grappleBlockForMode?.rawVectorPresetId || throwBlockForPreEval?.rawVectorPresetId;
           activeCursorPresetSourceBlock = grappleBlockForMode?.cursorPresetId ? grappleBlockForMode : throwBlockForPreEval;
           activeRawPresetSourceBlock = grappleBlockForMode?.rawVectorPresetId ? grappleBlockForMode : throwBlockForPreEval;
+        } else if (isPowerThrowStylePreEval) {
+          activeModeOverride = throwBlockForPreEval?.powerThrowAimInputModeOverride ?? "rawVector";
+          activeCursorPresetId = throwBlockForPreEval?.powerThrowCursorPresetId;
+          activeRawVectorPresetId = throwBlockForPreEval?.powerThrowRawVectorPresetId;
+          activeCursorPresetSourceBlock = throwBlockForPreEval;
+          activeRawPresetSourceBlock = throwBlockForPreEval;
         } else {
           activeModeOverride = throwBlockForPreEval?.aimInputModeOverride ?? "inherit";
           activeCursorPresetId = throwBlockForPreEval?.cursorPresetId;
@@ -3940,6 +3977,9 @@ export class ModularBlockEvaluator {
             char.isHoldingThrowRelease = false;
             char.isAimingWallClear = false;
             char.isTriggerPullThrowing = false;
+            char.isPowerThrowCharging = false;
+            char.powerThrowChargeStartTime = null;
+            char.powerThrowChargeProgress = 0;
             char.triggerThrowPower = 0;
             char.throwChargeStartTime = null;
             char.throwChargeProgress = 0;
@@ -3971,17 +4011,23 @@ export class ModularBlockEvaluator {
             const powerSlot = b.chargeTrigger?.code
               ? b.chargeTrigger
               : (b.fireTrigger?.code ? b.fireTrigger : (b.quickTrigger?.code ? b.quickTrigger : b.aimTrigger));
-            const isRawDirNow = Boolean(
-              execCtx.gamepadStates &&
-              effectiveAimMode === "rawVector" &&
-              !isSteerCursorActive &&
-              !char.isSteeringCursor &&
-              !isRightStickCursorActive
-            );
-            if (isRawDirNow) {
-              char.powerThrowAimAngle = rawAimProj.deflected
-                ? Math.atan2(rawAimProj.dirY, rawAimProj.dirX)
-                : (char.facingAngle ?? 0);
+            if (execCtx.gamepadStates && effectiveAimMode === "rawVector" && !isSteerCursorActive && !char.isSteeringCursor) {
+              // Raw Vector mode: read right stick directly for instantaneous direction changes (zero cursor slew)
+              const gpRs = (execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick");
+              const rsMag = gpRs ? Math.hypot(gpRs.x, gpRs.y) : 0;
+              if (rsMag > 0.12 && gpRs) {
+                char.powerThrowAimAngle = Math.atan2(gpRs.y, gpRs.x);
+              } else if (rawAimProj.deflected) {
+                char.powerThrowAimAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
+              } else {
+                const gpLs = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick");
+                const lsMag = gpLs ? Math.hypot(gpLs.x, gpLs.y) : 0;
+                if (lsMag > 0.2 && gpLs) {
+                  char.powerThrowAimAngle = Math.atan2(gpLs.y, gpLs.x);
+                } else {
+                  char.powerThrowAimAngle = char.facingAngle ?? 0;
+                }
+              }
             } else {
               const adx = effAim.x - throwOriginObj.position.x;
               const ady = effAim.y - throwOriginObj.position.y;
@@ -4065,6 +4111,9 @@ export class ModularBlockEvaluator {
             char.isHoldingThrowRelease = false;
             char.isAimingWallClear = false;
             char.isTriggerPullThrowing = false;
+            char.isPowerThrowCharging = false;
+            char.powerThrowChargeStartTime = null;
+            char.powerThrowChargeProgress = 0;
             char.triggerThrowPower = 0;
             char.throwChargeStartTime = null;
             char.throwChargeProgress = 0;

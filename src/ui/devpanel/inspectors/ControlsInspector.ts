@@ -3158,6 +3158,7 @@ export class ControlsInspector {
                 <input type="number" class="block-throw-power-charge-speed" data-block-id="${b.id}" min="10" max="1000" step="10" value="${Math.round(b.powerThrowChargeSpeed ?? 150)}" ${isPowerChargeMode ? "" : "disabled"} style="width: 64px; font-size: 0.70rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(249, 115, 22, 0.45); border-radius: 3px;" />
               </div>
             </div>
+            ${this.renderControllerAimSettings(b.id, "powerThrowAimInputModeOverride", b.powerThrowAimInputModeOverride ?? "rawVector", "powerThrowCursorPresetId", b.powerThrowCursorPresetId, "powerThrowRawVectorPresetId", b.powerThrowRawVectorPresetId, "Power Throw Aim Mode")}
           </div>
         `;
 
@@ -3194,7 +3195,7 @@ export class ControlsInspector {
                 </div>
               </div>
             ` : ""}
-            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Throw Aim Mode")}
+            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Precise Throw Aim Mode")}
           </div>
         `;
       }
