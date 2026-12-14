@@ -522,17 +522,17 @@ export class ModularBlockEvaluator {
           savedTkCursorEntry.targetId === char.telekineticTarget.id
         )
           ? {
-              x: savedTkCursorEntry.anchorMode === "player"
-                ? char.position.x + savedTkCursorEntry.relOffset.x
-                : savedTkCursorEntry.worldPos.x,
-              y: savedTkCursorEntry.anchorMode === "player"
-                ? char.position.y + savedTkCursorEntry.relOffset.y
-                : savedTkCursorEntry.worldPos.y,
-            }
+            x: savedTkCursorEntry.anchorMode === "player"
+              ? char.position.x + savedTkCursorEntry.relOffset.x
+              : savedTkCursorEntry.worldPos.x,
+            y: savedTkCursorEntry.anchorMode === "player"
+              ? char.position.y + savedTkCursorEntry.relOffset.y
+              : savedTkCursorEntry.worldPos.y,
+          }
           : {
-              x: char.telekineticTarget.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
-              y: char.telekineticTarget.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
-            };
+            x: char.telekineticTarget.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
+            y: char.telekineticTarget.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
+          };
         const freezeVisualPos = { x: char.telekineticTarget.position.x, y: char.telekineticTarget.position.y };
         initTkScreenAnchor(freezeCenter);
         char.isTelekineticObjectControl = true;
@@ -2087,6 +2087,16 @@ export class ModularBlockEvaluator {
       }
     }
 
+    const getDragWalkAngle = (): number => {
+      if (execCtx.gamepadStates) {
+        const gpLs = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick");
+        if (gpLs && Math.hypot(gpLs.x, gpLs.y) > 0.15) {
+          return Math.atan2(gpLs.y, gpLs.x);
+        }
+      }
+      return char.lastMovementInputAngle ?? char.facingAngle ?? 0;
+    };
+
     // Helper to get effective aim position for abilities:
     // In Raw Vector Mode on Gamepad: warps circular stick deflection to the rectangular screen edges around `rawOrigin`
     // for positional throws/aims, and projects cleanly along the stick or character facing direction for directional abilities.
@@ -2104,9 +2114,11 @@ export class ModularBlockEvaluator {
           return targetAimPos;
         }
         const isVomitHorizontalDir = Boolean(isVomitAiming && vomitBlock?.arcStrategy === "horizontalDirection");
+        const isDraggingRaw = Boolean(char.grappledTarget && !char.heldObject && !isVomitAiming);
         const isPositional = purpose === "positional" || (
           purpose !== "directional" &&
           !isVomitHorizontalDir &&
+          !isDraggingRaw &&
           Boolean(
             isAimingTrajectory ||
             isThrowSlotAimingNow ||
@@ -2158,7 +2170,7 @@ export class ModularBlockEvaluator {
         if (isTkObjectControlNow && char.telekineticTarget?.gunModule?.enabled) {
           return { x: rawOrigin.x, y: rawOrigin.y };
         }
-        const rawAngle = char.facingAngle ?? 0;
+        const rawAngle = isDraggingRaw ? getDragWalkAngle() : (char.facingAngle ?? 0);
         const projFwd = projectDirectionToViewport(rawOrigin, rawAngle, 0.55, activeCursorVp, execCtx.arena, 10);
         const dirDist = Math.max(8.0, Math.hypot(projFwd.x - rawOrigin.x, projFwd.y - rawOrigin.y));
         return {
@@ -3733,6 +3745,8 @@ export class ModularBlockEvaluator {
                     shoveAngle = Math.atan2(gpRsShove.y, gpRsShove.x);
                   } else if (rawAimProj.deflected) {
                     shoveAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
+                  } else {
+                    shoveAngle = getDragWalkAngle();
                   }
                 }
 
@@ -4961,9 +4975,9 @@ export class ModularBlockEvaluator {
                 savedTkForGun && savedTkForGun.targetId === activeGunObj.id
                   ? { x: savedTkForGun.worldPos.x, y: savedTkForGun.worldPos.y }
                   : {
-                      x: activeGunObj.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
-                      y: activeGunObj.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
-                    };
+                    x: activeGunObj.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
+                    y: activeGunObj.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
+                  };
               initTkScreenAnchor(gunFreezeCenter);
             } else {
               syncTkScreenAnchor(activeGunObj.position);
