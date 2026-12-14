@@ -11080,7 +11080,8 @@ class GrappleCapability {
     if (distToCharAim > 0.05) {
       character.facingAngle = Math.atan2(charAimDy, charAimDx);
     }
-    if (enableProximityCancel && distToCharAim < cancelRadius) {
+    const isRawVectorShove = character.effectiveAimInputMode === "rawVector" && character.shoveAimAngle !== void 0;
+    if (!isRawVectorShove && enableProximityCancel && distToCharAim < cancelRadius) {
       character.activeTrajectory = null;
       character.isThrowCancelZone = true;
       return;
@@ -11089,7 +11090,6 @@ class GrappleCapability {
     const targetAimDx = aimTargetPos.x - target.position.x;
     const targetAimDy = aimTargetPos.y - target.position.y;
     const distToTargetAim = Math.hypot(targetAimDx, targetAimDy);
-    const isRawVectorShove = character.effectiveAimInputMode === "rawVector" && character.shoveAimAngle !== void 0;
     const shoveAngle = isRawVectorShove ? character.shoveAimAngle : distToTargetAim > 0.05 ? Math.atan2(targetAimDy, targetAimDx) : distToCharAim > 0.05 ? Math.atan2(charAimDy, charAimDx) : character.shoveAimAngle ?? character.facingAngle ?? 0;
     character.shoveAimAngle = shoveAngle;
     const now = performance.now();

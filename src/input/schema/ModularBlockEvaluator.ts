@@ -3739,8 +3739,14 @@ export class ModularBlockEvaluator {
                 let shoveAngle = distToTargetAim > 0.05
                   ? Math.atan2(targetDy, targetDx)
                   : (distToAim > 0.05 ? Math.atan2(aimDy, aimDx) : (char.shoveAimAngle ?? char.facingAngle));
-                if (execCtx.gamepadStates && effectiveAimMode === "rawVector" && !isSteerCursorActive && !char.isSteeringCursor) {
-                  const gpRsShove = (execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick");
+                const isRawVectorShoveNow = Boolean(
+                  execCtx.gamepadStates &&
+                  effectiveAimMode === "rawVector" &&
+                  !isSteerCursorActive &&
+                  !char.isSteeringCursor
+                );
+                if (isRawVectorShoveNow) {
+                  const gpRsShove = (execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates!.slotIndex, "RightStick");
                   if (gpRsShove && Math.hypot(gpRsShove.x, gpRsShove.y) > 0.12) {
                     shoveAngle = Math.atan2(gpRsShove.y, gpRsShove.x);
                   } else if (rawAimProj.deflected) {
@@ -3749,11 +3755,12 @@ export class ModularBlockEvaluator {
                     shoveAngle = getDragWalkAngle();
                   }
                 }
+                const allowShoveProxCancel = Boolean(b.enableProximityCancel && !isRawVectorShoveNow);
 
                 const isHoldingShove =
                   isSlotActive(shoveTrigger, "hold", false, b.id, "throw.shoveCharge") ||
                   isSlotActive(shoveTrigger, "down", false, b.id, "throw.shoveCharge") ||
-                  getSlotAnalogValue(shoveTrigger) > 0.1;
+                  getSlotAnalogValue(shoveTrigger) > 0.15;
 
                 if (isStickReleaseMode) {
                   if (isHoldingShove) {
@@ -3765,7 +3772,7 @@ export class ModularBlockEvaluator {
                       }
                       char.shoveChargeProgress = Math.min(1.0, Math.max(0.0, (now - char.shoveChargeStartTime) / 700));
                       char.shoveAimAngle = shoveAngle;
-                      char.isThrowCancelZone = Boolean(b.enableProximityCancel && distToAim < cancelDistance);
+                      char.isThrowCancelZone = Boolean(allowShoveProxCancel && distToAim < cancelDistance);
                       if (distToAim > 0.05) {
                         char.facingAngle = Math.atan2(aimDy, aimDx);
                       }
@@ -3782,7 +3789,7 @@ export class ModularBlockEvaluator {
                         const rShoveAngle = rTgtDist > 0.05
                           ? Math.atan2(rTgtDy, rTgtDx)
                           : (rDistToAim > 0.05 ? Math.atan2(rAimDy, rAimDx) : (char.shoveAimAngle ?? char.facingAngle));
-                        if (b.enableProximityCancel && rDistToAim < cancelDistance) {
+                        if (allowShoveProxCancel && rDistToAim < cancelDistance) {
                           char.isChargingShove = false;
                           char.shoveChargeStartTime = null;
                           char.shoveChargeProgress = 0;
@@ -3836,13 +3843,13 @@ export class ModularBlockEvaluator {
                     1.0,
                     Math.max(0.0, (now - char.shoveChargeStartTime) / chargeDurationMs)
                   );
-                  char.isThrowCancelZone = Boolean(b.enableProximityCancel && distToAim < cancelDistance);
+                  char.isThrowCancelZone = Boolean(allowShoveProxCancel && distToAim < cancelDistance);
                   if (distToAim > 0.05) {
                     char.facingAngle = Math.atan2(aimDy, aimDx);
                   }
                   claimSlot(shoveTrigger, b.id, "throw.shoveCharge", false);
-                } else if (isSlotAnyJustReleased(shoveTrigger) && char.isChargingShove) {
-                  if (b.enableProximityCancel && distToAim < cancelDistance) {
+                } else if (char.isChargingShove) {
+                  if (allowShoveProxCancel && distToAim < cancelDistance) {
                     char.isChargingShove = false;
                     char.shoveChargeStartTime = null;
                     char.shoveChargeProgress = 0;
@@ -3868,7 +3875,7 @@ export class ModularBlockEvaluator {
                     (char as any)._isConsumeToggledOn = false;
                     (char as any)._toggledConsumeItemId = null;
                   }
-                } else if (!isHoldingShove) {
+                } else {
                   char.isChargingShove = false;
                   char.shoveChargeStartTime = null;
                   char.shoveChargeProgress = 0;
