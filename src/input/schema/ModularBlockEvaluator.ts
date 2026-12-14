@@ -500,13 +500,37 @@ export class ModularBlockEvaluator {
       return { x: nextX, y: nextY, dx: nextX - prevX, dy: nextY - prevY };
     };
 
+    if (!char.telekineticTarget || (char as any)._tkCursorState?.targetId !== char.telekineticTarget.id) {
+      (char as any)._tkCursorState = null;
+    }
+
     if (isTkObjectControlNow && char.telekineticTarget) {
       if (!char.isTelekineticObjectControl) {
         const tkMod = char.telekinesisModule;
-        const freezeCenter = {
-          x: char.telekineticTarget.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
-          y: char.telekineticTarget.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
-        };
+        const savedTkCursorEntry = (char as any)._tkCursorState as {
+          targetId: string;
+          relOffset: { x: number; y: number };
+          worldPos: { x: number; y: number };
+          anchorMode: "screen" | "player";
+        } | null | undefined;
+        const freezeCenter = (
+          execCtx.gamepadStates &&
+          isTkTargetGun &&
+          savedTkCursorEntry &&
+          savedTkCursorEntry.targetId === char.telekineticTarget.id
+        )
+          ? {
+              x: savedTkCursorEntry.anchorMode === "player"
+                ? char.position.x + savedTkCursorEntry.relOffset.x
+                : savedTkCursorEntry.worldPos.x,
+              y: savedTkCursorEntry.anchorMode === "player"
+                ? char.position.y + savedTkCursorEntry.relOffset.y
+                : savedTkCursorEntry.worldPos.y,
+            }
+          : {
+              x: char.telekineticTarget.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
+              y: char.telekineticTarget.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
+            };
         const freezeVisualPos = { x: char.telekineticTarget.position.x, y: char.telekineticTarget.position.y };
         initTkScreenAnchor(freezeCenter);
         char.isTelekineticObjectControl = true;
@@ -1452,8 +1476,42 @@ export class ModularBlockEvaluator {
     char.isCursorModeActive = effectiveAimMode === "cursor" || isSteerCursorActive;
 
     const prevEffectiveAimMode = (char as any)._prevEffectiveAimMode as ControllerAimInputMode | undefined;
+    const savedTkCursor = (char as any)._tkCursorState as {
+      targetId: string;
+      relOffset: { x: number; y: number };
+      worldPos: { x: number; y: number };
+      anchorMode: "screen" | "player";
+    } | null | undefined;
+    const hasMatchingTkCursor = Boolean(
+      execCtx.gamepadStates &&
+      char.telekineticTarget &&
+      savedTkCursor &&
+      savedTkCursor.targetId === char.telekineticTarget.id
+    );
     if (!execCtx.gamepadStates || effectiveAimMode !== "cursor") {
       (char as any)._cursorAwaitingStickRecenter = false;
+      // While temporarily in rawVector mode (e.g. holding RT to shoot a telekinetically held gun),
+      // keep the saved telekinetic cursor offset synced with player movement and world/view bounds
+      // so releasing RT restores the exact player-relative cursor without drifting toward the lagged/recoiled gun.
+      if (hasMatchingTkCursor && savedTkCursor && execCtx.gamepadStates) {
+        const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+        if (savedTkCursor.anchorMode === "player" || usePlayerAnchorForTkFreeze) {
+          savedTkCursor.worldPos.x = char.position.x + savedTkCursor.relOffset.x;
+          savedTkCursor.worldPos.y = char.position.y + savedTkCursor.relOffset.y;
+          input.clampWorldPosToView(savedTkCursor.worldPos, activeCursorVp, 10, execCtx.arena);
+          savedTkCursor.relOffset.x = savedTkCursor.worldPos.x - char.position.x;
+          savedTkCursor.relOffset.y = savedTkCursor.worldPos.y - char.position.y;
+        }
+        if (slot) {
+          slot.aimPos.x = savedTkCursor.worldPos.x;
+          slot.aimPos.y = savedTkCursor.worldPos.y;
+          if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
+          slot.aimOffset.x = slot.aimPos.x - char.position.x;
+          slot.aimOffset.y = slot.aimPos.y - char.position.y;
+          slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
+          input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+        }
+      }
     } else if (prevEffectiveAimMode === "rawVector") {
       const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
       const stickVecSwitch = cursorControlBlock?.stick === "leftStick"
@@ -1464,7 +1522,15 @@ export class ModularBlockEvaluator {
       const recenterThresh = Math.max(0.0, Math.min(0.8, cursorControlBlock?.stickRecenterThreshold ?? 0.15));
       (char as any)._cursorAwaitingStickRecenter = requireRecenter && sMagSwitch > recenterThresh;
       if (slot) {
-        if (char.telekineticTarget && !isTkObjectControlNow) {
+        if (hasMatchingTkCursor && savedTkCursor && !isTkObjectControlNow) {
+          if (savedTkCursor.anchorMode === "player" || usePlayerAnchorForTkFreeze) {
+            targetAimPos.x = char.position.x + savedTkCursor.relOffset.x;
+            targetAimPos.y = char.position.y + savedTkCursor.relOffset.y;
+          } else {
+            targetAimPos.x = savedTkCursor.worldPos.x;
+            targetAimPos.y = savedTkCursor.worldPos.y;
+          }
+        } else if (char.telekineticTarget && !isTkObjectControlNow) {
           targetAimPos.x = char.telekineticTarget.position.x - (char.telekinesisModule?.appliedWaveOffsetX ?? 0);
           targetAimPos.y = char.telekineticTarget.position.y - (char.telekinesisModule?.appliedWaveOffsetY ?? 0);
         } else {
@@ -1494,8 +1560,15 @@ export class ModularBlockEvaluator {
       if (gpSlotForCursor) {
         gpSlotForCursor.cursorBoostVisual = null;
         gpSlotForCursor.isTkControlActive = isTkObjectControlNow;
-        gpSlotForCursor.pinToScreen = true;
-        gpSlotForCursor.stickToPlayer = false;
+        const keepTkPlayerAnchor = Boolean(
+          hasMatchingTkCursor &&
+          savedTkCursor &&
+          !isTkObjectControlNow &&
+          !isTkElevationControlNow &&
+          (savedTkCursor.anchorMode === "player" || usePlayerAnchorForTkFreeze)
+        );
+        gpSlotForCursor.pinToScreen = !keepTkPlayerAnchor;
+        gpSlotForCursor.stickToPlayer = keepTkPlayerAnchor;
         gpSlotForCursor.manualAimInputMode = manualAimMode;
         gpSlotForCursor.effectiveAimInputMode = effectiveAimMode;
       }
@@ -1687,6 +1760,14 @@ export class ModularBlockEvaluator {
             !slot.aimViewportPos
           ) {
             input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+          }
+          if (char.telekineticTarget && !isTkObjectControlNow && !isTkElevationControlNow) {
+            (char as any)._tkCursorState = {
+              targetId: char.telekineticTarget.id,
+              relOffset: { x: slot.aimPos.x - char.position.x, y: slot.aimPos.y - char.position.y },
+              worldPos: { x: slot.aimPos.x, y: slot.aimPos.y },
+              anchorMode: presetAnchorMode,
+            };
           }
           if (!skipStickCursorInput && stickMag > 0.02) {
             slot.hasMovedAimStick = true;
@@ -4605,10 +4686,18 @@ export class ModularBlockEvaluator {
           if (isHoldingTkGunTrigger && activeGunObj && !isTkObjectControlNow && !isTkElevationControlNow) {
             if (!char.telekineticFrozenPos) {
               const tkMod = char.telekinesisModule;
-              initTkScreenAnchor({
-                x: activeGunObj.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
-                y: activeGunObj.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
-              });
+              const savedTkForGun = (char as any)._tkCursorState as {
+                targetId: string;
+                worldPos: { x: number; y: number };
+              } | null | undefined;
+              const gunFreezeCenter =
+                savedTkForGun && savedTkForGun.targetId === activeGunObj.id
+                  ? { x: savedTkForGun.worldPos.x, y: savedTkForGun.worldPos.y }
+                  : {
+                      x: activeGunObj.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
+                      y: activeGunObj.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
+                    };
+              initTkScreenAnchor(gunFreezeCenter);
             } else {
               syncTkScreenAnchor(activeGunObj.position);
             }
