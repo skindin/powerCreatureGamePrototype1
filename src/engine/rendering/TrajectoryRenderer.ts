@@ -444,20 +444,19 @@ export class TrajectoryRenderer {
 
     // Power Throw / Shove preview: full 3D dotted path continuing past ground touch until wall, boundary, or entity hit
     if ((traj as any).isPowerThrow) {
-      const isInsufficientEnergy = Boolean((traj as any).insufficientEnergy);
+      if ((traj as any).insufficientEnergy) {
+        ctx.restore();
+        return;
+      }
       const chargeProg = Math.max(0, Math.min(1, Number((traj as any).powerThrowChargeProgress ?? 1)));
-      const opPowerColor = isInsufficientEnergy
-        ? "rgba(239, 68, 68, 0.42)"
-        : (chargeProg >= 0.98
-          ? "rgba(239, 68, 68, 0.95)"
-          : (chargeProg >= 0.5 ? "rgba(249, 115, 22, 0.92)" : "rgba(245, 158, 11, 0.9)"));
-      const transPowerColor = isInsufficientEnergy
-        ? "rgba(148, 163, 184, 0.28)"
-        : (chargeProg >= 0.98
-          ? "rgba(239, 68, 68, 0.55)"
-          : "rgba(249, 115, 22, 0.55)");
+      const opPowerColor = chargeProg >= 0.98
+        ? "rgba(239, 68, 68, 0.95)"
+        : (chargeProg >= 0.5 ? "rgba(249, 115, 22, 0.92)" : "rgba(245, 158, 11, 0.9)");
+      const transPowerColor = chargeProg >= 0.98
+        ? "rgba(239, 68, 68, 0.55)"
+        : "rgba(249, 115, 22, 0.55)";
 
-      drawDottedArc(points, opPowerColor, transPowerColor, isInsufficientEnergy);
+      drawDottedArc(points, opPowerColor, transPowerColor, false);
 
       // Subtle touchdown ring if the object hits the ground before its final hit/rest point
       const gt = (traj as any).groundTouchPoint as { x: number; y: number; z: number } | null | undefined;
@@ -465,7 +464,7 @@ export class TrajectoryRenderer {
         const gtx = gt.x * ppu;
         const gty = (gt.y - (gt.z ?? 0) * hoverScale) * ppu;
         ctx.save();
-        ctx.strokeStyle = isInsufficientEnergy ? "rgba(239, 68, 68, 0.35)" : "rgba(248, 250, 252, 0.45)";
+        ctx.strokeStyle = "rgba(248, 250, 252, 0.45)";
         ctx.lineWidth = 1.5;
         ctx.setLineDash([3, 3]);
         ctx.beginPath();
@@ -481,16 +480,15 @@ export class TrajectoryRenderer {
         const hitType = (traj as any).powerThrowHitType as string | undefined;
         const rPx = Math.max(5, (traj.colliderRadius ?? 0.25) * ppu * 0.85);
         ctx.save();
-        if (isInsufficientEnergy) {
-          ctx.strokeStyle = "rgba(239, 68, 68, 0.85)";
-          ctx.fillStyle = "rgba(127, 29, 29, 0.28)";
-          ctx.lineWidth = 2.0;
-          ctx.setLineDash([3, 3]);
-          ctx.beginPath();
-          ctx.arc(lx, ly, rPx, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.setLineDash([]);
+        ctx.strokeStyle = hitType === "entity" ? "#facc15" : opPowerColor;
+        ctx.fillStyle = hitType === "entity" ? "rgba(250, 204, 21, 0.25)" : "rgba(249, 115, 22, 0.2)";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(lx, ly, rPx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        if (hitType === "wall" || hitType === "boundary") {
           const xr = Math.min(7, rPx * 0.55);
           ctx.beginPath();
           ctx.moveTo(lx - xr, ly - xr);
@@ -499,68 +497,11 @@ export class TrajectoryRenderer {
           ctx.lineTo(lx - xr, ly + xr);
           ctx.stroke();
         } else {
-          ctx.strokeStyle = hitType === "entity" ? "#facc15" : opPowerColor;
-          ctx.fillStyle = hitType === "entity" ? "rgba(250, 204, 21, 0.25)" : "rgba(249, 115, 22, 0.2)";
-          ctx.lineWidth = 2.2;
+          ctx.fillStyle = hitType === "entity" ? "#facc15" : opPowerColor;
           ctx.beginPath();
-          ctx.arc(lx, ly, rPx, 0, Math.PI * 2);
+          ctx.arc(lx, ly, 2.5, 0, Math.PI * 2);
           ctx.fill();
-          ctx.stroke();
-
-          if (hitType === "wall" || hitType === "boundary") {
-            const xr = Math.min(7, rPx * 0.55);
-            ctx.beginPath();
-            ctx.moveTo(lx - xr, ly - xr);
-            ctx.lineTo(lx + xr, ly + xr);
-            ctx.moveTo(lx + xr, ly - xr);
-            ctx.lineTo(lx - xr, ly + xr);
-            ctx.stroke();
-          } else {
-            ctx.fillStyle = hitType === "entity" ? "#facc15" : opPowerColor;
-            ctx.beginPath();
-            ctx.arc(lx, ly, 2.5, 0, Math.PI * 2);
-            ctx.fill();
-          }
         }
-        ctx.restore();
-      }
-
-      // Prominent pre-release warning badge when character lacks energy / stamina to fire the throw or shove
-      if (isInsufficientEnergy) {
-        const anchorPos = traj.launchPos ?? points[0];
-        const ax = anchorPos.x * ppu;
-        const ay = (anchorPos.y - (anchorPos.z ?? 0) * hoverScale) * ppu;
-        const reason = String((traj as any).insufficientEnergyReason || "LOW ENERGY");
-        const needJ = Number((traj as any).demandedEnergyJ ?? 0);
-        const haveJ = Number((traj as any).availableEnergyJ ?? 0);
-        const label = reason === "EXHAUSTED"
-          ? "⚡ EXHAUSTED"
-          : (needJ > 1 ? `⚡ LOW ENERGY (${Math.floor(haveJ)}/${Math.ceil(needJ)} J)` : "⚡ LOW ENERGY");
-        const pulse = 0.86 + 0.14 * Math.sin(performance.now() * 0.014);
-
-        ctx.save();
-        ctx.globalAlpha = pulse;
-        ctx.font = "bold 10px monospace, 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji'";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        const textW = ctx.measureText(label).width;
-        const pillW = textW + 14;
-        const pillH = 18;
-        const objR = Math.max(8, (traj.colliderRadius ?? 0.3) * ppu);
-        const pillX = ax - pillW / 2;
-        const pillY = ay - objR - pillH - 8;
-
-        ctx.fillStyle = "rgba(69, 10, 10, 0.92)";
-        ctx.beginPath();
-        ctx.roundRect(pillX, pillY, pillW, pillH, 5);
-        ctx.fill();
-
-        ctx.strokeStyle = "#ef4444";
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        ctx.fillStyle = "#fecaca";
-        ctx.fillText(label, ax, pillY + pillH / 2);
         ctx.restore();
       }
 
