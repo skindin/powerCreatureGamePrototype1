@@ -1,6 +1,6 @@
 {
-  "version": 76,
-  "lastSaved": "2026-12-13T15:39:03.871Z",
+  "version": 83,
+  "lastSaved": "2026-12-14T05:44:17.869Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -26045,6 +26045,7 @@
           "maxFlightAltitude": 5.5,
           "groundAnchorRange": 5.5,
           "stability": 0.92,
+          "minEnergy": 0,
           "consumesEnergy": true,
           "allowPartialPower": true
         },
@@ -26057,6 +26058,7 @@
           "holdHoverHeight": 0.65,
           "groundAnchorRange": 5.5,
           "stability": 0.9,
+          "minEnergy": 6000,
           "consumesEnergy": true,
           "allowPartialPower": true
         }
@@ -28368,6 +28370,7 @@
       "prefabId": "prefab_apple",
       "intervalMinutes": 0.15,
       "maxCount": 10,
+      "prefillOnStart": true,
       "designatedSpawnPoints": [
         {
           "x": 15,
@@ -28458,6 +28461,7 @@
       "prefabId": "prefab_super_apple",
       "intervalMinutes": 1,
       "maxCount": 1,
+      "prefillOnStart": false,
       "designatedSpawnPoints": [
         {
           "x": 15,
@@ -28493,6 +28497,7 @@
       "prefabId": "prefab_blaster",
       "intervalMinutes": 0.5,
       "maxCount": 2,
+      "prefillOnStart": true,
       "designatedSpawnPoints": [
         {
           "x": 13.5,

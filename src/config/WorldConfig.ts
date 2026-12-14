@@ -472,6 +472,7 @@ export interface SerializedSpawnerConfig {
   prefabId: string;
   intervalMinutes: number;
   maxCount: number;
+  prefillOnStart?: boolean;
   designatedSpawnPoints?: { x: number; y: number; z?: number }[];
 }
 

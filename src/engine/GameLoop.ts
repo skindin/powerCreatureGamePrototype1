@@ -151,6 +151,18 @@ export class GameLoop {
     this.onSimulationStateChanged?.();
   }
 
+  public runInitialSpawnerPrefill(): void {
+    const isOnlineModeActive = this.activeMode === "online" || this.playerManager.isOnlineMode;
+    if (isOnlineModeActive) return;
+    const spawned = sceneSpawnerManager.prefillAll(this.arena, this.objects);
+    if (spawned.length > 0) {
+      this.arena.syncEntitiesWithWalls(spawned);
+      this.markRuntimeSpawned();
+      this.devPanel.updateSelectorOptions();
+      this.devPanel.renderScenePrefabs();
+    }
+  }
+
   public setPhysicsPaused(paused: boolean): void {
     this.isPhysicsPaused = paused;
     if (paused) {
@@ -159,6 +171,7 @@ export class GameLoop {
       this.inputManager.clearHeldInputs();
     } else {
       this._hasSimulationStarted = true;
+      this.runInitialSpawnerPrefill();
       this.lastTime = performance.now();
       this.accumulator = 0;
     }
@@ -258,6 +271,9 @@ export class GameLoop {
     this.backgroundTimerId = setInterval(() => this.stepIfBackgrounded(performance.now()), 16);
     this.isRunning = true;
     this.lastTime = performance.now();
+    if (!this.isPhysicsPaused) {
+      this.runInitialSpawnerPrefill();
+    }
     this.syncKeyboardViewport(false);
     requestAnimationFrame((t) => this.tick(t));
   }
@@ -668,6 +684,10 @@ export class GameLoop {
   private updatePhysics(dt: number): void {
     this.currentTick++;
     const input = this.inputManager;
+
+    if (!this.isPhysicsPaused) {
+      this.runInitialSpawnerPrefill();
+    }
 
     // Synchronize active entities and visual altitude scale on arena
     (this.arena as any).worldObjects = this.objects;

@@ -159,8 +159,9 @@ export class ServerWorldInitializer {
     });
     sim.characters.set(dummy.id, dummy);
 
-    // Spawn default freebody test stones
+    // Spawn default freebody test stones and prefill start-up spawners
     sim.objects = createQuarryStones();
+    sim.sceneSpawnerManager.prefillAll(sim.arena, sim.objects);
 
     sim.arena.syncEntitiesWithWalls([...sim.allCharacters, ...sim.objects]);
     sim.jitterBuffer.clear();
@@ -283,6 +284,7 @@ export class ServerWorldInitializer {
       } else {
         sim.objects = createQuarryStones();
       }
+      sim.sceneSpawnerManager.prefillAll(sim.arena, sim.objects);
       sim.arena.syncEntitiesWithWalls([...sim.allCharacters, ...sim.objects]);
       sim.jitterBuffer.clear();
     }

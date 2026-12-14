@@ -9,6 +9,7 @@ export interface SceneSpawnerOptions {
   prefabId: string;
   intervalMinutes?: number;
   maxCount?: number;
+  prefillOnStart?: boolean;
   designatedSpawnPoints?: { x: number; y: number; z?: number }[];
 }
 
@@ -30,6 +31,14 @@ export class SceneSpawner {
   /** Maximum number of active live instances of this prefab allowed in the scene */
   public maxCount: number = 5;
 
+  /** When true, spawns instances all at once up to maxCount before the first runtime frame */
+  public prefillOnStart: boolean = false;
+
+  /** Tracks whether prefillOnStart has already executed for the current simulation run */
+  public hasPrefilled: boolean = false;
+
+  private static spawnSeq: number = 0;
+
   /** Elapsed time in seconds towards next spawn */
   public timerSeconds: number = 0;
 
@@ -43,6 +52,7 @@ export class SceneSpawner {
     this.prefabId = options.prefabId;
     if (options.intervalMinutes !== undefined) this.intervalMinutes = Math.max(0.01, options.intervalMinutes);
     if (options.maxCount !== undefined) this.maxCount = Math.max(1, options.maxCount);
+    if (options.prefillOnStart !== undefined) this.prefillOnStart = Boolean(options.prefillOnStart);
     if (options.designatedSpawnPoints) this.designatedSpawnPoints = [...options.designatedSpawnPoints];
   }
 
@@ -74,6 +84,27 @@ export class SceneSpawner {
     }
 
     return null;
+  }
+
+  /**
+   * Immediately spawns instances all at once until activeCount reaches maxCount (once per simulation run).
+   */
+  public prefillToMax(arena: Arena, objects: GameObject[], prefabManager: PrefabManager): GameObject[] {
+    if (!this.enabled || !this.prefillOnStart || this.hasPrefilled || !arena) {
+      return [];
+    }
+    this.hasPrefilled = true;
+    const spawned: GameObject[] = [];
+    const needed = Math.max(0, this.maxCount - this.getActiveCount(objects));
+    for (let i = 0; i < needed; i++) {
+      const inst = this.spawnNow(arena, objects, prefabManager);
+      if (!inst) break;
+      spawned.push(inst);
+    }
+    if (spawned.length > 0) {
+      this.timerSeconds = 0;
+    }
+    return spawned;
   }
 
   /**
@@ -110,7 +141,8 @@ export class SceneSpawner {
 
     const instance = prefabManager.spawn(this.prefabId, pos, arena, objects);
     if (instance) {
-      instance.id = `spawner_${this.id}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      SceneSpawner.spawnSeq += 1;
+      instance.id = `spawner_${this.id}_${Date.now().toString(36)}_${SceneSpawner.spawnSeq.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       instance.isRuntimeSpawned = true;
     }
     return instance;

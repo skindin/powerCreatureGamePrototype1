@@ -604,6 +604,7 @@ export class DevConfigPersistence {
         prefabId: s.prefabId,
         intervalMinutes: s.intervalMinutes,
         maxCount: s.maxCount,
+        prefillOnStart: s.prefillOnStart,
         enabled: s.enabled,
         designatedSpawnPoints: s.designatedSpawnPoints,
       })) as any,
@@ -768,6 +769,7 @@ export class DevConfigPersistence {
         prefabId: s.prefabId,
         intervalMinutes: s.intervalMinutes,
         maxCount: s.maxCount,
+        prefillOnStart: s.prefillOnStart,
         designatedSpawnPoints: s.designatedSpawnPoints ? [...s.designatedSpawnPoints] : [],
       })),
     };

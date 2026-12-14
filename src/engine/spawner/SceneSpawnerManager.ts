@@ -24,6 +24,7 @@ export class SceneSpawnerManager {
       prefabId: "prefab_apple",
       intervalMinutes: 0.25, // every 15 seconds
       maxCount: 5,           // up to 5 apples in scene at once
+      prefillOnStart: true,
       designatedSpawnPoints: QUARRY_APPLE_SPAWN_POINTS,
     });
 
@@ -56,6 +57,7 @@ export class SceneSpawnerManager {
       prefabId: "prefab_pistol",
       intervalMinutes: 0.5,
       maxCount: 2,
+      prefillOnStart: true,
       designatedSpawnPoints: QUARRY_GUN_SPAWN_POINTS,
     });
 
@@ -105,9 +107,21 @@ export class SceneSpawnerManager {
     return spawned;
   }
 
+  public prefillAll(arena: Arena, objects: GameObject[]): GameObject[] {
+    const spawned: GameObject[] = [];
+    for (const spawner of this.spawners.values()) {
+      if (spawner.enabled && spawner.prefillOnStart && !spawner.hasPrefilled) {
+        const batch = spawner.prefillToMax(arena, objects, this.prefabManager);
+        if (batch.length > 0) spawned.push(...batch);
+      }
+    }
+    return spawned;
+  }
+
   public resetTimers(): void {
     for (const spawner of this.spawners.values()) {
       spawner.timerSeconds = 0;
+      spawner.hasPrefilled = false;
     }
   }
 

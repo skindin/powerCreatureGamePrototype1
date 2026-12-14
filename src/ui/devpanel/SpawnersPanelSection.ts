@@ -74,6 +74,11 @@ export class SpawnersPanelSection {
             <div id="scrub-container-spawner-interval-${spawner.id}"></div>
             <div id="scrub-container-spawner-max-${spawner.id}"></div>
 
+            <label style="display: flex; align-items: center; gap: 6px; font-size: 0.74rem; color: #cbd5e1; cursor: pointer; user-select: none; margin-top: 2px;" title="Spawn items all at once until Max Items is reached before the first runtime frame">
+              <input type="checkbox" class="spawner-prefill-toggle" data-spawner-id="${spawner.id}" ${spawner.prefillOnStart ? "checked" : ""} style="cursor: pointer;" />
+              <span>Prefill to max before first frame</span>
+            </label>
+
             <div style="font-size: 0.72rem; color: #94a3b8; margin-top: 4px; padding-top: 4px; border-top: 1px dashed rgba(34, 197, 94, 0.2); display: flex; justify-content: space-between; align-items: center;">
               <span>Scene Count: <strong id="spawner-active-count-${spawner.id}" style="color: #4ade80;">${activeCount} / ${spawner.maxCount}</strong></span>
               <span id="spawner-timer-${spawner.id}" style="color: #cbd5e1;"></span>
@@ -151,6 +156,18 @@ export class SpawnersPanelSection {
         const s = sceneSpawnerManager.get(sid);
         if (s) {
           s.enabled = (e.target as HTMLInputElement).checked;
+          dirtyState.spawners = true;
+          panel.updateDirtyBadge();
+        }
+      });
+    });
+
+    listEl.querySelectorAll(".spawner-prefill-toggle").forEach((toggle) => {
+      toggle.addEventListener("change", (e) => {
+        const sid = (toggle as HTMLElement).dataset.spawnerId!;
+        const s = sceneSpawnerManager.get(sid);
+        if (s) {
+          s.prefillOnStart = (e.target as HTMLInputElement).checked;
           dirtyState.spawners = true;
           panel.updateDirtyBadge();
         }
