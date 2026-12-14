@@ -918,6 +918,7 @@ public partial class Form1 : Form
             }
         }
 
+        bool wasCodeSyncedBeforePush = string.IsNullOrEmpty(bootCommit) || string.IsNullOrEmpty(latestCommit) || bootCommit == latestCommit;
         btnPushData.Enabled = false;
         btnPushData.Text = "⏳ Pushing Data...";
         try
@@ -930,6 +931,11 @@ public partial class Form1 : Form
                 statusLabel.ForeColor = Color.FromArgb(74, 222, 128);
                 MessageBox.Show("✅ Game data successfully committed and pushed to GitHub!", "Data Push Successful", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 await CheckGitStatusAsync();
+                if (wasCodeSyncedBeforePush && !string.IsNullOrEmpty(latestCommit))
+                {
+                    bootCommit = latestCommit;
+                    await CheckGitStatusAsync();
+                }
             }
             else
             {
