@@ -488,6 +488,14 @@ export type ThrowBlockMode =
 export interface ThrowControlBlock extends ControlBlockBase {
   type: "throw";
   mode: ThrowBlockMode;
+  /** Optional button to toggle between Precise Throw (targeted lob) and Power Throw (horizontal fastball) */
+  throwStyleToggleTrigger?: BlockInputSlot;
+  /** Default throw style on spawn/start ("precise" or "power") */
+  defaultThrowStyle?: "precise" | "power";
+  /** Power Throw force mode: instant max affordable force or hold-to-charge up to max force */
+  powerThrowMode?: "maxForce" | "chargeToMax";
+  /** Power Throw charge speed in %/second (e.g. 150 = reaches 100% in ~0.67s) when powerThrowMode is "chargeToMax" */
+  powerThrowChargeSpeed?: number;
   chargeTrigger?: BlockInputSlot; // For chargeAndRelease, holdAndRelease, and triggerPullForce
   aimTrigger?: BlockInputSlot;    // For aimAndFire and aimWallClear
   fireTrigger?: BlockInputSlot;   // For aimAndFire

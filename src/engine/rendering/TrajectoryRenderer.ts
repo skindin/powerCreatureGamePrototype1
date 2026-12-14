@@ -442,6 +442,69 @@ export class TrajectoryRenderer {
       }
     };
 
+    // Power Throw preview: full 3D dotted path continuing past ground touch until wall, boundary, or entity hit
+    if ((traj as any).isPowerThrow) {
+      const chargeProg = Math.max(0, Math.min(1, Number((traj as any).powerThrowChargeProgress ?? 1)));
+      const opPowerColor = chargeProg >= 0.98
+        ? "rgba(239, 68, 68, 0.95)"
+        : (chargeProg >= 0.5 ? "rgba(249, 115, 22, 0.92)" : "rgba(245, 158, 11, 0.9)");
+      const transPowerColor = chargeProg >= 0.98
+        ? "rgba(239, 68, 68, 0.55)"
+        : "rgba(249, 115, 22, 0.55)";
+
+      drawDottedArc(points, opPowerColor, transPowerColor, false);
+
+      // Subtle touchdown ring if the object hits the ground before its final hit/rest point
+      const gt = (traj as any).groundTouchPoint as { x: number; y: number; z: number } | null | undefined;
+      if (gt && traj.landPoint && Math.hypot(gt.x - traj.landPoint.x, gt.y - traj.landPoint.y) > 0.35) {
+        const gtx = gt.x * ppu;
+        const gty = (gt.y - (gt.z ?? 0) * hoverScale) * ppu;
+        ctx.save();
+        ctx.strokeStyle = "rgba(248, 250, 252, 0.45)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.arc(gtx, gty, Math.max(4, (traj.colliderRadius ?? 0.25) * ppu * 0.65), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Final contact / stop indicator
+      if (traj.landPoint) {
+        const lx = traj.landPoint.x * ppu;
+        const ly = (traj.landPoint.y - (traj.landPoint.z ?? 0) * hoverScale) * ppu;
+        const hitType = (traj as any).powerThrowHitType as string | undefined;
+        const rPx = Math.max(5, (traj.colliderRadius ?? 0.25) * ppu * 0.85);
+        ctx.save();
+        ctx.strokeStyle = hitType === "entity" ? "#facc15" : opPowerColor;
+        ctx.fillStyle = hitType === "entity" ? "rgba(250, 204, 21, 0.25)" : "rgba(249, 115, 22, 0.2)";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(lx, ly, rPx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        if (hitType === "wall" || hitType === "boundary") {
+          const xr = Math.min(7, rPx * 0.55);
+          ctx.beginPath();
+          ctx.moveTo(lx - xr, ly - xr);
+          ctx.lineTo(lx + xr, ly + xr);
+          ctx.moveTo(lx + xr, ly - xr);
+          ctx.lineTo(lx - xr, ly + xr);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = hitType === "entity" ? "#facc15" : opPowerColor;
+          ctx.beginPath();
+          ctx.arc(lx, ly, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      ctx.restore();
+      return;
+    }
+
     // Render ghost preview arcs for the flattest and steepest reachable curves when locked or user has adjusted arc ratio
     // When aiming wall clear or static hold-and-release, do not draw min and max curves: only the active arc and straight sightline
     const isWallClearAim = Boolean(

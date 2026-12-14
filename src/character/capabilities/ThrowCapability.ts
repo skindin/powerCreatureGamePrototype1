@@ -117,18 +117,11 @@ export class ThrowCapability {
         char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing
       );
 
-      if (!isLaserModeActive && (!isTkGun || isTkThrowOverride) && canAimThrow && isAimingInput && aimTargetPos) {
-        const cancelRadius = Math.max(0.55, (tkObj.colliderRadius ?? 0.25) + 0.3);
-        const aimDx = aimTargetPos.x - tkObj.position.x;
-        const aimDy = aimTargetPos.y - tkObj.position.y;
-        const distToAim = Math.hypot(aimDx, aimDy);
-
-        if (distToAim < cancelRadius) {
-          char.activeTrajectory = null;
-          char.isThrowCancelZone = true;
-          return;
-        }
-        char.isThrowCancelZone = false;
+      if (!isLaserModeActive && (!isTkGun || isTkThrowOverride) && canAimThrow && isAimingInput && (aimTargetPos || char.throwStyleMode === "power")) {
+        const throwBlockTk = (char.controlSchema?.gamepad?.blocks || char.controlSchema?.keyboardMouse?.blocks)?.find(
+          (b) => b.type === "throw" && b.enabled
+        ) as ThrowControlBlock | undefined;
+        const isPowerStyleTk = char.throwStyleMode === "power";
 
         // Compute power-capped telekinetic launch speed matching TelekinesisCapability.flingTarget
         const mObj = Math.max(0.2, tkObj.hasMass ? tkObj.mass : 1.0);
@@ -143,6 +136,78 @@ export class ThrowCapability {
           Math.max(8.0, char.telekinesisModule.getMaxMoveSpeed(char.properties) * 1.45),
           Math.max(4.0, maxEnergySpeed)
         );
+
+        if (isPowerStyleTk) {
+          char.isThrowCancelZone = false;
+          char.throwChargingTowards = undefined;
+          const pMode = throwBlockTk?.powerThrowMode ?? "maxForce";
+          let chargeProg = 1.0;
+          if (pMode === "chargeToMax" && char.isPowerThrowCharging) {
+            const chargeSpeedPct = Math.max(10, throwBlockTk?.powerThrowChargeSpeed ?? 150);
+            const now = performance.now();
+            const start = char.powerThrowChargeStartTime ?? now;
+            chargeProg = Math.min(1.0, Math.max(0.0, ((now - start) / 1000) * (chargeSpeedPct / 100)));
+            char.powerThrowChargeProgress = chargeProg;
+          } else {
+            char.powerThrowChargeProgress = 1.0;
+          }
+          const minPowerSpeed = Math.min(maxTkSpeed, Math.max(2.5, maxTkSpeed * 0.22));
+          const launchSpeed = pMode === "chargeToMax"
+            ? minPowerSpeed + (maxTkSpeed - minPowerSpeed) * chargeProg
+            : maxTkSpeed;
+
+          let dirAngle = char.powerThrowAimAngle ?? char.facingAngle ?? 0;
+          if (char.powerThrowAimAngle === null && aimTargetPos) {
+            const adx = aimTargetPos.x - tkObj.position.x;
+            const ady = aimTargetPos.y - tkObj.position.y;
+            if (Math.hypot(adx, ady) > 0.05) {
+              dirAngle = Math.atan2(ady, adx);
+            }
+          }
+
+          const g = arena.gravity || 30.0;
+          const groundDecel = ThrowCapability.estimateGroundDecel(tkObj, g);
+          char.activeTrajectory = BallisticTrajectorySolver.simulatePowerThrowTrajectoryForParams(
+            {
+              startX: tkObj.position.x,
+              startY: tkObj.position.y,
+              startZ: Math.max(0.15, tkObj.position.z),
+              colliderRadius: tkObj.colliderRadius > 0 ? tkObj.colliderRadius : 0.25,
+              maxSpeed: launchSpeed,
+              hasGravity: Boolean(tkObj.hasGravity),
+              hasVerticalVelocity: Boolean(tkObj.hasVerticalVelocity),
+              visualShape: tkObj.visualShape,
+            },
+            dirAngle,
+            arena,
+            {
+              entities: entities ?? (arena.entities as GameObject[] | undefined),
+              ignoreEntities: [char, tkObj],
+              restitution: tkObj.bounceModule?.enabled ? tkObj.bounceModule.getBounceMod(tkObj.properties) : 0.2,
+              verticalBounce: tkObj.bounceModule?.enabled ? tkObj.bounceModule.verticalBounce : false,
+              groundDecel,
+              powerChargeProgress: chargeProg,
+              maxPossibleSpeed: maxTkSpeed,
+            }
+          );
+          return;
+        }
+
+        if (!aimTargetPos) {
+          char.activeTrajectory = null;
+          return;
+        }
+        const cancelRadius = Math.max(0.55, (tkObj.colliderRadius ?? 0.25) + 0.3);
+        const aimDx = aimTargetPos.x - tkObj.position.x;
+        const aimDy = aimTargetPos.y - tkObj.position.y;
+        const distToAim = Math.hypot(aimDx, aimDy);
+
+        if (distToAim < cancelRadius) {
+          char.activeTrajectory = null;
+          char.isThrowCancelZone = true;
+          return;
+        }
+        char.isThrowCancelZone = false;
 
         const baseParams = {
           startX: tkObj.position.x,
@@ -235,7 +300,7 @@ export class ThrowCapability {
 
     const isHoldingGun = Boolean(char.heldObject?.gunModule && char.heldObject.gunModule.enabled);
     const isThrowOverrideActive = isHoldingGun && Boolean(
-      char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing
+      char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing || char.isPowerThrowCharging
     );
 
     if (
@@ -247,11 +312,84 @@ export class ThrowCapability {
       char.throwModule.enabled &&
       char.hasStrength &&
       isAimingInput &&
-      aimTargetPos
+      (aimTargetPos || char.throwStyleMode === "power")
     ) {
-      const throwBlock = (char.controlSchema?.gamepad?.blocks || char.controlSchema?.keyboardMouse?.blocks)?.find(
-        (b) => b.type === "throw"
-      ) as ThrowControlBlock | undefined;
+      const kbmThrowBlk = char.controlSchema?.keyboardMouse?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+      const gpThrowBlk = char.controlSchema?.gamepad?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+      const throwBlock = ((char as any)._lastControlDevice === "gamepad" ? (gpThrowBlk || kbmThrowBlk) : (kbmThrowBlk || gpThrowBlk));
+
+      if (char.throwStyleMode === "power") {
+        char.isThrowCancelZone = false;
+        char.throwChargingTowards = undefined;
+        char.hasUserSetArcRatio = false;
+        if (char.throwModule) char.throwModule.hasUserSetArcRatio = false;
+
+        const maxSpeed = char.throwModule.calculateMaxLaunchSpeed(char, char.heldObject);
+        const pMode = throwBlock?.powerThrowMode ?? "maxForce";
+        let chargeProg = 1.0;
+        if (pMode === "chargeToMax" && char.isPowerThrowCharging) {
+          const chargeSpeedPct = Math.max(10, throwBlock?.powerThrowChargeSpeed ?? 150);
+          const now = performance.now();
+          const start = char.powerThrowChargeStartTime ?? now;
+          chargeProg = Math.min(1.0, Math.max(0.0, ((now - start) / 1000) * (chargeSpeedPct / 100)));
+          char.powerThrowChargeProgress = chargeProg;
+        } else {
+          char.powerThrowChargeProgress = 1.0;
+        }
+
+        const minPowerSpeed = Math.min(maxSpeed, Math.max(2.5, maxSpeed * 0.22));
+        const launchSpeed = pMode === "chargeToMax"
+          ? minPowerSpeed + (maxSpeed - minPowerSpeed) * chargeProg
+          : maxSpeed;
+
+        let dirAngle = char.powerThrowAimAngle ?? char.facingAngle ?? 0;
+        if (char.powerThrowAimAngle === null && aimTargetPos) {
+          const adx = aimTargetPos.x - char.position.x;
+          const ady = aimTargetPos.y - char.position.y;
+          if (Math.hypot(adx, ady) > 0.05) {
+            dirAngle = Math.atan2(ady, adx);
+          }
+        }
+        char.facingAngle = dirAngle;
+
+        const heldPos = ThrowCapability.calculateHeldObjectPosition(char, arena);
+        const g = arena.gravity || 30.0;
+        const groundDecel = ThrowCapability.estimateGroundDecel(char.heldObject, g);
+
+        char.activeTrajectory = BallisticTrajectorySolver.simulatePowerThrowTrajectoryForParams(
+          {
+            startX: heldPos.x,
+            startY: heldPos.y,
+            startZ: heldPos.z,
+            colliderRadius: char.heldObject.colliderRadius > 0 ? char.heldObject.colliderRadius : 0.26,
+            maxSpeed: launchSpeed,
+            hasGravity: Boolean(char.heldObject.hasGravity),
+            hasVerticalVelocity: Boolean(char.heldObject.hasVerticalVelocity),
+            visualShape: char.heldObject.visualShape,
+          },
+          dirAngle,
+          arena,
+          {
+            entities: entities ?? (arena.entities as GameObject[] | undefined),
+            ignoreEntities: [char, char.heldObject],
+            restitution: char.heldObject.bounceModule?.enabled ? char.heldObject.bounceModule.getBounceMod(char.heldObject.properties) : 0.2,
+            verticalBounce: char.heldObject.bounceModule?.enabled ? char.heldObject.bounceModule.verticalBounce : false,
+            groundDecel,
+            powerChargeProgress: chargeProg,
+            maxPossibleSpeed: maxSpeed,
+          }
+        );
+
+        if (char.isSteeringCursor) {
+          char.facingAngle = preservedFacing;
+        }
+        return;
+      }
+
+      if (!aimTargetPos) {
+        char.activeTrajectory = null;
+        return;
+      }
 
       const cancelRadius = throwBlock?.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + (char.heldObject?.colliderRadius ?? 0.26) + 0.3);
       const aimDx = aimTargetPos.x - char.position.x;
@@ -442,6 +580,19 @@ export class ThrowCapability {
     if (char.isSteeringCursor) {
       char.facingAngle = preservedFacing;
     }
+  }
+
+  public static estimateGroundDecel(obj: GameObject, gravity: number): number {
+    const g = Math.max(1, gravity || 30.0);
+    if (obj.rollModule && obj.rollModule.enabled) {
+      const rr = Math.max(0.02, obj.rollModule.rollResistance ?? 0.25);
+      return g * rr;
+    }
+    if (obj.frictionModule && obj.frictionModule.enabled) {
+      const mu = Math.max(0.05, obj.frictionModule.getDynamicFrictionMod(obj.properties) || obj.frictionModule.getStaticFrictionMod(obj.properties) || 0.42);
+      return g * mu;
+    }
+    return g * 0.3;
   }
 
   public static calculateHeldObjectPosition(char: Character, arena?: Arena): { x: number; y: number; z: number } {

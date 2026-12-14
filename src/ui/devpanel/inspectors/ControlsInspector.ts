@@ -2979,6 +2979,10 @@ export class ControlsInspector {
         const b = block as ThrowControlBlock;
         const isGp = this.activeTab === "gamepad";
         b.mode = b.mode || "chargeAndRelease";
+        b.throwStyleToggleTrigger = b.throwStyleToggleTrigger || { code: null, requireCleanPress: true };
+        b.defaultThrowStyle = b.defaultThrowStyle || "precise";
+        b.powerThrowMode = b.powerThrowMode || "maxForce";
+        b.powerThrowChargeSpeed = b.powerThrowChargeSpeed ?? 150;
         b.chargeTrigger = b.chargeTrigger || { code: "MouseLeft" };
         b.aimTrigger = b.aimTrigger || { code: "MouseRight" };
         b.fireTrigger = b.fireTrigger || { code: "MouseLeft" };
@@ -3122,10 +3126,46 @@ export class ControlsInspector {
           </div>
         `;
 
+        const isPowerChargeMode = b.powerThrowMode === "chargeToMax";
+        const throwStyleHtml = `
+          <div style="display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(249, 115, 22, 0.35); border-radius: 5px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+              <span style="font-size: 0.68rem; font-weight: 700; color: #fb923c;">⚡ Power vs. 🎯 Precise Throw Toggle</span>
+              <div style="display: inline-flex; align-items: center; gap: 6px;">
+                <span style="font-size: 0.64rem; color: #94a3b8;">Default:</span>
+                <select class="block-throw-default-style dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(249, 115, 22, 0.4); border-radius: 4px;">
+                  <option value="precise" ${b.defaultThrowStyle !== "power" ? "selected" : ""}>🎯 Precise Throw</option>
+                  <option value="power" ${b.defaultThrowStyle === "power" ? "selected" : ""}>⚡ Power Throw</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              ${this.renderInputSlot(b.id, "throwStyleToggleTrigger", b.throwStyleToggleTrigger, "Toggle Power / Precise Throw Button")}
+              <div style="font-size: 0.60rem; color: #64748b; margin-top: 2px;">
+                Press to switch between Precise Throw (targeted lob with all options below) and Power Throw (horizontal fastball with full post-ground trajectory).
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
+              <div style="display: inline-flex; align-items: center; gap: 6px;">
+                <span style="font-size: 0.66rem; font-weight: 700; color: #fdba74;">Power Throw Mode:</span>
+                <select class="block-throw-power-mode dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(249, 115, 22, 0.45); border-radius: 4px;">
+                  <option value="maxForce" ${!isPowerChargeMode ? "selected" : ""}>⚡ Max Force</option>
+                  <option value="chargeToMax" ${isPowerChargeMode ? "selected" : ""}>🔋 Charge Up to Max Force</option>
+                </select>
+              </div>
+              <div style="display: inline-flex; align-items: center; gap: 6px; opacity: ${isPowerChargeMode ? "1" : "0.45"};">
+                <span style="font-size: 0.65rem; color: #cbd5e1;">Charge Speed (%/s):</span>
+                <input type="number" class="block-throw-power-charge-speed" data-block-id="${b.id}" min="10" max="1000" step="10" value="${Math.round(b.powerThrowChargeSpeed ?? 150)}" ${isPowerChargeMode ? "" : "disabled"} style="width: 64px; font-size: 0.70rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(249, 115, 22, 0.45); border-radius: 3px;" />
+              </div>
+            </div>
+          </div>
+        `;
+
         return `
           <div style="display: flex; flex-direction: column; gap: 10px;">
+            ${throwStyleHtml}
             <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-size: 0.68rem; font-weight: 700; color: #38bdf8;">Trajectory Manipulation Style:</span>
+              <span style="font-size: 0.68rem; font-weight: 700; color: #38bdf8;">Precise Throw Style:</span>
               <select class="block-throw-mode dev-select" data-block-id="${b.id}" style="font-size: 0.72rem; padding: 3px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 4px;">
                 <option value="chargeAndRelease" ${b.mode === "chargeAndRelease" ? "selected" : ""}>🏹 Charge and Release (Bow style)</option>
                 <option value="triggerPullForce" ${b.mode === "triggerPullForce" ? "selected" : ""}>🎮 Analog Trigger Pull Force (Scale Force with Trigger, Release to Fire)</option>
@@ -5646,6 +5686,51 @@ export class ControlsInspector {
             block.mode = (e.target as HTMLSelectElement).value as any;
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
+          }
+        });
+      });
+
+      // Default throw style (Precise vs Power)
+      root.querySelectorAll(".block-throw-default-style").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as ThrowControlBlock | undefined;
+          if (block) {
+            const val = (e.target as HTMLSelectElement).value === "power" ? "power" : "precise";
+            block.defaultThrowStyle = val;
+            if (this.modalPanel) {
+              for (const ent of this.modalPanel.getActiveCharacters()) {
+                ent.throwStyleMode = null;
+              }
+            }
+            ControlsInspector.syncLiveWorkingSchema();
+          }
+        });
+      });
+
+      // Power Throw mode (Max Force vs Charge Up to Max Force)
+      root.querySelectorAll(".block-throw-power-mode").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as ThrowControlBlock | undefined;
+          if (block) {
+            block.powerThrowMode = (e.target as HTMLSelectElement).value === "chargeToMax" ? "chargeToMax" : "maxForce";
+            if (block.powerThrowChargeSpeed === undefined) block.powerThrowChargeSpeed = 150;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Power Throw charge speed (%/s)
+      root.querySelectorAll(".block-throw-power-charge-speed").forEach((inp) => {
+        inp.addEventListener("change", (e) => {
+          const bId = (inp as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as ThrowControlBlock | undefined;
+          if (block) {
+            const val = parseFloat((e.target as HTMLInputElement).value);
+            block.powerThrowChargeSpeed = isNaN(val) ? 150 : Math.max(10, Math.min(1000, val));
+            ControlsInspector.syncLiveWorkingSchema();
           }
         });
       });

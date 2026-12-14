@@ -967,4 +967,277 @@ export class BallisticTrajectorySolver {
       dirAngle,
     } as any;
   }
+
+  /**
+   * Simulates a perfectly horizontal Power Throw (vz = 0) that continues AFTER touching the ground
+   * (including vertical bounce and ground rolling/friction deceleration) until it first hits a wall,
+   * world boundary, or another object/character (or rolls to a stop).
+   */
+  public static simulatePowerThrowTrajectoryForParams(
+    params: BallisticProjectileParams,
+    dirAngle: number,
+    arena: Arena,
+    options?: {
+      entities?: GameObject[];
+      ignoreEntities?: (GameObject | null | undefined)[];
+      restitution?: number;
+      verticalBounce?: boolean;
+      groundDecel?: number;
+      powerChargeProgress?: number;
+      maxPossibleSpeed?: number;
+    }
+  ): TrajectoryCalculation | null {
+    const {
+      startX,
+      startY,
+      startZ,
+      colliderRadius,
+      maxSpeed,
+      hasGravity = true,
+      hasVerticalVelocity = true,
+      visualShape = "circle",
+    } = params;
+
+    const g = arena.gravity || 30.0;
+    const radius = colliderRadius > 0 ? colliderRadius : 0.25;
+    const speed = Math.max(0.5, maxSpeed);
+    const dirX = Math.cos(dirAngle);
+    const dirY = Math.sin(dirAngle);
+    const vx0 = dirX * speed;
+    const vy0 = dirY * speed;
+    const vz0 = 0;
+
+    const dt = 1 / 60;
+    const canFall = hasGravity && hasVerticalVelocity && g > 0.001;
+    const restitution = Math.max(0, Math.min(0.95, options?.restitution ?? 0.25));
+    const verticalBounce = options?.verticalBounce ?? true;
+    const groundDecel = Math.max(0.5, options?.groundDecel ?? g * 0.25);
+
+    const ignoreSet = new Set<GameObject>();
+    if (options?.ignoreEntities) {
+      for (const e of options.ignoreEntities) {
+        if (e) ignoreSet.add(e);
+      }
+    }
+
+    const candidateEntities: GameObject[] = [];
+    const seen = new Set<GameObject>();
+    const addList = (list?: GameObject[]) => {
+      if (!Array.isArray(list)) return;
+      for (const ent of list) {
+        if (!ent || seen.has(ent) || ignoreSet.has(ent)) continue;
+        seen.add(ent);
+        if ((ent as any).isDying || ent.isHeld) continue;
+        if (!ent.position || (ent.colliderRadius ?? 0) <= 0.01) continue;
+        candidateEntities.push(ent);
+      }
+    };
+    addList(options?.entities);
+    addList(arena.entities as GameObject[] | undefined);
+    addList((arena as any).worldObjects as GameObject[] | undefined);
+
+    const points: TrajectoryPoint[] = [
+      {
+        x: startX,
+        y: startY,
+        z: startZ,
+        t: 0,
+        couldClearWall: startZ > arena.wallHeight,
+        isOverWall: false,
+        collidesWall: false,
+      },
+    ];
+
+    let x = startX;
+    let y = startY;
+    let z = startZ;
+    let vz = vz0;
+    let horzSpeed = speed;
+    let t = 0;
+    let peakHeight = startZ;
+    let isBlocked = false;
+    let blockedWallId: string | null = null;
+    let hitEntity: GameObject | null = null;
+    let hitType: "wall" | "boundary" | "entity" | "rest" = "rest";
+    let groundTouchPoint: { x: number; y: number; z: number } | null = null;
+
+    const maxSteps = 420; // up to 7 seconds of flight + rollout
+    for (let step = 1; step <= maxSteps; step++) {
+      t = step * dt;
+      const prevZ = z;
+      let nextX = x + dirX * horzSpeed * dt;
+      let nextY = y + dirY * horzSpeed * dt;
+
+      // Determine current supporting surface height under (nextX, nextY)
+      let surfaceZ = 0;
+      let isOverWall = false;
+      let hitWall = false;
+      let hitWallId: string | null = null;
+
+      // Vertical integration
+      let nextZ = z;
+      if (canFall) {
+        if (z > 0.002 || Math.abs(vz) > 0.05) {
+          vz -= g * dt;
+          nextZ = z + vz * dt;
+        }
+      }
+
+      // Check walls at (nextX, nextY)
+      for (const wall of arena.walls) {
+        if (ThrowModule.testWallIntersection(nextX, nextY, radius, wall)) {
+          isOverWall = true;
+          if (nextZ >= wall.wallHeight - 0.02) {
+            surfaceZ = Math.max(surfaceZ, wall.wallHeight);
+          } else if (prevZ >= wall.wallHeight - 0.05 && vz <= 0) {
+            surfaceZ = Math.max(surfaceZ, wall.wallHeight);
+          } else {
+            hitWall = true;
+            hitWallId = wall.id;
+            break;
+          }
+        }
+      }
+
+      // Ground / wall-top landing, bounce, and rolling friction
+      if (canFall) {
+        if (nextZ <= surfaceZ) {
+          if (!groundTouchPoint) {
+            groundTouchPoint = { x: nextX, y: nextY, z: surfaceZ };
+          }
+          nextZ = surfaceZ;
+          if (verticalBounce && restitution > 0.05 && Math.abs(vz) > 1.2) {
+            vz = -vz * restitution;
+            horzSpeed = Math.max(0, horzSpeed - groundDecel * dt * 2.0);
+          } else {
+            vz = 0;
+            horzSpeed = Math.max(0, horzSpeed - groundDecel * dt);
+          }
+        }
+      } else {
+        horzSpeed = Math.max(0, horzSpeed - groundDecel * dt);
+      }
+
+      if (nextZ > peakHeight) {
+        peakHeight = nextZ;
+      }
+
+      // 1. World boundary check
+      if (
+        nextX - radius <= 0 ||
+        nextX + radius >= arena.width ||
+        nextY - radius <= 0 ||
+        nextY + radius >= arena.height
+      ) {
+        nextX = Math.max(radius, Math.min(arena.width - radius, nextX));
+        nextY = Math.max(radius, Math.min(arena.height - radius, nextY));
+        points.push({
+          x: nextX,
+          y: nextY,
+          z: Math.max(0, nextZ),
+          t,
+          couldClearWall: nextZ > arena.wallHeight,
+          isOverWall,
+          collidesWall: true,
+        });
+        isBlocked = true;
+        hitType = "boundary";
+        break;
+      }
+
+      // 2. Wall side collision check
+      if (hitWall) {
+        points.push({
+          x: nextX,
+          y: nextY,
+          z: Math.max(0, nextZ),
+          t,
+          couldClearWall: false,
+          isOverWall: true,
+          collidesWall: true,
+        });
+        isBlocked = true;
+        blockedWallId = hitWallId;
+        hitType = "wall";
+        break;
+      }
+
+      // 3. Entity / object collision check (both airborne and post-ground rollout!)
+      let collidedEntity: GameObject | null = null;
+      for (const ent of candidateEntities) {
+        const entR = ent.colliderRadius > 0 ? ent.colliderRadius : 0.25;
+        const dxE = nextX - ent.position.x;
+        const dyE = nextY - ent.position.y;
+        const sumR = radius + entR;
+        if (dxE * dxE + dyE * dyE <= sumR * sumR) {
+          const entZ = ent.position.z ?? 0;
+          const entHeight = ent.isCharacter ? Math.max(0.8, entR * 2.2) : Math.max(0.45, entR * 2.0);
+          if (nextZ <= entZ + entHeight && nextZ + radius * 1.6 >= entZ) {
+            collidedEntity = ent;
+            break;
+          }
+        }
+      }
+
+      points.push({
+        x: nextX,
+        y: nextY,
+        z: Math.max(0, nextZ),
+        t,
+        couldClearWall: nextZ > arena.wallHeight,
+        isOverWall,
+        collidesWall: false,
+      });
+
+      if (collidedEntity) {
+        hitEntity = collidedEntity;
+        hitType = "entity";
+        break;
+      }
+
+      x = nextX;
+      y = nextY;
+      z = Math.max(0, nextZ);
+
+      if (horzSpeed <= 0.08 && z <= surfaceZ + 0.01 && Math.abs(vz) <= 0.05) {
+        hitType = "rest";
+        break;
+      }
+    }
+
+    const lastPoint = points[points.length - 1] ?? { x: startX, y: startY, z: startZ, t: 0 };
+    return {
+      points,
+      landPoint: {
+        x: lastPoint.x,
+        y: lastPoint.y,
+        z: lastPoint.z,
+      },
+      isBlockedByWall: isBlocked,
+      isLandingOnWallTop: lastPoint.z > 0.02,
+      blockedAtWallId: blockedWallId,
+      targetObject: hitEntity,
+      targetSurfaceHeight: lastPoint.z,
+      isAutoLocked: false,
+      peakHeight,
+      flightTime: lastPoint.t,
+      colliderRadius: radius,
+      visualShape,
+      launchVel: { vx: vx0, vy: vy0, vz: vz0 },
+      launchPos: { x: startX, y: startY, z: startZ },
+      lockedTargetPos: null,
+      maxSpeed: options?.maxPossibleSpeed ?? speed,
+      tMin: lastPoint.t,
+      tMax: lastPoint.t,
+      tOpt: lastPoint.t,
+      optimalRatio: 0,
+      savedArcRatio: 0,
+      hasUserSetArcRatio: false,
+      isPowerThrow: true,
+      powerThrowHitType: hitType,
+      powerThrowChargeProgress: options?.powerChargeProgress ?? 1.0,
+      groundTouchPoint,
+      dirAngle,
+    } as any;
+  }
 }

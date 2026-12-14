@@ -766,6 +766,7 @@ export class ModularBlockEvaluator {
       const isAimingThrowPreEval = Boolean(
         isThrowStateActivePreEval ||
         char.isAimingTrajectory ||
+        char.isPowerThrowCharging ||
         (isTkObjectControlNow && !heldGunForPreEval) ||
         (isGunThrowOverrideHeldPreEval && isThrowMainSlotHeldPreEval)
       );
@@ -789,6 +790,9 @@ export class ModularBlockEvaluator {
         char.isHoldingThrowRelease = false;
         char.isAimingWallClear = false;
         char.isTriggerPullThrowing = false;
+        char.isPowerThrowCharging = false;
+        char.powerThrowChargeStartTime = null;
+        char.powerThrowChargeProgress = 0;
         char.triggerThrowPower = 0;
         char.throwChargeStartTime = null;
         char.throwChargeProgress = 0;
@@ -3507,6 +3511,21 @@ export class ModularBlockEvaluator {
 
         case "throw": {
           const b = block as ThrowControlBlock;
+          if (!char.throwStyleMode) {
+            char.throwStyleMode = b.defaultThrowStyle || "precise";
+          }
+          if (
+            b.throwStyleToggleTrigger?.code &&
+            isSlotActive(b.throwStyleToggleTrigger, "down", true, b.id, "throw.styleToggle")
+          ) {
+            char.throwStyleMode = char.throwStyleMode === "power" ? "precise" : "power";
+            char.isPowerThrowCharging = false;
+            char.powerThrowChargeStartTime = null;
+            char.powerThrowChargeProgress = 0;
+            char.throwChargeStartTime = null;
+            char.throwChargeProgress = 0;
+            claimSlot(b.throwStyleToggleTrigger, b.id, "throw.styleToggle", true);
+          }
           const isStickReleaseMode = Boolean(
             execCtx.gamepadStates &&
             effectiveAimMode === "rawVector" &&
@@ -3876,6 +3895,9 @@ export class ModularBlockEvaluator {
             char.isAimingWallClear = false;
             char.isHoldingThrowRelease = false;
             char.isTriggerPullThrowing = false;
+            char.isPowerThrowCharging = false;
+            char.powerThrowChargeStartTime = null;
+            char.powerThrowChargeProgress = 0;
             char.triggerThrowPower = 0;
             char.throwChargeStartTime = null;
             char.throwChargeProgress = 0;
@@ -3892,6 +3914,7 @@ export class ModularBlockEvaluator {
             char.isHoldingThrowRelease ||
             char.isAimingWallClear ||
             char.isTriggerPullThrowing ||
+            char.isPowerThrowCharging ||
             char.isAimingTrajectory ||
             char.activeTrajectory !== null ||
             (b.mode === "chargeAndRelease" && isSlotActive(b.chargeTrigger, "hold", false, b.id, "check")) ||
@@ -3942,6 +3965,81 @@ export class ModularBlockEvaluator {
           }
 
           const effAim = getEffectiveAimPos();
+
+          // Power Throw style: perfectly horizontal (vz = 0) with Max Force or Charge Up to Max Force
+          if (char.throwStyleMode === "power") {
+            const powerSlot = b.chargeTrigger?.code
+              ? b.chargeTrigger
+              : (b.fireTrigger?.code ? b.fireTrigger : (b.quickTrigger?.code ? b.quickTrigger : b.aimTrigger));
+            const isRawDirNow = Boolean(
+              execCtx.gamepadStates &&
+              effectiveAimMode === "rawVector" &&
+              !isSteerCursorActive &&
+              !char.isSteeringCursor &&
+              !isRightStickCursorActive
+            );
+            if (isRawDirNow) {
+              char.powerThrowAimAngle = rawAimProj.deflected
+                ? Math.atan2(rawAimProj.dirY, rawAimProj.dirX)
+                : (char.facingAngle ?? 0);
+            } else {
+              const adx = effAim.x - throwOriginObj.position.x;
+              const ady = effAim.y - throwOriginObj.position.y;
+              char.powerThrowAimAngle = Math.hypot(adx, ady) > 0.05
+                ? Math.atan2(ady, adx)
+                : (char.facingAngle ?? 0);
+            }
+
+            const isPowerHeld = Boolean(
+              powerSlot?.code && (
+                isSlotActive(powerSlot, "hold", false, b.id, "throw.power") ||
+                isSlotActive(powerSlot, "down", false, b.id, "throw.power") ||
+                getSlotAnalogValue(powerSlot) > 0.15
+              )
+            );
+            const wasPowerAiming = Boolean(char.isPowerThrowCharging || char.isHoldingThrowRelease);
+            const pMode = b.powerThrowMode ?? "maxForce";
+
+            if (isPowerHeld && powerSlot) {
+              isAimingTrajectory = true;
+              char.isChargingThrow = false;
+              char.isAimingWallClear = false;
+              char.isTriggerPullThrowing = false;
+              if (pMode === "chargeToMax") {
+                if (!char.isPowerThrowCharging || !char.powerThrowChargeStartTime) {
+                  char.powerThrowChargeStartTime = now;
+                  char.powerThrowChargeProgress = 0;
+                }
+                char.isPowerThrowCharging = true;
+                char.isHoldingThrowRelease = false;
+              } else {
+                char.isPowerThrowCharging = false;
+                char.powerThrowChargeStartTime = null;
+                char.powerThrowChargeProgress = 1.0;
+                char.isHoldingThrowRelease = true;
+              }
+              claimSlot(powerSlot, b.id, "throw.power", false);
+            } else if (wasPowerAiming && powerSlot) {
+              isThrow = true;
+              char.isPowerThrowCharging = false;
+              char.isHoldingThrowRelease = false;
+              char.powerThrowChargeStartTime = null;
+              (char as any)._isConsumeToggledOn = false;
+              (char as any)._toggledConsumeItemId = null;
+              claimSlot(powerSlot, b.id, "throw.powerFire", true);
+            } else {
+              char.isPowerThrowCharging = false;
+              char.isHoldingThrowRelease = false;
+              char.powerThrowChargeStartTime = null;
+              char.powerThrowChargeProgress = 0;
+            }
+            break;
+          } else {
+            char.isPowerThrowCharging = false;
+            char.powerThrowChargeStartTime = null;
+            char.powerThrowChargeProgress = 0;
+            char.powerThrowAimAngle = null;
+          }
 
           // Allow trajectory arc modulation with mouse wheel / raw drag while in telekinetic object control
           if (!isHoldingGun && char.telekineticTarget && char.isTelekineticObjectControl && b.arcModulation?.source === "mouseWheel") {
@@ -5325,6 +5423,25 @@ export class ModularBlockEvaluator {
       char.isTelekineticObjectControl = prevCtrl;
     }
 
+    // Ensure 1-frame quick-tap Power Throws always populate a horizontal launchVel before execution
+    if (
+      isThrow &&
+      char.throwStyleMode === "power" &&
+      (char.heldObject || char.grappledTarget) &&
+      !char.activeTrajectory?.launchVel &&
+      execCtx.arena
+    ) {
+      ThrowCapability.updateTrajectoryPreview(
+        char,
+        true,
+        stickReleaseThrowAimState.pos ?? getEffectiveAimPos(),
+        true,
+        false,
+        execCtx.arena,
+        execCtx.arena.entities
+      );
+    }
+
     const isAiming = !isEditMode && (isLaserAiming || isVomitAiming || isAimingTrajectory || isGunAimFiring || Boolean(char.isChargingShove));
     const preExitThrowAimPos = isThrow ? (stickReleaseThrowAimState.pos ? { ...stickReleaseThrowAimState.pos } : { ...getEffectiveAimPos() }) : null;
     const kLaunchVel = isThrow && char.activeTrajectory?.launchVel ? char.activeTrajectory.launchVel : undefined;
@@ -5396,6 +5513,9 @@ export class ModularBlockEvaluator {
       char.isHoldingThrowRelease = false;
       char.isAimingWallClear = false;
       char.isTriggerPullThrowing = false;
+      char.isPowerThrowCharging = false;
+      char.powerThrowChargeStartTime = null;
+      char.powerThrowChargeProgress = 0;
       char.throwChargeStartTime = null;
       char.throwChargeProgress = 0;
       char.activeTrajectory = null;

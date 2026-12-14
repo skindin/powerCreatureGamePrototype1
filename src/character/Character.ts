@@ -308,6 +308,11 @@ export class Character extends GameObject {
   public isVomitRequested: boolean = false;
   public isVomitDepositing: boolean = false;
   public vomitDepositRateWatts: number = 3500;
+  public throwStyleMode: "precise" | "power" | null = null;
+  public isPowerThrowCharging: boolean = false;
+  public powerThrowChargeStartTime: number | null = null;
+  public powerThrowChargeProgress: number = 0;
+  public powerThrowAimAngle: number | null = null;
   public flightModule: FlightModule | null = null;
   public isFlightAscendHeld: boolean = false;
   public isFlightDescendHeld: boolean = false;
@@ -870,6 +875,10 @@ export class Character extends GameObject {
     this.isVomitAiming = false;
     this.isVomitRequested = false;
     this.isVomitDepositing = false;
+    this.isPowerThrowCharging = false;
+    this.powerThrowChargeStartTime = null;
+    this.powerThrowChargeProgress = 0;
+    this.powerThrowAimAngle = null;
     this.activeTrajectory = null;
     (this as any)._prevSteerCursorActive = false;
     (this as any)._throwRequiresFreshPress = false;
@@ -1172,6 +1181,10 @@ export class Character extends GameObject {
       this.vomit(entities, arena);
       this.isVomitRequested = false;
     this.isVomitDepositing = false;
+    this.isPowerThrowCharging = false;
+    this.powerThrowChargeStartTime = null;
+    this.powerThrowChargeProgress = 0;
+    this.powerThrowAimAngle = null;
       if (!this.isVomitAiming) {
         this.activeTrajectory = null;
       }
