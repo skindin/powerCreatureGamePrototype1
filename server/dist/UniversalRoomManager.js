@@ -29816,7 +29816,13 @@ class DevConfigPersistence {
       body: JSON.stringify(delta)
     });
     if (!resp.ok) {
-      throw new Error(`Server returned status ${resp.status}`);
+      let detail = `Server returned status ${resp.status}`;
+      try {
+        const errBody = await resp.json();
+        if (errBody == null ? void 0 : errBody.error) detail = `${detail}: ${errBody.error}`;
+      } catch {
+      }
+      throw new Error(detail);
     }
     const res = await resp.json();
     if (panel) {
