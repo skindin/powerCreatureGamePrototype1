@@ -258,6 +258,29 @@ export class GrappleCapability {
     );
     (traj as any).isGroundShove = true;
 
+    // Mirror executeShove's exact energy / exhaustion check so the player sees immediately if the shove won't fire
+    const pool = character.energyPool;
+    if (pool && pool.enabled) {
+      const allowPartial = character.grappleModule ? character.grappleModule.allowPartialPower : false;
+      const curStamina = pool.getCurrentStamina(character.properties);
+      const curPool = pool.infiniteEnergy ? Infinity : pool.getCurrentEnergy(character.properties);
+      const availJ = Math.max(0, Math.min(curStamina, curPool));
+      if (pool.isExhausted) {
+        (traj as any).insufficientEnergy = true;
+        (traj as any).insufficientEnergyReason = "EXHAUSTED";
+        (traj as any).demandedEnergyJ = curKin.demandedMetabolicJoules;
+        (traj as any).availableEnergyJ = availJ;
+      } else if (
+        (!allowPartial && !pool.canSatisfyFullEnergy(curKin.demandedMetabolicJoules, 0.05, character.properties)) ||
+        availJ <= 0.05
+      ) {
+        (traj as any).insufficientEnergy = true;
+        (traj as any).insufficientEnergyReason = "LOW ENERGY";
+        (traj as any).demandedEnergyJ = curKin.demandedMetabolicJoules;
+        (traj as any).availableEnergyJ = availJ;
+      }
+    }
+
     character.activeTrajectory = traj as TrajectoryCalculation;
   }
 

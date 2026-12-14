@@ -167,7 +167,7 @@ export class ThrowCapability {
 
           const g = arena.gravity || 30.0;
           const groundDecel = ThrowCapability.estimateGroundDecel(tkObj, g);
-          char.activeTrajectory = BallisticTrajectorySolver.simulatePowerThrowTrajectoryForParams(
+          const tkTraj = BallisticTrajectorySolver.simulatePowerThrowTrajectoryForParams(
             {
               startX: tkObj.position.x,
               startY: tkObj.position.y,
@@ -190,6 +190,25 @@ export class ThrowCapability {
               maxPossibleSpeed: maxTkSpeed,
             }
           );
+          const tkPool = char.energyPool;
+          if (tkPool && tkPool.enabled) {
+            const tkNeedJ = (0.5 * mObj * launchSpeed * launchSpeed) / eff;
+            const tkStam = tkPool.getCurrentStamina(char.properties);
+            const tkCur = tkPool.infiniteEnergy ? Infinity : tkPool.getCurrentEnergy(char.properties);
+            const tkAvail = Math.max(0, Math.min(tkStam, tkCur));
+            if (tkPool.isExhausted) {
+              (tkTraj as any).insufficientEnergy = true;
+              (tkTraj as any).insufficientEnergyReason = "EXHAUSTED";
+              (tkTraj as any).demandedEnergyJ = tkNeedJ;
+              (tkTraj as any).availableEnergyJ = tkAvail;
+            } else if (tkAvail <= 0.5 || !tkPool.canSatisfyFullEnergy(Math.min(maxBurstJoules, Math.max(0.1, tkNeedJ)), 0.08, char.properties)) {
+              (tkTraj as any).insufficientEnergy = true;
+              (tkTraj as any).insufficientEnergyReason = "LOW ENERGY";
+              (tkTraj as any).demandedEnergyJ = tkNeedJ;
+              (tkTraj as any).availableEnergyJ = tkAvail;
+            }
+          }
+          char.activeTrajectory = tkTraj;
           return;
         }
 
@@ -356,7 +375,7 @@ export class ThrowCapability {
         const g = arena.gravity || 30.0;
         const groundDecel = ThrowCapability.estimateGroundDecel(char.heldObject, g);
 
-        char.activeTrajectory = BallisticTrajectorySolver.simulatePowerThrowTrajectoryForParams(
+        const powerTraj = BallisticTrajectorySolver.simulatePowerThrowTrajectoryForParams(
           {
             startX: heldPos.x,
             startY: heldPos.y,
@@ -379,6 +398,36 @@ export class ThrowCapability {
             maxPossibleSpeed: maxSpeed,
           }
         );
+
+        // Mirror ThrowModule.throwHeldObject's exact energy / exhaustion refusal checks
+        if (char.throwModule.consumesEnergy && char.energyPool && char.energyPool.enabled) {
+          const pool = char.energyPool;
+          const throwCap = char.throwModule.maxPowerProp.get(char.properties);
+          const currentStamina = pool.getCurrentStamina(char.properties);
+          const poolEnergy = pool.infiniteEnergy ? Infinity : pool.getCurrentEnergy(char.properties);
+          const maxDeliverable = Math.min(throwCap * (char.strength ?? 1.0), currentStamina, poolEnergy);
+          const heldMass = char.heldObject.hasMass ? Math.max(0.1, char.heldObject.mass) : 1.0;
+          const poolEff = Math.max(0.01, pool.getMuscleEfficiency(char.properties));
+          const mechWork = 0.5 * heldMass * (launchSpeed * launchSpeed);
+          const demandedJ = Math.max(0.1, mechWork / poolEff);
+          const metabolicJ = Math.min(maxDeliverable, demandedJ);
+          const availJ = Math.max(0, Math.min(currentStamina, poolEnergy));
+          if (pool.isExhausted) {
+            (powerTraj as any).insufficientEnergy = true;
+            (powerTraj as any).insufficientEnergyReason = "EXHAUSTED";
+            (powerTraj as any).demandedEnergyJ = demandedJ;
+            (powerTraj as any).availableEnergyJ = availJ;
+          } else if (
+            maxDeliverable <= 0.5 ||
+            !pool.canSatisfyFullEnergy(metabolicJ, 0.08, char.properties)
+          ) {
+            (powerTraj as any).insufficientEnergy = true;
+            (powerTraj as any).insufficientEnergyReason = "LOW ENERGY";
+            (powerTraj as any).demandedEnergyJ = demandedJ;
+            (powerTraj as any).availableEnergyJ = availJ;
+          }
+        }
+        char.activeTrajectory = powerTraj;
 
         if (char.isSteeringCursor) {
           char.facingAngle = preservedFacing;
