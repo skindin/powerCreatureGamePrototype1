@@ -1,6 +1,6 @@
 {
-  "version": 83,
-  "lastSaved": "2026-12-14T05:44:17.869Z",
+  "version": 88,
+  "lastSaved": "2026-12-14T07:34:26.785Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2560,7 +2560,8 @@
             },
             "consume": {
               "code": "KeyE",
-              "requireCleanPress": true
+              "requireCleanPress": true,
+              "mode": "hold"
             },
             "swapRequiresHolding": false,
             "triggerPickupWhenEmptyHanded": true,
@@ -2572,10 +2573,10 @@
               "code": "MouseLeft",
               "requireCleanPress": false
             },
-            "consumeMode": "toggle",
+            "consumeMode": "hold",
             "pickupAndConsume": {
               "code": "KeyE",
-              "requireCleanPress": true
+              "requireCleanPress": false
             },
             "pickupAndConsumeWhenEmpty": true
           },
@@ -3053,7 +3054,7 @@
             },
             "consume": {
               "code": "GamepadY",
-              "requireCleanPress": false
+              "requireCleanPress": true
             },
             "swapRequiresHolding": false,
             "triggerPickupWhenEmptyHanded": true,
@@ -3062,7 +3063,7 @@
             },
             "pickupAndConsume": {
               "code": "GamepadY",
-              "requireCleanPress": true
+              "requireCleanPress": false
             },
             "pickupAndConsumeWhenEmpty": true,
             "consumeMode": "toggle",
@@ -6065,7 +6066,8 @@
                 },
                 "consume": {
                   "code": "KeyE",
-                  "requireCleanPress": true
+                  "requireCleanPress": true,
+                  "mode": "hold"
                 },
                 "swapRequiresHolding": false,
                 "triggerPickupWhenEmptyHanded": true,
@@ -6077,10 +6079,10 @@
                   "code": "MouseLeft",
                   "requireCleanPress": false
                 },
-                "consumeMode": "toggle",
+                "consumeMode": "hold",
                 "pickupAndConsume": {
                   "code": "KeyE",
-                  "requireCleanPress": true
+                  "requireCleanPress": false
                 },
                 "pickupAndConsumeWhenEmpty": true
               },
@@ -6558,7 +6560,7 @@
                 },
                 "consume": {
                   "code": "GamepadY",
-                  "requireCleanPress": false
+                  "requireCleanPress": true
                 },
                 "swapRequiresHolding": false,
                 "triggerPickupWhenEmptyHanded": true,
@@ -6567,7 +6569,7 @@
                 },
                 "pickupAndConsume": {
                   "code": "GamepadY",
-                  "requireCleanPress": true
+                  "requireCleanPress": false
                 },
                 "pickupAndConsumeWhenEmpty": true,
                 "consumeMode": "toggle",
@@ -8737,7 +8739,8 @@
               },
               "consume": {
                 "code": "KeyE",
-                "requireCleanPress": true
+                "requireCleanPress": true,
+                "mode": "hold"
               },
               "swapRequiresHolding": false,
               "triggerPickupWhenEmptyHanded": true,
@@ -8749,10 +8752,10 @@
                 "code": "MouseLeft",
                 "requireCleanPress": false
               },
-              "consumeMode": "toggle",
+              "consumeMode": "hold",
               "pickupAndConsume": {
                 "code": "KeyE",
-                "requireCleanPress": true
+                "requireCleanPress": false
               },
               "pickupAndConsumeWhenEmpty": true
             },
@@ -9230,7 +9233,7 @@
               },
               "consume": {
                 "code": "GamepadY",
-                "requireCleanPress": false
+                "requireCleanPress": true
               },
               "swapRequiresHolding": false,
               "triggerPickupWhenEmptyHanded": true,
@@ -9239,7 +9242,7 @@
               },
               "pickupAndConsume": {
                 "code": "GamepadY",
-                "requireCleanPress": true
+                "requireCleanPress": false
               },
               "pickupAndConsumeWhenEmpty": true,
               "consumeMode": "toggle",
@@ -19748,7 +19751,7 @@
                 },
                 "consume": {
                   "code": "KeyE",
-                  "requireCleanPress": true
+                  "requireCleanPress": false
                 },
                 "swapRequiresHolding": false,
                 "triggerPickupWhenEmptyHanded": true,
@@ -19829,7 +19832,11 @@
                 "id": "block-vomit-mxlt6aw7",
                 "name": "Throw Up / Vomit",
                 "enabled": true,
-                "mode": "holdAndRelease",
+                "mode": "depositInMouth",
+                "depositTrigger": {
+                  "code": "AltLeft",
+                  "requireCleanPress": false
+                },
                 "chargeTrigger": {
                   "code": "MouseLeft",
                   "gateButtons": [],
@@ -19858,7 +19865,7 @@
                 "enableProximityCancel": false,
                 "cancelRadius": 1.5,
                 "chargeBallSize": true,
-                "sizeChargeRate": 20000,
+                "sizeChargeRate": 3500,
                 "arcStrategy": "horizontalDirection"
               }
             ]
@@ -20345,7 +20352,11 @@
                 "id": "block-vomit-mxlqena9",
                 "name": "Throw Up / Vomit",
                 "enabled": true,
-                "mode": "holdAndRelease",
+                "mode": "depositInMouth",
+                "depositTrigger": {
+                  "code": "GamepadLT",
+                  "requireCleanPress": false
+                },
                 "chargeTrigger": {
                   "code": "GamepadRT",
                   "gateButtons": [
@@ -20376,7 +20387,7 @@
                 "enableProximityCancel": false,
                 "cancelRadius": 1.5,
                 "chargeBallSize": true,
-                "sizeChargeRate": 20000,
+                "sizeChargeRate": 3500,
                 "arcStrategy": "horizontalDirection",
                 "aimInputModeOverride": "inherit",
                 "cursorPresetId": "cursor_precision",
@@ -22613,7 +22624,7 @@
               },
               "consume": {
                 "code": "KeyE",
-                "requireCleanPress": true
+                "requireCleanPress": false
               },
               "swapRequiresHolding": false,
               "triggerPickupWhenEmptyHanded": true,

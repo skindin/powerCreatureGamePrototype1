@@ -426,7 +426,9 @@ export interface TelepunchControlBlock extends ControlBlockBase {
 
 export interface VomitControlBlock extends ControlBlockBase {
   type: "vomit";
-  mode?: ThrowBlockMode;          // Defaults to "holdAndRelease"
+  mode?: ThrowBlockMode | "depositInMouth"; // Defaults to "depositInMouth"
+  /** Button held to form a throw-up ball in the character's mouth and continuously deposit energy & size into it */
+  depositTrigger?: BlockInputSlot;
   /**
    * Arc / launch preference:
    * - "lowestEnergy": gentle optimal lob to 2D target coordinate

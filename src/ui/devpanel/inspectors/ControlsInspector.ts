@@ -2713,7 +2713,8 @@ export class ControlsInspector {
       case "vomit": {
         const b = block as VomitControlBlock;
         const isGp = this.activeTab === "gamepad";
-        b.mode = b.mode || "holdAndRelease";
+        b.mode = b.mode || "depositInMouth";
+        b.depositTrigger = b.depositTrigger || { code: isGp ? "GamepadLT" : "AltLeft", requireCleanPress: false };
         b.chargeTrigger = b.chargeTrigger || (isGp
           ? { code: "GamepadRT", gateButtons: ["GamepadLT"], requireCleanPress: true }
           : { code: "MouseLeft", gateButtons: ["AltLeft"], requireCleanPress: true });
@@ -2729,7 +2730,22 @@ export class ControlsInspector {
         b.triggerMargin = b.triggerMargin ?? 0.15;
 
         let modeSpecificHtml = "";
-        if (b.mode === "chargeAndRelease") {
+        if (b.mode === "depositInMouth") {
+          modeSpecificHtml = `
+            <div style="display: flex; flex-direction: column; gap: 8px;">
+              <div>
+                ${this.renderInputSlot(b.id, "depositTrigger", b.depositTrigger, "Hold to Create / Deposit Energy into Throw Up Ball")}
+                <div style="font-size: 0.62rem; color: #64748b; margin-top: 3px;">
+                  Hold while empty-handed to form a throw-up ball in your mouth, or while holding a throw-up ball to deposit more energy and grow its size/mass. Release and throw it like a normal object.
+                </div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(132, 204, 22, 0.25); border-radius: 5px;">
+                <span style="font-size: 0.68rem; font-weight: 600; color: #a3e635;">Energy Deposit Rate (J/s):</span>
+                <input type="number" class="block-vomit-size-rate" data-block-id="${b.id}" min="100" max="50000" step="250" value="${Math.round(b.sizeChargeRate ?? 3500)}" style="width: 80px; font-size: 0.72rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(132, 204, 22, 0.45); border-radius: 3px;" />
+              </div>
+            </div>
+          `;
+        } else if (b.mode === "chargeAndRelease") {
           modeSpecificHtml = `
             <div>
               ${this.renderInputSlot(b.id, "chargeTrigger", b.chargeTrigger, "Charge & Release Throw Up Button")}
@@ -2879,11 +2895,13 @@ export class ControlsInspector {
           </div>
         `;
 
+        const isDepositMode = b.mode === "depositInMouth";
         return `
           <div style="display: flex; flex-direction: column; gap: 10px;">
             <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-size: 0.68rem; font-weight: 700; color: #38bdf8;">Trajectory Manipulation Style:</span>
+              <span style="font-size: 0.68rem; font-weight: 700; color: #38bdf8;">Throw Up Style:</span>
               <select class="block-throw-mode dev-select" data-block-id="${b.id}" style="font-size: 0.72rem; padding: 3px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 4px;">
+                <option value="depositInMouth" ${b.mode === "depositInMouth" ? "selected" : ""}>🤮 Deposit in Mouth (Hold to Create & Grow Barf Ball)</option>
                 <option value="holdAndRelease" ${b.mode === "holdAndRelease" ? "selected" : ""}>🏹 Hold & Release (Static Lowest Energy Arc)</option>
                 <option value="chargeAndRelease" ${b.mode === "chargeAndRelease" ? "selected" : ""}>🏹 Charge and Release (Bow style)</option>
                 <option value="triggerPullForce" ${b.mode === "triggerPullForce" ? "selected" : ""}>🎮 Analog Trigger Pull Force (Scale Force with Trigger, Release to Fire)</option>
@@ -2893,11 +2911,11 @@ export class ControlsInspector {
                 <option value="aimWallClear" ${b.mode === "aimWallClear" ? "selected" : ""}>🏹 Aim Wall-Clear (Aim Lowest Energy, Release to Fire)</option>
               </select>
             </div>
-            ${arcAndSizeHtml}
+            ${isDepositMode ? "" : arcAndSizeHtml}
             ${modeSpecificHtml}
-            ${cancelSlotHtml}
-            ${proximityCancelHtml}
-            ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Throw Up Aim Mode")}
+            ${isDepositMode ? "" : cancelSlotHtml}
+            ${isDepositMode ? "" : proximityCancelHtml}
+            ${isDepositMode ? "" : this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Throw Up Aim Mode")}
           </div>
         `;
       }
@@ -4846,7 +4864,9 @@ export class ControlsInspector {
               id: newId,
               name: "Throw Up / Vomit",
               enabled: true,
-              mode: "holdAndRelease",
+              mode: "depositInMouth",
+              depositTrigger: { code: "GamepadLT", requireCleanPress: false },
+              sizeChargeRate: 3500,
               chargeTrigger: { code: "GamepadRT", gateButtons: ["GamepadLT"], requireCleanPress: true },
               aimTrigger: { code: "GamepadLT", requireCleanPress: false },
               fireTrigger: { code: "GamepadRT", requireCleanPress: true },
@@ -4859,7 +4879,9 @@ export class ControlsInspector {
               id: newId,
               name: "Throw Up / Vomit",
               enabled: true,
-              mode: "holdAndRelease",
+              mode: "depositInMouth",
+              depositTrigger: { code: "AltLeft", requireCleanPress: false },
+              sizeChargeRate: 3500,
               chargeTrigger: { code: "MouseLeft", gateButtons: ["AltLeft"], requireCleanPress: true },
               aimTrigger: { code: "AltLeft", requireCleanPress: false },
               fireTrigger: { code: "MouseLeft", requireCleanPress: true },

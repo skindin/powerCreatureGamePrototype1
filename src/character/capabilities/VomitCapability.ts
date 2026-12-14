@@ -22,6 +22,233 @@ export class VomitCapability {
     return Boolean(mod && mod.enabled && char.energyPool && char.energyPool.enabled && !char.isDying);
   }
 
+  public static isVomitBall(char: Character, obj: GameObject | null | undefined): boolean {
+    if (!obj || obj.isCharacter || !obj.consumableModule) return false;
+    const tag = char.vomitModule?.consumableTag || "vomit";
+    return obj.consumableModule.tag === tag;
+  }
+
+  public static canDepositIntoMouth(char: Character): boolean {
+    if (!this.canVomit(char) || char.isHeld || char.grappledTarget) return false;
+    return !char.heldObject || this.isVomitBall(char, char.heldObject);
+  }
+
+  public static computeGlobPhysicalSize(
+    char: Character,
+    totalEnergy: number
+  ): { globRadius: number; globMass: number } {
+    const pool = char.energyPool;
+    const growthMod = char.energyGrowthModule;
+    const safeEnergy = Math.max(10, totalEnergy);
+    let globRadius = 0.24;
+    let globMass = Math.max(0.15, Math.min(8.5, safeEnergy / 2200));
+
+    if (growthMod && growthMod.enabled && pool) {
+      const maxEnergy = Math.max(100, pool.getMaxEnergy(char.properties));
+      const baseR = growthMod.baseValues["colliderRadius"] ?? 0.40;
+      const baseM = growthMod.baseValues["mass"] ?? char.baseMass;
+      const spanM = Math.max(0.1, growthMod.maxScaleMultiplier - growthMod.minScaleMultiplier);
+      const deltaVolumeMult = (safeEnergy / maxEnergy) * spanM;
+      if (growthMod.scaleMass) {
+        globMass = Math.max(0.12, baseM * deltaVolumeMult);
+      }
+      const rawR = baseR * Math.cbrt(Math.max(0.02, deltaVolumeMult));
+      globRadius = Math.max(0.16, Math.min(0.85, rawR));
+    } else {
+      globRadius = Math.max(0.16, Math.min(0.80, 0.22 * Math.cbrt(safeEnergy / 1000)));
+    }
+
+    return { globRadius, globMass };
+  }
+
+  /**
+   * Hold-to-deposit Throw Up: creates a throw-up ball directly in the character's mouth
+   * if empty-handed, or deposits additional caloric energy (growing size & mass) into
+   * an already-held throw-up ball so the character can throw it normally afterward.
+   */
+  public static depositIntoMouth(
+    char: Character,
+    dt: number,
+    rateWatts: number,
+    objects?: GameObject[],
+    arena?: Arena
+  ): GameObject | null {
+    if (!this.canDepositIntoMouth(char) || dt <= 0) return null;
+    const mod = char.vomitModule;
+    const pool = char.energyPool;
+    if (!mod || !pool) return null;
+
+    // Stop eating if the player starts depositing energy back into a held barf ball
+    if ((char as any)._consumeToggleActive) {
+      (char as any)._consumeToggleActive = false;
+    }
+
+    const curEnergy = pool.getCurrentEnergy(char.properties);
+    const minFloor = mod.getMinRemainingEnergyFloor(char.properties);
+    const availableEnergy = pool.infiniteEnergy ? Infinity : Math.max(0, curEnergy - minFloor);
+    const maxBallCap = Math.max(mod.getEnergyPerGlob(char.properties), mod.getMaxBallEnergy(char.properties));
+    const effectiveRate = Math.max(100, Number.isFinite(rateWatts) && rateWatts > 0 ? rateWatts : 3500);
+    const stepJoules = effectiveRate * dt;
+
+    // Case 1: Empty-handed -> create a new barf ball directly in the character's mouth
+    if (!char.heldObject) {
+      if (!pool.infiniteEnergy && availableEnergy < 50) {
+        pool.notifyInsufficientEnergy({
+          abilityId: "vomit",
+          demandedAmount: 50,
+          isBurst: false,
+          unit: "W/s",
+          registry: char.properties,
+        });
+        return null;
+      }
+
+      const initialEnergy = pool.infiniteEnergy
+        ? Math.min(maxBallCap, Math.max(80, stepJoules))
+        : Math.min(maxBallCap, availableEnergy, Math.max(80, stepJoules));
+      if (initialEnergy <= 0.1) return null;
+
+      if (!pool.infiniteEnergy) {
+        pool.currentEnergyProp.set(Math.max(0, curEnergy - initialEnergy), char.properties);
+      }
+      pool.recordContinuousConsumption("vomit", initialEnergy / Math.max(dt, 1 / 120));
+
+      const { globRadius, globMass } = this.computeGlobPhysicalSize(char, initialEnergy);
+      const dirX = Math.cos(char.facingAngle || 0);
+      const dirY = Math.sin(char.facingAngle || 0);
+      const mouthDist = (char.colliderRadius || 0.4) + globRadius;
+      const spawnX = char.position.x + dirX * mouthDist;
+      const spawnY = char.position.y + dirY * mouthDist;
+      const spawnZ = Math.max(0, (char.position.z || 0) + (char.colliderRadius || 0.4) * 0.35);
+
+      const globId = `vomit_glob_${Date.now()}_${VomitCapability._globCounter++}`;
+      const bumpSeed = this.deterministicSeedFromId(globId);
+      const bumpiness = Math.max(0, Math.min(1.0, mod.globBumpiness ?? 0.65));
+      const glob = new GameObject({
+        id: globId,
+        name: `Barf Ball (${Math.round(initialEnergy)}J)`,
+        position: { x: spawnX, y: spawnY, z: spawnZ },
+        velocity: { x: 0, y: 0 },
+        verticalVelocity: 0,
+        hasVerticalVelocity: true,
+        mass: globMass,
+        staticGroundFrictionMod: 0.42,
+        dynamicGroundFrictionMod: 0.42,
+        bounceMod: 0.25,
+        rollModule: new RollModule({
+          rollResistance: 0.25,
+          enabled: true,
+          bumpyRollEnabled: bumpiness > 0.01,
+          bumpiness,
+          seed: bumpSeed,
+        }),
+        hasGravity: true,
+        hasVerticalPosition: true,
+        colliderRadius: globRadius,
+        color: mod.globColor || "#65a30d",
+      });
+      glob.isRuntimeSpawned = true;
+      (glob as any)._localCreatedAtMs = Date.now();
+      if (glob.bounceModule) {
+        glob.bounceModule.verticalBounce = true;
+      }
+
+      glob.consumableModule = new ConsumableModule({
+        tag: mod.consumableTag || "vomit",
+        totalEnergyJoules: initialEnergy,
+        remainingEnergyJoules: initialEnergy,
+        consumeRateWatts: mod.consumeRateWatts || 900,
+        minScaleFloor: 0.4,
+        minRadiusFloor: 0.12,
+        enabled: true,
+      });
+      glob.consumableModule.initialColliderRadius = globRadius;
+
+      // Register in scene object lists
+      const worldObjects = (arena as any)?.worldObjects as GameObject[] | undefined;
+      if (Array.isArray(worldObjects) && !worldObjects.includes(glob)) {
+        worldObjects.push(glob);
+      }
+      if (Array.isArray(objects) && !objects.includes(glob)) {
+        objects.push(glob);
+      }
+      const arenaEntities = (arena as any)?.entities as GameObject[] | undefined;
+      if (Array.isArray(arenaEntities) && !arenaEntities.includes(glob)) {
+        arenaEntities.push(glob);
+      }
+      const winObjects = (typeof window !== "undefined" ? (window as any).gameObjects : undefined) as GameObject[] | undefined;
+      if (Array.isArray(winObjects) && !winObjects.includes(glob)) {
+        winObjects.push(glob);
+      }
+      char.onSpawnWorldObject?.(glob);
+
+      // Place directly in the character's mouth as a normal held object
+      glob.isHeld = true;
+      glob.heldBy = char;
+      glob.isInFlight = false;
+      glob.lastThrower = null;
+      glob.originalThrower = null;
+      glob.velocity.x = 0;
+      glob.velocity.y = 0;
+      glob.verticalVelocity = 0;
+      glob.wakeUp();
+      char.heldObject = glob;
+      char.hasDiedAwaitingNewPickup = false;
+
+      return glob;
+    }
+
+    // Case 2: Already holding a throw-up ball -> deposit more energy & grow size/mass up to maxBallCap
+    const glob = char.heldObject;
+    const cons = glob.consumableModule;
+    if (!cons) return glob;
+
+    const curBallEnergy = Math.max(0, cons.remainingEnergyJoules);
+    const headroom = Math.max(0, maxBallCap - curBallEnergy);
+    if (headroom <= 0.5) {
+      return glob;
+    }
+
+    if (!pool.infiniteEnergy && availableEnergy <= 0.5) {
+      pool.notifyInsufficientEnergy({
+        abilityId: "vomit",
+        demandedAmount: effectiveRate,
+        isBurst: false,
+        unit: "W/s",
+        registry: char.properties,
+      });
+      return glob;
+    }
+
+    const depositJ = Math.min(headroom, stepJoules, availableEnergy);
+    if (depositJ <= 0.01) return glob;
+
+    if (!pool.infiniteEnergy) {
+      pool.currentEnergyProp.set(Math.max(0, curEnergy - depositJ), char.properties);
+    }
+    pool.recordContinuousConsumption("vomit", depositJ / Math.max(dt, 1 / 120));
+
+    const newBallEnergy = curBallEnergy + depositJ;
+    cons.remainingEnergyJoules = newBallEnergy;
+    cons.totalEnergyJoules = newBallEnergy;
+    cons.isConsumed = false;
+
+    const { globRadius, globMass } = this.computeGlobPhysicalSize(char, newBallEnergy);
+    glob.colliderRadius = globRadius;
+    if (glob.colliderModule) {
+      glob.colliderModule.radiusProp.set(globRadius, glob.properties);
+    }
+    cons.initialColliderRadius = globRadius;
+
+    glob.mass = globMass;
+    if (glob.rigidbodyModule) {
+      glob.rigidbodyModule.massProp.set(globMass, glob.properties);
+    }
+    glob.name = `Barf Ball (${Math.round(newBallEnergy)}J)`;
+
+    return glob;
+  }
+
   private static deterministicSeedFromId(id: string): number {
     let h = 2166136261 >>> 0;
     for (let i = 0; i < id.length; i++) {
@@ -118,24 +345,7 @@ export class VomitCapability {
         ? Math.max(50, Math.min(requestedEnergy, maxBallEnergyBudget))
         : 0);
 
-    const growthMod = char.energyGrowthModule;
-    let globRadius = 0.24;
-    let globMass = Math.max(0.15, Math.min(8.5, expelledEnergy / 2200));
-
-    if (growthMod && growthMod.enabled) {
-      const maxEnergy = Math.max(100, pool.getMaxEnergy(char.properties));
-      const baseR = growthMod.baseValues["colliderRadius"] ?? 0.40;
-      const baseM = growthMod.baseValues["mass"] ?? char.baseMass;
-      const spanM = Math.max(0.1, growthMod.maxScaleMultiplier - growthMod.minScaleMultiplier);
-      const deltaVolumeMult = (expelledEnergy / maxEnergy) * spanM;
-      if (growthMod.scaleMass) {
-        globMass = Math.max(0.12, baseM * deltaVolumeMult);
-      }
-      const rawR = baseR * Math.cbrt(Math.max(0.02, deltaVolumeMult));
-      globRadius = Math.max(0.16, Math.min(0.85, rawR));
-    } else {
-      globRadius = Math.max(0.16, Math.min(0.80, 0.22 * Math.cbrt(expelledEnergy / 1000)));
-    }
+    const { globRadius, globMass } = this.computeGlobPhysicalSize(char, expelledEnergy);
 
     const muscleEff = Math.max(0.05, pool.getMuscleEfficiency(char.properties));
     const maxKineticJ = affordableLaunchEnergy * muscleEff;

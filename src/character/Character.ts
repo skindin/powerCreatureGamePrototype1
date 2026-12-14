@@ -306,6 +306,8 @@ export class Character extends GameObject {
   public zeroEnergyDeathModule: ZeroEnergyDeathModule | null = null;
   public isVomitAiming: boolean = false;
   public isVomitRequested: boolean = false;
+  public isVomitDepositing: boolean = false;
+  public vomitDepositRateWatts: number = 3500;
   public flightModule: FlightModule | null = null;
   public isFlightAscendHeld: boolean = false;
   public isFlightDescendHeld: boolean = false;
@@ -867,6 +869,7 @@ export class Character extends GameObject {
     }
     this.isVomitAiming = false;
     this.isVomitRequested = false;
+    this.isVomitDepositing = false;
     this.activeTrajectory = null;
     (this as any)._prevSteerCursorActive = false;
     (this as any)._throwRequiresFreshPress = false;
@@ -1162,9 +1165,13 @@ export class Character extends GameObject {
     } else if (this.isVomitAiming) {
       this.activeTrajectory = null;
     }
+    if (this.isVomitDepositing && this.vomitModule && this.vomitModule.enabled) {
+      VomitCapability.depositIntoMouth(this, dt, this.vomitDepositRateWatts, entities, arena);
+    }
     if (this.isVomitRequested && this.vomitModule && this.vomitModule.enabled) {
       this.vomit(entities, arena);
       this.isVomitRequested = false;
+    this.isVomitDepositing = false;
       if (!this.isVomitAiming) {
         this.activeTrajectory = null;
       }

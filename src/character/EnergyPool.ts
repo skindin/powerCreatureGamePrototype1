@@ -878,6 +878,31 @@ export class EnergyPool {
   }
 
   /**
+   * Records a continuous caloric energy drain (Watts, e.g. depositing energy into a held vomit ball)
+   * on the HUD power allocations list without draining stamina.
+   */
+  public recordContinuousConsumption(abilityId: string, watts: number): void {
+    if (watts <= 0.01) return;
+    const existing = this._activeAllocations.get(abilityId);
+    const meta = ABILITY_METADATA[abilityId] || {
+      name: abilityId ? abilityId.charAt(0).toUpperCase() + abilityId.slice(1) : "Drain",
+      color: "#84cc16",
+    };
+    this._activeAllocations.set(abilityId, {
+      id: abilityId,
+      name: meta.name,
+      color: meta.color,
+      demandedWatts: watts,
+      grantedWatts: watts,
+      fraction: 1.0,
+      allowPartialPower: true,
+      order: existing ? existing.order : ++this._nextOrderId,
+      isBurst: false,
+      lastTick: this._currentTick,
+    });
+  }
+
+  /**
    * Charges a discrete burst of metabolic energy (Joules) for an instantaneous action.
    * Delegates to requestInstantBurst so burst limits and visual peaks are unified.
    */

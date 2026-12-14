@@ -286,6 +286,8 @@ export class ModularBlockEvaluator {
     let isTelepunchRequested = false;
     let isVomitAiming = false;
     let isVomitRequested = false;
+    let isVomitDepositing = false;
+    let vomitDepositRateWatts = 3500;
     let isAimingTrajectory = false;
     const stickReleaseThrowAimState: { pos: { x: number; y: number } | null } = { pos: null };
     let isGunAimFiring = false;
@@ -855,7 +857,7 @@ export class ModularBlockEvaluator {
         vomitBlock.aimTrigger.code === throwBlockForPreEval?.throwOverrideTrigger?.code)
     );
 
-    if (vomitBlock && !wasThrowCanceledThisFrame) {
+    if (vomitBlock && !wasThrowCanceledThisFrame && vomitBlock.mode !== "depositInMouth") {
       const vMode = vomitBlock.mode || "holdAndRelease";
       const isCodeDownPreEval = (code?: string | null): boolean => {
         if (!code) return false;
@@ -2927,6 +2929,39 @@ export class ModularBlockEvaluator {
             (char as any).vomitPreviewGlobPos = null;
             (char as any).vomitPreviewGlobRadius = 0;
           };
+          const isVomitCodeHeld = (code?: string | null): boolean => {
+            if (!code) return false;
+            if (tokens.isDown(code)) return true;
+            if (code === "GamepadLT" || code === "GamepadRT") {
+              return getSlotAnalogValue({ code }) > 0.15;
+            }
+            return false;
+          };
+          if (mode === "depositInMouth") {
+            isVomitAiming = false;
+            isVomitRequested = false;
+            clearVomitSizeCharge();
+            const depSlot = b.depositTrigger?.code
+              ? b.depositTrigger
+              : (b.aimTrigger?.code ? b.aimTrigger : b.chargeTrigger);
+            const gatesOk = !depSlot?.gateButtons?.length || depSlot.gateButtons.every((g) => !g || isVomitCodeHeld(g));
+            const isDepHeld = Boolean(
+              depSlot?.code &&
+              gatesOk &&
+              !isLaserAiming &&
+              !isLaserFiring &&
+              VomitCapability.canDepositIntoMouth(char) &&
+              (isSlotActive(depSlot, "hold", false, b.id, "vomit.deposit") || isVomitCodeHeld(depSlot.code))
+            );
+            if (isDepHeld && depSlot) {
+              isVomitDepositing = true;
+              vomitDepositRateWatts = typeof b.sizeChargeRate === "number" && b.sizeChargeRate > 0 ? b.sizeChargeRate : 3500;
+              isUsingItem = false;
+              (char as any)._consumeToggleActive = false;
+              claimSlot(depSlot, b.id, "vomit.deposit", false);
+            }
+            break;
+          }
           const advanceVomitSizeCharge = () => {
             if (!chargeSizeEnabled) return;
             const wasCharging = Boolean((char as any).isChargingVomitSize);
@@ -2946,14 +2981,6 @@ export class ModularBlockEvaluator {
             }
           };
 
-          const isVomitCodeHeld = (code?: string | null): boolean => {
-            if (!code) return false;
-            if (tokens.isDown(code)) return true;
-            if (code === "GamepadLT" || code === "GamepadRT") {
-              return getSlotAnalogValue({ code }) > 0.15;
-            }
-            return false;
-          };
           const isVomitCodeJustReleased = (code?: string | null): boolean => {
             if (!code) return false;
             return isCodeJustReleased(code) || tokens.wasReleased(code);
@@ -5021,6 +5048,8 @@ export class ModularBlockEvaluator {
     char.isTelepunchRequested = isTelepunchRequested;
     char.isVomitAiming = isVomitAiming;
     char.isVomitRequested = isVomitRequested;
+    char.isVomitDepositing = isVomitDepositing;
+    char.vomitDepositRateWatts = vomitDepositRateWatts;
     if (wasVomitAiming && !isVomitAiming && !isVomitRequested && !isAimingTrajectory) {
       char.activeTrajectory = null;
     }
