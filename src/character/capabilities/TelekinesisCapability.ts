@@ -632,7 +632,7 @@ export class TelekinesisCapability {
     const maxMoveSpeed = mod.getMaxMoveSpeed(reg);
     const hoverOffset = mod.getHoldHoverHeight(reg);
 
-    const maxHorizCreateAccel = 36.0;
+    const arrivalBrakeAccel = 36.0;
     const maxVertCreateAccel = 36.0;
     const mObj = Math.max(0.2, target.hasMass ? target.mass : 1.0);
     const efficiency = Math.max(0.01, char.energyPool ? char.energyPool.getMuscleEfficiency(reg) : 0.25);
@@ -642,6 +642,10 @@ export class TelekinesisCapability {
     const horizBudgetAtHover = cap > hoverWattsCapEst ? Math.sqrt(Math.max(0, cap * cap - hoverWattsCapEst * hoverWattsCapEst)) : 0;
     const aHorizAvail = (horizBudgetAtHover * efficiency) / (forcePowerFactor * mObj);
     const aVertAvail = (!mod.isGroundedHold && cap > hoverWattsCapEst) ? ((cap - hoverWattsCapEst) * efficiency) / (forcePowerFactor * mObj) : 0;
+    // Allow acceleration up to the caster's real power-limited budget (capped at 120 m/s^2) so
+    // purely horizontal rapid-fire recoil (36.36 m/s^2 on Rapid Blaster) cannot overpower a high-wattage telepath,
+    // while keeping the arrival braking curve (arrivalBrakeAccel = 36.0) and elastic P-tracking untouched.
+    const maxHorizCreateAccel = Math.max(36.0, Math.min(120.0, aHorizAvail > 0.05 ? aHorizAvail : 36.0));
 
     const meanPosX = target.position.x - mod.appliedWaveOffsetX;
     const meanPosY = target.position.y - mod.appliedWaveOffsetY;
@@ -734,7 +738,7 @@ export class TelekinesisCapability {
     const groundedDeadzone = Math.max(0.04, (staticSpeed / kpHoriz) * 1.25);
     const inGroundedDeadzone = mod.isGroundedHold && errDist <= groundedDeadzone;
 
-    const vStopSafe = aHorizAvail > 0.05 ? Math.sqrt(2.0 * (0.72 * Math.min(maxHorizCreateAccel, aHorizAvail)) * errDist) : maxMoveSpeed;
+    const vStopSafe = aHorizAvail > 0.05 ? Math.sqrt(2.0 * (0.72 * Math.min(arrivalBrakeAccel, aHorizAvail)) * errDist) : maxMoveSpeed;
     const wantHorizSpeed = (inGroundedDeadzone || errDist <= 0.004) ? 0 : Math.min(maxMoveSpeed, errDist * kpHoriz, vStopSafe);
     const vxWant = (errDist > 1e-6 && wantHorizSpeed > 0) ? (errX / errDist) * wantHorizSpeed : 0;
     const vyWant = (errDist > 1e-6 && wantHorizSpeed > 0) ? (errY / errDist) * wantHorizSpeed : 0;
