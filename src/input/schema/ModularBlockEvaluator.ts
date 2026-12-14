@@ -548,6 +548,7 @@ export class ModularBlockEvaluator {
             if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
             slot.aimOffset.x = slot.aimPos.x - char.position.x;
             slot.aimOffset.y = slot.aimPos.y - char.position.y;
+            slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
             execCtx.reticleAimPos = { x: slot.aimPos.x, y: slot.aimPos.y };
             execCtx.mouseAimPos = { x: slot.aimPos.x, y: slot.aimPos.y };
           }
@@ -5293,14 +5294,29 @@ export class ModularBlockEvaluator {
     // Complete Telekinetic Object Control Mode exit AFTER throw block & launch trajectory extraction
     if (!isTkObjectControlNow && (char.isTelekineticObjectControl || (!execCtx.gamepadStates && input.isTelekineticObjectControl))) {
       const tkMod = char.telekinesisModule;
-      const restorePos = char.telekineticFrozenPos
-        ? { x: char.telekineticFrozenPos.x, y: char.telekineticFrozenPos.y }
-        : (char.telekineticTarget
-          ? {
-            x: char.telekineticTarget.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
-            y: char.telekineticTarget.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
-          }
-          : null);
+      // Sync frozen anchor to this frame's character position before restoring so we never lose 1 tick of movement on release
+      if (char.telekineticFrozenPos) {
+        syncTkScreenAnchor(char.telekineticTarget ? char.telekineticTarget.position : char.telekineticFrozenPos);
+      }
+      let restorePos: { x: number; y: number } | null = null;
+      if (
+        execCtx.gamepadStates &&
+        hasMatchingTkCursor &&
+        savedTkCursor &&
+        (savedTkCursor.anchorMode === "player" || usePlayerAnchorForTkFreeze)
+      ) {
+        restorePos = {
+          x: char.position.x + savedTkCursor.relOffset.x,
+          y: char.position.y + savedTkCursor.relOffset.y,
+        };
+      } else if (char.telekineticFrozenPos) {
+        restorePos = { x: char.telekineticFrozenPos.x, y: char.telekineticFrozenPos.y };
+      } else if (char.telekineticTarget) {
+        restorePos = {
+          x: char.telekineticTarget.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
+          y: char.telekineticTarget.position.y - (tkMod?.appliedWaveOffsetY ?? 0),
+        };
+      }
       if (!execCtx.gamepadStates) {
         input.endTelekineticObjectControl(restorePos);
       } else {
@@ -5314,6 +5330,16 @@ export class ModularBlockEvaluator {
             if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
             slot.aimOffset.x = slot.aimPos.x - char.position.x;
             slot.aimOffset.y = slot.aimPos.y - char.position.y;
+            slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
+            restorePos = { x: slot.aimPos.x, y: slot.aimPos.y };
+            if (char.telekineticTarget) {
+              (char as any)._tkCursorState = {
+                targetId: char.telekineticTarget.id,
+                relOffset: { x: slot.aimPos.x - char.position.x, y: slot.aimPos.y - char.position.y },
+                worldPos: { x: slot.aimPos.x, y: slot.aimPos.y },
+                anchorMode: savedTkCursor?.anchorMode ?? (usePlayerAnchorForTkFreeze ? "player" : "screen"),
+              };
+            }
           }
         }
       }
@@ -5343,6 +5369,9 @@ export class ModularBlockEvaluator {
       if (tkMod) {
         tkMod.groundedLiftAccum = 0;
       }
+      if (char.telekineticFrozenPos) {
+        syncTkScreenAnchor(char.telekineticTarget ? char.telekineticTarget.position : char.telekineticFrozenPos);
+      }
       const restorePos = char.telekineticFrozenPos
         ? { x: char.telekineticFrozenPos.x, y: char.telekineticFrozenPos.y }
         : (char.telekineticTarget
@@ -5365,6 +5394,19 @@ export class ModularBlockEvaluator {
           input.syncClientPosFromWorldPos(restorePos);
           targetAimPos.x = restorePos.x;
           targetAimPos.y = restorePos.y;
+        } else if (restorePos && execCtx.gamepadStates) {
+          const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+          if (slot) {
+            slot.aimPos = { x: restorePos.x, y: restorePos.y };
+            input.clampWorldPosToView(slot.aimPos, activeCursorVp, 10, execCtx.arena);
+            input.syncGamepadViewportPosFromWorldPos(execCtx.gamepadStates.slotIndex, slot.aimPos);
+            if (!slot.aimOffset) slot.aimOffset = { x: 0, y: 0 };
+            slot.aimOffset.x = slot.aimPos.x - char.position.x;
+            slot.aimOffset.y = slot.aimPos.y - char.position.y;
+            slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
+            targetAimPos.x = slot.aimPos.x;
+            targetAimPos.y = slot.aimPos.y;
+          }
         }
       }
     }
