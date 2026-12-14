@@ -2944,20 +2944,24 @@ export class ModularBlockEvaluator {
             const depSlot = b.depositTrigger?.code
               ? b.depositTrigger
               : (b.aimTrigger?.code ? b.aimTrigger : b.chargeTrigger);
-            const gatesOk = !depSlot?.gateButtons?.length || depSlot.gateButtons.every((g) => !g || isVomitCodeHeld(g));
+            const gatesOk = !depSlot?.gateButtons?.length || depSlot.gateButtons.every((g) => !g || isVomitCodeHeld(g) || isButtonCodePhysicallyDown(g));
             const isDepHeld = Boolean(
               depSlot?.code &&
               gatesOk &&
               !isLaserAiming &&
               !isLaserFiring &&
               VomitCapability.canDepositIntoMouth(char) &&
-              (isSlotActive(depSlot, "hold", false, b.id, "vomit.deposit") || isVomitCodeHeld(depSlot.code))
+              (isSlotActive(depSlot, "hold", false, b.id, "vomit.deposit") ||
+                isVomitCodeHeld(depSlot.code) ||
+                isButtonCodePhysicallyDown(depSlot.code))
             );
             if (isDepHeld && depSlot) {
               isVomitDepositing = true;
               vomitDepositRateWatts = typeof b.sizeChargeRate === "number" && b.sizeChargeRate > 0 ? b.sizeChargeRate : 3500;
               isUsingItem = false;
-              (char as any)._consumeToggleActive = false;
+              char.isUsingItem = false;
+              (char as any)._isConsumeToggledOn = false;
+              (char as any)._toggledConsumeItemId = null;
               claimSlot(depSlot, b.id, "vomit.deposit", false);
             }
             break;
@@ -5050,6 +5054,12 @@ export class ModularBlockEvaluator {
     char.isVomitRequested = isVomitRequested;
     char.isVomitDepositing = isVomitDepositing;
     char.vomitDepositRateWatts = vomitDepositRateWatts;
+    if (isVomitDepositing) {
+      isUsingItem = false;
+      char.isUsingItem = false;
+      (char as any)._isConsumeToggledOn = false;
+      (char as any)._toggledConsumeItemId = null;
+    }
     if (wasVomitAiming && !isVomitAiming && !isVomitRequested && !isAimingTrajectory) {
       char.activeTrajectory = null;
     }

@@ -1985,7 +1985,12 @@ export class PlayerManager {
 
       // Primary Item Ability: Actuates held, grappled, or telekinetic object's primary ability (e.g. consuming for consumables)
       const grabState = this.getGrabSuppressionState(char.id);
-      const isUsingItem = Boolean((pkt as any).isUsingItem);
+      const isUsingItem = Boolean((pkt as any).isUsingItem) && !char.isVomitDepositing;
+      if (char.isVomitDepositing) {
+        char.isUsingItem = false;
+        (char as any)._isConsumeToggledOn = false;
+        (char as any)._toggledConsumeItemId = null;
+      }
       const activeConsumable = char.heldObject || char.grappledTarget || char.telekineticTarget;
       if (isUsingItem && activeConsumable && char.hasPrimaryItemAbility()) {
         char.isUsingItem = true;

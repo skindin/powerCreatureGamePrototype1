@@ -24,8 +24,8 @@ export class VomitCapability {
 
   public static isVomitBall(char: Character, obj: GameObject | null | undefined): boolean {
     if (!obj || obj.isCharacter || !obj.consumableModule) return false;
-    const tag = char.vomitModule?.consumableTag || "vomit";
-    return obj.consumableModule.tag === tag;
+    const tag = (char.vomitModule?.consumableTag || "vomit").trim().toLowerCase();
+    return (obj.consumableModule.tag || "").trim().toLowerCase() === tag;
   }
 
   public static canDepositIntoMouth(char: Character): boolean {
@@ -55,7 +55,7 @@ export class VomitCapability {
 
     // Physical & visual radius scales volumetrically (cube root of fill ratio) up to VomitModule.maxBallRadius,
     // allowing max size to be tuned independently of maxBallEnergy.
-    const maxBallCap = mod ? Math.max(mod.getEnergyPerGlob(char.properties), mod.getMaxBallEnergy(char.properties)) : 4000;
+    const maxBallCap = mod ? mod.getMaxBallEnergy(char.properties) : 4000;
     const maxBallRadius = mod ? mod.getMaxBallRadius(char.properties) : 0.55;
     const fillRatio = Math.max(0.01, Math.min(1.0, safeEnergy / Math.max(50, maxBallCap)));
     const minRadiusFloor = Math.min(maxBallRadius, 0.14);
@@ -81,15 +81,15 @@ export class VomitCapability {
     const pool = char.energyPool;
     if (!mod || !pool) return null;
 
-    // Stop eating if the player starts depositing energy back into a held barf ball
-    if ((char as any)._consumeToggleActive) {
-      (char as any)._consumeToggleActive = false;
-    }
+    // Stop eating (including toggle-to-eat) whenever the player is depositing energy into a barf ball
+    (char as any)._isConsumeToggledOn = false;
+    (char as any)._toggledConsumeItemId = null;
+    char.isUsingItem = false;
 
     const curEnergy = pool.getCurrentEnergy(char.properties);
     const minFloor = mod.getMinRemainingEnergyFloor(char.properties);
     const availableEnergy = pool.infiniteEnergy ? Infinity : Math.max(0, curEnergy - minFloor);
-    const maxBallCap = Math.max(mod.getEnergyPerGlob(char.properties), mod.getMaxBallEnergy(char.properties));
+    const maxBallCap = mod.getMaxBallEnergy(char.properties);
     const effectiveRate = Math.max(100, Number.isFinite(rateWatts) && rateWatts > 0 ? rateWatts : 3500);
     const stepJoules = effectiveRate * dt;
 
@@ -208,13 +208,15 @@ export class VomitCapability {
     const cons = glob.consumableModule;
     if (!cons) return glob;
 
-    const curBallEnergy = Math.max(0, cons.remainingEnergyJoules);
+    const curBallEnergy = Math.max(0, cons.getRemainingEnergy(glob.properties));
+    const effectiveCap = Math.max(maxBallCap, curBallEnergy);
+    cons.totalEnergyJoulesProp.set(effectiveCap, glob.properties);
     const headroom = Math.max(0, maxBallCap - curBallEnergy);
-    if (headroom <= 0.5) {
+    if (headroom <= 0.001) {
       return glob;
     }
 
-    if (!pool.infiniteEnergy && availableEnergy <= 0.5) {
+    if (!pool.infiniteEnergy && availableEnergy <= 0.01) {
       pool.notifyInsufficientEnergy({
         abilityId: "vomit",
         demandedAmount: effectiveRate,
@@ -226,17 +228,18 @@ export class VomitCapability {
     }
 
     const depositJ = Math.min(headroom, stepJoules, availableEnergy);
-    if (depositJ <= 0.01) return glob;
+    if (depositJ <= 0.001) return glob;
 
     if (!pool.infiniteEnergy) {
       pool.currentEnergyProp.set(Math.max(0, curEnergy - depositJ), char.properties);
     }
     pool.recordContinuousConsumption("vomit", depositJ / Math.max(dt, 1 / 120));
 
-    const newBallEnergy = curBallEnergy + depositJ;
+    const rawNewBallEnergy = curBallEnergy + depositJ;
+    const newBallEnergy = maxBallCap - rawNewBallEnergy <= 0.05 ? maxBallCap : rawNewBallEnergy;
     const effectiveTotalEnergy = Math.max(maxBallCap, newBallEnergy);
-    cons.totalEnergyJoules = effectiveTotalEnergy;
-    cons.remainingEnergyJoules = newBallEnergy;
+    cons.totalEnergyJoulesProp.set(effectiveTotalEnergy, glob.properties);
+    cons.remainingEnergyJoulesProp.set(newBallEnergy, glob.properties);
     cons.isConsumed = false;
 
     const { globRadius, globMass } = this.computeGlobPhysicalSize(char, newBallEnergy);
