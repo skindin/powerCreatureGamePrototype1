@@ -1224,6 +1224,8 @@ export class Renderer {
           char.isAimingWallClear ||
           char.isHoldingThrowRelease ||
           char.isTriggerPullThrowing ||
+          char.isPowerThrowCharging ||
+          char.isAimingTrajectory ||
           char.isVomitAiming ||
           (char as any).isChargingVomit ||
           (char as any).isHoldingVomitRelease
@@ -1256,6 +1258,8 @@ export class Renderer {
             cChar.isAimingWallClear ||
             cChar.isHoldingThrowRelease ||
             cChar.isTriggerPullThrowing ||
+            cChar.isPowerThrowCharging ||
+            cChar.isAimingTrajectory ||
             cChar.isVomitAiming ||
             (cChar as any).isChargingVomit ||
             (cChar as any).isHoldingVomitRelease
@@ -1346,6 +1350,8 @@ export class Renderer {
             character.isAimingWallClear ||
             character.isHoldingThrowRelease ||
             character.isTriggerPullThrowing ||
+            character.isPowerThrowCharging ||
+            character.isAimingTrajectory ||
             character.isVomitAiming ||
             (character as any).isChargingVomit ||
             (character as any).isHoldingVomitRelease

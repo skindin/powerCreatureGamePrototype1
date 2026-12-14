@@ -517,6 +517,9 @@ export interface ThrowControlBlock extends ControlBlockBase {
   powerThrowAimInputModeOverride?: ControllerAimModeOverride;
   powerThrowCursorPresetId?: string;
   powerThrowRawVectorPresetId?: string;
+  shoveAimInputModeOverride?: ControllerAimModeOverride;
+  shoveCursorPresetId?: string;
+  shoveRawVectorPresetId?: string;
   rawVectorReleaseTrigger?: "throwButton" | "stickRelease"; // Controller Raw Vector mode only: release throw button (default) vs throw button stages aim & stick release launches
 }
 

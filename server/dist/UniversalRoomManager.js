@@ -7324,7 +7324,7 @@ class ThrowCapability {
     }
   }
   static updateTrajectoryPreview(char, isAimingInput, aimTargetPos, canAimThrow, isLaserModeActive, arena2, entities, autoLock = false, lockedAimPos = null, aimLockDelta = 0) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s, _t, _u, _v;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s, _t, _u, _v, _w;
     const preservedFacing = char.facingAngle;
     char.isAiming = isAimingInput;
     char.aimTarget = isAimingInput ? aimTargetPos : null;
@@ -7335,12 +7335,12 @@ class ThrowCapability {
       const tkObj = char.telekineticTarget;
       const isTkGun = Boolean(tkObj.gunModule && tkObj.gunModule.enabled);
       const isTkThrowOverride = isTkGun && Boolean(
-        char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing
+        char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing || char.isPowerThrowCharging || char.isAimingTrajectory
       );
       if (!isLaserModeActive && (!isTkGun || isTkThrowOverride) && canAimThrow && isAimingInput && (aimTargetPos || char.throwStyleMode === "power")) {
-        const throwBlockTk = (_f = ((_c = (_b = char.controlSchema) == null ? void 0 : _b.gamepad) == null ? void 0 : _c.blocks) || ((_e = (_d = char.controlSchema) == null ? void 0 : _d.keyboardMouse) == null ? void 0 : _e.blocks)) == null ? void 0 : _f.find(
-          (b) => b.type === "throw" && b.enabled
-        );
+        const kbmThrowBlkTk = (_d = (_c = (_b = char.controlSchema) == null ? void 0 : _b.keyboardMouse) == null ? void 0 : _c.blocks) == null ? void 0 : _d.find((b) => b.type === "throw" && b.enabled);
+        const gpThrowBlkTk = (_g = (_f = (_e = char.controlSchema) == null ? void 0 : _e.gamepad) == null ? void 0 : _f.blocks) == null ? void 0 : _g.find((b) => b.type === "throw" && b.enabled);
+        const throwBlockTk = char._lastControlDevice === "gamepad" ? gpThrowBlkTk || kbmThrowBlkTk : kbmThrowBlkTk || gpThrowBlkTk;
         const isPowerStyleTk = char.throwStyleMode === "power";
         const mObj = Math.max(0.2, tkObj.hasMass ? tkObj.mass : 1);
         const capWatts = char.telekinesisModule.getMaxPower(char.properties);
@@ -7394,8 +7394,8 @@ class ThrowCapability {
             {
               entities: entities ?? arena2.entities,
               ignoreEntities: [char, tkObj],
-              restitution: ((_g = tkObj.bounceModule) == null ? void 0 : _g.enabled) ? tkObj.bounceModule.getBounceMod(tkObj.properties) : 0.2,
-              verticalBounce: ((_h = tkObj.bounceModule) == null ? void 0 : _h.enabled) ? tkObj.bounceModule.verticalBounce : false,
+              restitution: ((_h = tkObj.bounceModule) == null ? void 0 : _h.enabled) ? tkObj.bounceModule.getBounceMod(tkObj.properties) : 0.2,
+              verticalBounce: ((_i = tkObj.bounceModule) == null ? void 0 : _i.enabled) ? tkObj.bounceModule.verticalBounce : false,
               groundDecel,
               powerChargeProgress: chargeProg,
               maxPossibleSpeed: maxTkSpeed
@@ -7439,7 +7439,7 @@ class ThrowCapability {
             lockedAimPos
           );
           const startRatio = char.savedArcRatio ?? clearRes.bestRatio ?? clearRes.savedArcRatio ?? 0.5;
-          const flattestBlocked = Boolean((_j = (_i = clearRes.trajectory) == null ? void 0 : _i.flattestPoints) == null ? void 0 : _j.some((pt) => pt.collidesWall));
+          const flattestBlocked = Boolean((_k = (_j = clearRes.trajectory) == null ? void 0 : _j.flattestPoints) == null ? void 0 : _k.some((pt) => pt.collidesWall));
           const now = performance.now();
           const start = char.throwChargeStartTime ?? now;
           const chargeProgress = Math.min(1, Math.max(0, (now - start) / 700));
@@ -7498,13 +7498,13 @@ class ThrowCapability {
       }
       return;
     }
-    const isHoldingGun = Boolean(((_k = char.heldObject) == null ? void 0 : _k.gunModule) && char.heldObject.gunModule.enabled);
+    const isHoldingGun = Boolean(((_l = char.heldObject) == null ? void 0 : _l.gunModule) && char.heldObject.gunModule.enabled);
     const isThrowOverrideActive = isHoldingGun && Boolean(
-      char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing || char.isPowerThrowCharging
+      char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing || char.isPowerThrowCharging || char.isAimingTrajectory
     );
     if (!isLaserModeActive && (!isHoldingGun || isThrowOverrideActive) && char.heldObject && canAimThrow && char.throwModule && char.throwModule.enabled && char.hasStrength && isAimingInput && (aimTargetPos || char.throwStyleMode === "power")) {
-      const kbmThrowBlk = (_n = (_m = (_l = char.controlSchema) == null ? void 0 : _l.keyboardMouse) == null ? void 0 : _m.blocks) == null ? void 0 : _n.find((b) => b.type === "throw" && b.enabled);
-      const gpThrowBlk = (_q = (_p = (_o = char.controlSchema) == null ? void 0 : _o.gamepad) == null ? void 0 : _p.blocks) == null ? void 0 : _q.find((b) => b.type === "throw" && b.enabled);
+      const kbmThrowBlk = (_o = (_n = (_m = char.controlSchema) == null ? void 0 : _m.keyboardMouse) == null ? void 0 : _n.blocks) == null ? void 0 : _o.find((b) => b.type === "throw" && b.enabled);
+      const gpThrowBlk = (_r = (_q = (_p = char.controlSchema) == null ? void 0 : _p.gamepad) == null ? void 0 : _q.blocks) == null ? void 0 : _r.find((b) => b.type === "throw" && b.enabled);
       const throwBlock = char._lastControlDevice === "gamepad" ? gpThrowBlk || kbmThrowBlk : kbmThrowBlk || gpThrowBlk;
       if (char.throwStyleMode === "power") {
         char.isThrowCancelZone = false;
@@ -7553,8 +7553,8 @@ class ThrowCapability {
           {
             entities: entities ?? arena2.entities,
             ignoreEntities: [char, char.heldObject],
-            restitution: ((_r = char.heldObject.bounceModule) == null ? void 0 : _r.enabled) ? char.heldObject.bounceModule.getBounceMod(char.heldObject.properties) : 0.2,
-            verticalBounce: ((_s = char.heldObject.bounceModule) == null ? void 0 : _s.enabled) ? char.heldObject.bounceModule.verticalBounce : false,
+            restitution: ((_s = char.heldObject.bounceModule) == null ? void 0 : _s.enabled) ? char.heldObject.bounceModule.getBounceMod(char.heldObject.properties) : 0.2,
+            verticalBounce: ((_t = char.heldObject.bounceModule) == null ? void 0 : _t.enabled) ? char.heldObject.bounceModule.verticalBounce : false,
             groundDecel,
             powerChargeProgress: chargeProg,
             maxPossibleSpeed: maxSpeed
@@ -7569,7 +7569,7 @@ class ThrowCapability {
         char.activeTrajectory = null;
         return;
       }
-      const cancelRadius = (throwBlock == null ? void 0 : throwBlock.cancelRadius) ?? Math.max(1, (char.colliderRadius ?? 0.35) + (((_t = char.heldObject) == null ? void 0 : _t.colliderRadius) ?? 0.26) + 0.3);
+      const cancelRadius = (throwBlock == null ? void 0 : throwBlock.cancelRadius) ?? Math.max(1, (char.colliderRadius ?? 0.35) + (((_u = char.heldObject) == null ? void 0 : _u.colliderRadius) ?? 0.26) + 0.3);
       const aimDx = aimTargetPos.x - char.position.x;
       const aimDy = aimTargetPos.y - char.position.y;
       const distToAim = Math.hypot(aimDx, aimDy);
@@ -7592,7 +7592,7 @@ class ThrowCapability {
           aimLockDelta
         );
         const startRatio = char.savedArcRatio ?? char.throwModule.savedArcRatio ?? 0.5;
-        const flattestBlocked = Boolean((_u = clearTraj == null ? void 0 : clearTraj.flattestPoints) == null ? void 0 : _u.some((pt) => pt.collidesWall));
+        const flattestBlocked = Boolean((_v = clearTraj == null ? void 0 : clearTraj.flattestPoints) == null ? void 0 : _v.some((pt) => pt.collidesWall));
         const now = performance.now();
         const start = char.throwChargeStartTime ?? now;
         const holdMs = Math.max(0, now - start);
@@ -7659,7 +7659,7 @@ class ThrowCapability {
           aimLockDelta
         );
         const startRatio = char.savedArcRatio ?? char.throwModule.savedArcRatio ?? 0.5;
-        const flattestBlocked = Boolean((_v = clearTraj == null ? void 0 : clearTraj.flattestPoints) == null ? void 0 : _v.some((pt) => pt.collidesWall));
+        const flattestBlocked = Boolean((_w = clearTraj == null ? void 0 : clearTraj.flattestPoints) == null ? void 0 : _w.some((pt) => pt.collidesWall));
         const targetRatio = flattestBlocked ? 1 : 0;
         const f = char.triggerThrowPower ?? 0;
         const scaledRatio = startRatio + (targetRatio - startRatio) * f;
@@ -33787,6 +33787,7 @@ const _ControlsInspector = class _ControlsInspector {
               </div>
             ` : ""}
             ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Precise Throw Aim Mode")}
+            ${this.renderControllerAimSettings(b.id, "shoveAimInputModeOverride", b.shoveAimInputModeOverride, "shoveCursorPresetId", b.shoveCursorPresetId, "shoveRawVectorPresetId", b.shoveRawVectorPresetId, "Shove (Heavy Object) Aim Mode")}
           </div>
         `;
       }
@@ -38249,8 +38250,8 @@ const PLAYER_COLORS = [
   "#3b82f6"
   // P6: Blue
 ];
-const version = 93;
-const lastSaved = "2026-12-14T09:50:12.754Z";
+const version = 95;
+const lastSaved = "2026-12-14T10:00:08.453Z";
 const arena = { "width": 30, "height": 30, "wallHeight": 1, "presetId": "standard", "tileGrid": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]] };
 const globalPhysics = { "gravity": 30, "collisionDamageScale": 0.1 };
 const viewSettings = { "verticalVisuals": "hover", "visualAltitudeScale": 0.5, "cameraLookAheadEnabled": true, "cameraLookAheadStrength": 0.25, "hudOpacity": 0.7, "cameraLookAheadLerpSpeed": 0.5 };

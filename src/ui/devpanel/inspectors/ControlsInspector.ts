@@ -3196,6 +3196,7 @@ export class ControlsInspector {
               </div>
             ` : ""}
             ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Precise Throw Aim Mode")}
+            ${this.renderControllerAimSettings(b.id, "shoveAimInputModeOverride", b.shoveAimInputModeOverride, "shoveCursorPresetId", b.shoveCursorPresetId, "shoveRawVectorPresetId", b.shoveRawVectorPresetId, "Shove (Heavy Object) Aim Mode")}
           </div>
         `;
       }

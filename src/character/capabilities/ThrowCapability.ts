@@ -114,13 +114,13 @@ export class ThrowCapability {
       const tkObj = char.telekineticTarget;
       const isTkGun = Boolean(tkObj.gunModule && tkObj.gunModule.enabled);
       const isTkThrowOverride = isTkGun && Boolean(
-        char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing
+        char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing || char.isPowerThrowCharging || char.isAimingTrajectory
       );
 
       if (!isLaserModeActive && (!isTkGun || isTkThrowOverride) && canAimThrow && isAimingInput && (aimTargetPos || char.throwStyleMode === "power")) {
-        const throwBlockTk = (char.controlSchema?.gamepad?.blocks || char.controlSchema?.keyboardMouse?.blocks)?.find(
-          (b) => b.type === "throw" && b.enabled
-        ) as ThrowControlBlock | undefined;
+        const kbmThrowBlkTk = char.controlSchema?.keyboardMouse?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+        const gpThrowBlkTk = char.controlSchema?.gamepad?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+        const throwBlockTk = (char as any)._lastControlDevice === "gamepad" ? (gpThrowBlkTk || kbmThrowBlkTk) : (kbmThrowBlkTk || gpThrowBlkTk);
         const isPowerStyleTk = char.throwStyleMode === "power";
 
         // Compute power-capped telekinetic launch speed matching TelekinesisCapability.flingTarget
@@ -300,7 +300,7 @@ export class ThrowCapability {
 
     const isHoldingGun = Boolean(char.heldObject?.gunModule && char.heldObject.gunModule.enabled);
     const isThrowOverrideActive = isHoldingGun && Boolean(
-      char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing || char.isPowerThrowCharging
+      char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing || char.isPowerThrowCharging || char.isAimingTrajectory
     );
 
     if (
