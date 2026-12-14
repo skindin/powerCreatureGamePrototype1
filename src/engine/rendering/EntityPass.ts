@@ -1541,7 +1541,7 @@ export class EntityPass {
     const isEating = Boolean(holdingChar.isUsingItem && holdingChar.canConsumeHeldObject());
     const isDepositingVomit = Boolean(
       holdingChar.isVomitDepositing &&
-      holdingChar.heldObject === obj &&
+      (holdingChar.heldObject === obj || holdingChar.grappledTarget === obj) &&
       cMod.tag === (holdingChar.vomitModule?.consumableTag || "vomit")
     );
     const totalEnergy = cMod.getTotalEnergy(obj.properties);

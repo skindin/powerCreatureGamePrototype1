@@ -29,8 +29,9 @@ export class VomitCapability {
   }
 
   public static canDepositIntoMouth(char: Character): boolean {
-    if (!this.canVomit(char) || char.isHeld || char.grappledTarget) return false;
-    return !char.heldObject || this.isVomitBall(char, char.heldObject);
+    if (!this.canVomit(char) || char.isHeld) return false;
+    const activeBall = char.heldObject || char.grappledTarget;
+    return !activeBall || this.isVomitBall(char, activeBall);
   }
 
   public static computeGlobPhysicalSize(
@@ -94,7 +95,7 @@ export class VomitCapability {
     const stepJoules = effectiveRate * dt;
 
     // Case 1: Empty-handed -> create a new barf ball directly in the character's mouth
-    if (!char.heldObject) {
+    if (!char.heldObject && !char.grappledTarget) {
       if (!pool.infiniteEnergy && availableEnergy < 50) {
         pool.notifyInsufficientEnergy({
           abilityId: "vomit",
@@ -203,10 +204,10 @@ export class VomitCapability {
       return glob;
     }
 
-    // Case 2: Already holding a throw-up ball -> deposit more energy & grow size/mass up to maxBallCap
-    const glob = char.heldObject;
-    const cons = glob.consumableModule;
-    if (!cons) return glob;
+    // Case 2: Already holding OR dragging (grappling) a throw-up ball -> deposit more energy & grow size/mass up to maxBallCap
+    const glob = char.heldObject || char.grappledTarget;
+    const cons = glob?.consumableModule;
+    if (!glob || !cons) return glob ?? null;
 
     const curBallEnergy = Math.max(0, cons.getRemainingEnergy(glob.properties));
     const effectiveCap = Math.max(maxBallCap, curBallEnergy);
@@ -256,6 +257,7 @@ export class VomitCapability {
       glob.rigidbodyModule.massProp.set(globMass, glob.properties);
     }
     glob.name = `Barf Ball (${Math.round(newBallEnergy)}J)`;
+    glob.wakeUp();
 
     return glob;
   }

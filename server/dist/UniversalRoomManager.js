@@ -9511,8 +9511,9 @@ const _VomitCapability = class _VomitCapability {
     return (obj.consumableModule.tag || "").trim().toLowerCase() === tag;
   }
   static canDepositIntoMouth(char) {
-    if (!this.canVomit(char) || char.isHeld || char.grappledTarget) return false;
-    return !char.heldObject || this.isVomitBall(char, char.heldObject);
+    if (!this.canVomit(char) || char.isHeld) return false;
+    const activeBall = char.heldObject || char.grappledTarget;
+    return !activeBall || this.isVomitBall(char, activeBall);
   }
   static computeGlobPhysicalSize(char, totalEnergy) {
     const mod = char.vomitModule;
@@ -9556,7 +9557,7 @@ const _VomitCapability = class _VomitCapability {
     const maxBallCap = mod.getMaxBallEnergy(char.properties);
     const effectiveRate = Math.max(100, Number.isFinite(rateWatts) && rateWatts > 0 ? rateWatts : 3500);
     const stepJoules = effectiveRate * dt;
-    if (!char.heldObject) {
+    if (!char.heldObject && !char.grappledTarget) {
       if (!pool.infiniteEnergy && availableEnergy < 50) {
         pool.notifyInsufficientEnergy({
           abilityId: "vomit",
@@ -9652,9 +9653,9 @@ const _VomitCapability = class _VomitCapability {
       char.hasDiedAwaitingNewPickup = false;
       return glob2;
     }
-    const glob = char.heldObject;
-    const cons = glob.consumableModule;
-    if (!cons) return glob;
+    const glob = char.heldObject || char.grappledTarget;
+    const cons = glob == null ? void 0 : glob.consumableModule;
+    if (!glob || !cons) return glob ?? null;
     const curBallEnergy = Math.max(0, cons.getRemainingEnergy(glob.properties));
     const effectiveCap = Math.max(maxBallCap, curBallEnergy);
     cons.totalEnergyJoulesProp.set(effectiveCap, glob.properties);
@@ -9697,6 +9698,7 @@ const _VomitCapability = class _VomitCapability {
       glob.rigidbodyModule.massProp.set(globMass, glob.properties);
     }
     glob.name = `Barf Ball (${Math.round(newBallEnergy)}J)`;
+    glob.wakeUp();
     return glob;
   }
   static deterministicSeedFromId(id) {
