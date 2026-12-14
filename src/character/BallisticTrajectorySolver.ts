@@ -1063,16 +1063,19 @@ export class BallisticTrajectorySolver {
 
     const maxSteps = 420; // up to 7 seconds of flight + rollout
     for (let step = 1; step <= maxSteps; step++) {
+      const prevT = (step - 1) * dt;
       t = step * dt;
+      const prevX = x;
+      const prevY = y;
       const prevZ = z;
+      const prevHorzSpeed = horzSpeed;
       let nextX = x + dirX * horzSpeed * dt;
       let nextY = y + dirY * horzSpeed * dt;
 
       // Determine current supporting surface height under (nextX, nextY)
       let surfaceZ = 0;
       let isOverWall = false;
-      let hitWall = false;
-      let hitWallId: string | null = null;
+      const hitWalls: (typeof arena.walls)[number][] = [];
 
       // Vertical integration
       let nextZ = z;
@@ -1082,6 +1085,7 @@ export class BallisticTrajectorySolver {
           nextZ = z + vz * dt;
         }
       }
+      const rawNextZ = nextZ;
 
       // Check walls at (nextX, nextY)
       for (const wall of arena.walls) {
@@ -1092,9 +1096,7 @@ export class BallisticTrajectorySolver {
           } else if (prevZ >= wall.wallHeight - 0.05 && vz <= 0) {
             surfaceZ = Math.max(surfaceZ, wall.wallHeight);
           } else {
-            hitWall = true;
-            hitWallId = wall.id;
-            break;
+            hitWalls.push(wall);
           }
         }
       }
@@ -1103,7 +1105,13 @@ export class BallisticTrajectorySolver {
       if (canFall) {
         if (nextZ <= surfaceZ) {
           if (!groundTouchPoint) {
-            groundTouchPoint = { x: nextX, y: nextY, z: surfaceZ };
+            const zSpan = prevZ - rawNextZ;
+            const touchFrac = zSpan > 1e-6 ? Math.max(0, Math.min(1, (prevZ - surfaceZ) / zSpan)) : 1;
+            groundTouchPoint = {
+              x: prevX + (nextX - prevX) * touchFrac,
+              y: prevY + (nextY - prevY) * touchFrac,
+              z: surfaceZ,
+            };
           }
           nextZ = surfaceZ;
           if (verticalBounce && restitution > 0.05 && Math.abs(vz) > 1.2) {
@@ -1118,91 +1126,163 @@ export class BallisticTrajectorySolver {
         horzSpeed = Math.max(0, horzSpeed - groundDecel * dt);
       }
 
-      if (nextZ > peakHeight) {
-        peakHeight = nextZ;
+      // Evaluate exact earliest sub-step hit fraction in [0, 1] across boundary, wall, and entities
+      // so the endpoint marker moves continuously without discrete 1/60s step-overshoot jitter.
+      const segDx = nextX - prevX;
+      const segDy = nextY - prevY;
+      const clampedNextZ = Math.max(0, nextZ);
+
+      let bestHitFrac = Infinity;
+      let bestHitKind: "boundary" | "wall" | "entity" | null = null;
+      let bestWallId: string | null = null;
+      let bestEntity: GameObject | null = null;
+
+      // 1. Exact world boundary intersection fraction
+      const minX = radius;
+      const maxX = Math.max(radius, arena.width - radius);
+      const minY = radius;
+      const maxY = Math.max(radius, arena.height - radius);
+      if (nextX <= minX || nextX >= maxX || nextY <= minY || nextY >= maxY) {
+        let bFrac = 1.0;
+        if (segDx < -1e-7 && nextX <= minX) {
+          bFrac = Math.min(bFrac, Math.max(0, (minX - prevX) / segDx));
+        } else if (segDx > 1e-7 && nextX >= maxX) {
+          bFrac = Math.min(bFrac, Math.max(0, (maxX - prevX) / segDx));
+        }
+        if (segDy < -1e-7 && nextY <= minY) {
+          bFrac = Math.min(bFrac, Math.max(0, (minY - prevY) / segDy));
+        } else if (segDy > 1e-7 && nextY >= maxY) {
+          bFrac = Math.min(bFrac, Math.max(0, (maxY - prevY) / segDy));
+        }
+        if (bFrac < bestHitFrac) {
+          bestHitFrac = bFrac;
+          bestHitKind = "boundary";
+        }
       }
 
-      // 1. World boundary check
-      if (
-        nextX - radius <= 0 ||
-        nextX + radius >= arena.width ||
-        nextY - radius <= 0 ||
-        nextY + radius >= arena.height
-      ) {
-        nextX = Math.max(radius, Math.min(arena.width - radius, nextX));
-        nextY = Math.max(radius, Math.min(arena.height - radius, nextY));
-        points.push({
-          x: nextX,
-          y: nextY,
-          z: Math.max(0, nextZ),
-          t,
-          couldClearWall: nextZ > arena.wallHeight,
-          isOverWall,
-          collidesWall: true,
-        });
-        isBlocked = true;
-        hitType = "boundary";
-        break;
-      }
-
-      // 2. Wall side collision check
-      if (hitWall) {
-        points.push({
-          x: nextX,
-          y: nextY,
-          z: Math.max(0, nextZ),
-          t,
-          couldClearWall: false,
-          isOverWall: true,
-          collidesWall: true,
-        });
-        isBlocked = true;
-        blockedWallId = hitWallId;
-        hitType = "wall";
-        break;
-      }
-
-      // 3. Entity / object collision check (both airborne and post-ground rollout!)
-      let collidedEntity: GameObject | null = null;
-      for (const ent of candidateEntities) {
-        const entR = ent.colliderRadius > 0 ? ent.colliderRadius : 0.25;
-        const dxE = nextX - ent.position.x;
-        const dyE = nextY - ent.position.y;
-        const sumR = radius + entR;
-        if (dxE * dxE + dyE * dyE <= sumR * sumR) {
-          const entZ = ent.position.z ?? 0;
-          const entHeight = ent.isCharacter ? Math.max(0.8, entR * 2.2) : Math.max(0.45, entR * 2.0);
-          if (nextZ <= entZ + entHeight && nextZ + radius * 1.6 >= entZ) {
-            collidedEntity = ent;
-            break;
+      // 2. Exact earliest wall face contact fraction via binary search across all intersecting walls
+      for (const wall of hitWalls) {
+        let lo = 0;
+        let hi = 1;
+        for (let iter = 0; iter < 10; iter++) {
+          const mid = (lo + hi) * 0.5;
+          if (ThrowModule.testWallIntersection(prevX + segDx * mid, prevY + segDy * mid, radius, wall)) {
+            hi = mid;
+          } else {
+            lo = mid;
           }
         }
+        const wFrac = hi;
+        if (wFrac < bestHitFrac) {
+          bestHitFrac = wFrac;
+          bestHitKind = "wall";
+          bestWallId = wall.id;
+        }
+      }
+
+      // 3. Exact earliest entity / object circle-sweep intersection fraction
+      const segLenSq = segDx * segDx + segDy * segDy;
+      for (const ent of candidateEntities) {
+        const entR = ent.colliderRadius > 0 ? ent.colliderRadius : 0.25;
+        const sumR = radius + entR;
+        const sumRSq = sumR * sumR;
+        const ocX = prevX - ent.position.x;
+        const ocY = prevY - ent.position.y;
+        let eFrac: number | null = null;
+        if (ocX * ocX + ocY * ocY <= sumRSq) {
+          eFrac = 0;
+        } else if (segLenSq > 1e-10) {
+          const bHalf = ocX * segDx + ocY * segDy;
+          const cVal = ocX * ocX + ocY * ocY - sumRSq;
+          const disc = bHalf * bHalf - segLenSq * cVal;
+          if (disc >= 0) {
+            const cand = (-bHalf - Math.sqrt(disc)) / segLenSq;
+            if (cand >= 0 && cand <= 1) {
+              eFrac = cand;
+            }
+          }
+        }
+        if (eFrac !== null && eFrac < bestHitFrac) {
+          const hitZAtE = prevZ + (clampedNextZ - prevZ) * eFrac;
+          const entZ = ent.position.z ?? 0;
+          const entHeight = ent.isCharacter ? Math.max(0.8, entR * 2.2) : Math.max(0.45, entR * 2.0);
+          if (hitZAtE <= entZ + entHeight && hitZAtE + radius * 1.6 >= entZ) {
+            bestHitFrac = eFrac;
+            bestHitKind = "entity";
+            bestEntity = ent;
+          }
+        }
+      }
+
+      if (bestHitKind !== null) {
+        const clampedFrac = Math.max(0, Math.min(1, bestHitFrac));
+        const hx = Math.max(minX, Math.min(maxX, prevX + segDx * clampedFrac));
+        const hy = Math.max(minY, Math.min(maxY, prevY + segDy * clampedFrac));
+        const hz = Math.max(0, prevZ + (clampedNextZ - prevZ) * clampedFrac);
+        const ht = prevT + dt * clampedFrac;
+        if (hz > peakHeight) peakHeight = hz;
+
+        points.push({
+          x: hx,
+          y: hy,
+          z: hz,
+          t: ht,
+          couldClearWall: hz > arena.wallHeight,
+          isOverWall: bestHitKind === "wall" ? true : isOverWall,
+          collidesWall: bestHitKind === "wall" || bestHitKind === "boundary",
+        });
+
+        if (bestHitKind === "boundary") {
+          isBlocked = true;
+          hitType = "boundary";
+        } else if (bestHitKind === "wall") {
+          isBlocked = true;
+          blockedWallId = bestWallId;
+          hitType = "wall";
+        } else {
+          hitEntity = bestEntity;
+          hitType = "entity";
+        }
+        break;
+      }
+
+      if (clampedNextZ > peakHeight) {
+        peakHeight = clampedNextZ;
+      }
+
+      // Smooth sub-step stop when horizontal speed decelerates to rest on ground
+      if (horzSpeed <= 0.08 && clampedNextZ <= surfaceZ + 0.01 && Math.abs(vz) <= 0.05) {
+        const stopFrac = prevHorzSpeed > horzSpeed + 1e-6
+          ? Math.max(0, Math.min(1, (prevHorzSpeed - 0.08) / (prevHorzSpeed - horzSpeed)))
+          : 1;
+        const stopX = prevX + segDx * stopFrac * 0.5;
+        const stopY = prevY + segDy * stopFrac * 0.5;
+        points.push({
+          x: stopX,
+          y: stopY,
+          z: clampedNextZ,
+          t: prevT + dt * stopFrac,
+          couldClearWall: clampedNextZ > arena.wallHeight,
+          isOverWall,
+          collidesWall: false,
+        });
+        hitType = "rest";
+        break;
       }
 
       points.push({
         x: nextX,
         y: nextY,
-        z: Math.max(0, nextZ),
+        z: clampedNextZ,
         t,
-        couldClearWall: nextZ > arena.wallHeight,
+        couldClearWall: clampedNextZ > arena.wallHeight,
         isOverWall,
         collidesWall: false,
       });
 
-      if (collidedEntity) {
-        hitEntity = collidedEntity;
-        hitType = "entity";
-        break;
-      }
-
       x = nextX;
       y = nextY;
-      z = Math.max(0, nextZ);
-
-      if (horzSpeed <= 0.08 && z <= surfaceZ + 0.01 && Math.abs(vz) <= 0.05) {
-        hitType = "rest";
-        break;
-      }
+      z = clampedNextZ;
     }
 
     const lastPoint = points[points.length - 1] ?? { x: startX, y: startY, z: startZ, t: 0 };
