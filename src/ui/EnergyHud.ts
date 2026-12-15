@@ -62,6 +62,8 @@ export class SinglePlayerHud {
   private flashEnergyEl: HTMLElement | null = null;
   private staminaCapTickEl: HTMLElement | null = null;
   private exhaustionTickEl: HTMLElement | null = null;
+  private tkMinEnergyTickEl: HTMLElement | null = null;
+  private flightMinEnergyTickEl: HTMLElement | null = null;
   private energyBaselineLineEl: HTMLElement | null = null;
   private gunTrackWrapperEl: HTMLElement | null = null;
   private gunFillEl: HTMLElement | null = null;
@@ -165,6 +167,10 @@ export class SinglePlayerHud {
                 <!-- Row 2 Overlay: Active Energy Modifiers Container (Embedded color-coded segments) -->
                 <div class="hud-power-blocks-container hud-energy-blocks"></div>
 
+                <!-- Telekinesis & Flight Min-Energy Cutoff Notches (Row 2 Energy Reservoir) -->
+                <div class="hud-cap-tk-min" style="position: absolute; bottom: 0; height: 21px; width: 2px; transform: translateX(-1px); pointer-events: none; z-index: 9; display: none; background: #c084fc; box-shadow: 0 0 5px rgba(192, 132, 252, 0.75);" title="Telekinesis Movement Cutoff"></div>
+                <div class="hud-cap-flight-min" style="position: absolute; bottom: 0; height: 21px; width: 2px; transform: translateX(-1px); pointer-events: none; z-index: 9; display: none; background: #818cf8; box-shadow: 0 0 5px rgba(129, 140, 248, 0.75);" title="Flight Cutoff"></div>
+
                 <!-- Clear White Line for Current Energy Threshold -->
                 <div class="hud-baseline-line hud-energy-baseline" style="left: 100%;" title="Current Energy Threshold"></div>
               </div>
@@ -193,6 +199,8 @@ export class SinglePlayerHud {
     this.flashEnergyEl = this.rootEl.querySelector(".hud-flash-energy");
     this.staminaCapTickEl = this.rootEl.querySelector(".hud-cap-stamina");
     this.exhaustionTickEl = this.rootEl.querySelector(".hud-cap-exhaustion");
+    this.tkMinEnergyTickEl = this.rootEl.querySelector(".hud-cap-tk-min");
+    this.flightMinEnergyTickEl = this.rootEl.querySelector(".hud-cap-flight-min");
     this.energyBaselineLineEl = this.rootEl.querySelector(".hud-energy-baseline");
 
     this.gunTrackWrapperEl = this.rootEl.querySelector(".hud-gun-track-wrapper");
@@ -356,6 +364,43 @@ export class SinglePlayerHud {
         this.exhaustionTickEl.style.display = "block";
       } else {
         this.exhaustionTickEl.style.display = "none";
+      }
+    }
+
+    // Telekinesis & Flight Min-Energy Cutoff Notches on Energy Reservoir bar
+    const tkMinEnergy = char.telekinesisModule?.enabled ? char.telekinesisModule.getMinEnergy(char.properties) : 0;
+    const flightMinEnergy = char.flightModule?.enabled ? char.flightModule.getMinEnergy(char.properties) : 0;
+    const tkMinPct = tkMinEnergy > 0 && !infiniteEnergy ? Math.max(0, Math.min(100, (tkMinEnergy / energyCap) * 100)) : 0;
+    const flightMinPct = flightMinEnergy > 0 && !infiniteEnergy ? Math.max(0, Math.min(100, (flightMinEnergy / energyCap) * 100)) : 0;
+
+    if (this.tkMinEnergyTickEl) {
+      if (tkMinPct > 0.2 && tkMinPct < 99.8) {
+        const belowTkCutoff = curEnergy <= tkMinEnergy;
+        this.tkMinEnergyTickEl.style.left = `${tkMinPct.toFixed(2)}%`;
+        this.tkMinEnergyTickEl.style.display = "block";
+        this.tkMinEnergyTickEl.style.background = belowTkCutoff ? "#e9d5ff" : "#c084fc";
+        this.tkMinEnergyTickEl.style.boxShadow = belowTkCutoff
+          ? "0 0 7px rgba(233, 213, 255, 0.95)"
+          : "0 0 4px rgba(192, 132, 252, 0.7)";
+        this.tkMinEnergyTickEl.title = `Telekinesis Cutoff: ${Math.round(tkMinEnergy)} J`;
+      } else {
+        this.tkMinEnergyTickEl.style.display = "none";
+      }
+    }
+
+    if (this.flightMinEnergyTickEl) {
+      const distinctFromTk = tkMinPct <= 0.2 || Math.abs(flightMinPct - tkMinPct) > 1.0;
+      if (flightMinPct > 0.2 && flightMinPct < 99.8 && distinctFromTk) {
+        const belowFlightCutoff = curEnergy <= flightMinEnergy;
+        this.flightMinEnergyTickEl.style.left = `${flightMinPct.toFixed(2)}%`;
+        this.flightMinEnergyTickEl.style.display = "block";
+        this.flightMinEnergyTickEl.style.background = belowFlightCutoff ? "#e0e7ff" : "#818cf8";
+        this.flightMinEnergyTickEl.style.boxShadow = belowFlightCutoff
+          ? "0 0 7px rgba(224, 231, 255, 0.95)"
+          : "0 0 4px rgba(129, 140, 248, 0.7)";
+        this.flightMinEnergyTickEl.title = `Flight Cutoff: ${Math.round(flightMinEnergy)} J`;
+      } else {
+        this.flightMinEnergyTickEl.style.display = "none";
       }
     }
 

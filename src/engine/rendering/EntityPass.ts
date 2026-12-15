@@ -558,6 +558,7 @@ export class EntityPass {
       radiusPx: number;
       instability: number;
       seed: number;
+      lowPower?: boolean;
     }
   > = new Map();
   private static _tkStreamFadeStates: Map<
@@ -574,6 +575,7 @@ export class EntityPass {
       endSpread: number;
       instability: number;
       seed: number;
+      lowPower?: boolean;
     }
   > = new Map();
   private static _flightStreamFadeStates: Map<
@@ -616,10 +618,26 @@ export class EntityPass {
     instability: number,
     nowSec: number,
     seed: number,
-    intensityAlpha: number = 1.0
+    intensityAlpha: number = 1.0,
+    lowPower: boolean = false
   ): void {
     const clampedAlpha = Math.max(0, Math.min(1, intensityAlpha));
     if (clampedAlpha <= 0.005) return;
+
+    // Low-power link-only state (below Telekinesis minEnergy cutoff):
+    // Flat, desaturated pale lavender-gray dashed ring with no glow or orbiting motes.
+    if (lowPower) {
+      ctx.save();
+      ctx.globalAlpha = clampedAlpha;
+      ctx.beginPath();
+      ctx.arc(x, y, radiusPx + 4.5, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(176, 168, 202, 0.62)";
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
 
     const phase = seed * Math.PI * 2;
     const segs = 36;
@@ -709,7 +727,8 @@ export class EntityPass {
     instability: number,
     nowSec: number,
     seed: number,
-    intensityAlpha: number = 1.0
+    intensityAlpha: number = 1.0,
+    lowPower: boolean = false
   ): void {
     const clampedIntensity = Math.max(0, Math.min(1, intensityAlpha));
     if (clampedIntensity <= 0.005) return;
@@ -722,14 +741,17 @@ export class EntityPass {
     const uy = dy / len;
     const nx = -uy;
     const ny = ux;
-    const colors = ["#c084fc", "#a855f7", "#e879f9", "#e9d5ff"];
+    const colors = lowPower
+      ? ["#b8b0cc", "#a198b8", "#c8c2d8"]
+      : ["#c084fc", "#a855f7", "#e879f9", "#e9d5ff"];
+    const effectiveCount = lowPower ? Math.max(2, Math.min(4, Math.round(count * 0.28))) : count;
 
     const sampleAt = (u: number, h1: number, h2: number, h3: number, h4: number) => {
       const lateralBias = (h1 - 0.5) * 2.0;
-      const spread = startSpreadPx * (1 - u) + endSpreadPx * u;
+      const spread = (startSpreadPx * (1 - u) + endSpreadPx * u) * (lowPower ? 0.35 : 1.0);
       const waveFreq = 4.0 + h2 * 4.5;
-      const strayAmp = (5.0 + h3 * 12.0) * (1.0 + instability * 1.1);
-      const sway = Math.sin(u * waveFreq + h4 * 12.0 + nowSec * 1.5) * strayAmp * Math.sin(u * Math.PI);
+      const strayAmp = (lowPower ? (1.8 + h3 * 3.5) : (5.0 + h3 * 12.0)) * (1.0 + instability * (lowPower ? 0.2 : 1.1));
+      const sway = Math.sin(u * waveFreq + h4 * 12.0 + nowSec * (lowPower ? 0.6 : 1.5)) * strayAmp * Math.sin(u * Math.PI);
       const offset = lateralBias * spread + sway;
       return {
         x: sx + dx * u + nx * offset,
@@ -738,25 +760,38 @@ export class EntityPass {
     };
 
     ctx.save();
-    ctx.shadowColor = "rgba(192, 132, 252, 0.85)";
-    ctx.shadowBlur = 7;
+    if (lowPower) {
+      // Faint passive dotted link line so link-only connection stays clearly readable
+      ctx.globalAlpha = clampedIntensity * 0.32;
+      ctx.strokeStyle = "rgba(176, 168, 202, 0.85)";
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([3, 6]);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else {
+      ctx.shadowColor = "rgba(192, 132, 252, 0.85)";
+      ctx.shadowBlur = 7;
+    }
     ctx.lineCap = "round";
 
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < effectiveCount; i++) {
       const h1 = EntityPass.fract(Math.sin((i + 1) * 19.31 + seed * 91.7) * 43758.5453);
       const h2 = EntityPass.fract(Math.sin((i + 1) * 53.17 + seed * 37.9) * 29431.1923);
       const h3 = EntityPass.fract(Math.sin((i + 1) * 87.43 + seed * 61.3) * 15731.7431);
       const h4 = EntityPass.fract(Math.sin((i + 1) * 113.9 + seed * 13.1) * 63149.2817);
 
-      const speed = 0.65 + h1 * 0.55;
-      const u = (nowSec * speed + h2 + i / count) % 1.0;
-      const alpha = Math.sin(u * Math.PI) * 0.92 * clampedIntensity;
+      const speed = (0.65 + h1 * 0.55) * (lowPower ? 0.35 : 1.0);
+      const u = (nowSec * speed + h2 + i / effectiveCount) % 1.0;
+      const alpha = Math.sin(u * Math.PI) * (lowPower ? 0.44 : 0.92) * clampedIntensity;
       if (alpha <= 0.02) continue;
 
       const head = sampleAt(u, h1, h2, h3, h4);
-      const tailU = Math.max(0, u - 0.045);
+      const tailU = Math.max(0, u - (lowPower ? 0.028 : 0.045));
       const tail = sampleAt(tailU, h1, h2, h3, h4);
-      const pRadius = 1.4 + h3 * 1.6;
+      const pRadius = lowPower ? (1.0 + h3 * 0.8) : (1.4 + h3 * 1.6);
       const color = colors[i % colors.length];
 
       // Short subtle glowing comet tail
@@ -853,6 +888,8 @@ export class EntityPass {
           : 1.0 - flStability
       );
 
+      const isTkLowPower = Boolean(char.telekinesisModule && char.telekinesisModule.isBelowMinEnergy(char));
+
       // Register character aura ONCE (deduplicated across flight + telekinesis)
       activeAuraIds.add(char.id);
       const prevCharAura = EntityPass._auraFadeStates.get(char.id);
@@ -864,9 +901,11 @@ export class EntityPass {
         radiusPx: charRadiusPx,
         instability: combinedInstability,
         seed: charSeed,
+        lowPower: !isFlying && isTkLowPower,
       });
 
       // 1. Telekinesis effect: wavy aura around target + stray particles from character -> target
+      //    (switches to calm desaturated dashed ring + sparse trickle when below minEnergy cutoff)
       if (target) {
         const targetEffPos = getEffectiveObjectPosition(target);
         const targetVx = target.visualOffset ? target.visualOffset.x : 0;
@@ -887,6 +926,7 @@ export class EntityPass {
           radiusPx: targetRadiusPx,
           instability: tkInstability,
           seed: targetSeed,
+          lowPower: isTkLowPower,
         });
 
         activeTkStreamIds.add(char.id);
@@ -903,6 +943,7 @@ export class EntityPass {
           endSpread: targetRadiusPx * 0.5,
           instability: tkInstability,
           seed: charSeed + targetSeed,
+          lowPower: isTkLowPower,
         });
       }
 
@@ -950,7 +991,7 @@ export class EntityPass {
         st.y = (eff.y - evy - eff.z * hoverScale) * ppu;
       }
       const smoothAlpha = st.alpha * st.alpha * (3 - 2 * st.alpha);
-      EntityPass.drawWavyAura(ctx, st.x, st.y, st.radiusPx, st.instability, nowSec, st.seed, smoothAlpha);
+      EntityPass.drawWavyAura(ctx, st.x, st.y, st.radiusPx, st.instability, nowSec, st.seed, smoothAlpha, Boolean(st.lowPower));
     }
 
     // Advance & render all telekinesis stray particle streams
@@ -990,7 +1031,8 @@ export class EntityPass {
         st.instability,
         nowSec,
         st.seed,
-        smoothAlpha
+        smoothAlpha,
+        Boolean(st.lowPower)
       );
     }
 
