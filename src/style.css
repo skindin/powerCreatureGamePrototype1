@@ -3147,6 +3147,7 @@ body.fullscreen-active #game-canvas {
     pointer-events: none !important;
     text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
   }
+
   #quick-sidebar-tab {
     display: none !important;
   }
@@ -5296,6 +5297,44 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   font-size: 0.58rem;
   color: #94a3b8;
   margin: 0 1px;
+}
+
+.ctrl-stage-arrow {
+  font-size: 0.58rem;
+  color: #38bdf8;
+  font-weight: 700;
+  margin: 0 1px;
+}
+
+.ctrl-legend-chip.ctrl-legend-staged {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.45);
+  opacity: 0.78;
+}
+
+.ctrl-legend-chip.ctrl-legend-stage-active {
+  border-color: rgba(56, 189, 248, 0.85);
+  background: rgba(14, 116, 144, 0.42);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.35);
+  opacity: 1;
+}
+
+.ctrl-legend-chip.ctrl-legend-stage-active .ctrl-legend-action {
+  color: #f8fafc;
+  font-weight: 700;
+}
+
+.ctrl-legend-chip.ctrl-legend-stage-active .ctrl-stage-badge {
+  border-color: #38bdf8;
+  color: #e0f2fe;
+}
+
+.mobile-ctrl-row.ctrl-legend-stage-active,
+.guide-row.ctrl-legend-stage-active {
+  background: rgba(14, 116, 144, 0.25);
+  border-radius: 4px;
 }
 
 .viewport-control-legend[data-density="split2"] {

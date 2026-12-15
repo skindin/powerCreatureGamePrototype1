@@ -1065,7 +1065,8 @@ export class EnergyHud {
       return 0;
     }
 
-    const fastKey = `${char.id}|${char.prefabId ?? ""}|${device}|${density}`;
+    const stageKeyStr = `${char.stagedAction || ""}|${Object.entries(char.stagedActions || {}).map(([g, v]) => `${g}=${v}`).join(",")}`;
+    const fastKey = `${char.id}|${char.prefabId ?? ""}|${device}|${density}|${stageKeyStr}`;
     const cacheFresh = fastKey === this.lastLegendKey[slotIdx] && nowMs - this.lastLegendEvalMs[slotIdx] < 250;
     if (cacheFresh && !forceMeasure) {
       return this.lastLegendHeights[slotIdx];
@@ -1122,7 +1123,8 @@ export class EnergyHud {
       return;
     }
 
-    const fastKey = `${char.id}|${char.prefabId ?? ""}|${device}|${char.name ?? ""}`;
+    const stageKeyStr = `${char.stagedAction || ""}|${Object.entries(char.stagedActions || {}).map(([g, v]) => `${g}=${v}`).join(",")}`;
+    const fastKey = `${char.id}|${char.prefabId ?? ""}|${device}|${char.name ?? ""}|${stageKeyStr}`;
     if (fastKey === this.lastMobileLegendKey && nowMs - this.lastMobileLegendEvalMs < 250) {
       return;
     }

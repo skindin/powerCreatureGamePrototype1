@@ -8781,7 +8781,12 @@
               },
               "fireWeapon": {
                 "code": "MouseLeft",
-                "requireCleanPress": false
+                "requireCleanPress": false,
+                "inputMode": "staged",
+                "stageCode": "Digit1",
+                "stageMode": "switch",
+                "stageDefault": true,
+                "stageLabel": "Throw / Shoot"
               },
               "consumeMode": "hold",
               "pickupAndConsume": {
@@ -8798,18 +8803,34 @@
               "mode": "holdAndRelease",
               "chargeTrigger": {
                 "code": "MouseLeft",
-                "requireCleanPress": false
+                "requireCleanPress": false,
+                "inputMode": "staged",
+                "stageCode": "Digit1",
+                "stageMode": "switch",
+                "stageDefault": true,
+                "stageLabel": "Throw / Shoot"
               },
               "aimTrigger": {
-                "code": "MouseRight",
+                "code": null,
                 "requireCleanPress": false
               },
               "fireTrigger": {
                 "code": "MouseLeft",
-                "requireCleanPress": true
+                "requireCleanPress": true,
+                "inputMode": "staged",
+                "stageCode": "Digit1",
+                "stageMode": "switch",
+                "stageDefault": true,
+                "stageLabel": "Throw / Shoot"
               },
               "quickTrigger": {
-                "code": "MouseRight"
+                "code": "MouseLeft",
+                "requireCleanPress": true,
+                "inputMode": "staged",
+                "stageCode": "Digit1",
+                "stageMode": "switch",
+                "stageDefault": true,
+                "stageLabel": "Throw / Shoot"
               },
               "cancelTrigger": {
                 "code": "MouseRight",
@@ -8829,7 +8850,8 @@
               },
               "latchThrowOverride": true,
               "throwStyleToggleTrigger": {
-                "code": "MouseLeft"
+                "code": "KeyT",
+                "requireCleanPress": true
               },
               "powerThrowMode": "chargeToMax",
               "powerThrowChargeSpeed": 150
@@ -8840,8 +8862,12 @@
               "name": "Melee Combat",
               "enabled": true,
               "punch": {
-                "code": "KeyR",
-                "requireCleanPress": true
+                "code": "MouseLeft",
+                "requireCleanPress": true,
+                "inputMode": "staged",
+                "stageCode": "Digit2",
+                "stageMode": "switch",
+                "stageLabel": "Punch"
               },
               "punchInMovementDirection": false
             },
@@ -8851,17 +8877,23 @@
               "name": "Laser Beam",
               "enabled": true,
               "aimTrigger": {
-                "code": "MouseLeft",
-                "gateButtons": []
+                "code": null,
+                "gateButtons": [],
+                "requireCleanPress": false
               },
               "aimMode": "mouseWorldPos",
               "fireTrigger": {
                 "code": "MouseLeft",
-                "autoFireWhenAiming": false
+                "autoFireWhenAiming": false,
+                "requireCleanPress": false,
+                "inputMode": "staged",
+                "stageCode": "Digit3",
+                "stageMode": "switch",
+                "stageLabel": "Laser"
               },
               "powerLevel": {
-                "source": "none",
-                "sensitivity": 1
+                "source": "mouseWheel",
+                "sensitivity": 0.05
               }
             },
             {
@@ -22745,7 +22777,12 @@
               },
               "fireWeapon": {
                 "code": "MouseLeft",
-                "requireCleanPress": false
+                "requireCleanPress": false,
+                "inputMode": "staged",
+                "stageCode": "Digit1",
+                "stageMode": "switch",
+                "stageDefault": true,
+                "stageLabel": "Throw / Shoot"
               },
               "consumeMode": "toggle",
               "pickupAndConsume": {
@@ -22762,18 +22799,34 @@
               "mode": "holdAndRelease",
               "chargeTrigger": {
                 "code": "MouseLeft",
-                "requireCleanPress": false
+                "requireCleanPress": false,
+                "inputMode": "staged",
+                "stageCode": "Digit1",
+                "stageMode": "switch",
+                "stageDefault": true,
+                "stageLabel": "Throw / Shoot"
               },
               "aimTrigger": {
-                "code": "MouseRight",
+                "code": null,
                 "requireCleanPress": false
               },
               "fireTrigger": {
                 "code": "MouseLeft",
-                "requireCleanPress": true
+                "requireCleanPress": true,
+                "inputMode": "staged",
+                "stageCode": "Digit1",
+                "stageMode": "switch",
+                "stageDefault": true,
+                "stageLabel": "Throw / Shoot"
               },
               "quickTrigger": {
-                "code": "MouseRight"
+                "code": "MouseLeft",
+                "requireCleanPress": true,
+                "inputMode": "staged",
+                "stageCode": "Digit1",
+                "stageMode": "switch",
+                "stageDefault": true,
+                "stageLabel": "Throw / Shoot"
               },
               "cancelTrigger": {
                 "code": "MouseRight",
@@ -22791,7 +22844,11 @@
                 "code": "KeyQ",
                 "requireCleanPress": false
               },
-              "latchThrowOverride": true
+              "latchThrowOverride": true,
+              "throwStyleToggleTrigger": {
+                "code": "KeyT",
+                "requireCleanPress": true
+              }
             },
             {
               "type": "melee",
@@ -22799,8 +22856,12 @@
               "name": "Melee Combat",
               "enabled": true,
               "punch": {
-                "code": "KeyR",
-                "requireCleanPress": true
+                "code": "MouseLeft",
+                "requireCleanPress": true,
+                "inputMode": "staged",
+                "stageCode": "Digit2",
+                "stageMode": "switch",
+                "stageLabel": "Punch / Slam"
               },
               "punchInMovementDirection": false
             },
@@ -22818,28 +22879,40 @@
               "enabled": true,
               "mode": "depositInMouth",
               "depositTrigger": {
-                "code": "AltLeft",
-                "requireCleanPress": false
+                "code": "MouseLeft",
+                "requireCleanPress": false,
+                "inputMode": "staged",
+                "stageCode": "Digit3",
+                "stageMode": "switch",
+                "stageLabel": "Throw Up"
               },
               "chargeTrigger": {
                 "code": "MouseLeft",
-                "gateButtons": [],
-                "requireCleanPress": true
+                "requireCleanPress": true,
+                "inputMode": "staged",
+                "stageCode": "Digit3",
+                "stageMode": "switch",
+                "stageLabel": "Throw Up"
               },
               "aimTrigger": {
-                "code": "AltLeft",
+                "code": null,
                 "requireCleanPress": false
               },
               "fireTrigger": {
                 "code": "MouseLeft",
-                "requireCleanPress": true
+                "requireCleanPress": true,
+                "inputMode": "staged",
+                "stageCode": "Digit3",
+                "stageMode": "switch",
+                "stageLabel": "Throw Up"
               },
               "quickTrigger": {
                 "code": "MouseLeft",
-                "gateButtons": [
-                  "AltLeft"
-                ],
-                "requireCleanPress": true
+                "requireCleanPress": true,
+                "inputMode": "staged",
+                "stageCode": "Digit3",
+                "stageMode": "switch",
+                "stageLabel": "Throw Up"
               },
               "arcModulation": {
                 "source": "mouseDeltaY",
@@ -22850,7 +22923,11 @@
               "cancelRadius": 1.5,
               "chargeBallSize": true,
               "sizeChargeRate": 20000,
-              "arcStrategy": "horizontalDirection"
+              "arcStrategy": "horizontalDirection",
+              "cancelTrigger": {
+                "code": "MouseRight",
+                "requireCleanPress": true
+              }
             },
             {
               "type": "slam",
@@ -22858,8 +22935,12 @@
               "name": "Ground Slam",
               "enabled": true,
               "slamTrigger": {
-                "code": "KeyR",
-                "requireCleanPress": false
+                "code": "MouseLeft",
+                "requireCleanPress": false,
+                "inputMode": "staged",
+                "stageCode": "Digit2",
+                "stageMode": "switch",
+                "stageLabel": "Punch / Slam"
               }
             }
           ]
@@ -27810,7 +27891,11 @@
               "enabled": true,
               "trigger": {
                 "code": "MouseLeft",
-                "requireCleanPress": true
+                "requireCleanPress": true,
+                "inputMode": "staged",
+                "stageCode": "Digit2",
+                "stageMode": "switch",
+                "stageLabel": "Telepunch"
               },
               "punchInMovementDirection": false
             },

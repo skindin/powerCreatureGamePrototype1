@@ -319,11 +319,19 @@ export interface RawVectorPreset {
   responseCurve?: number;        // Stick deflection exponent (default 1.0 = linear)
 }
 
+export type InputSlotStageMode = "switch" | "toggle" | "oneShot";
+
 export interface BlockInputSlot {
   code?: string | null;         // Primary button/key code (e.g. "KeyF", "MouseLeft"), or null/undefined if unassigned
   gateButtons?: string[];       // Extra buttons that must be held down (chords / modifiers)
   requireCleanPress?: boolean;  // Whether this input requires a clean press per action (releasing before triggering again)
   showInLegend?: boolean;       // Whether to show this input in the dynamic HUD control legend (defaults true when bound, always hidden when unset)
+  inputMode?: "direct" | "staged"; // "direct" (default) triggers immediately; "staged" requires arming stageCode first
+  stageCode?: string | null;       // Button/key pressed once to enter/arm this staged mode (e.g. "Digit1", "Digit2")
+  stageGroup?: string;             // Mutual-exclusion group name (defaults to "default")
+  stageMode?: InputSlotStageMode;  // "switch" (radio hotbar), "toggle" (re-press disarms), or "oneShot" (disarms on release)
+  stageDefault?: boolean;          // When true, starts active automatically on spawn or when active stage becomes unavailable
+  stageLabel?: string;             // Optional friendly label for this staged mode
 }
 
 export interface ControlBlockBase {

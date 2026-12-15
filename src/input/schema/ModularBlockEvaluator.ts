@@ -23,6 +23,7 @@ import {
   type ControllerAimModeOverride,
   type StickCursorPreset,
   type RawVectorPreset,
+  type InputSlotStageMode,
 } from "./ControlSchemaTypes.js";
 import type { InputManager } from "../../ui/InputManager.js";
 import { InputPressTokenManager } from "./InputPressTokenManager.js";
@@ -35,6 +36,7 @@ import { FlightCapability } from "../../character/capabilities/FlightCapability.
 import { SlamCapability } from "../../character/capabilities/SlamCapability.js";
 import { ControlSchemaArbiter } from "./ControlSchemaArbiter.js";
 import { ControlBlockInheritance } from "./ControlBlockInheritance.js";
+import { isBlockRelevantToCharacter } from "./ControlLegendBuilder.js";
 import { BulletManager } from "../../engine/bullet/BulletManager.js";
 import {
   DEFAULT_STICK_CURSOR_PRESETS,
@@ -64,6 +66,39 @@ export class ModularBlockEvaluator {
 
   public static setAccumulatorValue(id: string, value: number): void {
     this.accumulators.set(id, value);
+  }
+
+  private static collectBlockSlots(block: ControlBlock): Array<{ slotName: string; slot: BlockInputSlot }> {
+    const out: Array<{ slotName: string; slot: BlockInputSlot }> = [];
+    const pushIfSlot = (slotName: string, val: unknown) => {
+      if (val && typeof val === "object" && ("code" in (val as any) || "inputMode" in (val as any) || "stageCode" in (val as any))) {
+        out.push({ slotName, slot: val as BlockInputSlot });
+      }
+    };
+    const b = block as any;
+    const slotKeysByType: Record<string, string[]> = {
+      walkSprint: ["forwardTrigger", "cursorSteerTrigger", "sprint", "brake", "jump"],
+      locomotion: ["forwardTrigger", "cursorSteerTrigger", "sprint", "brake", "jump"],
+      rollMovement: ["forwardTrigger", "cursorSteerTrigger", "sprint", "brake"],
+      locomotionStance: ["cycleTrigger", "walkTrigger", "rollTrigger", "flyTrigger", "shiftTrigger"],
+      jump: ["jump", "jumpTrigger", "descendTrigger", "flightToggleTrigger"],
+      flight: ["forwardTrigger", "ascendTrigger", "descendTrigger", "flightToggleTrigger", "dashTrigger", "dashCancelTrigger"],
+      telekinesis: ["objectControlTrigger", "elevationControlTrigger", "grabTrigger", "releaseTrigger", "flingTrigger"],
+      grapple: ["grabTrigger", "releaseTrigger", "shoveTrigger"],
+      melee: ["punch"],
+      telepunch: ["trigger"],
+      slam: ["slamTrigger"],
+      vomit: ["depositTrigger", "chargeTrigger", "aimTrigger", "fireTrigger", "quickTrigger", "cancelTrigger"],
+      laser: ["aimTrigger", "fireTrigger"],
+      throw: ["throwStyleToggleTrigger", "chargeTrigger", "aimTrigger", "fireTrigger", "quickTrigger", "cancelTrigger", "throwOverrideTrigger"],
+      itemInteraction: ["pickup", "drop", "swap", "consume", "fireWeapon", "additionalPickup", "pickupAndConsume"],
+      cursor: ["modeToggleTrigger", "activationTrigger", "recenterTrigger"],
+    };
+    const keys = slotKeysByType[block.type] || [];
+    for (const k of keys) {
+      pushIfSlot(k, b[k]);
+    }
+    return out;
   }
 
   public static evaluateBlocks(
@@ -142,6 +177,211 @@ export class ModularBlockEvaluator {
       return true;
     };
 
+    const getSlotAnalogValue = (slot?: BlockInputSlot | null): number => {
+      if (!slot || !slot.code) return 0;
+      if (!isSlotStageSatisfied(slot) || isSlotStageLocked(slot)) return 0;
+      if (slot.code.startsWith("Gamepad")) {
+        const btn = ControlSchemaArbiter.parseGamepadButtonCode(slot.code);
+        if (btn >= 0) {
+          if (execCtx.gamepadStates?.getValue) {
+            return execCtx.gamepadStates.getValue(btn);
+          }
+          if (execCtx.getGamepadButtonValue) {
+            return execCtx.getGamepadButtonValue(execCtx.gamepadStates?.slotIndex ?? 0, btn);
+          }
+          return execCtx.gamepadStates?.isDown(btn) ? 1.0 : 0.0;
+        }
+        return 0;
+      }
+      if (slot.code.startsWith("Mouse")) {
+        const idx = slot.code === "MouseLeft" ? 0 : slot.code === "MouseMiddle" ? 1 : slot.code === "MouseRight" ? 2 : -1;
+        return (idx >= 0 && execCtx.mouseStates?.isDown(idx)) ? 1.0 : 0.0;
+      }
+      return tokens.isDown(slot.code) ? 1.0 : 0.0;
+    };
+
+    // --- Staged Input State Machine (Per-Slot Direct vs. Staged) ---
+    const isCodeDownRaw = (code?: string | null): boolean => {
+      if (!code) return false;
+      if (tokens.isDown(code)) return true;
+      if (code === "GamepadLT" || code === "GamepadRT") {
+        const btn = ControlSchemaArbiter.parseGamepadButtonCode(code);
+        if (btn >= 0) {
+          const val = execCtx.gamepadStates?.getValue
+            ? execCtx.gamepadStates.getValue(btn)
+            : (execCtx.getGamepadButtonValue ? execCtx.getGamepadButtonValue(execCtx.gamepadStates?.slotIndex ?? 0, btn) : 0);
+          return val > 0.15;
+        }
+      }
+      return false;
+    };
+
+    const getStageGroupName = (slot?: BlockInputSlot | null): string =>
+      slot?.stageGroup && slot.stageGroup.trim() ? slot.stageGroup.trim() : "default";
+
+    interface StageGroupRegistryEntry {
+      stageCodes: Set<string>;
+      defaultStageCode: string | null;
+      stageModeByCode: Map<string, InputSlotStageMode>;
+      triggerCodesByCode: Map<string, Set<string>>;
+    }
+    const stageRegistry = new Map<string, StageGroupRegistryEntry>();
+    const allStageCodes = new Set<string>();
+    const modePriority: Record<InputSlotStageMode, number> = { switch: 1, toggle: 2, oneShot: 3 };
+
+    for (const blk of blocks) {
+      if (!blk || !blk.enabled) continue;
+      if (!isBlockRelevantToCharacter(blk, char, deviceChannel)) continue;
+      for (const { slot } of this.collectBlockSlots(blk)) {
+        if (slot.inputMode !== "staged" || !slot.stageCode || !slot.stageCode.trim()) continue;
+        const stageCode = slot.stageCode.trim();
+        const group = getStageGroupName(slot);
+        let entry = stageRegistry.get(group);
+        if (!entry) {
+          entry = {
+            stageCodes: new Set<string>(),
+            defaultStageCode: null,
+            stageModeByCode: new Map<string, InputSlotStageMode>(),
+            triggerCodesByCode: new Map<string, Set<string>>(),
+          };
+          stageRegistry.set(group, entry);
+        }
+        entry.stageCodes.add(stageCode);
+        allStageCodes.add(stageCode);
+        if (slot.stageDefault && !entry.defaultStageCode) {
+          entry.defaultStageCode = stageCode;
+        }
+        const candidateMode: InputSlotStageMode = slot.stageMode || "switch";
+        const existingMode = entry.stageModeByCode.get(stageCode) || "switch";
+        if (modePriority[candidateMode] >= modePriority[existingMode]) {
+          entry.stageModeByCode.set(stageCode, candidateMode);
+        }
+        if (slot.code) {
+          let trigSet = entry.triggerCodesByCode.get(stageCode);
+          if (!trigSet) {
+            trigSet = new Set<string>();
+            entry.triggerCodesByCode.set(stageCode, trigSet);
+          }
+          trigSet.add(slot.code);
+        }
+      }
+    }
+
+    if (!(char as any)._prevStageKeyDown) (char as any)._prevStageKeyDown = {};
+    if (!(char as any)._stageGroupInitialized) (char as any)._stageGroupInitialized = {};
+    if (!(char as any)._stageSwitchLockedCodes) (char as any)._stageSwitchLockedCodes = new Set<string>();
+    if (!(char as any)._oneShotArmedExecutions) (char as any)._oneShotArmedExecutions = {};
+
+    const prevStageKeyDown = (char as any)._prevStageKeyDown as Record<string, boolean>;
+    const stageGroupInitialized = (char as any)._stageGroupInitialized as Record<string, boolean>;
+    const stageSwitchLockedCodes = (char as any)._stageSwitchLockedCodes as Set<string>;
+    const oneShotArmedExecutions = (char as any)._oneShotArmedExecutions as Record<
+      string,
+      { stageCode: string; triggerCode: string | null }
+    >;
+
+    // Unlock trigger codes as soon as physically released after a stage switch
+    for (const lockedCode of [...stageSwitchLockedCodes]) {
+      if (!isCodeDownRaw(lockedCode)) {
+        stageSwitchLockedCodes.delete(lockedCode);
+      }
+    }
+
+    // Disarm completed one-shot staged actions once their execution trigger is released
+    for (const [group, pending] of Object.entries(oneShotArmedExecutions)) {
+      if (!pending.triggerCode || !isCodeDownRaw(pending.triggerCode)) {
+        delete oneShotArmedExecutions[group];
+        const entry = stageRegistry.get(group);
+        if (char.getStage(group) === pending.stageCode) {
+          const fallback = entry?.defaultStageCode && entry.defaultStageCode !== pending.stageCode
+            ? entry.defaultStageCode
+            : "none";
+          char.setStage(group, fallback);
+        }
+      }
+    }
+
+    // Initialize defaults and sanitize invalid stages (e.g. creature switch or stance gate)
+    for (const [group, entry] of stageRegistry.entries()) {
+      if (!stageGroupInitialized[group]) {
+        stageGroupInitialized[group] = true;
+        if (entry.defaultStageCode) {
+          char.setStage(group, entry.defaultStageCode);
+        }
+      } else {
+        const curStage = char.getStage(group);
+        if (curStage !== "none" && !entry.stageCodes.has(curStage)) {
+          char.setStage(group, entry.defaultStageCode ?? "none");
+        }
+      }
+    }
+
+    // Process stage key rising edges
+    for (const stageCode of allStageCodes) {
+      const isDownNow = isCodeDownRaw(stageCode);
+      const wasDown = Boolean(prevStageKeyDown[stageCode]);
+      prevStageKeyDown[stageCode] = isDownNow;
+      if (isDownNow && !wasDown && !tokens.isConsumed(stageCode)) {
+        let switchedAnyGroup = false;
+        for (const [group, entry] of stageRegistry.entries()) {
+          if (!entry.stageCodes.has(stageCode)) continue;
+          const prevStage = char.getStage(group);
+          const mode = entry.stageModeByCode.get(stageCode) ?? "switch";
+          if (prevStage === stageCode) {
+            if (mode === "toggle") {
+              const fallback = entry.defaultStageCode && entry.defaultStageCode !== stageCode
+                ? entry.defaultStageCode
+                : "none";
+              char.setStage(group, fallback);
+              switchedAnyGroup = true;
+            }
+          } else {
+            char.setStage(group, stageCode);
+            delete oneShotArmedExecutions[group];
+            switchedAnyGroup = true;
+            const trigCodes = entry.triggerCodesByCode.get(stageCode);
+            if (trigCodes) {
+              for (const tc of trigCodes) {
+                if (isCodeDownRaw(tc)) {
+                  stageSwitchLockedCodes.add(tc);
+                }
+              }
+            }
+          }
+        }
+        if (switchedAnyGroup) {
+          // Cancel in-progress aim/charge previews cleanly so switching mid-aim never misfires
+          char.isChargingThrow = false;
+          char.isHoldingThrowRelease = false;
+          char.isAimingWallClear = false;
+          char.isTriggerPullThrowing = false;
+          char.isPowerThrowCharging = false;
+          char.isAimingTrajectory = false;
+          char.throwChargeStartTime = null;
+          char.throwChargeProgress = 0;
+          char.powerThrowChargeStartTime = null;
+          char.powerThrowChargeProgress = 0;
+          (char as any).isChargingVomit = false;
+          (char as any).isHoldingVomitRelease = false;
+          (char as any).isVomitAiming = false;
+          (char as any).isAimingVomitWallClear = false;
+          char.isLaserAiming = false;
+          char.isLaserFiring = false;
+        }
+        tokens.consume(stageCode, "stage-switcher", "stage.switch");
+      }
+    }
+
+    const isSlotStageSatisfied = (slot?: BlockInputSlot | null): boolean => {
+      if (!slot || slot.inputMode !== "staged" || !slot.stageCode || !slot.stageCode.trim()) {
+        return true;
+      }
+      return char.getStage(getStageGroupName(slot)) === slot.stageCode.trim();
+    };
+
+    const isSlotStageLocked = (slot?: BlockInputSlot | null): boolean =>
+      Boolean(slot?.inputMode === "staged" && slot.code && stageSwitchLockedCodes.has(slot.code));
+
     const isSlotActive = (
       slot: BlockInputSlot | undefined | null,
       triggerMode: "down" | "hold" | "up" = "down",
@@ -150,6 +390,7 @@ export class ModularBlockEvaluator {
       intent: string = ""
     ): boolean => {
       if (!slot || !slot.code) return false;
+      if (!isSlotStageSatisfied(slot) || isSlotStageLocked(slot)) return false;
       // All gate modifier buttons must be currently down
       if (slot.gateButtons && slot.gateButtons.length > 0) {
         const allGatesDown = slot.gateButtons.every((g) => tokens.isDown(g));
@@ -224,6 +465,7 @@ export class ModularBlockEvaluator {
 
     const isSlotAnyJustReleased = (slot?: BlockInputSlot | null): boolean => {
       if (!slot || !slot.code) return false;
+      if (!isSlotStageSatisfied(slot)) return false;
       if (isCodeJustReleased(slot.code) || tokens.wasReleased(slot.code)) return true;
       if (slot.gateButtons && slot.gateButtons.some((g) => isCodeJustReleased(g) || tokens.wasReleased(g))) return true;
       return false;
@@ -251,28 +493,20 @@ export class ModularBlockEvaluator {
           tokens.claim(g, blockId, intent);
         }
       }
-    };
 
-    const getSlotAnalogValue = (slot?: BlockInputSlot | null): number => {
-      if (!slot || !slot.code) return 0;
-      if (slot.code.startsWith("Gamepad")) {
-        const btn = ControlSchemaArbiter.parseGamepadButtonCode(slot.code);
-        if (btn >= 0) {
-          if (execCtx.gamepadStates?.getValue) {
-            return execCtx.gamepadStates.getValue(btn);
-          }
-          if (execCtx.getGamepadButtonValue) {
-            return execCtx.getGamepadButtonValue(execCtx.gamepadStates?.slotIndex ?? 0, btn);
-          }
-          return execCtx.gamepadStates?.isDown(btn) ? 1.0 : 0.0;
-        }
-        return 0;
+      if (
+        (isActionExecution || intent === "vomit.deposit" || intent === "laser.fire") &&
+        slot.inputMode === "staged" &&
+        slot.stageMode === "oneShot" &&
+        slot.stageCode &&
+        slot.stageCode.trim()
+      ) {
+        const grp = getStageGroupName(slot);
+        oneShotArmedExecutions[grp] = {
+          stageCode: slot.stageCode.trim(),
+          triggerCode: slot.code ?? null,
+        };
       }
-      if (slot.code.startsWith("Mouse")) {
-        const idx = slot.code === "MouseLeft" ? 0 : slot.code === "MouseMiddle" ? 1 : slot.code === "MouseRight" ? 2 : -1;
-        return (idx >= 0 && execCtx.mouseStates?.isDown(idx)) ? 1.0 : 0.0;
-      }
-      return tokens.isDown(slot.code) ? 1.0 : 0.0;
     };
 
     let moveX = 0;
@@ -373,13 +607,16 @@ export class ModularBlockEvaluator {
     const tkObjCtrlOwnerId = tkControlBlock?.id || throwBlockForTk?.id || itemBlockForTk?.id || "tk-default";
     const blockedByInitialPickup = Boolean(activePickupLockCode && tkObjCtrlCode && activePickupLockCode === tkObjCtrlCode);
 
-    const isTkObjectControlTriggerDown = !blockedByInitialPickup && Boolean(
-      tkObjCtrlSlot?.code && (
-        (!hasExplicitTkObjCtrl && !execCtx.gamepadStates && tkObjCtrlCode === "MouseLeft" && tokens.isDown("MouseLeft")) ||
-        isSlotActive(tkObjCtrlSlot, "hold", false, tkObjCtrlOwnerId, "tk.objectControl") ||
-        getSlotAnalogValue(tkObjCtrlSlot) > 0.15
-      )
-    );
+    const isTkObjectControlTriggerDown = !blockedByInitialPickup &&
+      isSlotStageSatisfied(tkObjCtrlSlot) &&
+      !isSlotStageLocked(tkObjCtrlSlot) &&
+      Boolean(
+        tkObjCtrlSlot?.code && (
+          (!hasExplicitTkObjCtrl && !execCtx.gamepadStates && tkObjCtrlCode === "MouseLeft" && tokens.isDown("MouseLeft")) ||
+          isSlotActive(tkObjCtrlSlot, "hold", false, tkObjCtrlOwnerId, "tk.objectControl") ||
+          getSlotAnalogValue(tkObjCtrlSlot) > 0.15
+        )
+      );
     if (!char.telekineticTarget || !isTkObjectControlTriggerDown) {
       (char as any)._tkObjectControlRequiresFreshPress = false;
     }
@@ -879,15 +1116,28 @@ export class ModularBlockEvaluator {
     );
 
     if (laserBlock && !suppressLaserAimForThrowCancel) {
-      if (laserBlock.aimTrigger?.code && isSlotActive(laserBlock.aimTrigger, "hold", false, laserBlock.id, "laser.aim")) {
+      const hasAimTrigger = Boolean(laserBlock.aimTrigger?.code);
+      const isStagedLaserFire = Boolean(
+        laserBlock.fireTrigger?.inputMode === "staged" && laserBlock.fireTrigger?.stageCode
+      );
+      if (hasAimTrigger && isSlotActive(laserBlock.aimTrigger, "hold", false, laserBlock.id, "laser.aim")) {
         isLaserAiming = true;
+      } else if (!hasAimTrigger && isStagedLaserFire && isSlotStageSatisfied(laserBlock.fireTrigger)) {
+        isLaserAiming = true;
+      } else if (!hasAimTrigger && isSlotActive(laserBlock.fireTrigger, "hold", false, laserBlock.id, "laser.fire")) {
+        isLaserAiming = true;
+        isLaserFiring = true;
       }
-      if (isLaserAiming) {
+
+      if (isLaserAiming && !isLaserFiring) {
         if (laserBlock.fireTrigger?.autoFireWhenAiming) {
           isLaserFiring = true;
         } else if (isSlotActive(laserBlock.fireTrigger, "hold", false, laserBlock.id, "laser.fire")) {
           isLaserFiring = true;
         }
+      } else if (!isLaserAiming && isStagedLaserFire && isSlotActive(laserBlock.fireTrigger, "hold", false, laserBlock.id, "laser.fire")) {
+        isLaserAiming = true;
+        isLaserFiring = true;
       }
     }
 
@@ -933,9 +1183,11 @@ export class ModularBlockEvaluator {
               ? (vomitBlock.chargeTrigger?.code ? vomitBlock.chargeTrigger : vomitBlock.aimTrigger)
               : vomitBlock.aimTrigger;
         const isModeGateButtonsHeld = Boolean(
+          isSlotStageSatisfied(modePrimarySlot) &&
           modePrimarySlot?.gateButtons?.length &&
           modePrimarySlot.gateButtons.every((g) => isCodeDownPreEval(g))
         ) || Boolean(
+          isSlotStageSatisfied(vomitBlock.aimTrigger) &&
           vomitBlock.aimTrigger?.gateButtons?.length &&
           vomitBlock.aimTrigger.gateButtons.every((g) => isCodeDownPreEval(g))
         );
@@ -3226,7 +3478,8 @@ export class ModularBlockEvaluator {
           const releasedSharedSlamInAir = Boolean(
             slamReleasedInAirPunchCode &&
             b.punch?.code &&
-            b.punch.code === slamReleasedInAirPunchCode
+            b.punch.code === slamReleasedInAirPunchCode &&
+            isSlotStageSatisfied(b.punch)
           );
           if (releasedSharedSlamInAir || isSlotActive(b.punch, "down", true, b.id, "melee.punch")) {
             isMeleeRequested = true;
@@ -3289,6 +3542,8 @@ export class ModularBlockEvaluator {
             const gatesOk = !depSlot?.gateButtons?.length || depSlot.gateButtons.every((g) => !g || isVomitCodeHeld(g) || isButtonCodePhysicallyDown(g));
             const isDepHeld = Boolean(
               depSlot?.code &&
+              isSlotStageSatisfied(depSlot) &&
+              !isSlotStageLocked(depSlot) &&
               gatesOk &&
               !isLaserAiming &&
               !isLaserFiring &&
@@ -3825,12 +4080,12 @@ export class ModularBlockEvaluator {
           if (isVomitAiming || (char as any).isChargingVomit || isVomitRequested) {
             break;
           }
-          if (isLaserAiming) {
+          if (isLaserAiming && b.aimTrigger?.code) {
             claimSlot(b.aimTrigger, b.id, "laser.aim");
           }
 
           if (isLaserFiring) {
-            claimSlot(b.fireTrigger, b.id, "laser.fire");
+            claimSlot(b.fireTrigger, b.id, "laser.fire", true);
           }
 
           // Power Level adjustment
@@ -5070,7 +5325,7 @@ export class ModularBlockEvaluator {
             const consumeCode = b.consume?.code;
             const isConsumePhysDown = isButtonCodePhysicallyDown(consumeCode);
             const gatesDown = !b.consume?.gateButtons?.length || b.consume.gateButtons.every((g) => tokens.isDown(g));
-            const isConsumeActive = isConsumePhysDown && gatesDown;
+            const isConsumeActive = isConsumePhysDown && gatesDown && isSlotStageSatisfied(b.consume) && !isSlotStageLocked(b.consume);
 
             const prevKey = `_prevConsumeActive_${b.id}`;
             const wasConsumeActive = Boolean((char as any)[prevKey]);
@@ -5358,9 +5613,9 @@ export class ModularBlockEvaluator {
               };
             }
             if (canFireDirectSlot && b.fireWeapon) {
-              claimSlot(b.fireWeapon, b.id, "gun.fire", false);
+              claimSlot(b.fireWeapon, b.id, "gun.fire", Boolean(shot));
             } else if (tkObjCtrlSlot) {
-              claimSlot(tkObjCtrlSlot, tkControlBlock?.id || b.id, "gun.fire", false);
+              claimSlot(tkObjCtrlSlot, tkControlBlock?.id || b.id, "gun.fire", Boolean(shot));
             }
           } else {
             (char as any).isFiringWeapon = false;
@@ -5488,6 +5743,7 @@ export class ModularBlockEvaluator {
           const b = block as LocomotionStanceControlBlock;
           const isButtonDown = (slot?: BlockInputSlot | null) => {
             if (!slot || !slot.code) return false;
+            if (!isSlotStageSatisfied(slot) || isSlotStageLocked(slot)) return false;
             const isPhysDown = isButtonCodePhysicallyDown(slot.code);
             const gatesDown = !slot.gateButtons?.length || slot.gateButtons.every((g) => tokens.isDown(g));
             return isPhysDown && gatesDown;

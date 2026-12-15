@@ -34,6 +34,8 @@ export interface ControlLegendItem {
   keys: string[];
   action: string;
   device: BlockDeviceChannel;
+  stageKey?: string;
+  stageActive?: boolean;
 }
 
 /**
@@ -252,11 +254,14 @@ export function buildDynamicControlLegend(
     block: ControlBlock,
     varKey: string,
     keys: string[],
-    action: string
+    action: string,
+    stageKey?: string,
+    stageActive?: boolean
   ) => {
     const cleanKeys = keys.map((k) => k.trim()).filter(Boolean);
     if (cleanKeys.length === 0) return;
-    const dedupeKey = `${cleanKeys.join("+").toLowerCase()}::${action.toLowerCase()}`;
+    const stageSig = stageKey ? `${stageKey.toLowerCase()}->` : "";
+    const dedupeKey = `${stageSig}${cleanKeys.join("+").toLowerCase()}::${action.toLowerCase()}`;
     if (seenSignatures.has(dedupeKey)) return;
     seenSignatures.add(dedupeKey);
     items.push({
@@ -267,6 +272,7 @@ export function buildDynamicControlLegend(
       keys: cleanKeys,
       action,
       device,
+      ...(stageKey ? { stageKey, stageActive: Boolean(stageActive) } : {}),
     });
   };
 
@@ -277,7 +283,15 @@ export function buildDynamicControlLegend(
     action: string
   ) => {
     if (!isSlotVisibleInLegend(slot)) return;
-    pushItem(block, slotName, formatSlotKeyTokens(slot!), action);
+    let stageKey: string | undefined;
+    let stageActive: boolean | undefined;
+    if (slot!.inputMode === "staged" && slot!.stageCode && slot!.stageCode.trim()) {
+      const code = slot!.stageCode.trim();
+      const group = slot!.stageGroup && slot!.stageGroup.trim() ? slot!.stageGroup.trim() : "default";
+      stageKey = formatLegendKeyToken(code);
+      stageActive = char.getStage(group) === code;
+    }
+    pushItem(block, slotName, formatSlotKeyTokens(slot!), action, stageKey, stageActive);
   };
 
   const addMovementVars = (
@@ -479,6 +493,7 @@ export function buildDynamicControlLegend(
         }
         pushSlot(b, "cancelTrigger", b.cancelTrigger, "Cancel Throw");
         pushSlot(b, "throwOverrideTrigger", b.throwOverrideTrigger, "Throw Gun");
+        pushSlot(b, "throwStyleToggleTrigger", b.throwStyleToggleTrigger, "Throw Style");
         if (device === "gamepad") {
           const isStickRelease = b.rawVectorReleaseTrigger === "stickRelease";
           if (isVarVisibleInLegend(b, "rawVectorStickRelease", isStickRelease)) {
@@ -491,7 +506,12 @@ export function buildDynamicControlLegend(
       case "vomit": {
         const b = block as VomitControlBlock;
         const mode = b.mode || "holdAndRelease";
-        if (mode === "chargeAndRelease" || mode === "holdAndRelease") {
+        if (mode === "depositInMouth") {
+          const depSlot = isSlotSet(b.depositTrigger)
+            ? b.depositTrigger
+            : (isSlotSet(b.aimTrigger) ? b.aimTrigger : b.chargeTrigger);
+          pushSlot(b, "depositTrigger", depSlot, "Throw Up");
+        } else if (mode === "chargeAndRelease" || mode === "holdAndRelease") {
           pushSlot(b, "chargeTrigger", b.chargeTrigger, "Throw Up");
         } else if (mode === "triggerPullForce") {
           pushSlot(b, "chargeTrigger", b.chargeTrigger, "Throw Up");
@@ -589,7 +609,7 @@ export function computeLegendSignature(
   charId: string,
   device: BlockDeviceChannel
 ): string {
-  return `${charId}|${device}|${items.map((it) => `${it.id}:${it.keys.join("+")}=${it.action}`).join(";")}`;
+  return `${charId}|${device}|${items.map((it) => `${it.id}:${it.stageKey || ""}:${it.stageActive ? "1" : "0"}:${it.keys.join("+")}=${it.action}`).join(";")}`;
 }
 
 function escapeHtml(str: string): string {
@@ -631,11 +651,17 @@ export function renderLegendItemsHtml(
   if (variant === "list") {
     return items
       .map((item) => {
-        const keyHtml = item.keys
+        const stageHtml = item.stageKey
+          ? `<span class="key-badge ${getBadgeClassForKey(item.stageKey, item.device)} ctrl-stage-badge">${escapeHtml(item.stageKey)}</span><span class="ctrl-stage-arrow">→</span>`
+          : "";
+        const keyHtml = stageHtml + item.keys
           .map((k) => `<span class="key-badge ${getBadgeClassForKey(k, item.device)}">${escapeHtml(k)}</span>`)
           .join(`<span class="ctrl-plus">+</span>`);
+        const extraClass = item.stageKey
+          ? (item.stageActive ? " ctrl-legend-staged ctrl-legend-stage-active" : " ctrl-legend-staged")
+          : "";
         return `
-          <div class="mobile-ctrl-row">
+          <div class="mobile-ctrl-row${extraClass}">
             <span class="ctrl-k">${keyHtml}</span>
             <span class="ctrl-v">${escapeHtml(item.action)}</span>
           </div>
@@ -647,11 +673,17 @@ export function renderLegendItemsHtml(
   if (variant === "modal") {
     return items
       .map((item) => {
-        const keyHtml = item.keys
+        const stageHtml = item.stageKey
+          ? `<span class="key-badge ${getBadgeClassForKey(item.stageKey, item.device)} ctrl-stage-badge">${escapeHtml(item.stageKey)}</span><span class="ctrl-stage-arrow">→</span>`
+          : "";
+        const keyHtml = stageHtml + item.keys
           .map((k) => `<span class="key-badge ${getBadgeClassForKey(k, item.device)}">${escapeHtml(k)}</span>`)
           .join(" + ");
+        const extraClass = item.stageKey
+          ? (item.stageActive ? " ctrl-legend-staged ctrl-legend-stage-active" : " ctrl-legend-staged")
+          : "";
         return `
-          <div class="guide-row">
+          <div class="guide-row${extraClass}">
             <span class="guide-keys">${keyHtml}</span>
             <div class="guide-desc"><strong>${escapeHtml(item.action)}</strong></div>
           </div>
@@ -663,11 +695,20 @@ export function renderLegendItemsHtml(
   // variant === "strip"
   return items
     .map((item) => {
-      const keyHtml = item.keys
+      const stageHtml = item.stageKey
+        ? `<span class="key-badge ${getBadgeClassForKey(item.stageKey, item.device)} ctrl-stage-badge">${escapeHtml(item.stageKey)}</span><span class="ctrl-stage-arrow">→</span>`
+        : "";
+      const keyHtml = stageHtml + item.keys
         .map((k) => `<span class="key-badge ${getBadgeClassForKey(k, item.device)}">${escapeHtml(k)}</span>`)
         .join(`<span class="ctrl-plus">+</span>`);
+      const extraClass = item.stageKey
+        ? (item.stageActive ? " ctrl-legend-staged ctrl-legend-stage-active" : " ctrl-legend-staged")
+        : "";
+      const titleText = item.stageKey
+        ? `${item.stageKey} → ${item.keys.join(" + ")}: ${item.action}${item.stageActive ? " (Active)" : ""}`
+        : `${item.keys.join(" + ")}: ${item.action}`;
       return `
-        <span class="ctrl-legend-chip" title="${escapeHtml(item.keys.join(" + "))}: ${escapeHtml(item.action)}">
+        <span class="ctrl-legend-chip${extraClass}" title="${escapeHtml(titleText)}">
           <span class="ctrl-legend-keys">${keyHtml}</span>
           <span class="ctrl-legend-action">${escapeHtml(item.action)}</span>
         </span>
