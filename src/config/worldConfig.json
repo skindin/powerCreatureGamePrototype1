@@ -1,6 +1,6 @@
 {
-  "version": 165,
-  "lastSaved": "2026-12-15T07:22:51.724Z",
+  "version": 169,
+  "lastSaved": "2026-12-15T07:55:19.527Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -25285,7 +25285,17 @@
                 "requireCleanAscendPress": false,
                 "faceFlightDirection": true,
                 "altitudeMode": "fixedSurfaceOffset",
-                "coastHeight": 1.5
+                "coastHeight": 1.5,
+                "dashTrigger": {
+                  "code": "ShiftLeft",
+                  "requireCleanPress": true
+                },
+                "dashCancelTrigger": {
+                  "code": "KeyX",
+                  "requireCleanPress": true
+                },
+                "dashMode": "quickPress",
+                "dashTargetDistance": 10
               },
               {
                 "type": "telepunch",
@@ -25630,7 +25640,17 @@
                 "strafeLeftKey": "KeyA",
                 "strafeRightKey": "KeyD",
                 "altitudeMode": "fixedSurfaceOffset",
-                "coastHeight": 1.5
+                "coastHeight": 1.5,
+                "dashTrigger": {
+                  "code": "GamepadLB",
+                  "requireCleanPress": true
+                },
+                "dashCancelTrigger": {
+                  "code": "GamepadLS",
+                  "requireCleanPress": true
+                },
+                "dashMode": "quickPress",
+                "dashTargetDistance": 10
               },
               {
                 "type": "cursor",
@@ -27779,7 +27799,9 @@
               "dashCancelTrigger": {
                 "code": "KeyX",
                 "requireCleanPress": true
-              }
+              },
+              "dashMode": "quickPress",
+              "dashTargetDistance": 10
             },
             {
               "type": "telepunch",
@@ -28132,7 +28154,9 @@
               "dashCancelTrigger": {
                 "code": "GamepadLS",
                 "requireCleanPress": true
-              }
+              },
+              "dashMode": "quickPress",
+              "dashTargetDistance": 10
             },
             {
               "type": "cursor",
