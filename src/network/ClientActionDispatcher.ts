@@ -180,6 +180,30 @@ export class ClientActionDispatcher {
     onDispatch(action);
   }
 
+  public static dispatchSelfThrow(
+    onDispatch: ((action: ReliableActionCommand) => void) | undefined,
+    isReplay: boolean,
+    actPlayerId: string,
+    tick: number,
+    originPos: { x: number; y: number; z: number },
+    dir: { x: number; y: number }
+  ): void {
+    if (isReplay || !onDispatch) return;
+    const action: ReliableActionCommand = {
+      actionId: `act-${actPlayerId}-self_throw-${this.nextSeq()}-${Date.now()}`,
+      type: "self_throw" as any,
+      tick,
+      timestamp: performance.now(),
+      playerId: actPlayerId,
+      originX: originPos.x,
+      originY: originPos.y,
+      originZ: originPos.z,
+      dirX: dir.x,
+      dirY: dir.y,
+    } as any;
+    onDispatch(action);
+  }
+
   public static dispatchPickup(
     onDispatch: ((action: ReliableActionCommand) => void) | undefined,
     isReplay: boolean,

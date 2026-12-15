@@ -402,6 +402,24 @@ export class RemotePlayerNetReconciler {
         remChar.slamModule.lastVisualSlamRadius = c.slamRadius ?? 2.4;
       }
     }
+    // Sync Self-Throw / Telekinetic Dash visual launch burst on remote character using local clock
+    if (remChar.flightModule && c.lastDashTime !== undefined) {
+      const prevDashSeq = (remChar as any)._lastReceivedDashSeq ?? 0;
+      if (c.lastDashTime !== prevDashSeq && c.lastDashTime > 0) {
+        (remChar as any)._lastReceivedDashSeq = c.lastDashTime;
+        remChar.flightModule.lastVisualDashTime = performance.now();
+        remChar.flightModule.lastVisualDashPos = {
+          x: c.dashOriginX ?? remChar.position.x,
+          y: c.dashOriginY ?? remChar.position.y,
+          z: c.dashOriginZ ?? remChar.position.z,
+        };
+        remChar.flightModule.lastVisualDashDir = {
+          x: c.dashDirX ?? Math.cos(remChar.facingAngle ?? 0),
+          y: c.dashDirY ?? Math.sin(remChar.facingAngle ?? 0),
+        };
+        remChar.flightModule.lastVisualDashSpeed = c.dashSpeed ?? 18.0;
+      }
+    }
     // Sync Emergency Telepathy link-only low-power indicator so remote clients see the calm dashed aura & trickle
     (remChar as any).isTkLowPowerRemote = Boolean(c.isTkLowPower);
     // Sync Telepunch visual wave & client bullet deflection on remote character using local clock

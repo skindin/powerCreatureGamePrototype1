@@ -35,6 +35,7 @@ import { GrappleModule } from "./GrappleModule.js";
 import { GrappleCapability } from "./capabilities/GrappleCapability.js";
 import { FlightModule } from "./FlightModule.js";
 import { FlightCapability } from "./capabilities/FlightCapability.js";
+import type { SelfThrowPreview, SelfThrowResult } from "./capabilities/FlightCapability.js";
 import { TelekinesisModule } from "./TelekinesisModule.js";
 import { TelekinesisCapability } from "./capabilities/TelekinesisCapability.js";
 import { TelepunchModule, type ActiveTelepunchWave } from "./TelepunchModule.js";
@@ -328,6 +329,7 @@ export class Character extends GameObject {
   public hasFlightControlBlock: boolean = false;
   public flightAltitudeMode: "manual" | "fixedSurfaceOffset" = "manual";
   public flightCoastHeight: number = 1.5;
+  public activeDashPreview: SelfThrowPreview | null = null;
   public get hasFlight(): boolean {
     return Boolean(this.flightModule && this.flightModule.enabled);
   }
@@ -335,6 +337,7 @@ export class Character extends GameObject {
   public onSpawnWorldObject?: (obj: GameObject) => void;
   public onVomitExecuted?: (glob: GameObject, expelledEnergy: number) => void;
   public onBarfBallCreated?: (glob: GameObject, initialEnergy: number, rateWatts: number) => void;
+  public onSelfThrowExecuted?: (result: SelfThrowResult) => void;
   public onZeroEnergyDeath?: () => void;
   public onRespawnPrefabSelected?: (prefabId: string, respawnPos?: { x: number; y: number; z: number }) => void;
 
@@ -446,6 +449,9 @@ export class Character extends GameObject {
 
     const vomitMod = VomitCapability.getAnticipatedModifier(this);
     if (vomitMod) list.push(vomitMod);
+
+    const flightDashMod = FlightCapability.getAnticipatedModifier(this);
+    if (flightDashMod) list.push(flightDashMod);
 
     return list;
   }
@@ -1389,7 +1395,10 @@ export class Character extends GameObject {
     }
     if (this.flightModule) {
       this.flightModule.isActivelyFlying = false;
+      this.flightModule.isAimingDash = false;
+      this.flightModule.isDashBallistic = false;
     }
+    this.activeDashPreview = null;
     this.hasDiedAwaitingNewPickup = true;
     this.velocity = { x: 0, y: 0 };
     this.verticalVelocity = 0;

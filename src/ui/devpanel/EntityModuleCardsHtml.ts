@@ -1141,6 +1141,18 @@ export class EntityModuleCardsHtml {
             <div id="prop-socket-flight-min-energy"></div>
             ${renderToggleRow("check-flight-consumes-energy", "Consumes Energy", fm.consumesEnergy, "Save Flight Consumes Energy to project")}
             ${renderToggleRow("check-flight-partial-power", "Allow Partial Power", fm.allowPartialPower, "Save Flight Allow Partial Power to project")}
+            <div style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(168, 85, 247, 0.35);">
+              <div style="font-size: 0.74rem; font-weight: 700; color: #d8b4fe; margin-bottom: 4px;">💨 Self-Throw Dash</div>
+              ${renderToggleRow("check-flight-dash-enabled", "Enable Self-Throw Dash", fm.dashEnabled, "Save Self-Throw Dash Enabled to project")}
+              <div id="prop-socket-flight-dash-horiz"></div>
+              <div id="prop-socket-flight-dash-upward"></div>
+              <div id="prop-socket-flight-dash-max-power"></div>
+              <div id="prop-socket-flight-dash-cooldown"></div>
+              <div id="prop-socket-flight-dash-min-energy"></div>
+              ${renderToggleRow("check-flight-dash-consumes-energy", "Dash Consumes Energy", fm.dashConsumesEnergy, "Save Dash Consumes Energy to project")}
+              ${renderToggleRow("check-flight-dash-partial-power", "Dash Allow Partial Power", fm.dashAllowPartialPower, "Save Dash Allow Partial Power to project")}
+              ${renderToggleRow("check-flight-dash-anchor", "Require Ground Anchor to Dash", fm.dashRequireGroundAnchor, "Save Dash Require Ground Anchor to project")}
+            </div>
           </div>
         </div>
       `;

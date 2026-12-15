@@ -26204,7 +26204,16 @@
           "stability": 0.92,
           "minEnergy": 0,
           "consumesEnergy": true,
-          "allowPartialPower": true
+          "allowPartialPower": true,
+          "dashEnabled": true,
+          "dashHorizontalSpeed": 18,
+          "dashUpwardSpeed": 17,
+          "dashMaxPower": 2500,
+          "dashCooldownSec": 0.45,
+          "dashMinEnergy": 0,
+          "dashConsumesEnergy": true,
+          "dashAllowPartialPower": true,
+          "dashRequireGroundAnchor": true
         },
         "hasTelekinesis": true,
         "telekinesisModule": {
@@ -27762,7 +27771,15 @@
               "requireCleanAscendPress": false,
               "faceFlightDirection": true,
               "altitudeMode": "fixedSurfaceOffset",
-              "coastHeight": 1.5
+              "coastHeight": 1.5,
+              "dashTrigger": {
+                "code": "ShiftLeft",
+                "requireCleanPress": true
+              },
+              "dashCancelTrigger": {
+                "code": "KeyX",
+                "requireCleanPress": true
+              }
             },
             {
               "type": "telepunch",
@@ -28107,7 +28124,15 @@
               "strafeLeftKey": "KeyA",
               "strafeRightKey": "KeyD",
               "altitudeMode": "fixedSurfaceOffset",
-              "coastHeight": 1.5
+              "coastHeight": 1.5,
+              "dashTrigger": {
+                "code": "GamepadLB",
+                "requireCleanPress": true
+              },
+              "dashCancelTrigger": {
+                "code": "GamepadLS",
+                "requireCleanPress": true
+              }
             },
             {
               "type": "cursor",

@@ -15,6 +15,7 @@ import { GameObject } from "../../engine/GameObject.js";
 import { GrabIntentArbiter } from "../../character/capabilities/GrabIntentArbiter.js";
 import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
+import { FlightCapability } from "../../character/capabilities/FlightCapability.js";
 import { VomitCapability } from "../../character/capabilities/VomitCapability.js";
 import { ServerObjectSync } from "./ServerObjectSync.js";
 
@@ -492,6 +493,37 @@ export class ServerReliableActionProcessor {
             char.isSlamArmed = false;
             char.slamPeakDownwardSpeed = 0;
           }
+        }
+      } else if (actType === "self_throw") {
+        if (char.isDying || (char as any).isAwaitingRespawn) continue;
+        if (char.flightModule && char.flightModule.enabled && char.flightModule.dashEnabled) {
+          const nowDash = performance.now();
+          const cooldownMs = char.flightModule.getDashCooldownSec(char.properties) * 1000.0;
+          const sinceLast = nowDash - ((char as any)._lastServerDashTime ?? 0);
+          if (sinceLast < Math.max(120, cooldownMs * 0.5)) continue;
+          const elapsedMod = nowDash - char.flightModule.lastDashTime;
+          if (cooldownMs > 0 && elapsedMod < cooldownMs * 0.72) continue;
+
+          // Allow small network jitter tolerance on dash cooldown
+          if (cooldownMs > 0 && nowDash - char.flightModule.lastDashTime < cooldownMs) {
+            char.flightModule.lastDashTime = nowDash - cooldownMs - 5;
+          }
+
+          const rawDirX = Number(actAny.dirX ?? Math.cos(char.facingAngle || 0));
+          const rawDirY = Number(actAny.dirY ?? Math.sin(char.facingAngle || 0));
+          const dirMag = Math.hypot(rawDirX, rawDirY);
+          const dirX = dirMag > 0.001 && Number.isFinite(rawDirX) ? rawDirX / dirMag : Math.cos(char.facingAngle || 0);
+          const dirY = dirMag > 0.001 && Number.isFinite(rawDirY) ? rawDirY / dirMag : Math.sin(char.facingAngle || 0);
+
+          const res = FlightCapability.executeSelfThrow(char, dirX, dirY, sim.arena, { skipCooldownCheck: true });
+          if (res) {
+            (char as any)._lastServerDashTime = nowDash;
+            (char as any)._lastServerDashRejectTime = 0;
+          } else {
+            (char as any)._lastServerDashRejectTime = nowDash;
+          }
+        } else {
+          (char as any)._lastServerDashRejectTime = performance.now();
         }
       } else if (actType === "grapple_connect") {
         if (

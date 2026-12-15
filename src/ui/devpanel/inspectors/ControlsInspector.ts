@@ -2335,6 +2335,8 @@ export class ControlsInspector {
         b.ascendTrigger = b.ascendTrigger || { code: isGp ? "GamepadA" : "Space", requireCleanPress: false };
         b.descendTrigger = b.descendTrigger || { code: isGp ? "GamepadB" : "ShiftLeft", requireCleanPress: false };
         b.flightToggleTrigger = b.flightToggleTrigger || { code: isGp ? "GamepadDpadDown" : "KeyG", requireCleanPress: true };
+        b.dashTrigger = b.dashTrigger !== undefined ? b.dashTrigger : { code: isGp ? "GamepadLB" : "ShiftLeft", requireCleanPress: true };
+        b.dashCancelTrigger = b.dashCancelTrigger !== undefined ? b.dashCancelTrigger : { code: isGp ? "GamepadLS" : "KeyX", requireCleanPress: true };
         b.altitudeMode = b.altitudeMode || "manual";
         b.flightActivationMode = b.flightActivationMode || "toggle";
         b.coastHeight = Number.isFinite(b.coastHeight) ? Math.max(0.1, Number(b.coastHeight)) : 1.5;
@@ -2521,6 +2523,20 @@ export class ControlsInspector {
                 </label>
               </div>
             `}
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 12px; align-items: start; padding-top: 8px; border-top: 1px dashed rgba(168, 85, 247, 0.3);">
+              <div>
+                ${this.renderInputSlot(b.id, "dashTrigger", b.dashTrigger, "Self-Throw Dash (Hold Aim / Release Launch)")}
+                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
+                  Hold to aim a telekinetic self-throw in your movement/facing direction; release to dash forward &amp; upward.
+                </div>
+              </div>
+              <div>
+                ${this.renderInputSlot(b.id, "dashCancelTrigger", b.dashCancelTrigger, "Cancel Self-Throw Dash")}
+                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
+                  Press while aiming a self-throw dash to abort without launching.
+                </div>
+              </div>
+            </div>
           </div>
         `;
       }
@@ -5061,6 +5077,8 @@ export class ControlsInspector {
               ascendTrigger: { code: "GamepadA", requireCleanPress: false },
               descendTrigger: { code: "GamepadB", requireCleanPress: false },
               flightToggleTrigger: { code: "GamepadDpadDown", requireCleanPress: true },
+              dashTrigger: { code: "GamepadLB", requireCleanPress: true },
+              dashCancelTrigger: { code: "GamepadLS", requireCleanPress: true },
               requireCleanAscendPress: false,
               faceFlightDirection: true,
               altitudeMode: "manual",
@@ -5078,8 +5096,10 @@ export class ControlsInspector {
               strafeLeftKey: "KeyA",
               strafeRightKey: "KeyD",
               ascendTrigger: { code: "Space", requireCleanPress: false },
-              descendTrigger: { code: "ShiftLeft", requireCleanPress: false },
+              descendTrigger: { code: "ControlLeft", requireCleanPress: false },
               flightToggleTrigger: { code: "KeyG", requireCleanPress: true },
+              dashTrigger: { code: "ShiftLeft", requireCleanPress: true },
+              dashCancelTrigger: { code: "KeyX", requireCleanPress: true },
               requireCleanAscendPress: false,
               faceFlightDirection: true,
               altitudeMode: "manual",

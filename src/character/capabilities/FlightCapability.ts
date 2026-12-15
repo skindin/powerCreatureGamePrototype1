@@ -1,6 +1,46 @@
-import type { Character } from "../Character.js";
+import type { Character, AnticipatedModifier } from "../Character.js";
 import type { Vector2D } from "../../engine/GameObject.js";
 import type { Arena } from "../../engine/Arena.js";
+
+export interface SelfThrowPlan {
+  canExecute: boolean;
+  reason?: "DISABLED" | "UNANCHORED" | "COOLDOWN" | "MIN_ENERGY" | "EXHAUSTED" | "LOW_ENERGY" | "HELD";
+  dirX: number;
+  dirY: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  horizontalSpeed: number;
+  upwardSpeed: number;
+  demandedJoules: number;
+  effectiveJoules: number;
+  speedScale: number;
+  isAnchored: boolean;
+}
+
+export interface SelfThrowResult {
+  originX: number;
+  originY: number;
+  originZ: number;
+  dirX: number;
+  dirY: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  horizontalSpeed: number;
+  upwardSpeed: number;
+  energySpentJoules: number;
+}
+
+export interface SelfThrowPreview {
+  plan: SelfThrowPlan;
+  points: { x: number; y: number; z: number }[];
+  endX: number;
+  endY: number;
+  endZ: number;
+  hitWall: boolean;
+  hitSurface: boolean;
+}
 
 export interface FlightKinematicsPlan {
   /** Desired active 3D acceleration vector created by pushing against the ground anchor (u/s^2) */
@@ -185,6 +225,16 @@ export class FlightCapability {
     const vy0 = char.velocity.y;
     const vz0 = char.verticalVelocity - mod.appliedWaveVz;
 
+    // Self-throw ballistic phase: clear once no longer rising and within ground anchor (or grounded).
+    // While rising from a self-throw, skip horizontal flight braking so momentum carries cleanly,
+    // and let ground-anchor range + vertical velocity naturally determine when flight catches again.
+    if (mod.isDashBallistic) {
+      if ((vz0 <= 0.25 && isAnchored) || (!isAirborne && vz0 <= 0.25)) {
+        mod.isDashBallistic = false;
+      }
+    }
+    const suppressDashHorizBrake = mod.isDashBallistic && vz0 > 0.25;
+
     let axCreate = 0;
     let ayCreate = 0;
     let hoverAz = 0;
@@ -197,7 +247,7 @@ export class FlightCapability {
     if (isAnchored) {
       const vxWant = hasHorizInput ? ux * vWantMag : 0;
       const vyWant = hasHorizInput ? uy * vWantMag : 0;
-      if (isAirborne || hasHorizInput || vzWant > 0.01) {
+      if (!suppressDashHorizBrake && (isAirborne || hasHorizInput || vzWant > 0.01)) {
         const dvx = vxWant - vx0;
         const dvy = vyWant - vy0;
         const dvMag = Math.hypot(dvx, dvy);
@@ -495,5 +545,473 @@ export class FlightCapability {
         mod.oscillationPhase = 0;
       }
     }
+  }
+
+  // =========================================================================
+  // SELF-THROW / TELEKINETIC DASH (part of FlightModule)
+  // =========================================================================
+
+  public static isDashBelowMinEnergy(char: Character): boolean {
+    const mod = char.flightModule;
+    if (!mod || !mod.dashConsumesEnergy || !char.energyPool || !char.energyPool.enabled || char.energyPool.infiniteEnergy) {
+      return false;
+    }
+    const reg = char.properties;
+    const minE = mod.getDashMinEnergy(reg);
+    if (minE <= 0) return false;
+    return char.energyPool.getCurrentEnergy(reg) <= minE;
+  }
+
+  public static isDashAnchored(char: Character, arena: Arena): boolean {
+    const mod = char.flightModule;
+    if (!mod) return false;
+    const reg = char.properties;
+    const rawMeanZ = Math.max(0, char.position.z - mod.appliedWaveOffsetZ);
+    const surfaceHeight = FlightCapability.getHighestSurfaceBelow(char, arena, rawMeanZ);
+    const heightAboveSurface = Math.max(0, Math.max(surfaceHeight, rawMeanZ) - surfaceHeight);
+    return heightAboveSurface <= mod.getGroundAnchorRange(reg) + 0.05;
+  }
+
+  public static computeSelfThrowPlan(
+    char: Character,
+    dirX: number,
+    dirY: number,
+    arena: Arena,
+    options?: { skipCooldownCheck?: boolean }
+  ): SelfThrowPlan {
+    const mod = char.flightModule;
+    const reg = char.properties;
+    const rawMag = Math.hypot(dirX, dirY);
+    const ux = rawMag > 0.001 ? dirX / rawMag : Math.cos(char.facingAngle || 0);
+    const uy = rawMag > 0.001 ? dirY / rawMag : Math.sin(char.facingAngle || 0);
+
+    if (!mod || !mod.enabled || !mod.dashEnabled || !char.hasVerticalPosition) {
+      return {
+        canExecute: false,
+        reason: "DISABLED",
+        dirX: ux,
+        dirY: uy,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        horizontalSpeed: 0,
+        upwardSpeed: 0,
+        demandedJoules: 0,
+        effectiveJoules: 0,
+        speedScale: 0,
+        isAnchored: false,
+      };
+    }
+
+    if (char.isHeld || Boolean((char as any).telekinesedBy)) {
+      return {
+        canExecute: false,
+        reason: "HELD",
+        dirX: ux,
+        dirY: uy,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        horizontalSpeed: 0,
+        upwardSpeed: 0,
+        demandedJoules: 0,
+        effectiveJoules: 0,
+        speedScale: 0,
+        isAnchored: false,
+      };
+    }
+
+    const isAnchored = FlightCapability.isDashAnchored(char, arena);
+    const baseHoriz = mod.getDashHorizontalSpeed(reg);
+    const baseUp = mod.getDashUpwardSpeed(reg);
+    const totalMass = Math.max(0.2, char.hasMass ? char.mass : 1.2) + (char.carriedMass || 0);
+    const pool = char.energyPool;
+    const efficiency = Math.max(0.01, pool ? pool.getMuscleEfficiency(reg) : 0.25);
+
+    const mechanicalJoules = 0.5 * totalMass * (baseHoriz * baseHoriz + baseUp * baseUp);
+    const rawMetabolicJoules = Math.max(15, mechanicalJoules / efficiency);
+    const dashCap = mod.getDashMaxPower(reg);
+    const demandedJoules = dashCap > 0 ? Math.min(rawMetabolicJoules, dashCap) : rawMetabolicJoules;
+    const capScale = rawMetabolicJoules > 0.001 ? Math.sqrt(Math.min(1, demandedJoules / rawMetabolicJoules)) : 1.0;
+
+    if (mod.dashRequireGroundAnchor && !isAnchored) {
+      return {
+        canExecute: false,
+        reason: "UNANCHORED",
+        dirX: ux,
+        dirY: uy,
+        vx: ux * baseHoriz * capScale,
+        vy: uy * baseHoriz * capScale,
+        vz: baseUp * capScale,
+        horizontalSpeed: baseHoriz * capScale,
+        upwardSpeed: baseUp * capScale,
+        demandedJoules,
+        effectiveJoules: demandedJoules,
+        speedScale: capScale,
+        isAnchored: false,
+      };
+    }
+
+    const now = performance.now();
+    const cooldownMs = mod.getDashCooldownSec(reg) * 1000;
+    if (!options?.skipCooldownCheck && cooldownMs > 0 && now - mod.lastDashTime < cooldownMs) {
+      return {
+        canExecute: false,
+        reason: "COOLDOWN",
+        dirX: ux,
+        dirY: uy,
+        vx: ux * baseHoriz * capScale,
+        vy: uy * baseHoriz * capScale,
+        vz: baseUp * capScale,
+        horizontalSpeed: baseHoriz * capScale,
+        upwardSpeed: baseUp * capScale,
+        demandedJoules,
+        effectiveJoules: demandedJoules,
+        speedScale: capScale,
+        isAnchored,
+      };
+    }
+
+    let effectiveJoules = demandedJoules;
+    let energyScale = 1.0;
+
+    const checksEnergy = mod.dashConsumesEnergy && Boolean(pool) && pool!.enabled && !pool!.infiniteEnergy;
+    if (checksEnergy && pool) {
+      if (FlightCapability.isDashBelowMinEnergy(char)) {
+        return {
+          canExecute: false,
+          reason: "MIN_ENERGY",
+          dirX: ux,
+          dirY: uy,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          horizontalSpeed: 0,
+          upwardSpeed: 0,
+          demandedJoules,
+          effectiveJoules: 0,
+          speedScale: 0,
+          isAnchored,
+        };
+      }
+      if (pool.isExhausted) {
+        return {
+          canExecute: false,
+          reason: "EXHAUSTED",
+          dirX: ux,
+          dirY: uy,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          horizontalSpeed: 0,
+          upwardSpeed: 0,
+          demandedJoules,
+          effectiveJoules: 0,
+          speedScale: 0,
+          isAnchored,
+        };
+      }
+
+      const curEnergy = pool.getCurrentEnergy(reg);
+      const minE = mod.getDashMinEnergy(reg);
+      const availAboveMin = Math.max(0, curEnergy - minE);
+      const curStamina = pool.getCurrentStamina(reg);
+      const maxDeliverable = Math.min(demandedJoules, curStamina, availAboveMin);
+
+      if (!mod.dashAllowPartialPower) {
+        if (availAboveMin < demandedJoules - 0.05 || !pool.canSatisfyFullEnergy(demandedJoules, 0.05, reg)) {
+          return {
+            canExecute: false,
+            reason: "LOW_ENERGY",
+            dirX: ux,
+            dirY: uy,
+            vx: 0,
+            vy: 0,
+            vz: 0,
+            horizontalSpeed: 0,
+            upwardSpeed: 0,
+            demandedJoules,
+            effectiveJoules: 0,
+            speedScale: 0,
+            isAnchored,
+          };
+        }
+      } else {
+        if (maxDeliverable <= 1.0) {
+          return {
+            canExecute: false,
+            reason: "LOW_ENERGY",
+            dirX: ux,
+            dirY: uy,
+            vx: 0,
+            vy: 0,
+            vz: 0,
+            horizontalSpeed: 0,
+            upwardSpeed: 0,
+            demandedJoules,
+            effectiveJoules: 0,
+            speedScale: 0,
+            isAnchored,
+          };
+        }
+        effectiveJoules = maxDeliverable;
+        energyScale = demandedJoules > 0.001 ? Math.sqrt(Math.min(1, effectiveJoules / demandedJoules)) : 1.0;
+      }
+    }
+
+    const totalScale = capScale * energyScale;
+    const effHoriz = baseHoriz * totalScale;
+    const effUp = baseUp * totalScale;
+
+    return {
+      canExecute: true,
+      dirX: ux,
+      dirY: uy,
+      vx: ux * effHoriz,
+      vy: uy * effHoriz,
+      vz: effUp,
+      horizontalSpeed: effHoriz,
+      upwardSpeed: effUp,
+      demandedJoules,
+      effectiveJoules,
+      speedScale: totalScale,
+      isAnchored,
+    };
+  }
+
+  public static executeSelfThrow(
+    char: Character,
+    dirX: number,
+    dirY: number,
+    arena: Arena,
+    options?: { skipCooldownCheck?: boolean }
+  ): SelfThrowResult | null {
+    const mod = char.flightModule;
+    if (!mod) return null;
+
+    const plan = FlightCapability.computeSelfThrowPlan(char, dirX, dirY, arena, options);
+    const pool = char.energyPool;
+    const reg = char.properties;
+
+    if (!plan.canExecute) {
+      if (
+        pool &&
+        pool.enabled &&
+        !pool.infiniteEnergy &&
+        (plan.reason === "MIN_ENERGY" || plan.reason === "EXHAUSTED" || plan.reason === "LOW_ENERGY")
+      ) {
+        pool.notifyInsufficientEnergy({
+          abilityId: "flight_dash",
+          demandedAmount: plan.demandedJoules,
+          isBurst: true,
+          registry: reg,
+        });
+      }
+      return null;
+    }
+
+    let finalScale = 1.0;
+    let energySpentJoules = 0;
+
+    if (mod.dashConsumesEnergy && pool && pool.enabled && !pool.infiniteEnergy && plan.effectiveJoules > 0.01) {
+      const burstRes = pool.requestInstantBurst({
+        abilityId: "flight_dash",
+        demandedJoules: plan.effectiveJoules,
+        allowPartialPower: mod.dashAllowPartialPower,
+        registry: reg,
+      });
+      if (!burstRes.granted || burstRes.fraction <= 0.001) {
+        return null;
+      }
+      finalScale = Math.sqrt(Math.min(1, burstRes.fraction));
+      energySpentJoules = burstRes.grantedJoules;
+    }
+
+    // Strip any pending flight stability oscillation before launch
+    if (mod.appliedWaveVz !== 0) {
+      char.verticalVelocity -= mod.appliedWaveVz;
+    }
+    mod.appliedWaveVx = 0;
+    mod.appliedWaveVy = 0;
+    mod.appliedWaveVz = 0;
+    mod.appliedWaveOffsetZ = 0;
+    mod.oscillationPhase = 0;
+
+    const vx = plan.vx * finalScale;
+    const vy = plan.vy * finalScale;
+    const vz = plan.vz * finalScale;
+
+    const originX = char.position.x;
+    const originY = char.position.y;
+    const originZ = char.position.z;
+
+    char.velocity.x = vx;
+    char.velocity.y = vy;
+    char.verticalVelocity = vz;
+    char.facingAngle = Math.atan2(plan.dirY, plan.dirX);
+    char.wakeUp();
+
+    const now = performance.now();
+    mod.isDashBallistic = true;
+    mod.lastDashTime = now;
+    mod.isAimingDash = false;
+    mod.lastVisualDashTime = now;
+    mod.lastVisualDashPos = { x: originX, y: originY, z: originZ };
+    mod.lastVisualDashDir = { x: plan.dirX, y: plan.dirY };
+    mod.lastVisualDashSpeed = Math.hypot(vx, vy);
+
+    return {
+      originX,
+      originY,
+      originZ,
+      dirX: plan.dirX,
+      dirY: plan.dirY,
+      vx,
+      vy,
+      vz,
+      horizontalSpeed: Math.hypot(vx, vy),
+      upwardSpeed: vz,
+      energySpentJoules,
+    };
+  }
+
+  /**
+   * Simulates the ballistic self-throw arc for the Dash Aim Mode preview
+   * until the character reaches a wall, arena boundary, or re-enters ground-anchor range while descending.
+   */
+  public static computeDashPreview(
+    char: Character,
+    dirX: number,
+    dirY: number,
+    arena: Arena
+  ): SelfThrowPreview | null {
+    const mod = char.flightModule;
+    if (!mod || !mod.dashEnabled) return null;
+
+    const plan = FlightCapability.computeSelfThrowPlan(char, dirX, dirY, arena, { skipCooldownCheck: true });
+    const g = arena.gravity || 30.0;
+    const radius = char.hasCollider ? char.colliderRadius : (char.colliderModule?.radius ?? 0.36);
+    const anchorRange = mod.getGroundAnchorRange(char.properties);
+    const isFixedSurfaceMode = char.flightAltitudeMode === "fixedSurfaceOffset";
+    const coastHeight = Math.max(0.1, Number.isFinite(char.flightCoastHeight) ? char.flightCoastHeight : 1.5);
+
+    let px = char.position.x;
+    let py = char.position.y;
+    let pz = Math.max(0, char.position.z - mod.appliedWaveOffsetZ);
+    const vx = plan.vx;
+    const vy = plan.vy;
+    let vz = plan.vz;
+
+    const points: { x: number; y: number; z: number }[] = [{ x: px, y: py, z: pz }];
+    const stepDt = 1 / 60;
+    const maxSteps = 150;
+    let hitWall = false;
+    let hitSurface = false;
+
+    const getSurfaceAt = (x: number, y: number, refZ: number): number => {
+      let h = 0;
+      const zTol = refZ + 0.25;
+      for (const wall of arena.walls) {
+        if (wall.wallHeight > h && wall.wallHeight <= zTol) {
+          if (arena.testWallOverlap(x, y, radius, wall)) {
+            h = wall.wallHeight;
+          }
+        }
+      }
+      return h;
+    };
+
+    const hitsWallSide = (x: number, y: number, z: number): boolean => {
+      for (const wall of arena.walls) {
+        if (z < wall.wallHeight - 0.15 && arena.testWallOverlap(x, y, radius, wall)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    if (plan.canExecute && Math.hypot(vx, vy, vz) > 0.05) {
+      for (let i = 1; i <= maxSteps; i++) {
+        const nextX = px + vx * stepDt;
+        const nextY = py + vy * stepDt;
+        const nextVz = vz - g * stepDt;
+        const nextZ = pz + (vz + nextVz) * 0.5 * stepDt;
+
+        // World bounds check
+        if (
+          nextX - radius < 0 ||
+          nextX + radius > arena.width ||
+          nextY - radius < 0 ||
+          nextY + radius > arena.height
+        ) {
+          px = Math.max(radius, Math.min(arena.width - radius, nextX));
+          py = Math.max(radius, Math.min(arena.height - radius, nextY));
+          pz = Math.max(0, nextZ);
+          points.push({ x: px, y: py, z: pz });
+          hitWall = true;
+          break;
+        }
+
+        // Wall side collision check
+        if (hitsWallSide(nextX, nextY, Math.max(0, nextZ))) {
+          points.push({ x: nextX, y: nextY, z: Math.max(0, nextZ) });
+          px = nextX;
+          py = nextY;
+          pz = Math.max(0, nextZ);
+          hitWall = true;
+          break;
+        }
+
+        px = nextX;
+        py = nextY;
+        pz = nextZ;
+        vz = nextVz;
+
+        const surfaceH = getSurfaceAt(px, py, Math.max(0, pz));
+        // Landed on surface or descended back to coast/anchor catch height
+        const catchZ = isFixedSurfaceMode && mod.enabled ? surfaceH + Math.min(coastHeight, anchorRange) : surfaceH;
+        if (vz <= 0 && pz <= catchZ) {
+          pz = Math.max(surfaceH, catchZ);
+          points.push({ x: px, y: py, z: pz });
+          hitSurface = true;
+          break;
+        }
+
+        if (i % 2 === 0) {
+          points.push({ x: px, y: py, z: Math.max(0, pz) });
+        }
+      }
+    }
+
+    return {
+      plan,
+      points,
+      endX: px,
+      endY: py,
+      endZ: Math.max(0, pz),
+      hitWall,
+      hitSurface,
+    };
+  }
+
+  public static getAnticipatedModifier(char: Character): AnticipatedModifier | null {
+    const mod = char.flightModule;
+    if (!mod || !mod.dashEnabled || !mod.isAimingDash || !mod.dashConsumesEnergy) {
+      return null;
+    }
+    const preview = char.activeDashPreview;
+    if (!preview || !preview.plan.canExecute || preview.plan.effectiveJoules <= 0.5) {
+      return null;
+    }
+    return {
+      id: "anticipated_flight_dash",
+      abilityId: "flight_dash",
+      name: "💨",
+      color: "#a855f7",
+      amount: Math.round(preview.plan.effectiveJoules),
+      isBurst: true,
+      isPositive: false,
+      order: 940,
+    };
   }
 }

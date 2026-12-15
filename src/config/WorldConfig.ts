@@ -442,6 +442,15 @@ export interface SerializedCharacterConfig {
     minEnergy?: number;
     consumesEnergy?: boolean;
     allowPartialPower?: boolean;
+    dashEnabled?: boolean;
+    dashHorizontalSpeed?: number;
+    dashUpwardSpeed?: number;
+    dashMaxPower?: number;
+    dashCooldownSec?: number;
+    dashMinEnergy?: number;
+    dashConsumesEnergy?: boolean;
+    dashAllowPartialPower?: boolean;
+    dashRequireGroundAnchor?: boolean;
   } | null;
 
   hasTelekinesis?: boolean;
@@ -955,6 +964,15 @@ function serializeCharacterCore(char: Character): SerializedCharacterConfig {
       minEnergy: char.flightModule.getMinEnergy(char.properties),
       consumesEnergy: char.flightModule.consumesEnergy,
       allowPartialPower: char.flightModule.allowPartialPower,
+      dashEnabled: char.flightModule.dashEnabled,
+      dashHorizontalSpeed: char.flightModule.getDashHorizontalSpeed(char.properties),
+      dashUpwardSpeed: char.flightModule.getDashUpwardSpeed(char.properties),
+      dashMaxPower: char.flightModule.getDashMaxPower(char.properties),
+      dashCooldownSec: char.flightModule.getDashCooldownSec(char.properties),
+      dashMinEnergy: char.flightModule.getDashMinEnergy(char.properties),
+      dashConsumesEnergy: char.flightModule.dashConsumesEnergy,
+      dashAllowPartialPower: char.flightModule.dashAllowPartialPower,
+      dashRequireGroundAnchor: char.flightModule.dashRequireGroundAnchor,
     };
   } else {
     result.hasFlight = false;
@@ -1756,6 +1774,15 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
       if (config.flightModule.minEnergy !== undefined) char.flightModule.minEnergyProp.set(config.flightModule.minEnergy, char.properties);
       if (config.flightModule.consumesEnergy !== undefined) char.flightModule.consumesEnergy = config.flightModule.consumesEnergy;
       if (config.flightModule.allowPartialPower !== undefined) char.flightModule.allowPartialPower = config.flightModule.allowPartialPower;
+      if (config.flightModule.dashEnabled !== undefined) char.flightModule.dashEnabled = config.flightModule.dashEnabled;
+      if (config.flightModule.dashHorizontalSpeed !== undefined) char.flightModule.dashHorizontalSpeedProp.set(config.flightModule.dashHorizontalSpeed, char.properties);
+      if (config.flightModule.dashUpwardSpeed !== undefined) char.flightModule.dashUpwardSpeedProp.set(config.flightModule.dashUpwardSpeed, char.properties);
+      if (config.flightModule.dashMaxPower !== undefined) char.flightModule.dashMaxPowerProp.set(config.flightModule.dashMaxPower, char.properties);
+      if (config.flightModule.dashCooldownSec !== undefined) char.flightModule.dashCooldownSecProp.set(config.flightModule.dashCooldownSec, char.properties);
+      if (config.flightModule.dashMinEnergy !== undefined) char.flightModule.dashMinEnergyProp.set(config.flightModule.dashMinEnergy, char.properties);
+      if (config.flightModule.dashConsumesEnergy !== undefined) char.flightModule.dashConsumesEnergy = config.flightModule.dashConsumesEnergy;
+      if (config.flightModule.dashAllowPartialPower !== undefined) char.flightModule.dashAllowPartialPower = config.flightModule.dashAllowPartialPower;
+      if (config.flightModule.dashRequireGroundAnchor !== undefined) char.flightModule.dashRequireGroundAnchor = config.flightModule.dashRequireGroundAnchor;
     }
     char.flightModule.registerProperties(char.properties);
   }

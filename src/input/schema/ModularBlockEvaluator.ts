@@ -31,6 +31,7 @@ import { ThrowCapability } from "../../character/capabilities/ThrowCapability.js
 import { VomitCapability } from "../../character/capabilities/VomitCapability.js";
 import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
+import { FlightCapability } from "../../character/capabilities/FlightCapability.js";
 import { SlamCapability } from "../../character/capabilities/SlamCapability.js";
 import { ControlSchemaArbiter } from "./ControlSchemaArbiter.js";
 import { ControlBlockInheritance } from "./ControlBlockInheritance.js";
@@ -131,6 +132,7 @@ export class ModularBlockEvaluator {
         intent.includes("flight.ascend") ||
         intent.includes("flight.descend") ||
         intent.includes("flight.hold") ||
+        intent.includes("flight.dashAim") ||
         intent.includes("tk.floatHold") ||
         intent.includes("roll.brake") ||
         intent.includes("slam.hold")
@@ -184,6 +186,7 @@ export class ModularBlockEvaluator {
         intent.includes("flight.ascend") ||
         intent.includes("flight.descend") ||
         intent.includes("flight.hold") ||
+        intent.includes("flight.dashAim") ||
         intent.includes("tk.floatHold") ||
         intent.includes("flight.forward") ||
         intent.includes("roll.brake") ||
@@ -2857,6 +2860,8 @@ export class ModularBlockEvaluator {
             !char.rollMovementModule?.enabled;
           const ownsHorizontalFlight = effectiveFlightMode !== "inheritLocomotion" && (char.hasFlight || canAutoTakeoffOnHoriz);
 
+          let dashMoveX = 0;
+          let dashMoveY = 0;
           if (ownsHorizontalFlight) {
             flightHandledHorizontal = true;
             const { vx: flightMoveX, vy: flightMoveY } = evalHorizontalModeBlock(
@@ -2871,7 +2876,81 @@ export class ModularBlockEvaluator {
 
             moveX += flightMoveX;
             moveY += flightMoveY;
+            dashMoveX = flightMoveX;
+            dashMoveY = flightMoveY;
+          } else {
+            dashMoveX = moveX;
+            dashMoveY = moveY;
           }
+
+          // --- Self-Throw / Telekinetic Dash (Hold to aim, release to launch, cancel trigger aborts) ---
+          const isGpDevice = Boolean(execCtx.gamepadStates);
+          const dashSlot: BlockInputSlot | undefined =
+            b.dashTrigger !== undefined
+              ? b.dashTrigger
+              : { code: isGpDevice ? "GamepadLB" : "ShiftLeft", requireCleanPress: true };
+          const dashCancelSlot: BlockInputSlot | undefined =
+            b.dashCancelTrigger !== undefined
+              ? b.dashCancelTrigger
+              : { code: isGpDevice ? "GamepadLS" : "KeyX", requireCleanPress: true };
+
+          const dashMag = Math.hypot(dashMoveX, dashMoveY);
+          const dashDirX = dashMag > 0.12 ? dashMoveX / dashMag : Math.cos(char.facingAngle || 0);
+          const dashDirY = dashMag > 0.12 ? dashMoveY / dashMag : Math.sin(char.facingAngle || 0);
+          char.flightModule.dashAimDirX = dashDirX;
+          char.flightModule.dashAimDirY = dashDirY;
+          char.flightModule.dashAimAngle = Math.atan2(dashDirY, dashDirX);
+
+          const isDashDown = Boolean(dashSlot?.code && isSlotActive(dashSlot, "hold", false, b.id, "flight.dashAim"));
+          const prevDashDown = Boolean((char as any)._prevDashTriggerDown);
+          const isDashJustPressed = Boolean(
+            dashSlot?.code && (isSlotActive(dashSlot, "down", true, b.id, "flight.dashAim") || (!prevDashDown && isDashDown))
+          );
+          const isDashJustReleased = Boolean(
+            dashSlot?.code && ((prevDashDown && !isDashDown) || isSlotAnyJustReleased(dashSlot))
+          );
+
+          if (!char.flightModule.enabled || !char.flightModule.dashEnabled || !dashSlot?.code) {
+            char.flightModule.isAimingDash = false;
+            char.activeDashPreview = null;
+            (char as any)._dashCancelledUntilRelease = false;
+          } else if (char.flightModule.isAimingDash) {
+            const cancelPressed = Boolean(
+              dashCancelSlot?.code && isSlotActive(dashCancelSlot, "down", true, b.id, "flight.dashCancel")
+            );
+            if (cancelPressed) {
+              char.flightModule.isAimingDash = false;
+              char.activeDashPreview = null;
+              (char as any)._dashCancelledUntilRelease = true;
+              claimSlot(dashCancelSlot, b.id, "flight.dashCancel", true);
+            } else if (isDashJustReleased || !isDashDown) {
+              const dashRes = execCtx.arena
+                ? FlightCapability.executeSelfThrow(char, dashDirX, dashDirY, execCtx.arena)
+                : null;
+              if (dashRes) {
+                char.onSelfThrowExecuted?.(dashRes);
+              }
+              char.flightModule.isAimingDash = false;
+              char.activeDashPreview = null;
+            } else {
+              char.activeDashPreview = execCtx.arena
+                ? FlightCapability.computeDashPreview(char, dashDirX, dashDirY, execCtx.arena)
+                : null;
+              claimSlot(dashSlot, b.id, "flight.dashAim", false);
+            }
+          } else {
+            if (!isDashDown) {
+              (char as any)._dashCancelledUntilRelease = false;
+              char.activeDashPreview = null;
+            } else if (isDashJustPressed && !(char as any)._dashCancelledUntilRelease) {
+              char.flightModule.isAimingDash = true;
+              char.activeDashPreview = execCtx.arena
+                ? FlightCapability.computeDashPreview(char, dashDirX, dashDirY, execCtx.arena)
+                : null;
+              claimSlot(dashSlot, b.id, "flight.dashAim", false);
+            }
+          }
+          (char as any)._prevDashTriggerDown = isDashDown;
           break;
         }
 

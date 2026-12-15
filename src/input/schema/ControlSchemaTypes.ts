@@ -666,6 +666,8 @@ export interface FlightControlBlock extends ControlBlockBase {
   altitudeMode?: "manual" | "fixedSurfaceOffset"; // Default "manual": Ascend/Descend/Hover; "fixedSurfaceOffset": coast at fixed height above highest surface below
   coastHeight?: number;                          // Default 1.5 (world units): target height above highest surface below in fixedSurfaceOffset mode
   flightActivationMode?: "toggle" | "hold";      // Default "toggle": press to toggle flight on/off; "hold": flight active only while button is held
+  dashTrigger?: BlockInputSlot;                  // Hold to enter Self-Throw Dash aim mode; release to launch (e.g. GamepadLB / ShiftLeft)
+  dashCancelTrigger?: BlockInputSlot;            // Press while aiming Self-Throw Dash to cancel without launching (e.g. GamepadLS / KeyX)
 }
 
 export interface TelekinesisControlBlock extends ControlBlockBase {

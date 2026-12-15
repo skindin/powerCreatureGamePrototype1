@@ -1024,6 +1024,7 @@ export class Renderer {
         }
         if (char.slamModule) {
           this.drawSlamEffect(char, ppu, arena, false);
+          this.drawFlightDashEffect(char, ppu, arena, false);
         }
       }
 
@@ -1128,6 +1129,7 @@ export class Renderer {
         }
         if (char.slamModule) {
           this.drawSlamEffect(char, ppu, arena, true);
+          this.drawFlightDashEffect(char, ppu, arena, true);
         }
       }
 
@@ -1243,6 +1245,9 @@ export class Renderer {
             : null;
           const cursorTarget = cursor ? { x: cursor.x, y: cursor.y } : null;
           this.trajectoryRenderer.drawTrajectory(char.activeTrajectory, ppu, arena, this.viewSettings, cursorTarget, char);
+        }
+        if (char.flightModule?.isAimingDash && char.activeDashPreview) {
+          this.drawFlightDashAimPreview(char, ppu, arena);
         }
       }
 
@@ -2476,6 +2481,159 @@ export class Renderer {
     ctx.shadowColor = blueRgba(alpha * 0.65);
     ctx.shadowBlur = Math.max(3, 8 * (ppu / 32));
     ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * Renders the Self-Throw Dash aim trajectory preview while the player holds the dash aim button.
+   * Hidden cleanly when the player cannot afford the dash (exhausted / low energy / below minEnergy / unanchored).
+   */
+  public drawFlightDashAimPreview(char: Character, ppu: number, arena: Arena): void {
+    const preview = char.activeDashPreview;
+    if (!preview || !preview.plan.canExecute || preview.points.length < 2) return;
+
+    const ctx = this.ctx;
+    const useHover = this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both";
+    const hoverScale = useHover ? this.viewSettings.visualAltitudeScale : 0;
+    const useBigger = this.viewSettings.verticalVisuals === "bigger" || this.viewSettings.verticalVisuals === "both";
+
+    ctx.save();
+
+    // 1. Subtle ground-shadow track so 3D elevation is immediately legible
+    ctx.beginPath();
+    for (let i = 0; i < preview.points.length; i++) {
+      const pt = preview.points[i];
+      const gx = pt.x * ppu;
+      const gy = pt.y * ppu;
+      if (i === 0) ctx.moveTo(gx, gy);
+      else ctx.lineTo(gx, gy);
+    }
+    ctx.strokeStyle = "rgba(168, 85, 247, 0.22)";
+    ctx.lineWidth = Math.max(1.2, 2.0 * (ppu / 32));
+    ctx.setLineDash([4, 6]);
+    ctx.stroke();
+
+    // 2. Elevated dotted ballistic arc
+    ctx.beginPath();
+    for (let i = 0; i < preview.points.length; i++) {
+      const pt = preview.points[i];
+      const sx = pt.x * ppu;
+      const sy = (pt.y - pt.z * hoverScale) * ppu;
+      if (i === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.strokeStyle = "rgba(192, 132, 252, 0.9)";
+    ctx.lineWidth = Math.max(2.0, 3.0 * (ppu / 32));
+    ctx.lineCap = "round";
+    ctx.setLineDash([5, 6]);
+    ctx.shadowColor = "rgba(168, 85, 247, 0.65)";
+    ctx.shadowBlur = Math.max(3, 6 * (ppu / 32));
+    ctx.stroke();
+
+    // 3. Destination / catch marker circle
+    ctx.setLineDash([]);
+    const endScale = useBigger ? Renderer.getAltitudeScale(preview.endZ, arena.wallHeight) : 1.0;
+    const charR = (char.hasCollider ? char.colliderRadius : (char.colliderModule?.radius ?? 0.36)) * ppu * endScale;
+    const endSx = preview.endX * ppu;
+    const endSy = (preview.endY - preview.endZ * hoverScale) * ppu;
+
+    ctx.beginPath();
+    ctx.arc(endSx, endSy, Math.max(5, charR), 0, Math.PI * 2);
+    ctx.fillStyle = preview.hitWall ? "rgba(244, 63, 94, 0.16)" : "rgba(192, 132, 252, 0.18)";
+    ctx.fill();
+    ctx.strokeStyle = preview.hitWall ? "rgba(244, 63, 94, 0.85)" : "rgba(216, 180, 254, 0.95)";
+    ctx.lineWidth = Math.max(1.5, 2.2 * (ppu / 32));
+    ctx.stroke();
+
+    // Subtle vertical drop stem from elevated catch point to ground shadow
+    if (preview.endZ > 0.15 && hoverScale > 0.001) {
+      ctx.beginPath();
+      ctx.moveTo(endSx, endSy);
+      ctx.lineTo(preview.endX * ppu, preview.endY * ppu);
+      ctx.strokeStyle = "rgba(192, 132, 252, 0.35)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([2, 3]);
+      ctx.stroke();
+    }
+
+    // 4. Tight charging aura ring around character
+    const charScale = useBigger ? Renderer.getAltitudeScale(char.position.z, arena.wallHeight) : 1.0;
+    const charSx = char.position.x * ppu;
+    const charSy = (char.position.y - char.position.z * hoverScale) * ppu;
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.015);
+    const auraR = (char.colliderRadius || 0.36) * ppu * charScale + 4 + pulse * 2.5;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(charSx, charSy, auraR, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(216, 180, 254, ${(0.55 + pulse * 0.35).toFixed(2)})`;
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
+   * Renders the Self-Throw Dash launch burst shockwave and psychokinetic speed streaks (local & remote).
+   */
+  public drawFlightDashEffect(char: Character, ppu: number, arena: Arena, isElevatedPass = false, now = performance.now()): void {
+    const fm = char.flightModule;
+    if (!fm || !fm.enabled) return;
+
+    const dashTime = fm.lastVisualDashTime;
+    if (!dashTime || dashTime <= 0) return;
+
+    const elevatedThreshold = Math.max(0.5, arena.wallHeight - 0.15);
+    const pos = fm.lastVisualDashPos || char.position;
+    const dashIsElevated = (pos.z ?? 0) >= elevatedThreshold;
+    if (dashIsElevated !== isElevatedPass) return;
+
+    const elapsed = now - dashTime;
+    const duration = 320;
+    if (elapsed < 0 || elapsed > duration) return;
+
+    const ctx = this.ctx;
+    const useHover = this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both";
+    const hoverScale = useHover ? this.viewSettings.visualAltitudeScale : 0;
+
+    const progress = Math.max(0, Math.min(1.0, elapsed / duration));
+    const easeOut = 1.0 - Math.pow(1.0 - progress, 2.2);
+    const alpha = Math.max(0, Math.min(1.0, 1.0 - Math.pow(progress, 1.7)));
+
+    const ox = pos.x * ppu;
+    const oy = (pos.y - (pos.z ?? 0) * hoverScale) * ppu;
+    const dirX = fm.lastVisualDashDir?.x ?? 1;
+    const dirY = fm.lastVisualDashDir?.y ?? 0;
+    const angle = Math.atan2(dirY, dirX);
+
+    const baseR = Math.max(6, (char.colliderRadius || 0.36) * ppu);
+    const ringR = baseR * (0.85 + easeOut * 1.9);
+
+    ctx.save();
+    // 1. Expanding launch pulse ring at takeoff origin
+    ctx.beginPath();
+    ctx.arc(ox, oy, ringR, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(192, 132, 252, ${(alpha * 0.85).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1.5, (3.4 * (1.0 - progress * 0.5)) * Math.max(0.75, ppu / 32));
+    ctx.shadowColor = `rgba(168, 85, 247, ${(alpha * 0.65).toFixed(3)})`;
+    ctx.shadowBlur = Math.max(3, 8 * (ppu / 32));
+    ctx.stroke();
+
+    // 2. Directional psychokinetic slipstream streaks trailing behind the launch
+    ctx.translate(ox, oy);
+    ctx.rotate(angle);
+    const streakLen = baseR * (1.6 + easeOut * 2.4);
+    for (const latOffset of [-0.55, 0, 0.55]) {
+      const yOff = latOffset * baseR;
+      const startX = -baseR * 0.2 + easeOut * baseR * 0.6;
+      const endX = startX - streakLen * (latOffset === 0 ? 1.0 : 0.75);
+      ctx.beginPath();
+      ctx.moveTo(startX, yOff);
+      ctx.lineTo(endX, yOff);
+      ctx.strokeStyle = `rgba(233, 213, 255, ${(alpha * (latOffset === 0 ? 0.8 : 0.55)).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.2, (latOffset === 0 ? 2.6 : 1.7) * Math.max(0.75, ppu / 32));
+      ctx.lineCap = "round";
+      ctx.stroke();
+    }
     ctx.restore();
   }
 }

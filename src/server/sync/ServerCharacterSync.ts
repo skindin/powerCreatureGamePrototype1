@@ -201,6 +201,12 @@ export class ServerCharacterSync {
       sChar.lastCollisionTime > 0 &&
       (now - sChar.lastCollisionTime < impactWindowMs)
     );
+    const hasRecentServerDash =
+      ((sChar as any)._lastServerDashTime ?? 0) > 0 &&
+      now - ((sChar as any)._lastServerDashTime ?? 0) < 220;
+    const hasRecentDashReject =
+      ((sChar as any)._lastServerDashRejectTime ?? 0) > 0 &&
+      now - ((sChar as any)._lastServerDashRejectTime ?? 0) < 350;
 
     const prevX = sChar.position.x;
     const prevY = sChar.position.y;
@@ -209,7 +215,11 @@ export class ServerCharacterSync {
     const prevVy = sChar.velocity.y;
 
     // 1. Synchronize Linear and Vertical Velocity
-    if (hasRecentImpact) {
+    if (hasRecentDashReject) {
+      // Server rejected an unauthorized/unaffordable self-throw dash: keep authoritative server velocities
+    } else if (hasRecentServerDash && Math.hypot(clientChar.vx, clientChar.vy) < Math.hypot(sChar.velocity.x, sChar.velocity.y) - 4.0) {
+      // Protect freshly executed authoritative server self-throw velocity from stale pre-dash client packets
+    } else if (hasRecentImpact) {
       // Character has an active collision impulse on the server (e.g. was pushed or hit by thrown object).
       // Blend voluntary client velocity with impulse velocity instead of wiping out the impulse!
       if (isClientMoving) {
@@ -225,7 +235,7 @@ export class ServerCharacterSync {
       sChar.velocity.y = clientChar.vy;
     }
 
-    if (sChar.hasVerticalVelocity && clientChar.vz !== undefined) {
+    if (sChar.hasVerticalVelocity && clientChar.vz !== undefined && !hasRecentDashReject) {
       const surfaceZ = sChar.supportingSurfaceHeight ?? 0;
       const isServerGrounded = sChar.isRestingOnSurface ||
         (Math.abs(sChar.position.z - surfaceZ) <= 0.08 && Math.abs(sChar.verticalVelocity) <= 0.8);
@@ -246,7 +256,9 @@ export class ServerCharacterSync {
         sChar.jump(sim.arena, moveInput);
       }
 
-      if (!hasRecentImpact || clientChar.vz > sChar.verticalVelocity) {
+      if (hasRecentServerDash && clientChar.vz < sChar.verticalVelocity - 3.0) {
+        // Keep authoritative server upward launch velocity against stale pre-dash client packets
+      } else if (!hasRecentImpact || clientChar.vz > sChar.verticalVelocity) {
         sChar.verticalVelocity = clientChar.vz;
       }
     }
@@ -257,7 +269,9 @@ export class ServerCharacterSync {
     const dist = Math.hypot(dx, dy);
     const isHardSnap = dist > 3.5 || (dist > 2.5 && !serverGrappler);
 
-    if (isHardSnap) {
+    if (hasRecentDashReject) {
+      // Hold authoritative server coordinates while client reconciles back from a rejected dash
+    } else if (isHardSnap) {
       // Large difference (teleport or initial join): snap
       sChar.position.x = clientChar.x;
       sChar.position.y = clientChar.y;

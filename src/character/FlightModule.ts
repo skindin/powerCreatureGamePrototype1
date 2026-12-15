@@ -13,6 +13,16 @@ export interface FlightModuleOptions {
   consumesEnergy?: boolean;
   allowPartialPower?: boolean;
   enabled?: boolean;
+  // Self-Throw / Telekinetic Dash options (part of FlightModule)
+  dashEnabled?: boolean;
+  dashHorizontalSpeed?: number;
+  dashUpwardSpeed?: number;
+  dashMaxPower?: number;
+  dashCooldownSec?: number;
+  dashMinEnergy?: number;
+  dashConsumesEnergy?: boolean;
+  dashAllowPartialPower?: boolean;
+  dashRequireGroundAnchor?: boolean;
 }
 
 /**
@@ -68,6 +78,40 @@ export class FlightModule {
    */
   public allowPartialPower: boolean = true;
 
+  // --- Self-Throw / Telekinetic Dash properties ---
+  /** Enable/disable the Self-Throw dash ability inside FlightModule */
+  public dashEnabled: boolean = true;
+  /** Horizontal launch speed when self-throwing forward (u/s) */
+  public dashHorizontalSpeedProp: DynamicProperty;
+  /** Upward launch velocity when self-throwing (u/s) */
+  public dashUpwardSpeedProp: DynamicProperty;
+  /** Maximum burst metabolic energy budget (Joules) for a self-throw */
+  public dashMaxPowerProp: DynamicProperty;
+  /** Minimum cooldown between self-throws (seconds) */
+  public dashCooldownSecProp: DynamicProperty;
+  /** Independent emergency-stop minimum energy reserve (Joules) for self-throw dash */
+  public dashMinEnergyProp: DynamicProperty;
+  /** Whether self-throw dash consumes energy/stamina */
+  public dashConsumesEnergy: boolean = true;
+  /** Allow scaled weaker self-throw when remaining energy/stamina is below full burst cost */
+  public dashAllowPartialPower: boolean = true;
+  /** Require being within groundAnchorRange of a supporting surface to push off for a self-throw */
+  public dashRequireGroundAnchor: boolean = true;
+
+  /** Runtime dash aim & ballistic state */
+  public isAimingDash: boolean = false;
+  public dashAimAngle: number = 0;
+  public dashAimDirX: number = 1;
+  public dashAimDirY: number = 0;
+  public lastDashTime: number = 0;
+  public isDashBallistic: boolean = false;
+
+  /** Visual burst telemetry (replicated to remote clients) */
+  public lastVisualDashTime: number = 0;
+  public lastVisualDashPos: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 };
+  public lastVisualDashDir: { x: number; y: number } = { x: 1, y: 0 };
+  public lastVisualDashSpeed: number = 18.0;
+
   /** Internal harmonic phase accumulator for stability wobble */
   public oscillationPhase: number = 0;
 
@@ -93,6 +137,16 @@ export class FlightModule {
     this.consumesEnergy = options?.consumesEnergy ?? true;
     this.allowPartialPower = options?.allowPartialPower ?? true;
     if (options?.enabled !== undefined) this.enabled = options.enabled;
+
+    this.dashEnabled = options?.dashEnabled ?? true;
+    this.dashHorizontalSpeedProp = new DynamicProperty(options?.dashHorizontalSpeed ?? 18.0);
+    this.dashUpwardSpeedProp = new DynamicProperty(options?.dashUpwardSpeed ?? 17.0);
+    this.dashMaxPowerProp = new DynamicProperty(options?.dashMaxPower ?? 2500.0);
+    this.dashCooldownSecProp = new DynamicProperty(Math.max(0, options?.dashCooldownSec ?? 0.45));
+    this.dashMinEnergyProp = new DynamicProperty(Math.max(0, options?.dashMinEnergy ?? 0));
+    this.dashConsumesEnergy = options?.dashConsumesEnergy ?? true;
+    this.dashAllowPartialPower = options?.dashAllowPartialPower ?? true;
+    this.dashRequireGroundAnchor = options?.dashRequireGroundAnchor ?? true;
   }
 
   public registerProperties(registry: ObjectPropertiesRegistry): void {
@@ -104,6 +158,11 @@ export class FlightModule {
     registry.add("flightGroundAnchorRange", this.groundAnchorRangeProp.literalValue);
     registry.add("flightStability", this.stabilityProp.literalValue);
     registry.add("flightMinEnergy", this.minEnergyProp.literalValue);
+    registry.add("flightDashHorizontalSpeed", this.dashHorizontalSpeedProp.literalValue);
+    registry.add("flightDashUpwardSpeed", this.dashUpwardSpeedProp.literalValue);
+    registry.add("flightDashMaxPower", this.dashMaxPowerProp.literalValue);
+    registry.add("flightDashCooldownSec", this.dashCooldownSecProp.literalValue);
+    registry.add("flightDashMinEnergy", this.dashMinEnergyProp.literalValue);
   }
 
   public get maxPower(): number {
@@ -184,5 +243,55 @@ export class FlightModule {
   }
   public getMinEnergy(registry?: ObjectPropertiesRegistry): number {
     return Math.max(0, this.minEnergyProp.get(registry));
+  }
+
+  public get dashHorizontalSpeed(): number {
+    return this.dashHorizontalSpeedProp.literalValue;
+  }
+  public set dashHorizontalSpeed(val: number) {
+    this.dashHorizontalSpeedProp.literalValue = Math.max(0, val);
+  }
+  public getDashHorizontalSpeed(registry?: ObjectPropertiesRegistry): number {
+    return Math.max(0, this.dashHorizontalSpeedProp.get(registry));
+  }
+
+  public get dashUpwardSpeed(): number {
+    return this.dashUpwardSpeedProp.literalValue;
+  }
+  public set dashUpwardSpeed(val: number) {
+    this.dashUpwardSpeedProp.literalValue = Math.max(0, val);
+  }
+  public getDashUpwardSpeed(registry?: ObjectPropertiesRegistry): number {
+    return Math.max(0, this.dashUpwardSpeedProp.get(registry));
+  }
+
+  public get dashMaxPower(): number {
+    return this.dashMaxPowerProp.literalValue;
+  }
+  public set dashMaxPower(val: number) {
+    this.dashMaxPowerProp.literalValue = Math.max(0, val);
+  }
+  public getDashMaxPower(registry?: ObjectPropertiesRegistry): number {
+    return Math.max(0, this.dashMaxPowerProp.get(registry));
+  }
+
+  public get dashCooldownSec(): number {
+    return this.dashCooldownSecProp.literalValue;
+  }
+  public set dashCooldownSec(val: number) {
+    this.dashCooldownSecProp.literalValue = Math.max(0, val);
+  }
+  public getDashCooldownSec(registry?: ObjectPropertiesRegistry): number {
+    return Math.max(0, this.dashCooldownSecProp.get(registry));
+  }
+
+  public get dashMinEnergy(): number {
+    return this.dashMinEnergyProp.literalValue;
+  }
+  public set dashMinEnergy(val: number) {
+    this.dashMinEnergyProp.literalValue = Math.max(0, val);
+  }
+  public getDashMinEnergy(registry?: ObjectPropertiesRegistry): number {
+    return Math.max(0, this.dashMinEnergyProp.get(registry));
   }
 }

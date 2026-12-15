@@ -1750,6 +1750,21 @@ export class PlayerManager {
         };
       }
 
+      // Wire optimistic Self-Throw Dash execution to authoritative server validation & remote VFX broadcast
+      if (char.flightModule) {
+        char.onSelfThrowExecuted = (res) => {
+          const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
+          ClientActionDispatcher.dispatchSelfThrow(
+            this.onReliableActionDispatched,
+            isReplay,
+            actPlayerId,
+            pkt.tick ?? 0,
+            { x: res.originX, y: res.originY, z: res.originZ },
+            { x: res.dirX, y: res.dirY }
+          );
+        };
+      }
+
       if (pkt.facingAngle !== undefined) {
         char.facingAngle = pkt.facingAngle;
       }

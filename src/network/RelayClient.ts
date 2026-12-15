@@ -79,6 +79,14 @@ export interface GhostEntityState {
   slamOriginZ?: number;
   slamRadius?: number;
   isSlamArmed?: boolean;
+  // Self-Throw / Telekinetic Dash visual sync fields
+  lastDashTime?: number;
+  dashOriginX?: number;
+  dashOriginY?: number;
+  dashOriginZ?: number;
+  dashDirX?: number;
+  dashDirY?: number;
+  dashSpeed?: number;
   // Emergency Telepathy cutoff visual sync (public boolean, never exposes exact Joules)
   isTkLowPower?: boolean;
   isUnderKnockback?: boolean;
