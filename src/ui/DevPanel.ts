@@ -353,7 +353,12 @@ export class DevPanel {
     return this.getAllCharacters ? this.getAllCharacters() : (this.character ? [this.character] : []);
   }
 
-  public setSelectedEntity(entity: GameObject): void {
+  public hasManualSelection: boolean = false;
+
+  public setSelectedEntity(entity: GameObject, isManual: boolean = true): void {
+    if (isManual) {
+      this.hasManualSelection = true;
+    }
     this.selectedEntity = entity;
     this.updateSelectorOptions();
     this.renderEntityModules();
@@ -583,6 +588,50 @@ export class DevPanel {
           <div id="selected-entity-prefab-info" style="display: none; margin-top: 6px; padding: 4px 8px; background: rgba(168, 85, 247, 0.10); border: 1px solid rgba(168, 85, 247, 0.25); border-radius: 4px; font-size: 0.72rem; justify-content: space-between; align-items: center;"></div>
         </div>
 
+        <!-- 🧩 Modular Capabilities & Physical Behaviors -->
+
+        <div class="dev-section">
+          ${this.renderCollapsibleHeader("behaviors", "🧩 Physical Behaviors")}
+          <div id="collapse-body-behaviors" style="display: ${this.isSectionCollapsed('behaviors') ? 'none' : 'block'}; margin-top: 8px;">
+          <p class="section-desc">Attach or detach isolated physics behaviors for the selected entity.</p>
+
+          <!-- Object Name & Color Controls (Non-character objects) -->
+          <div id="row-entity-name" style="${this.selectedEntity instanceof Character ? 'display:none;' : 'margin-bottom: 8px;'}">
+            <label style="font-size: 0.74rem; color: #94a3b8; display: block; margin-bottom: 4px;">Object Name</label>
+            <input type="text" id="input-entity-name" class="dev-input" value="${this.selectedEntity ? this.selectedEntity.name : ''}" style="width: 100%;" />
+          </div>
+
+          <div id="row-entity-color" class="color-row" style="${this.selectedEntity instanceof Character ? 'display:none;' : 'margin-bottom: 8px;'}">
+            <label>Color</label>
+            <div class="color-input-wrapper">
+              <input type="color" id="input-entity-color" value="${this.selectedEntity ? this.selectedEntity.color : '#94a3b8'}">
+              <span id="val-entity-color" style="font-size: 0.76rem; font-family: monospace; color: #cbd5e1;">${this.selectedEntity ? this.selectedEntity.color : '#94a3b8'}</span>
+            </div>
+          </div>
+
+          <!-- Visual Shape -->
+          <div class="toggle-row" id="row-visual-shape" style="${this.selectedEntity instanceof Character ? 'display:none;' : ''}">
+            <label>Visual Shape</label>
+            <button id="toggle-entity-shape" class="btn-toggle ${this.selectedEntity.visualShape === 'box' ? 'active' : ''}">
+              ${this.selectedEntity.visualShape === 'box' ? 'Box 📦' : 'Circle ⚪'}
+            </button>
+          </div>
+
+          <!-- Dynamic Module Cards Container -->
+          <div id="entity-modules-container" style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px;">
+          </div>
+
+          <!-- Add Behavior Button & Dropdown Menu -->
+          <div class="add-behavior-container" id="add-behavior-section" style="margin-top: 12px; position: relative;">
+            <button id="btn-add-behavior" class="btn-add-behavior" type="button">
+              <span>➕</span> Add Behavior
+            </button>
+            <div id="dropdown-add-behavior" class="dropdown-add-behavior" style="display: none;">
+            </div>
+          </div>
+          </div>
+        </div>
+
         <!-- Live Diagnostics Inspector -->
         <div class="dev-section">
           ${this.renderCollapsibleHeader("diagnostics", "📊 Live Diagnostics")}
@@ -732,50 +781,6 @@ export class DevPanel {
 
           <!-- Rollback Result Banner -->
           <div id="banner-rollback-result" style="display: none; padding: 8px 10px; border-radius: 6px; font-size: 0.72rem; line-height: 1.4; margin-top: 4px; border: 1px solid transparent;">
-          </div>
-          </div>
-        </div>
-
-        <!-- 🧩 Modular Capabilities & Physical Behaviors -->
-
-        <div class="dev-section">
-          ${this.renderCollapsibleHeader("behaviors", "🧩 Physical Behaviors")}
-          <div id="collapse-body-behaviors" style="display: ${this.isSectionCollapsed('behaviors') ? 'none' : 'block'}; margin-top: 8px;">
-          <p class="section-desc">Attach or detach isolated physics behaviors for the selected entity.</p>
-
-          <!-- Object Name & Color Controls (Non-character objects) -->
-          <div id="row-entity-name" style="${this.selectedEntity instanceof Character ? 'display:none;' : 'margin-bottom: 8px;'}">
-            <label style="font-size: 0.74rem; color: #94a3b8; display: block; margin-bottom: 4px;">Object Name</label>
-            <input type="text" id="input-entity-name" class="dev-input" value="${this.selectedEntity ? this.selectedEntity.name : ''}" style="width: 100%;" />
-          </div>
-
-          <div id="row-entity-color" class="color-row" style="${this.selectedEntity instanceof Character ? 'display:none;' : 'margin-bottom: 8px;'}">
-            <label>Color</label>
-            <div class="color-input-wrapper">
-              <input type="color" id="input-entity-color" value="${this.selectedEntity ? this.selectedEntity.color : '#94a3b8'}">
-              <span id="val-entity-color" style="font-size: 0.76rem; font-family: monospace; color: #cbd5e1;">${this.selectedEntity ? this.selectedEntity.color : '#94a3b8'}</span>
-            </div>
-          </div>
-
-          <!-- Visual Shape -->
-          <div class="toggle-row" id="row-visual-shape" style="${this.selectedEntity instanceof Character ? 'display:none;' : ''}">
-            <label>Visual Shape</label>
-            <button id="toggle-entity-shape" class="btn-toggle ${this.selectedEntity.visualShape === 'box' ? 'active' : ''}">
-              ${this.selectedEntity.visualShape === 'box' ? 'Box 📦' : 'Circle ⚪'}
-            </button>
-          </div>
-
-          <!-- Dynamic Module Cards Container -->
-          <div id="entity-modules-container" style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px;">
-          </div>
-
-          <!-- Add Behavior Button & Dropdown Menu -->
-          <div class="add-behavior-container" id="add-behavior-section" style="margin-top: 12px; position: relative;">
-            <button id="btn-add-behavior" class="btn-add-behavior" type="button">
-              <span>➕</span> Add Behavior
-            </button>
-            <div id="dropdown-add-behavior" class="dropdown-add-behavior" style="display: none;">
-            </div>
           </div>
           </div>
         </div>
@@ -1531,10 +1536,12 @@ export class DevPanel {
       const foundChar = chars.find((c) => c.id === selectedId);
       if (foundChar) {
         this.selectedEntity = foundChar;
+        this.hasManualSelection = true;
       } else {
         const foundObj = this.objects.find((o) => o.id === selectedId);
         if (foundObj) {
           this.selectedEntity = foundObj;
+          this.hasManualSelection = true;
         }
       }
       this.updateSelectorOptions();

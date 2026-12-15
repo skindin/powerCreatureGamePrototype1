@@ -533,16 +533,41 @@ async function bootstrap(): Promise<void> {
   updateJoinBanner();
 
   const originalOnPlayersChanged = gameLoop.onPlayersChanged;
+  const knownActivePlayerIds = new Set<string>(
+    Array.from(gameLoop.players.values()).map((p) => p.character.id)
+  );
+  const autoSelectMostRecentPlayerIfUnpinned = () => {
+    if (!gameLoop) return;
+    const playerEntries = Array.from(gameLoop.players.values());
+    const playerChars = playerEntries.map((p) => p.character);
+    const newlyAddedPlayers = playerChars.filter((c) => !knownActivePlayerIds.has(c.id));
+    knownActivePlayerIds.clear();
+    for (const c of playerChars) knownActivePlayerIds.add(c.id);
+
+    const mostRecentPlayer =
+      (newlyAddedPlayers.length > 0 ? newlyAddedPlayers[newlyAddedPlayers.length - 1] : null) ||
+      (playerChars.length > 0 ? playerChars[playerChars.length - 1] : null);
+
+    if (!devPanel.hasManualSelection && mostRecentPlayer && devPanel.selectedEntity !== mostRecentPlayer) {
+      devPanel.setSelectedEntity(mostRecentPlayer, false);
+      return;
+    }
+
+    const allChars = gameLoop.allCharacters;
+    if (devPanel.selectedEntity instanceof Character && !allChars.includes(devPanel.selectedEntity as Character)) {
+      devPanel.setSelectedEntity(
+        mostRecentPlayer || gameLoop.primaryCharacter || allChars[0] || objects[0] || (null as any),
+        false
+      );
+    }
+  };
+  // Initially auto-select the most recent active player (if any) before manual user selection
+  autoSelectMostRecentPlayerIfUnpinned();
   gameLoop.onPlayersChanged = () => {
     originalOnPlayersChanged?.();
     updateJoinBanner();
     devPanel.updateSelectorOptions();
-    if (gameLoop) {
-      const allChars = gameLoop.allCharacters;
-      if (devPanel.selectedEntity instanceof Character && !allChars.includes(devPanel.selectedEntity as Character)) {
-        devPanel.setSelectedEntity(gameLoop.primaryCharacter || allChars[0] || objects[0] || (null as any));
-      }
-    }
+    autoSelectMostRecentPlayerIfUnpinned();
   };
 
   // Sprint interaction
