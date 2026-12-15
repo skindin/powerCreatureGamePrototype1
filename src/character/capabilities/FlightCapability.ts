@@ -4,9 +4,11 @@ import type { Arena } from "../../engine/Arena.js";
 
 export interface SelfThrowPlan {
   canExecute: boolean;
-  reason?: "DISABLED" | "UNANCHORED" | "COOLDOWN" | "MIN_ENERGY" | "EXHAUSTED" | "LOW_ENERGY" | "HELD";
+  isCancelZone?: boolean;
+  reason?: "DISABLED" | "UNANCHORED" | "COOLDOWN" | "MIN_ENERGY" | "EXHAUSTED" | "LOW_ENERGY" | "HELD" | "CANCEL_ZONE";
   dirX: number;
   dirY: number;
+  magnitude: number;
   vx: number;
   vy: number;
   vz: number;
@@ -24,6 +26,7 @@ export interface SelfThrowResult {
   originZ: number;
   dirX: number;
   dirY: number;
+  magnitude: number;
   vx: number;
   vy: number;
   vz: number;
@@ -577,13 +580,36 @@ export class FlightCapability {
     dirX: number,
     dirY: number,
     arena: Arena,
-    options?: { skipCooldownCheck?: boolean }
+    options?: { skipCooldownCheck?: boolean; magnitude?: number; isCancelZone?: boolean }
   ): SelfThrowPlan {
     const mod = char.flightModule;
     const reg = char.properties;
     const rawMag = Math.hypot(dirX, dirY);
     const ux = rawMag > 0.001 ? dirX / rawMag : Math.cos(char.facingAngle || 0);
     const uy = rawMag > 0.001 ? dirY / rawMag : Math.sin(char.facingAngle || 0);
+    const magnitude = Number.isFinite(options?.magnitude)
+      ? Math.max(0, Math.min(1.0, Number(options!.magnitude)))
+      : 1.0;
+
+    if (options?.isCancelZone || magnitude <= 0.001) {
+      return {
+        canExecute: false,
+        isCancelZone: true,
+        reason: "CANCEL_ZONE",
+        dirX: ux,
+        dirY: uy,
+        magnitude: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        horizontalSpeed: 0,
+        upwardSpeed: 0,
+        demandedJoules: 0,
+        effectiveJoules: 0,
+        speedScale: 0,
+        isAnchored: FlightCapability.isDashAnchored(char, arena),
+      };
+    }
 
     if (!mod || !mod.dashEnabled || !char.hasVerticalPosition) {
       return {
@@ -591,6 +617,7 @@ export class FlightCapability {
         reason: "DISABLED",
         dirX: ux,
         dirY: uy,
+        magnitude,
         vx: 0,
         vy: 0,
         vz: 0,
@@ -609,6 +636,7 @@ export class FlightCapability {
         reason: "HELD",
         dirX: ux,
         dirY: uy,
+        magnitude,
         vx: 0,
         vy: 0,
         vz: 0,
@@ -621,9 +649,13 @@ export class FlightCapability {
       };
     }
 
+    // Scaling both horizontal & vertical launch speed by sqrt(magnitude) makes ballistic
+    // range (R ~ v_h * v_z / g), peak height (H ~ v_z^2 / 2g), and kinetic energy scale
+    // cleanly & linearly with stick magnitude while keeping a natural launch arc.
+    const magSpeedScale = Math.sqrt(magnitude);
     const isAnchored = FlightCapability.isDashAnchored(char, arena);
-    const baseHoriz = mod.getDashHorizontalSpeed(reg);
-    const baseUp = mod.getDashUpwardSpeed(reg);
+    const baseHoriz = mod.getDashHorizontalSpeed(reg) * magSpeedScale;
+    const baseUp = mod.getDashUpwardSpeed(reg) * magSpeedScale;
     const totalMass = Math.max(0.2, char.hasMass ? char.mass : 1.2) + (char.carriedMass || 0);
     const pool = char.energyPool;
     const efficiency = Math.max(0.01, pool ? pool.getMuscleEfficiency(reg) : 0.25);
@@ -640,6 +672,7 @@ export class FlightCapability {
         reason: "UNANCHORED",
         dirX: ux,
         dirY: uy,
+        magnitude,
         vx: ux * baseHoriz * capScale,
         vy: uy * baseHoriz * capScale,
         vz: baseUp * capScale,
@@ -660,6 +693,7 @@ export class FlightCapability {
         reason: "COOLDOWN",
         dirX: ux,
         dirY: uy,
+        magnitude,
         vx: ux * baseHoriz * capScale,
         vy: uy * baseHoriz * capScale,
         vz: baseUp * capScale,
@@ -683,6 +717,7 @@ export class FlightCapability {
           reason: "MIN_ENERGY",
           dirX: ux,
           dirY: uy,
+          magnitude,
           vx: 0,
           vy: 0,
           vz: 0,
@@ -700,6 +735,7 @@ export class FlightCapability {
           reason: "EXHAUSTED",
           dirX: ux,
           dirY: uy,
+          magnitude,
           vx: 0,
           vy: 0,
           vz: 0,
@@ -725,6 +761,7 @@ export class FlightCapability {
             reason: "LOW_ENERGY",
             dirX: ux,
             dirY: uy,
+            magnitude,
             vx: 0,
             vy: 0,
             vz: 0,
@@ -743,6 +780,7 @@ export class FlightCapability {
             reason: "LOW_ENERGY",
             dirX: ux,
             dirY: uy,
+            magnitude,
             vx: 0,
             vy: 0,
             vz: 0,
@@ -765,8 +803,10 @@ export class FlightCapability {
 
     return {
       canExecute: true,
+      isCancelZone: false,
       dirX: ux,
       dirY: uy,
+      magnitude,
       vx: ux * effHoriz,
       vy: uy * effHoriz,
       vz: effUp,
@@ -784,7 +824,7 @@ export class FlightCapability {
     dirX: number,
     dirY: number,
     arena: Arena,
-    options?: { skipCooldownCheck?: boolean }
+    options?: { skipCooldownCheck?: boolean; magnitude?: number; isCancelZone?: boolean }
   ): SelfThrowResult | null {
     const mod = char.flightModule;
     if (!mod) return null;
@@ -866,6 +906,7 @@ export class FlightCapability {
       originZ,
       dirX: plan.dirX,
       dirY: plan.dirY,
+      magnitude: plan.magnitude,
       vx,
       vy,
       vz,
@@ -883,12 +924,17 @@ export class FlightCapability {
     char: Character,
     dirX: number,
     dirY: number,
-    arena: Arena
+    arena: Arena,
+    options?: { magnitude?: number; isCancelZone?: boolean }
   ): SelfThrowPreview | null {
     const mod = char.flightModule;
     if (!mod || !mod.dashEnabled) return null;
 
-    const plan = FlightCapability.computeSelfThrowPlan(char, dirX, dirY, arena, { skipCooldownCheck: true });
+    const plan = FlightCapability.computeSelfThrowPlan(char, dirX, dirY, arena, {
+      skipCooldownCheck: true,
+      magnitude: options?.magnitude,
+      isCancelZone: options?.isCancelZone,
+    });
     const g = arena.gravity || 30.0;
     const radius = char.hasCollider ? char.colliderRadius : (char.colliderModule?.radius ?? 0.36);
     const anchorRange = mod.getGroundAnchorRange(char.properties);

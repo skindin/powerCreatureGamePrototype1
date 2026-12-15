@@ -186,7 +186,8 @@ export class ClientActionDispatcher {
     actPlayerId: string,
     tick: number,
     originPos: { x: number; y: number; z: number },
-    dir: { x: number; y: number }
+    dir: { x: number; y: number },
+    magnitude: number = 1.0
   ): void {
     if (isReplay || !onDispatch) return;
     const action: ReliableActionCommand = {
@@ -200,6 +201,7 @@ export class ClientActionDispatcher {
       originZ: originPos.z,
       dirX: dir.x,
       dirY: dir.y,
+      magnitude: Math.max(0.1, Math.min(1.0, magnitude)),
     } as any;
     onDispatch(action);
   }

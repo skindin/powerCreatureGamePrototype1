@@ -100,9 +100,11 @@ export class FlightModule {
 
   /** Runtime dash aim & ballistic state */
   public isAimingDash: boolean = false;
+  public isDashCancelZone: boolean = false;
   public dashAimAngle: number = 0;
   public dashAimDirX: number = 1;
   public dashAimDirY: number = 0;
+  public dashAimMagnitude: number = 1.0;
   public lastDashTime: number = 0;
   public isDashBallistic: boolean = false;
 

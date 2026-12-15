@@ -2900,12 +2900,50 @@ export class ModularBlockEvaluator {
               ? b.dashCancelTrigger
               : { code: isGpDevice ? "GamepadLS" : "KeyX", requireCleanPress: true };
 
-          const dashMag = Math.hypot(dashMoveX, dashMoveY);
-          const dashDirX = dashMag > 0.12 ? dashMoveX / dashMag : Math.cos(char.facingAngle || 0);
-          const dashDirY = dashMag > 0.12 ? dashMoveY / dashMag : Math.sin(char.facingAngle || 0);
+          const rawStickMag = Math.min(1.0, Math.hypot(dashMoveX, dashMoveY));
+          const DASH_CANCEL_MAG_THRESHOLD = 0.22;
+          let dashDirX = Math.cos(char.facingAngle || 0);
+          let dashDirY = Math.sin(char.facingAngle || 0);
+          let dashMagnitude = 1.0;
+          let isDashCancelZone = false;
+
+          if (isGpDevice) {
+            if (rawStickMag < DASH_CANCEL_MAG_THRESHOLD) {
+              isDashCancelZone = true;
+              dashMagnitude = 0;
+            } else {
+              dashDirX = dashMoveX / rawStickMag;
+              dashDirY = dashMoveY / rawStickMag;
+              // Remap [0.22, 1.0] -> [0.15, 1.0] so landing distance smoothly scales from just outside cancel ring to max range
+              dashMagnitude = 0.15 + ((rawStickMag - DASH_CANCEL_MAG_THRESHOLD) / (1.0 - DASH_CANCEL_MAG_THRESHOLD)) * 0.85;
+            }
+          } else {
+            if (rawStickMag > 0.12) {
+              dashDirX = dashMoveX / rawStickMag;
+              dashDirY = dashMoveY / rawStickMag;
+              dashMagnitude = Math.max(0.15, Math.min(1.0, rawStickMag));
+            } else {
+              const mdx = targetAimPos.x - char.position.x;
+              const mdy = targetAimPos.y - char.position.y;
+              const mDist = Math.hypot(mdx, mdy);
+              const kbmCancelRadius = Math.max(1.1, (char.colliderRadius || 0.36) * 2.6);
+              if (mDist < kbmCancelRadius) {
+                isDashCancelZone = true;
+                dashMagnitude = 0;
+              } else {
+                dashDirX = mdx / mDist;
+                dashDirY = mdy / mDist;
+                const maxRangeEst = Math.max(4.0, (char.flightModule.getDashHorizontalSpeed(char.properties) * char.flightModule.getDashUpwardSpeed(char.properties)) / 15.0);
+                dashMagnitude = Math.max(0.15, Math.min(1.0, (mDist - kbmCancelRadius) / Math.max(1.0, maxRangeEst - kbmCancelRadius)));
+              }
+            }
+          }
+
           char.flightModule.dashAimDirX = dashDirX;
           char.flightModule.dashAimDirY = dashDirY;
           char.flightModule.dashAimAngle = Math.atan2(dashDirY, dashDirX);
+          char.flightModule.dashAimMagnitude = dashMagnitude;
+          char.flightModule.isDashCancelZone = isDashCancelZone;
 
           const isDashDown = Boolean(dashSlot?.code && isSlotActive(dashSlot, "hold", false, b.id, "flight.dashAim"));
           const prevDashDown = Boolean((char as any)._prevDashTriggerDown);
@@ -2918,6 +2956,7 @@ export class ModularBlockEvaluator {
 
           if (!char.flightModule.dashEnabled || !dashSlot?.code) {
             char.flightModule.isAimingDash = false;
+            char.flightModule.isDashCancelZone = false;
             char.activeDashPreview = null;
             (char as any)._dashCancelledUntilRelease = false;
           } else if (char.flightModule.isAimingDash) {
@@ -2926,32 +2965,43 @@ export class ModularBlockEvaluator {
             );
             if (cancelPressed) {
               char.flightModule.isAimingDash = false;
+              char.flightModule.isDashCancelZone = false;
               char.activeDashPreview = null;
               (char as any)._dashCancelledUntilRelease = true;
               claimSlot(dashCancelSlot, b.id, "flight.dashCancel", true);
             } else if (isDashJustReleased || !isDashDown) {
-              const dashRes = execCtx.arena
-                ? FlightCapability.executeSelfThrow(char, dashDirX, dashDirY, execCtx.arena)
-                : null;
-              if (dashRes) {
-                char.onSelfThrowExecuted?.(dashRes);
+              if (!isDashCancelZone && dashMagnitude > 0.001) {
+                const dashRes = execCtx.arena
+                  ? FlightCapability.executeSelfThrow(char, dashDirX, dashDirY, execCtx.arena, { magnitude: dashMagnitude })
+                  : null;
+                if (dashRes) {
+                  char.onSelfThrowExecuted?.(dashRes);
+                }
               }
               char.flightModule.isAimingDash = false;
+              char.flightModule.isDashCancelZone = false;
               char.activeDashPreview = null;
             } else {
               char.activeDashPreview = execCtx.arena
-                ? FlightCapability.computeDashPreview(char, dashDirX, dashDirY, execCtx.arena)
+                ? FlightCapability.computeDashPreview(char, dashDirX, dashDirY, execCtx.arena, {
+                    magnitude: dashMagnitude,
+                    isCancelZone: isDashCancelZone,
+                  })
                 : null;
               claimSlot(dashSlot, b.id, "flight.dashAim", false);
             }
           } else {
             if (!isDashDown) {
               (char as any)._dashCancelledUntilRelease = false;
+              char.flightModule.isDashCancelZone = false;
               char.activeDashPreview = null;
             } else if (isDashJustPressed && !(char as any)._dashCancelledUntilRelease) {
               char.flightModule.isAimingDash = true;
               char.activeDashPreview = execCtx.arena
-                ? FlightCapability.computeDashPreview(char, dashDirX, dashDirY, execCtx.arena)
+                ? FlightCapability.computeDashPreview(char, dashDirX, dashDirY, execCtx.arena, {
+                    magnitude: dashMagnitude,
+                    isCancelZone: isDashCancelZone,
+                  })
                 : null;
               claimSlot(dashSlot, b.id, "flight.dashAim", false);
             }

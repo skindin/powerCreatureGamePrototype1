@@ -1760,7 +1760,8 @@ export class PlayerManager {
             actPlayerId,
             pkt.tick ?? 0,
             { x: res.originX, y: res.originY, z: res.originZ },
-            { x: res.dirX, y: res.dirY }
+            { x: res.dirX, y: res.dirY },
+            res.magnitude
           );
         };
       }

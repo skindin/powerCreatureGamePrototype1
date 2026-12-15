@@ -2490,12 +2490,31 @@ export class Renderer {
    */
   public drawFlightDashAimPreview(char: Character, ppu: number, arena: Arena): void {
     const preview = char.activeDashPreview;
-    if (!preview || !preview.plan.canExecute || preview.points.length < 2) return;
+    if (!preview) return;
 
     const ctx = this.ctx;
     const useHover = this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both";
     const hoverScale = useHover ? this.viewSettings.visualAltitudeScale : 0;
     const useBigger = this.viewSettings.verticalVisuals === "bigger" || this.viewSettings.verticalVisuals === "both";
+
+    // In cancel zone (stick centered / cursor close to self): show subtle neutral cancel ring only, no trajectory arc
+    if (preview.plan.isCancelZone) {
+      const charScale = useBigger ? Renderer.getAltitudeScale(char.position.z, arena.wallHeight) : 1.0;
+      const charSx = char.position.x * ppu;
+      const charSy = (char.position.y - char.position.z * hoverScale) * ppu;
+      const cancelR = (char.colliderRadius || 0.36) * ppu * charScale + 5;
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(charSx, charSy, cancelR, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    if (!preview.plan.canExecute || preview.points.length < 2) return;
 
     ctx.save();
 

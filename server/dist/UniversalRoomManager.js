@@ -12040,12 +12040,33 @@ class FlightCapability {
     const rawMag = Math.hypot(dirX, dirY);
     const ux = rawMag > 1e-3 ? dirX / rawMag : Math.cos(char.facingAngle || 0);
     const uy = rawMag > 1e-3 ? dirY / rawMag : Math.sin(char.facingAngle || 0);
+    const magnitude = Number.isFinite(options == null ? void 0 : options.magnitude) ? Math.max(0, Math.min(1, Number(options.magnitude))) : 1;
+    if ((options == null ? void 0 : options.isCancelZone) || magnitude <= 1e-3) {
+      return {
+        canExecute: false,
+        isCancelZone: true,
+        reason: "CANCEL_ZONE",
+        dirX: ux,
+        dirY: uy,
+        magnitude: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        horizontalSpeed: 0,
+        upwardSpeed: 0,
+        demandedJoules: 0,
+        effectiveJoules: 0,
+        speedScale: 0,
+        isAnchored: FlightCapability.isDashAnchored(char, arena2)
+      };
+    }
     if (!mod || !mod.dashEnabled || !char.hasVerticalPosition) {
       return {
         canExecute: false,
         reason: "DISABLED",
         dirX: ux,
         dirY: uy,
+        magnitude,
         vx: 0,
         vy: 0,
         vz: 0,
@@ -12063,6 +12084,7 @@ class FlightCapability {
         reason: "HELD",
         dirX: ux,
         dirY: uy,
+        magnitude,
         vx: 0,
         vy: 0,
         vz: 0,
@@ -12074,9 +12096,10 @@ class FlightCapability {
         isAnchored: false
       };
     }
+    const magSpeedScale = Math.sqrt(magnitude);
     const isAnchored = FlightCapability.isDashAnchored(char, arena2);
-    const baseHoriz = mod.getDashHorizontalSpeed(reg);
-    const baseUp = mod.getDashUpwardSpeed(reg);
+    const baseHoriz = mod.getDashHorizontalSpeed(reg) * magSpeedScale;
+    const baseUp = mod.getDashUpwardSpeed(reg) * magSpeedScale;
     const totalMass = Math.max(0.2, char.hasMass ? char.mass : 1.2) + (char.carriedMass || 0);
     const pool = char.energyPool;
     const efficiency = Math.max(0.01, pool ? pool.getMuscleEfficiency(reg) : 0.25);
@@ -12091,6 +12114,7 @@ class FlightCapability {
         reason: "UNANCHORED",
         dirX: ux,
         dirY: uy,
+        magnitude,
         vx: ux * baseHoriz * capScale,
         vy: uy * baseHoriz * capScale,
         vz: baseUp * capScale,
@@ -12110,6 +12134,7 @@ class FlightCapability {
         reason: "COOLDOWN",
         dirX: ux,
         dirY: uy,
+        magnitude,
         vx: ux * baseHoriz * capScale,
         vy: uy * baseHoriz * capScale,
         vz: baseUp * capScale,
@@ -12131,6 +12156,7 @@ class FlightCapability {
           reason: "MIN_ENERGY",
           dirX: ux,
           dirY: uy,
+          magnitude,
           vx: 0,
           vy: 0,
           vz: 0,
@@ -12148,6 +12174,7 @@ class FlightCapability {
           reason: "EXHAUSTED",
           dirX: ux,
           dirY: uy,
+          magnitude,
           vx: 0,
           vy: 0,
           vz: 0,
@@ -12171,6 +12198,7 @@ class FlightCapability {
             reason: "LOW_ENERGY",
             dirX: ux,
             dirY: uy,
+            magnitude,
             vx: 0,
             vy: 0,
             vz: 0,
@@ -12189,6 +12217,7 @@ class FlightCapability {
             reason: "LOW_ENERGY",
             dirX: ux,
             dirY: uy,
+            magnitude,
             vx: 0,
             vy: 0,
             vz: 0,
@@ -12209,8 +12238,10 @@ class FlightCapability {
     const effUp = baseUp * totalScale;
     return {
       canExecute: true,
+      isCancelZone: false,
       dirX: ux,
       dirY: uy,
+      magnitude,
       vx: ux * effHoriz,
       vy: uy * effHoriz,
       vz: effUp,
@@ -12287,6 +12318,7 @@ class FlightCapability {
       originZ,
       dirX: plan.dirX,
       dirY: plan.dirY,
+      magnitude: plan.magnitude,
       vx,
       vy,
       vz,
@@ -12299,11 +12331,15 @@ class FlightCapability {
    * Simulates the ballistic self-throw arc for the Dash Aim Mode preview
    * until the character reaches a wall, arena boundary, or re-enters ground-anchor range while descending.
    */
-  static computeDashPreview(char, dirX, dirY, arena2) {
+  static computeDashPreview(char, dirX, dirY, arena2, options) {
     var _a;
     const mod = char.flightModule;
     if (!mod || !mod.dashEnabled) return null;
-    const plan = FlightCapability.computeSelfThrowPlan(char, dirX, dirY, arena2, { skipCooldownCheck: true });
+    const plan = FlightCapability.computeSelfThrowPlan(char, dirX, dirY, arena2, {
+      skipCooldownCheck: true,
+      magnitude: options == null ? void 0 : options.magnitude,
+      isCancelZone: options == null ? void 0 : options.isCancelZone
+    });
     const g = arena2.gravity || 30;
     const radius = char.hasCollider ? char.colliderRadius : ((_a = char.colliderModule) == null ? void 0 : _a.radius) ?? 0.36;
     const anchorRange = mod.getGroundAnchorRange(char.properties);
@@ -18025,9 +18061,11 @@ class FlightModule {
     __publicField(this, "dashRequireGroundAnchor", true);
     /** Runtime dash aim & ballistic state */
     __publicField(this, "isAimingDash", false);
+    __publicField(this, "isDashCancelZone", false);
     __publicField(this, "dashAimAngle", 0);
     __publicField(this, "dashAimDirX", 1);
     __publicField(this, "dashAimDirY", 0);
+    __publicField(this, "dashAimMagnitude", 1);
     __publicField(this, "lastDashTime", 0);
     __publicField(this, "isDashBallistic", false);
     /** Visual burst telemetry (replicated to remote clients) */
@@ -27627,7 +27665,12 @@ class ServerReliableActionProcessor {
           const dirMag = Math.hypot(rawDirX, rawDirY);
           const dirX = dirMag > 1e-3 && Number.isFinite(rawDirX) ? rawDirX / dirMag : Math.cos(char.facingAngle || 0);
           const dirY = dirMag > 1e-3 && Number.isFinite(rawDirY) ? rawDirY / dirMag : Math.sin(char.facingAngle || 0);
-          const res = FlightCapability.executeSelfThrow(char, dirX, dirY, sim.arena, { skipCooldownCheck: true });
+          const rawMag = Number(actAny.magnitude ?? 1);
+          const clampedMag = Number.isFinite(rawMag) ? Math.max(0.1, Math.min(1, rawMag)) : 1;
+          const res = FlightCapability.executeSelfThrow(char, dirX, dirY, sim.arena, {
+            skipCooldownCheck: true,
+            magnitude: clampedMag
+          });
           if (res) {
             char._lastServerDashTime = nowDash;
             char._lastServerDashRejectTime = 0;

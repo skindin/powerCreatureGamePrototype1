@@ -515,7 +515,13 @@ export class ServerReliableActionProcessor {
           const dirX = dirMag > 0.001 && Number.isFinite(rawDirX) ? rawDirX / dirMag : Math.cos(char.facingAngle || 0);
           const dirY = dirMag > 0.001 && Number.isFinite(rawDirY) ? rawDirY / dirMag : Math.sin(char.facingAngle || 0);
 
-          const res = FlightCapability.executeSelfThrow(char, dirX, dirY, sim.arena, { skipCooldownCheck: true });
+          const rawMag = Number(actAny.magnitude ?? 1.0);
+          const clampedMag = Number.isFinite(rawMag) ? Math.max(0.1, Math.min(1.0, rawMag)) : 1.0;
+
+          const res = FlightCapability.executeSelfThrow(char, dirX, dirY, sim.arena, {
+            skipCooldownCheck: true,
+            magnitude: clampedMag,
+          });
           if (res) {
             (char as any)._lastServerDashTime = nowDash;
             (char as any)._lastServerDashRejectTime = 0;
