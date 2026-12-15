@@ -469,6 +469,24 @@ export class ModularBlockEvaluator {
       const prevY = char.telekineticFrozenPos?.y ?? fallbackPos.y;
       let nextX = prevX;
       let nextY = prevY;
+      // When telekinesis movement is disabled (below minEnergy cutoff), Telepath cannot hold the object
+      // against recoil/kickback — so the anchor must follow the object's real live position instead of staying pinned.
+      if (isTkEnergyCutoff) {
+        nextX = fallbackPos.x;
+        nextY = fallbackPos.y;
+        (char as any)._tkObjectControlCharOffset = {
+          dx: nextX - char.position.x,
+          dy: nextY - char.position.y,
+        };
+        if (activeCursorVp) {
+          (char as any)._tkObjectControlScreenAnchor = {
+            px: nextX * activeCursorVp.scale + activeCursorVp.offsetX,
+            py: nextY * activeCursorVp.scale + activeCursorVp.offsetY,
+          };
+        }
+        char.telekineticFrozenPos = { x: nextX, y: nextY };
+        return { x: nextX, y: nextY, dx: nextX - prevX, dy: nextY - prevY };
+      }
       let screenAnchor = (char as any)._tkObjectControlScreenAnchor as { px: number; py: number } | null | undefined;
       let charOffset = (char as any)._tkObjectControlCharOffset as { dx: number; dy: number } | null | undefined;
       if (usePlayerAnchorForTkFreeze || !activeCursorVp) {
@@ -522,6 +540,7 @@ export class ModularBlockEvaluator {
           anchorMode: "screen" | "player";
         } | null | undefined;
         const freezeCenter = (
+          !isTkEnergyCutoff &&
           execCtx.gamepadStates &&
           isTkTargetGun &&
           savedTkCursorEntry &&
@@ -2006,7 +2025,7 @@ export class ModularBlockEvaluator {
         !char.grappledTarget &&
         (isTkObjectControlNow || isTkGunControlPreEval || isThrowOrShoveActivePreEval)
       )
-        ? (char.telekineticFrozenPos ?? char.telekineticTarget.position)
+        ? (isTkEnergyCutoff ? char.telekineticTarget.position : (char.telekineticFrozenPos ?? char.telekineticTarget.position))
         : char.position;
     const rawStickSource = cursorControlBlock?.stick === "leftStick"
       ? ((execCtx.gamepadStates as any)?.leftStick ?? (execCtx.gamepadStates ? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick") : null))
