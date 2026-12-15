@@ -2881,6 +2881,12 @@ export class ModularBlockEvaluator {
           } else {
             dashMoveX = moveX;
             dashMoveY = moveY;
+            // Even when powered flight is toggled off (not actively pushing up), still read left stick / WASD direction for dash aiming
+            if (Math.hypot(dashMoveX, dashMoveY) <= 0.12 && char.flightModule.dashEnabled && effectiveFlightMode !== "inheritLocomotion") {
+              const { vx: rawDashX, vy: rawDashY } = evalHorizontalModeBlock(b, "flight", false);
+              dashMoveX = rawDashX;
+              dashMoveY = rawDashY;
+            }
           }
 
           // --- Self-Throw / Telekinetic Dash (Hold to aim, release to launch, cancel trigger aborts) ---
@@ -2910,7 +2916,7 @@ export class ModularBlockEvaluator {
             dashSlot?.code && ((prevDashDown && !isDashDown) || isSlotAnyJustReleased(dashSlot))
           );
 
-          if (!char.flightModule.enabled || !char.flightModule.dashEnabled || !dashSlot?.code) {
+          if (!char.flightModule.dashEnabled || !dashSlot?.code) {
             char.flightModule.isAimingDash = false;
             char.activeDashPreview = null;
             (char as any)._dashCancelledUntilRelease = false;

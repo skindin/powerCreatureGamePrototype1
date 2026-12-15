@@ -2577,7 +2577,7 @@ export class Renderer {
    */
   public drawFlightDashEffect(char: Character, ppu: number, arena: Arena, isElevatedPass = false, now = performance.now()): void {
     const fm = char.flightModule;
-    if (!fm || !fm.enabled) return;
+    if (!fm || !fm.dashEnabled) return;
 
     const dashTime = fm.lastVisualDashTime;
     if (!dashTime || dashTime <= 0) return;

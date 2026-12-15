@@ -496,7 +496,7 @@ export class ServerReliableActionProcessor {
         }
       } else if (actType === "self_throw") {
         if (char.isDying || (char as any).isAwaitingRespawn) continue;
-        if (char.flightModule && char.flightModule.enabled && char.flightModule.dashEnabled) {
+        if (char.flightModule && char.flightModule.dashEnabled) {
           const nowDash = performance.now();
           const cooldownMs = char.flightModule.getDashCooldownSec(char.properties) * 1000.0;
           const sinceLast = nowDash - ((char as any)._lastServerDashTime ?? 0);

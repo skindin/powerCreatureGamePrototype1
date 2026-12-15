@@ -585,7 +585,7 @@ export class FlightCapability {
     const ux = rawMag > 0.001 ? dirX / rawMag : Math.cos(char.facingAngle || 0);
     const uy = rawMag > 0.001 ? dirY / rawMag : Math.sin(char.facingAngle || 0);
 
-    if (!mod || !mod.enabled || !mod.dashEnabled || !char.hasVerticalPosition) {
+    if (!mod || !mod.dashEnabled || !char.hasVerticalPosition) {
       return {
         canExecute: false,
         reason: "DISABLED",
@@ -968,8 +968,9 @@ export class FlightCapability {
         vz = nextVz;
 
         const surfaceH = getSurfaceAt(px, py, Math.max(0, pz));
-        // Landed on surface or descended back to coast/anchor catch height
-        const catchZ = isFixedSurfaceMode && mod.enabled ? surfaceH + Math.min(coastHeight, anchorRange) : surfaceH;
+        // Landed on surface or descended back to coast/anchor catch height (only catches in air if active flight is enabled & above minEnergy)
+        const willFlightCatch = isFixedSurfaceMode && mod.enabled && !FlightCapability.isBelowMinEnergy(char);
+        const catchZ = willFlightCatch ? surfaceH + Math.min(coastHeight, anchorRange) : surfaceH;
         if (vz <= 0 && pz <= catchZ) {
           pz = Math.max(surfaceH, catchZ);
           points.push({ x: px, y: py, z: pz });

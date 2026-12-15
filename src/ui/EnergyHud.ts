@@ -373,7 +373,7 @@ export class SinglePlayerHud {
     // Telekinesis, Flight & Self-Throw Dash Min-Energy Cutoff Notches on Energy Reservoir bar
     const tkMinEnergy = char.telekinesisModule?.enabled ? char.telekinesisModule.getMinEnergy(char.properties) : 0;
     const flightMinEnergy = char.flightModule?.enabled ? char.flightModule.getMinEnergy(char.properties) : 0;
-    const dashMinEnergy = char.flightModule?.enabled && char.flightModule.dashEnabled ? char.flightModule.getDashMinEnergy(char.properties) : 0;
+    const dashMinEnergy = char.flightModule?.dashEnabled ? char.flightModule.getDashMinEnergy(char.properties) : 0;
     const tkMinPct = tkMinEnergy > 0 && !infiniteEnergy ? Math.max(0, Math.min(100, (tkMinEnergy / energyCap) * 100)) : 0;
     const flightMinPct = flightMinEnergy > 0 && !infiniteEnergy ? Math.max(0, Math.min(100, (flightMinEnergy / energyCap) * 100)) : 0;
     const dashMinPct = dashMinEnergy > 0 && !infiniteEnergy ? Math.max(0, Math.min(100, (dashMinEnergy / energyCap) * 100)) : 0;
