@@ -2419,8 +2419,7 @@ export class Renderer {
     const sm = char.slamModule;
     if (!sm) return;
 
-    // Neutral dusty shockwave shade (independent of character/player color)
-    const neutralRgba = (a: number): string => `rgba(214, 222, 232, ${Math.max(0, Math.min(1, a)).toFixed(3)})`;
+    const blueRgba = (a: number): string => `rgba(56, 189, 248, ${Math.max(0, Math.min(1, a)).toFixed(3)})`;
 
     const hoverScale = (this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both")
       ? this.viewSettings.visualAltitudeScale
@@ -2438,15 +2437,15 @@ export class Renderer {
       ctx.save();
       ctx.beginPath();
       ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
-      ctx.strokeStyle = neutralRgba(0.32 + pulse * 0.24);
+      ctx.strokeStyle = blueRgba(0.35 + pulse * 0.25);
       ctx.lineWidth = 2.0;
-      ctx.shadowColor = neutralRgba(0.35);
+      ctx.shadowColor = blueRgba(0.4);
       ctx.shadowBlur = Math.max(2, 5 * (ppu / 32));
       ctx.stroke();
       ctx.restore();
     }
 
-    // 2. Radial ground-slam shockwave circle fading from center to outside
+    // 2. Expanding blue shockwave circle outline
     const slamTime = sm.lastVisualSlamTime;
     if (!slamTime || slamTime <= 0) return;
 
@@ -2455,37 +2454,28 @@ export class Renderer {
     if (slamIsElevated !== isElevatedPass) return;
 
     const elapsed = now - slamTime;
-    const duration = 300;
+    const duration = 320;
     if (elapsed < 0 || elapsed > duration) return;
 
     const progress = Math.max(0, Math.min(1.0, elapsed / duration));
-    const alpha = Math.max(0, Math.min(1.0, 1.0 - Math.pow(progress, 2.0)));
+    const easeOut = 1.0 - Math.pow(1.0 - progress, 2.2);
+    const alpha = Math.max(0, Math.min(1.0, 1.0 - Math.pow(progress, 1.8)));
 
     const slamRadius = Math.max(0.4, sm.lastVisualSlamRadius || 2.0);
     const originX = pos.x * ppu;
     const originY = (pos.y - (pos.z ?? 0) * hoverScale) * ppu;
-    const radiusPx = slamRadius * ppu * (0.68 + 0.32 * progress);
+    const startRadiusPx = Math.max(4, (char.colliderRadius || 0.35) * ppu * 0.65);
+    const maxRadiusPx = slamRadius * ppu;
+    const radiusPx = startRadiusPx + (maxRadiusPx - startRadiusPx) * easeOut;
 
     ctx.save();
-    ctx.translate(originX, originY);
-
-    // Softer translucent radial gradient: fades smoothly from center out to 0 at perimeter
-    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, radiusPx);
-    grad.addColorStop(0.0, neutralRgba(0.56));
-    grad.addColorStop(0.25, neutralRgba(0.48));
-    grad.addColorStop(0.58, neutralRgba(0.30));
-    grad.addColorStop(0.85, neutralRgba(0.11));
-    grad.addColorStop(1.0, neutralRgba(0.0));
-
-    ctx.shadowColor = neutralRgba(alpha * 0.35);
-    ctx.shadowBlur = Math.max(3, 8 * (ppu / 32));
-
-    ctx.fillStyle = grad;
-    ctx.globalAlpha = Math.max(0, Math.min(1.0, alpha * 0.88));
     ctx.beginPath();
-    ctx.arc(0, 0, radiusPx, 0, Math.PI * 2);
-    ctx.fill();
-
+    ctx.arc(originX, originY, radiusPx, 0, Math.PI * 2);
+    ctx.strokeStyle = blueRgba(alpha * 0.9);
+    ctx.lineWidth = Math.max(1.5, (4.2 * (1.0 - progress * 0.45)) * Math.max(0.75, ppu / 32));
+    ctx.shadowColor = blueRgba(alpha * 0.65);
+    ctx.shadowBlur = Math.max(3, 8 * (ppu / 32));
+    ctx.stroke();
     ctx.restore();
   }
 }
