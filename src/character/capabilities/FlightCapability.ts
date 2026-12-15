@@ -189,17 +189,43 @@ export class FlightCapability {
     const forcePowerFactor = 0.5 * g;
     const aMaxAtCap = cap > 0 ? (cap * efficiency) / (forcePowerFactor * totalMass) : 60.0;
 
+    const coastHeight = Math.max(0.1, Number.isFinite(char.flightCoastHeight) ? char.flightCoastHeight : 1.5);
+    const hoverTargetZ = isFixedSurfaceMode
+      ? Math.min(effectiveMaxAlt, surfaceHeight + coastHeight)
+      : surfaceHeight + 0.2;
+
+    // Current actual velocities before flight actuation (strip previous tick's Z-wave bias so demand stays steady)
+    const vx0 = char.velocity.x;
+    const vy0 = char.velocity.y;
+    const vz0 = char.verticalVelocity - mod.appliedWaveVz;
+
+    // Self-throw ballistic phase: stay ballistic (no mid-air horizontal air-braking) until
+    // descending back right near hover elevation (or grounded), so momentum carries all the way
+    // through the arc until the character actually reaches hover height.
+    if (mod.isDashBallistic) {
+      const nearHoverCatch = meanZ <= hoverTargetZ + 0.35;
+      if ((vz0 <= 0.25 && isAnchored && nearHoverCatch) || (!isAirborne && vz0 <= 0.25)) {
+        mod.isDashBallistic = false;
+      }
+    }
+    const suppressDashHorizBrake = mod.isDashBallistic;
+
     // Determine desired vertical velocity vzWant using wave-stripped meanZ so oscillation never changes power cost
     let vzWant = 0;
     if (isFixedSurfaceMode) {
-      const coastHeight = Math.max(0.1, Number.isFinite(char.flightCoastHeight) ? char.flightCoastHeight : 1.5);
-      const targetZ = Math.min(effectiveMaxAlt, surfaceHeight + coastHeight);
+      const targetZ = hoverTargetZ;
       const errZ = targetZ - meanZ;
       if (Math.abs(errZ) <= 0.015) {
         vzWant = 0;
       } else if (errZ > 0) {
         const vStopUp = Math.sqrt(2 * g * 0.65 * errZ);
         vzWant = Math.min(maxAscentSpeed, errZ * 7.0, vStopUp);
+      } else if (mod.isDashBallistic) {
+        // During a self-throw ballistic descent, do not artificially cap sink speed high in the air;
+        // let gravity carry the arc and only apply upward catch thrust at the last possible braking curve into hover elevation.
+        const maxCatchDecel = Math.max(12.0, (aMaxAtCap - g) * 0.92);
+        const vStopDown = Math.sqrt(2 * maxCatchDecel * Math.abs(errZ));
+        vzWant = -vStopDown;
       } else {
         const brakeDecel = Math.max(8.0, Math.min(30.0, aMaxAtCap - g));
         const vStopDown = Math.sqrt(2 * brakeDecel * 0.65 * Math.abs(errZ));
@@ -222,21 +248,6 @@ export class FlightCapability {
         vzWant = 0;
       }
     }
-
-    // Current actual velocities before flight actuation (strip previous tick's Z-wave bias so demand stays steady)
-    const vx0 = char.velocity.x;
-    const vy0 = char.velocity.y;
-    const vz0 = char.verticalVelocity - mod.appliedWaveVz;
-
-    // Self-throw ballistic phase: clear once no longer rising and within ground anchor (or grounded).
-    // While rising from a self-throw, skip horizontal flight braking so momentum carries cleanly,
-    // and let ground-anchor range + vertical velocity naturally determine when flight catches again.
-    if (mod.isDashBallistic) {
-      if ((vz0 <= 0.25 && isAnchored) || (!isAirborne && vz0 <= 0.25)) {
-        mod.isDashBallistic = false;
-      }
-    }
-    const suppressDashHorizBrake = mod.isDashBallistic && vz0 > 0.25;
 
     let axCreate = 0;
     let ayCreate = 0;

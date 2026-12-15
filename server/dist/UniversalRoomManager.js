@@ -11734,16 +11734,31 @@ class FlightCapability {
     const cap = mod.getMaxPower(reg);
     const forcePowerFactor = 0.5 * g;
     const aMaxAtCap = cap > 0 ? cap * efficiency / (forcePowerFactor * totalMass) : 60;
+    const coastHeight = Math.max(0.1, Number.isFinite(char.flightCoastHeight) ? char.flightCoastHeight : 1.5);
+    const hoverTargetZ = isFixedSurfaceMode ? Math.min(effectiveMaxAlt, surfaceHeight + coastHeight) : surfaceHeight + 0.2;
+    const vx0 = char.velocity.x;
+    const vy0 = char.velocity.y;
+    const vz0 = char.verticalVelocity - mod.appliedWaveVz;
+    if (mod.isDashBallistic) {
+      const nearHoverCatch = meanZ <= hoverTargetZ + 0.35;
+      if (vz0 <= 0.25 && isAnchored && nearHoverCatch || !isAirborne && vz0 <= 0.25) {
+        mod.isDashBallistic = false;
+      }
+    }
+    const suppressDashHorizBrake = mod.isDashBallistic;
     let vzWant = 0;
     if (isFixedSurfaceMode) {
-      const coastHeight = Math.max(0.1, Number.isFinite(char.flightCoastHeight) ? char.flightCoastHeight : 1.5);
-      const targetZ = Math.min(effectiveMaxAlt, surfaceHeight + coastHeight);
+      const targetZ = hoverTargetZ;
       const errZ = targetZ - meanZ;
       if (Math.abs(errZ) <= 0.015) {
         vzWant = 0;
       } else if (errZ > 0) {
         const vStopUp = Math.sqrt(2 * g * 0.65 * errZ);
         vzWant = Math.min(maxAscentSpeed, errZ * 7, vStopUp);
+      } else if (mod.isDashBallistic) {
+        const maxCatchDecel = Math.max(12, (aMaxAtCap - g) * 0.92);
+        const vStopDown = Math.sqrt(2 * maxCatchDecel * Math.abs(errZ));
+        vzWant = -vStopDown;
       } else {
         const brakeDecel = Math.max(8, Math.min(30, aMaxAtCap - g));
         const vStopDown = Math.sqrt(2 * brakeDecel * 0.65 * Math.abs(errZ));
@@ -11765,15 +11780,6 @@ class FlightCapability {
         vzWant = 0;
       }
     }
-    const vx0 = char.velocity.x;
-    const vy0 = char.velocity.y;
-    const vz0 = char.verticalVelocity - mod.appliedWaveVz;
-    if (mod.isDashBallistic) {
-      if (vz0 <= 0.25 && isAnchored || !isAirborne && vz0 <= 0.25) {
-        mod.isDashBallistic = false;
-      }
-    }
-    const suppressDashHorizBrake = mod.isDashBallistic && vz0 > 0.25;
     let axCreate = 0;
     let ayCreate = 0;
     let hoverAz = 0;
@@ -34442,8 +34448,12 @@ const _ControlsInspector = class _ControlsInspector {
         b.ascendTrigger = b.ascendTrigger || { code: isGp ? "GamepadA" : "Space", requireCleanPress: false };
         b.descendTrigger = b.descendTrigger || { code: isGp ? "GamepadB" : "ShiftLeft", requireCleanPress: false };
         b.flightToggleTrigger = b.flightToggleTrigger || { code: isGp ? "GamepadDpadDown" : "KeyG", requireCleanPress: true };
+        b.dashMode = b.dashMode === "quickPress" ? "quickPress" : "aimAndRelease";
+        b.dashTargetDistance = Number.isFinite(b.dashTargetDistance) ? Math.max(0.5, Number(b.dashTargetDistance)) : 10;
         b.dashTrigger = b.dashTrigger !== void 0 ? b.dashTrigger : { code: isGp ? "GamepadLB" : "ShiftLeft", requireCleanPress: true };
         b.dashCancelTrigger = b.dashCancelTrigger !== void 0 ? b.dashCancelTrigger : { code: isGp ? "GamepadLS" : "KeyX", requireCleanPress: true };
+        const dashMode = b.dashMode;
+        const dashTargetDistance = b.dashTargetDistance;
         b.altitudeMode = b.altitudeMode || "manual";
         b.flightActivationMode = b.flightActivationMode || "toggle";
         b.coastHeight = Number.isFinite(b.coastHeight) ? Math.max(0.1, Number(b.coastHeight)) : 1.5;
@@ -34625,18 +34635,39 @@ const _ControlsInspector = class _ControlsInspector {
                 </label>
               </div>
             `}
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 12px; align-items: start; padding-top: 8px; border-top: 1px dashed rgba(168, 85, 247, 0.3);">
-              <div>
-                ${this.renderInputSlot(b.id, "dashTrigger", b.dashTrigger, "Self-Throw Dash (Hold Aim / Release Launch)")}
-                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
-                  Hold to aim a telekinetic self-throw in your movement/facing direction; release to dash forward &amp; upward.
-                </div>
+            <div style="display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px dashed rgba(168, 85, 247, 0.35);">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+                <span style="font-size: 0.68rem; font-weight: 700; color: #d8b4fe;">💨 Self-Throw Dash Control Mode</span>
+                <select class="block-flight-dash-mode dev-select" data-block-id="${b.id}" style="font-size: 0.70rem; padding: 3px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(168, 85, 247, 0.45); border-radius: 4px;">
+                  <option value="aimAndRelease" ${dashMode === "aimAndRelease" ? "selected" : ""}>Hold to Aim &amp; Release (Analog Distance + Cancel)</option>
+                  <option value="quickPress" ${dashMode === "quickPress" ? "selected" : ""}>Quick Press Dash (Instant in Direction)</option>
+                </select>
               </div>
-              <div>
-                ${this.renderInputSlot(b.id, "dashCancelTrigger", b.dashCancelTrigger, "Cancel Self-Throw Dash")}
-                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
-                  Press while aiming a self-throw dash to abort without launching.
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 12px; align-items: start;">
+                <div>
+                  ${this.renderInputSlot(b.id, "dashTrigger", b.dashTrigger, dashMode === "quickPress" ? "Quick Self-Throw Dash (Press)" : "Self-Throw Dash (Hold Aim / Release Launch)")}
+                  <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
+                    ${dashMode === "quickPress" ? "Press to immediately dash in your movement (or facing) direction." : "Hold to aim a telekinetic self-throw (stick magnitude scales distance; release near center cancels)."}
+                  </div>
                 </div>
+                ${dashMode === "quickPress" ? `
+                  <div style="background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(168, 85, 247, 0.3); border-radius: 6px; padding: 8px 10px;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                      <span style="font-size: 0.66rem; font-weight: 700; color: #e2e8f0;">Target Dash Distance (u)</span>
+                      <input type="number" class="block-flight-dash-target-dist" data-block-id="${b.id}" min="0.5" max="50" step="0.5" value="${dashTargetDistance}" style="width: 72px; font-size: 0.72rem; padding: 3px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(168, 85, 247, 0.45); border-radius: 4px;" />
+                    </div>
+                    <div style="font-size: 0.60rem; color: #64748b; margin-top: 4px; line-height: 1.3;">
+                      Desired horizontal dash distance. FlightModule max speed, power cap, or remaining energy may limit actual distance lower.
+                    </div>
+                  </div>
+                ` : `
+                  <div>
+                    ${this.renderInputSlot(b.id, "dashCancelTrigger", b.dashCancelTrigger, "Cancel Self-Throw Dash")}
+                    <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
+                      Press while aiming a self-throw dash to abort without launching.
+                    </div>
+                  </div>
+                `}
               </div>
             </div>
           </div>
@@ -37446,6 +37477,45 @@ const _ControlsInspector = class _ControlsInspector {
         };
         inp.addEventListener("input", (e) => applyCoastHeight(e, false));
         inp.addEventListener("change", (e) => applyCoastHeight(e, true));
+      });
+      root.querySelectorAll(".block-flight-dash-mode").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = sel.dataset.blockId;
+          const block = blocks.find((b) => b.id === bId);
+          if (!block) return;
+          const val = e.target.value;
+          block.dashMode = val === "quickPress" ? "quickPress" : "aimAndRelease";
+          if (!Number.isFinite(block.dashTargetDistance)) {
+            block.dashTargetDistance = 10;
+          }
+          _ControlsInspector.syncLiveWorkingSchema();
+          this.renderActiveView();
+        });
+      });
+      root.querySelectorAll(".block-flight-dash-target-dist").forEach((inp) => {
+        const applyTargetDist = (e, clampOnFinish) => {
+          const bId = inp.dataset.blockId;
+          const block = blocks.find((b) => b.id === bId);
+          if (!block) return;
+          const raw = parseFloat(e.target.value);
+          if (Number.isFinite(raw)) {
+            const clamped = Math.max(0.5, Math.min(50, raw));
+            block.dashTargetDistance = clamped;
+            if (clampOnFinish) {
+              e.target.value = String(clamped);
+            }
+            _ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          } else if (clampOnFinish) {
+            const fallback = Number.isFinite(block.dashTargetDistance) ? Math.max(0.5, Math.min(50, Number(block.dashTargetDistance))) : 10;
+            block.dashTargetDistance = fallback;
+            e.target.value = String(fallback);
+            _ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        };
+        inp.addEventListener("input", (e) => applyTargetDist(e, false));
+        inp.addEventListener("change", (e) => applyTargetDist(e, true));
       });
       root.querySelectorAll(".block-flight-face-toggle").forEach((chk) => {
         chk.addEventListener("change", (e) => {

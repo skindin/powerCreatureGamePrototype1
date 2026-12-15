@@ -2889,8 +2889,9 @@ export class ModularBlockEvaluator {
             }
           }
 
-          // --- Self-Throw / Telekinetic Dash (Hold to aim, release to launch, cancel trigger aborts) ---
+          // --- Self-Throw / Telekinetic Dash (aimAndRelease OR quickPress mode) ---
           const isGpDevice = Boolean(execCtx.gamepadStates);
+          const dashMode = b.dashMode === "quickPress" ? "quickPress" : "aimAndRelease";
           const dashSlot: BlockInputSlot | undefined =
             b.dashTrigger !== undefined
               ? b.dashTrigger
@@ -2907,7 +2908,21 @@ export class ModularBlockEvaluator {
           let dashMagnitude = 1.0;
           let isDashCancelZone = false;
 
-          if (isGpDevice) {
+          if (dashMode === "quickPress") {
+            // Quick Press mode: dash immediately in movement direction (or facing direction when neutral)
+            // using the control block's target horizontal distance (ability module limits may clamp it lower).
+            if (rawStickMag > 0.12) {
+              dashDirX = dashMoveX / rawStickMag;
+              dashDirY = dashMoveY / rawStickMag;
+            }
+            const g = execCtx.arena?.gravity || 30.0;
+            const vHMax = char.flightModule.getDashHorizontalSpeed(char.properties);
+            const vZMax = char.flightModule.getDashUpwardSpeed(char.properties);
+            const maxHorizDist = Math.max(0.5, (2 * vHMax * vZMax) / Math.max(1.0, g));
+            const targetDist = Math.max(0.5, Number.isFinite(b.dashTargetDistance) ? Number(b.dashTargetDistance) : 10.0);
+            dashMagnitude = Math.max(0.05, Math.min(1.0, targetDist / maxHorizDist));
+            isDashCancelZone = false;
+          } else if (isGpDevice) {
             if (rawStickMag < DASH_CANCEL_MAG_THRESHOLD) {
               isDashCancelZone = true;
               dashMagnitude = 0;
@@ -2959,6 +2974,21 @@ export class ModularBlockEvaluator {
             char.flightModule.isDashCancelZone = false;
             char.activeDashPreview = null;
             (char as any)._dashCancelledUntilRelease = false;
+          } else if (dashMode === "quickPress") {
+            char.flightModule.isAimingDash = false;
+            char.flightModule.isDashCancelZone = false;
+            char.activeDashPreview = null;
+            (char as any)._dashCancelledUntilRelease = false;
+            const quickSlot: BlockInputSlot = { ...dashSlot, requireCleanPress: true };
+            if (isSlotActive(quickSlot, "down", true, b.id, "flight.dashQuick") || (!prevDashDown && isDashDown)) {
+              const dashRes = execCtx.arena
+                ? FlightCapability.executeSelfThrow(char, dashDirX, dashDirY, execCtx.arena, { magnitude: dashMagnitude })
+                : null;
+              if (dashRes) {
+                char.onSelfThrowExecuted?.(dashRes);
+              }
+              claimSlot(quickSlot, b.id, "flight.dashQuick", true);
+            }
           } else if (char.flightModule.isAimingDash) {
             const cancelPressed = Boolean(
               dashCancelSlot?.code && isSlotActive(dashCancelSlot, "down", true, b.id, "flight.dashCancel")
