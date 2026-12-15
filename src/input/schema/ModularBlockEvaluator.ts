@@ -566,6 +566,9 @@ export class ModularBlockEvaluator {
         char.isHoldingThrowRelease = false;
         char.isAimingWallClear = false;
         char.isTriggerPullThrowing = false;
+        char.isPowerThrowCharging = false;
+        char.powerThrowChargeStartTime = null;
+        char.powerThrowChargeProgress = 0;
         char.throwChargeStartTime = null;
         char.throwChargeProgress = 0;
         (char as any)._throwRequiresFreshPress = false;
@@ -593,7 +596,9 @@ export class ModularBlockEvaluator {
           }
         }
       }
-      isAimingTrajectory = true;
+      if (!isTkTargetGun) {
+        isAimingTrajectory = true;
+      }
     }
 
     // Reticle/Aim target position (works seamlessly for mouse, virtual object-control mouse, and gamepad reticle)
@@ -4057,6 +4062,8 @@ export class ModularBlockEvaluator {
           }
 
           if ((isHoldingGun && !isThrowOverrideActive) || throwLockout) {
+            isAimingTrajectory = false;
+            char.isAimingTrajectory = false;
             char.isChargingThrow = false;
             char.isAimingWallClear = false;
             char.isHoldingThrowRelease = false;
