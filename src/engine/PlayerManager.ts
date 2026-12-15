@@ -2189,6 +2189,40 @@ export class PlayerManager {
           }
 
           if (targetObj && isTargetInReach) {
+            const snapCursorToTelekineticTarget = (newTkObj: GameObject) => {
+              const snapX = newTkObj.position.x;
+              const snapY = newTkObj.position.y;
+              char.telekineticAimPos = { x: snapX, y: snapY };
+              char.telekineticFrozenPos = null;
+              (char as any)._tkCursorState = null;
+              char.aimTarget = { x: snapX, y: snapY };
+              if (entry && entry.slotIndex !== undefined) {
+                const slot = input.gamepadSlots.get(entry.slotIndex);
+                if (slot) {
+                  slot.aimPos = { x: snapX, y: snapY };
+                  input.clampWorldPosToView(slot.aimPos, input.getGamepadViewport(entry.slotIndex), 10, this.arena);
+                  input.syncGamepadViewportPosFromWorldPos(entry.slotIndex, slot.aimPos);
+                  slot.aimOffset = {
+                    x: slot.aimPos.x - char.position.x,
+                    y: slot.aimPos.y - char.position.y,
+                  };
+                  slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
+                  slot.aimOffsetInitialized = true;
+                  char.telekineticAimPos = { x: slot.aimPos.x, y: slot.aimPos.y };
+                  char.aimTarget = { x: slot.aimPos.x, y: slot.aimPos.y };
+                }
+              } else if (isKeyboardPlayer && (input.keyboardPlayerCursorVirtualActive || input.telekineticVirtualMouseActive)) {
+                input.actualMousePos.x = snapX;
+                input.actualMousePos.y = snapY;
+                input.clampWorldPosToView(input.actualMousePos, input.keyboardViewport, 10, this.arena);
+                input.mousePos.x = input.actualMousePos.x;
+                input.mousePos.y = input.actualMousePos.y;
+                input.recordedMousePos = { x: input.actualMousePos.x, y: input.actualMousePos.y };
+                char.telekineticAimPos = { x: input.actualMousePos.x, y: input.actualMousePos.y };
+                char.aimTarget = { x: input.actualMousePos.x, y: input.actualMousePos.y };
+              }
+            };
+
             grabState.grabSuppressed = true;
             if (isKeyboardPlayer) {
               grabState.mouseGrabSuppressed = true;
@@ -2214,6 +2248,9 @@ export class PlayerManager {
                 if (!targetObj.isCharacter) {
                   (targetObj as any)._swapIgnoreCharId = char.id;
                 }
+              }
+              if (char.telekinesisModule?.enabled && !expectsGrapple) {
+                snapCursorToTelekineticTarget(targetObj);
               }
               this.onPriorityGrabRequested?.(playerId, char.id, netTargetId);
               if (expectsGrapple) {
@@ -2249,6 +2286,9 @@ export class PlayerManager {
                 this.lastHeldObjectIds.set(char.id, itemToHold.id);
                 char.isUsingItem = false;
                 char.eatRateWatts = 0;
+                if (char.telekineticTarget === itemToHold) {
+                  snapCursorToTelekineticTarget(itemToHold);
+                }
                 ClientActionDispatcher.dispatchPickup(
                   this.onReliableActionDispatched,
                   isReplay,
