@@ -2592,7 +2592,8 @@ export class Renderer {
   }
 
   /**
-   * Renders the Self-Throw Dash launch burst shockwave and psychokinetic speed streaks (local & remote).
+   * Renders a burst of Telepath's psychokinetic powers erupting from the character
+   * in the opposite direction of their self-throw dash (local & remote).
    */
   public drawFlightDashEffect(char: Character, ppu: number, arena: Arena, isElevatedPass = false, now = performance.now()): void {
     const fm = char.flightModule;
@@ -2607,7 +2608,7 @@ export class Renderer {
     if (dashIsElevated !== isElevatedPass) return;
 
     const elapsed = now - dashTime;
-    const duration = 320;
+    const duration = 420;
     if (elapsed < 0 || elapsed > duration) return;
 
     const ctx = this.ctx;
@@ -2615,44 +2616,152 @@ export class Renderer {
     const hoverScale = useHover ? this.viewSettings.visualAltitudeScale : 0;
 
     const progress = Math.max(0, Math.min(1.0, elapsed / duration));
-    const easeOut = 1.0 - Math.pow(1.0 - progress, 2.2);
-    const alpha = Math.max(0, Math.min(1.0, 1.0 - Math.pow(progress, 1.7)));
+    const easeOut = 1.0 - Math.pow(1.0 - progress, 2.5);
+    const fadeIn = Math.min(1.0, elapsed / 30);
+    const fadeOut = Math.pow(1.0 - progress, 1.85);
+    const alpha = fadeIn * fadeOut;
+    if (alpha <= 0.008) return;
 
     const ox = pos.x * ppu;
     const oy = (pos.y - (pos.z ?? 0) * hoverScale) * ppu;
     const dirX = fm.lastVisualDashDir?.x ?? 1;
     const dirY = fm.lastVisualDashDir?.y ?? 0;
-    const angle = Math.atan2(dirY, dirX);
-
+    // Emit strictly in the opposite direction of the dash (Newton's 3rd-law telekinetic push-off)
+    const backAngle = Math.atan2(-dirY, -dirX);
     const baseR = Math.max(6, (char.colliderRadius || 0.36) * ppu);
-    const ringR = baseR * (0.85 + easeOut * 1.9);
+    const speedNorm = Math.max(0.45, Math.min(1.35, (fm.lastVisualDashSpeed || 16) / 16));
+    const maxBurstDist = baseR * (2.6 + 2.4 * speedNorm);
+    const nowSec = now * 0.001;
+    // Deterministic per-dash seed so particles travel smoothly across frames
+    const dashSeed = ((dashTime * 0.0137) % 100) + (pos.x * 3.17 + pos.y * 7.31);
+    const colors = ["#c084fc", "#a855f7", "#e879f9", "#e9d5ff"];
 
     ctx.save();
-    // 1. Expanding launch pulse ring at takeoff origin
-    ctx.beginPath();
-    ctx.arc(ox, oy, ringR, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(192, 132, 252, ${(alpha * 0.85).toFixed(3)})`;
-    ctx.lineWidth = Math.max(1.5, (3.4 * (1.0 - progress * 0.5)) * Math.max(0.75, ppu / 32));
-    ctx.shadowColor = `rgba(168, 85, 247, ${(alpha * 0.65).toFixed(3)})`;
-    ctx.shadowBlur = Math.max(3, 8 * (ppu / 32));
-    ctx.stroke();
+    ctx.lineCap = "round";
+    ctx.shadowColor = "rgba(192, 132, 252, 0.85)";
+    ctx.shadowBlur = Math.max(2, 10 * (ppu / 32) * alpha);
 
-    // 2. Directional psychokinetic slipstream streaks trailing behind the launch
-    ctx.translate(ox, oy);
-    ctx.rotate(angle);
-    const streakLen = baseR * (1.6 + easeOut * 2.4);
-    for (const latOffset of [-0.55, 0, 0.55]) {
-      const yOff = latOffset * baseR;
-      const startX = -baseR * 0.2 + easeOut * baseR * 0.6;
-      const endX = startX - streakLen * (latOffset === 0 ? 1.0 : 0.75);
+    // 1. Short ignition flare right at the rear edge of takeoff
+    if (elapsed < 160) {
+      const ignT = 1.0 - elapsed / 160;
+      const ignAlpha = ignT * ignT;
+      const flareX = ox + Math.cos(backAngle) * baseR * 0.45;
+      const flareY = oy + Math.sin(backAngle) * baseR * 0.45;
+      const flareR = baseR * (0.45 + (1 - ignT) * 0.65);
       ctx.beginPath();
-      ctx.moveTo(startX, yOff);
-      ctx.lineTo(endX, yOff);
-      ctx.strokeStyle = `rgba(233, 213, 255, ${(alpha * (latOffset === 0 ? 0.8 : 0.55)).toFixed(3)})`;
-      ctx.lineWidth = Math.max(1.2, (latOffset === 0 ? 2.6 : 1.7) * Math.max(0.75, ppu / 32));
-      ctx.lineCap = "round";
+      const flareSteps = 20;
+      for (let i = 0; i <= flareSteps; i++) {
+        const a = (i / flareSteps) * Math.PI * 2;
+        const wob = Math.sin(a * 4 + nowSec * 16 + dashSeed) * baseR * 0.14 * ignT;
+        const px = flareX + Math.cos(a) * (flareR + wob);
+        const py = flareY + Math.sin(a) * (flareR + wob);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = `rgba(216, 180, 254, ${(ignAlpha * 0.28).toFixed(3)})`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(232, 121, 249, ${(ignAlpha * 0.75).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.2, 2.2 * (ppu / 32));
       ctx.stroke();
     }
+
+    // 2. Dual wavy psychokinetic shockwave ribbons blasting opposite the dash direction
+    const drawBackWavyArc = (
+      distPx: number,
+      halfArcRad: number,
+      strokeColor: string,
+      lineWidth: number,
+      ampPx: number,
+      phaseOffset: number,
+      alphaScale: number
+    ) => {
+      if (distPx < 3 || alpha * alphaScale <= 0.008) return;
+      const steps = 24;
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha * alphaScale));
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = Math.max(0.8, lineWidth);
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const frac = i / steps;
+        const ang = backAngle - halfArcRad + frac * (halfArcRad * 2);
+        const endTaper = Math.sin(frac * Math.PI);
+        const ripple =
+          Math.sin(frac * Math.PI * 5 + nowSec * 15 + dashSeed * 11 + phaseOffset) * ampPx +
+          Math.cos(frac * Math.PI * 9 - nowSec * 11 + phaseOffset) * (ampPx * 0.45);
+        const r = Math.max(2, distPx + ripple * endTaper);
+        const px = ox + Math.cos(ang) * r;
+        const py = oy + Math.sin(ang) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    };
+
+    const frontDist = baseR * 0.5 + maxBurstDist * 0.72 * easeOut;
+    const trailDist = baseR * 0.35 + maxBurstDist * 0.44 * Math.pow(easeOut, 0.85);
+    const widthScale = Math.max(0.75, ppu / 32) * (0.55 + 0.45 * alpha);
+    const ampScale = (2.6 * (ppu / 32)) * (0.5 + 0.5 * (1 - progress * 0.6));
+
+    // Outer primary violet ribbon + bright lavender core
+    drawBackWavyArc(frontDist, 0.92, "#a855f7", 3.6 * widthScale, ampScale, 0.0, 0.75);
+    drawBackWavyArc(frontDist, 0.86, "#e9d5ff", 1.7 * widthScale, ampScale * 0.75, 0.4, 0.9);
+    // Secondary trailing fuchsia wave
+    drawBackWavyArc(trailDist, 0.72, "#e879f9", 2.4 * widthScale, ampScale * 0.85, 2.1, 0.6);
+
+    // 3. Fan burst of glowing telepathy particles erupting backward from the character
+    const particleCount = Math.round(14 + 6 * speedNorm);
+    const maxSpreadRad = 0.88; // ~100 deg cone opposite dash direction
+    for (let i = 0; i < particleCount; i++) {
+      // Deterministic pseudo-random values per particle index
+      const h1 = Math.sin(dashSeed * 12.9898 + i * 78.233) * 43758.5453;
+      const r1 = h1 - Math.floor(h1);
+      const h2 = Math.sin(dashSeed * 39.346 + i * 11.135) * 24634.6345;
+      const r2 = h2 - Math.floor(h2);
+      const h3 = Math.sin(dashSeed * 93.989 + i * 67.345) * 19531.231;
+      const r3 = h3 - Math.floor(h3);
+
+      // Slight center-weighted angular spread so the jet core is denser
+      const spreadFrac = (r1 - 0.5) * 2;
+      const angOffset = Math.sign(spreadFrac) * Math.pow(Math.abs(spreadFrac), 1.25) * maxSpreadRad;
+      const pAng = backAngle + angOffset;
+      const pSpeedScale = 0.42 + r2 * 0.82;
+      const pLife = Math.min(1, progress * (0.9 + r3 * 0.55));
+      if (pLife >= 1) continue;
+
+      const pEase = 1.0 - Math.pow(1.0 - pLife, 2.2);
+      const dist = baseR * 0.4 + maxBurstDist * pSpeedScale * pEase;
+      // Subtle perpendicular telepathic drift wave
+      const wobble = Math.sin(pLife * Math.PI * 3.0 + i * 1.9) * baseR * 0.22 * pEase;
+      const perpX = -Math.sin(pAng);
+      const perpY = Math.cos(pAng);
+
+      const px = ox + Math.cos(pAng) * dist + perpX * wobble;
+      const py = oy + Math.sin(pAng) * dist + perpY * wobble;
+
+      const pAlpha = fadeIn * Math.pow(1.0 - pLife, 1.55) * (0.65 + 0.35 * r3);
+      const pRadius = Math.max(1.1, (1.6 + r3 * 2.1) * (ppu / 32) * (1.0 - pLife * 0.55));
+      const color = colors[i % colors.length];
+
+      // Tiny glowing tail streak behind faster particles
+      if (pSpeedScale > 0.65 && pLife < 0.75) {
+        const tailLen = pRadius * (2.6 + pSpeedScale * 2.0) * (1 - pLife);
+        ctx.globalAlpha = Math.max(0, Math.min(1, pAlpha * 0.5));
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(0.8, pRadius * 0.85);
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px - Math.cos(pAng) * tailLen, py - Math.sin(pAng) * tailLen);
+        ctx.stroke();
+      }
+
+      ctx.globalAlpha = Math.max(0, Math.min(1, pAlpha));
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(px, py, pRadius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.restore();
   }
 }
