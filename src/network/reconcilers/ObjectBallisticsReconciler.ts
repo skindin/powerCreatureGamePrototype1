@@ -714,7 +714,9 @@ export class ObjectBallisticsReconciler {
     for (let i = gameLoop.objects.length - 1; i >= 0; i--) {
       const obj = gameLoop.objects[i];
       if (!serverObjIds.has(obj.id)) {
+        const isExplicitlyDeleted = gameLoop.deletedConsumableIds.has(obj.id);
         const isFreshLocalVomitGlob =
+          !isExplicitlyDeleted &&
           obj.id.startsWith("vomit_glob_") &&
           Date.now() - ((obj as any)._localCreatedAtMs ?? 0) < 1000;
         if (isFreshLocalVomitGlob) {
@@ -846,16 +848,36 @@ export class ObjectBallisticsReconciler {
             })
           : undefined,
         rollModule:
-          sObj.angX !== undefined || sObj.angY !== undefined || sObj.angZ !== undefined
+          sObj.id.startsWith("vomit_glob_")
             ? new RollModule({
-                rollResistance: 0.0,
+                rollResistance: 0.25,
+                enabled: true,
+                bumpyRollEnabled: true,
+                bumpiness: 0.65,
+                seed: (() => {
+                  let h = 2166136261 >>> 0;
+                  for (let ci = 0; ci < sObj.id.length; ci++) {
+                    h ^= sObj.id.charCodeAt(ci);
+                    h = Math.imul(h, 16777619) >>> 0;
+                  }
+                  return (h % 99999) + 1;
+                })(),
                 angularVelocity: {
                   x: sObj.angX ?? 0,
                   y: sObj.angY ?? 0,
                   z: sObj.angZ ?? 0,
                 },
               })
-            : undefined,
+            : (sObj.angX !== undefined || sObj.angY !== undefined || sObj.angZ !== undefined
+                ? new RollModule({
+                    rollResistance: 0.0,
+                    angularVelocity: {
+                      x: sObj.angX ?? 0,
+                      y: sObj.angY ?? 0,
+                      z: sObj.angZ ?? 0,
+                    },
+                  })
+                : undefined),
       });
       if (localObj.gunModule) {
         if (sObj.gunHeat !== undefined) localObj.gunModule.heat = sObj.gunHeat;

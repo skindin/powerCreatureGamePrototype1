@@ -10169,7 +10169,7 @@ const _VomitCapability = class _VomitCapability {
    * an already-held throw-up ball so the character can throw it normally afterward.
    */
   static depositIntoMouth(char, dt, rateWatts, objects2, arena2) {
-    var _a;
+    var _a, _b;
     if (!this.canDepositIntoMouth(char) || dt <= 0) return null;
     const mod = char.vomitModule;
     const pool = char.energyPool;
@@ -10207,7 +10207,8 @@ const _VomitCapability = class _VomitCapability {
       const spawnX = char.position.x + dirX * mouthDist;
       const spawnY = char.position.y + dirY * mouthDist;
       const spawnZ = Math.max(0, (char.position.z || 0) + (char.colliderRadius || 0.4) * 0.35);
-      const globId = `vomit_glob_${Date.now()}_${_VomitCapability._globCounter++}`;
+      const safeOwner = (char.playerId || char.id || "local").replace(/[^a-zA-Z0-9_-]/g, "");
+      const globId = `vomit_glob_${safeOwner}_${Date.now()}_${_VomitCapability._globCounter++}`;
       const bumpSeed = this.deterministicSeedFromId(globId);
       const bumpiness = Math.max(0, Math.min(1, mod.globBumpiness ?? 0.65));
       const glob2 = new GameObject({
@@ -10235,6 +10236,7 @@ const _VomitCapability = class _VomitCapability {
       });
       glob2.isRuntimeSpawned = true;
       glob2._localCreatedAtMs = Date.now();
+      glob2._lastLocalDepositMs = performance.now();
       if (glob2.bounceModule) {
         glob2.bounceModule.verticalBounce = true;
       }
@@ -10277,6 +10279,7 @@ const _VomitCapability = class _VomitCapability {
       glob2.wakeUp();
       char.heldObject = glob2;
       char.hasDiedAwaitingNewPickup = false;
+      (_b = char.onBarfBallCreated) == null ? void 0 : _b.call(char, glob2, initialEnergy, effectiveRate);
       return glob2;
     }
     const glob = char.heldObject || char.grappledTarget;
@@ -10324,7 +10327,124 @@ const _VomitCapability = class _VomitCapability {
       glob.rigidbodyModule.massProp.set(globMass, glob.properties);
     }
     glob.name = `Barf Ball (${Math.round(newBallEnergy)}J)`;
+    glob._lastLocalDepositMs = performance.now();
     glob.wakeUp();
+    return glob;
+  }
+  /**
+   * Authoritative server-side creation of a mouth-deposited barf ball using the client's
+   * optimistic `globId`. Returns the created (or existing) ball if valid, or `null` if the
+   * character lacks sufficient energy, is exhausted, cannot deposit, or already holds another item.
+   */
+  static createAuthoritativeDepositGlob(char, globId, requestedInitialEnergy, objects2, arena2) {
+    if (!globId || !this.canDepositIntoMouth(char)) return null;
+    const mod = char.vomitModule;
+    const pool = char.energyPool;
+    if (!mod || !pool) return null;
+    const existing = objects2.find((o) => o.id === globId);
+    if (existing) return existing;
+    if (char.heldObject || char.grappledTarget) {
+      return null;
+    }
+    if (!pool.infiniteEnergy && pool.isExhausted) {
+      pool.notifyInsufficientEnergy({
+        abilityId: "vomit",
+        demandedAmount: 50,
+        isBurst: false,
+        unit: "W/s",
+        registry: char.properties
+      });
+      return null;
+    }
+    const curEnergy = pool.getCurrentEnergy(char.properties);
+    const minFloor = mod.getMinRemainingEnergyFloor(char.properties);
+    const availableEnergy = pool.infiniteEnergy ? Infinity : Math.max(0, curEnergy - minFloor);
+    const maxBallCap = mod.getMaxBallEnergy(char.properties);
+    if (!pool.infiniteEnergy && availableEnergy < 50) {
+      pool.notifyInsufficientEnergy({
+        abilityId: "vomit",
+        demandedAmount: 50,
+        isBurst: false,
+        unit: "W/s",
+        registry: char.properties
+      });
+      return null;
+    }
+    const clampedInitial = Math.max(80, Math.min(maxBallCap, Number.isFinite(requestedInitialEnergy) ? requestedInitialEnergy : 80));
+    const initialEnergy = pool.infiniteEnergy ? clampedInitial : Math.min(clampedInitial, availableEnergy);
+    if (initialEnergy <= 0.1) return null;
+    if (!pool.infiniteEnergy) {
+      pool.currentEnergyProp.set(Math.max(0, curEnergy - initialEnergy), char.properties);
+    }
+    pool.recordContinuousConsumption("vomit", initialEnergy / (1 / 60));
+    const { globRadius, globMass } = this.computeGlobPhysicalSize(char, initialEnergy);
+    const dirX = Math.cos(char.facingAngle || 0);
+    const dirY = Math.sin(char.facingAngle || 0);
+    const mouthDist = (char.colliderRadius || 0.4) + globRadius;
+    const spawnX = char.position.x + dirX * mouthDist;
+    const spawnY = char.position.y + dirY * mouthDist;
+    const spawnZ = Math.max(0, (char.position.z || 0) + (char.colliderRadius || 0.4) * 0.35);
+    const bumpSeed = this.deterministicSeedFromId(globId);
+    const bumpiness = Math.max(0, Math.min(1, mod.globBumpiness ?? 0.65));
+    const glob = new GameObject({
+      id: globId,
+      name: `Barf Ball (${Math.round(initialEnergy)}J)`,
+      position: { x: spawnX, y: spawnY, z: spawnZ },
+      velocity: { x: 0, y: 0 },
+      verticalVelocity: 0,
+      hasVerticalVelocity: true,
+      mass: globMass,
+      staticGroundFrictionMod: 0.42,
+      dynamicGroundFrictionMod: 0.42,
+      bounceMod: 0.25,
+      rollModule: new RollModule({
+        rollResistance: 0.25,
+        enabled: true,
+        bumpyRollEnabled: bumpiness > 0.01,
+        bumpiness,
+        seed: bumpSeed
+      }),
+      hasGravity: true,
+      hasVerticalPosition: true,
+      colliderRadius: globRadius,
+      color: mod.globColor || "#65a30d"
+    });
+    glob.isRuntimeSpawned = true;
+    if (glob.bounceModule) {
+      glob.bounceModule.verticalBounce = true;
+    }
+    const { globRadius: maxRadiusAtCap, globMass: maxMassAtCap } = this.computeGlobPhysicalSize(char, maxBallCap);
+    glob.consumableModule = new ConsumableModule({
+      tag: mod.consumableTag || "vomit",
+      totalEnergyJoules: maxBallCap,
+      remainingEnergyJoules: initialEnergy,
+      consumeRateWatts: mod.consumeRateWatts || 900,
+      minScaleFloor: 0.25,
+      minRadiusFloor: 0.12,
+      enabled: true
+    });
+    glob.consumableModule.initialColliderRadius = maxRadiusAtCap;
+    glob.consumableModule.initialMass = maxMassAtCap;
+    if (!objects2.includes(glob)) {
+      objects2.push(glob);
+    }
+    const arenaEntities = arena2 == null ? void 0 : arena2.entities;
+    if (Array.isArray(arenaEntities) && !arenaEntities.includes(glob)) {
+      arenaEntities.push(glob);
+    }
+    glob.isHeld = true;
+    glob.heldBy = char;
+    glob.isInFlight = false;
+    glob.lastThrower = null;
+    glob.originalThrower = null;
+    glob.velocity.x = 0;
+    glob.velocity.y = 0;
+    glob.verticalVelocity = 0;
+    glob.wakeUp();
+    char.heldObject = glob;
+    char.hasDiedAwaitingNewPickup = false;
+    char._lastServerPickupTime = performance.now();
+    char._serverPickupConfirmedByClient = false;
     return glob;
   }
   static deterministicSeedFromId(id) {
@@ -13225,6 +13345,7 @@ class Character extends GameObject {
     __publicField(this, "visualSpriteRadius", 0.4);
     __publicField(this, "onSpawnWorldObject");
     __publicField(this, "onVomitExecuted");
+    __publicField(this, "onBarfBallCreated");
     __publicField(this, "onZeroEnergyDeath");
     __publicField(this, "onRespawnPrefabSelected");
     /**
@@ -25313,6 +25434,13 @@ class ServerTelemetryBroadcaster {
         telepunchOriginX: c.telepunchModule ? Number(c.telepunchModule.lastVisualOrigin.x.toFixed(3)) : void 0,
         telepunchOriginY: c.telepunchModule ? Number(c.telepunchModule.lastVisualOrigin.y.toFixed(3)) : void 0,
         telepunchOriginZ: c.telepunchModule ? Number(c.telepunchModule.lastVisualOrigin.z.toFixed(3)) : void 0,
+        lastSlamTime: c.slamModule ? c.slamModule.lastVisualSlamTime : void 0,
+        slamOriginX: c.slamModule ? Number(c.slamModule.lastVisualSlamPos.x.toFixed(3)) : void 0,
+        slamOriginY: c.slamModule ? Number(c.slamModule.lastVisualSlamPos.y.toFixed(3)) : void 0,
+        slamOriginZ: c.slamModule ? Number(c.slamModule.lastVisualSlamPos.z.toFixed(3)) : void 0,
+        slamRadius: c.slamModule ? Number(c.slamModule.lastVisualSlamRadius.toFixed(3)) : void 0,
+        isSlamArmed: Boolean(c.isSlamArmed),
+        isTkLowPower: Boolean(c.telekinesisModule && c.telekinesisModule.enabled && c.telekinesisModule.isBelowMinEnergy(c)),
         isUnderKnockback: Boolean(c.isUnderKnockback),
         isLaserAiming: Boolean(c.isLaserAiming),
         isLaserFiring: Boolean(c.laserModule ? c.laserModule.enabled && c.laserModule.isFiring : c.isLaserFiring),
@@ -26916,6 +27044,28 @@ class ServerReliableActionProcessor {
             char._lastServerTelepunchTime = nowTp;
           }
         }
+      } else if (actType === "slam") {
+        if (char.isDying || char.isAwaitingRespawn) continue;
+        if (char.slamModule && char.slamModule.enabled) {
+          const nowSlam = performance.now();
+          const cooldownMs = char.slamModule.getCooldownSec(char.properties) * 1e3;
+          const sinceLast = nowSlam - (char._lastServerSlamTime ?? 0);
+          if (sinceLast < Math.max(160, cooldownMs * 0.5)) continue;
+          const elapsedMod = nowSlam - char.slamModule.lastSlamTime;
+          if (elapsedMod < cooldownMs * 0.72) continue;
+          if (!char.slamModule.canSlamNow(nowSlam, char.properties)) {
+            char.slamModule.lastSlamTime = nowSlam - cooldownMs - 5;
+          }
+          const rawImpact = Number(actAny.impactSpeed ?? 0);
+          const clampedImpact = Number.isFinite(rawImpact) ? Math.max(0, Math.min(28, rawImpact)) : 0;
+          const candidates = [...sim.allCharacters.filter((c) => c !== char), ...sim.objects];
+          const res = char.slamModule.executeSlam(char, clampedImpact, candidates, sim.arena, nowSlam);
+          if (res) {
+            char._lastServerSlamTime = nowSlam;
+            char.isSlamArmed = false;
+            char.slamPeakDownwardSpeed = 0;
+          }
+        }
       } else if (actType === "grapple_connect") {
         if (!char.heldObject && !char.grappledTarget && !char.telekineticTarget && !char.isDying && act.targetObjectId && ((_l = char.grappleModule) == null ? void 0 : _l.enabled)) {
           const target = findTargetById(act.targetObjectId);
@@ -27115,6 +27265,27 @@ class ServerReliableActionProcessor {
             sim.arena
           );
           sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+        }
+      } else if (actType === "vomit_deposit") {
+        const aAny = act;
+        const globId = typeof aAny.globId === "string" ? aAny.globId : "";
+        if (globId) {
+          if (char.isDying || char.isAwaitingRespawn) {
+            sim.triggerObjectDeletion(globId);
+          } else {
+            const created = VomitCapability.createAuthoritativeDepositGlob(
+              char,
+              globId,
+              typeof aAny.initialEnergy === "number" ? aAny.initialEnergy : 80,
+              sim.objects,
+              sim.arena
+            );
+            if (created) {
+              sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+            } else {
+              sim.triggerObjectDeletion(globId);
+            }
+          }
         }
       } else if (actType === "fire_bullet") {
         const aAny = act;
@@ -27482,7 +27653,10 @@ class ServerCharacterSync {
       const hasPendingThrow = (sChar._pendingThrowUntilMs ?? 0) > now || now - (sChar._lastServerThrowTime ?? 0) < 250;
       const timeSincePickup = now - (sChar._lastServerPickupTime ?? 0);
       const awaitingClientHoldConfirm = !sChar._serverPickupConfirmedByClient && timeSincePickup < 1500;
-      if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500) {
+      const isActivelyDepositingVomit = Boolean(
+        sChar.isVomitDepositing && sChar.heldObject && sChar.heldObject.id.startsWith("vomit_glob_")
+      );
+      if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500 || isActivelyDepositingVomit) {
         return;
       }
       const sObj = sChar.heldObject;
@@ -28271,13 +28445,29 @@ class ServerGameSimulation {
           char.telepunchAimDir = pkt.telepunchAimDirX !== void 0 && pkt.telepunchAimDirY !== void 0 ? { x: pkt.telepunchAimDirX, y: pkt.telepunchAimDirY } : null;
         }
         if (char.slamModule) {
-          char.isSlamHeld = Boolean(pkt.isSlamHeld);
+          const recentlySlammedByReliable = performance.now() - (char._lastServerSlamTime ?? 0) < 300;
+          char.isSlamHeld = Boolean(pkt.isSlamHeld) && !recentlySlammedByReliable;
           if (!char.meleeModule) {
             char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
           }
+          char.onSlamExecuted = () => {
+            char._lastServerSlamTime = performance.now();
+          };
         } else {
           char.isSlamHeld = false;
           char.isSlamArmed = false;
+        }
+        if (char.vomitModule && char.vomitModule.enabled) {
+          const activeVomitBall = char.heldObject || char.grappledTarget;
+          const holdingApprovedBarfBall = Boolean(
+            activeVomitBall && activeVomitBall.id.startsWith("vomit_glob_") && activeVomitBall.consumableModule
+          );
+          char.isVomitDepositing = Boolean(pkt.isVomitDepositing) && holdingApprovedBarfBall;
+          if (typeof pkt.vomitDepositRateWatts === "number") {
+            char.vomitDepositRateWatts = Math.max(100, Math.min(2e4, pkt.vomitDepositRateWatts));
+          }
+        } else {
+          char.isVomitDepositing = false;
         }
         let moveX = pkt.moveX;
         let moveY = pkt.moveY;

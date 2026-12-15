@@ -387,6 +387,23 @@ export class RemotePlayerNetReconciler {
         }
       }
     }
+    // Sync Ground Slam visual shockwave ring & armed indicator on remote character using local clock
+    remChar.isSlamArmed = Boolean(c.isSlamArmed);
+    if (remChar.slamModule && c.lastSlamTime !== undefined) {
+      const prevSlamSeq = (remChar as any)._lastReceivedSlamSeq ?? 0;
+      if (c.lastSlamTime !== prevSlamSeq && c.lastSlamTime > 0) {
+        (remChar as any)._lastReceivedSlamSeq = c.lastSlamTime;
+        remChar.slamModule.lastVisualSlamTime = performance.now();
+        remChar.slamModule.lastVisualSlamPos = {
+          x: c.slamOriginX ?? remChar.position.x,
+          y: c.slamOriginY ?? remChar.position.y,
+          z: c.slamOriginZ ?? remChar.position.z,
+        };
+        remChar.slamModule.lastVisualSlamRadius = c.slamRadius ?? 2.4;
+      }
+    }
+    // Sync Emergency Telepathy link-only low-power indicator so remote clients see the calm dashed aura & trickle
+    (remChar as any).isTkLowPowerRemote = Boolean(c.isTkLowPower);
     // Sync Telepunch visual wave & client bullet deflection on remote character using local clock
     if (remChar.telepunchModule && c.lastTelepunchTime !== undefined) {
       const prevTpSeq = (remChar as any)._lastReceivedTelepunchSeq ?? 0;

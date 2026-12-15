@@ -675,6 +675,19 @@ export class LocalPlayerNetReconciler {
                 localChar.velocity.y += (serverVy - localChar.velocity.y) * blend;
               }
             }
+            // Apply authoritative upward knockback pop (e.g. from a remote player's Ground Slam)
+            if (
+              myServerState.isUnderKnockback &&
+              myServerState.vz !== undefined &&
+              localChar.hasVerticalVelocity &&
+              myServerState.vz > (localChar.verticalVelocity ?? 0) + 0.6
+            ) {
+              localChar.verticalVelocity = myServerState.vz;
+              localChar.standingWall = null;
+              if (myServerState.z !== undefined && myServerState.z > localChar.position.z) {
+                applySafeZ(myServerState.z, 0.5);
+              }
+            }
           } else {
             // Fallback when ackedTick is outside the 60-tick history buffer (e.g. initial join or >1000ms lag):
             // Wall-safe, non-overshooting latency projection along server velocity.

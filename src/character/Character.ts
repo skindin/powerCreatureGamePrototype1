@@ -334,6 +334,7 @@ export class Character extends GameObject {
   public visualSpriteRadius?: number = 0.4;
   public onSpawnWorldObject?: (obj: GameObject) => void;
   public onVomitExecuted?: (glob: GameObject, expelledEnergy: number) => void;
+  public onBarfBallCreated?: (glob: GameObject, initialEnergy: number, rateWatts: number) => void;
   public onZeroEnergyDeath?: () => void;
   public onRespawnPrefabSelected?: (prefabId: string, respawnPos?: { x: number; y: number; z: number }) => void;
 

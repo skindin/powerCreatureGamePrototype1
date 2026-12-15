@@ -1710,9 +1710,44 @@ export class PlayerManager {
         if (!char.meleeModule) {
           char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...(objects || [])];
         }
+        char.onSlamExecuted = (res) => {
+          const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
+          ClientActionDispatcher.dispatchSlam(
+            this.onReliableActionDispatched,
+            isReplay,
+            actPlayerId,
+            pkt.tick ?? 0,
+            { x: res.originX, y: res.originY, z: res.originZ },
+            res.impactSpeed
+          );
+        };
       } else {
         char.isSlamHeld = false;
         char.isSlamArmed = false;
+      }
+
+      // Wire optimistic mouth-deposited Barf Ball creation to server validation
+      if (char.vomitModule) {
+        if ((pkt as any).isVomitDepositing !== undefined) {
+          char.isVomitDepositing = Boolean((pkt as any).isVomitDepositing);
+        }
+        if (typeof (pkt as any).vomitDepositRateWatts === "number") {
+          char.vomitDepositRateWatts = (pkt as any).vomitDepositRateWatts;
+        }
+        char.onBarfBallCreated = (glob, initialEnergy, rateWatts) => {
+          const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
+          ClientActionDispatcher.dispatchVomitDeposit(
+            this.onReliableActionDispatched,
+            isReplay,
+            actPlayerId,
+            pkt.tick ?? 0,
+            {
+              globId: glob.id,
+              rateWatts,
+              initialEnergy,
+            }
+          );
+        };
       }
 
       if (pkt.facingAngle !== undefined) {

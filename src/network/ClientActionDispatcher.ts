@@ -157,6 +157,29 @@ export class ClientActionDispatcher {
     onDispatch(action);
   }
 
+  public static dispatchSlam(
+    onDispatch: ((action: ReliableActionCommand) => void) | undefined,
+    isReplay: boolean,
+    actPlayerId: string,
+    tick: number,
+    originPos: { x: number; y: number; z: number },
+    impactSpeed: number
+  ): void {
+    if (isReplay || !onDispatch) return;
+    const action: ReliableActionCommand = {
+      actionId: `act-${actPlayerId}-slam-${this.nextSeq()}-${Date.now()}`,
+      type: "slam" as any,
+      tick,
+      timestamp: performance.now(),
+      playerId: actPlayerId,
+      originX: originPos.x,
+      originY: originPos.y,
+      originZ: originPos.z,
+      impactSpeed,
+    } as any;
+    onDispatch(action);
+  }
+
   public static dispatchPickup(
     onDispatch: ((action: ReliableActionCommand) => void) | undefined,
     isReplay: boolean,
@@ -384,6 +407,29 @@ export class ClientActionDispatcher {
       timestamp: performance.now(),
       playerId: actPlayerId,
       ...globData,
+    } as any;
+    onDispatch(action);
+  }
+
+  public static dispatchVomitDeposit(
+    onDispatch: ((action: ReliableActionCommand) => void) | undefined,
+    isReplay: boolean,
+    actPlayerId: string,
+    tick: number,
+    depositData: {
+      globId: string;
+      rateWatts: number;
+      initialEnergy: number;
+    }
+  ): void {
+    if (isReplay || !onDispatch) return;
+    const action: ReliableActionCommand = {
+      actionId: `act-${actPlayerId}-vomit-deposit-${this.nextSeq()}-${Date.now()}`,
+      type: "vomit_deposit" as any,
+      tick,
+      timestamp: performance.now(),
+      playerId: actPlayerId,
+      ...depositData,
     } as any;
     onDispatch(action);
   }

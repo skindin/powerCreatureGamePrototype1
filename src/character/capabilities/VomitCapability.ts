@@ -125,7 +125,8 @@ export class VomitCapability {
       const spawnY = char.position.y + dirY * mouthDist;
       const spawnZ = Math.max(0, (char.position.z || 0) + (char.colliderRadius || 0.4) * 0.35);
 
-      const globId = `vomit_glob_${Date.now()}_${VomitCapability._globCounter++}`;
+      const safeOwner = (char.playerId || char.id || "local").replace(/[^a-zA-Z0-9_-]/g, "");
+      const globId = `vomit_glob_${safeOwner}_${Date.now()}_${VomitCapability._globCounter++}`;
       const bumpSeed = this.deterministicSeedFromId(globId);
       const bumpiness = Math.max(0, Math.min(1.0, mod.globBumpiness ?? 0.65));
       const glob = new GameObject({
@@ -153,6 +154,7 @@ export class VomitCapability {
       });
       glob.isRuntimeSpawned = true;
       (glob as any)._localCreatedAtMs = Date.now();
+      (glob as any)._lastLocalDepositMs = performance.now();
       if (glob.bounceModule) {
         glob.bounceModule.verticalBounce = true;
       }
@@ -200,6 +202,7 @@ export class VomitCapability {
       glob.wakeUp();
       char.heldObject = glob;
       char.hasDiedAwaitingNewPickup = false;
+      char.onBarfBallCreated?.(glob, initialEnergy, effectiveRate);
 
       return glob;
     }
@@ -257,7 +260,146 @@ export class VomitCapability {
       glob.rigidbodyModule.massProp.set(globMass, glob.properties);
     }
     glob.name = `Barf Ball (${Math.round(newBallEnergy)}J)`;
+    (glob as any)._lastLocalDepositMs = performance.now();
     glob.wakeUp();
+
+    return glob;
+  }
+
+  /**
+   * Authoritative server-side creation of a mouth-deposited barf ball using the client's
+   * optimistic `globId`. Returns the created (or existing) ball if valid, or `null` if the
+   * character lacks sufficient energy, is exhausted, cannot deposit, or already holds another item.
+   */
+  public static createAuthoritativeDepositGlob(
+    char: Character,
+    globId: string,
+    requestedInitialEnergy: number,
+    objects: GameObject[],
+    arena: Arena
+  ): GameObject | null {
+    if (!globId || !this.canDepositIntoMouth(char)) return null;
+    const mod = char.vomitModule;
+    const pool = char.energyPool;
+    if (!mod || !pool) return null;
+
+    // Idempotent check: if this exact globId already exists on the server, return it
+    const existing = objects.find((o) => o.id === globId);
+    if (existing) return existing;
+
+    // Must be empty-handed to create a NEW barf ball
+    if (char.heldObject || char.grappledTarget) {
+      return null;
+    }
+
+    if (!pool.infiniteEnergy && pool.isExhausted) {
+      pool.notifyInsufficientEnergy({
+        abilityId: "vomit",
+        demandedAmount: 50,
+        isBurst: false,
+        unit: "W/s",
+        registry: char.properties,
+      });
+      return null;
+    }
+
+    const curEnergy = pool.getCurrentEnergy(char.properties);
+    const minFloor = mod.getMinRemainingEnergyFloor(char.properties);
+    const availableEnergy = pool.infiniteEnergy ? Infinity : Math.max(0, curEnergy - minFloor);
+    const maxBallCap = mod.getMaxBallEnergy(char.properties);
+
+    if (!pool.infiniteEnergy && availableEnergy < 50) {
+      pool.notifyInsufficientEnergy({
+        abilityId: "vomit",
+        demandedAmount: 50,
+        isBurst: false,
+        unit: "W/s",
+        registry: char.properties,
+      });
+      return null;
+    }
+
+    const clampedInitial = Math.max(80, Math.min(maxBallCap, Number.isFinite(requestedInitialEnergy) ? requestedInitialEnergy : 80));
+    const initialEnergy = pool.infiniteEnergy ? clampedInitial : Math.min(clampedInitial, availableEnergy);
+    if (initialEnergy <= 0.1) return null;
+
+    if (!pool.infiniteEnergy) {
+      pool.currentEnergyProp.set(Math.max(0, curEnergy - initialEnergy), char.properties);
+    }
+    pool.recordContinuousConsumption("vomit", initialEnergy / (1 / 60));
+
+    const { globRadius, globMass } = this.computeGlobPhysicalSize(char, initialEnergy);
+    const dirX = Math.cos(char.facingAngle || 0);
+    const dirY = Math.sin(char.facingAngle || 0);
+    const mouthDist = (char.colliderRadius || 0.4) + globRadius;
+    const spawnX = char.position.x + dirX * mouthDist;
+    const spawnY = char.position.y + dirY * mouthDist;
+    const spawnZ = Math.max(0, (char.position.z || 0) + (char.colliderRadius || 0.4) * 0.35);
+
+    const bumpSeed = this.deterministicSeedFromId(globId);
+    const bumpiness = Math.max(0, Math.min(1.0, mod.globBumpiness ?? 0.65));
+    const glob = new GameObject({
+      id: globId,
+      name: `Barf Ball (${Math.round(initialEnergy)}J)`,
+      position: { x: spawnX, y: spawnY, z: spawnZ },
+      velocity: { x: 0, y: 0 },
+      verticalVelocity: 0,
+      hasVerticalVelocity: true,
+      mass: globMass,
+      staticGroundFrictionMod: 0.42,
+      dynamicGroundFrictionMod: 0.42,
+      bounceMod: 0.25,
+      rollModule: new RollModule({
+        rollResistance: 0.25,
+        enabled: true,
+        bumpyRollEnabled: bumpiness > 0.01,
+        bumpiness,
+        seed: bumpSeed,
+      }),
+      hasGravity: true,
+      hasVerticalPosition: true,
+      colliderRadius: globRadius,
+      color: mod.globColor || "#65a30d",
+    });
+    glob.isRuntimeSpawned = true;
+    if (glob.bounceModule) {
+      glob.bounceModule.verticalBounce = true;
+    }
+
+    const { globRadius: maxRadiusAtCap, globMass: maxMassAtCap } = this.computeGlobPhysicalSize(char, maxBallCap);
+    glob.consumableModule = new ConsumableModule({
+      tag: mod.consumableTag || "vomit",
+      totalEnergyJoules: maxBallCap,
+      remainingEnergyJoules: initialEnergy,
+      consumeRateWatts: mod.consumeRateWatts || 900,
+      minScaleFloor: 0.25,
+      minRadiusFloor: 0.12,
+      enabled: true,
+    });
+    glob.consumableModule.initialColliderRadius = maxRadiusAtCap;
+    glob.consumableModule.initialMass = maxMassAtCap;
+
+    if (!objects.includes(glob)) {
+      objects.push(glob);
+    }
+    const arenaEntities = (arena as any)?.entities as GameObject[] | undefined;
+    if (Array.isArray(arenaEntities) && !arenaEntities.includes(glob)) {
+      arenaEntities.push(glob);
+    }
+
+    glob.isHeld = true;
+    glob.heldBy = char;
+    glob.isInFlight = false;
+    glob.lastThrower = null;
+    glob.originalThrower = null;
+    glob.velocity.x = 0;
+    glob.velocity.y = 0;
+    glob.verticalVelocity = 0;
+    glob.wakeUp();
+    char.heldObject = glob;
+    char.hasDiedAwaitingNewPickup = false;
+    (char as any)._lastServerPickupTime = performance.now();
+    (char as any)._serverPickupConfirmedByClient = false;
 
     return glob;
   }

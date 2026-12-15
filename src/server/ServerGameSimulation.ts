@@ -898,15 +898,37 @@ export class ServerGameSimulation {
             : null;
         }
 
-        // Ground Slam inputs
+        // Ground Slam inputs (deduplicated with reliable slam action)
         if (char.slamModule) {
-          char.isSlamHeld = Boolean((pkt as any).isSlamHeld);
+          const recentlySlammedByReliable =
+            performance.now() - ((char as any)._lastServerSlamTime ?? 0) < 300;
+          char.isSlamHeld = Boolean((pkt as any).isSlamHeld) && !recentlySlammedByReliable;
           if (!char.meleeModule) {
             char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
           }
+          char.onSlamExecuted = () => {
+            (char as any)._lastServerSlamTime = performance.now();
+          };
         } else {
           char.isSlamHeld = false;
           char.isSlamArmed = false;
+        }
+
+        // Continuous Barf Ball deposit: only grow an already-approved authoritative barf ball
+        // (initial creation is validated via reliable `vomit_deposit` action so IDs match 1-to-1)
+        if (char.vomitModule && char.vomitModule.enabled) {
+          const activeVomitBall = char.heldObject || char.grappledTarget;
+          const holdingApprovedBarfBall = Boolean(
+            activeVomitBall &&
+            activeVomitBall.id.startsWith("vomit_glob_") &&
+            activeVomitBall.consumableModule
+          );
+          char.isVomitDepositing = Boolean((pkt as any).isVomitDepositing) && holdingApprovedBarfBall;
+          if (typeof (pkt as any).vomitDepositRateWatts === "number") {
+            char.vomitDepositRateWatts = Math.max(100, Math.min(20000, (pkt as any).vomitDepositRateWatts));
+          }
+        } else {
+          char.isVomitDepositing = false;
         }
 
         let moveX = pkt.moveX;

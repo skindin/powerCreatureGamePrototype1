@@ -5961,6 +5961,8 @@ export class ModularBlockEvaluator {
       telepunchAimDirX,
       telepunchAimDirY,
       isSlamHeld,
+      isVomitDepositing,
+      vomitDepositRateWatts,
       aimX: preExitThrowAimPos ? preExitThrowAimPos.x : finalAimPos.x,
       aimY: preExitThrowAimPos ? preExitThrowAimPos.y : finalAimPos.y,
       isAiming,

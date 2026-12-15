@@ -888,7 +888,10 @@ export class EntityPass {
           : 1.0 - flStability
       );
 
-      const isTkLowPower = Boolean(char.telekinesisModule && char.telekinesisModule.isBelowMinEnergy(char));
+      const isRemoteChar = char.controllerType === "remote" || Boolean((char as any).isRemotePlayer);
+      const isTkLowPower = isRemoteChar
+        ? Boolean((char as any).isTkLowPowerRemote)
+        : Boolean(char.telekinesisModule && char.telekinesisModule.isBelowMinEnergy(char));
 
       // Register character aura ONCE (deduplicated across flight + telekinesis)
       activeAuraIds.add(char.id);

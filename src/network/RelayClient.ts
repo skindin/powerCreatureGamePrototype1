@@ -72,6 +72,15 @@ export interface GhostEntityState {
   telepunchOriginX?: number;
   telepunchOriginY?: number;
   telepunchOriginZ?: number;
+  // Ground Slam visual sync fields
+  lastSlamTime?: number;
+  slamOriginX?: number;
+  slamOriginY?: number;
+  slamOriginZ?: number;
+  slamRadius?: number;
+  isSlamArmed?: boolean;
+  // Emergency Telepathy cutoff visual sync (public boolean, never exposes exact Joules)
+  isTkLowPower?: boolean;
   isUnderKnockback?: boolean;
   // Laser Blast ability sync fields
   isLaserAiming?: boolean;

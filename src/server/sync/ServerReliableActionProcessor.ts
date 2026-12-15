@@ -469,6 +469,30 @@ export class ServerReliableActionProcessor {
             (char as any)._lastServerTelepunchTime = nowTp;
           }
         }
+      } else if (actType === "slam") {
+        if (char.isDying || (char as any).isAwaitingRespawn) continue;
+        if (char.slamModule && char.slamModule.enabled) {
+          const nowSlam = performance.now();
+          const cooldownMs = char.slamModule.getCooldownSec(char.properties) * 1000.0;
+          const sinceLast = nowSlam - ((char as any)._lastServerSlamTime ?? 0);
+          if (sinceLast < Math.max(160, cooldownMs * 0.5)) continue;
+          const elapsedMod = nowSlam - char.slamModule.lastSlamTime;
+          if (elapsedMod < cooldownMs * 0.72) continue;
+
+          // Allow slight network jitter tolerance on slam cooldown
+          if (!char.slamModule.canSlamNow(nowSlam, char.properties)) {
+            char.slamModule.lastSlamTime = nowSlam - cooldownMs - 5;
+          }
+          const rawImpact = Number(actAny.impactSpeed ?? 0);
+          const clampedImpact = Number.isFinite(rawImpact) ? Math.max(0, Math.min(28, rawImpact)) : 0;
+          const candidates = [...sim.allCharacters.filter((c) => c !== char), ...sim.objects];
+          const res = char.slamModule.executeSlam(char, clampedImpact, candidates, sim.arena, nowSlam);
+          if (res) {
+            (char as any)._lastServerSlamTime = nowSlam;
+            char.isSlamArmed = false;
+            char.slamPeakDownwardSpeed = 0;
+          }
+        }
       } else if (actType === "grapple_connect") {
         if (
           !char.heldObject &&
@@ -703,6 +727,29 @@ export class ServerReliableActionProcessor {
             sim.arena
           );
           sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+        }
+      } else if (actType === "vomit_deposit") {
+        const aAny = act as any;
+        const globId = typeof aAny.globId === "string" ? aAny.globId : "";
+        if (globId) {
+          if (char.isDying || (char as any).isAwaitingRespawn) {
+            sim.triggerObjectDeletion(globId);
+          } else {
+            const created = VomitCapability.createAuthoritativeDepositGlob(
+              char,
+              globId,
+              typeof aAny.initialEnergy === "number" ? aAny.initialEnergy : 80,
+              sim.objects,
+              sim.arena
+            );
+            if (created) {
+              sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+            } else {
+              // Server rejected optimistic barf ball (insufficient energy, exhausted, or hands busy):
+              // emit authoritative deletion so the client immediately removes it and reconciles energy/scale.
+              sim.triggerObjectDeletion(globId);
+            }
+          }
         }
       } else if (actType === "fire_bullet") {
         const aAny = act as any;

@@ -31,6 +31,9 @@ export class ConsumableNetReconciler {
       sObj.remainingEnergyJoules !== undefined &&
       !localObj.consumableModule.unlimited
     ) {
+      if (sObj.totalEnergyJoules !== undefined && sObj.totalEnergyJoules > 0) {
+        localObj.consumableModule.totalEnergyJoulesProp.set(sObj.totalEnergyJoules, localObj.properties);
+      }
       if (
         !localObj.consumableModule.initialColliderRadius ||
         localObj.consumableModule.initialColliderRadius <= 0
@@ -51,6 +54,59 @@ export class ConsumableNetReconciler {
             p.character.telekineticTarget === localObj
         )?.character ||
         null;
+
+      const isBarfBall =
+        localObj.id.startsWith("vomit_glob_") ||
+        (localObj.consumableModule.tag || "").trim().toLowerCase() === "vomit";
+
+      if (isBarfBall) {
+        if (sObj.remainingEnergyJoules <= 0.001) {
+          const eater = controllerChar || (localObj.heldBy as Character) || gameLoop.primaryCharacter!;
+          localObj.consumableModule.finishConsumption(eater, localObj, gameLoop.objects, gameLoop.arena);
+          return true;
+        }
+        const isLocalDepositing = Boolean(
+          isHeldByAnyLocalPlayer &&
+          (controllerChar?.isVomitDepositing || nowMs - ((localObj as any)._lastLocalDepositMs ?? 0) < 450)
+        );
+        const isLocalEating = Boolean(
+          isHeldByAnyLocalPlayer &&
+          ((controllerChar && controllerChar.isUsingItem && controllerChar.canConsumeHeldObject()) ||
+            nowMs - ((localObj as any)._lastLocalConsumeMs ?? 0) < 1200)
+        );
+        if (controllerChar && controllerChar.isUsingItem && controllerChar.canConsumeHeldObject() && isHeldByAnyLocalPlayer) {
+          (controllerChar as any)._lastEatTime = nowMs;
+          (localObj as any)._lastLocalConsumeMs = nowMs;
+        }
+
+        const shouldAcceptServer =
+          !isHeldByAnyLocalPlayer ||
+          (!isLocalDepositing && !isLocalEating) ||
+          (isLocalDepositing && sObj.remainingEnergyJoules > currentRemaining) ||
+          (isLocalEating && sObj.remainingEnergyJoules < currentRemaining) ||
+          Math.abs(sObj.remainingEnergyJoules - currentRemaining) > 350;
+
+        if (shouldAcceptServer && !localObj.isInFlight) {
+          localObj.consumableModule.remainingEnergyJoulesProp.set(sObj.remainingEnergyJoules, localObj.properties);
+          localObj.consumableModule.isConsumed = false;
+          if (typeof sObj.radius === "number" && sObj.radius > 0.05) {
+            localObj.colliderRadius = sObj.radius;
+            if (localObj.colliderModule) localObj.colliderModule.radius = sObj.radius;
+            const curScale = Math.max(0.25, localObj.consumableModule.getScale(localObj.properties));
+            localObj.consumableModule.initialColliderRadius = sObj.radius / curScale;
+          }
+          if (typeof sObj.mass === "number" && sObj.mass > 0.02) {
+            localObj.mass = sObj.mass;
+            if (localObj.rigidbodyModule) localObj.rigidbodyModule.mass = sObj.mass;
+            const curScale = Math.max(0.25, localObj.consumableModule.getScale(localObj.properties));
+            localObj.consumableModule.initialMass = sObj.mass / (curScale ** 3);
+          }
+          if (sObj.name) {
+            localObj.name = sObj.name;
+          }
+        }
+        return false;
+      }
 
       if (isHeldByAnyLocalPlayer) {
         // Local holder/grappler/telekineser prediction: enforce monotonic non-increasing depletion

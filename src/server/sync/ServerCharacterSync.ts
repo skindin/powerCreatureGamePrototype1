@@ -423,7 +423,12 @@ export class ServerCharacterSync {
       const timeSincePickup = now - ((sChar as any)._lastServerPickupTime ?? 0);
       const awaitingClientHoldConfirm =
         !(sChar as any)._serverPickupConfirmedByClient && timeSincePickup < 1500;
-      if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500) {
+      const isActivelyDepositingVomit = Boolean(
+        sChar.isVomitDepositing &&
+        sChar.heldObject &&
+        sChar.heldObject.id.startsWith("vomit_glob_")
+      );
+      if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500 || isActivelyDepositingVomit) {
         return;
       }
 
