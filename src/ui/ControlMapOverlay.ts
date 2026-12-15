@@ -1001,6 +1001,16 @@ export class ControlMapOverlay {
     return this.activeMaps.size > 0;
   }
 
+  public isOpenForGamepad(slotIndex: number): boolean {
+    for (const entry of this.activeMaps.values()) {
+      if (entry.options.device !== "gamepad") continue;
+      if (entry.targetGamepadIndex === null || entry.targetGamepadIndex === slotIndex) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Returns true while B (button 1) on `slotIndex` should be suppressed from gameplay
    * because the controller Control Map is open (or was just dismissed with B).
@@ -1026,6 +1036,9 @@ export class ControlMapOverlay {
   }
 
   private isGamepadCancelPressed(targetSlot: number | null): boolean {
+    if (typeof document !== "undefined" && (document.hidden || !document.hasFocus())) {
+      return false;
+    }
     if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") {
       return false;
     }

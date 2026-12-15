@@ -343,6 +343,17 @@ export class ControllerQuickMenu {
       const now = performance.now();
       const gps = this.readActiveGamepads();
 
+      // Ignore gamepad menu controls while the browser window is not focused or hidden
+      if (typeof document !== "undefined" && (document.hidden || !document.hasFocus())) {
+        this.prevMenuPressed = this.isButtonDown(gps, 9);
+        this.prevCancelPressed = this.isButtonDown(gps, 1);
+        this.prevConfirmPressed = this.isButtonDown(gps, 0);
+        this.lastNavDir = 0;
+        this.nextNavRepeatAt = 0;
+        this.pollRafId = window.requestAnimationFrame(tickGamepad);
+        return;
+      }
+
       // 1. Menu / Burger button (button 9) toggles menu closed on fresh press
       const menuDown = this.isButtonDown(gps, 9);
       if (this.awaitingMenuRelease) {

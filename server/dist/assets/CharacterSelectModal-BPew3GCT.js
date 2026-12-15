@@ -354,6 +354,13 @@ const _CharacterSelectModal = class _CharacterSelectModal {
           if (modal.targetGamepadIndex === null) continue;
           const gp = this.readGamepadForSlot(modal.targetGamepadIndex);
           const confirmPressed = this.isConfirmButtonPressed(gp);
+          if (typeof document !== "undefined" && (document.hidden || !document.hasFocus())) {
+            modal.prevConfirmPressed = confirmPressed;
+            modal.lastGamepadNavX = 0;
+            modal.lastGamepadNavY = 0;
+            modal.nextNavRepeatAt = 0;
+            continue;
+          }
           if (modal.awaitingConfirmRelease) {
             if (!confirmPressed) {
               modal.awaitingConfirmRelease = false;
@@ -407,8 +414,16 @@ const _CharacterSelectModal = class _CharacterSelectModal {
   confirmChoice(playerId, prefabId) {
     const modal = this.activeModals.get(playerId);
     if (!modal) return;
+    const targetGamepadIndex = modal.targetGamepadIndex;
     const cb = modal.options.onSelect;
     this.close(playerId);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("character-select-confirmed", {
+          detail: { playerId, prefabId, targetGamepadIndex }
+        })
+      );
+    }
     if (cb) {
       cb(prefabId);
     }

@@ -949,8 +949,45 @@ async function bootstrap(): Promise<void> {
   mobileModeOnlineBtn?.addEventListener("click", () => setGameMode("online"));
 
   // Controller Menu / Burger button (button 9) quick menu for Online/Local switching & Respawn
-  inputManager.isControllerMenuBlockingInput = () =>
-    ControllerQuickMenu.getInstance().isSuppressingGameplayInput();
+  const isAnyDomMenuOverlayOpen = (): boolean => {
+    if (typeof document === "undefined") return false;
+    if (document.getElementById("controls-modal-overlay")) return true;
+    const mobileMenu = document.getElementById("mobile-expanded-menu");
+    if (mobileMenu && !mobileMenu.classList.contains("hidden")) return true;
+    // Floating menu panels (View Settings, Players, Phone Connect, Player Name, Feedback, etc.)
+    const openFloatingPanel = document.querySelector(".view-settings-panel:not(.hidden)");
+    if (openFloatingPanel) return true;
+    return false;
+  };
+  inputManager.isControllerMenuBlockingInput = (slotIndex?: number) => {
+    if (ControllerQuickMenu.getInstance().isSuppressingGameplayInput()) return true;
+    if (isAnyDomMenuOverlayOpen()) return true;
+    const charSelect = CharacterSelectModal.getInstance();
+    const controlMap = ControlMapOverlay.getInstance();
+    const isSoloOrUnbound =
+      typeof slotIndex !== "number" ||
+      gameLoop.playerManager.players.size <= 1 ||
+      !gameLoop.playerManager.players.has(`gamepad-${slotIndex}`);
+    if (typeof slotIndex === "number") {
+      if (charSelect.isOpenForGamepad(slotIndex) || (isSoloOrUnbound && charSelect.isOpen())) return true;
+      if (controlMap.isOpenForGamepad(slotIndex) || (isSoloOrUnbound && controlMap.isOpen())) return true;
+    } else {
+      if (charSelect.isOpen() || controlMap.isOpen()) return true;
+    }
+    return false;
+  };
+  // Immediately suppress held gamepad/keyboard/mouse inputs when confirming a character in CharacterSelectModal
+  // so pressing A / Space or clicking to choose a character never causes an immediate jump or action.
+  window.addEventListener("character-select-confirmed", (evt: Event) => {
+    const detail = (evt as CustomEvent<{ targetGamepadIndex?: number | null }>).detail;
+    if (typeof detail?.targetGamepadIndex === "number") {
+      inputManager.suppressHeldGamepadButtons(detail.targetGamepadIndex);
+    } else {
+      inputManager.suppressHeldGamepadButtons();
+      inputManager.clearHeldInputs();
+      inputManager.suppressKeysUntilRelease(["Space", "Enter"]);
+    }
+  });
   inputManager.isGamepadCancelSuppressed = (slotIndex: number) =>
     ControlMapOverlay.getInstance().isSuppressingCancelButton(slotIndex);
   inputManager.onGamepadMenuPressed = (slotIndex: number) => {
