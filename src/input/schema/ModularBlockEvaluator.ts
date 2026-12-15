@@ -289,6 +289,7 @@ export class ModularBlockEvaluator {
     let isTelepunchRequested = false;
     let isSlamHeld = false;
     let slamClaimedCode: string | null = null;
+    let slamReleasedInAirPunchCode: string | null = null;
     let isVomitAiming = false;
     let isVomitRequested = false;
     let isVomitDepositing = false;
@@ -2980,13 +2981,41 @@ export class ModularBlockEvaluator {
             (char as any).isChargingVomit ||
             isVomitRequested
           ) {
+            (char as any)._slamStartedInAir = false;
             break;
           }
           const slot = b.slamTrigger ?? (execCtx.gamepadStates ? { code: "GamepadX", requireCleanPress: false } : { code: "KeyR", requireCleanPress: false });
-          if (SlamCapability.isAirborneSlamEligible(char) && isSlotActive(slot, "hold", false, b.id, "slam.hold")) {
+          const isAirborneNow = SlamCapability.isAirborne(char);
+          const wasStartedInAir = Boolean((char as any)._slamStartedInAir);
+
+          // Track exact rising edge of the slam button so only holds that *started* in the air arm a slam
+          const heldNow = isSlotActive(slot, "hold", false, b.id, "slam.hold");
+          const prevSlamDown = Boolean((char as any)._prevSlamSlotDown);
+          (char as any)._prevSlamSlotDown = heldNow;
+          const pressedFresh = heldNow && !prevSlamDown;
+
+          if (pressedFresh && isAirborneNow) {
+            (char as any)._slamStartedInAir = true;
             isSlamHeld = true;
             slamClaimedCode = slot.code ?? null;
             claimSlot(slot, b.id, "slam.hold", false);
+          } else if (wasStartedInAir) {
+            if (heldNow) {
+              if (isAirborneNow || char.isSlamArmed) {
+                isSlamHeld = true;
+                slamClaimedCode = slot.code ?? null;
+                claimSlot(slot, b.id, "slam.hold", false);
+              } else {
+                // Already landed and completed slam; clear latch until next airborne press
+                (char as any)._slamStartedInAir = false;
+              }
+            } else {
+              // Released before touchdown! If still airborne, hand off to Melee to punch in mid-air.
+              (char as any)._slamStartedInAir = false;
+              if (isAirborneNow) {
+                slamReleasedInAirPunchCode = slot.code ?? null;
+              }
+            }
           }
           break;
         }
@@ -3005,9 +3034,16 @@ export class ModularBlockEvaluator {
           ) {
             break;
           }
-          if (isSlotActive(b.punch, "down", true, b.id, "melee.punch")) {
+          const releasedSharedSlamInAir = Boolean(
+            slamReleasedInAirPunchCode &&
+            b.punch?.code &&
+            b.punch.code === slamReleasedInAirPunchCode
+          );
+          if (releasedSharedSlamInAir || isSlotActive(b.punch, "down", true, b.id, "melee.punch")) {
             isMeleeRequested = true;
-            claimSlot(b.punch, b.id, "melee.punch", true);
+            if (!releasedSharedSlamInAir) {
+              claimSlot(b.punch, b.id, "melee.punch", true);
+            }
           }
           break;
         }

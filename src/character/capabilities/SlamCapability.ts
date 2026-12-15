@@ -16,7 +16,18 @@ export class SlamCapability {
   }
 
   /**
-   * Returns true if the character is currently falling in mid-air and eligible to arm (or already armed for) a slam.
+   * Returns true if the character is currently airborne (not grounded, not climbing/flying/held).
+   */
+  public static isAirborne(char: Character): boolean {
+    if (char.isClimbing || char.isDying || char.isHeld) return false;
+    if (char.flightModule && char.flightModule.enabled && char.flightModule.isActivelyFlying) return false;
+    const surfaceZ = char.supportingSurfaceHeight ?? 0;
+    const vz = char.verticalVelocity ?? 0;
+    return !char.isRestingOnSurface && (char.position.z > surfaceZ + 0.015 || vz > 0.05);
+  }
+
+  /**
+   * Returns true if the character is currently airborne and eligible to arm (or already armed for) a slam.
    * Used to prioritize Slam over Melee when both share the same button.
    */
   public static isAirborneSlamEligible(char: Character): boolean {
@@ -24,10 +35,7 @@ export class SlamCapability {
     if (char.isClimbing || char.isDying || char.isHeld) return false;
     if (char.flightModule && char.flightModule.enabled && char.flightModule.isActivelyFlying) return false;
     if (char.isSlamArmed) return true;
-    const surfaceZ = char.supportingSurfaceHeight ?? 0;
-    const heightAboveSurface = char.position.z - surfaceZ;
-    const minHeight = char.slamModule.getMinTriggerHeight(char.properties);
-    return !SlamCapability.isGroundedNow(char) && char.verticalVelocity <= 0.05 && heightAboveSurface >= minHeight;
+    return SlamCapability.isAirborne(char);
   }
 
   /**
@@ -47,7 +55,7 @@ export class SlamCapability {
       return;
     }
 
-    // Releasing the slam button before landing always cancels the armed slam
+    // Releasing the slam button before landing cancels the armed slam
     if (!char.isSlamHeld) {
       char.isSlamArmed = false;
       char.slamPeakDownwardSpeed = 0;
@@ -63,18 +71,15 @@ export class SlamCapability {
     }
 
     const vz = char.verticalVelocity ?? 0;
-    const surfaceZ = char.supportingSurfaceHeight ?? 0;
-    const heightAboveSurface = char.position.z - surfaceZ;
-    const minHeight = sm.getMinTriggerHeight(char.properties);
 
     if (!char.isSlamArmed) {
-      // Arm only while falling (vz <= 0) above minTriggerHeight and off cooldown
-      if (vz <= 0.02 && heightAboveSurface >= minHeight && sm.canSlamNow(performance.now(), char.properties)) {
+      // Arm immediately once holding Slam while airborne (off cooldown)
+      if (sm.canSlamNow(performance.now(), char.properties)) {
         char.isSlamArmed = true;
         char.slamPeakDownwardSpeed = Math.max(0, -vz);
       }
     } else {
-      // Already armed while descending: track peak downward speed for impact momentum calculation
+      // Track peak downward speed on the way down for impact momentum calculation
       if (vz < 0) {
         char.slamPeakDownwardSpeed = Math.max(char.slamPeakDownwardSpeed, -vz);
       }
@@ -112,12 +117,12 @@ export class SlamCapability {
     const groundedNow = SlamCapability.isGroundedNow(char);
     if (groundedNow) {
       // Impact speed is the peak downward speed accumulated during the armed fall
-      // (with a tiny fallback floor if gravity step integrated right at landing)
       const impactSpeed = Math.max(char.slamPeakDownwardSpeed, Math.max(0, -(char.verticalVelocity ?? 0)));
       const candidates = char.meleeCandidateEntities ?? entities ?? arena.entities;
       const result = sm.executeSlam(char, impactSpeed, candidates, arena);
       char.isSlamArmed = false;
       char.slamPeakDownwardSpeed = 0;
+      (char as any)._slamStartedInAir = false;
       if (result && char.onSlamExecuted) {
         char.onSlamExecuted(result);
       }

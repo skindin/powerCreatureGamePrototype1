@@ -2419,30 +2419,8 @@ export class Renderer {
     const sm = char.slamModule;
     if (!sm) return;
 
-    const baseColor = char.playerColor || char.color || "#ef4444";
-    const parseRgba = (colorStr: string, a: number): string => {
-      if (colorStr.startsWith("#")) {
-        const h = colorStr.slice(1);
-        let r = 239, g = 68, b = 68;
-        if (h.length === 3 || h.length === 4) {
-          r = parseInt(h[0] + h[0], 16);
-          g = parseInt(h[1] + h[1], 16);
-          b = parseInt(h[2] + h[2], 16);
-        } else if (h.length >= 6) {
-          r = parseInt(h.substring(0, 2), 16);
-          g = parseInt(h.substring(2, 4), 16);
-          b = parseInt(h.substring(4, 6), 16);
-        }
-        return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
-      }
-      if (colorStr.startsWith("rgb")) {
-        const digits = colorStr.match(/[\d.]+/g);
-        if (digits && digits.length >= 3) {
-          return `rgba(${digits[0]}, ${digits[1]}, ${digits[2]}, ${a.toFixed(3)})`;
-        }
-      }
-      return colorStr;
-    };
+    // Neutral dusty shockwave shade (independent of character/player color)
+    const neutralRgba = (a: number): string => `rgba(214, 222, 232, ${Math.max(0, Math.min(1, a)).toFixed(3)})`;
 
     const hoverScale = (this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both")
       ? this.viewSettings.visualAltitudeScale
@@ -2450,20 +2428,20 @@ export class Renderer {
     const ctx = this.ctx;
     const elevatedThreshold = arena.wallHeight - 0.05;
 
-    // 1. Subtle airborne armed ring under the character while holding slam on the way down
+    // 1. Subtle airborne armed ring under the character while holding slam in mid-air
     const charIsElevated = char.position.z >= elevatedThreshold;
     if (charIsElevated === isElevatedPass && char.isSlamArmed && !char.isRestingOnSurface) {
       const cx = char.position.x * ppu;
       const cy = (char.position.y - char.position.z * hoverScale) * ppu;
       const pulse = 0.5 + 0.5 * Math.sin(now * 0.025);
-      const ringR = Math.max(8, (char.colliderRadius || 0.4) * ppu * (1.28 + pulse * 0.16));
+      const ringR = Math.max(8, (char.colliderRadius || 0.4) * ppu * (1.28 + pulse * 0.14));
       ctx.save();
       ctx.beginPath();
       ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
-      ctx.strokeStyle = parseRgba(baseColor, 0.55 + pulse * 0.35);
-      ctx.lineWidth = 2.2;
-      ctx.shadowColor = parseRgba(baseColor, 0.6);
-      ctx.shadowBlur = Math.max(3, 6 * (ppu / 32));
+      ctx.strokeStyle = neutralRgba(0.32 + pulse * 0.24);
+      ctx.lineWidth = 2.0;
+      ctx.shadowColor = neutralRgba(0.35);
+      ctx.shadowBlur = Math.max(2, 5 * (ppu / 32));
       ctx.stroke();
       ctx.restore();
     }
@@ -2491,19 +2469,19 @@ export class Renderer {
     ctx.save();
     ctx.translate(originX, originY);
 
-    // Radial gradient: vivid/opaque at the slam epicenter, smoothly fading out to 0 at the perimeter
+    // Softer translucent radial gradient: fades smoothly from center out to 0 at perimeter
     const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, radiusPx);
-    grad.addColorStop(0.0, parseRgba(baseColor, 0.98));
-    grad.addColorStop(0.22, parseRgba(baseColor, 0.92));
-    grad.addColorStop(0.55, parseRgba(baseColor, 0.68));
-    grad.addColorStop(0.84, parseRgba(baseColor, 0.28));
-    grad.addColorStop(1.0, parseRgba(baseColor, 0.0));
+    grad.addColorStop(0.0, neutralRgba(0.56));
+    grad.addColorStop(0.25, neutralRgba(0.48));
+    grad.addColorStop(0.58, neutralRgba(0.30));
+    grad.addColorStop(0.85, neutralRgba(0.11));
+    grad.addColorStop(1.0, neutralRgba(0.0));
 
-    ctx.shadowColor = parseRgba(baseColor, alpha * 0.7);
-    ctx.shadowBlur = Math.max(4, 10 * (ppu / 32));
+    ctx.shadowColor = neutralRgba(alpha * 0.35);
+    ctx.shadowBlur = Math.max(3, 8 * (ppu / 32));
 
     ctx.fillStyle = grad;
-    ctx.globalAlpha = Math.max(0, Math.min(1.0, alpha));
+    ctx.globalAlpha = Math.max(0, Math.min(1.0, alpha * 0.88));
     ctx.beginPath();
     ctx.arc(0, 0, radiusPx, 0, Math.PI * 2);
     ctx.fill();
