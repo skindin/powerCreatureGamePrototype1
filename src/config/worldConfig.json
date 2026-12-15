@@ -1,6 +1,6 @@
 {
-  "version": 157,
-  "lastSaved": "2026-12-14T12:02:57.302Z",
+  "version": 158,
+  "lastSaved": "2026-12-15T04:09:01.477Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -7124,6 +7124,7 @@
           "allowPartialPower": true
         },
         "hasTelepunch": false,
+        "hasSlam": false,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -12112,6 +12113,7 @@
           "allowPartialPower": true
         },
         "hasTelepunch": false,
+        "hasSlam": false,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -15339,6 +15341,7 @@
           "allowPartialPower": true
         },
         "hasTelepunch": false,
+        "hasSlam": false,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -17181,6 +17184,7 @@
           "allowPartialPower": true
         },
         "hasTelepunch": false,
+        "hasSlam": false,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -20879,6 +20883,23 @@
           "allowPartialPower": true
         },
         "hasTelepunch": false,
+        "hasSlam": true,
+        "slamModule": {
+          "enabled": true,
+          "maxForce": 125,
+          "maxPower": 750,
+          "momentumScale": 0.28,
+          "baseRadius": 1.2,
+          "maxRadius": 4.5,
+          "radiusScale": 0.85,
+          "outwardKnockbackScale": 0.85,
+          "upwardLaunchScale": 0.38,
+          "damageMultiplier": 1,
+          "minTriggerHeight": 0.18,
+          "groundHeightTolerance": 0.9,
+          "cooldownSec": 0.45,
+          "allowPartialPower": true
+        },
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,
@@ -21119,11 +21140,7 @@
               "rateMultiplier": 1,
               "customExponent": 0.67
             }
-          ],
-          "baseValues": {
-            "slam.maxForce": 180,
-            "slam.maxPower": 1100
-          }
+          ]
         },
         "hasVomit": true,
         "vomitModule": {
@@ -21144,24 +21161,7 @@
         },
         "hasZeroEnergyDeath": false,
         "hasFlight": false,
-        "hasTelekinesis": false,
-        "hasSlam": true,
-        "slamModule": {
-          "enabled": true,
-          "maxForce": 180,
-          "maxPower": 1100,
-          "momentumScale": 0.45,
-          "baseRadius": 1.4,
-          "maxRadius": 5.5,
-          "radiusScale": 1,
-          "outwardKnockbackScale": 0.72,
-          "upwardLaunchScale": 0.42,
-          "damageMultiplier": 1,
-          "minTriggerHeight": 0.18,
-          "groundHeightTolerance": 0.9,
-          "cooldownSec": 0.45,
-          "allowPartialPower": true
-        }
+        "hasTelekinesis": false
       },
       "controlSchema": {
         "id": "default",
@@ -26118,6 +26118,7 @@
           "deflectBullets": true,
           "allowPartialPower": true
         },
+        "hasSlam": false,
         "hasEnergyPool": true,
         "energyPool": {
           "enabled": true,

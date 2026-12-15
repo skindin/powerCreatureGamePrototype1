@@ -91,14 +91,14 @@ export class SlamModule {
     if (options?.enabled !== undefined) this.enabled = options.enabled;
     if (options?.allowPartialPower !== undefined) this.allowPartialPower = options.allowPartialPower;
 
-    this.maxForceProp = new DynamicProperty(options?.maxForce ?? 180.0);
-    this.maxPowerProp = new DynamicProperty(options?.maxPower ?? 1100.0);
-    this.momentumScaleProp = new DynamicProperty(options?.momentumScale ?? 0.45);
-    this.baseRadiusProp = new DynamicProperty(options?.baseRadius ?? 1.4);
-    this.maxRadiusProp = new DynamicProperty(options?.maxRadius ?? 5.5);
-    this.radiusScaleProp = new DynamicProperty(options?.radiusScale ?? 1.0);
-    this.outwardKnockbackScaleProp = new DynamicProperty(options?.outwardKnockbackScale ?? 0.72);
-    this.upwardLaunchScaleProp = new DynamicProperty(options?.upwardLaunchScale ?? 0.42);
+    this.maxForceProp = new DynamicProperty(options?.maxForce ?? 125.0);
+    this.maxPowerProp = new DynamicProperty(options?.maxPower ?? 750.0);
+    this.momentumScaleProp = new DynamicProperty(options?.momentumScale ?? 0.28);
+    this.baseRadiusProp = new DynamicProperty(options?.baseRadius ?? 1.2);
+    this.maxRadiusProp = new DynamicProperty(options?.maxRadius ?? 4.5);
+    this.radiusScaleProp = new DynamicProperty(options?.radiusScale ?? 0.85);
+    this.outwardKnockbackScaleProp = new DynamicProperty(options?.outwardKnockbackScale ?? 0.85);
+    this.upwardLaunchScaleProp = new DynamicProperty(options?.upwardLaunchScale ?? 0.38);
     this.damageMultiplierProp = new DynamicProperty(options?.damageMultiplier ?? 1.0);
     this.minTriggerHeightProp = new DynamicProperty(options?.minTriggerHeight ?? 0.18);
     this.groundHeightToleranceProp = new DynamicProperty(options?.groundHeightTolerance ?? 0.9);
