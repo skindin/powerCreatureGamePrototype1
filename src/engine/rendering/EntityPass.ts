@@ -293,8 +293,13 @@ export class EntityPass {
         ctx.restore();
       }
 
-      // Food Stem & Leaf details
-      if (obj.foodModule || obj.consumableModule?.tag === "food") {
+      // Food Stem & Leaf details (only for actual food items, never barf balls or non-food consumables)
+      const stemConsumable = obj.consumableModule || obj.foodModule;
+      const isVomitGlob =
+        obj.id.startsWith("vomit_glob_") ||
+        (stemConsumable?.tag || "").trim().toLowerCase() === "vomit" ||
+        (stemConsumable?.tag || "").trim().toLowerCase() === "barf";
+      if (!isVomitGlob && stemConsumable && (stemConsumable.tag ?? "food") === "food") {
         const stemH = Math.max(4, renderRadius * 0.45);
         ctx.strokeStyle = "#854d0e";
         ctx.lineWidth = Math.max(1.5, renderRadius * 0.14);
@@ -1584,10 +1589,14 @@ export class EntityPass {
     if (!holdingChar) return;
 
     const isEating = Boolean(holdingChar.isUsingItem && holdingChar.canConsumeHeldObject());
+    const isVomitGlob =
+      obj.id.startsWith("vomit_glob_") ||
+      (cMod.tag || "").trim().toLowerCase() === "vomit" ||
+      (cMod.tag || "").trim().toLowerCase() === "barf";
     const isDepositingVomit = Boolean(
       holdingChar.isVomitDepositing &&
       (holdingChar.heldObject === obj || holdingChar.grappledTarget === obj) &&
-      cMod.tag === (holdingChar.vomitModule?.consumableTag || "vomit")
+      (isVomitGlob || cMod.tag === (holdingChar.vomitModule?.consumableTag || "vomit"))
     );
     const totalEnergy = cMod.getTotalEnergy(obj.properties);
     const remainingEnergy = cMod.getRemainingEnergy(obj.properties);
@@ -1599,8 +1608,9 @@ export class EntityPass {
     // Display if actively eating, actively depositing into a barf ball, or partially filled/eaten (remaining < total)
     if (!isEating && !isDepositingVomit && ratio >= 0.999) return;
 
-    // Radius positioned cleanly outside the food sprite and stem/leaf
-    const stemExtra = (obj.foodModule || cMod.tag === "food") ? Math.max(4, renderRadius * 0.45) : 0;
+    // Radius positioned cleanly outside the food sprite and stem/leaf (skip stem padding for barf balls / non-food)
+    const hasFoodStem = !isVomitGlob && (cMod.tag ?? "food") === "food";
+    const stemExtra = hasFoodStem ? Math.max(4, renderRadius * 0.45) : 0;
     const ringRadius = Math.max(renderRadius + stemExtra + 3, renderRadius + 5);
 
     ctx.save();
