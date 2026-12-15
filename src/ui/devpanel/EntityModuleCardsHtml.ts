@@ -101,6 +101,9 @@ export class EntityModuleCardsHtml {
     const hasTelepunchModule = isChar && Boolean(char?.telepunchModule);
     const telepunchEnabled = isChar && Boolean(char?.telepunchModule?.enabled);
 
+    const hasSlamModule = isChar && Boolean(char?.slamModule);
+    const slamEnabled = isChar && Boolean(char?.slamModule?.enabled);
+
     const hasEnergyGrowthModule = isChar && Boolean(char?.energyGrowthModule);
     const energyGrowthEnabled = isChar && Boolean(char?.energyGrowthModule?.enabled);
 
@@ -824,6 +827,38 @@ export class EntityModuleCardsHtml {
       `;
     }
 
+    // Ground Slam Module
+    if (hasSlamModule && char && char.slamModule) {
+      attachedCount++;
+      const sm = char.slamModule;
+      html += `
+        <div class="module-card ${!slamEnabled ? "module-disabled" : ""}" data-module-id="slam">
+          ${panel.renderModuleHeader("slam", "💥 Ground Slam", renderToggleBtn("slam", slamEnabled))}
+          <div id="collapse-body-mod-slam" style="display: ${isCollapsed("mod-slam") ? "none" : "block"};">
+          ${!slamEnabled ? `<div class="module-dep-warning">⚠️ Inactive: Ground Slam is disabled</div>` : ""}
+          <div style="font-size: 0.76rem; color: #94a3b8; margin: 4px 0 6px 0;">
+            Hold Slam while falling after a jump until touchdown to unleash a radial ground shockwave combining downward momentum (mass × speed) with an energy-backed ground punch.
+          </div>
+
+          <div id="prop-socket-slam-max-force"></div>
+          <div id="prop-socket-slam-max-power"></div>
+          <div id="prop-socket-slam-momentum-scale"></div>
+          <div id="prop-socket-slam-base-radius"></div>
+          <div id="prop-socket-slam-max-radius"></div>
+          <div id="prop-socket-slam-radius-scale"></div>
+          <div id="prop-socket-slam-outward-knockback"></div>
+          <div id="prop-socket-slam-upward-launch"></div>
+          <div id="prop-socket-slam-damage-mult"></div>
+          <div id="prop-socket-slam-min-height"></div>
+          <div id="prop-socket-slam-ground-tol"></div>
+          <div id="prop-socket-slam-cooldown"></div>
+
+          ${renderToggleRow("check-slam-partial-power", "Allow Partial Power", Boolean(sm.allowPartialPower), "Save Slam Partial Power to project")}
+          </div>
+        </div>
+      `;
+    }
+
     // Consumable Module
     if (hasConsumableModule && e.consumableModule) {
       attachedCount++;
@@ -1188,6 +1223,7 @@ export class EntityModuleCardsHtml {
         { id: "laser", name: "Laser Blast", icon: "🔫", description: "Continuous straight-line laser blast ability consuming energy", isAttached: hasLaserModule },
         { id: "melee", name: "Melee Attack", icon: "🥊", description: "Physical punch with knockback, recoil, and force-based shock damage", isAttached: hasMeleeModule },
         { id: "telepunch", name: "Telepunch (Psychokinetic Wave)", icon: "🔮", description: "Radiating 3-layer psychokinetic wave originating in front of caster", isAttached: hasTelepunchModule },
+        { id: "slam", name: "Ground Slam", icon: "💥", description: "Airborne falling shockwave combining mass × downward momentum with a ground punch", isAttached: hasSlamModule },
         { id: "energyPool", name: "Energy Pool & Stamina", icon: "⚡", description: "Consolidated biochemical energy reservoir (Joules) and burst stamina", isAttached: hasEnergyPool },
         { id: "energyGrowth", name: "Scale With Energy", icon: "📈", description: "Scales mass, collider, sprite, and connected ability properties with stored energy", isAttached: hasEnergyGrowthModule },
         { id: "vomit", name: "Projectile Vomit", icon: "🤮", description: "Expels stored energy as a ballistic consumable glob, shrinking the character", isAttached: hasVomitModule },

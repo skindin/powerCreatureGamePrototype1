@@ -1704,6 +1704,17 @@ export class PlayerManager {
         };
       }
 
+      // Set Ground Slam inputs on character before physical capability update
+      if (char.slamModule) {
+        char.isSlamHeld = Boolean((pkt as any).isSlamHeld);
+        if (!char.meleeModule) {
+          char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...(objects || [])];
+        }
+      } else {
+        char.isSlamHeld = false;
+        char.isSlamArmed = false;
+      }
+
       if (pkt.facingAngle !== undefined) {
         char.facingAngle = pkt.facingAngle;
       }

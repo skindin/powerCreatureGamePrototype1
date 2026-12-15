@@ -425,6 +425,12 @@ export class EnergyGrowthModule {
         return "melee.reach";
       case "meleeModule.width":
         return "melee.width";
+      case "slamModule.maxForce":
+        return "slam.maxForce";
+      case "slamModule.maxPower":
+        return "slam.maxPower";
+      case "slamModule.baseRadius":
+        return "slam.baseRadius";
       case "vomitModule.energyPerGlob":
         return "vomit.energyPerGlob";
       case "vomitModule.launchSpeed":
@@ -542,6 +548,8 @@ export class EnergyGrowthModule {
         return ["laser.maxPower", "laser.damageRate", "laser.maxDamageRate", "laser.thickness"];
       case "melee":
         return ["melee.maxForce", "melee.maxPower", "melee.reach", "melee.width"];
+      case "slam":
+        return ["slam.maxForce", "slam.maxPower", "slam.baseRadius"];
       case "vomit":
         return ["vomit.energyPerGlob", "vomit.launchSpeed"];
       default:
@@ -1181,6 +1189,39 @@ export class EnergyGrowthModule {
           "cbrt",
           (c) => c.meleeModule?.widthProp,
           0.2
+        )
+      );
+    }
+
+    // Ground Slam
+    if (char.slamModule) {
+      list.push(
+        bindProp(
+          "slam.maxForce",
+          "Slam Ground Punch Force",
+          "Combat",
+          "N",
+          "cross_section",
+          (c) => c.slamModule?.maxForceProp,
+          10
+        ),
+        bindProp(
+          "slam.maxPower",
+          "Slam Max Power",
+          "Combat",
+          "W",
+          "cross_section",
+          (c) => c.slamModule?.maxPowerProp,
+          25
+        ),
+        bindProp(
+          "slam.baseRadius",
+          "Slam Base Radius",
+          "Combat",
+          "m",
+          "cbrt",
+          (c) => c.slamModule?.baseRadiusProp,
+          0.25
         )
       );
     }

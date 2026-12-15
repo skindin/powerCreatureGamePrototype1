@@ -30,6 +30,7 @@ import { ZeroEnergyDeathModule, type ZeroEnergyDeathModuleConfig } from "../char
 import { FlightModule } from "../character/FlightModule.js";
 import { TelekinesisModule } from "../character/TelekinesisModule.js";
 import { TelepunchModule, type TelepunchModuleOptions } from "../character/TelepunchModule.js";
+import { SlamModule, type SlamModuleOptions } from "../character/SlamModule.js";
 import { quarryPreset, createQuarryStones } from "../engine/maps/QuarryMap.js";
 import { Character } from "../character/Character.js";
 import type { ControlSchema } from "../input/schema/ControlSchemaTypes.js";
@@ -322,6 +323,9 @@ export interface SerializedCharacterConfig {
 
   hasTelepunch?: boolean;
   telepunchModule?: TelepunchModuleOptions | null;
+
+  hasSlam?: boolean;
+  slamModule?: SlamModuleOptions | null;
 
   hasEnergyPool?: boolean;
   energyPool?: {
@@ -735,6 +739,13 @@ function serializeCharacterCore(char: Character): SerializedCharacterConfig {
     result.telepunchModule = char.telepunchModule.toConfig(char.properties);
   } else {
     result.hasTelepunch = false;
+  }
+
+  if (char.slamModule) {
+    result.hasSlam = true;
+    result.slamModule = char.slamModule.toConfig(char.properties);
+  } else {
+    result.hasSlam = false;
   }
 
   if (char.energyPool) {
@@ -1395,6 +1406,31 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
       if (cfg.allowPartialPower !== undefined) char.telepunchModule.allowPartialPower = Boolean(cfg.allowPartialPower);
     }
     char.telepunchModule.registerProperties(char.properties);
+  }
+
+  if (config.hasSlam === false) {
+    char.slamModule = null;
+  } else if (config.slamModule || config.hasSlam === true) {
+    if (!char.slamModule) {
+      char.slamModule = new SlamModule(config.slamModule ?? { enabled: true });
+    } else if (config.slamModule) {
+      const cfg = config.slamModule;
+      if (cfg.enabled !== undefined) char.slamModule.enabled = cfg.enabled;
+      if (cfg.maxForce !== undefined) char.slamModule.maxForceProp.set(cfg.maxForce, char.properties);
+      if (cfg.maxPower !== undefined) char.slamModule.maxPowerProp.set(cfg.maxPower, char.properties);
+      if (cfg.momentumScale !== undefined) char.slamModule.momentumScaleProp.set(cfg.momentumScale, char.properties);
+      if (cfg.baseRadius !== undefined) char.slamModule.baseRadiusProp.set(cfg.baseRadius, char.properties);
+      if (cfg.maxRadius !== undefined) char.slamModule.maxRadiusProp.set(cfg.maxRadius, char.properties);
+      if (cfg.radiusScale !== undefined) char.slamModule.radiusScaleProp.set(cfg.radiusScale, char.properties);
+      if (cfg.outwardKnockbackScale !== undefined) char.slamModule.outwardKnockbackScaleProp.set(cfg.outwardKnockbackScale, char.properties);
+      if (cfg.upwardLaunchScale !== undefined) char.slamModule.upwardLaunchScaleProp.set(cfg.upwardLaunchScale, char.properties);
+      if (cfg.damageMultiplier !== undefined) char.slamModule.damageMultiplierProp.set(cfg.damageMultiplier, char.properties);
+      if (cfg.minTriggerHeight !== undefined) char.slamModule.minTriggerHeightProp.set(cfg.minTriggerHeight, char.properties);
+      if (cfg.groundHeightTolerance !== undefined) char.slamModule.groundHeightToleranceProp.set(cfg.groundHeightTolerance, char.properties);
+      if (cfg.cooldownSec !== undefined) char.slamModule.cooldownSecProp.set(cfg.cooldownSec, char.properties);
+      if (cfg.allowPartialPower !== undefined) char.slamModule.allowPartialPower = Boolean(cfg.allowPartialPower);
+    }
+    char.slamModule.registerProperties(char.properties);
   }
 
   if (config.hasDamageAuraModule === false) {

@@ -11,6 +11,7 @@ import {
   type GrappleControlBlock,
   type MeleeControlBlock,
   type TelepunchControlBlock,
+  type SlamControlBlock,
   type VomitControlBlock,
   type LaserControlBlock,
   type ThrowControlBlock,
@@ -30,6 +31,7 @@ import { ThrowCapability } from "../../character/capabilities/ThrowCapability.js
 import { VomitCapability } from "../../character/capabilities/VomitCapability.js";
 import { GrappleCapability } from "../../character/capabilities/GrappleCapability.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
+import { SlamCapability } from "../../character/capabilities/SlamCapability.js";
 import { ControlSchemaArbiter } from "./ControlSchemaArbiter.js";
 import { ControlBlockInheritance } from "./ControlBlockInheritance.js";
 import { BulletManager } from "../../engine/bullet/BulletManager.js";
@@ -130,7 +132,8 @@ export class ModularBlockEvaluator {
         intent.includes("flight.descend") ||
         intent.includes("flight.hold") ||
         intent.includes("tk.floatHold") ||
-        intent.includes("roll.brake")
+        intent.includes("roll.brake") ||
+        intent.includes("slam.hold")
       ) {
         return false;
       }
@@ -284,6 +287,8 @@ export class ModularBlockEvaluator {
     let isLaserFiring = false;
     let isMeleeRequested = false;
     let isTelepunchRequested = false;
+    let isSlamHeld = false;
+    let slamClaimedCode: string | null = null;
     let isVomitAiming = false;
     let isVomitRequested = false;
     let isVomitDepositing = false;
@@ -2418,13 +2423,14 @@ export class ModularBlockEvaluator {
       }
     };
 
-    // Order blocks deterministically so stance switching, vomit, flight, and roll run before walk locomotion/combat, and facing runs after movement vectors are computed
+    // Order blocks deterministically so stance switching, vomit, flight, roll, and airborne slam run before walk locomotion/combat, and facing runs after movement vectors are computed
     const orderedBlocks = [
       ...resolvedBlocks.filter((b) => b.type === "locomotionStance"),
       ...resolvedBlocks.filter((b) => b.type === "vomit"),
       ...resolvedBlocks.filter((b) => b.type === "flight"),
       ...resolvedBlocks.filter((b) => b.type === "rollMovement"),
-      ...resolvedBlocks.filter((b) => b.type !== "locomotionStance" && b.type !== "vomit" && b.type !== "flight" && b.type !== "rollMovement" && b.type !== "facing" && b.type !== "stanceAbilityGate"),
+      ...resolvedBlocks.filter((b) => b.type === "slam"),
+      ...resolvedBlocks.filter((b) => b.type !== "locomotionStance" && b.type !== "vomit" && b.type !== "flight" && b.type !== "rollMovement" && b.type !== "slam" && b.type !== "facing" && b.type !== "stanceAbilityGate"),
       ...resolvedBlocks.filter((b) => b.type === "facing"),
     ];
 
@@ -2963,6 +2969,28 @@ export class ModularBlockEvaluator {
           break;
         }
 
+        case "slam": {
+          const b = block as SlamControlBlock;
+          if (
+            !char.slamModule ||
+            !char.slamModule.enabled ||
+            isLaserAiming ||
+            isLaserFiring ||
+            isVomitAiming ||
+            (char as any).isChargingVomit ||
+            isVomitRequested
+          ) {
+            break;
+          }
+          const slot = b.slamTrigger ?? (execCtx.gamepadStates ? { code: "GamepadX", requireCleanPress: false } : { code: "KeyR", requireCleanPress: false });
+          if (SlamCapability.isAirborneSlamEligible(char) && isSlotActive(slot, "hold", false, b.id, "slam.hold")) {
+            isSlamHeld = true;
+            slamClaimedCode = slot.code ?? null;
+            claimSlot(slot, b.id, "slam.hold", false);
+          }
+          break;
+        }
+
         case "melee": {
           const b = block as MeleeControlBlock;
           if (
@@ -2972,7 +3000,8 @@ export class ModularBlockEvaluator {
             isLaserFiring ||
             isVomitAiming ||
             (char as any).isChargingVomit ||
-            isVomitRequested
+            isVomitRequested ||
+            (isSlamHeld && (!slamClaimedCode || !b.punch?.code || b.punch.code === slamClaimedCode))
           ) {
             break;
           }
@@ -5306,6 +5335,7 @@ export class ModularBlockEvaluator {
     char.isLaserFiring = isLaserFiring;
     char.isMeleeRequested = isMeleeRequested;
     char.isTelepunchRequested = isTelepunchRequested;
+    char.isSlamHeld = isSlamHeld;
     char.isVomitAiming = isVomitAiming;
     char.isVomitRequested = isVomitRequested;
     char.isVomitDepositing = isVomitDepositing;
@@ -5868,6 +5898,7 @@ export class ModularBlockEvaluator {
       isTelepunchRequested,
       telepunchAimDirX,
       telepunchAimDirY,
+      isSlamHeld,
       aimX: preExitThrowAimPos ? preExitThrowAimPos.x : finalAimPos.x,
       aimY: preExitThrowAimPos ? preExitThrowAimPos.y : finalAimPos.y,
       isAiming,

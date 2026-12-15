@@ -26,6 +26,7 @@ import type {
   GrappleControlBlock,
   MeleeControlBlock,
   TelepunchControlBlock,
+  SlamControlBlock,
   LaserControlBlock,
   ThrowControlBlock,
   ItemInteractionControlBlock,
@@ -2735,6 +2736,23 @@ export class ControlsInspector {
         `;
       }
 
+      case "slam": {
+        const b = block as SlamControlBlock;
+        b.slamTrigger = b.slamTrigger || { code: this.activeTab === "gamepad" ? "GamepadX" : "KeyR", requireCleanPress: false };
+        return `
+          <div style="display: flex; flex-direction: column; gap: 10px;">
+            <div style="display: flex; gap: 16px; align-items: start; flex-wrap: wrap;">
+              <div>
+                ${this.renderInputSlot(b.id, "slamTrigger", b.slamTrigger, "Ground Slam Hold Trigger")}
+              </div>
+              <div style="font-size: 0.68rem; color: #64748b; padding-top: 14px;">
+                Hold while falling after a jump until touchdown to trigger a radial ground shockwave (overrides Melee while falling; releasing early cancels).
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
       case "vomit": {
         const b = block as VomitControlBlock;
         const isGp = this.activeTab === "gamepad";
@@ -3765,6 +3783,7 @@ export class ControlsInspector {
         const targetOptions: { id: StanceGateTargetBlockType; label: string }[] = [
           { id: "melee", label: "🥊 Melee" },
           { id: "telepunch", label: "🔮 Telepunch" },
+          { id: "slam", label: "💥 Ground Slam" },
           { id: "laser", label: "⚡ Laser" },
           { id: "throw", label: "🏹 Throw" },
           { id: "itemInteraction", label: "📦 Items / Gun" },
@@ -3926,6 +3945,7 @@ export class ControlsInspector {
               <option value="throw">+ Throwing & Ballistics</option>
               <option value="melee">+ Melee Combat</option>
               <option value="telepunch">+ Telepunch (Psychokinetic Wave)</option>
+              <option value="slam">+ Ground Slam (Airborne Falling Shockwave)</option>
               <option value="vomit">+ Projectile Vomit</option>
               <option value="laser">+ Laser Beam</option>
               <option value="facing">+ Heading / Facing Angle</option>
@@ -3963,6 +3983,7 @@ export class ControlsInspector {
             throw: "🏹",
             melee: "🥊",
             telepunch: "🔮",
+            slam: "💥",
             vomit: "🤮",
             laser: "⚡",
             facing: "🎯",
@@ -4924,6 +4945,20 @@ export class ControlsInspector {
               enabled: true,
               trigger: { code: "KeyF", requireCleanPress: true },
               punchInMovementDirection: false,
+            });
+          } else if (type === "slam") {
+            rawBlocks.push(isGamepad ? {
+              type: "slam",
+              id: newId,
+              name: "Ground Slam",
+              enabled: true,
+              slamTrigger: { code: "GamepadX", requireCleanPress: false },
+            } : {
+              type: "slam",
+              id: newId,
+              name: "Ground Slam",
+              enabled: true,
+              slamTrigger: { code: "KeyR", requireCleanPress: false },
             });
           } else if (type === "vomit") {
             rawBlocks.push(isGamepad ? {

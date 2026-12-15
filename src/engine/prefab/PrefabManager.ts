@@ -692,6 +692,23 @@ export class PrefabManager {
         consumableTag: "food",
         consumeRateWatts: 1800,
       },
+      hasSlam: true,
+      slamModule: {
+        enabled: true,
+        maxForce: 180,
+        maxPower: 1100,
+        momentumScale: 0.45,
+        baseRadius: 1.4,
+        maxRadius: 5.5,
+        radiusScale: 1.0,
+        outwardKnockbackScale: 0.72,
+        upwardLaunchScale: 0.42,
+        damageMultiplier: 1.0,
+        minTriggerHeight: 0.18,
+        groundHeightTolerance: 0.9,
+        cooldownSec: 0.45,
+        allowPartialPower: true,
+      },
       hasEnergyGrowth: true,
       energyGrowthModule: {
         enabled: true,
@@ -721,6 +738,8 @@ export class PrefabManager {
           "melee.maxPower": 750,
           "melee.reach": 1.25,
           "melee.width": 0.9,
+          "slam.maxForce": 180,
+          "slam.maxPower": 1100,
           "health.maxHealth": 115,
           "stamina.maxStamina": 11000,
           "stamina.regenRate": 1100,
@@ -739,6 +758,8 @@ export class PrefabManager {
           { propertyKey: "melee.maxPower", key: "melee.maxPower", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
           { propertyKey: "melee.reach", key: "melee.reach", enabled: true, curveMode: "cbrt", curve: "cbrt", rateMultiplier: 1, customExponent: 1 },
           { propertyKey: "melee.width", key: "melee.width", enabled: true, curveMode: "cbrt", curve: "cbrt", rateMultiplier: 1, customExponent: 1 },
+          { propertyKey: "slam.maxForce", key: "slam.maxForce", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
+          { propertyKey: "slam.maxPower", key: "slam.maxPower", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
           { propertyKey: "health.maxHealth", key: "health.maxHealth", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
           { propertyKey: "stamina.maxStamina", key: "stamina.maxStamina", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
           { propertyKey: "stamina.regenRate", key: "stamina.regenRate", enabled: true, curveMode: "cross_section", curve: "cross_section", rateMultiplier: 1, customExponent: 0.67 },
@@ -772,10 +793,20 @@ export class PrefabManager {
         enableProximityCancel: true,
         cancelRadius: 1.5,
       });
+      growerSchema.keyboardMouse.blocks = growerSchema.keyboardMouse.blocks.filter(
+        (b: any) => b.type !== "slam"
+      );
+      growerSchema.keyboardMouse.blocks.push({
+        id: "block-slam",
+        type: "slam",
+        name: "Ground Slam",
+        enabled: true,
+        slamTrigger: { code: "KeyR", requireCleanPress: false },
+      });
     }
     if (growerSchema.gamepad?.blocks) {
       growerSchema.gamepad.blocks = growerSchema.gamepad.blocks.filter(
-        (b: any) => b.type !== "vomit"
+        (b: any) => b.type !== "vomit" && b.type !== "slam"
       );
       growerSchema.gamepad.blocks.push({
         id: "block-vomit-gp",
@@ -792,6 +823,13 @@ export class PrefabManager {
         arcModulation: { source: "none", autoCursorLock: false, sensitivity: 0.005 },
         enableProximityCancel: true,
         cancelRadius: 1.5,
+      });
+      growerSchema.gamepad.blocks.push({
+        id: "block-slam-gp",
+        type: "slam",
+        name: "Ground Slam",
+        enabled: true,
+        slamTrigger: { code: "GamepadX", requireCleanPress: false },
       });
     }
     growerArchetype.controlSchema = growerSchema;

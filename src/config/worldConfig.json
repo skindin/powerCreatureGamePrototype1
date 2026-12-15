@@ -19912,6 +19912,16 @@
                 "chargeBallSize": true,
                 "sizeChargeRate": 20000,
                 "arcStrategy": "horizontalDirection"
+              },
+              {
+                "type": "slam",
+                "id": "block-slam",
+                "name": "Ground Slam",
+                "enabled": true,
+                "slamTrigger": {
+                  "code": "KeyR",
+                  "requireCleanPress": false
+                }
               }
             ]
           },
@@ -20443,6 +20453,16 @@
                 "aimInputModeOverride": "inherit",
                 "cursorPresetId": "cursor_precision",
                 "rawVectorPresetId": "raw_clamped_close"
+              },
+              {
+                "type": "slam",
+                "id": "block-slam-gp",
+                "name": "Ground Slam",
+                "enabled": true,
+                "slamTrigger": {
+                  "code": "GamepadX",
+                  "requireCleanPress": false
+                }
               }
             ],
             "hasCursorBlockMigrated": true
@@ -21080,8 +21100,30 @@
               "curve": "cbrt",
               "rateMultiplier": 1,
               "customExponent": 1
+            },
+            {
+              "propertyKey": "slam.maxForce",
+              "key": "slam.maxForce",
+              "enabled": true,
+              "curveMode": "cross_section",
+              "curve": "cross_section",
+              "rateMultiplier": 1,
+              "customExponent": 0.67
+            },
+            {
+              "propertyKey": "slam.maxPower",
+              "key": "slam.maxPower",
+              "enabled": true,
+              "curveMode": "cross_section",
+              "curve": "cross_section",
+              "rateMultiplier": 1,
+              "customExponent": 0.67
             }
-          ]
+          ],
+          "baseValues": {
+            "slam.maxForce": 180,
+            "slam.maxPower": 1100
+          }
         },
         "hasVomit": true,
         "vomitModule": {
@@ -21102,7 +21144,24 @@
         },
         "hasZeroEnergyDeath": false,
         "hasFlight": false,
-        "hasTelekinesis": false
+        "hasTelekinesis": false,
+        "hasSlam": true,
+        "slamModule": {
+          "enabled": true,
+          "maxForce": 180,
+          "maxPower": 1100,
+          "momentumScale": 0.45,
+          "baseRadius": 1.4,
+          "maxRadius": 5.5,
+          "radiusScale": 1,
+          "outwardKnockbackScale": 0.72,
+          "upwardLaunchScale": 0.42,
+          "damageMultiplier": 1,
+          "minTriggerHeight": 0.18,
+          "groundHeightTolerance": 0.9,
+          "cooldownSec": 0.45,
+          "allowPartialPower": true
+        }
       },
       "controlSchema": {
         "id": "default",
@@ -22792,6 +22851,16 @@
               "chargeBallSize": true,
               "sizeChargeRate": 20000,
               "arcStrategy": "horizontalDirection"
+            },
+            {
+              "type": "slam",
+              "id": "block-slam",
+              "name": "Ground Slam",
+              "enabled": true,
+              "slamTrigger": {
+                "code": "KeyR",
+                "requireCleanPress": false
+              }
             }
           ]
         },
@@ -23323,6 +23392,16 @@
               "aimInputModeOverride": "inherit",
               "cursorPresetId": "cursor_precision",
               "rawVectorPresetId": "raw_clamped_close"
+            },
+            {
+              "type": "slam",
+              "id": "block-slam-gp",
+              "name": "Ground Slam",
+              "enabled": true,
+              "slamTrigger": {
+                "code": "GamepadX",
+                "requireCleanPress": false
+              }
             }
           ],
           "hasCursorBlockMigrated": true

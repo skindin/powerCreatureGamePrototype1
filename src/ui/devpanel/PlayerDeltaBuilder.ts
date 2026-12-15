@@ -83,6 +83,20 @@ export class PlayerDeltaBuilder {
         if (prop === char.telepunchModule.damageMultiplierProp) return "telepunchModule.damageMultiplier";
         if (prop === char.telepunchModule.kickbackMultiplierProp) return "telepunchModule.kickbackMultiplier";
       }
+      if (char.slamModule) {
+        if (prop === char.slamModule.maxForceProp) return "slamModule.maxForce";
+        if (prop === char.slamModule.maxPowerProp) return "slamModule.maxPower";
+        if (prop === char.slamModule.momentumScaleProp) return "slamModule.momentumScale";
+        if (prop === char.slamModule.baseRadiusProp) return "slamModule.baseRadius";
+        if (prop === char.slamModule.maxRadiusProp) return "slamModule.maxRadius";
+        if (prop === char.slamModule.radiusScaleProp) return "slamModule.radiusScale";
+        if (prop === char.slamModule.outwardKnockbackScaleProp) return "slamModule.outwardKnockbackScale";
+        if (prop === char.slamModule.upwardLaunchScaleProp) return "slamModule.upwardLaunchScale";
+        if (prop === char.slamModule.damageMultiplierProp) return "slamModule.damageMultiplier";
+        if (prop === char.slamModule.minTriggerHeightProp) return "slamModule.minTriggerHeight";
+        if (prop === char.slamModule.groundHeightToleranceProp) return "slamModule.groundHeightTolerance";
+        if (prop === char.slamModule.cooldownSecProp) return "slamModule.cooldownSec";
+      }
       if (char.healthModule) {
         if (prop === char.healthModule.maxHpProp) return "healthModule.maxHp";
         if (prop === char.healthModule.currentHpProp) return "healthModule.currentHp";
@@ -220,6 +234,16 @@ export class PlayerDeltaBuilder {
       if (l.includes("beam range") || l.includes("laser range")) return "laserModule.maxRange";
       if (l.includes("beam damage") || l.includes("laser damage")) return "laserModule.damageRate";
       if (l.includes("beam width") || l.includes("beam thickness") || l.includes("laser thickness")) return "laserModule.thickness";
+      if (l.includes("ground punch force")) return "slamModule.maxForce";
+      if (l.includes("max slam power")) return "slamModule.maxPower";
+      if (l.includes("momentum contribution")) return "slamModule.momentumScale";
+      if (l.includes("base radius")) return "slamModule.baseRadius";
+      if (l.includes("max radius")) return "slamModule.maxRadius";
+      if (l.includes("radius impact scaling")) return "slamModule.radiusScale";
+      if (l.includes("outward knockback scale")) return "slamModule.outwardKnockbackScale";
+      if (l.includes("upward pop scale")) return "slamModule.upwardLaunchScale";
+      if (l.includes("min fall height to arm")) return "slamModule.minTriggerHeight";
+      if (l.includes("shockwave height tolerance")) return "slamModule.groundHeightTolerance";
       if (l.includes("punch force") || l.includes("attack force")) return "meleeModule.impactForce";
       if (l.includes("attack power") || l.includes("punch power") || l.includes("melee max power")) return "meleeModule.maxPower";
       if (l.includes("punch freq") || l.includes("attack freq")) return "meleeModule.punchFrequency";
@@ -359,6 +383,19 @@ export class PlayerDeltaBuilder {
       telepunchFrequency: "telepunchModule.frequency",
       telepunchDamageMultiplier: "telepunchModule.damageMultiplier",
       telepunchKickbackMultiplier: "telepunchModule.kickbackMultiplier",
+      slamMaxForce: "slamModule.maxForce",
+      slamMaxPower: "slamModule.maxPower",
+      slamMomentumScale: "slamModule.momentumScale",
+      slamBaseRadius: "slamModule.baseRadius",
+      slamMaxRadius: "slamModule.maxRadius",
+      slamRadiusScale: "slamModule.radiusScale",
+      slamOutwardKnockbackScale: "slamModule.outwardKnockbackScale",
+      slamUpwardLaunchScale: "slamModule.upwardLaunchScale",
+      slamDamageMultiplier: "slamModule.damageMultiplier",
+      slamMinTriggerHeight: "slamModule.minTriggerHeight",
+      slamGroundHeightTolerance: "slamModule.groundHeightTolerance",
+      slamCooldownSec: "slamModule.cooldownSec",
+      slamAllowPartialPower: "slamModule.allowPartialPower",
       consumptionSpeedMultiplier: "consumeModule.consumptionSpeedMultiplier",
       "Consumption Speed Multiplier (x)": "consumeModule.consumptionSpeedMultiplier",
       "Consumption Speed Multiplier": "consumeModule.consumptionSpeedMultiplier",

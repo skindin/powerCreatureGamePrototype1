@@ -15,6 +15,7 @@ import { EnergyPool } from "./EnergyPool.js";
 import { ConsumeModule } from "./ConsumeModule.js";
 import { LaserModule } from "./LaserModule.js";
 import { MeleeModule, type MeleeHitResult, type MeleeExecuteOptions } from "./MeleeModule.js";
+import { SlamModule, type SlamHitResult } from "./SlamModule.js";
 import { LocomotionCapability } from "./capabilities/LocomotionCapability.js";
 import { ClimbingCapability } from "./capabilities/ClimbingCapability.js";
 import { JumpCapability } from "./capabilities/JumpCapability.js";
@@ -22,6 +23,7 @@ import { HealthRegenCapability } from "./capabilities/HealthRegenCapability.js";
 import { ThrowCapability } from "./capabilities/ThrowCapability.js";
 import { LaserCapability } from "./capabilities/LaserCapability.js";
 import { MeleeCapability } from "./capabilities/MeleeCapability.js";
+import { SlamCapability } from "./capabilities/SlamCapability.js";
 import { RollMovementModule } from "./RollMovementModule.js";
 import { RollMovementCapability } from "./capabilities/RollMovementCapability.js";
 import { LocomotionStanceModule, type LocomotionMode } from "./LocomotionStanceModule.js";
@@ -294,6 +296,13 @@ export class Character extends GameObject {
   public telepunchAimDir: { x: number; y: number } | null = null;
   public telepunchBulletManager?: BulletManager | null = null;
   public onTelepunchExecuted?: (wave: ActiveTelepunchWave) => void;
+
+  // Ground Slam (airborne falling shockwave) module & per-tick arming state
+  public slamModule: SlamModule | null = null;
+  public isSlamHeld: boolean = false;
+  public isSlamArmed: boolean = false;
+  public slamPeakDownwardSpeed: number = 0;
+  public onSlamExecuted?: (result: SlamHitResult) => void;
 
   // Rolling creature drive capability & braking state
   public rollMovementModule: RollMovementModule | null = null;
@@ -1190,8 +1199,14 @@ export class Character extends GameObject {
       }
     }
 
+    // Capture pre-touchdown airborne falling state & downward speed for Ground Slam before landing zeroes vz
+    SlamCapability.prePhysicsTick(this, arena);
+
     // Base physics & collisions
     this.updatePosition(dt, arena);
+
+    // Ground Slam shockwave trigger on touchdown
+    SlamCapability.actuate(this, arena, entities);
 
     // Health regeneration & death check
     HealthRegenCapability.actuate(this, dt, arena);
@@ -1203,7 +1218,9 @@ export class Character extends GameObject {
 
     // Combat abilities (Laser, Melee & Telepunch)
     LaserCapability.actuate(this, dt, arena);
-    MeleeCapability.actuate(this, arena);
+    if (!this.isSlamArmed) {
+      MeleeCapability.actuate(this, arena);
+    }
     TelepunchCapability.actuate(this, dt, entities ?? arena.entities, arena, this.telepunchBulletManager ?? null, performance.now());
 
     // Grapple tether & leash physics

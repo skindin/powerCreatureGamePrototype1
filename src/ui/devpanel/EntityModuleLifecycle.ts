@@ -33,6 +33,7 @@ import { FlightModule } from "../../character/FlightModule.js";
 import { TelekinesisModule } from "../../character/TelekinesisModule.js";
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
 import { TelepunchModule } from "../../character/TelepunchModule.js";
+import { SlamModule } from "../../character/SlamModule.js";
 import type { DevPanel } from "../DevPanel.js";
 import type { GameObject } from "../../engine/GameObject.js";
 
@@ -129,6 +130,9 @@ export class EntityModuleLifecycle {
         break;
       case "telepunch":
         if (char?.telepunchModule) char.telepunchModule.enabled = !char.telepunchModule.enabled;
+        break;
+      case "slam":
+        if (char?.slamModule) char.slamModule.enabled = !char.slamModule.enabled;
         break;
       case "locomotionStance":
         if (char?.locomotionStanceModule) char.locomotionStanceModule.enabled = !char.locomotionStanceModule.enabled;
@@ -299,6 +303,11 @@ export class EntityModuleLifecycle {
       case "telepunch":
         if (e instanceof Character) {
           (e as Character).telepunchModule = null;
+        }
+        break;
+      case "slam":
+        if (e instanceof Character) {
+          (e as Character).slamModule = null;
         }
         break;
       case "locomotionStance":
@@ -523,6 +532,13 @@ export class EntityModuleLifecycle {
           tp.registerProperties(e.properties);
         }
         break;
+      case "slam":
+        if (e instanceof Character) {
+          const sm = new SlamModule();
+          (e as Character).slamModule = sm;
+          sm.registerProperties(e.properties);
+        }
+        break;
       case "locomotionStance":
         if (e instanceof Character) {
           (e as Character).locomotionStanceModule = new LocomotionStanceModule({
@@ -594,6 +610,7 @@ export class EntityModuleLifecycle {
     "laser",
     "melee",
     "telepunch",
+    "slam",
     "consume",
     "consumable",
     "gun",
@@ -993,6 +1010,31 @@ export class EntityModuleLifecycle {
             destChar.telepunchModule.registerProperties(destChar.properties);
           } else {
             destChar.telepunchModule = null;
+          }
+        }
+        break;
+
+      case "slam":
+        if (destChar) {
+          if (srcChar?.slamModule) {
+            if (!destChar.slamModule) destChar.slamModule = new SlamModule();
+            destChar.slamModule.enabled = srcChar.slamModule.enabled;
+            destChar.slamModule.maxForceProp.set(srcChar.slamModule.maxForceProp.get(src.properties), dest.properties);
+            destChar.slamModule.maxPowerProp.set(srcChar.slamModule.maxPowerProp.get(src.properties), dest.properties);
+            destChar.slamModule.momentumScaleProp.set(srcChar.slamModule.momentumScaleProp.get(src.properties), dest.properties);
+            destChar.slamModule.baseRadiusProp.set(srcChar.slamModule.baseRadiusProp.get(src.properties), dest.properties);
+            destChar.slamModule.maxRadiusProp.set(srcChar.slamModule.maxRadiusProp.get(src.properties), dest.properties);
+            destChar.slamModule.radiusScaleProp.set(srcChar.slamModule.radiusScaleProp.get(src.properties), dest.properties);
+            destChar.slamModule.outwardKnockbackScaleProp.set(srcChar.slamModule.outwardKnockbackScaleProp.get(src.properties), dest.properties);
+            destChar.slamModule.upwardLaunchScaleProp.set(srcChar.slamModule.upwardLaunchScaleProp.get(src.properties), dest.properties);
+            destChar.slamModule.damageMultiplierProp.set(srcChar.slamModule.damageMultiplierProp.get(src.properties), dest.properties);
+            destChar.slamModule.minTriggerHeightProp.set(srcChar.slamModule.minTriggerHeightProp.get(src.properties), dest.properties);
+            destChar.slamModule.groundHeightToleranceProp.set(srcChar.slamModule.groundHeightToleranceProp.get(src.properties), dest.properties);
+            destChar.slamModule.cooldownSecProp.set(srcChar.slamModule.cooldownSecProp.get(src.properties), dest.properties);
+            destChar.slamModule.allowPartialPower = srcChar.slamModule.allowPartialPower;
+            destChar.slamModule.registerProperties(destChar.properties);
+          } else {
+            destChar.slamModule = null;
           }
         }
         break;

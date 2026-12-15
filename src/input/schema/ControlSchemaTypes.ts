@@ -424,6 +424,11 @@ export interface TelepunchControlBlock extends ControlBlockBase {
   rawVectorPresetId?: string;
 }
 
+export interface SlamControlBlock extends ControlBlockBase {
+  type: "slam";
+  slamTrigger?: BlockInputSlot;
+}
+
 export interface VomitControlBlock extends ControlBlockBase {
   type: "vomit";
   mode?: ThrowBlockMode | "depositInMouth"; // Defaults to "depositInMouth"
@@ -595,6 +600,7 @@ export type StanceGateMode = "walk" | "roll" | "fly";
 export type StanceGateTargetBlockType =
   | "melee"
   | "telepunch"
+  | "slam"
   | "laser"
   | "throw"
   | "itemInteraction"
@@ -703,6 +709,7 @@ export type ControlBlock =
   | GrappleControlBlock
   | MeleeControlBlock
   | TelepunchControlBlock
+  | SlamControlBlock
   | VomitControlBlock
   | LaserControlBlock
   | ThrowControlBlock

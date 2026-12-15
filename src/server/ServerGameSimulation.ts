@@ -898,6 +898,17 @@ export class ServerGameSimulation {
             : null;
         }
 
+        // Ground Slam inputs
+        if (char.slamModule) {
+          char.isSlamHeld = Boolean((pkt as any).isSlamHeld);
+          if (!char.meleeModule) {
+            char.meleeCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
+          }
+        } else {
+          char.isSlamHeld = false;
+          char.isSlamArmed = false;
+        }
+
         let moveX = pkt.moveX;
         let moveY = pkt.moveY;
         let jumpHeld = pkt.isJumpHeld;

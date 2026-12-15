@@ -16,6 +16,7 @@ import {
   type RollMovementControlBlock,
   type TelekinesisControlBlock,
   type TelepunchControlBlock,
+  type SlamControlBlock,
   type ThrowControlBlock,
   type VomitControlBlock,
   type WalkSprintControlBlock,
@@ -193,6 +194,8 @@ export function isBlockRelevantToCharacter(
       return Boolean(char.meleeModule?.enabled);
     case "telepunch":
       return Boolean(char.telepunchModule?.enabled);
+    case "slam":
+      return Boolean(char.slamModule?.enabled);
     case "vomit":
       return Boolean(char.vomitModule?.enabled);
     case "laser":
@@ -440,6 +443,12 @@ export function buildDynamicControlLegend(
       case "telepunch": {
         const b = block as TelepunchControlBlock;
         pushSlot(b, "trigger", b.trigger, "Telepunch");
+        break;
+      }
+
+      case "slam": {
+        const b = block as SlamControlBlock;
+        pushSlot(b, "slamTrigger", b.slamTrigger, "Ground Slam");
         break;
       }
 
