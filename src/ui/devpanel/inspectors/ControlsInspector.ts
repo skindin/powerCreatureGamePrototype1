@@ -59,6 +59,7 @@ import {
   isSlotVisibleInLegend,
   isVarVisibleInLegend,
   hasAnyMoveKeySet,
+  bumpControlSchemaRevision,
 } from "../../../input/schema/ControlLegendBuilder.js";
 import { prefabManager } from "../../../engine/prefab/PrefabManager.js";
 import { DevConfigPersistence } from "../DevConfigPersistence.js";
@@ -118,6 +119,7 @@ export class ControlsInspector {
       this.modifiedPrefabIds.add(pid);
       this.syncPrefabSchemaToActiveCharacters(pid);
     }
+    bumpControlSchemaRevision();
   }
 
   private static getRawCharPrefabId(char: Character | null | undefined): string | undefined {
@@ -632,6 +634,7 @@ export class ControlsInspector {
         }
       }
     }
+    bumpControlSchemaRevision();
   }
 
   public static syncLiveWorkingSchema(): void {
@@ -658,6 +661,7 @@ export class ControlsInspector {
         }
       }
     }
+    bumpControlSchemaRevision();
   }
 
   public static notifyRuleFired(ruleId: string): void {

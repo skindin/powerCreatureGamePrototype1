@@ -21,7 +21,11 @@ import { deserializeGameObject, applyCharacterConfig, serializeCharacter } from 
 import { prefabManager } from "./engine/prefab/PrefabManager.js";
 import { sceneSpawnerManager } from "./engine/spawner/SceneSpawnerManager.js";
 import { ControlsInspector } from "./ui/devpanel/inspectors/ControlsInspector.js";
-import { buildDynamicControlLegend, renderLegendItemsHtml } from "./input/schema/ControlLegendBuilder.js";
+import {
+  buildDynamicControlLegend,
+  renderLegendItemsHtml,
+  subscribeControlSchemaRevision,
+} from "./input/schema/ControlLegendBuilder.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "./engine/PlayerNamePolicy.js";
 import { ControllerQuickMenu } from "./ui/ControllerQuickMenu.js";
 import { CharacterSelectModal } from "./ui/CharacterSelectModal.js";
@@ -1070,19 +1074,34 @@ async function bootstrap(): Promise<void> {
   inputManager.onGamepadControlMapPressed = (slotIndex: number) => {
     if (CharacterSelectModal.getInstance().isOpenForGamepad(slotIndex)) return;
     const gpKey = `gamepad-${slotIndex}`;
+    const resolveLive = () => {
+      const playersMap = gameLoop.playerManager.players;
+      const activeArr = Array.from(playersMap.values());
+      const liveEntry = playersMap.get(gpKey) || (activeArr.length <= 1 ? activeArr[0] || null : null);
+      const liveChar = liveEntry?.character || (activeArr.length === 0 ? gameLoop.character || character : null);
+      if (!liveChar) return null;
+      return {
+        character: liveChar,
+        device: "gamepad" as const,
+        playerNumber: liveEntry?.playerNumber ?? liveChar.playerNumber ?? 1,
+        playerColor: liveEntry?.color ?? liveChar.playerColor ?? liveChar.color,
+        gamepadSlotIndex: slotIndex,
+      };
+    };
+    const initial = resolveLive();
+    if (!initial) return;
     const gpEntry = gameLoop.playerManager.players.get(gpKey);
     const activePlayers = Array.from(gameLoop.playerManager.players.values());
     const targetEntry = gpEntry || (activePlayers.length <= 1 ? activePlayers[0] || null : null);
-    const targetChar = targetEntry?.character || (activePlayers.length === 0 ? gameLoop.character || character : null);
-    if (!targetChar) return;
     const pid = targetEntry?.id || gpKey;
     ControlMapOverlay.getInstance().toggle({
       playerId: pid,
-      character: targetChar,
+      character: initial.character,
       device: "gamepad",
-      playerNumber: targetEntry?.playerNumber ?? targetChar.playerNumber ?? 1,
-      playerColor: targetEntry?.color ?? targetChar.playerColor ?? targetChar.color,
+      playerNumber: initial.playerNumber,
+      playerColor: initial.playerColor,
       gamepadSlotIndex: slotIndex,
+      resolveLiveTarget: resolveLive,
     });
   };
 
@@ -1097,19 +1116,35 @@ async function bootstrap(): Promise<void> {
     if (!targetChar) return;
     const pid = targetEntry?.id || targetChar.playerId || "keyboard";
     if (CharacterSelectModal.getInstance().isOpen(pid)) return;
-    const device = targetEntry
-      ? activePlayers.length === 1
-        ? energyHud.getDeviceForCharacter(targetChar)
-        : targetEntry.isKeyboard
-          ? "keyboardMouse"
-          : "gamepad"
-      : energyHud.getDeviceForCharacter(targetChar);
+    const resolveLive = () => {
+      const pMap = gameLoop.playerManager.players;
+      const activeArr = Array.from(pMap.values());
+      const liveEntry = pMap.get("keyboard") || (activeArr.length <= 1 ? activeArr[0] || null : null);
+      const liveChar = liveEntry?.character || energyHud.getTargetCharacter() || gameLoop.character || character;
+      if (!liveChar) return null;
+      const liveDevice = liveEntry
+        ? activeArr.length === 1
+          ? energyHud.getDeviceForCharacter(liveChar)
+          : liveEntry.isKeyboard
+            ? "keyboardMouse"
+            : "gamepad"
+        : energyHud.getDeviceForCharacter(liveChar);
+      return {
+        character: liveChar,
+        device: liveDevice,
+        playerNumber: liveEntry?.playerNumber ?? liveChar.playerNumber ?? 1,
+        playerColor: liveEntry?.color ?? liveChar.playerColor ?? liveChar.color,
+      };
+    };
+    const initial = resolveLive();
+    if (!initial) return;
     ControlMapOverlay.getInstance().toggle({
       playerId: pid,
-      character: targetChar,
-      device,
-      playerNumber: targetEntry?.playerNumber ?? targetChar.playerNumber ?? 1,
-      playerColor: targetEntry?.color ?? targetChar.playerColor ?? targetChar.color,
+      character: initial.character,
+      device: initial.device,
+      playerNumber: initial.playerNumber,
+      playerColor: initial.playerColor,
+      resolveLiveTarget: resolveLive,
     });
   };
 
@@ -1938,29 +1973,39 @@ async function bootstrap(): Promise<void> {
   const controlsModal = document.getElementById("controls-modal");
   const btnCloseControlsModal = document.getElementById("btn-close-controls-modal");
 
+  const renderControlsModalContent = () => {
+    const targetChar = energyHud.getTargetCharacter() || gameLoop?.character || character;
+    const subtitleEl = document.getElementById("controls-modal-creature-subtitle");
+    const kbmRowsEl = document.getElementById("controls-modal-kbm-rows");
+    const padRowsEl = document.getElementById("controls-modal-gamepad-rows");
+    if (subtitleEl && targetChar) {
+      const cName = targetChar.name && targetChar.name.trim() ? targetChar.name.trim() : "Active Character";
+      subtitleEl.textContent = `Showing active bindings for ${cName}`;
+    }
+    if (kbmRowsEl && targetChar) {
+      kbmRowsEl.innerHTML = renderLegendItemsHtml(
+        buildDynamicControlLegend(targetChar, "keyboardMouse"),
+        "modal"
+      );
+    }
+    if (padRowsEl && targetChar) {
+      padRowsEl.innerHTML = renderLegendItemsHtml(
+        buildDynamicControlLegend(targetChar, "gamepad"),
+        "modal"
+      );
+    }
+  };
+
+  subscribeControlSchemaRevision(() => {
+    if (controlsModal && !controlsModal.classList.contains("hidden")) {
+      renderControlsModalContent();
+    }
+  });
+
   const setControlsModalOpen = (open: boolean) => {
     if (!controlsModal) return;
     if (open) {
-      const targetChar = energyHud.getTargetCharacter() || gameLoop?.character || character;
-      const subtitleEl = document.getElementById("controls-modal-creature-subtitle");
-      const kbmRowsEl = document.getElementById("controls-modal-kbm-rows");
-      const padRowsEl = document.getElementById("controls-modal-gamepad-rows");
-      if (subtitleEl && targetChar) {
-        const cName = targetChar.name && targetChar.name.trim() ? targetChar.name.trim() : "Active Character";
-        subtitleEl.textContent = `Showing active bindings for ${cName}`;
-      }
-      if (kbmRowsEl && targetChar) {
-        kbmRowsEl.innerHTML = renderLegendItemsHtml(
-          buildDynamicControlLegend(targetChar, "keyboardMouse"),
-          "modal"
-        );
-      }
-      if (padRowsEl && targetChar) {
-        padRowsEl.innerHTML = renderLegendItemsHtml(
-          buildDynamicControlLegend(targetChar, "gamepad"),
-          "modal"
-        );
-      }
+      renderControlsModalContent();
       controlsModal.classList.remove("hidden");
       btnControlsGuide?.classList.add("active");
     } else {

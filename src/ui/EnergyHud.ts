@@ -6,6 +6,7 @@ import type { BlockDeviceChannel } from "../input/schema/ControlBlockInheritance
 import {
   buildDynamicControlLegend,
   computeLegendSignature,
+  getControlSchemaRevision,
   renderLegendItemsHtml,
 } from "../input/schema/ControlLegendBuilder.js";
 
@@ -1066,7 +1067,7 @@ export class EnergyHud {
     }
 
     const stageKeyStr = `${char.stagedAction || ""}|${Object.entries(char.stagedActions || {}).map(([g, v]) => `${g}=${v}`).join(",")}`;
-    const fastKey = `${char.id}|${char.prefabId ?? ""}|${device}|${density}|${stageKeyStr}`;
+    const fastKey = `${getControlSchemaRevision()}|${char.id}|${char.prefabId ?? ""}|${device}|${density}|${stageKeyStr}`;
     const cacheFresh = fastKey === this.lastLegendKey[slotIdx] && nowMs - this.lastLegendEvalMs[slotIdx] < 250;
     if (cacheFresh && !forceMeasure) {
       return this.lastLegendHeights[slotIdx];
@@ -1124,7 +1125,7 @@ export class EnergyHud {
     }
 
     const stageKeyStr = `${char.stagedAction || ""}|${Object.entries(char.stagedActions || {}).map(([g, v]) => `${g}=${v}`).join(",")}`;
-    const fastKey = `${char.id}|${char.prefabId ?? ""}|${device}|${char.name ?? ""}|${stageKeyStr}`;
+    const fastKey = `${getControlSchemaRevision()}|${char.id}|${char.prefabId ?? ""}|${device}|${char.name ?? ""}|${stageKeyStr}`;
     if (fastKey === this.lastMobileLegendKey && nowMs - this.lastMobileLegendEvalMs < 250) {
       return;
     }

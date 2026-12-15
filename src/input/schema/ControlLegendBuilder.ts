@@ -26,6 +26,30 @@ import { DefaultControlBlocks, DefaultGamepadControlBlocks } from "./presets/Def
 
 export type MoveKeysSlot = NonNullable<WalkSprintControlBlock["moveKeys"]>;
 
+let controlSchemaRevision = 1;
+const controlSchemaRevisionListeners = new Set<() => void>();
+
+export function getControlSchemaRevision(): number {
+  return controlSchemaRevision;
+}
+
+export function bumpControlSchemaRevision(): number {
+  controlSchemaRevision += 1;
+  for (const cb of Array.from(controlSchemaRevisionListeners)) {
+    try {
+      cb();
+    } catch { }
+  }
+  return controlSchemaRevision;
+}
+
+export function subscribeControlSchemaRevision(cb: () => void): () => void {
+  controlSchemaRevisionListeners.add(cb);
+  return () => {
+    controlSchemaRevisionListeners.delete(cb);
+  };
+}
+
 export interface ControlLegendItem {
   id: string;
   blockId: string;
@@ -36,6 +60,9 @@ export interface ControlLegendItem {
   device: BlockDeviceChannel;
   stageKey?: string;
   stageActive?: boolean;
+  stageMode?: "switch" | "toggle" | "oneShot";
+  stageLabel?: string;
+  moveKeyCodes?: { up?: string; down?: string; left?: string; right?: string };
 }
 
 /**
@@ -86,6 +113,10 @@ export function formatLegendKeyToken(code: string): string {
     MouseLeft: "LMB",
     MouseRight: "RMB",
     MouseMiddle: "MMB",
+    MouseBack: "M4",
+    MouseForward: "M5",
+    MouseButton3: "M4",
+    MouseButton4: "M5",
     MouseWheel: "Scroll",
     MouseMove: "Mouse",
     MouseDragY: "Mouse ↕",
@@ -99,6 +130,19 @@ export function formatLegendKeyToken(code: string): string {
     Enter: "Enter",
     Escape: "Esc",
     Tab: "Tab",
+    Backspace: "Bksp",
+    CapsLock: "Caps",
+    Backquote: "`",
+    Minus: "-",
+    Equal: "=",
+    BracketLeft: "[",
+    BracketRight: "]",
+    Backslash: "\\",
+    Semicolon: ";",
+    Quote: "'",
+    Comma: ",",
+    Period: ".",
+    Slash: "/",
     ArrowUp: "↑",
     ArrowDown: "↓",
     ArrowLeft: "←",
@@ -125,6 +169,7 @@ export function formatLegendKeyToken(code: string): string {
   if (map[code]) return map[code];
   if (code.startsWith("Key")) return code.slice(3);
   if (code.startsWith("Digit")) return code.slice(5);
+  if (code.startsWith("Numpad")) return `Num${code.slice(6)}`;
   return code;
 }
 
@@ -255,12 +300,17 @@ export function buildDynamicControlLegend(
     varKey: string,
     keys: string[],
     action: string,
-    stageKey?: string,
-    stageActive?: boolean
+    extra?: {
+      stageKey?: string;
+      stageActive?: boolean;
+      stageMode?: "switch" | "toggle" | "oneShot";
+      stageLabel?: string;
+      moveKeyCodes?: { up?: string; down?: string; left?: string; right?: string };
+    }
   ) => {
     const cleanKeys = keys.map((k) => k.trim()).filter(Boolean);
     if (cleanKeys.length === 0) return;
-    const stageSig = stageKey ? `${stageKey.toLowerCase()}->` : "";
+    const stageSig = extra?.stageKey ? `${extra.stageKey.toLowerCase()}->` : "";
     const dedupeKey = `${stageSig}${cleanKeys.join("+").toLowerCase()}::${action.toLowerCase()}`;
     if (seenSignatures.has(dedupeKey)) return;
     seenSignatures.add(dedupeKey);
@@ -272,7 +322,15 @@ export function buildDynamicControlLegend(
       keys: cleanKeys,
       action,
       device,
-      ...(stageKey ? { stageKey, stageActive: Boolean(stageActive) } : {}),
+      ...(extra?.stageKey
+        ? {
+            stageKey: extra.stageKey,
+            stageActive: Boolean(extra.stageActive),
+            ...(extra.stageMode ? { stageMode: extra.stageMode } : {}),
+            ...(extra.stageLabel ? { stageLabel: extra.stageLabel } : {}),
+          }
+        : {}),
+      ...(extra?.moveKeyCodes ? { moveKeyCodes: extra.moveKeyCodes } : {}),
     });
   };
 
@@ -285,13 +343,23 @@ export function buildDynamicControlLegend(
     if (!isSlotVisibleInLegend(slot)) return;
     let stageKey: string | undefined;
     let stageActive: boolean | undefined;
+    let stageMode: "switch" | "toggle" | "oneShot" | undefined;
+    let stageLabel: string | undefined;
     if (slot!.inputMode === "staged" && slot!.stageCode && slot!.stageCode.trim()) {
       const code = slot!.stageCode.trim();
       const group = slot!.stageGroup && slot!.stageGroup.trim() ? slot!.stageGroup.trim() : "default";
       stageKey = formatLegendKeyToken(code);
       stageActive = char.getStage(group) === code;
+      stageMode = slot!.stageMode || "switch";
+      stageLabel = slot!.stageLabel;
     }
-    pushItem(block, slotName, formatSlotKeyTokens(slot!), action, stageKey, stageActive);
+    pushItem(
+      block,
+      slotName,
+      formatSlotKeyTokens(slot!),
+      action,
+      stageKey ? { stageKey, stageActive, stageMode, stageLabel } : undefined
+    );
   };
 
   const addMovementVars = (
@@ -346,7 +414,16 @@ export function buildDynamicControlLegend(
     // Default WASD / Directional keys mode
     const moveBadge = formatMoveKeysBadge(block.moveKeys);
     if (isVarVisibleInLegend(block, "moveKeys", Boolean(moveBadge))) {
-      pushItem(block, "moveKeys", [moveBadge!], verb);
+      const mk = block.moveKeys;
+      const moveKeyCodes = mk
+        ? {
+            up: mk.upKey?.trim() ? formatLegendKeyToken(mk.upKey.trim()) : undefined,
+            down: mk.downKey?.trim() ? formatLegendKeyToken(mk.downKey.trim()) : undefined,
+            left: mk.leftKey?.trim() ? formatLegendKeyToken(mk.leftKey.trim()) : undefined,
+            right: mk.rightKey?.trim() ? formatLegendKeyToken(mk.rightKey.trim()) : undefined,
+          }
+        : undefined;
+      pushItem(block, "moveKeys", [moveBadge!], verb, moveKeyCodes ? { moveKeyCodes } : undefined);
     }
   };
 
@@ -362,6 +439,9 @@ export function buildDynamicControlLegend(
         addMovementVars(b, b.mode || "wasd", "Move");
         if (char.walkingModule?.canSprint !== false) {
           pushSlot(b, "sprint", b.sprint, "Sprint");
+        }
+        if (char.rollMovementModule && isSlotSet(b.brake)) {
+          pushSlot(b, "brake", b.brake, "Brake");
         }
         break;
       }
@@ -416,6 +496,8 @@ export function buildDynamicControlLegend(
         }
         const flyLabel = b.flightActivationMode === "hold" ? "Hold Fly" : "Toggle Fly";
         pushSlot(b, "flightToggleTrigger", b.flightToggleTrigger, flyLabel);
+        pushSlot(b, "dashTrigger", b.dashTrigger, "Dash");
+        pushSlot(b, "dashCancelTrigger", b.dashCancelTrigger, "Cancel Dash");
         break;
       }
 
@@ -557,7 +639,8 @@ export function buildDynamicControlLegend(
         const b = block as ItemInteractionControlBlock;
         pushSlot(b, "pickup", b.pickup, "Pick Up");
         pushSlot(b, "drop", b.drop, "Drop");
-        pushSlot(b, "swap", b.swap, "Swap");
+        const swapLabel = b.triggerPickupWhenEmptyHanded && !isSlotSet(b.pickup) ? "Pick Up / Swap" : "Swap";
+        pushSlot(b, "swap", b.swap, swapLabel);
         if (char.consumeModule?.enabled) {
           pushSlot(b, "consume", b.consume, "Eat");
         }
@@ -609,7 +692,14 @@ export function computeLegendSignature(
   charId: string,
   device: BlockDeviceChannel
 ): string {
-  return `${charId}|${device}|${items.map((it) => `${it.id}:${it.stageKey || ""}:${it.stageActive ? "1" : "0"}:${it.keys.join("+")}=${it.action}`).join(";")}`;
+  return `${controlSchemaRevision}|${charId}|${device}|${items
+    .map((it) => {
+      const mk = it.moveKeyCodes
+        ? `${it.moveKeyCodes.up || ""},${it.moveKeyCodes.down || ""},${it.moveKeyCodes.left || ""},${it.moveKeyCodes.right || ""}`
+        : "";
+      return `${it.id}:${it.stageKey || ""}:${it.stageActive ? "1" : "0"}:${it.stageLabel || ""}:${mk}:${it.keys.join("+")}=${it.action}`;
+    })
+    .join(";")}`;
 }
 
 function escapeHtml(str: string): string {
@@ -627,6 +717,8 @@ function getBadgeClassForKey(token: string, device: BlockDeviceChannel): string 
     token === "LMB" ||
     token === "RMB" ||
     token === "MMB" ||
+    token === "M4" ||
+    token === "M5" ||
     token === "Scroll" ||
     token === "Mouse" ||
     token === "Mouse ↕"

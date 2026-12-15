@@ -27,6 +27,7 @@ import { EntityModuleLifecycle } from "./EntityModuleLifecycle.js";
 import type { DevPanel } from "../DevPanel.js";
 import type { ControlSchema } from "../../input/schema/ControlSchemaTypes.js";
 import { ControlBlockInheritance } from "../../input/schema/ControlBlockInheritance.js";
+import { bumpControlSchemaRevision } from "../../input/schema/ControlLegendBuilder.js";
 
 /**
  * Isolated DevPanel persistence service for saving individual properties,
@@ -743,6 +744,7 @@ export class DevConfigPersistence {
     }
 
     const res = await resp.json();
+    bumpControlSchemaRevision();
     if (panel) {
       (panel as any).currentConfigVersion = res.version ?? (clientVersion + 1);
       panel.updateDirtyBadge?.();
@@ -1270,6 +1272,7 @@ export class DevConfigPersistence {
           }
         }
         panel.renderScenePrefabs();
+        bumpControlSchemaRevision();
       }
 
       if (config.spawners && Array.isArray(config.spawners)) {
