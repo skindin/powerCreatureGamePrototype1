@@ -1024,6 +1024,8 @@ export class Renderer {
         }
         if (char.slamModule) {
           this.drawSlamEffect(char, ppu, arena, false);
+        }
+        if (char.flightModule) {
           this.drawFlightDashEffect(char, ppu, arena, false);
         }
       }
@@ -1129,6 +1131,8 @@ export class Renderer {
         }
         if (char.slamModule) {
           this.drawSlamEffect(char, ppu, arena, true);
+        }
+        if (char.flightModule) {
           this.drawFlightDashEffect(char, ppu, arena, true);
         }
       }
