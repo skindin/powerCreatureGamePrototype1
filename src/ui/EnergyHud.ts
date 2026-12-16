@@ -1209,6 +1209,43 @@ export class EnergyHud {
     if (wheelEl.classList.contains("hidden")) {
       wheelEl.classList.remove("hidden");
     }
+
+    // Position the vertical stack directly to the right of the player's cursor in viewport CSS pixels
+    const im = this.gameLoop?.inputManager;
+    if (im) {
+      const canvas = this.cachedCanvas;
+      const overlayW = this.lastOverlayRect.width > 0 ? this.lastOverlayRect.width : 1000;
+      const overlayH = this.lastOverlayRect.height > 0 ? this.lastOverlayRect.height : 700;
+      const worldPos = im.actualMousePos;
+      let localX = 0;
+      let localY = 0;
+      let slotW = overlayW;
+      let slotH = overlayH;
+
+      if (im.keyboardViewport && canvas) {
+        const vp = im.keyboardViewport;
+        const cssScaleX = overlayW / Math.max(1, canvas.width);
+        const cssScaleY = overlayH / Math.max(1, canvas.height);
+        localX = (worldPos.x * vp.scale + vp.offsetX - vp.x) * cssScaleX;
+        localY = (worldPos.y * vp.scale + vp.offsetY - vp.y) * cssScaleY;
+        slotW = vp.width * cssScaleX;
+        slotH = vp.height * cssScaleY;
+      } else {
+        const arena = this.gameLoop.arena;
+        localX = (worldPos.x / Math.max(0.001, arena.width)) * overlayW;
+        localY = (worldPos.y / Math.max(0.001, arena.height)) * overlayH;
+      }
+
+      const offsetRight = 20;
+      const wheelW = wheelEl.offsetWidth || 110;
+      const wheelH = wheelEl.offsetHeight || 56;
+      const halfH = wheelH * 0.5;
+      const clampedLeft = Math.max(4, Math.min(localX + offsetRight, Math.max(4, slotW - wheelW - 6)));
+      const clampedTop = Math.max(halfH + 4, Math.min(localY, Math.max(halfH + 4, slotH - halfH - 4)));
+
+      this.applyStyleIfChanged(wheelEl.style, "left", `${Math.round(clampedLeft)}px`);
+      this.applyStyleIfChanged(wheelEl.style, "top", `${Math.round(clampedTop)}px`);
+    }
   }
 
   public syncMobileLegend(char: Character | null, device: BlockDeviceChannel, nowMs: number = performance.now()): void {

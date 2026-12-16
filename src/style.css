@@ -5388,8 +5388,10 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
 
 .viewport-stage-wheel-hud {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  left: 0;
+  top: 0;
+  transform: translateY(-50%);
+  will-change: left, top;
   z-index: 56;
   pointer-events: none;
   display: flex;
@@ -5405,7 +5407,8 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 128px;
+  min-width: 0;
+  width: max-content;
   max-width: 210px;
   padding: 2px 4px;
   background: transparent;
@@ -5472,14 +5475,8 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   color: #38bdf8;
 }
 
-.viewport-stage-wheel-hud[data-density="split2"] {
-  top: 8px;
-  right: 8px;
-}
-
 .viewport-stage-wheel-hud[data-density="split2"] .stage-wheel-stack {
-  min-width: 110px;
-  padding: 4px 6px;
+  padding: 2px 4px;
 }
 
 .viewport-stage-wheel-hud[data-density="split2"] .stage-wheel-row {
@@ -5490,14 +5487,8 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   font-size: 0.7rem;
 }
 
-.viewport-stage-wheel-hud[data-density="quad"] {
-  top: 6px;
-  right: 6px;
-}
-
 .viewport-stage-wheel-hud[data-density="quad"] .stage-wheel-stack {
-  min-width: 96px;
-  padding: 3px 5px;
+  padding: 1px 3px;
 }
 
 .viewport-stage-wheel-hud[data-density="quad"] .stage-wheel-row {
