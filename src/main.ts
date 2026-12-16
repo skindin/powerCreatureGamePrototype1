@@ -1013,13 +1013,15 @@ async function bootstrap(): Promise<void> {
   // Immediately suppress held gamepad/keyboard/mouse inputs when confirming a character in CharacterSelectModal
   // so pressing A / Space or clicking to choose a character never causes an immediate jump or action.
   window.addEventListener("character-select-confirmed", (evt: Event) => {
-    const detail = (evt as CustomEvent<{ targetGamepadIndex?: number | null }>).detail;
+    const detail = (evt as CustomEvent<{ targetGamepadIndex?: number | null; confirmKey?: string | null }>).detail;
     if (typeof detail?.targetGamepadIndex === "number") {
       inputManager.suppressHeldGamepadButtons(detail.targetGamepadIndex);
     } else {
       inputManager.suppressHeldGamepadButtons();
       inputManager.clearHeldInputs();
-      inputManager.suppressKeysUntilRelease(["Space", "Enter"]);
+      if (detail?.confirmKey) {
+        inputManager.suppressKeysUntilRelease([detail.confirmKey]);
+      }
     }
   });
   inputManager.isGamepadCancelSuppressed = (slotIndex: number) =>

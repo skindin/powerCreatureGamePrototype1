@@ -420,7 +420,7 @@ export class CharacterSelectModal {
             return;
           }
           const choice = CREATURE_CHOICES[keyboardModal.selectedIndex] ?? "prefab_player";
-          this.confirmChoice(keyboardModal.options.playerId, choice);
+          this.confirmChoice(keyboardModal.options.playerId, choice, e.code);
         }
       };
       window.addEventListener("keydown", this.keyListener, { capture: true });
@@ -505,7 +505,7 @@ export class CharacterSelectModal {
     }
   }
 
-  private confirmChoice(playerId: string, prefabId: string): void {
+  private confirmChoice(playerId: string, prefabId: string, confirmKey: string | null = null): void {
     const modal = this.activeModals.get(playerId);
     if (!modal) return;
     const targetGamepadIndex = modal.targetGamepadIndex;
@@ -514,7 +514,7 @@ export class CharacterSelectModal {
     if (typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent("character-select-confirmed", {
-          detail: { playerId, prefabId, targetGamepadIndex },
+          detail: { playerId, prefabId, targetGamepadIndex, confirmKey },
         })
       );
     }

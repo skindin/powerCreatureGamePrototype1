@@ -269,6 +269,7 @@ export class InputManager {
 
   public clearHeldInputs(): void {
     this.keysPressed.clear();
+    this.suppressedKeysUntilRelease.clear();
     this.isEKeyDepressed = false;
     this.isQKeyDepressed = false;
     this.isKeyboardSprintActive = false;
@@ -894,7 +895,10 @@ export class InputManager {
       }
 
       if (this.suppressedKeysUntilRelease.has(e.code)) {
-        return;
+        if (e.repeat) {
+          return;
+        }
+        this.suppressedKeysUntilRelease.delete(e.code);
       }
 
       this.activeInputDevice = "keyboard";
