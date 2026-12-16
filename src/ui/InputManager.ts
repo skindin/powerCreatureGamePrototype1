@@ -1397,7 +1397,7 @@ export class InputManager {
       this.isMouseDown = true;
 
       if (experimentalMouseStickMode.enabled && !isEditMode) {
-        experimentalMouseStickMode.isWalkHeld = true;
+        experimentalMouseStickMode.setWalkHeld(true);
         return;
       }
 
@@ -1509,7 +1509,7 @@ export class InputManager {
       }
       if (e.button !== 0) return;
       this.isMouseDown = false;
-      experimentalMouseStickMode.isWalkHeld = false;
+      experimentalMouseStickMode.setWalkHeld(false);
       this.justPickedUp = false;
       this.isThrowingPress = false;
       this.isKeyboardMeleeRequested = false;

@@ -1279,10 +1279,10 @@ export class TrajectoryRenderer {
   }
 
   /**
-   * Draws the faint dotted swivel ring around the character with directional swivel pointer(s):
-   * - Unified mode (!isAimMode): cyan/emerald move pointer on the rim with an amber aim core
-   * - Aim-locked mode (isAimMode): locked amber aim sight + sightline pinned on the rim while
-   *   the active move pointer continues swiveling freely around the ring
+   * Draws the faint dotted swivel ring around the character with directional swivel pointers:
+   * - Hold LMB (!isAimMode && isWalkHeld): active cyan/emerald move pointer while walking
+   * - Hold RMB (isAimMode): active amber aim pointer + sightline (and moves if LMB also held)
+   * - Neither held: both pointers dimmed (mouse idle / clutch)
    */
   public drawMouseStickOverlay(
     centerX: number,
@@ -1295,18 +1295,21 @@ export class TrajectoryRenderer {
     const ctx = this.ctx;
     ctx.save();
 
+    const isAimSteer = state.isAimMode;
+    const isMoveSteer = !state.isAimMode && state.isWalkHeld;
+
     // Faint dotted swivel circle
     ctx.beginPath();
     ctx.arc(centerX, centerY, radiusPx, 0, Math.PI * 2);
     ctx.setLineDash([2, 6]);
     ctx.lineCap = "round";
     ctx.lineWidth = 1.3;
-    if (state.isAimMode) {
+    if (isAimSteer) {
       ctx.strokeStyle = "rgba(245, 158, 11, 0.42)";
-    } else if (state.isWalkHeld) {
-      ctx.strokeStyle = "rgba(52, 211, 153, 0.38)";
+    } else if (isMoveSteer) {
+      ctx.strokeStyle = "rgba(52, 211, 153, 0.42)";
     } else {
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.26)";
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.24)";
     }
     ctx.stroke();
     ctx.setLineDash([]);
@@ -1319,7 +1322,7 @@ export class TrajectoryRenderer {
       const mperpy = mcos;
 
       ctx.save();
-      ctx.globalAlpha = active ? 1.0 : 0.36;
+      ctx.globalAlpha = active ? 1.0 : (state.isWalkHeld ? 0.55 : 0.40);
 
       if (active) {
         // Glowing rim arc around active move pointer
@@ -1360,7 +1363,7 @@ export class TrajectoryRenderer {
       const aperpy = acos;
 
       ctx.save();
-      ctx.globalAlpha = active ? 1.0 : 0.36;
+      ctx.globalAlpha = active ? 1.0 : 0.40;
 
       if (active) {
         // Highlighted amber rim arc around active aim pointer
@@ -1405,12 +1408,15 @@ export class TrajectoryRenderer {
     };
 
     // Draw inactive pointer first, then active pointer on top
-    if (state.isAimMode) {
+    if (isAimSteer) {
       drawMovePointer(false);
       drawAimPointer(true);
-    } else {
+    } else if (isMoveSteer) {
       drawAimPointer(false);
       drawMovePointer(true);
+    } else {
+      drawAimPointer(false);
+      drawMovePointer(false);
     }
 
     // Pointer-lock prompt pill below circle when unlocked

@@ -99,17 +99,39 @@ export class ExperimentalMouseStickMode {
     this.notifyListeners();
   }
 
+  public getActiveControl(): "none" | "move" | "aim" {
+    if (this.isAimMode) return "aim";
+    if (this.isWalkHeld) return "move";
+    return "none";
+  }
+
+  public setWalkHeld(active: boolean): void {
+    const normalized = Boolean(active);
+    if (normalized === this.isWalkHeld) return;
+    const prevControl = this.getActiveControl();
+    this.isWalkHeld = normalized;
+    if (this.getActiveControl() !== prevControl) {
+      this.rawStrokeX = 0;
+      this.rawStrokeY = 0;
+    }
+  }
+
   public setAimMode(active: boolean): void {
     const normalized = Boolean(active);
     if (normalized === this.isAimMode) return;
+    const prevControl = this.getActiveControl();
     this.isAimMode = normalized;
     // Reset only the transient stroke direction filter on mode switch; both swivel pointers stay preserved
-    this.rawStrokeX = 0;
-    this.rawStrokeY = 0;
+    if (this.getActiveControl() !== prevControl) {
+      this.rawStrokeX = 0;
+      this.rawStrokeY = 0;
+    }
   }
 
   public applyRawDelta(dx: number, dy: number): void {
     if (!this.enabled) return;
+    const activeControl = this.getActiveControl();
+    if (activeControl === "none") return;
     const stepDist = Math.hypot(dx, dy);
     if (stepDist < 0.001) return;
 
@@ -127,7 +149,7 @@ export class ExperimentalMouseStickMode {
 
     if (strokeMag >= 1.5) {
       const targetAngle = Math.atan2(this.rawStrokeY, this.rawStrokeX);
-      const target = this.isAimMode ? this.aimStick : this.moveStick;
+      const target = activeControl === "aim" ? this.aimStick : this.moveStick;
       const currentAngle = Math.atan2(target.y, target.x);
       let diff = targetAngle - currentAngle;
       while (diff > Math.PI) diff -= Math.PI * 2;
@@ -141,7 +163,7 @@ export class ExperimentalMouseStickMode {
       target.x = ux;
       target.y = uy;
 
-      if (!this.isAimMode) {
+      if (activeControl === "move") {
         this.lastValidMoveVector.x = ux;
         this.lastValidMoveVector.y = uy;
         this.hasLastValidMoveVector = true;
@@ -337,7 +359,7 @@ export class ExperimentalMouseStickMode {
         }
         case "facing": {
           hasFacing = true;
-          block.mode = "mouseWorldPos";
+          block.mode = "fromMovement";
           break;
         }
         case "cursor": {
@@ -351,9 +373,9 @@ export class ExperimentalMouseStickMode {
       cloned.push({
         type: "facing",
         id: "block-facing-mouse-stick",
-        name: "Aim / Heading Facing",
+        name: "Movement Facing",
         enabled: true,
-        mode: "mouseWorldPos",
+        mode: "fromMovement",
       });
     }
 

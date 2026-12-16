@@ -961,7 +961,7 @@ export class PlayerManager {
 
       if (experimentalMouseStickMode.enabled) {
         experimentalMouseStickMode.setAimMode(input.isRightMouseDown);
-        experimentalMouseStickMode.isWalkHeld = input.isMouseDown;
+        experimentalMouseStickMode.setWalkHeld(input.isMouseDown);
         const activeStick = experimentalMouseStickMode.getActiveAimStick();
         const aimDist = experimentalMouseStickMode.aimProjectionWorld;
         const aimX = kChar.position.x + activeStick.x * aimDist;
@@ -1052,11 +1052,11 @@ export class PlayerManager {
           packet.moveY = moveVec.y;
           input.movementVector.x = moveVec.x;
           input.movementVector.y = moveVec.y;
-          const activeAimStick = experimentalMouseStickMode.getActiveAimStick();
           const isShootingOrAimingAction = Boolean(
             (kChar as any).isFiringWeapon ||
             (kChar as any).isHoldingTkGunFire ||
             (kChar.heldObject?.gunModule?.enabled && input.isKeyPressed("KeyW")) ||
+            (kChar.telekineticTarget?.gunModule?.enabled && kChar.isTelekineticObjectControl && input.isKeyPressed("KeyW")) ||
             (packet as any).isLaserFiring ||
             (packet as any).isLaserAiming ||
             packet.isAiming ||
@@ -1088,22 +1088,18 @@ export class PlayerManager {
             }
           }
           if (isShootingOrAimingAction) {
-            if (
-              packet.facingAngle === undefined &&
-              Math.hypot(activeAimStick.x, activeAimStick.y) > experimentalMouseStickMode.deadzone
-            ) {
-              const nextFacing = Math.atan2(activeAimStick.y, activeAimStick.x);
-              kChar.facingAngle = nextFacing;
-              packet.facingAngle = nextFacing;
-            }
+            const aimAngle = experimentalMouseStickMode.getAimAngle();
+            kChar.facingAngle = aimAngle;
+            packet.facingAngle = aimAngle;
           } else if (isPunchRequested) {
             // Preserve walk-direction facing set above on the punch frame
+          } else if (Math.hypot(moveVec.x, moveVec.y) > 0.001) {
+            const moveAngle = experimentalMouseStickMode.getMoveAngle();
+            kChar.facingAngle = moveAngle;
+            packet.facingAngle = moveAngle;
           } else {
-            const nextFacing = experimentalMouseStickMode.isAimMode
-              ? experimentalMouseStickMode.getAimAngle()
-              : experimentalMouseStickMode.getMoveAngle();
-            kChar.facingAngle = nextFacing;
-            packet.facingAngle = nextFacing;
+            // Match controller behavior: keep existing facing when idle or steering aim without shooting
+            packet.facingAngle = kChar.facingAngle;
           }
         }
         map.set("keyboard", packet);
