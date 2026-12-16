@@ -13,7 +13,8 @@ export class ExperimentalMouseStickMode {
   public deadzone: number = 0.06;
 
   public moveStick: { x: number; y: number } = { x: 0, y: 0 };
-  public lockedMoveStick: { x: number; y: number } = { x: 0, y: 0 };
+  public lastValidMoveVector: { x: number; y: number } = { x: 1, y: 0 };
+  public hasLastValidMoveVector: boolean = false;
   public aimStick: { x: number; y: number } = { x: 0, y: 0 };
   public isAimMode: boolean = false;
   public isWalkHeld: boolean = false;
@@ -74,8 +75,9 @@ export class ExperimentalMouseStickMode {
     this.enabled = normalized;
     this.moveStick.x = 0;
     this.moveStick.y = 0;
-    this.lockedMoveStick.x = 0;
-    this.lockedMoveStick.y = 0;
+    this.lastValidMoveVector.x = 1;
+    this.lastValidMoveVector.y = 0;
+    this.hasLastValidMoveVector = false;
     this.aimStick.x = 0;
     this.aimStick.y = 0;
     this.isAimMode = false;
@@ -93,24 +95,32 @@ export class ExperimentalMouseStickMode {
     this.notifyListeners();
   }
 
+  private recordMoveStickIfValid(): void {
+    const mag = Math.hypot(this.moveStick.x, this.moveStick.y);
+    if (mag > this.deadzone) {
+      const rescaled = Math.max(0, Math.min(1, (mag - this.deadzone) / (1 - this.deadzone)));
+      this.lastValidMoveVector.x = (this.moveStick.x / mag) * rescaled;
+      this.lastValidMoveVector.y = (this.moveStick.y / mag) * rescaled;
+      this.hasLastValidMoveVector = true;
+    }
+  }
+
   public setAimMode(active: boolean): void {
     const normalized = Boolean(active);
     if (normalized === this.isAimMode) return;
-    this.isAimMode = normalized;
     if (normalized) {
       // Preserve the most recent movement vector while aiming in a different direction
-      this.lockedMoveStick.x = this.moveStick.x;
-      this.lockedMoveStick.y = this.moveStick.y;
+      this.recordMoveStickIfValid();
+      this.isAimMode = true;
       this.aimStick.x = 0;
       this.aimStick.y = 0;
     } else {
-      // Returning to movement control resets both sticks back to center
+      // Returning to movement control resets cursor to center, while keeping lastValidMoveVector
+      this.isAimMode = false;
       this.aimStick.x = 0;
       this.aimStick.y = 0;
       this.moveStick.x = 0;
       this.moveStick.y = 0;
-      this.lockedMoveStick.x = 0;
-      this.lockedMoveStick.y = 0;
     }
   }
 
@@ -134,22 +144,37 @@ export class ExperimentalMouseStickMode {
       stick.x /= mag;
       stick.y /= mag;
     }
+    if (!this.isAimMode) {
+      this.recordMoveStickIfValid();
+    }
   }
 
-  public getMoveVector(isForwardHeld: boolean): { x: number; y: number } {
+  public getMoveVector(isForwardHeld: boolean, fallbackFacingAngle: number = 0): { x: number; y: number } {
     if (!this.enabled || !isForwardHeld) {
       return { x: 0, y: 0 };
     }
-    const src = this.isAimMode ? this.lockedMoveStick : this.moveStick;
-    const mag = Math.hypot(src.x, src.y);
-    if (mag <= this.deadzone) {
-      return { x: 0, y: 0 };
+    if (!this.isAimMode) {
+      const mag = Math.hypot(this.moveStick.x, this.moveStick.y);
+      if (mag > this.deadzone) {
+        this.recordMoveStickIfValid();
+        return {
+          x: this.lastValidMoveVector.x,
+          y: this.lastValidMoveVector.y,
+        };
+      }
     }
-    const rescaled = Math.max(0, Math.min(1, (mag - this.deadzone) / (1 - this.deadzone)));
-    return {
-      x: (src.x / mag) * rescaled,
-      y: (src.y / mag) * rescaled,
-    };
+    if (this.hasLastValidMoveVector && Math.hypot(this.lastValidMoveVector.x, this.lastValidMoveVector.y) > 0.001) {
+      return {
+        x: this.lastValidMoveVector.x,
+        y: this.lastValidMoveVector.y,
+      };
+    }
+    const vx = Math.cos(fallbackFacingAngle);
+    const vy = Math.sin(fallbackFacingAngle);
+    this.lastValidMoveVector.x = vx;
+    this.lastValidMoveVector.y = vy;
+    this.hasLastValidMoveVector = true;
+    return { x: vx, y: vy };
   }
 
   public getActiveAimStick(): { x: number; y: number } {

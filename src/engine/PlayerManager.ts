@@ -1047,7 +1047,7 @@ export class PlayerManager {
           : kSchema.keyboardMouse.blocks;
         const packet = ModularBlockEvaluator.evaluateBlocks(evalBlocks, execCtx, input);
         if (experimentalMouseStickMode.enabled) {
-          const moveVec = experimentalMouseStickMode.getMoveVector(input.isMouseDown);
+          const moveVec = experimentalMouseStickMode.getMoveVector(input.isMouseDown, kChar.facingAngle ?? 0);
           packet.moveX = moveVec.x;
           packet.moveY = moveVec.y;
           input.movementVector.x = moveVec.x;
@@ -2793,7 +2793,7 @@ export class PlayerManager {
           playerNumber: char.playerNumber,
           character: char,
           isGamepad: false,
-          aimMode: experimentalMouseStickMode.enabled ? "rawVector" : undefined,
+          aimMode: experimentalMouseStickMode.enabled ? "cursor" : undefined,
           mouseStickVisual: experimentalMouseStickMode.enabled
             ? {
                 circleRadiusWorld: experimentalMouseStickMode.getCircleRadiusWorld(this.inputManager.keyboardViewport),
@@ -2927,7 +2927,7 @@ export class PlayerManager {
         playerNumber: char.playerNumber,
         character: char,
         isGamepad: false,
-        aimMode: "rawVector",
+        aimMode: "cursor",
         mouseStickVisual: {
           circleRadiusWorld: radiusWorld,
           isAimMode: experimentalMouseStickMode.isAimMode,
