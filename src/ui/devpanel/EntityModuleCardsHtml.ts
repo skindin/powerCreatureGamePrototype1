@@ -524,7 +524,7 @@ export class EntityModuleCardsHtml {
 
         html += `
           <div class="module-card ${!throwEnabled ? "module-disabled" : ""}" data-module-id="throw">
-            ${panel.renderModuleHeader("throw", "🎯 Throw Ability", renderToggleBtn("throw", throwEnabled))}
+            ${panel.renderModuleHeader("throw", "⚾ Throw Ability", renderToggleBtn("throw", throwEnabled))}
             <div id="collapse-body-mod-throw" style="display: ${isCollapsed("mod-throw") ? "none" : "block"};">
             ${!throwEnabled ? `<div class="module-dep-warning">⚠️ Inactive: Throw Ability is disabled</div>` : ""}
             <div id="prop-socket-throw-force"></div>
@@ -736,7 +736,7 @@ export class EntityModuleCardsHtml {
 
       html += `
         <div class="module-card ${!laserEnabled ? "module-disabled" : ""}" data-module-id="laser">
-          ${panel.renderModuleHeader("laser", "🔫 Laser Blast", renderToggleBtn("laser", laserEnabled))}
+          ${panel.renderModuleHeader("laser", "☢️ Laser Blast", renderToggleBtn("laser", laserEnabled))}
           <div id="collapse-body-mod-laser" style="display: ${isCollapsed("mod-laser") ? "none" : "block"};">
           ${!laserEnabled ? `<div class="module-dep-warning">⚠️ Inactive: Laser ability is disabled</div>` : ""}
           <div style="font-size: 0.76rem; color: #94a3b8; margin: 4px 0 6px 0;">
@@ -1227,12 +1227,12 @@ export class EntityModuleCardsHtml {
         { id: "locomotionStance", name: "Locomotion Stance Manager", icon: "🔄", description: "Switch between walking, rolling, and flying locomotion modes", isAttached: hasLocomotionStanceModule },
         { id: "pickup", name: "Pickup Ability", icon: "✋", description: "3D sphere reach to pick up and swap freebodies", isAttached: hasPickupModule },
         { id: "grapple", name: "Grapple & Shove Ability", icon: "🪢", description: "Grapples heavy objects and other characters with grounded physics", isAttached: hasGrappleModule },
-        { id: "throw", name: "Throw Ability", icon: "🎯", description: "Ballistic parabolic trajectory projection & launch", isAttached: hasThrowModule },
+        { id: "throw", name: "Throw Ability", icon: "⚾", description: "Ballistic parabolic trajectory projection & launch", isAttached: hasThrowModule },
         { id: "jump", name: "Jump Ability", icon: "🦘", description: "Vertical leap triggered with Space / Gamepad (A)", isAttached: hasJumpModule },
         { id: "wallEdgeAssist", name: "Wall Edge Assist", icon: "🛡️", description: "Ledge guardrail preventing accidental walk-off on wall tops", isAttached: hasEdgeAssistModule },
         { id: "climbing", name: "Climbing Ability", icon: "🧗", description: "Wall mounting, adhesive grip, and vertical climb traversal", isAttached: hasClimbingModule },
         { id: "consume", name: "Consume Ability", icon: "🍴", description: "Consumes physical items matching accepted tags", isAttached: hasConsumeModule },
-        { id: "laser", name: "Laser Blast", icon: "🔫", description: "Continuous straight-line laser blast ability consuming energy", isAttached: hasLaserModule },
+        { id: "laser", name: "Laser Blast", icon: "☢️", description: "Continuous straight-line laser blast ability consuming energy", isAttached: hasLaserModule },
         { id: "melee", name: "Melee Attack", icon: "🥊", description: "Physical punch with knockback, recoil, and force-based shock damage", isAttached: hasMeleeModule },
         { id: "telepunch", name: "Telepunch (Psychokinetic Wave)", icon: "🔮", description: "Radiating 3-layer psychokinetic wave originating in front of caster", isAttached: hasTelepunchModule },
         { id: "slam", name: "Ground Slam", icon: "💥", description: "Airborne falling shockwave combining mass × downward momentum with a ground punch", isAttached: hasSlamModule },

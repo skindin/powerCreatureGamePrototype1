@@ -725,12 +725,15 @@ export function buildDynamicControlLegend(
 export interface StageScrollPreview {
   group: string;
   scrollUpLabel: string;
+  scrollUpIcon?: string;
   scrollUpIndex: number;
   scrollUpKey?: string;
   currentLabel: string;
+  currentIcon?: string;
   currentIndex: number;
   currentKey?: string;
   scrollDownLabel: string;
+  scrollDownIcon?: string;
   scrollDownIndex: number;
   scrollDownKey?: string;
   totalStages: number;
@@ -765,10 +768,25 @@ export function buildStageScrollPreviews(
     groupMap.set(idx, bucket);
   }
 
-  const resolveBucketMeta = (bucket: ControlLegendItem[]): { label: string; key?: string } => {
+  const resolveBucketIcon = (it: ControlLegendItem): string | null => {
+    if (it.blockType === "throw") return "⚾";
+    if (it.varKey === "fireWeapon" || /\bshoot\b/i.test(it.action)) return "🔫";
+    if (it.varKey === "consume" || it.varKey === "pickupAndConsume" || /\beat\b/i.test(it.action)) return "🍎";
+    if (it.blockType === "laser") return "☢️";
+    if (it.blockType === "vomit") return "🤮";
+    if (it.blockType === "melee") return "🥊";
+    if (it.blockType === "slam") return "💥";
+    if (it.blockType === "telepunch" || it.blockType === "telekinesis") return "🔮";
+    if (it.blockType === "grapple") return "🪢";
+    if (it.blockType === "flight") return "🪽";
+    return null;
+  };
+
+  const resolveBucketMeta = (bucket: ControlLegendItem[]): { label: string; icon?: string; key?: string } => {
     let customLabel = "";
     let key: string | undefined;
     const actions: string[] = [];
+    const icons: string[] = [];
 
     for (const it of bucket) {
       if (!customLabel && it.stageLabel && it.stageLabel.trim()) {
@@ -781,10 +799,16 @@ export function buildStageScrollPreviews(
       if (act && !actions.some((a) => a.toLowerCase() === act.toLowerCase())) {
         actions.push(act);
       }
+      const ic = resolveBucketIcon(it);
+      if (ic && !icons.includes(ic)) {
+        icons.push(ic);
+      }
     }
 
+    const icon = icons.length > 0 ? icons.join("") : undefined;
+
     if (customLabel) {
-      return { label: customLabel, key };
+      return { label: customLabel, icon, key };
     }
 
     // Deduplicate verbose variants (e.g. skip "Grab & Eat" when "Eat" is already present)
@@ -795,6 +819,7 @@ export function buildStageScrollPreviews(
     const finalActions = filteredActions.length > 0 ? filteredActions : actions;
     return {
       label: finalActions.slice(0, 2).join(" / ") || "Stage",
+      icon,
       key,
     };
   };
@@ -825,12 +850,15 @@ export function buildStageScrollPreviews(
     previews.push({
       group,
       scrollUpLabel: upMeta.label,
+      ...(upMeta.icon ? { scrollUpIcon: upMeta.icon } : {}),
       scrollUpIndex: upIdx,
       ...(upMeta.key ? { scrollUpKey: upMeta.key } : {}),
       currentLabel: curMeta.label,
+      ...(curMeta.icon ? { currentIcon: curMeta.icon } : {}),
       currentIndex: curIdx,
       ...(curMeta.key ? { currentKey: curMeta.key } : {}),
       scrollDownLabel: downMeta.label,
+      ...(downMeta.icon ? { scrollDownIcon: downMeta.icon } : {}),
       scrollDownIndex: downIdx,
       ...(downMeta.key ? { scrollDownKey: downMeta.key } : {}),
       totalStages: nums.length,

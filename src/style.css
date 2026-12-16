@@ -5455,6 +5455,13 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   font-size: 0.64rem;
 }
 
+.stage-wheel-icon {
+  flex-shrink: 0;
+  font-size: 0.78rem;
+  line-height: 1;
+  letter-spacing: 1px;
+}
+
 .stage-wheel-label {
   flex: 1;
   white-space: nowrap;
@@ -5487,6 +5494,10 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   font-size: 0.7rem;
 }
 
+.viewport-stage-wheel-hud[data-density="split2"] .stage-wheel-icon {
+  font-size: 0.68rem;
+}
+
 .viewport-stage-wheel-hud[data-density="quad"] .stage-wheel-stack {
   padding: 1px 3px;
 }
@@ -5498,6 +5509,10 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
 
 .viewport-stage-wheel-hud[data-density="quad"] .stage-wheel-row.stage-wheel-cur {
   font-size: 0.64rem;
+}
+
+.viewport-stage-wheel-hud[data-density="quad"] .stage-wheel-icon {
+  font-size: 0.62rem;
 }
 
 .hud-player-badge {

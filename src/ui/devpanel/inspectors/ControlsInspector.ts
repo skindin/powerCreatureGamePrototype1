@@ -3079,13 +3079,13 @@ export class ControlsInspector {
               <span style="font-size: 0.68rem; font-weight: 700; color: #38bdf8;">Throw Up Style:</span>
               <select class="block-throw-mode dev-select" data-block-id="${b.id}" style="font-size: 0.72rem; padding: 3px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 4px;">
                 <option value="depositInMouth" ${b.mode === "depositInMouth" ? "selected" : ""}>🤮 Deposit in Mouth (Hold to Create & Grow Barf Ball)</option>
-                <option value="holdAndRelease" ${b.mode === "holdAndRelease" ? "selected" : ""}>🏹 Hold & Release (Static Lowest Energy Arc)</option>
-                <option value="chargeAndRelease" ${b.mode === "chargeAndRelease" ? "selected" : ""}>🏹 Charge and Release (Bow style)</option>
+                <option value="holdAndRelease" ${b.mode === "holdAndRelease" ? "selected" : ""}>⚾ Hold & Release (Static Lowest Energy Arc)</option>
+                <option value="chargeAndRelease" ${b.mode === "chargeAndRelease" ? "selected" : ""}>⚾ Charge and Release (Bow style)</option>
                 <option value="triggerPullForce" ${b.mode === "triggerPullForce" ? "selected" : ""}>🎮 Analog Trigger Pull Force (Scale Force with Trigger, Release to Fire)</option>
                 <option value="aimAndFire" ${b.mode === "aimAndFire" ? "selected" : ""}>🎯 Aim & Fire (Preview button + Launch/Charge button)</option>
                 <option value="quickOptimal" ${b.mode === "quickOptimal" ? "selected" : ""}>⚡ Most Efficient (Quick Optimal Arc)</option>
                 <option value="quickWallClear" ${b.mode === "quickWallClear" ? "selected" : ""}>🧱 Quick Wall-Clear (Lowest Energy No Wall Collision)</option>
-                <option value="aimWallClear" ${b.mode === "aimWallClear" ? "selected" : ""}>🏹 Aim Wall-Clear (Aim Lowest Energy, Release to Fire)</option>
+                <option value="aimWallClear" ${b.mode === "aimWallClear" ? "selected" : ""}>⚾ Aim Wall-Clear (Aim Lowest Energy, Release to Fire)</option>
               </select>
             </div>
             ${isDepositMode ? "" : arcAndSizeHtml}
@@ -3345,13 +3345,13 @@ export class ControlsInspector {
             <div style="display: flex; align-items: center; gap: 8px;">
               <span style="font-size: 0.68rem; font-weight: 700; color: #38bdf8;">Precise Throw Style:</span>
               <select class="block-throw-mode dev-select" data-block-id="${b.id}" style="font-size: 0.72rem; padding: 3px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 4px;">
-                <option value="chargeAndRelease" ${b.mode === "chargeAndRelease" ? "selected" : ""}>🏹 Charge and Release (Bow style)</option>
+                <option value="chargeAndRelease" ${b.mode === "chargeAndRelease" ? "selected" : ""}>⚾ Charge and Release (Bow style)</option>
                 <option value="triggerPullForce" ${b.mode === "triggerPullForce" ? "selected" : ""}>🎮 Analog Trigger Pull Force (Scale Force with Trigger, Release to Fire)</option>
-                <option value="holdAndRelease" ${b.mode === "holdAndRelease" ? "selected" : ""}>🏹 Hold & Release (Static Lowest Energy Arc)</option>
+                <option value="holdAndRelease" ${b.mode === "holdAndRelease" ? "selected" : ""}>⚾ Hold & Release (Static Lowest Energy Arc)</option>
                 <option value="aimAndFire" ${b.mode === "aimAndFire" ? "selected" : ""}>🎯 Aim & Fire (Preview button + Launch button)</option>
                 <option value="quickOptimal" ${b.mode === "quickOptimal" ? "selected" : ""}>⚡ Most Efficient (Quick Optimal Arc)</option>
                 <option value="quickWallClear" ${b.mode === "quickWallClear" ? "selected" : ""}>🧱 Quick Wall-Clear (Lowest Energy No Wall Collision)</option>
-                <option value="aimWallClear" ${b.mode === "aimWallClear" ? "selected" : ""}>🏹 Aim Wall-Clear (Aim Lowest Energy, Release to Fire)</option>
+                <option value="aimWallClear" ${b.mode === "aimWallClear" ? "selected" : ""}>⚾ Aim Wall-Clear (Aim Lowest Energy, Release to Fire)</option>
               </select>
             </div>
             ${modeSpecificHtml}
@@ -3918,8 +3918,8 @@ export class ControlsInspector {
           { id: "melee", label: "🥊 Melee" },
           { id: "telepunch", label: "🔮 Telepunch" },
           { id: "slam", label: "💥 Ground Slam" },
-          { id: "laser", label: "⚡ Laser" },
-          { id: "throw", label: "🏹 Throw" },
+          { id: "laser", label: "☢️ Laser" },
+          { id: "throw", label: "⚾ Throw" },
           { id: "itemInteraction", label: "📦 Items / Gun" },
           { id: "jump", label: "🦘 Jump" },
           { id: "vomit", label: "🤮 Vomit" },
@@ -4124,12 +4124,12 @@ export class ControlsInspector {
             telekinesis: "🔮",
             grapple: "🪢",
             itemInteraction: "📦",
-            throw: "🏹",
+            throw: "⚾",
             melee: "🥊",
             telepunch: "🔮",
             slam: "💥",
             vomit: "🤮",
-            laser: "⚡",
+            laser: "☢️",
             facing: "🎯",
           };
           const icon = typeIcons[b.type] || "🎮";

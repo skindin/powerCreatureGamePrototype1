@@ -1164,7 +1164,7 @@ export class EnergyHud {
       previews
         .map(
           (p) =>
-            `${p.group}:${p.scrollUpIndex}:${p.scrollUpLabel}:${p.scrollUpKey || ""}|${p.currentIndex}:${p.currentLabel}:${p.currentKey || ""}|${p.scrollDownIndex}:${p.scrollDownLabel}:${p.scrollDownKey || ""}`
+            `${p.group}:${p.scrollUpIndex}:${p.scrollUpIcon || ""}:${p.scrollUpLabel}:${p.scrollUpKey || ""}|${p.currentIndex}:${p.currentIcon || ""}:${p.currentLabel}:${p.currentKey || ""}|${p.scrollDownIndex}:${p.scrollDownIcon || ""}:${p.scrollDownLabel}:${p.scrollDownKey || ""}`
         )
         .join(";");
 
@@ -1175,14 +1175,19 @@ export class EnergyHud {
         role: "up" | "cur" | "down",
         arrow: string,
         label: string,
+        icon?: string,
         key?: string
       ): string => {
+        const iconHtml = icon
+          ? `<span class="stage-wheel-icon">${escapeStageHudHtml(icon)}</span>`
+          : "";
         const keyHtml = key
           ? `<span class="stage-wheel-key">${escapeStageHudHtml(key)}</span>`
           : "";
         return `
           <div class="stage-wheel-row stage-wheel-${role}">
             <span class="stage-wheel-arrow">${arrow}</span>
+            ${iconHtml}
             <span class="stage-wheel-label">${escapeStageHudHtml(label)}</span>
             ${keyHtml}
           </div>
@@ -1197,9 +1202,9 @@ export class EnergyHud {
           return `
             <div class="stage-wheel-stack">
               ${groupTitle}
-              ${renderRow("up", "▲", p.scrollUpLabel, p.scrollUpKey)}
-              ${renderRow("cur", "●", p.currentLabel, p.currentKey)}
-              ${renderRow("down", "▼", p.scrollDownLabel, p.scrollDownKey)}
+              ${renderRow("up", "▲", p.scrollUpLabel, p.scrollUpIcon, p.scrollUpKey)}
+              ${renderRow("cur", "●", p.currentLabel, p.currentIcon, p.currentKey)}
+              ${renderRow("down", "▼", p.scrollDownLabel, p.scrollDownIcon, p.scrollDownKey)}
             </div>
           `;
         })
