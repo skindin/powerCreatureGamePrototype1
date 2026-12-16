@@ -8,18 +8,19 @@ const STORAGE_KEY_SENS = "pcg_experimental_mouse_stick_sens";
 export class ExperimentalMouseStickMode {
   public enabled: boolean = false;
   public sensitivity: number = 1.0;
-  public ringRadiusWorld: number = 1.4;
+  public ringRadiusWorld: number = 2.0;
+  public cursorRadiusPx: number = 120;
   public aimProjectionWorld: number = 6.0;
   public deadzone: number = 0.06;
 
-  public moveStick: { x: number; y: number } = { x: 1, y: 0 };
+  public activeCursor: { x: number; y: number } = { x: 0.65, y: 0 };
+  public moveStick: { x: number; y: number } = { x: 0.65, y: 0 };
   public lastValidMoveVector: { x: number; y: number } = { x: 1, y: 0 };
   public hasLastValidMoveVector: boolean = true;
-  public aimStick: { x: number; y: number } = { x: 1, y: 0 };
+  public aimStick: { x: number; y: number } = { x: 0.65, y: 0 };
+  public lastValidAimVector: { x: number; y: number } = { x: 1, y: 0 };
   public isAimMode: boolean = false;
   public isWalkHeld: boolean = false;
-  private rawStrokeX: number = 0;
-  private rawStrokeY: number = 0;
 
   private listeners: Set<() => void> = new Set();
   private cachedSourceBlocks: ControlBlock[] | null = null;
@@ -75,15 +76,17 @@ export class ExperimentalMouseStickMode {
     const normalized = Boolean(next);
     if (this.enabled === normalized) return;
     this.enabled = normalized;
-    this.moveStick.x = 1;
+    this.activeCursor.x = 0.65;
+    this.activeCursor.y = 0;
+    this.moveStick.x = 0.65;
     this.moveStick.y = 0;
     this.lastValidMoveVector.x = 1;
     this.lastValidMoveVector.y = 0;
     this.hasLastValidMoveVector = true;
-    this.aimStick.x = 1;
+    this.aimStick.x = 0.65;
     this.aimStick.y = 0;
-    this.rawStrokeX = 0;
-    this.rawStrokeY = 0;
+    this.lastValidAimVector.x = 1;
+    this.lastValidAimVector.y = 0;
     this.isAimMode = false;
     this.isWalkHeld = false;
     this.persistToStorage();
@@ -105,69 +108,64 @@ export class ExperimentalMouseStickMode {
     return "none";
   }
 
+  private syncActiveToMove(): void {
+    this.moveStick.x = this.activeCursor.x;
+    this.moveStick.y = this.activeCursor.y;
+    const mag = Math.hypot(this.moveStick.x, this.moveStick.y);
+    if (mag > this.deadzone) {
+      this.lastValidMoveVector.x = this.moveStick.x / mag;
+      this.lastValidMoveVector.y = this.moveStick.y / mag;
+      this.hasLastValidMoveVector = true;
+    }
+  }
+
+  private syncActiveToAim(): void {
+    this.aimStick.x = this.activeCursor.x;
+    this.aimStick.y = this.activeCursor.y;
+    const mag = Math.hypot(this.aimStick.x, this.aimStick.y);
+    if (mag > this.deadzone) {
+      this.lastValidAimVector.x = this.aimStick.x / mag;
+      this.lastValidAimVector.y = this.aimStick.y / mag;
+    }
+  }
+
   public setWalkHeld(active: boolean): void {
     const normalized = Boolean(active);
     if (normalized === this.isWalkHeld) return;
-    const prevControl = this.getActiveControl();
     this.isWalkHeld = normalized;
-    if (this.getActiveControl() !== prevControl) {
-      this.rawStrokeX = 0;
-      this.rawStrokeY = 0;
+    if (normalized && !this.isAimMode) {
+      this.syncActiveToMove();
     }
   }
 
   public setAimMode(active: boolean): void {
     const normalized = Boolean(active);
     if (normalized === this.isAimMode) return;
-    const prevControl = this.getActiveControl();
     this.isAimMode = normalized;
-    // Reset only the transient stroke direction filter on mode switch; both swivel pointers stay preserved
-    if (this.getActiveControl() !== prevControl) {
-      this.rawStrokeX = 0;
-      this.rawStrokeY = 0;
+    if (normalized) {
+      this.syncActiveToAim();
     }
   }
 
   public applyRawDelta(dx: number, dy: number): void {
     if (!this.enabled) return;
-    const activeControl = this.getActiveControl();
-    if (activeControl === "none") return;
-    const stepDist = Math.hypot(dx, dy);
-    if (stepDist < 0.001) return;
+    if (Math.hypot(dx, dy) < 0.001) return;
 
-    // Smooth quantization jitter from small integer mouse deltas before computing stroke direction
-    const decayPx = 8;
-    const maxStrokePx = 12;
-    const blend = Math.exp(-stepDist / decayPx);
-    this.rawStrokeX = this.rawStrokeX * blend + dx;
-    this.rawStrokeY = this.rawStrokeY * blend + dy;
-    const strokeMag = Math.hypot(this.rawStrokeX, this.rawStrokeY);
-    if (strokeMag > maxStrokePx) {
-      this.rawStrokeX = (this.rawStrokeX / strokeMag) * maxStrokePx;
-      this.rawStrokeY = (this.rawStrokeY / strokeMag) * maxStrokePx;
+    const sens = Math.max(0.25, this.sensitivity);
+    const radius = Math.max(40, this.cursorRadiusPx);
+    this.activeCursor.x += (dx * sens) / radius;
+    this.activeCursor.y += (dy * sens) / radius;
+    const mag = Math.hypot(this.activeCursor.x, this.activeCursor.y);
+    if (mag > 1.0) {
+      this.activeCursor.x /= mag;
+      this.activeCursor.y /= mag;
     }
 
-    if (strokeMag >= 1.5) {
-      const targetAngle = Math.atan2(this.rawStrokeY, this.rawStrokeX);
-      const target = activeControl === "aim" ? this.aimStick : this.moveStick;
-      const currentAngle = Math.atan2(target.y, target.x);
-      let diff = targetAngle - currentAngle;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-
-      const sens = Math.max(0.25, this.sensitivity);
-      const alpha = 1 - Math.exp(-stepDist * 0.022 * sens);
-      const nextAngle = currentAngle + diff * alpha;
-      const ux = Math.cos(nextAngle);
-      const uy = Math.sin(nextAngle);
-      target.x = ux;
-      target.y = uy;
-
-      if (activeControl === "move") {
-        this.lastValidMoveVector.x = ux;
-        this.lastValidMoveVector.y = uy;
-        this.hasLastValidMoveVector = true;
-      }
+    const activeControl = this.getActiveControl();
+    if (activeControl === "aim") {
+      this.syncActiveToAim();
+    } else if (activeControl === "move") {
+      this.syncActiveToMove();
     }
   }
 
@@ -175,30 +173,49 @@ export class ExperimentalMouseStickMode {
     if (!this.enabled || !isForwardHeld) {
       return { x: 0, y: 0 };
     }
+    const mag = Math.hypot(this.moveStick.x, this.moveStick.y);
+    if (mag > this.deadzone) {
+      return {
+        x: this.moveStick.x,
+        y: this.moveStick.y,
+      };
+    }
     return {
-      x: this.moveStick.x,
-      y: this.moveStick.y,
+      x: this.lastValidMoveVector.x,
+      y: this.lastValidMoveVector.y,
     };
   }
 
   public getCursorStick(): { x: number; y: number } {
-    return this.moveStick;
+    return this.activeCursor;
   }
 
   public getActiveAimStick(): { x: number; y: number } {
-    return this.aimStick;
+    const mag = Math.hypot(this.aimStick.x, this.aimStick.y);
+    if (mag > this.deadzone) {
+      return this.aimStick;
+    }
+    return this.lastValidAimVector;
   }
 
   public getMoveAngle(): number {
-    return Math.atan2(this.moveStick.y, this.moveStick.x);
+    const mag = Math.hypot(this.moveStick.x, this.moveStick.y);
+    if (mag > this.deadzone) {
+      return Math.atan2(this.moveStick.y, this.moveStick.x);
+    }
+    return Math.atan2(this.lastValidMoveVector.y, this.lastValidMoveVector.x);
   }
 
   public getAimAngle(): number {
-    return Math.atan2(this.aimStick.y, this.aimStick.x);
+    const mag = Math.hypot(this.aimStick.x, this.aimStick.y);
+    if (mag > this.deadzone) {
+      return Math.atan2(this.aimStick.y, this.aimStick.x);
+    }
+    return Math.atan2(this.lastValidAimVector.y, this.lastValidAimVector.x);
   }
 
   public getWalkDirectionAngle(_fallbackFacingAngle: number = 0): number {
-    return Math.atan2(this.moveStick.y, this.moveStick.x);
+    return this.getMoveAngle();
   }
 
   public transformBlocksForMouseStickPreset(blocks: ControlBlock[], ownerPrefabId?: string): ControlBlock[] {
