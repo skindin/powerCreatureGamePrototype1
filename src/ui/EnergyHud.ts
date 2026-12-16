@@ -1202,9 +1202,12 @@ export class EnergyHud {
         const keyHtml = !hideTextForIcons && key
           ? `<span class="stage-wheel-key">${escapeStageHudHtml(key)}</span>`
           : "";
+        const arrowHtml = arrow
+          ? `<span class="stage-wheel-arrow">${arrow}</span>`
+          : "";
         return `
           <div class="stage-wheel-row stage-wheel-${role}" title="${escapeStageHudHtml(label)}">
-            <span class="stage-wheel-arrow">${arrow}</span>
+            ${arrowHtml}
             ${iconHtml}
             ${labelHtml}
             ${keyHtml}
@@ -1219,11 +1222,11 @@ export class EnergyHud {
             : "";
           const rowsHtml = layout === "fixed"
             ? p.stages
-                .map((s) => renderRow(s.active ? "cur" : "item", s.active ? "●" : "", s.label, s.icon, s.key))
+                .map((s) => renderRow(s.active ? "cur" : "item", "", s.label, s.icon, s.key))
                 .join("")
             : [
                 renderRow("up", "▲", p.scrollUpLabel, p.scrollUpIcon, p.scrollUpKey),
-                renderRow("cur", "●", p.currentLabel, p.currentIcon, p.currentKey),
+                renderRow("cur", "", p.currentLabel, p.currentIcon, p.currentKey),
                 renderRow("down", "▼", p.scrollDownLabel, p.scrollDownIcon, p.scrollDownKey),
               ].join("");
           return `
