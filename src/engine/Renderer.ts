@@ -1348,6 +1348,11 @@ export class Renderer {
             const reticleColor = isCancelZone
               ? "#ef4444"
               : (showAmberAim ? "#f59e0b" : cursor.color);
+            const isAimDimmed = Boolean(cursor.mouseStickVisual && !cursor.mouseStickVisual.isAimMode);
+            this.ctx.save();
+            if (isAimDimmed) {
+              this.ctx.globalAlpha *= 0.55;
+            }
             if (cursorAimMode === "rawVector") {
               const originEnt = (
                 cChar.grappledTarget &&
@@ -1371,13 +1376,18 @@ export class Renderer {
             } else {
               this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "cursor");
             }
+            this.ctx.restore();
           }
 
           if (cursor.mouseStickVisual?.hasSeparateAimCursor) {
-            const moveCursorX = cursor.mouseStickVisual.cursorWorldX * ppu;
-            const moveCursorY = cursor.mouseStickVisual.cursorWorldY * ppu;
-            const liveCursorColor = cursor.mouseStickVisual.isAimMode ? "#f59e0b" : cursor.color;
-            this.trajectoryRenderer.drawAimReticle(moveCursorX, moveCursorY, liveCursorColor, false, "cursor");
+            const walkCursorX = cursor.mouseStickVisual.cursorWorldX * ppu;
+            const walkCursorY = cursor.mouseStickVisual.cursorWorldY * ppu;
+            this.ctx.save();
+            if (cursor.mouseStickVisual.isAimMode) {
+              this.ctx.globalAlpha *= 0.55;
+            }
+            this.trajectoryRenderer.drawAimReticle(walkCursorX, walkCursorY, cursor.color, false, "cursor");
+            this.ctx.restore();
           }
 
           if (cursor.boostVisual) {

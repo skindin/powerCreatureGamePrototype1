@@ -960,8 +960,8 @@ export class PlayerManager {
       const isHoldingConsumable = Boolean(kChar.canConsumeHeldObject ? kChar.canConsumeHeldObject() : false);
 
       if (experimentalMouseStickMode.enabled) {
-        experimentalMouseStickMode.setAimMode(input.isRightMouseDown);
-        experimentalMouseStickMode.isWalkHeld = input.isMouseDown;
+        experimentalMouseStickMode.setAimMode(input.isMouseDown);
+        experimentalMouseStickMode.isWalkHeld = input.isRightMouseDown;
         const activeStick = experimentalMouseStickMode.getActiveAimStick();
         const radiusWorld = experimentalMouseStickMode.getCircleRadiusWorld(input.keyboardViewport);
         const aimX = kChar.position.x + activeStick.x * radiusWorld;
@@ -1047,7 +1047,7 @@ export class PlayerManager {
           : kSchema.keyboardMouse.blocks;
         const packet = ModularBlockEvaluator.evaluateBlocks(evalBlocks, execCtx, input);
         if (experimentalMouseStickMode.enabled) {
-          const moveVec = experimentalMouseStickMode.getMoveVector(input.isMouseDown, kChar.facingAngle ?? 0);
+          const moveVec = experimentalMouseStickMode.getMoveVector(input.isRightMouseDown, kChar.facingAngle ?? 0);
           packet.moveX = moveVec.x;
           packet.moveY = moveVec.y;
           input.movementVector.x = moveVec.x;
@@ -2848,10 +2848,9 @@ export class PlayerManager {
 
         const cursorRadiusWorld = experimentalMouseStickMode.getCircleRadiusWorld(this.inputManager.keyboardViewport);
         const cursorStick = experimentalMouseStickMode.getCursorStick();
-        const activeAimStick = experimentalMouseStickMode.getActiveAimStick();
         const mouseCursorX = char.position.x + cursorStick.x * cursorRadiusWorld;
         const mouseCursorY = char.position.y + cursorStick.y * cursorRadiusWorld;
-        const hasSeparateAimCursor = Math.hypot(activeAimStick.x - cursorStick.x, activeAimStick.y - cursorStick.y) > 0.001;
+        const hasSeparateAimCursor = true;
 
         activeAimCursors.push({
           x: aimPos.x,
@@ -2993,7 +2992,7 @@ export class PlayerManager {
       this.inputManager.actualMousePos.y = aimY;
       this.inputManager.mousePos.x = aimX;
       this.inputManager.mousePos.y = aimY;
-      const hasSeparateAimCursor = Math.hypot(activeStick.x - cursorStick.x, activeStick.y - cursorStick.y) > 0.001;
+      const hasSeparateAimCursor = true;
       activeAimCursors.push({
         x: aimX,
         y: aimY,
