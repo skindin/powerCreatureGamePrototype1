@@ -702,6 +702,18 @@ export class ModularBlockEvaluator {
     );
     const wasTkObjectControlActive = char.isTelekineticObjectControl;
 
+    const hasAnyItemInteractionBlock = blocks.some((blk) => blk && blk.type === "itemInteraction");
+    const canFireWeaponSlot = hasAnyItemInteractionBlock
+      ? Boolean(itemBlockForTk?.fireWeapon?.code && isSlotStageSatisfied(itemBlockForTk.fireWeapon))
+      : true;
+    const isTkOnlyGun = Boolean(
+      !char.heldObject?.gunModule?.enabled &&
+      char.telekineticTarget?.gunModule?.enabled &&
+      char.isTelekineticObjectControl
+    );
+    const canFireTkGun = isTkOnlyGun && Boolean(tkObjCtrlSlot?.code && isSlotStageSatisfied(tkObjCtrlSlot));
+    (char as any).canShootInCurrentStage = canFireWeaponSlot || canFireTkGun;
+
     const activeCursorVp = execCtx.gamepadStates
       ? input.getGamepadViewport(execCtx.gamepadStates.slotIndex)
       : input.keyboardViewport;

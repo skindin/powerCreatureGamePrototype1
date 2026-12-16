@@ -1287,7 +1287,8 @@ export class Renderer {
           );
 
           // Draw gun ballistic bullet arc from hypothetical facing muzzle to predicted ground/wall/entity hit
-          if (isCursorHoldingGun && !isCursorThrowOverride && !isCursorLaserMode) {
+          const canShootGunNow = (cChar as any).canShootInCurrentStage !== false;
+          if (isCursorHoldingGun && !isCursorThrowOverride && !isCursorLaserMode && canShootGunNow) {
             const activeGunObj =
               (cChar.heldObject?.gunModule && cChar.heldObject.gunModule.enabled ? cChar.heldObject : null) ||
               (cChar.telekineticTarget?.gunModule && cChar.telekineticTarget.gunModule.enabled && cChar.isTelekineticObjectControl
