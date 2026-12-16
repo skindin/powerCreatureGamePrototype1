@@ -776,8 +776,15 @@ export class PrefabManager {
     const growerSchema = JSON.parse(JSON.stringify(DefaultControlSchema));
     if (growerSchema.keyboardMouse?.blocks) {
       growerSchema.keyboardMouse.blocks = growerSchema.keyboardMouse.blocks.filter(
-        (b: any) => b.type !== "vomit"
+        (b: any) => b.type !== "vomit" && b.type !== "stageScroller"
       );
+      growerSchema.keyboardMouse.blocks.push({
+        type: "stageScroller",
+        id: "block-stage-scroller",
+        name: "Stage Scroller",
+        enabled: true,
+        inheritFromPrefabId: "prefab_player",
+      });
       growerSchema.keyboardMouse.blocks.push({
         id: "block-vomit",
         type: "vomit",

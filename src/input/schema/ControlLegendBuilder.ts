@@ -2,6 +2,8 @@ import type { Character } from "../../character/Character.js";
 import {
   getStanceDisabledBlockTypes,
   getSlotStageId,
+  resolveStageScrollerSettings,
+  type ResolvedStageScrollerSettings,
   type BlockInputSlot,
   type ControlBlock,
   type ControlBlockBase,
@@ -268,6 +270,8 @@ export function isBlockRelevantToCharacter(
       return true;
     case "cursor":
       return device === "gamepad";
+    case "stageScroller":
+      return device === "keyboardMouse";
     default:
       return true;
   }
@@ -284,6 +288,14 @@ function getResolvedBlocksForCharacter(char: Character, device: BlockDeviceChann
     (char.id && char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
 
   return ControlBlockInheritance.resolveBlocks(rawBlocks, device, ownerPrefabId);
+}
+
+export function getResolvedStageScrollerForCharacter(
+  char: Character,
+  device: BlockDeviceChannel
+): ResolvedStageScrollerSettings {
+  const blocks = getResolvedBlocksForCharacter(char, device);
+  return resolveStageScrollerSettings(blocks, char.controlSchema?.keyboardMouse);
 }
 
 /**
@@ -699,7 +711,8 @@ export function buildDynamicControlLegend(
     }
   }
 
-  if (device === "keyboardMouse" && char.controlSchema?.keyboardMouse?.stageScrollCycle !== "disabled") {
+  const scrollerCfg = resolveStageScrollerSettings(blocks, char.controlSchema?.keyboardMouse);
+  if (device === "keyboardMouse" && scrollerCfg.enabled && scrollerCfg.scrollCycleMode !== "disabled") {
     const uniqueIndices = new Set<number>();
     for (const it of items) {
       if (typeof it.stageIndex === "number" && Number.isFinite(it.stageIndex)) {
@@ -757,8 +770,9 @@ export function buildStageScrollPreviews(
   device: BlockDeviceChannel
 ): StageScrollPreview[] {
   if (device !== "keyboardMouse") return [];
-  const scrollCycleMode = char.controlSchema?.keyboardMouse?.stageScrollCycle ?? "normal";
-  if (scrollCycleMode === "disabled") return [];
+  const scrollerCfg = getResolvedStageScrollerForCharacter(char, device);
+  const scrollCycleMode = scrollerCfg.scrollCycleMode;
+  if (!scrollerCfg.enabled || scrollCycleMode === "disabled") return [];
 
   const items = buildDynamicControlLegend(char, device);
   const byGroup = new Map<string, Map<number, ControlLegendItem[]>>();

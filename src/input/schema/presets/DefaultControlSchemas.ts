@@ -256,6 +256,16 @@ export const DefaultControlBlocks: ControlBlock[] = [
     enabled: true,
     mode: "mouseWorldPos",
   },
+  {
+    type: "stageScroller",
+    id: "block-stage-scroller",
+    name: "Stage Scroller",
+    enabled: true,
+    scrollCycleMode: "normal",
+    hudPlacement: "screen",
+    hudLayout: "fixed",
+    hudIconOnly: true,
+  },
 ];
 
 export const DefaultGamepadControlBlocks: ControlBlock[] = [
@@ -1191,6 +1201,13 @@ export const SpeedBallControlBlocks: ControlBlock[] = [
     enabled: true,
     mode: "mouseWorldPos",
   },
+  {
+    type: "stageScroller",
+    id: "block-stage-scroller",
+    name: "Stage Scroller",
+    enabled: true,
+    inheritFromPrefabId: "prefab_player",
+  },
 ];
 
 export const SpeedBallGamepadControlBlocks: ControlBlock[] = [
@@ -1549,6 +1566,13 @@ export const SkyKestrelControlBlocks: ControlBlock[] = [
     name: "Aim / Heading Facing",
     enabled: true,
     mode: "fromMovement",
+  },
+  {
+    type: "stageScroller",
+    id: "block-stage-scroller",
+    name: "Stage Scroller",
+    enabled: true,
+    inheritFromPrefabId: "prefab_player",
   },
 ];
 

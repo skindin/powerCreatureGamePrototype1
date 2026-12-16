@@ -8,6 +8,7 @@ import {
   buildStageScrollPreviews,
   computeLegendSignature,
   getControlSchemaRevision,
+  getResolvedStageScrollerForCharacter,
   renderLegendItemsHtml,
 } from "../input/schema/ControlLegendBuilder.js";
 
@@ -1155,9 +1156,10 @@ export class EnergyHud {
       return;
     }
 
-    const placement = char.controlSchema?.keyboardMouse?.stageHudPlacement ?? "cursor";
-    const iconOnly = Boolean(char.controlSchema?.keyboardMouse?.stageHudIconOnly);
-    const layout = char.controlSchema?.keyboardMouse?.stageHudLayout ?? "carousel";
+    const scrollerCfg = getResolvedStageScrollerForCharacter(char, device);
+    const placement = scrollerCfg.hudPlacement;
+    const iconOnly = scrollerCfg.hudIconOnly;
+    const layout = scrollerCfg.hudLayout;
 
     if (wheelEl.dataset.density !== density) {
       wheelEl.dataset.density = density;

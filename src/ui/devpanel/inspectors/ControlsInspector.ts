@@ -32,6 +32,7 @@ import type {
   ItemInteractionControlBlock,
   FacingControlBlock,
   CursorControlBlock,
+  StageScrollerControlBlock,
   LocomotionStanceControlBlock,
   StanceAbilityGateControlBlock,
   StanceGateMode,
@@ -3905,6 +3906,49 @@ export class ControlsInspector {
         `;
       }
 
+      case "stageScroller": {
+        const b = block as StageScrollerControlBlock;
+        const scrollCycle = b.scrollCycleMode ?? "normal";
+        const hudPlacement = b.hudPlacement ?? "screen";
+        const hudLayout = b.hudLayout ?? "fixed";
+        const hudIconOnly = b.hudIconOnly ?? true;
+        return `
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <div style="font-size: 0.68rem; color: #94a3b8;">
+              Loops through numbered staged slots (#1, #2, ...) with the mouse wheel and displays the Stage Scroll HUD on screen.
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 8px; align-items: center;">
+              <label style="display: flex; flex-direction: column; gap: 3px; font-size: 0.64rem; color: #94a3b8; font-weight: 600;">
+                <span>🖱️ Wheel Direction</span>
+                <select class="block-stage-scroller-cycle dev-select" data-block-id="${b.id}" style="font-size: 0.70rem; padding: 3px 6px; background: #0f172a; color: #e9d5ff; border: 1px solid rgba(168,85,247,0.45); border-radius: 4px;">
+                  <option value="normal" ${scrollCycle === "normal" ? "selected" : ""}>On (Scroll Down → Next)</option>
+                  <option value="inverted" ${scrollCycle === "inverted" ? "selected" : ""}>Inverted (Scroll Up → Next)</option>
+                  <option value="disabled" ${scrollCycle === "disabled" ? "selected" : ""}>Off</option>
+                </select>
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 3px; font-size: 0.64rem; color: #94a3b8; font-weight: 600;">
+                <span>HUD Placement</span>
+                <select class="block-stage-scroller-placement dev-select" data-block-id="${b.id}" style="font-size: 0.70rem; padding: 3px 6px; background: #0f172a; color: #e9d5ff; border: 1px solid rgba(168,85,247,0.45); border-radius: 4px;">
+                  <option value="cursor" ${hudPlacement === "cursor" ? "selected" : ""}>Follow Cursor</option>
+                  <option value="screen" ${hudPlacement === "screen" ? "selected" : ""}>Stick to Screen (Middle Right)</option>
+                </select>
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 3px; font-size: 0.64rem; color: #94a3b8; font-weight: 600;">
+                <span>HUD Style</span>
+                <select class="block-stage-scroller-layout dev-select" data-block-id="${b.id}" style="font-size: 0.70rem; padding: 3px 6px; background: #0f172a; color: #e9d5ff; border: 1px solid rgba(168,85,247,0.45); border-radius: 4px;">
+                  <option value="carousel" ${hudLayout === "carousel" ? "selected" : ""}>Reorder (Center Active)</option>
+                  <option value="fixed" ${hudLayout === "fixed" ? "selected" : ""}>Fixed Order (Move Selection)</option>
+                </select>
+              </label>
+              <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.70rem; font-weight: 600; color: #e9d5ff; padding: 6px 8px; border-radius: 4px; background: #0f172a; border: 1px solid rgba(168,85,247,0.45); cursor: pointer; align-self: end;">
+                <input type="checkbox" class="block-stage-scroller-icon-only" data-block-id="${b.id}" ${hudIconOnly ? "checked" : ""} style="accent-color: #c084fc; cursor: pointer;" />
+                <span>Emojis Only</span>
+              </label>
+            </div>
+          </div>
+        `;
+      }
+
       case "stanceAbilityGate": {
         const b = block as StanceAbilityGateControlBlock;
         const whenStances: StanceGateMode[] = Array.isArray(b.whenStances) ? b.whenStances : ["roll"];
@@ -4064,34 +4108,6 @@ export class ControlsInspector {
             ${isGamepad ? "Configure controller bindings with prebuilt capability modules. Click any slot to bind by pressing a controller button/trigger or key, or click <strong>✕</strong> to clear/disable." : "Each capability has its own self-contained block with prebuilt logic. Click any slot to rebind, or click <strong>✕</strong> to clear/disable."}
           </div>
           <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-            ${!isGamepad ? `
-              <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.68rem; color: #cbd5e1;" title="Automatically cycle and loop through numbered staged slots (#1, #2, ...) using the mouse wheel">
-                <span style="font-weight: 700; color: #c084fc;">🖱️ Wheel Stage Cycle</span>
-                <select id="kbm-stage-scroll-cycle" class="dev-select" style="font-size: 0.68rem; font-weight: 600; padding: 3px 6px; background: #0f172a; border: 1px solid rgba(168,85,247,0.45); color: #e9d5ff; border-radius: 4px;">
-                  <option value="normal" ${(schema.keyboardMouse?.stageScrollCycle ?? "normal") === "normal" ? "selected" : ""}>On (Scroll Down → Next)</option>
-                  <option value="inverted" ${schema.keyboardMouse?.stageScrollCycle === "inverted" ? "selected" : ""}>Inverted (Scroll Up → Next)</option>
-                  <option value="disabled" ${schema.keyboardMouse?.stageScrollCycle === "disabled" ? "selected" : ""}>Off</option>
-                </select>
-              </label>
-              <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.68rem; color: #cbd5e1;" title="Place the Stage Wheel HUD beside your mouse cursor or anchored to the middle right of the screen">
-                <span style="font-weight: 700; color: #c084fc;">HUD</span>
-                <select id="kbm-stage-hud-placement" class="dev-select" style="font-size: 0.68rem; font-weight: 600; padding: 3px 6px; background: #0f172a; border: 1px solid rgba(168,85,247,0.45); color: #e9d5ff; border-radius: 4px;">
-                  <option value="cursor" ${(schema.keyboardMouse?.stageHudPlacement ?? "cursor") === "cursor" ? "selected" : ""}>Follow Cursor</option>
-                  <option value="screen" ${schema.keyboardMouse?.stageHudPlacement === "screen" ? "selected" : ""}>Stick to Screen</option>
-                </select>
-              </label>
-              <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.68rem; color: #cbd5e1;" title="Choose whether scrolling reorders stages around the active middle slot or moves the selection highlight through a fixed list">
-                <span style="font-weight: 700; color: #c084fc;">Style</span>
-                <select id="kbm-stage-hud-layout" class="dev-select" style="font-size: 0.68rem; font-weight: 600; padding: 3px 6px; background: #0f172a; border: 1px solid rgba(168,85,247,0.45); color: #e9d5ff; border-radius: 4px;">
-                  <option value="carousel" ${(schema.keyboardMouse?.stageHudLayout ?? "carousel") === "carousel" ? "selected" : ""}>Reorder (Center Active)</option>
-                  <option value="fixed" ${schema.keyboardMouse?.stageHudLayout === "fixed" ? "selected" : ""}>Fixed Order (Move Selection)</option>
-                </select>
-              </label>
-              <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.68rem; font-weight: 600; color: #e9d5ff; padding: 3px 7px; border-radius: 4px; background: #0f172a; border: 1px solid rgba(168,85,247,0.45); cursor: pointer;" title="Hide text labels and key badges in the Stage Wheel HUD, showing only emojis">
-                <input type="checkbox" id="kbm-stage-hud-icon-only" ${schema.keyboardMouse?.stageHudIconOnly ? "checked" : ""} style="accent-color: #c084fc; cursor: pointer;" />
-                <span>Emojis Only</span>
-              </label>
-            ` : ""}
             <select id="select-add-control-block" class="dev-select" style="font-size: 0.72rem; font-weight: 700; padding: 4px 8px; background: rgba(56,189,248,0.15); border: 1px solid #38bdf8; color: #38bdf8; border-radius: 4px;">
               <option value="" disabled selected>+ Add Control Module...</option>
               <option value="walkSprint">+ Walk & Sprint (Movement & Speed)</option>
@@ -4111,6 +4127,7 @@ export class ControlsInspector {
               <option value="vomit">+ Projectile Vomit</option>
               <option value="laser">+ Laser Beam</option>
               <option value="facing">+ Heading / Facing Angle</option>
+              <option value="stageScroller">+ Stage Scroller (Wheel Cycling & HUD)</option>
             </select>
           </div>
         </div>
@@ -4149,6 +4166,7 @@ export class ControlsInspector {
             vomit: "🤮",
             laser: "☢️",
             facing: "🎯",
+            stageScroller: "🖱️",
           };
           const icon = typeIcons[b.type] || "🎮";
           const cardBorder = !b.enabled
@@ -4947,40 +4965,6 @@ export class ControlsInspector {
         }
       };
 
-      // Mouse Wheel Stage Cycle & Stage Wheel HUD settings (KBM)
-      const selectStageScroll = root.querySelector("#kbm-stage-scroll-cycle") as HTMLSelectElement | null;
-      if (selectStageScroll) {
-        selectStageScroll.addEventListener("change", () => {
-          schema.keyboardMouse.stageScrollCycle = selectStageScroll.value as "normal" | "inverted" | "disabled";
-          ControlsInspector.syncLiveWorkingSchema();
-          this.renderActiveView();
-        });
-      }
-      const selectHudPlacement = root.querySelector("#kbm-stage-hud-placement") as HTMLSelectElement | null;
-      if (selectHudPlacement) {
-        selectHudPlacement.addEventListener("change", () => {
-          schema.keyboardMouse.stageHudPlacement = selectHudPlacement.value as "cursor" | "screen";
-          ControlsInspector.syncLiveWorkingSchema();
-          this.renderActiveView();
-        });
-      }
-      const selectHudLayout = root.querySelector("#kbm-stage-hud-layout") as HTMLSelectElement | null;
-      if (selectHudLayout) {
-        selectHudLayout.addEventListener("change", () => {
-          schema.keyboardMouse.stageHudLayout = selectHudLayout.value as "carousel" | "fixed";
-          ControlsInspector.syncLiveWorkingSchema();
-          this.renderActiveView();
-        });
-      }
-      const chkHudIconOnly = root.querySelector("#kbm-stage-hud-icon-only") as HTMLInputElement | null;
-      if (chkHudIconOnly) {
-        chkHudIconOnly.addEventListener("change", () => {
-          schema.keyboardMouse.stageHudIconOnly = chkHudIconOnly.checked;
-          ControlsInspector.syncLiveWorkingSchema();
-          this.renderActiveView();
-        });
-      }
-
       // Add Control Block dropdown
       const selectAddBlock = root.querySelector("#select-add-control-block") as HTMLSelectElement;
       if (selectAddBlock) {
@@ -5364,6 +5348,17 @@ export class ControlsInspector {
               stickRecenterThreshold: 0.15,
               cursorPresets: DEFAULT_STICK_CURSOR_PRESETS.map((p) => ({ ...p })),
               rawVectorPresets: DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p })),
+            });
+          } else if (type === "stageScroller") {
+            rawBlocks.push({
+              type: "stageScroller",
+              id: newId,
+              name: "Stage Scroller",
+              enabled: true,
+              scrollCycleMode: "normal",
+              hudPlacement: "screen",
+              hudLayout: "fixed",
+              hudIconOnly: true,
             });
           }
           ControlsInspector.syncLiveWorkingSchema();
@@ -6503,6 +6498,52 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as FacingControlBlock;
           if (block) {
             block.mode = (e.target as HTMLSelectElement).value as any;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Stage Scroller controls
+      root.querySelectorAll(".block-stage-scroller-cycle").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as StageScrollerControlBlock | undefined;
+          if (block) {
+            block.scrollCycleMode = (e.target as HTMLSelectElement).value as "normal" | "inverted" | "disabled";
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+      root.querySelectorAll(".block-stage-scroller-placement").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as StageScrollerControlBlock | undefined;
+          if (block) {
+            block.hudPlacement = (e.target as HTMLSelectElement).value as "cursor" | "screen";
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+      root.querySelectorAll(".block-stage-scroller-layout").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const bId = (sel as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as StageScrollerControlBlock | undefined;
+          if (block) {
+            block.hudLayout = (e.target as HTMLSelectElement).value as "carousel" | "fixed";
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+      root.querySelectorAll(".block-stage-scroller-icon-only").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as StageScrollerControlBlock | undefined;
+          if (block) {
+            block.hudIconOnly = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }

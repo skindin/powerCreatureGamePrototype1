@@ -1,6 +1,6 @@
 {
-  "version": 180,
-  "lastSaved": "2026-12-16T02:19:00.447Z",
+  "version": 187,
+  "lastSaved": "2026-12-16T08:12:39.660Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2565,7 +2565,8 @@
               "mode": "toggle",
               "inputMode": "staged",
               "stageMode": "switch",
-              "stageCode": "KeyX"
+              "stageCode": null,
+              "stageIndex": 2
             },
             "swapRequiresHolding": false,
             "triggerPickupWhenEmptyHanded": true,
@@ -2577,10 +2578,11 @@
               "code": "MouseLeft",
               "requireCleanPress": false,
               "inputMode": "staged",
-              "stageCode": "KeyZ",
+              "stageCode": null,
               "stageMode": "switch",
               "stageDefault": true,
-              "stageLabel": "Throw / Shoot"
+              "stageLabel": "Throw / Shoot",
+              "stageIndex": 1
             },
             "consumeMode": "toggle",
             "pickupAndConsume": {
@@ -2588,7 +2590,8 @@
               "requireCleanPress": false,
               "inputMode": "staged",
               "stageMode": "switch",
-              "stageCode": "KeyX"
+              "stageCode": null,
+              "stageIndex": 2
             },
             "pickupAndConsumeWhenEmpty": true
           },
@@ -2602,10 +2605,11 @@
               "code": "MouseLeft",
               "requireCleanPress": false,
               "inputMode": "staged",
-              "stageCode": "KeyZ",
+              "stageCode": null,
               "stageMode": "switch",
               "stageDefault": true,
-              "stageLabel": "Throw / Shoot"
+              "stageLabel": "Throw / Shoot",
+              "stageIndex": 1
             },
             "aimTrigger": {
               "code": null,
@@ -2618,7 +2622,8 @@
               "stageCode": "Digit1",
               "stageMode": "switch",
               "stageDefault": true,
-              "stageLabel": "Throw / Shoot"
+              "stageLabel": "Throw / Shoot",
+              "stageIndex": 1
             },
             "quickTrigger": {
               "code": "MouseLeft",
@@ -2627,7 +2632,8 @@
               "stageCode": "Digit1",
               "stageMode": "switch",
               "stageDefault": true,
-              "stageLabel": "Throw / Shoot"
+              "stageLabel": "Throw / Shoot",
+              "stageIndex": 1
             },
             "cancelTrigger": {
               "code": "MouseRight",
@@ -2685,12 +2691,13 @@
               "autoFireWhenAiming": false,
               "requireCleanPress": false,
               "inputMode": "staged",
-              "stageCode": "KeyC",
+              "stageCode": null,
               "stageMode": "switch",
-              "stageLabel": "Laser"
+              "stageLabel": "Laser",
+              "stageIndex": 3
             },
             "powerLevel": {
-              "source": "mouseWheel",
+              "source": "none",
               "sensitivity": 0.05
             }
           },
@@ -2700,6 +2707,16 @@
             "name": "Aim / Heading Facing",
             "enabled": true,
             "mode": "fromMovement"
+          },
+          {
+            "type": "stageScroller",
+            "id": "block-stage-scroller",
+            "name": "Stage Scroller",
+            "enabled": true,
+            "scrollCycleMode": "normal",
+            "hudPlacement": "screen",
+            "hudLayout": "fixed",
+            "hudIconOnly": true
           }
         ]
       },
@@ -6126,7 +6143,8 @@
                   "mode": "toggle",
                   "inputMode": "staged",
                   "stageMode": "switch",
-                  "stageCode": "KeyX"
+                  "stageCode": null,
+                  "stageIndex": 2
                 },
                 "swapRequiresHolding": false,
                 "triggerPickupWhenEmptyHanded": true,
@@ -6138,10 +6156,11 @@
                   "code": "MouseLeft",
                   "requireCleanPress": false,
                   "inputMode": "staged",
-                  "stageCode": "KeyZ",
+                  "stageCode": null,
                   "stageMode": "switch",
                   "stageDefault": true,
-                  "stageLabel": "Throw / Shoot"
+                  "stageLabel": "Throw / Shoot",
+                  "stageIndex": 1
                 },
                 "consumeMode": "toggle",
                 "pickupAndConsume": {
@@ -6149,7 +6168,8 @@
                   "requireCleanPress": false,
                   "inputMode": "staged",
                   "stageMode": "switch",
-                  "stageCode": "KeyX"
+                  "stageCode": null,
+                  "stageIndex": 2
                 },
                 "pickupAndConsumeWhenEmpty": true
               },
@@ -6163,10 +6183,11 @@
                   "code": "MouseLeft",
                   "requireCleanPress": false,
                   "inputMode": "staged",
-                  "stageCode": "KeyZ",
+                  "stageCode": null,
                   "stageMode": "switch",
                   "stageDefault": true,
-                  "stageLabel": "Throw / Shoot"
+                  "stageLabel": "Throw / Shoot",
+                  "stageIndex": 1
                 },
                 "aimTrigger": {
                   "code": null,
@@ -6179,7 +6200,8 @@
                   "stageCode": "Digit1",
                   "stageMode": "switch",
                   "stageDefault": true,
-                  "stageLabel": "Throw / Shoot"
+                  "stageLabel": "Throw / Shoot",
+                  "stageIndex": 1
                 },
                 "quickTrigger": {
                   "code": "MouseLeft",
@@ -6188,7 +6210,8 @@
                   "stageCode": "Digit1",
                   "stageMode": "switch",
                   "stageDefault": true,
-                  "stageLabel": "Throw / Shoot"
+                  "stageLabel": "Throw / Shoot",
+                  "stageIndex": 1
                 },
                 "cancelTrigger": {
                   "code": "MouseRight",
@@ -6246,12 +6269,13 @@
                   "autoFireWhenAiming": false,
                   "requireCleanPress": false,
                   "inputMode": "staged",
-                  "stageCode": "KeyC",
+                  "stageCode": null,
                   "stageMode": "switch",
-                  "stageLabel": "Laser"
+                  "stageLabel": "Laser",
+                  "stageIndex": 3
                 },
                 "powerLevel": {
-                  "source": "mouseWheel",
+                  "source": "none",
                   "sensitivity": 0.05
                 }
               },
@@ -6261,6 +6285,16 @@
                 "name": "Aim / Heading Facing",
                 "enabled": true,
                 "mode": "fromMovement"
+              },
+              {
+                "type": "stageScroller",
+                "id": "block-stage-scroller",
+                "name": "Stage Scroller",
+                "enabled": true,
+                "scrollCycleMode": "normal",
+                "hudPlacement": "screen",
+                "hudLayout": "fixed",
+                "hudIconOnly": true
               }
             ]
           },
@@ -8855,7 +8889,8 @@
                 "mode": "toggle",
                 "inputMode": "staged",
                 "stageMode": "switch",
-                "stageCode": "KeyX"
+                "stageCode": null,
+                "stageIndex": 2
               },
               "swapRequiresHolding": false,
               "triggerPickupWhenEmptyHanded": true,
@@ -8867,7 +8902,7 @@
                 "code": "MouseLeft",
                 "requireCleanPress": false,
                 "inputMode": "staged",
-                "stageCode": "KeyZ",
+                "stageCode": null,
                 "stageMode": "switch",
                 "stageDefault": true,
                 "stageLabel": "Throw / Shoot",
@@ -8879,7 +8914,8 @@
                 "requireCleanPress": false,
                 "inputMode": "staged",
                 "stageMode": "switch",
-                "stageCode": "KeyX"
+                "stageCode": null,
+                "stageIndex": 2
               },
               "pickupAndConsumeWhenEmpty": true
             },
@@ -8893,7 +8929,7 @@
                 "code": "MouseLeft",
                 "requireCleanPress": false,
                 "inputMode": "staged",
-                "stageCode": "KeyZ",
+                "stageCode": null,
                 "stageMode": "switch",
                 "stageDefault": true,
                 "stageLabel": "Throw / Shoot",
@@ -8979,7 +9015,7 @@
                 "autoFireWhenAiming": false,
                 "requireCleanPress": false,
                 "inputMode": "staged",
-                "stageCode": "KeyC",
+                "stageCode": null,
                 "stageMode": "switch",
                 "stageLabel": "Laser",
                 "stageIndex": 3
@@ -8995,6 +9031,16 @@
               "name": "Aim / Heading Facing",
               "enabled": true,
               "mode": "fromMovement"
+            },
+            {
+              "type": "stageScroller",
+              "id": "block-stage-scroller",
+              "name": "Stage Scroller",
+              "enabled": true,
+              "scrollCycleMode": "normal",
+              "hudPlacement": "screen",
+              "hudLayout": "fixed",
+              "hudIconOnly": true
             }
           ]
         },
@@ -11463,6 +11509,13 @@
                 "disabledBlockTypes": [
                   "melee"
                 ]
+              },
+              {
+                "type": "stageScroller",
+                "id": "block-stage-scroller",
+                "name": "Stage Scroller",
+                "enabled": true,
+                "inheritFromPrefabId": "prefab_player"
               }
             ]
           },
@@ -13967,6 +14020,13 @@
               "disabledBlockTypes": [
                 "melee"
               ]
+            },
+            {
+              "type": "stageScroller",
+              "id": "block-stage-scroller",
+              "name": "Stage Scroller",
+              "enabled": true,
+              "inheritFromPrefabId": "prefab_player"
             }
           ]
         },
@@ -20051,6 +20111,13 @@
                   "code": "KeyR",
                   "requireCleanPress": false
                 }
+              },
+              {
+                "type": "stageScroller",
+                "id": "block-stage-scroller",
+                "name": "Stage Scroller",
+                "enabled": true,
+                "inheritFromPrefabId": "prefab_player"
               }
             ]
           },
@@ -23045,6 +23112,13 @@
                 "stageLabel": "Punch / Slam",
                 "stageIndex": 2
               }
+            },
+            {
+              "type": "stageScroller",
+              "id": "block-stage-scroller",
+              "name": "Stage Scroller",
+              "enabled": true,
+              "inheritFromPrefabId": "prefab_player"
             }
           ]
         },
@@ -25543,6 +25617,13 @@
                 "floatHeight": 1.5,
                 "floatActivationMode": "hold",
                 "frozenObjectAnchor": "player"
+              },
+              {
+                "type": "stageScroller",
+                "id": "block-stage-scroller",
+                "name": "Stage Scroller",
+                "enabled": true,
+                "inheritFromPrefabId": "prefab_player"
               }
             ]
           },
@@ -28054,6 +28135,13 @@
               "floatHeight": 1.5,
               "floatActivationMode": "hold",
               "frozenObjectAnchor": "player"
+            },
+            {
+              "type": "stageScroller",
+              "id": "block-stage-scroller",
+              "name": "Stage Scroller",
+              "enabled": true,
+              "inheritFromPrefabId": "prefab_player"
             }
           ]
         },

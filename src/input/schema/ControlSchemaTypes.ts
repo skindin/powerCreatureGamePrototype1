@@ -726,6 +726,14 @@ export interface GrappleControlBlock extends ControlBlockBase {
   rawVectorPresetId?: string;
 }
 
+export interface StageScrollerControlBlock extends ControlBlockBase {
+  type: "stageScroller";
+  scrollCycleMode?: "normal" | "inverted" | "disabled";
+  hudPlacement?: "cursor" | "screen";
+  hudLayout?: "carousel" | "fixed";
+  hudIconOnly?: boolean;
+}
+
 export type ControlBlock =
   | WalkSprintControlBlock
   | RollMovementControlBlock
@@ -743,7 +751,40 @@ export type ControlBlock =
   | ThrowControlBlock
   | ItemInteractionControlBlock
   | FacingControlBlock
-  | CursorControlBlock;
+  | CursorControlBlock
+  | StageScrollerControlBlock;
+
+export interface ResolvedStageScrollerSettings {
+  enabled: boolean;
+  scrollCycleMode: "normal" | "inverted" | "disabled";
+  hudPlacement: "cursor" | "screen";
+  hudLayout: "carousel" | "fixed";
+  hudIconOnly: boolean;
+}
+
+export function resolveStageScrollerSettings(
+  resolvedBlocks: ControlBlock[] | undefined,
+  kbmConfig?: KeyboardMouseConfig
+): ResolvedStageScrollerSettings {
+  const blk = resolvedBlocks?.find((b): b is StageScrollerControlBlock => Boolean(b && b.type === "stageScroller"));
+  if (blk) {
+    const enabled = blk.enabled !== false;
+    return {
+      enabled,
+      scrollCycleMode: enabled ? (blk.scrollCycleMode ?? "normal") : "disabled",
+      hudPlacement: blk.hudPlacement ?? "screen",
+      hudLayout: blk.hudLayout ?? "fixed",
+      hudIconOnly: blk.hudIconOnly ?? true,
+    };
+  }
+  return {
+    enabled: (kbmConfig?.stageScrollCycle ?? "normal") !== "disabled",
+    scrollCycleMode: kbmConfig?.stageScrollCycle ?? "normal",
+    hudPlacement: kbmConfig?.stageHudPlacement ?? "cursor",
+    hudLayout: kbmConfig?.stageHudLayout ?? "carousel",
+    hudIconOnly: Boolean(kbmConfig?.stageHudIconOnly),
+  };
+}
 
 export interface KeyboardMouseConfig {
   tags?: InputTagBinding[];

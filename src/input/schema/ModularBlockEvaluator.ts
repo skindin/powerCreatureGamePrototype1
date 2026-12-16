@@ -1,6 +1,7 @@
 import {
   getStanceDisabledBlockTypes,
   getSlotStageId,
+  resolveStageScrollerSettings,
   type ControlBlock,
   type ControlExecutionContext,
   type BlockInputSlot,
@@ -372,7 +373,7 @@ export class ModularBlockEvaluator {
 
     // Process Mouse Wheel stage cycling (automatically counts valid integer slots & loops)
     if (!execCtx.gamepadStates) {
-      const scrollCycleMode = execCtx.schema?.keyboardMouse?.stageScrollCycle ?? "normal";
+      const scrollCycleMode = resolveStageScrollerSettings(blocks, execCtx.schema?.keyboardMouse).scrollCycleMode;
       const rawWheelNotches = input.consumeWheelNotchDelta();
       let wheelConsumedByStageCycle = false;
       if (scrollCycleMode !== "disabled" && rawWheelNotches !== 0) {
