@@ -63,6 +63,7 @@ export interface ControlLegendItem {
   stageActive?: boolean;
   stageMode?: "switch" | "toggle" | "oneShot";
   stageLabel?: string;
+  stageGroup?: string;
   stageIndex?: number;
   stageKeyIsVirtual?: boolean;
   moveKeyCodes?: { up?: string; down?: string; left?: string; right?: string };
@@ -308,6 +309,7 @@ export function buildDynamicControlLegend(
       stageActive?: boolean;
       stageMode?: "switch" | "toggle" | "oneShot";
       stageLabel?: string;
+      stageGroup?: string;
       stageIndex?: number;
       stageKeyIsVirtual?: boolean;
       moveKeyCodes?: { up?: string; down?: string; left?: string; right?: string };
@@ -333,6 +335,7 @@ export function buildDynamicControlLegend(
             stageActive: Boolean(extra.stageActive),
             ...(extra.stageMode ? { stageMode: extra.stageMode } : {}),
             ...(extra.stageLabel ? { stageLabel: extra.stageLabel } : {}),
+            ...(extra.stageGroup ? { stageGroup: extra.stageGroup } : {}),
             ...(typeof extra.stageIndex === "number" ? { stageIndex: extra.stageIndex } : {}),
             ...(extra.stageKeyIsVirtual ? { stageKeyIsVirtual: true } : {}),
           }
@@ -352,6 +355,7 @@ export function buildDynamicControlLegend(
     let stageActive: boolean | undefined;
     let stageMode: "switch" | "toggle" | "oneShot" | undefined;
     let stageLabel: string | undefined;
+    let stageGroup: string | undefined;
     let stageIndex: number | undefined;
     let stageKeyIsVirtual: boolean | undefined;
     const stageId = getSlotStageId(slot);
@@ -359,6 +363,7 @@ export function buildDynamicControlLegend(
       const hasStageCode = Boolean(slot!.stageCode && slot!.stageCode.trim());
       const hasStageIndex = typeof slot!.stageIndex === "number" && Number.isFinite(slot!.stageIndex);
       const group = slot!.stageGroup && slot!.stageGroup.trim() ? slot!.stageGroup.trim() : "default";
+      stageGroup = group;
       stageIndex = hasStageIndex ? Math.trunc(slot!.stageIndex!) : undefined;
       stageKey = hasStageCode ? formatLegendKeyToken(slot!.stageCode!.trim()) : `#${stageIndex}`;
       stageKeyIsVirtual = !hasStageCode && hasStageIndex;
@@ -371,7 +376,7 @@ export function buildDynamicControlLegend(
       slotName,
       formatSlotKeyTokens(slot!),
       action,
-      stageKey ? { stageKey, stageActive, stageMode, stageLabel, stageIndex, stageKeyIsVirtual } : undefined
+      stageKey ? { stageKey, stageActive, stageMode, stageLabel, stageGroup, stageIndex, stageKeyIsVirtual } : undefined
     );
   };
 
@@ -715,6 +720,124 @@ export function buildDynamicControlLegend(
   }
 
   return items;
+}
+
+export interface StageScrollPreview {
+  group: string;
+  scrollUpLabel: string;
+  scrollUpIndex: number;
+  scrollUpKey?: string;
+  currentLabel: string;
+  currentIndex: number;
+  currentKey?: string;
+  scrollDownLabel: string;
+  scrollDownIndex: number;
+  scrollDownKey?: string;
+  totalStages: number;
+}
+
+/**
+ * Builds vertical scroll-wheel stage switch previews per stage group for `char`,
+ * showing what scrolling up and scrolling down will activate next alongside the current stage.
+ */
+export function buildStageScrollPreviews(
+  char: Character,
+  device: BlockDeviceChannel
+): StageScrollPreview[] {
+  if (device !== "keyboardMouse") return [];
+  const scrollCycleMode = char.controlSchema?.keyboardMouse?.stageScrollCycle ?? "normal";
+  if (scrollCycleMode === "disabled") return [];
+
+  const items = buildDynamicControlLegend(char, device);
+  const byGroup = new Map<string, Map<number, ControlLegendItem[]>>();
+
+  for (const it of items) {
+    if (typeof it.stageIndex !== "number" || !Number.isFinite(it.stageIndex)) continue;
+    const idx = Math.trunc(it.stageIndex);
+    const group = it.stageGroup && it.stageGroup.trim() ? it.stageGroup.trim() : "default";
+    let groupMap = byGroup.get(group);
+    if (!groupMap) {
+      groupMap = new Map<number, ControlLegendItem[]>();
+      byGroup.set(group, groupMap);
+    }
+    const bucket = groupMap.get(idx) || [];
+    bucket.push(it);
+    groupMap.set(idx, bucket);
+  }
+
+  const resolveBucketMeta = (bucket: ControlLegendItem[]): { label: string; key?: string } => {
+    let customLabel = "";
+    let key: string | undefined;
+    const actions: string[] = [];
+
+    for (const it of bucket) {
+      if (!customLabel && it.stageLabel && it.stageLabel.trim()) {
+        customLabel = it.stageLabel.trim();
+      }
+      if (!key && it.stageKey && !it.stageKeyIsVirtual) {
+        key = it.stageKey;
+      }
+      const act = it.action.trim();
+      if (act && !actions.some((a) => a.toLowerCase() === act.toLowerCase())) {
+        actions.push(act);
+      }
+    }
+
+    if (customLabel) {
+      return { label: customLabel, key };
+    }
+
+    // Deduplicate verbose variants (e.g. skip "Grab & Eat" when "Eat" is already present)
+    const filteredActions = actions.filter((act) => {
+      if (act === "Grab & Eat" && actions.includes("Eat")) return false;
+      return true;
+    });
+    const finalActions = filteredActions.length > 0 ? filteredActions : actions;
+    return {
+      label: finalActions.slice(0, 2).join(" / ") || "Stage",
+      key,
+    };
+  };
+
+  const previews: StageScrollPreview[] = [];
+  for (const [group, groupMap] of byGroup.entries()) {
+    const nums = Array.from(groupMap.keys()).sort((a, b) => a - b);
+    if (nums.length < 2) continue;
+
+    const curStage = char.getStage(group);
+    let curPos = nums.findIndex((n) => `#${n}` === curStage);
+    if (curPos < 0) curPos = 0;
+
+    // InputManager emits -1 on scroll up and +1 on scroll down; ModularBlockEvaluator flips sign when inverted.
+    const upStep = scrollCycleMode === "inverted" ? 1 : -1;
+    const downStep = scrollCycleMode === "inverted" ? -1 : 1;
+    const upPos = (((curPos + upStep) % nums.length) + nums.length) % nums.length;
+    const downPos = (((curPos + downStep) % nums.length) + nums.length) % nums.length;
+
+    const upIdx = nums[upPos];
+    const curIdx = nums[curPos];
+    const downIdx = nums[downPos];
+
+    const upMeta = resolveBucketMeta(groupMap.get(upIdx) || []);
+    const curMeta = resolveBucketMeta(groupMap.get(curIdx) || []);
+    const downMeta = resolveBucketMeta(groupMap.get(downIdx) || []);
+
+    previews.push({
+      group,
+      scrollUpLabel: upMeta.label,
+      scrollUpIndex: upIdx,
+      ...(upMeta.key ? { scrollUpKey: upMeta.key } : {}),
+      currentLabel: curMeta.label,
+      currentIndex: curIdx,
+      ...(curMeta.key ? { currentKey: curMeta.key } : {}),
+      scrollDownLabel: downMeta.label,
+      scrollDownIndex: downIdx,
+      ...(downMeta.key ? { scrollDownKey: downMeta.key } : {}),
+      totalStages: nums.length,
+    });
+  }
+
+  return previews;
 }
 
 /**

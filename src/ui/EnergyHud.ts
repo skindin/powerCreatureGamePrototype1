@@ -5,10 +5,20 @@ import type { HealthModule } from "../character/HealthModule.js";
 import type { BlockDeviceChannel } from "../input/schema/ControlBlockInheritance.js";
 import {
   buildDynamicControlLegend,
+  buildStageScrollPreviews,
   computeLegendSignature,
   getControlSchemaRevision,
   renderLegendItemsHtml,
 } from "../input/schema/ControlLegendBuilder.js";
+
+function escapeStageHudHtml(str: string): string {
+  return (str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 interface VisualPowerBlock {
   id: string;
@@ -904,11 +914,12 @@ export class SinglePlayerHud {
 export class EnergyHud {
   private overlay: HTMLElement | null = null;
   private miniPill: HTMLElement | null = null;
-  private slots: { slotEl: HTMLElement; hud: SinglePlayerHud; legendEl: HTMLElement }[] = [];
+  private slots: { slotEl: HTMLElement; hud: SinglePlayerHud; legendEl: HTMLElement; stageWheelEl: HTMLElement }[] = [];
   private lastLegendSignatures: string[] = ["", "", "", ""];
   private lastLegendKey: string[] = ["", "", "", ""];
   private lastLegendEvalMs: number[] = [0, 0, 0, 0];
   private lastLegendHeights: number[] = [0, 0, 0, 0];
+  private lastStageWheelSignatures: string[] = ["", "", "", ""];
   private lastMobileLegendSignature: string = "";
   private lastMobileLegendKey: string = "";
   private lastMobileLegendEvalMs: number = 0;
@@ -961,11 +972,16 @@ export class EnergyHud {
       legendEl.className = "viewport-control-legend hidden";
       legendEl.dataset.viewportIndex = i.toString();
 
+      const stageWheelEl = document.createElement("div");
+      stageWheelEl.className = "viewport-stage-wheel-hud hidden";
+      stageWheelEl.dataset.viewportIndex = i.toString();
+
       slotEl.appendChild(hud.rootEl);
       slotEl.appendChild(legendEl);
+      slotEl.appendChild(stageWheelEl);
       overlay.appendChild(slotEl);
 
-      this.slots.push({ slotEl, hud, legendEl });
+      this.slots.push({ slotEl, hud, legendEl, stageWheelEl });
     }
 
     parent.appendChild(overlay);
@@ -1112,6 +1128,89 @@ export class EnergyHud {
     return this.lastLegendHeights[slotIdx];
   }
 
+  private updateStageWheelHud(
+    slotIdx: number,
+    char: Character | null,
+    device: BlockDeviceChannel,
+    density: "single" | "split2" | "quad"
+  ): void {
+    const slot = this.slots[slotIdx];
+    if (!slot) return;
+    const wheelEl = slot.stageWheelEl;
+
+    if (!char || device !== "keyboardMouse") {
+      if (!wheelEl.classList.contains("hidden")) {
+        wheelEl.classList.add("hidden");
+      }
+      this.lastStageWheelSignatures[slotIdx] = "";
+      return;
+    }
+
+    const previews = buildStageScrollPreviews(char, device);
+    if (previews.length === 0) {
+      if (!wheelEl.classList.contains("hidden")) {
+        wheelEl.classList.add("hidden");
+      }
+      this.lastStageWheelSignatures[slotIdx] = "";
+      return;
+    }
+
+    if (wheelEl.dataset.density !== density) {
+      wheelEl.dataset.density = density;
+    }
+
+    const sig =
+      `${getControlSchemaRevision()}|${density}|` +
+      previews
+        .map(
+          (p) =>
+            `${p.group}:${p.scrollUpIndex}:${p.scrollUpLabel}:${p.scrollUpKey || ""}|${p.currentIndex}:${p.currentLabel}:${p.currentKey || ""}|${p.scrollDownIndex}:${p.scrollDownLabel}:${p.scrollDownKey || ""}`
+        )
+        .join(";");
+
+    if (sig !== this.lastStageWheelSignatures[slotIdx]) {
+      this.lastStageWheelSignatures[slotIdx] = sig;
+      const showGroupHeader = previews.length > 1;
+      const renderRow = (
+        role: "up" | "cur" | "down",
+        arrow: string,
+        label: string,
+        key?: string
+      ): string => {
+        const keyHtml = key
+          ? `<span class="stage-wheel-key">${escapeStageHudHtml(key)}</span>`
+          : "";
+        return `
+          <div class="stage-wheel-row stage-wheel-${role}">
+            <span class="stage-wheel-arrow">${arrow}</span>
+            <span class="stage-wheel-label">${escapeStageHudHtml(label)}</span>
+            ${keyHtml}
+          </div>
+        `;
+      };
+
+      wheelEl.innerHTML = previews
+        .map((p) => {
+          const groupTitle = showGroupHeader
+            ? `<div class="stage-wheel-group-title">${escapeStageHudHtml(p.group)}</div>`
+            : "";
+          return `
+            <div class="stage-wheel-stack">
+              ${groupTitle}
+              ${renderRow("up", "▲", p.scrollUpLabel, p.scrollUpKey)}
+              ${renderRow("cur", "●", p.currentLabel, p.currentKey)}
+              ${renderRow("down", "▼", p.scrollDownLabel, p.scrollDownKey)}
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    if (wheelEl.classList.contains("hidden")) {
+      wheelEl.classList.remove("hidden");
+    }
+  }
+
   public syncMobileLegend(char: Character | null, device: BlockDeviceChannel, nowMs: number = performance.now()): void {
     const listEl = document.getElementById("mobile-dynamic-controls-list");
     if (!listEl) return;
@@ -1231,6 +1330,7 @@ export class EnergyHud {
       this.applyStyleIfChanged(s0.slotEl.style, "height", "100%");
 
       const legendH = this.updateViewportLegend(0, legendChar, legendDevice, "single", now, overlayResized);
+      this.updateStageWheelHud(0, legendChar, legendDevice, "single");
       this.syncMobileLegend(legendChar, legendDevice, now);
 
       if (this.isCollapsed || !joinedChar) {
@@ -1253,8 +1353,12 @@ export class EnergyHud {
         if (!this.slots[i].legendEl.classList.contains("hidden")) {
           this.slots[i].legendEl.classList.add("hidden");
         }
+        if (!this.slots[i].stageWheelEl.classList.contains("hidden")) {
+          this.slots[i].stageWheelEl.classList.add("hidden");
+        }
         this.lastLegendSignatures[i] = "";
         this.lastLegendKey[i] = "";
+        this.lastStageWheelSignatures[i] = "";
         this.slots[i].hud.reset();
       }
     } else if (activePlayerEntries.length === 2) {
@@ -1277,6 +1381,7 @@ export class EnergyHud {
         this.applyStyleIfChanged(s.slotEl.style, "left", i === 0 ? "0px" : "50%");
 
         const legendH = this.updateViewportLegend(i, pe.character, dev, "split2", now, overlayResized);
+        this.updateStageWheelHud(i, pe.character, dev, "split2");
 
         if (this.isCollapsed) {
           this.applyStyleIfChanged(s.hud.rootEl.style, "display", "none");
@@ -1300,8 +1405,12 @@ export class EnergyHud {
         if (!this.slots[i].legendEl.classList.contains("hidden")) {
           this.slots[i].legendEl.classList.add("hidden");
         }
+        if (!this.slots[i].stageWheelEl.classList.contains("hidden")) {
+          this.slots[i].stageWheelEl.classList.add("hidden");
+        }
         this.lastLegendSignatures[i] = "";
         this.lastLegendKey[i] = "";
+        this.lastStageWheelSignatures[i] = "";
         this.slots[i].hud.reset();
       }
     } else {
@@ -1332,6 +1441,7 @@ export class EnergyHud {
           this.applyStyleIfChanged(s.slotEl.style, "height", "50%");
 
           const legendH = this.updateViewportLegend(i, pe.character, dev, "quad", now, overlayResized);
+          this.updateStageWheelHud(i, pe.character, dev, "quad");
 
           if (this.isCollapsed) {
             this.applyStyleIfChanged(s.hud.rootEl.style, "display", "none");
@@ -1348,8 +1458,12 @@ export class EnergyHud {
           if (!s.legendEl.classList.contains("hidden")) {
             s.legendEl.classList.add("hidden");
           }
+          if (!s.stageWheelEl.classList.contains("hidden")) {
+            s.stageWheelEl.classList.add("hidden");
+          }
           this.lastLegendSignatures[i] = "";
           this.lastLegendKey[i] = "";
+          this.lastStageWheelSignatures[i] = "";
           s.hud.reset();
         }
       }
