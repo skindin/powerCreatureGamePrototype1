@@ -114,18 +114,16 @@ export class ExperimentalMouseStickMode {
     const normalized = Boolean(active);
     if (normalized === this.isAimMode) return;
     if (normalized) {
-      // Preserve the current movement direction, reset live cursor to (0, 0), and keep last valid aimStick
       this.recordMoveStickIfValid();
-      this.cursorStick.x = 0;
-      this.cursorStick.y = 0;
+      this.aimStick.x = this.cursorStick.x;
+      this.aimStick.y = this.cursorStick.y;
+      this.hasCustomAimStick = true;
       this.isAimMode = true;
     } else {
-      // Reset live cursor & moveStick to (0, 0), while keeping both lastValidMoveVector and aimStick preserved
-      this.cursorStick.x = 0;
-      this.cursorStick.y = 0;
-      this.moveStick.x = 0;
-      this.moveStick.y = 0;
+      this.moveStick.x = this.cursorStick.x;
+      this.moveStick.y = this.cursorStick.y;
       this.isAimMode = false;
+      this.recordMoveStickIfValid();
     }
   }
 
@@ -148,22 +146,17 @@ export class ExperimentalMouseStickMode {
       this.cursorStick.x /= mag;
       this.cursorStick.y /= mag;
     }
-    const clampedMag = Math.min(1.0, mag);
     if (this.isAimMode) {
-      if (clampedMag > this.deadzone) {
-        this.aimStick.x = this.cursorStick.x;
-        this.aimStick.y = this.cursorStick.y;
-        this.hasCustomAimStick = true;
-      }
+      this.aimStick.x = this.cursorStick.x;
+      this.aimStick.y = this.cursorStick.y;
+      this.hasCustomAimStick = true;
     } else {
       this.moveStick.x = this.cursorStick.x;
       this.moveStick.y = this.cursorStick.y;
-      if (clampedMag > this.deadzone) {
-        this.recordMoveStickIfValid();
-        if (!this.hasCustomAimStick) {
-          this.aimStick.x = this.cursorStick.x;
-          this.aimStick.y = this.cursorStick.y;
-        }
+      this.recordMoveStickIfValid();
+      if (!this.hasCustomAimStick) {
+        this.aimStick.x = this.cursorStick.x;
+        this.aimStick.y = this.cursorStick.y;
       }
     }
   }
