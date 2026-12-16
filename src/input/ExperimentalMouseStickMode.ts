@@ -13,6 +13,7 @@ export class ExperimentalMouseStickMode {
   public deadzone: number = 0.06;
 
   public moveStick: { x: number; y: number } = { x: 0, y: 0 };
+  public lockedMoveStick: { x: number; y: number } = { x: 0, y: 0 };
   public aimStick: { x: number; y: number } = { x: 0, y: 0 };
   public isAimMode: boolean = false;
   public isWalkHeld: boolean = false;
@@ -73,6 +74,8 @@ export class ExperimentalMouseStickMode {
     this.enabled = normalized;
     this.moveStick.x = 0;
     this.moveStick.y = 0;
+    this.lockedMoveStick.x = 0;
+    this.lockedMoveStick.y = 0;
     this.aimStick.x = 0;
     this.aimStick.y = 0;
     this.isAimMode = false;
@@ -94,9 +97,21 @@ export class ExperimentalMouseStickMode {
     const normalized = Boolean(active);
     if (normalized === this.isAimMode) return;
     this.isAimMode = normalized;
-    // Reset aimStick on both entering and exiting aim mode; never modify moveStick.
-    this.aimStick.x = 0;
-    this.aimStick.y = 0;
+    if (normalized) {
+      // Preserve the most recent movement vector while aiming in a different direction
+      this.lockedMoveStick.x = this.moveStick.x;
+      this.lockedMoveStick.y = this.moveStick.y;
+      this.aimStick.x = 0;
+      this.aimStick.y = 0;
+    } else {
+      // Returning to movement control resets both sticks back to center
+      this.aimStick.x = 0;
+      this.aimStick.y = 0;
+      this.moveStick.x = 0;
+      this.moveStick.y = 0;
+      this.lockedMoveStick.x = 0;
+      this.lockedMoveStick.y = 0;
+    }
   }
 
   public getCircleRadiusWorld(vp?: { width: number; height: number; scale: number } | null): number {
@@ -125,14 +140,15 @@ export class ExperimentalMouseStickMode {
     if (!this.enabled || !isForwardHeld) {
       return { x: 0, y: 0 };
     }
-    const mag = Math.hypot(this.moveStick.x, this.moveStick.y);
+    const src = this.isAimMode ? this.lockedMoveStick : this.moveStick;
+    const mag = Math.hypot(src.x, src.y);
     if (mag <= this.deadzone) {
       return { x: 0, y: 0 };
     }
     const rescaled = Math.max(0, Math.min(1, (mag - this.deadzone) / (1 - this.deadzone)));
     return {
-      x: (this.moveStick.x / mag) * rescaled,
-      y: (this.moveStick.y / mag) * rescaled,
+      x: (src.x / mag) * rescaled,
+      y: (src.y / mag) * rescaled,
     };
   }
 

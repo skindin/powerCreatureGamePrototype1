@@ -1293,17 +1293,18 @@ export class TrajectoryRenderer {
 
     ctx.beginPath();
     ctx.arc(centerX, centerY, radiusPx, 0, Math.PI * 2);
+    ctx.setLineDash([2, 6]);
+    ctx.lineCap = "round";
+    ctx.lineWidth = 1.3;
     if (state.isAimMode) {
-      ctx.strokeStyle = "rgba(245, 158, 11, 0.7)";
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = "rgba(245, 158, 11, 0.42)";
     } else if (state.isWalkHeld) {
-      ctx.strokeStyle = "rgba(52, 211, 153, 0.6)";
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = "rgba(52, 211, 153, 0.34)";
     } else {
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.24)";
     }
     ctx.stroke();
+    ctx.setLineDash([]);
 
     // Pointer-lock prompt pill below circle when unlocked
     if (!state.isPointerLocked) {
