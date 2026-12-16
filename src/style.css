@@ -6377,9 +6377,7 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   position: absolute;
   box-sizing: border-box;
   padding: 14px;
-  background: rgba(10, 10, 20, 0.84);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(10, 10, 20, 0.90);
   display: flex;
   flex-direction: column;
   align-items: center;

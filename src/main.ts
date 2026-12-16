@@ -574,7 +574,7 @@ async function bootstrap(): Promise<void> {
     updateJoinBanner();
     const didSelectEntity = autoSelectMostRecentPlayerIfUnpinned();
     if (!didSelectEntity) {
-      devPanel.updateSelectorOptions();
+      devPanel.scheduleUiRefresh();
     }
   };
 

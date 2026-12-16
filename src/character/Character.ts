@@ -1483,7 +1483,7 @@ export class Character extends GameObject {
               this.resetTransientControlState();
               const prefab = prefabManager.get(chosenPrefabId);
               if (prefab && prefab.archetype instanceof Character) {
-                const config = serializeCharacter(prefab.archetype);
+                const config = serializeCharacter(prefab.archetype, { skipControlSchema: true });
                 applyCharacterConfig(this, config);
                 this.prefabId = chosenPrefabId;
                 const schemaToApply = prefab.controlSchema || prefab.archetype.controlSchema;

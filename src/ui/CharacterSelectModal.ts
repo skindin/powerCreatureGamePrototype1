@@ -103,6 +103,7 @@ interface ActiveSelectModal {
   lastGamepadNavY: number;
   nextNavRepeatAt: number;
   lastRect: PlayerViewportRect | null;
+  lastRectSyncAt: number;
   isGridLayout: boolean;
 }
 
@@ -284,6 +285,7 @@ export class CharacterSelectModal {
       lastGamepadNavY: initNav.dy,
       nextNavRepeatAt: initNav.dx !== 0 || initNav.dy !== 0 ? openedAt + 360 : 0,
       lastRect: null,
+      lastRectSyncAt: openedAt,
       isGridLayout: false,
     };
 
@@ -435,7 +437,10 @@ export class CharacterSelectModal {
         const now = performance.now();
 
         for (const [pid, modal] of Array.from(this.activeModals.entries())) {
-          this.syncModalRect(modal);
+          if (now - modal.lastRectSyncAt >= 250) {
+            modal.lastRectSyncAt = now;
+            this.syncModalRect(modal);
+          }
 
           if (modal.targetGamepadIndex === null) continue;
           const gp = this.readGamepadForSlot(modal.targetGamepadIndex);
@@ -508,6 +513,7 @@ export class CharacterSelectModal {
   private confirmChoice(playerId: string, prefabId: string, confirmKey: string | null = null): void {
     const modal = this.activeModals.get(playerId);
     if (!modal) return;
+    const t0 = performance.now();
     const targetGamepadIndex = modal.targetGamepadIndex;
     const cb = modal.options.onSelect;
     this.close(playerId);
@@ -518,8 +524,19 @@ export class CharacterSelectModal {
         })
       );
     }
+    let cbMs = 0;
     if (cb) {
+      const tCbStart = performance.now();
       cb(prefabId);
+      cbMs = performance.now() - tCbStart;
+    }
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        const paintMs = performance.now() - t0;
+        if (cbMs > 50 || paintMs > 80) {
+          console.warn(`[CharacterSelect] Slow close: cb=${cbMs.toFixed(1)}ms, nextPaint=${paintMs.toFixed(1)}ms`);
+        }
+      });
     }
   }
 

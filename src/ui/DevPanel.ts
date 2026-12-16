@@ -355,9 +355,32 @@ export class DevPanel {
 
   public hasManualSelection: boolean = false;
   private pendingUiRefresh: boolean = false;
+  private deferredRefreshRafId: number | null = null;
+  private deferredRefreshTimerId: ReturnType<typeof setTimeout> | null = null;
 
   private isPanelCollapsed(): boolean {
     return Boolean(this.container && (this.container.classList.contains("collapsed") || this.container.classList.contains("hidden")));
+  }
+
+  public scheduleUiRefresh(): void {
+    if (this.isPanelCollapsed()) {
+      this.pendingUiRefresh = true;
+      return;
+    }
+    if (this.deferredRefreshRafId !== null || this.deferredRefreshTimerId !== null) {
+      return;
+    }
+    this.deferredRefreshRafId = requestAnimationFrame(() => {
+      this.deferredRefreshRafId = null;
+      this.deferredRefreshTimerId = setTimeout(() => {
+        this.deferredRefreshTimerId = null;
+        if (!this.isPanelCollapsed()) {
+          this.updateSelectorOptions();
+        } else {
+          this.pendingUiRefresh = true;
+        }
+      }, 0);
+    });
   }
 
   public flushPendingUiRefresh(): void {
@@ -372,8 +395,12 @@ export class DevPanel {
       this.hasManualSelection = true;
     }
     this.selectedEntity = entity;
-    this.updateSelectorOptions();
     this.onSelectionChange?.(entity);
+    if (isManual) {
+      this.updateSelectorOptions();
+    } else {
+      this.scheduleUiRefresh();
+    }
   }
 
   public setOnlineMode(isOnline: boolean): void {

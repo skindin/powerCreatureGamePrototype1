@@ -576,7 +576,7 @@ export class PlayerManager {
 
     char.resetTransientControlState();
     if (targetPrefab && targetPrefab.archetype instanceof Character) {
-      const config = serializeCharacter(targetPrefab.archetype);
+      const config = serializeCharacter(targetPrefab.archetype, { skipControlSchema: true });
       applyCharacterConfig(char, config);
     }
 
@@ -634,7 +634,6 @@ export class PlayerManager {
     this.syncLocalPlayerSlots();
     this.onPlayersChanged?.();
     this.onPlayerJoined?.(entry);
-    this.onPlayerPrefabChanged?.(entry, prefabId);
 
     return char;
   }
@@ -1811,10 +1810,10 @@ export class PlayerManager {
           relObj ? { x: relObj.position.x, y: relObj.position.y, z: relObj.position.z } : undefined,
           relObj
             ? {
-                vx: relObj.velocity.x,
-                vy: relObj.velocity.y,
-                vz: relObj.hasVerticalVelocity ? relObj.verticalVelocity : 0,
-              }
+              vx: relObj.velocity.x,
+              vy: relObj.velocity.y,
+              vz: relObj.hasVerticalVelocity ? relObj.verticalVelocity : 0,
+            }
             : undefined,
           extractRollLaunchState(relObj)
         );
@@ -1833,10 +1832,10 @@ export class PlayerManager {
           relObj ? { x: relObj.position.x, y: relObj.position.y, z: relObj.position.z } : undefined,
           relObj
             ? {
-                vx: relObj.velocity.x,
-                vy: relObj.velocity.y,
-                vz: relObj.hasVerticalVelocity ? relObj.verticalVelocity : 0,
-              }
+              vx: relObj.velocity.x,
+              vy: relObj.velocity.y,
+              vz: relObj.hasVerticalVelocity ? relObj.verticalVelocity : 0,
+            }
             : undefined,
           extractRollLaunchState(relObj)
         );
@@ -1858,10 +1857,10 @@ export class PlayerManager {
           sh.charge,
           shovedObj
             ? {
-                vx: shovedObj.velocity.x,
-                vy: shovedObj.velocity.y,
-                vz: shovedObj.hasVerticalVelocity ? shovedObj.verticalVelocity : 0,
-              }
+              vx: shovedObj.velocity.x,
+              vy: shovedObj.velocity.y,
+              vz: shovedObj.hasVerticalVelocity ? shovedObj.verticalVelocity : 0,
+            }
             : undefined,
           shovedObj
             ? { x: shovedObj.position.x, y: shovedObj.position.y, z: shovedObj.position.z }

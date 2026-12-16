@@ -571,14 +571,20 @@ function stripInheritedControlSchemaBlocks(schema: ControlSchema): ControlSchema
  * Always serializes unscaled starting-scale base values when EnergyGrowthModule is active
  * so saving mid-game never bakes temporary runtime growth/shrinkage into saved configs.
  */
-export function serializeCharacter(char: Character): SerializedCharacterConfig {
+export function serializeCharacter(
+  char: Character,
+  options?: { skipControlSchema?: boolean }
+): SerializedCharacterConfig {
   if (char.energyGrowthModule && char.energyGrowthModule.enabled) {
-    return char.energyGrowthModule.withUnscaledBaseValues(char, () => serializeCharacterCore(char));
+    return char.energyGrowthModule.withUnscaledBaseValues(char, () => serializeCharacterCore(char, options));
   }
-  return serializeCharacterCore(char);
+  return serializeCharacterCore(char, options);
 }
 
-function serializeCharacterCore(char: Character): SerializedCharacterConfig {
+function serializeCharacterCore(
+  char: Character,
+  options?: { skipControlSchema?: boolean }
+): SerializedCharacterConfig {
   const result: SerializedCharacterConfig = {
     id: char.id,
     name: char.name,
@@ -588,7 +594,7 @@ function serializeCharacterCore(char: Character): SerializedCharacterConfig {
     colliderRadius: char.colliderModule ? char.colliderModule.radiusProp.get(char.properties) : char.colliderRadius,
   };
 
-  if (char.controlSchema) {
+  if (!options?.skipControlSchema && char.controlSchema) {
     result.controlSchema = stripInheritedControlSchemaBlocks(char.controlSchema);
   }
 
