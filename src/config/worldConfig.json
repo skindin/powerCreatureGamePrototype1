@@ -1,6 +1,6 @@
 {
-  "version": 207,
-  "lastSaved": "2026-12-16T13:54:31.455Z",
+  "version": 212,
+  "lastSaved": "2026-12-16T14:19:56.176Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2717,7 +2717,8 @@
             "scrollCycleMode": "normal",
             "hudPlacement": "screen",
             "hudLayout": "fixed",
-            "hudIconOnly": true
+            "hudIconOnly": true,
+            "notchesPerStage": 1
           }
         ]
       },
@@ -6296,7 +6297,8 @@
                 "scrollCycleMode": "normal",
                 "hudPlacement": "screen",
                 "hudLayout": "fixed",
-                "hudIconOnly": true
+                "hudIconOnly": true,
+                "notchesPerStage": 1
               }
             ]
           },
@@ -9043,7 +9045,8 @@
               "scrollCycleMode": "normal",
               "hudPlacement": "screen",
               "hudLayout": "fixed",
-              "hudIconOnly": true
+              "hudIconOnly": true,
+              "notchesPerStage": 1
             }
           ]
         },
@@ -25737,13 +25740,6 @@
                 "inheritFromPrefabId": "prefab_player"
               },
               {
-                "type": "laser",
-                "id": "block-laser-gp",
-                "name": "Laser Beam",
-                "enabled": true,
-                "inheritFromPrefabId": "prefab_player"
-              },
-              {
                 "type": "facing",
                 "id": "block-facing-gp",
                 "name": "Aim / Heading Facing",
@@ -25782,7 +25778,7 @@
                 "aimInputModeOverride": "cursor",
                 "objectAimModeOverride": "inherit",
                 "cursorPresetId": "cursor_precision",
-                "frozenObjectAnchor": "inherit"
+                "frozenObjectAnchor": "player"
               }
             ],
             "hasCursorBlockMigrated": true
@@ -28255,13 +28251,6 @@
               "inheritFromPrefabId": "prefab_player"
             },
             {
-              "type": "laser",
-              "id": "block-laser-gp",
-              "name": "Laser Beam",
-              "enabled": true,
-              "inheritFromPrefabId": "prefab_player"
-            },
-            {
               "type": "facing",
               "id": "block-facing-gp",
               "name": "Aim / Heading Facing",
@@ -28300,7 +28289,7 @@
               "aimInputModeOverride": "cursor",
               "objectAimModeOverride": "inherit",
               "cursorPresetId": "cursor_precision",
-              "frozenObjectAnchor": "inherit"
+              "frozenObjectAnchor": "player"
             }
           ],
           "hasCursorBlockMigrated": true
