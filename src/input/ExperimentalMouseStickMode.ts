@@ -114,18 +114,18 @@ export class ExperimentalMouseStickMode {
     const normalized = Boolean(active);
     if (normalized === this.isAimMode) return;
     if (normalized) {
-      // Preserve the current movement direction, and start aiming from the cursor's current position
+      // Preserve the current movement direction, reset live cursor to (0, 0), and keep last valid aimStick
       this.recordMoveStickIfValid();
-      this.aimStick.x = this.cursorStick.x;
-      this.aimStick.y = this.cursorStick.y;
-      this.hasCustomAimStick = true;
+      this.cursorStick.x = 0;
+      this.cursorStick.y = 0;
       this.isAimMode = true;
     } else {
-      // Preserve aimStick untouched! Return movement control to the cursor's current position.
-      this.moveStick.x = this.cursorStick.x;
-      this.moveStick.y = this.cursorStick.y;
+      // Reset live cursor & moveStick to (0, 0), while keeping both lastValidMoveVector and aimStick preserved
+      this.cursorStick.x = 0;
+      this.cursorStick.y = 0;
+      this.moveStick.x = 0;
+      this.moveStick.y = 0;
       this.isAimMode = false;
-      this.recordMoveStickIfValid();
     }
   }
 
@@ -148,17 +148,22 @@ export class ExperimentalMouseStickMode {
       this.cursorStick.x /= mag;
       this.cursorStick.y /= mag;
     }
+    const clampedMag = Math.min(1.0, mag);
     if (this.isAimMode) {
-      this.aimStick.x = this.cursorStick.x;
-      this.aimStick.y = this.cursorStick.y;
-      this.hasCustomAimStick = true;
+      if (clampedMag > this.deadzone) {
+        this.aimStick.x = this.cursorStick.x;
+        this.aimStick.y = this.cursorStick.y;
+        this.hasCustomAimStick = true;
+      }
     } else {
       this.moveStick.x = this.cursorStick.x;
       this.moveStick.y = this.cursorStick.y;
-      this.recordMoveStickIfValid();
-      if (!this.hasCustomAimStick) {
-        this.aimStick.x = this.cursorStick.x;
-        this.aimStick.y = this.cursorStick.y;
+      if (clampedMag > this.deadzone) {
+        this.recordMoveStickIfValid();
+        if (!this.hasCustomAimStick) {
+          this.aimStick.x = this.cursorStick.x;
+          this.aimStick.y = this.cursorStick.y;
+        }
       }
     }
   }

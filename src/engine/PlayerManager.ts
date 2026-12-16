@@ -2803,8 +2803,10 @@ export class PlayerManager {
 
         const cursorRadiusWorld = experimentalMouseStickMode.getCircleRadiusWorld(this.inputManager.keyboardViewport);
         const cursorStick = experimentalMouseStickMode.getCursorStick();
+        const activeAimStick = experimentalMouseStickMode.getActiveAimStick();
         const mouseCursorX = char.position.x + cursorStick.x * cursorRadiusWorld;
         const mouseCursorY = char.position.y + cursorStick.y * cursorRadiusWorld;
+        const hasSeparateAimCursor = Math.hypot(activeAimStick.x - cursorStick.x, activeAimStick.y - cursorStick.y) > 0.001;
 
         activeAimCursors.push({
           x: aimPos.x,
@@ -2819,7 +2821,7 @@ export class PlayerManager {
                 circleRadiusWorld: cursorRadiusWorld,
                 cursorWorldX: mouseCursorX,
                 cursorWorldY: mouseCursorY,
-                hasSeparateAimCursor: !experimentalMouseStickMode.isAimMode && experimentalMouseStickMode.hasCustomAimStick,
+                hasSeparateAimCursor,
                 isAimMode: experimentalMouseStickMode.isAimMode,
                 isWalkHeld: experimentalMouseStickMode.isWalkHeld,
                 isPointerLocked: Boolean(this.inputManager.isPointerLocked || this.inputManager.experimentalMouseStickActive),
@@ -2946,6 +2948,7 @@ export class PlayerManager {
       this.inputManager.actualMousePos.y = aimY;
       this.inputManager.mousePos.x = aimX;
       this.inputManager.mousePos.y = aimY;
+      const hasSeparateAimCursor = Math.hypot(activeStick.x - cursorStick.x, activeStick.y - cursorStick.y) > 0.001;
       activeAimCursors.push({
         x: aimX,
         y: aimY,
@@ -2958,7 +2961,7 @@ export class PlayerManager {
           circleRadiusWorld: radiusWorld,
           cursorWorldX: mouseCursorX,
           cursorWorldY: mouseCursorY,
-          hasSeparateAimCursor: !experimentalMouseStickMode.isAimMode && experimentalMouseStickMode.hasCustomAimStick,
+          hasSeparateAimCursor,
           isAimMode: experimentalMouseStickMode.isAimMode,
           isWalkHeld: experimentalMouseStickMode.isWalkHeld,
           isPointerLocked: Boolean(this.inputManager.isPointerLocked || this.inputManager.experimentalMouseStickActive),

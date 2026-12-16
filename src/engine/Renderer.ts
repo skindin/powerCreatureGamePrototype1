@@ -1376,7 +1376,8 @@ export class Renderer {
           if (cursor.mouseStickVisual?.hasSeparateAimCursor) {
             const moveCursorX = cursor.mouseStickVisual.cursorWorldX * ppu;
             const moveCursorY = cursor.mouseStickVisual.cursorWorldY * ppu;
-            this.trajectoryRenderer.drawAimReticle(moveCursorX, moveCursorY, cursor.color, false, "cursor");
+            const liveCursorColor = cursor.mouseStickVisual.isAimMode ? "#f59e0b" : cursor.color;
+            this.trajectoryRenderer.drawAimReticle(moveCursorX, moveCursorY, liveCursorColor, false, "cursor");
           }
 
           if (cursor.boostVisual) {
