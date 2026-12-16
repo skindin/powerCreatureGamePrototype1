@@ -1280,9 +1280,8 @@ export class TrajectoryRenderer {
 
   /**
    * Draws the faint dotted boundary circle around the character sprite with:
-   * - Move cursor (connector line + dot, updated while LMB held without RMB)
-   * - Aim cursor (amber mini-crosshair reticle, updated while RMB held)
-   * - Always-active raw cursor (hollow ring always moved by raw mouse deltas)
+   * - Move cursor (tether line from sprite + dot, controlled by raw mouse by default)
+   * - Aim cursor (floating amber diamond crosshair, controlled by raw mouse while holding RMB)
    */
   public drawMouseStickOverlay(
     centerX: number,
@@ -1296,7 +1295,6 @@ export class TrajectoryRenderer {
     ctx.save();
 
     const isAimSteer = state.isAimMode;
-    const isMoveSteer = !state.isAimMode && state.isWalkHeld;
 
     // Faint dotted 4-unit boundary circle
     ctx.beginPath();
@@ -1306,10 +1304,10 @@ export class TrajectoryRenderer {
     ctx.lineWidth = 1.3;
     if (isAimSteer) {
       ctx.strokeStyle = "rgba(245, 158, 11, 0.42)";
-    } else if (isMoveSteer) {
+    } else if (state.isWalkHeld) {
       ctx.strokeStyle = "rgba(52, 211, 153, 0.42)";
     } else {
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.24)";
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.30)";
     }
     ctx.stroke();
     ctx.setLineDash([]);
@@ -1318,12 +1316,10 @@ export class TrajectoryRenderer {
     const my = centerY + state.moveY * radiusPx;
     const ax = centerX + state.aimX * radiusPx;
     const ay = centerY + state.aimY * radiusPx;
-    const cx = centerX + state.activeX * radiusPx;
-    const cy = centerY + state.activeY * radiusPx;
 
     const drawMoveCursor = (active: boolean) => {
       ctx.save();
-      ctx.globalAlpha = active ? 1.0 : (state.isWalkHeld ? 0.58 : 0.42);
+      ctx.globalAlpha = active ? 1.0 : (state.isWalkHeld ? 0.55 : 0.38);
 
       // Tether line from sprite center to Move cursor
       ctx.beginPath();
@@ -1338,9 +1334,20 @@ export class TrajectoryRenderer {
       }
       ctx.stroke();
 
+      // Highlight halo around active Move cursor
+      if (active) {
+        ctx.beginPath();
+        ctx.arc(mx, my, 9.5, 0, Math.PI * 2);
+        ctx.strokeStyle = moveColor;
+        ctx.lineWidth = 1.5;
+        ctx.globalAlpha = 0.55;
+        ctx.stroke();
+        ctx.globalAlpha = 1.0;
+      }
+
       // Move cursor dot
       ctx.beginPath();
-      ctx.arc(mx, my, active ? 5.5 : 4.5, 0, Math.PI * 2);
+      ctx.arc(mx, my, active ? 6.0 : 4.5, 0, Math.PI * 2);
       ctx.fillStyle = moveColor;
       ctx.fill();
       ctx.strokeStyle = "#0f172a";
@@ -1351,14 +1358,23 @@ export class TrajectoryRenderer {
 
     const drawAimCursor = (active: boolean) => {
       ctx.save();
-      ctx.globalAlpha = active ? 1.0 : 0.42;
+      ctx.globalAlpha = active ? 1.0 : 0.38;
       if (active) {
         ctx.shadowColor = aimColor;
         ctx.shadowBlur = 8;
+
+        // Highlight halo around active Aim cursor
+        ctx.beginPath();
+        ctx.arc(ax, ay, 10, 0, Math.PI * 2);
+        ctx.strokeStyle = aimColor;
+        ctx.lineWidth = 1.5;
+        ctx.globalAlpha = 0.55;
+        ctx.stroke();
+        ctx.globalAlpha = 1.0;
       }
 
       // Floating amber diamond + 4 tiny crosshair ticks (distinct from Move cursor)
-      const r = active ? 5.5 : 4.5;
+      const r = active ? 5.8 : 4.5;
       ctx.beginPath();
       ctx.moveTo(ax, ay - r);
       ctx.lineTo(ax + r, ay);
@@ -1380,50 +1396,19 @@ export class TrajectoryRenderer {
       ctx.moveTo(ax, ay - tickOut); ctx.lineTo(ax, ay - tickIn);
       ctx.moveTo(ax, ay + tickIn); ctx.lineTo(ax, ay + tickOut);
       ctx.strokeStyle = aimColor;
-      ctx.lineWidth = active ? 1.6 : 1.2;
+      ctx.lineWidth = active ? 1.7 : 1.2;
       ctx.lineCap = "round";
       ctx.stroke();
       ctx.restore();
     };
 
-    // Draw inactive saved cursor first, then active synced cursor
+    // Draw inactive cursor first, then active cursor on top
     if (isAimSteer) {
       drawMoveCursor(false);
       drawAimCursor(true);
-    } else if (isMoveSteer) {
-      drawAimCursor(false);
-      drawMoveCursor(true);
     } else {
       drawAimCursor(false);
-      drawMoveCursor(false);
-    }
-
-    // Always-active raw-mouse cursor drawn on top
-    {
-      const activeRingR = (isAimSteer || isMoveSteer) ? 7.2 : 5.5;
-      const ringColor = isAimSteer ? aimColor : isMoveSteer ? moveColor : "#f8fafc";
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(cx, cy, activeRingR, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(15, 23, 42, 0.85)";
-      ctx.lineWidth = 3.2;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(cx, cy, activeRingR, 0, Math.PI * 2);
-      ctx.strokeStyle = ringColor;
-      ctx.lineWidth = 1.8;
-      ctx.shadowColor = ringColor;
-      ctx.shadowBlur = (isAimSteer || isMoveSteer) ? 8 : 4;
-      ctx.stroke();
-
-      if (!isAimSteer && !isMoveSteer) {
-        ctx.beginPath();
-        ctx.arc(cx, cy, 1.6, 0, Math.PI * 2);
-        ctx.fillStyle = "#f8fafc";
-        ctx.fill();
-      }
-      ctx.restore();
+      drawMoveCursor(true);
     }
 
     // Pointer-lock prompt pill below circle when unlocked

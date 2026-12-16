@@ -2842,8 +2842,6 @@ export class PlayerManager {
           mouseStickVisual: experimentalMouseStickMode.enabled
             ? {
                 ringRadiusWorld: experimentalMouseStickMode.ringRadiusWorld,
-                activeX: experimentalMouseStickMode.activeCursor.x,
-                activeY: experimentalMouseStickMode.activeCursor.y,
                 moveX: experimentalMouseStickMode.moveStick.x,
                 moveY: experimentalMouseStickMode.moveStick.y,
                 aimX: experimentalMouseStickMode.aimStick.x,
@@ -2981,8 +2979,6 @@ export class PlayerManager {
         aimMode: "cursor",
         mouseStickVisual: {
           ringRadiusWorld: experimentalMouseStickMode.ringRadiusWorld,
-          activeX: experimentalMouseStickMode.activeCursor.x,
-          activeY: experimentalMouseStickMode.activeCursor.y,
           moveX: experimentalMouseStickMode.moveStick.x,
           moveY: experimentalMouseStickMode.moveStick.y,
           aimX: experimentalMouseStickMode.aimStick.x,

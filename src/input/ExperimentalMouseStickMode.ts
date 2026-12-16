@@ -13,7 +13,6 @@ export class ExperimentalMouseStickMode {
   public aimProjectionWorld: number = 6.0;
   public deadzone: number = 0.06;
 
-  public activeCursor: { x: number; y: number } = { x: 0.65, y: 0 };
   public moveStick: { x: number; y: number } = { x: 0.65, y: 0 };
   public lastValidMoveVector: { x: number; y: number } = { x: 1, y: 0 };
   public hasLastValidMoveVector: boolean = true;
@@ -76,8 +75,6 @@ export class ExperimentalMouseStickMode {
     const normalized = Boolean(next);
     if (this.enabled === normalized) return;
     this.enabled = normalized;
-    this.activeCursor.x = 0.65;
-    this.activeCursor.y = 0;
     this.moveStick.x = 0.65;
     this.moveStick.y = 0;
     this.lastValidMoveVector.x = 1;
@@ -102,49 +99,16 @@ export class ExperimentalMouseStickMode {
     this.notifyListeners();
   }
 
-  public getActiveControl(): "none" | "move" | "aim" {
-    if (this.isAimMode) return "aim";
-    if (this.isWalkHeld) return "move";
-    return "none";
-  }
-
-  private syncActiveToMove(): void {
-    this.moveStick.x = this.activeCursor.x;
-    this.moveStick.y = this.activeCursor.y;
-    const mag = Math.hypot(this.moveStick.x, this.moveStick.y);
-    if (mag > this.deadzone) {
-      this.lastValidMoveVector.x = this.moveStick.x / mag;
-      this.lastValidMoveVector.y = this.moveStick.y / mag;
-      this.hasLastValidMoveVector = true;
-    }
-  }
-
-  private syncActiveToAim(): void {
-    this.aimStick.x = this.activeCursor.x;
-    this.aimStick.y = this.activeCursor.y;
-    const mag = Math.hypot(this.aimStick.x, this.aimStick.y);
-    if (mag > this.deadzone) {
-      this.lastValidAimVector.x = this.aimStick.x / mag;
-      this.lastValidAimVector.y = this.aimStick.y / mag;
-    }
+  public getActiveControl(): "move" | "aim" {
+    return this.isAimMode ? "aim" : "move";
   }
 
   public setWalkHeld(active: boolean): void {
-    const normalized = Boolean(active);
-    if (normalized === this.isWalkHeld) return;
-    this.isWalkHeld = normalized;
-    if (normalized && !this.isAimMode) {
-      this.syncActiveToMove();
-    }
+    this.isWalkHeld = Boolean(active);
   }
 
   public setAimMode(active: boolean): void {
-    const normalized = Boolean(active);
-    if (normalized === this.isAimMode) return;
-    this.isAimMode = normalized;
-    if (normalized) {
-      this.syncActiveToAim();
-    }
+    this.isAimMode = Boolean(active);
   }
 
   public applyRawDelta(dx: number, dy: number): void {
@@ -153,19 +117,25 @@ export class ExperimentalMouseStickMode {
 
     const sens = Math.max(0.25, this.sensitivity);
     const radius = Math.max(40, this.cursorRadiusPx);
-    this.activeCursor.x += (dx * sens) / radius;
-    this.activeCursor.y += (dy * sens) / radius;
-    const mag = Math.hypot(this.activeCursor.x, this.activeCursor.y);
+    const target = this.isAimMode ? this.aimStick : this.moveStick;
+    target.x += (dx * sens) / radius;
+    target.y += (dy * sens) / radius;
+    const mag = Math.hypot(target.x, target.y);
     if (mag > 1.0) {
-      this.activeCursor.x /= mag;
-      this.activeCursor.y /= mag;
+      target.x /= mag;
+      target.y /= mag;
     }
 
-    const activeControl = this.getActiveControl();
-    if (activeControl === "aim") {
-      this.syncActiveToAim();
-    } else if (activeControl === "move") {
-      this.syncActiveToMove();
+    const clampedMag = Math.min(1.0, mag);
+    if (clampedMag > this.deadzone) {
+      if (this.isAimMode) {
+        this.lastValidAimVector.x = target.x / clampedMag;
+        this.lastValidAimVector.y = target.y / clampedMag;
+      } else {
+        this.lastValidMoveVector.x = target.x / clampedMag;
+        this.lastValidMoveVector.y = target.y / clampedMag;
+        this.hasLastValidMoveVector = true;
+      }
     }
   }
 
@@ -187,7 +157,7 @@ export class ExperimentalMouseStickMode {
   }
 
   public getCursorStick(): { x: number; y: number } {
-    return this.activeCursor;
+    return this.isAimMode ? this.aimStick : this.moveStick;
   }
 
   public getActiveAimStick(): { x: number; y: number } {

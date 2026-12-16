@@ -38,8 +38,6 @@ export interface ActiveAimCursor {
   } | null;
   mouseStickVisual?: {
     ringRadiusWorld: number;
-    activeX: number;
-    activeY: number;
     moveX: number;
     moveY: number;
     aimX: number;
