@@ -192,7 +192,7 @@ public partial class Form1 : Form
         btnSyncNewCode.ForeColor = Color.FromArgb(56, 189, 248);
         toolTip.SetToolTip(btnSyncNewCode, "Rebuilds client & server bundles with latest code from disk and reloads both");
 
-        btnAutoSync = CreateHeaderButton("🔁 Auto-Sync: OFF", (s, e) => ToggleAutoSync());
+        btnAutoSync = CreateHeaderButton("🔁 Auto: OFF", (s, e) => ToggleAutoSync());
         UpdateAutoSyncButtonAppearance();
 
         btnFullscreen = CreateHeaderButton("⛶ Fullscreen", (s, e) => ToggleFullscreen());
@@ -293,8 +293,9 @@ public partial class Form1 : Form
             FlatStyle = FlatStyle.Flat,
             Height = 28,
             AutoSize = true,
+            Padding = new Padding(3, 0, 3, 0),
             Cursor = Cursors.Hand,
-            Margin = new Padding(4, 0, 4, 0)
+            Margin = new Padding(2, 0, 2, 0)
         };
         btn.FlatAppearance.BorderSize = 1;
         btn.FlatAppearance.BorderColor = Color.FromArgb(51, 65, 85);
@@ -861,7 +862,7 @@ public partial class Form1 : Form
         if (btnAutoSync == null) return;
         if (autoSyncEnabled)
         {
-            btnAutoSync.Text = "🔁 Auto-Sync: ON";
+            btnAutoSync.Text = "🔁 Auto: ON";
             btnAutoSync.ForeColor = Color.FromArgb(74, 222, 128);
             btnAutoSync.BackColor = Color.FromArgb(20, 83, 45);
             btnAutoSync.FlatAppearance.BorderColor = Color.FromArgb(34, 197, 94);
@@ -869,7 +870,7 @@ public partial class Form1 : Form
         }
         else
         {
-            btnAutoSync.Text = "🔁 Auto-Sync: OFF";
+            btnAutoSync.Text = "🔁 Auto: OFF";
             btnAutoSync.ForeColor = Color.FromArgb(148, 163, 184);
             btnAutoSync.BackColor = Color.FromArgb(30, 41, 59);
             btnAutoSync.FlatAppearance.BorderColor = Color.FromArgb(51, 65, 85);
