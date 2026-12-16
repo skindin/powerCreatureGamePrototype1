@@ -8,18 +8,19 @@ const STORAGE_KEY_SENS = "pcg_experimental_mouse_stick_sens";
 export class ExperimentalMouseStickMode {
   public enabled: boolean = false;
   public sensitivity: number = 1.0;
-  public ringRadiusWorld: number = 2.0;
-  public cursorRadiusPx: number = 120;
+  public ringRadiusWorld: number = 1.5;
   public aimProjectionWorld: number = 6.0;
   public deadzone: number = 0.06;
 
-  public moveStick: { x: number; y: number } = { x: 0.65, y: 0 };
+  public moveStick: { x: number; y: number } = { x: 1, y: 0 };
   public lastValidMoveVector: { x: number; y: number } = { x: 1, y: 0 };
   public hasLastValidMoveVector: boolean = true;
-  public aimStick: { x: number; y: number } = { x: 0.65, y: 0 };
+  public aimStick: { x: number; y: number } = { x: 1, y: 0 };
   public lastValidAimVector: { x: number; y: number } = { x: 1, y: 0 };
   public isAimMode: boolean = false;
   public isWalkHeld: boolean = false;
+  private rawStrokeX: number = 0;
+  private rawStrokeY: number = 0;
 
   private listeners: Set<() => void> = new Set();
   private cachedSourceBlocks: ControlBlock[] | null = null;
@@ -75,15 +76,17 @@ export class ExperimentalMouseStickMode {
     const normalized = Boolean(next);
     if (this.enabled === normalized) return;
     this.enabled = normalized;
-    this.moveStick.x = 0.65;
+    this.moveStick.x = 1;
     this.moveStick.y = 0;
     this.lastValidMoveVector.x = 1;
     this.lastValidMoveVector.y = 0;
     this.hasLastValidMoveVector = true;
-    this.aimStick.x = 0.65;
+    this.aimStick.x = 1;
     this.aimStick.y = 0;
     this.lastValidAimVector.x = 1;
     this.lastValidAimVector.y = 0;
+    this.rawStrokeX = 0;
+    this.rawStrokeY = 0;
     this.isAimMode = false;
     this.isWalkHeld = false;
     this.persistToStorage();
@@ -108,32 +111,52 @@ export class ExperimentalMouseStickMode {
   }
 
   public setAimMode(active: boolean): void {
-    this.isAimMode = Boolean(active);
+    const normalized = Boolean(active);
+    if (normalized === this.isAimMode) return;
+    this.isAimMode = normalized;
+    this.rawStrokeX = 0;
+    this.rawStrokeY = 0;
   }
 
   public applyRawDelta(dx: number, dy: number): void {
     if (!this.enabled) return;
-    if (Math.hypot(dx, dy) < 0.001) return;
+    const stepDist = Math.hypot(dx, dy);
+    if (stepDist < 0.001) return;
 
-    const sens = Math.max(0.25, this.sensitivity);
-    const radius = Math.max(40, this.cursorRadiusPx);
-    const target = this.isAimMode ? this.aimStick : this.moveStick;
-    target.x += (dx * sens) / radius;
-    target.y += (dy * sens) / radius;
-    const mag = Math.hypot(target.x, target.y);
-    if (mag > 1.0) {
-      target.x /= mag;
-      target.y /= mag;
+    // Smooth quantization jitter from small integer mouse deltas before computing stroke direction
+    const decayPx = 8;
+    const maxStrokePx = 12;
+    const blend = Math.exp(-stepDist / decayPx);
+    this.rawStrokeX = this.rawStrokeX * blend + dx;
+    this.rawStrokeY = this.rawStrokeY * blend + dy;
+    const strokeMag = Math.hypot(this.rawStrokeX, this.rawStrokeY);
+    if (strokeMag > maxStrokePx) {
+      this.rawStrokeX = (this.rawStrokeX / strokeMag) * maxStrokePx;
+      this.rawStrokeY = (this.rawStrokeY / strokeMag) * maxStrokePx;
     }
 
-    const clampedMag = Math.min(1.0, mag);
-    if (clampedMag > this.deadzone) {
+    if (strokeMag >= 1.5) {
+      const targetAngle = Math.atan2(this.rawStrokeY, this.rawStrokeX);
+      const target = this.isAimMode ? this.aimStick : this.moveStick;
+      const currentAngle = Math.atan2(target.y, target.x);
+      let diff = targetAngle - currentAngle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+
+      const sens = Math.max(0.25, this.sensitivity);
+      const alpha = 1 - Math.exp(-stepDist * 0.022 * sens);
+      const nextAngle = currentAngle + diff * alpha;
+      const ux = Math.cos(nextAngle);
+      const uy = Math.sin(nextAngle);
+      target.x = ux;
+      target.y = uy;
+
       if (this.isAimMode) {
-        this.lastValidAimVector.x = target.x / clampedMag;
-        this.lastValidAimVector.y = target.y / clampedMag;
+        this.lastValidAimVector.x = ux;
+        this.lastValidAimVector.y = uy;
       } else {
-        this.lastValidMoveVector.x = target.x / clampedMag;
-        this.lastValidMoveVector.y = target.y / clampedMag;
+        this.lastValidMoveVector.x = ux;
+        this.lastValidMoveVector.y = uy;
         this.hasLastValidMoveVector = true;
       }
     }

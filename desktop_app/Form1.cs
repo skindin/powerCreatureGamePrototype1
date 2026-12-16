@@ -29,6 +29,7 @@ public partial class Form1 : Form
     private Button btnRefreshClient = null!;
     private Button btnResetMatch = null!;
     private Button btnSyncNewCode = null!;
+    private Button btnAutoSync = null!;
     private Button btnFullscreen = null!;
     private Button btnDevTools = null!;
     private Button btnBrowser = null!;
@@ -49,6 +50,10 @@ public partial class Form1 : Form
     private string latestCommit = "";
     private bool isDataModified = false;
     private int unpushedCommitsCount = 0;
+    private bool autoSyncEnabled = false;
+    private bool isSyncingCode = false;
+    private string lastAutoSyncAttemptCommit = "";
+    private string launcherSettingsPath = "";
     private System.Windows.Forms.Timer? gitPollTimer = null;
 
     private static readonly HttpClient devClient = new HttpClient(new SocketsHttpHandler
@@ -65,6 +70,12 @@ public partial class Form1 : Form
     {
         InitializeComponent();
         projectDir = FindProjectDirectory();
+        launcherSettingsPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "PowerCreatureGame",
+            "launcher_settings.json"
+        );
+        LoadLauncherSettings();
         toolTip = new ToolTip { InitialDelay = 300, ReshowDelay = 150 };
         SetupCustomUI();
         this.Shown += async (s, e) => await InitializeGameAppAsync();
@@ -181,6 +192,9 @@ public partial class Form1 : Form
         btnSyncNewCode.ForeColor = Color.FromArgb(56, 189, 248);
         toolTip.SetToolTip(btnSyncNewCode, "Rebuilds client & server bundles with latest code from disk and reloads both");
 
+        btnAutoSync = CreateHeaderButton("🔁 Auto-Sync: OFF", (s, e) => ToggleAutoSync());
+        UpdateAutoSyncButtonAppearance();
+
         btnFullscreen = CreateHeaderButton("⛶ Fullscreen", (s, e) => ToggleFullscreen());
         btnDevTools = CreateHeaderButton("🛠 DevTools", (s, e) => webView?.CoreWebView2?.OpenDevToolsWindow());
         btnBrowser = CreateHeaderButton("🌐 Browser", (s, e) => OpenInBrowser());
@@ -198,6 +212,7 @@ public partial class Form1 : Form
         buttonFlow.Controls.Add(btnRefreshClient);
         buttonFlow.Controls.Add(btnResetMatch);
         buttonFlow.Controls.Add(btnSyncNewCode);
+        buttonFlow.Controls.Add(btnAutoSync);
         buttonFlow.Controls.Add(btnFullscreen);
         buttonFlow.Controls.Add(btnDevTools);
         buttonFlow.Controls.Add(btnBrowser);
@@ -387,8 +402,8 @@ public partial class Form1 : Form
             string cacheBustUrl = activeUrl + (activeUrl.Contains("?") ? "&" : "?") + $"_v={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
             webView.CoreWebView2.Navigate(cacheBustUrl);
 
-            // Start background Git status polling every 6 seconds
-            gitPollTimer = new System.Windows.Forms.Timer { Interval = 6000 };
+            // Start background Git status polling every 3 seconds
+            gitPollTimer = new System.Windows.Forms.Timer { Interval = 3000 };
             gitPollTimer.Tick += async (s, e) => await CheckGitStatusAsync();
             gitPollTimer.Start();
             _ = CheckGitStatusAsync(isInitialBoot: true);
@@ -808,6 +823,72 @@ public partial class Form1 : Form
         }
     }
 
+    private void LoadLauncherSettings()
+    {
+        try
+        {
+            if (!string.IsNullOrEmpty(launcherSettingsPath) && File.Exists(launcherSettingsPath))
+            {
+                string raw = File.ReadAllText(launcherSettingsPath);
+                using var doc = JsonDocument.Parse(raw);
+                if (doc.RootElement.TryGetProperty("autoSyncEnabled", out var prop))
+                {
+                    autoSyncEnabled = prop.GetBoolean();
+                }
+            }
+        }
+        catch { }
+    }
+
+    private void SaveLauncherSettings()
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(launcherSettingsPath)) return;
+            string? dir = Path.GetDirectoryName(launcherSettingsPath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+            string json = $"{{\"autoSyncEnabled\":{(autoSyncEnabled ? "true" : "false")}}}";
+            File.WriteAllText(launcherSettingsPath, json);
+        }
+        catch { }
+    }
+
+    private void UpdateAutoSyncButtonAppearance()
+    {
+        if (btnAutoSync == null) return;
+        if (autoSyncEnabled)
+        {
+            btnAutoSync.Text = "🔁 Auto-Sync: ON";
+            btnAutoSync.ForeColor = Color.FromArgb(74, 222, 128);
+            btnAutoSync.BackColor = Color.FromArgb(20, 83, 45);
+            btnAutoSync.FlatAppearance.BorderColor = Color.FromArgb(34, 197, 94);
+            toolTip?.SetToolTip(btnAutoSync, "Auto-Sync ON: automatically rebuilds & reloads whenever new code commits are detected.");
+        }
+        else
+        {
+            btnAutoSync.Text = "🔁 Auto-Sync: OFF";
+            btnAutoSync.ForeColor = Color.FromArgb(148, 163, 184);
+            btnAutoSync.BackColor = Color.FromArgb(30, 41, 59);
+            btnAutoSync.FlatAppearance.BorderColor = Color.FromArgb(51, 65, 85);
+            toolTip?.SetToolTip(btnAutoSync, "Auto-Sync OFF: click to automatically rebuild & reload whenever new code commits are detected.");
+        }
+    }
+
+    private void ToggleAutoSync()
+    {
+        autoSyncEnabled = !autoSyncEnabled;
+        SaveLauncherSettings();
+        UpdateAutoSyncButtonAppearance();
+        if (autoSyncEnabled && !isSyncingCode && !string.IsNullOrEmpty(bootCommit) && !string.IsNullOrEmpty(latestCommit) && bootCommit != latestCommit)
+        {
+            lastAutoSyncAttemptCommit = latestCommit;
+            _ = HandleSyncNewCodeClickAsync(isAutoTriggered: true);
+        }
+    }
+
     private async Task CheckGitStatusAsync(bool isInitialBoot = false)
     {
         if (currentPort <= 0) return;
@@ -876,6 +957,12 @@ public partial class Form1 : Form
                         btnSyncNewCode.FlatAppearance.BorderColor = Color.FromArgb(56, 189, 248);
                         btnSyncNewCode.BackColor = Color.FromArgb(15, 30, 50);
                         toolTip.SetToolTip(btnSyncNewCode, $"Antigravity pushed code {latestCommit} (you are on {bootCommit}). Click to compile & test.");
+
+                        if (autoSyncEnabled && !isSyncingCode && latestCommit != lastAutoSyncAttemptCommit)
+                        {
+                            lastAutoSyncAttemptCommit = latestCommit;
+                            _ = HandleSyncNewCodeClickAsync(isAutoTriggered: true);
+                        }
                     }
                     else
                     {
@@ -918,7 +1005,6 @@ public partial class Form1 : Form
             }
         }
 
-        bool wasCodeSyncedBeforePush = string.IsNullOrEmpty(bootCommit) || string.IsNullOrEmpty(latestCommit) || bootCommit == latestCommit;
         btnPushData.Enabled = false;
         btnPushData.Text = "⏳ Pushing Data...";
         try
@@ -931,11 +1017,6 @@ public partial class Form1 : Form
                 statusLabel.ForeColor = Color.FromArgb(74, 222, 128);
                 MessageBox.Show("✅ Game data successfully committed and pushed to GitHub!", "Data Push Successful", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 await CheckGitStatusAsync();
-                if (wasCodeSyncedBeforePush && !string.IsNullOrEmpty(latestCommit))
-                {
-                    bootCommit = latestCommit;
-                    await CheckGitStatusAsync();
-                }
             }
             else
             {
@@ -993,11 +1074,13 @@ public partial class Form1 : Form
         }
     }
 
-    private async Task HandleSyncNewCodeClickAsync()
+    private async Task HandleSyncNewCodeClickAsync(bool isAutoTriggered = false)
     {
+        if (isSyncingCode) return;
+        isSyncingCode = true;
         btnSyncNewCode.Enabled = false;
-        btnSyncNewCode.Text = "⏳ Syncing...";
-        statusLabel.Text = "🟡 Checking for code changes...";
+        btnSyncNewCode.Text = isAutoTriggered ? "⏳ Auto-Syncing..." : "⏳ Syncing...";
+        statusLabel.Text = isAutoTriggered ? "🟡 Auto-syncing new code..." : "🟡 Checking for code changes...";
         statusLabel.ForeColor = Color.FromArgb(253, 224, 71);
 
         try
@@ -1008,10 +1091,13 @@ public partial class Form1 : Form
             if (resp.IsSuccessStatusCode)
             {
                 bool isRebuild = !content.Contains("already up to date");
-                statusLabel.Text = isRebuild ? "✅ Code snapshot rebuilt! Reloading..." : "⚡ Code is up to date! Refreshing...";
+                statusLabel.Text = isAutoTriggered
+                    ? "✅ Auto-synced new code! Reloading..."
+                    : (isRebuild ? "✅ Code snapshot rebuilt! Reloading..." : "⚡ Code is up to date! Refreshing...");
                 statusLabel.ForeColor = Color.FromArgb(74, 222, 128);
                 await CheckGitStatusAsync();
                 bootCommit = latestCommit; // update baseline
+                lastAutoSyncAttemptCommit = latestCommit;
                 btnSyncNewCode.Text = "🚀 Sync New Code";
                 webView?.Reload();
 
@@ -1031,17 +1117,31 @@ public partial class Form1 : Form
             }
             else
             {
-                MessageBox.Show($"Cannot sync code:\n{content}", "Sync / Build Blocked", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                statusLabel.Text = "⚠️ Sync blocked (compilation error)";
+                lastAutoSyncAttemptCommit = "";
+                if (!isAutoTriggered)
+                {
+                    MessageBox.Show($"Cannot sync code:\n{content}", "Sync / Build Blocked", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                statusLabel.Text = isAutoTriggered ? "⚠️ Auto-sync waiting (build/tsc busy)" : "⚠️ Sync blocked (compilation error)";
                 statusLabel.ForeColor = Color.FromArgb(248, 113, 113);
             }
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Sync error: {ex.Message}", "Sync Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            lastAutoSyncAttemptCommit = "";
+            if (!isAutoTriggered)
+            {
+                MessageBox.Show($"Sync error: {ex.Message}", "Sync Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            else
+            {
+                statusLabel.Text = "⚠️ Auto-sync error (will retry)";
+                statusLabel.ForeColor = Color.FromArgb(248, 113, 113);
+            }
         }
         finally
         {
+            isSyncingCode = false;
             btnSyncNewCode.Enabled = true;
             btnSyncNewCode.Text = "🚀 Sync New Code";
         }
