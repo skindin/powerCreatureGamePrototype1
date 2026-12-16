@@ -37,14 +37,10 @@ export interface ActiveAimCursor {
     isBoosted: boolean;
   } | null;
   mouseStickVisual?: {
-    moveStickX: number;
-    moveStickY: number;
-    aimStickX: number;
-    aimStickY: number;
+    circleRadiusWorld: number;
     isAimMode: boolean;
     isWalkHeld: boolean;
     isPointerLocked: boolean;
-    deadzone: number;
   } | null;
 }
 
@@ -1329,9 +1325,23 @@ export class Renderer {
             (cChar.activeTrajectory as any)?.isPowerThrow &&
             cursorAimMode === "cursor"
           );
+          if (cursor.mouseStickVisual) {
+            const circleCenterX = cChar.position.x * ppu;
+            const circleCenterY = cChar.position.y * ppu;
+            const circleRadiusPx = cursor.mouseStickVisual.circleRadiusWorld * ppu;
+            this.trajectoryRenderer.drawMouseStickOverlay(
+              circleCenterX,
+              circleCenterY,
+              circleRadiusPx,
+              cursor.mouseStickVisual
+            );
+          }
+
           if (!cChar.activeTrajectory || isDirectionalCursorPreview || (isCursorHoldingGun && !isCursorThrowOverride)) {
             const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
-            const reticleColor = isCancelZone ? "#ef4444" : cursor.color;
+            const reticleColor = isCancelZone
+              ? "#ef4444"
+              : (cursor.mouseStickVisual?.isAimMode ? "#f59e0b" : cursor.color);
             if (cursorAimMode === "rawVector") {
               const originEnt = (
                 cChar.grappledTarget &&
@@ -1351,30 +1361,10 @@ export class Renderer {
               const originScreenX = originEnt.position.x * ppu;
               const originScreenY = (originEnt.position.y - (originEnt.position.z ?? 0) * hoverScale) * ppu;
               const originPad = Math.max(14, (originEnt.colliderRadius || 0.35) * ppu + 6);
-              const skipCenteredMouseStickReticle = Boolean(
-                cursor.mouseStickVisual &&
-                Math.hypot(cursorX - originScreenX, cursorY - originScreenY) <= 6
-              );
-              if (!skipCenteredMouseStickReticle) {
-                this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "rawVector", originScreenX, originScreenY, originPad);
-              }
+              this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "rawVector", originScreenX, originScreenY, originPad);
             } else {
               this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "cursor");
             }
-          }
-
-          if (cursor.mouseStickVisual) {
-            const hoverScale = (this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both")
-              ? this.viewSettings.visualAltitudeScale : 0;
-            const originScreenX = cChar.position.x * ppu;
-            const originScreenY = (cChar.position.y - (cChar.position.z ?? 0) * hoverScale) * ppu;
-            const stickRadiusPx = Math.max(46, (cChar.colliderRadius || 0.44) * ppu + 26);
-            this.trajectoryRenderer.drawMouseStickOverlay(
-              originScreenX,
-              originScreenY,
-              stickRadiusPx,
-              cursor.mouseStickVisual
-            );
           }
 
           if (cursor.boostVisual) {

@@ -9,6 +9,7 @@ export class ExperimentalMouseStickMode {
   public enabled: boolean = false;
   public sensitivity: number = 1.0;
   public baseStickRadiusPx: number = 130;
+  public maxCircleRadiusWorld: number = 5.0;
   public deadzone: number = 0.06;
 
   public moveStick: { x: number; y: number } = { x: 0, y: 0 };
@@ -98,12 +99,21 @@ export class ExperimentalMouseStickMode {
     this.aimStick.y = 0;
   }
 
-  public applyRawDelta(dx: number, dy: number): void {
+  public getCircleRadiusWorld(vp?: { width: number; height: number; scale: number } | null): number {
+    const targetWorld = this.maxCircleRadiusWorld;
+    if (vp && vp.scale > 0.0001 && vp.width > 0 && vp.height > 0) {
+      const fitHalfWorld = (Math.min(vp.width, vp.height) * 0.44) / vp.scale;
+      return Math.max(2.0, Math.min(targetWorld, fitHalfWorld));
+    }
+    return targetWorld;
+  }
+
+  public applyRawDelta(dxCanvasPx: number, dyCanvasPx: number, circleRadiusCanvasPx?: number): void {
     if (!this.enabled) return;
     const stick = this.isAimMode ? this.aimStick : this.moveStick;
-    const radiusPx = Math.max(20, this.baseStickRadiusPx / Math.max(0.25, this.sensitivity));
-    stick.x += dx / radiusPx;
-    stick.y += dy / radiusPx;
+    const denom = Math.max(20, circleRadiusCanvasPx ?? this.baseStickRadiusPx);
+    stick.x += (dxCanvasPx * this.sensitivity) / denom;
+    stick.y += (dyCanvasPx * this.sensitivity) / denom;
     const mag = Math.hypot(stick.x, stick.y);
     if (mag > 1.0) {
       stick.x /= mag;

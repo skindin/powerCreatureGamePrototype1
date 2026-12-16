@@ -954,25 +954,13 @@ export class PlayerManager {
         experimentalMouseStickMode.setAimMode(input.isRightMouseDown);
         experimentalMouseStickMode.isWalkHeld = input.isMouseDown;
         const activeStick = experimentalMouseStickMode.getActiveAimStick();
-        const stickMag = Math.hypot(activeStick.x, activeStick.y);
-        if (stickMag > experimentalMouseStickMode.deadzone) {
-          const proj = projectStickToViewportEdge(
-            kChar.position,
-            activeStick,
-            input.keyboardViewport,
-            this.arena,
-            { mappingMode: "warpedViewport", deadzone: experimentalMouseStickMode.deadzone }
-          );
-          input.actualMousePos.x = proj.x;
-          input.actualMousePos.y = proj.y;
-          input.mousePos.x = proj.x;
-          input.mousePos.y = proj.y;
-        } else {
-          input.actualMousePos.x = kChar.position.x;
-          input.actualMousePos.y = kChar.position.y;
-          input.mousePos.x = kChar.position.x;
-          input.mousePos.y = kChar.position.y;
-        }
+        const radiusWorld = experimentalMouseStickMode.getCircleRadiusWorld(input.keyboardViewport);
+        const aimX = kChar.position.x + activeStick.x * radiusWorld;
+        const aimY = kChar.position.y + activeStick.y * radiusWorld;
+        input.actualMousePos.x = aimX;
+        input.actualMousePos.y = aimY;
+        input.mousePos.x = aimX;
+        input.mousePos.y = aimY;
       }
 
       // Target discovery in reach for pickup, grapple, swap, or telekinesis
@@ -2701,55 +2689,7 @@ export class PlayerManager {
     const activeAimCursors: ActiveAimCursor[] = [];
 
     if (isEditMode) {
-      if (
-      experimentalMouseStickMode.enabled &&
-      !this.players.has("keyboard") &&
-      this.players.size === 0 &&
-      this.baseCharacter &&
-      !this.baseCharacter.isDying
-    ) {
-      const char = this.baseCharacter;
-      const activeStick = experimentalMouseStickMode.getActiveAimStick();
-      const stickMag = Math.hypot(activeStick.x, activeStick.y);
-      let aimX = char.position.x;
-      let aimY = char.position.y;
-      if (stickMag > experimentalMouseStickMode.deadzone) {
-        const proj = projectStickToViewportEdge(
-          char.position,
-          activeStick,
-          this.inputManager.keyboardViewport,
-          this.arena,
-          { mappingMode: "warpedViewport", deadzone: experimentalMouseStickMode.deadzone }
-        );
-        aimX = proj.x;
-        aimY = proj.y;
-      }
-      this.inputManager.actualMousePos.x = aimX;
-      this.inputManager.actualMousePos.y = aimY;
-      this.inputManager.mousePos.x = aimX;
-      this.inputManager.mousePos.y = aimY;
-      activeAimCursors.push({
-        x: aimX,
-        y: aimY,
-        color: char.playerColor,
-        playerNumber: char.playerNumber,
-        character: char,
-        isGamepad: false,
-        aimMode: "rawVector",
-        mouseStickVisual: {
-          moveStickX: experimentalMouseStickMode.moveStick.x,
-          moveStickY: experimentalMouseStickMode.moveStick.y,
-          aimStickX: experimentalMouseStickMode.aimStick.x,
-          aimStickY: experimentalMouseStickMode.aimStick.y,
-          isAimMode: experimentalMouseStickMode.isAimMode,
-          isWalkHeld: experimentalMouseStickMode.isWalkHeld,
-          isPointerLocked: Boolean(this.inputManager.isPointerLocked || this.inputManager.experimentalMouseStickActive),
-          deadzone: experimentalMouseStickMode.deadzone,
-        },
-      });
-    }
-
-    return { targetGrabEntities, activeAimCursors };
+      return { targetGrabEntities, activeAimCursors };
     }
 
     for (const entry of this.players.values()) {
@@ -2775,25 +2715,13 @@ export class PlayerManager {
         // Keyboard cursor is always visible (do NOT snap back to recordedMousePos when in Telekinetic Object Control Mode unless beginRawDrag locked aim)
         if (experimentalMouseStickMode.enabled) {
           const activeStick = experimentalMouseStickMode.getActiveAimStick();
-          const stickMag = Math.hypot(activeStick.x, activeStick.y);
-          if (stickMag > experimentalMouseStickMode.deadzone) {
-            const proj = projectStickToViewportEdge(
-              char.position,
-              activeStick,
-              this.inputManager.keyboardViewport,
-              this.arena,
-              { mappingMode: "warpedViewport", deadzone: experimentalMouseStickMode.deadzone }
-            );
-            this.inputManager.actualMousePos.x = proj.x;
-            this.inputManager.actualMousePos.y = proj.y;
-            this.inputManager.mousePos.x = proj.x;
-            this.inputManager.mousePos.y = proj.y;
-          } else {
-            this.inputManager.actualMousePos.x = char.position.x;
-            this.inputManager.actualMousePos.y = char.position.y;
-            this.inputManager.mousePos.x = char.position.x;
-            this.inputManager.mousePos.y = char.position.y;
-          }
+          const radiusWorld = experimentalMouseStickMode.getCircleRadiusWorld(this.inputManager.keyboardViewport);
+          const aimX = char.position.x + activeStick.x * radiusWorld;
+          const aimY = char.position.y + activeStick.y * radiusWorld;
+          this.inputManager.actualMousePos.x = aimX;
+          this.inputManager.actualMousePos.y = aimY;
+          this.inputManager.mousePos.x = aimX;
+          this.inputManager.mousePos.y = aimY;
         } else if (
           this.inputManager.lockedAimPos ||
           this.inputManager.isAwaitingUnlock ||
@@ -2841,7 +2769,9 @@ export class PlayerManager {
         const aimPos = (!experimentalMouseStickMode.enabled && this.inputManager.lockedAimPos)
           ? this.inputManager.lockedAimPos
           : this.inputManager.mousePos;
-        this.inputManager.clampWorldPosToView(aimPos, this.inputManager.keyboardViewport, 0, this.arena);
+        if (!experimentalMouseStickMode.enabled) {
+          this.inputManager.clampWorldPosToView(aimPos, this.inputManager.keyboardViewport, 0, this.arena);
+        }
         if (aimPos === this.inputManager.mousePos) {
           this.inputManager.actualMousePos.x = aimPos.x;
           this.inputManager.actualMousePos.y = aimPos.y;
@@ -2857,14 +2787,10 @@ export class PlayerManager {
           aimMode: experimentalMouseStickMode.enabled ? "rawVector" : undefined,
           mouseStickVisual: experimentalMouseStickMode.enabled
             ? {
-                moveStickX: experimentalMouseStickMode.moveStick.x,
-                moveStickY: experimentalMouseStickMode.moveStick.y,
-                aimStickX: experimentalMouseStickMode.aimStick.x,
-                aimStickY: experimentalMouseStickMode.aimStick.y,
+                circleRadiusWorld: experimentalMouseStickMode.getCircleRadiusWorld(this.inputManager.keyboardViewport),
                 isAimMode: experimentalMouseStickMode.isAimMode,
                 isWalkHeld: experimentalMouseStickMode.isWalkHeld,
                 isPointerLocked: Boolean(this.inputManager.isPointerLocked || this.inputManager.experimentalMouseStickActive),
-                deadzone: experimentalMouseStickMode.deadzone,
               }
             : null,
         });
@@ -2978,20 +2904,9 @@ export class PlayerManager {
     ) {
       const char = this.baseCharacter;
       const activeStick = experimentalMouseStickMode.getActiveAimStick();
-      const stickMag = Math.hypot(activeStick.x, activeStick.y);
-      let aimX = char.position.x;
-      let aimY = char.position.y;
-      if (stickMag > experimentalMouseStickMode.deadzone) {
-        const proj = projectStickToViewportEdge(
-          char.position,
-          activeStick,
-          this.inputManager.keyboardViewport,
-          this.arena,
-          { mappingMode: "warpedViewport", deadzone: experimentalMouseStickMode.deadzone }
-        );
-        aimX = proj.x;
-        aimY = proj.y;
-      }
+      const radiusWorld = experimentalMouseStickMode.getCircleRadiusWorld(this.inputManager.keyboardViewport);
+      const aimX = char.position.x + activeStick.x * radiusWorld;
+      const aimY = char.position.y + activeStick.y * radiusWorld;
       this.inputManager.actualMousePos.x = aimX;
       this.inputManager.actualMousePos.y = aimY;
       this.inputManager.mousePos.x = aimX;
@@ -3005,14 +2920,10 @@ export class PlayerManager {
         isGamepad: false,
         aimMode: "rawVector",
         mouseStickVisual: {
-          moveStickX: experimentalMouseStickMode.moveStick.x,
-          moveStickY: experimentalMouseStickMode.moveStick.y,
-          aimStickX: experimentalMouseStickMode.aimStick.x,
-          aimStickY: experimentalMouseStickMode.aimStick.y,
+          circleRadiusWorld: radiusWorld,
           isAimMode: experimentalMouseStickMode.isAimMode,
           isWalkHeld: experimentalMouseStickMode.isWalkHeld,
           isPointerLocked: Boolean(this.inputManager.isPointerLocked || this.inputManager.experimentalMouseStickActive),
-          deadzone: experimentalMouseStickMode.deadzone,
         },
       });
     }
