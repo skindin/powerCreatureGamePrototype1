@@ -1054,7 +1054,13 @@ export class PlayerManager {
           input.movementVector.y = moveVec.y;
           const activeStick = experimentalMouseStickMode.getActiveAimStick();
           if (Math.hypot(activeStick.x, activeStick.y) > experimentalMouseStickMode.deadzone) {
-            kChar.facingAngle = Math.atan2(activeStick.y, activeStick.x);
+            const nextFacing = Math.atan2(activeStick.y, activeStick.x);
+            kChar.facingAngle = nextFacing;
+            packet.facingAngle = nextFacing;
+          } else if (!experimentalMouseStickMode.isAimMode && Math.hypot(moveVec.x, moveVec.y) > 0.001) {
+            const nextFacing = Math.atan2(moveVec.y, moveVec.x);
+            kChar.facingAngle = nextFacing;
+            packet.facingAngle = nextFacing;
           }
         }
         map.set("keyboard", packet);
