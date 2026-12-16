@@ -1055,8 +1055,8 @@ export class PlayerManager {
           const isShootingOrAimingAction = Boolean(
             (kChar as any).isFiringWeapon ||
             (kChar as any).isHoldingTkGunFire ||
-            (kChar.heldObject?.gunModule?.enabled && input.isKeyPressed("KeyW")) ||
-            (kChar.telekineticTarget?.gunModule?.enabled && kChar.isTelekineticObjectControl && input.isKeyPressed("KeyW")) ||
+            (kChar.heldObject?.gunModule?.enabled && input.isRightMouseDown) ||
+            (kChar.telekineticTarget?.gunModule?.enabled && kChar.isTelekineticObjectControl && input.isRightMouseDown) ||
             (packet as any).isLaserFiring ||
             (packet as any).isLaserAiming ||
             packet.isAiming ||

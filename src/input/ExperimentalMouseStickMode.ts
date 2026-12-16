@@ -294,13 +294,13 @@ export class ExperimentalMouseStickMode {
           block.consume = { code: "KeyE", requireCleanPress: false, mode: "toggle" };
           block.pickupAndConsume = { code: "KeyE", requireCleanPress: true };
           block.pickupAndConsumeWhenEmpty = true;
-          block.fireWeapon = { code: "KeyW", requireCleanPress: false, inputMode: "direct" };
+          block.fireWeapon = { code: "MouseRight", requireCleanPress: false, inputMode: "direct" };
           break;
         }
         case "throw": {
-          block.chargeTrigger = { code: "KeyW", requireCleanPress: false, inputMode: "direct" };
-          block.fireTrigger = { code: "KeyW", requireCleanPress: true, inputMode: "direct" };
-          block.quickTrigger = { code: "KeyW", requireCleanPress: true, inputMode: "direct" };
+          block.chargeTrigger = { code: "MouseRight", requireCleanPress: false, inputMode: "direct" };
+          block.fireTrigger = { code: "MouseRight", requireCleanPress: true, inputMode: "direct" };
+          block.quickTrigger = { code: "MouseRight", requireCleanPress: true, inputMode: "direct" };
           block.aimTrigger = { code: null };
           block.cancelTrigger = { code: "KeyS", requireCleanPress: true };
           block.throwOverrideTrigger = { code: "KeyQ", requireCleanPress: false };
