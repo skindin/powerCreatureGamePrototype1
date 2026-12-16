@@ -567,6 +567,7 @@ export interface ItemInteractionControlBlock extends ControlBlockBase {
   additionalPickup?: BlockInputSlot;         // Optional extra button that triggers pickup when emptyhanded
   pickupAndConsume?: BlockInputSlot;         // Button to immediately pick up an in-reach consumable and start eating it when empty-handed (Default: KeyE)
   pickupAndConsumeWhenEmpty?: boolean;       // Default true: allow pickupAndConsume button to grab + eat consumables when empty-handed
+  pickupAndConsumeSwapNonFood?: boolean;     // Default false: if holding a non-food item when pressing pickupAndConsume with food in reach, swap/drop the non-food item and eat the food
   aimInputModeOverride?: ControllerAimModeOverride;
   cursorPresetId?: string;
   rawVectorPresetId?: string;

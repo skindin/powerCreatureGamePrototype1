@@ -3438,14 +3438,25 @@ export class ControlsInspector {
                 <input type="checkbox" class="block-item-pickup-and-consume" data-block-id="${b.id}" ${b.pickupAndConsumeWhenEmpty ? "checked" : ""} />
                 <span>Immediately pick up & start eating in-reach consumable on press (requires empty hand)</span>
               </label>
+              <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
+                <input type="checkbox" class="block-item-pickup-and-consume-swap" data-block-id="${b.id}" ${b.pickupAndConsumeSwapNonFood ? "checked" : ""} />
+                <span>Swap & drop non-food held item when picking up & eating food</span>
+              </label>
             </div>
 
             <!-- Extra Pickup & Auto-Eat Slots -->
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start;">
               <div>
-                ${this.renderInputSlot(b.id, "pickupAndConsume", b.pickupAndConsume, "Pick Up & Eat Consumable (Empty-Handed)")}
+                ${this.renderInputSlot(
+                  b.id,
+                  "pickupAndConsume",
+                  b.pickupAndConsume,
+                  b.pickupAndConsumeSwapNonFood ? "Pick Up & Eat Consumable (Empty or Non-Food)" : "Pick Up & Eat Consumable (Empty-Handed)"
+                )}
                 <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
-                  When empty-handed with a consumable in reach, pressing this grabs it and immediately starts eating.
+                  ${b.pickupAndConsumeSwapNonFood
+                    ? "With food in reach (empty-handed or holding a non-food item), pressing this grabs/swaps for the food and immediately starts eating."
+                    : "When empty-handed with a consumable in reach, pressing this grabs it and immediately starts eating."}
                 </div>
               </div>
               <div>
@@ -6493,6 +6504,19 @@ export class ControlsInspector {
             block.pickupAndConsumeWhenEmpty = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      root.querySelectorAll(".block-item-pickup-and-consume-swap").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as ItemInteractionControlBlock;
+          if (block) {
+            block.pickupAndConsumeSwapNonFood = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+            this.renderActiveView();
           }
         });
       });

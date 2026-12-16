@@ -5245,7 +5245,7 @@ export class ModularBlockEvaluator {
             }
           }
 
-          // Empty-Handed Pick Up & Eat Consumable (Default: KeyE / GamepadRB)
+          // Empty-Handed (or Swap Non-Food) Pick Up & Eat Consumable (Default: KeyE / GamepadRB)
           const pickupAndConsumeEnabled = b.pickupAndConsumeWhenEmpty !== false;
           const pickupAndConsumeSlot = b.pickupAndConsume !== undefined
             ? b.pickupAndConsume
@@ -5256,6 +5256,19 @@ export class ModularBlockEvaluator {
             !char.heldObject &&
             !char.grappledTarget &&
             !char.telekineticTarget;
+          const heldItemForEatGrab = char.heldObject || char.grappledTarget || char.telekineticTarget;
+          const isHoldingEdibleForEatGrab = Boolean(
+            heldItemForEatGrab &&
+            (execCtx.heldItemIsEdible ||
+              (char.consumeModule && char.consumeModule.enabled && char.consumeModule.canConsume(heldItemForEatGrab)) ||
+              (heldItemForEatGrab.consumableModule && heldItemForEatGrab.consumableModule.enabled))
+          );
+          const canSwapNonFoodForEatGrab = Boolean(
+            b.pickupAndConsumeSwapNonFood &&
+            !isHandEmptyForEatGrab &&
+            Boolean(heldItemForEatGrab) &&
+            !isHoldingEdibleForEatGrab
+          );
           const targetInReach = execCtx.targetInReach;
           const isTargetEdibleForChar = Boolean(
             targetInReach &&
@@ -5269,12 +5282,18 @@ export class ModularBlockEvaluator {
             pickupAndConsumeSlot?.code &&
             !slotConflictsWithActiveLaser(pickupAndConsumeSlot) &&
             !slotConflictsWithActiveVomit(pickupAndConsumeSlot) &&
-            isHandEmptyForEatGrab &&
+            (isHandEmptyForEatGrab || canSwapNonFoodForEatGrab) &&
             grabTargetObjectId &&
             isTargetEdibleForChar &&
             isSlotActive(pickupAndConsumeSlot, "down", true, b.id, "pickup.grabAndConsume")
           ) {
-            isGrabHeld = true;
+            if (canSwapNonFoodForEatGrab) {
+              isSwap = true;
+              (char as any)._isConsumeToggledOn = false;
+              (char as any)._toggledConsumeItemId = null;
+            } else {
+              isGrabHeld = true;
+            }
             (char as any)._pendingConsumeAfterGrab = true;
             (char as any)._pendingConsumeTargetId = getNetEntityId(targetInReach) || targetInReach!.id;
             (char as any)._consumeHoldPressStartTime = now;

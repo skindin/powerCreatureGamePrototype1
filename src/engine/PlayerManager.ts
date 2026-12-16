@@ -1974,7 +1974,7 @@ export class PlayerManager {
           }
         }
         if (currentHeldId) {
-          if (prevHeldId === null) {
+          if (prevHeldId === null || (char as any)._pendingConsumeAfterGrab) {
             char.isUsingItem = false;
             char.eatRateWatts = 0;
             char.isChargingThrow = false;
@@ -2179,6 +2179,8 @@ export class PlayerManager {
         // SWAP REQUIREMENT: If holding/dragging/telekinesing an item, do NOT drop it unless another object is near enough to swap with!
         if (currentlyHeld && !isTargetInReach) {
           // No candidate object in reach: preserve held/grappled/telekinetic object
+          (char as any)._pendingConsumeAfterGrab = false;
+          (char as any)._pendingConsumeTargetId = null;
         } else {
           const droppedObj = currentlyHeld;
           if (droppedObj) {
@@ -2330,13 +2332,26 @@ export class PlayerManager {
               }
               const grabRes = GrabIntentArbiter.executeGrab(char, itemToHold, this.arena.wallHeight);
               const pickedUp = grabRes.success;
-              if (!pickedUp && itemToHold !== targetObj) {
-                const idx = objects.indexOf(itemToHold);
-                if (idx !== -1) objects.splice(idx, 1);
+              if (!pickedUp) {
+                (char as any)._pendingConsumeAfterGrab = false;
+                (char as any)._pendingConsumeTargetId = null;
+                if (itemToHold !== targetObj) {
+                  const idx = objects.indexOf(itemToHold);
+                  if (idx !== -1) objects.splice(idx, 1);
+                }
               } else if (pickedUp) {
                 this.lastHeldObjectIds.set(char.id, itemToHold.id);
                 char.isUsingItem = false;
                 char.eatRateWatts = 0;
+                if ((char as any)._pendingConsumeAfterGrab) {
+                  (char as any)._pendingConsumeAfterGrab = false;
+                  (char as any)._pendingConsumeTargetId = null;
+                  if (char.hasPrimaryItemAbility()) {
+                    (char as any)._isConsumeToggledOn = true;
+                    (char as any)._toggledConsumeItemId = itemToHold.id;
+                    char.isUsingItem = true;
+                  }
+                }
                 if (char.telekineticTarget === itemToHold) {
                   snapCursorToTelekineticTarget(itemToHold);
                 }
@@ -2368,6 +2383,15 @@ export class PlayerManager {
               char.isAimingWallClear = false;
               char.isHoldingThrowRelease = false;
               char.activeTrajectory = null;
+              if ((char as any)._pendingConsumeAfterGrab) {
+                (char as any)._pendingConsumeAfterGrab = false;
+                (char as any)._pendingConsumeTargetId = null;
+                if (char.hasPrimaryItemAbility()) {
+                  (char as any)._isConsumeToggledOn = true;
+                  (char as any)._toggledConsumeItemId = held.id;
+                  char.isUsingItem = true;
+                }
+              }
               const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
               ClientActionDispatcher.dispatchPickup(
                 this.onReliableActionDispatched,
