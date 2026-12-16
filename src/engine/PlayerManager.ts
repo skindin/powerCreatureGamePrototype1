@@ -962,7 +962,6 @@ export class PlayerManager {
       if (experimentalMouseStickMode.enabled) {
         experimentalMouseStickMode.setAimMode(input.isRightMouseDown);
         experimentalMouseStickMode.setWalkHeld(input.isMouseDown);
-        experimentalMouseStickMode.tick(1 / 60);
         const activeStick = experimentalMouseStickMode.getActiveAimStick();
         const aimDist = experimentalMouseStickMode.aimProjectionWorld;
         const aimX = kChar.position.x + activeStick.x * aimDist;

@@ -1279,9 +1279,9 @@ export class TrajectoryRenderer {
   }
 
   /**
-   * Draws the faint dotted compass ring around the character sprite with:
-   * - Move compass chevron (controlled by raw mouse by default)
-   * - Aim compass diamond + sightline (controlled by raw mouse while holding RMB)
+   * Draws the faint dotted boundary circle around the character sprite with:
+   * - Move cursor (tether line from sprite + dot, controlled by raw mouse by default)
+   * - Aim cursor (floating amber diamond crosshair, controlled by raw mouse while holding RMB)
    */
   public drawMouseStickOverlay(
     centerX: number,
@@ -1296,7 +1296,7 @@ export class TrajectoryRenderer {
 
     const isAimSteer = state.isAimMode;
 
-    // Faint dotted compass ring
+    // Faint dotted 4-unit boundary circle
     ctx.beginPath();
     ctx.arc(centerX, centerY, radiusPx, 0, Math.PI * 2);
     ctx.setLineDash([2, 6]);
@@ -1312,103 +1312,103 @@ export class TrajectoryRenderer {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    const mAng = Math.atan2(state.moveY, state.moveX);
-    const aAng = Math.atan2(state.aimY, state.aimX);
+    const mx = centerX + state.moveX * radiusPx;
+    const my = centerY + state.moveY * radiusPx;
+    const ax = centerX + state.aimX * radiusPx;
+    const ay = centerY + state.aimY * radiusPx;
 
-    const drawMoveCompass = (active: boolean) => {
-      const mcos = Math.cos(mAng);
-      const msin = Math.sin(mAng);
-      const mperpx = -msin;
-      const mperpy = mcos;
-
+    const drawMoveCursor = (active: boolean) => {
       ctx.save();
-      ctx.globalAlpha = active ? 1.0 : (state.isWalkHeld ? 0.55 : 0.36);
+      ctx.globalAlpha = active ? 1.0 : (state.isWalkHeld ? 0.55 : 0.38);
 
+      // Tether line from sprite center to Move cursor
+      ctx.beginPath();
+      ctx.moveTo(centerX, centerY);
+      ctx.lineTo(mx, my);
+      ctx.strokeStyle = moveColor;
+      ctx.lineWidth = active || state.isWalkHeld ? 1.8 : 1.2;
+      ctx.lineCap = "round";
+      if (active) {
+        ctx.shadowColor = moveColor;
+        ctx.shadowBlur = 7;
+      }
+      ctx.stroke();
+
+      // Highlight halo around active Move cursor
       if (active) {
         ctx.beginPath();
-        ctx.arc(centerX, centerY, radiusPx, mAng - 0.34, mAng + 0.34);
+        ctx.arc(mx, my, 9.5, 0, Math.PI * 2);
         ctx.strokeStyle = moveColor;
-        ctx.lineWidth = state.isWalkHeld ? 2.8 : 2.2;
-        ctx.lineCap = "round";
-        ctx.shadowColor = moveColor;
-        ctx.shadowBlur = 9;
+        ctx.lineWidth = 1.5;
+        ctx.globalAlpha = 0.55;
         ctx.stroke();
+        ctx.globalAlpha = 1.0;
       }
 
-      const mTipR = radiusPx + 10;
-      const mBaseR = radiusPx - 1;
-      const mBackR = radiusPx + 2.5;
-      const mShoulder = 6.5;
+      // Move cursor dot
       ctx.beginPath();
-      ctx.moveTo(centerX + mcos * mTipR, centerY + msin * mTipR);
-      ctx.lineTo(centerX + mcos * mBaseR + mperpx * mShoulder, centerY + msin * mBaseR + mperpy * mShoulder);
-      ctx.lineTo(centerX + mcos * mBackR, centerY + msin * mBackR);
-      ctx.lineTo(centerX + mcos * mBaseR - mperpx * mShoulder, centerY + msin * mBaseR - mperpy * mShoulder);
-      ctx.closePath();
+      ctx.arc(mx, my, active ? 6.0 : 4.5, 0, Math.PI * 2);
       ctx.fillStyle = moveColor;
       ctx.fill();
       ctx.strokeStyle = "#0f172a";
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 1.2;
       ctx.stroke();
       ctx.restore();
     };
 
-    const drawAimCompass = (active: boolean) => {
-      const acos = Math.cos(aAng);
-      const asin = Math.sin(aAng);
-      const aperpx = -asin;
-      const aperpy = acos;
-
+    const drawAimCursor = (active: boolean) => {
       ctx.save();
-      ctx.globalAlpha = active ? 1.0 : 0.36;
-
+      ctx.globalAlpha = active ? 1.0 : 0.38;
       if (active) {
-        ctx.beginPath();
-        ctx.arc(centerX, centerY, radiusPx, aAng - 0.28, aAng + 0.28);
-        ctx.strokeStyle = aimColor;
-        ctx.lineWidth = 2.6;
-        ctx.lineCap = "round";
         ctx.shadowColor = aimColor;
-        ctx.shadowBlur = 9;
+        ctx.shadowBlur = 8;
+
+        // Highlight halo around active Aim cursor
+        ctx.beginPath();
+        ctx.arc(ax, ay, 10, 0, Math.PI * 2);
+        ctx.strokeStyle = aimColor;
+        ctx.lineWidth = 1.5;
+        ctx.globalAlpha = 0.55;
         ctx.stroke();
+        ctx.globalAlpha = 1.0;
       }
 
-      const tipR = radiusPx + 11;
-      const midR = radiusPx + 4.5;
-      const baseR = radiusPx - 2;
-      const sideW = 4.5;
+      // Floating amber diamond + 4 tiny crosshair ticks (distinct from Move cursor)
+      const r = active ? 5.8 : 4.5;
       ctx.beginPath();
-      ctx.moveTo(centerX + acos * tipR, centerY + asin * tipR);
-      ctx.lineTo(centerX + acos * midR + aperpx * sideW, centerY + asin * midR + aperpy * sideW);
-      ctx.lineTo(centerX + acos * baseR, centerY + asin * baseR);
-      ctx.lineTo(centerX + acos * midR - aperpx * sideW, centerY + asin * midR - aperpy * sideW);
+      ctx.moveTo(ax, ay - r);
+      ctx.lineTo(ax + r, ay);
+      ctx.lineTo(ax, ay + r);
+      ctx.lineTo(ax - r, ay);
       ctx.closePath();
       ctx.fillStyle = aimColor;
       ctx.fill();
       ctx.strokeStyle = "#0f172a";
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 1.1;
       ctx.stroke();
 
-      // Short dotted amber sightline extending outward
+      // 4 crisp ticks outside the diamond
+      const tickIn = r + 2;
+      const tickOut = r + 5;
       ctx.beginPath();
-      ctx.moveTo(centerX + acos * (radiusPx + 14), centerY + asin * (radiusPx + 14));
-      ctx.lineTo(centerX + acos * (radiusPx + 36), centerY + asin * (radiusPx + 36));
-      ctx.setLineDash([2, 4]);
+      ctx.moveTo(ax - tickOut, ay); ctx.lineTo(ax - tickIn, ay);
+      ctx.moveTo(ax + tickIn, ay); ctx.lineTo(ax + tickOut, ay);
+      ctx.moveTo(ax, ay - tickOut); ctx.lineTo(ax, ay - tickIn);
+      ctx.moveTo(ax, ay + tickIn); ctx.lineTo(ax, ay + tickOut);
       ctx.strokeStyle = aimColor;
-      ctx.globalAlpha = active ? 0.65 : 0.25;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = active ? 1.7 : 1.2;
+      ctx.lineCap = "round";
       ctx.stroke();
-      ctx.setLineDash([]);
       ctx.restore();
     };
 
-    // Draw inactive compass pointer first, then active pointer on top
+    // Draw inactive cursor first, then active cursor on top
     if (isAimSteer) {
-      drawMoveCompass(false);
-      drawAimCompass(true);
+      drawMoveCursor(false);
+      drawAimCursor(true);
     } else {
-      drawAimCompass(false);
-      drawMoveCompass(true);
+      drawAimCursor(false);
+      drawMoveCursor(true);
     }
 
     // Pointer-lock prompt pill below circle when unlocked
