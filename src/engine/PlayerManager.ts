@@ -1061,10 +1061,32 @@ export class PlayerManager {
             (packet as any).isLaserAiming ||
             packet.isAiming ||
             packet.isThrow ||
-            (packet as any).isMeleeRequested ||
             (packet as any).isVomitAiming ||
             (packet as any).isVomitRequested
           );
+          const isPunchRequested = Boolean(
+            (packet as any).isMeleeRequested ||
+            (packet as any).isTelepunchRequested
+          );
+          if (isPunchRequested) {
+            const walkAngle = experimentalMouseStickMode.getWalkDirectionAngle(kChar.facingAngle ?? 0);
+            const wx = Math.cos(walkAngle);
+            const wy = Math.sin(walkAngle);
+            if ((packet as any).isMeleeRequested) {
+              (packet as any).meleeAimDirX = wx;
+              (packet as any).meleeAimDirY = wy;
+              (packet as any).meleeAimX = kChar.position.x + wx * 3.0;
+              (packet as any).meleeAimY = kChar.position.y + wy * 3.0;
+            }
+            if ((packet as any).isTelepunchRequested) {
+              (packet as any).telepunchAimDirX = wx;
+              (packet as any).telepunchAimDirY = wy;
+            }
+            if (!isShootingOrAimingAction) {
+              kChar.facingAngle = walkAngle;
+              packet.facingAngle = walkAngle;
+            }
+          }
           if (isShootingOrAimingAction) {
             if (
               packet.facingAngle === undefined &&
@@ -1074,6 +1096,8 @@ export class PlayerManager {
               kChar.facingAngle = nextFacing;
               packet.facingAngle = nextFacing;
             }
+          } else if (isPunchRequested) {
+            // Preserve walk-direction facing set above on the punch frame
           } else if (experimentalMouseStickMode.isAimMode) {
             if (Math.hypot(activeAimStick.x, activeAimStick.y) > experimentalMouseStickMode.deadzone) {
               const nextFacing = Math.atan2(activeAimStick.y, activeAimStick.x);
@@ -2839,14 +2863,14 @@ export class PlayerManager {
           aimMode: experimentalMouseStickMode.enabled ? "cursor" : undefined,
           mouseStickVisual: experimentalMouseStickMode.enabled
             ? {
-                circleRadiusWorld: cursorRadiusWorld,
-                cursorWorldX: mouseCursorX,
-                cursorWorldY: mouseCursorY,
-                hasSeparateAimCursor,
-                isAimMode: experimentalMouseStickMode.isAimMode,
-                isWalkHeld: experimentalMouseStickMode.isWalkHeld,
-                isPointerLocked: Boolean(this.inputManager.isPointerLocked || this.inputManager.experimentalMouseStickActive),
-              }
+              circleRadiusWorld: cursorRadiusWorld,
+              cursorWorldX: mouseCursorX,
+              cursorWorldY: mouseCursorY,
+              hasSeparateAimCursor,
+              isAimMode: experimentalMouseStickMode.isAimMode,
+              isWalkHeld: experimentalMouseStickMode.isWalkHeld,
+              isPointerLocked: Boolean(this.inputManager.isPointerLocked || this.inputManager.experimentalMouseStickActive),
+            }
             : null,
         });
       } else if (entry.slotIndex !== undefined) {

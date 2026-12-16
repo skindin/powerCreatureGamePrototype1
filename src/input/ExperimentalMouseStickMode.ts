@@ -197,6 +197,16 @@ export class ExperimentalMouseStickMode {
     return this.aimStick;
   }
 
+  public getWalkDirectionAngle(fallbackFacingAngle: number = 0): number {
+    if (!this.isAimMode && Math.hypot(this.moveStick.x, this.moveStick.y) > this.deadzone) {
+      return Math.atan2(this.moveStick.y, this.moveStick.x);
+    }
+    if (this.hasLastValidMoveVector && Math.hypot(this.lastValidMoveVector.x, this.lastValidMoveVector.y) > 0.001) {
+      return Math.atan2(this.lastValidMoveVector.y, this.lastValidMoveVector.x);
+    }
+    return fallbackFacingAngle;
+  }
+
   public transformBlocksForMouseStickPreset(blocks: ControlBlock[], ownerPrefabId?: string): ControlBlock[] {
     const rev = getControlSchemaRevision();
     if (
@@ -306,12 +316,12 @@ export class ExperimentalMouseStickMode {
         }
         case "melee": {
           block.punch = { code: "KeyD", requireCleanPress: true, inputMode: "direct" };
-          block.punchInMovementDirection = false;
+          block.punchInMovementDirection = true;
           break;
         }
         case "telepunch": {
           block.trigger = { code: "KeyD", requireCleanPress: true, inputMode: "direct" };
-          block.punchInMovementDirection = false;
+          block.punchInMovementDirection = true;
           break;
         }
         case "laser": {
