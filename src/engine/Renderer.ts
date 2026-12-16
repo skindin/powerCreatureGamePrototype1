@@ -1338,21 +1338,25 @@ export class Renderer {
               circleRadiusPx,
               cursor.mouseStickVisual
             );
-          }
 
-          if (!cChar.activeTrajectory || isDirectionalCursorPreview || (isCursorHoldingGun && !isCursorThrowOverride)) {
             const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
-            const showAmberAim = Boolean(
-              cursor.mouseStickVisual?.isAimMode || cursor.mouseStickVisual?.hasSeparateAimCursor
-            );
-            const reticleColor = isCancelZone
-              ? "#ef4444"
-              : (showAmberAim ? "#f59e0b" : cursor.color);
-            const isAimDimmed = Boolean(cursor.mouseStickVisual && !cursor.mouseStickVisual.isAimMode);
-            this.ctx.save();
-            if (isAimDimmed) {
-              this.ctx.globalAlpha *= 0.55;
+            const aimColor = isCancelZone ? "#ef4444" : "#f59e0b";
+            const moveColor = cursor.mouseStickVisual.isWalkHeld ? "#34d399" : "#38bdf8";
+            const moveScreenX = cursor.mouseStickVisual.cursorWorldX * ppu;
+            const moveScreenY = cursor.mouseStickVisual.cursorWorldY * ppu;
+            const isAimActive = cursor.mouseStickVisual.isAimMode;
+
+            // Draw inactive cursor first, active cursor second so active always renders on top
+            if (isAimActive) {
+              this.trajectoryRenderer.drawMouseStickCursor(moveScreenX, moveScreenY, "move", false, moveColor);
+              this.trajectoryRenderer.drawMouseStickCursor(cursorX, cursorY, "aim", true, aimColor);
+            } else {
+              this.trajectoryRenderer.drawMouseStickCursor(cursorX, cursorY, "aim", false, aimColor);
+              this.trajectoryRenderer.drawMouseStickCursor(moveScreenX, moveScreenY, "move", true, moveColor);
             }
+          } else if (!cChar.activeTrajectory || isDirectionalCursorPreview || (isCursorHoldingGun && !isCursorThrowOverride)) {
+            const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
+            const reticleColor = isCancelZone ? "#ef4444" : cursor.color;
             if (cursorAimMode === "rawVector") {
               const originEnt = (
                 cChar.grappledTarget &&
@@ -1376,18 +1380,6 @@ export class Renderer {
             } else {
               this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "cursor");
             }
-            this.ctx.restore();
-          }
-
-          if (cursor.mouseStickVisual?.hasSeparateAimCursor) {
-            const walkCursorX = cursor.mouseStickVisual.cursorWorldX * ppu;
-            const walkCursorY = cursor.mouseStickVisual.cursorWorldY * ppu;
-            this.ctx.save();
-            if (cursor.mouseStickVisual.isAimMode) {
-              this.ctx.globalAlpha *= 0.55;
-            }
-            this.trajectoryRenderer.drawAimReticle(walkCursorX, walkCursorY, cursor.color, false, "cursor");
-            this.ctx.restore();
           }
 
           if (cursor.boostVisual) {
