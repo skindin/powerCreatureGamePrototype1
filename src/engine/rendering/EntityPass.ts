@@ -1401,8 +1401,6 @@ export class EntityPass {
     const dashGap = 4;
 
     ctx.save();
-    ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
-    ctx.shadowBlur = 3;
 
     if (isPerfectVertical) {
       const innerRadius = renderRadius * 0.50;
@@ -1422,10 +1420,13 @@ export class EntityPass {
 
       ctx.beginPath();
       ctx.arc(x, y, outerRadius, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.98)";
-      ctx.lineWidth = strokeWidth;
       ctx.setLineDash([dashLen, dashGap]);
       ctx.lineDashOffset = -roll.visualPhase * outerRadius * spinSign;
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
+      ctx.lineWidth = strokeWidth + 1.4;
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.98)";
+      ctx.lineWidth = strokeWidth;
       ctx.stroke();
     } else {
       const rollDirAngle = Math.atan2(-wx, wy);
@@ -1461,10 +1462,13 @@ export class EntityPass {
 
       ctx.beginPath();
       ctx.ellipse(0, 0, a, b, 0, topStart, topEnd);
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.98)";
-      ctx.lineWidth = strokeWidth;
       ctx.setLineDash([dashLen, dashGap]);
       ctx.lineDashOffset = dashOffset;
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
+      ctx.lineWidth = strokeWidth + 1.4;
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.98)";
+      ctx.lineWidth = strokeWidth;
       ctx.stroke();
 
       ctx.beginPath();
@@ -1497,6 +1501,9 @@ export class EntityPass {
     ctx.arcTo(x2, y2, x1, y1, radius);
     ctx.closePath();
     ctx.fill();
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.5)";
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
   }
 
   private static drawFixedSpeedTriangles(
@@ -1526,8 +1533,6 @@ export class EntityPass {
     const sSign = spinSign || 1;
 
     ctx.save();
-    ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
-    ctx.shadowBlur = 3;
 
     for (let k = 0; k < numTriangles; k++) {
       const t = (k * sliceAngle + sSign * fixedPhase) % (Math.PI * 2);

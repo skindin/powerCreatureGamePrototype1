@@ -540,8 +540,8 @@ async function bootstrap(): Promise<void> {
   const knownActivePlayerIds = new Set<string>(
     Array.from(gameLoop.players.values()).map((p) => p.character.id)
   );
-  const autoSelectMostRecentPlayerIfUnpinned = () => {
-    if (!gameLoop) return;
+  const autoSelectMostRecentPlayerIfUnpinned = (): boolean => {
+    if (!gameLoop) return false;
     const playerEntries = Array.from(gameLoop.players.values());
     const playerChars = playerEntries.map((p) => p.character);
     const newlyAddedPlayers = playerChars.filter((c) => !knownActivePlayerIds.has(c.id));
@@ -554,7 +554,7 @@ async function bootstrap(): Promise<void> {
 
     if (!devPanel.hasManualSelection && mostRecentPlayer && devPanel.selectedEntity !== mostRecentPlayer) {
       devPanel.setSelectedEntity(mostRecentPlayer, false);
-      return;
+      return true;
     }
 
     const allChars = gameLoop.allCharacters;
@@ -563,15 +563,19 @@ async function bootstrap(): Promise<void> {
         mostRecentPlayer || gameLoop.primaryCharacter || allChars[0] || objects[0] || (null as any),
         false
       );
+      return true;
     }
+    return false;
   };
   // Initially auto-select the most recent active player (if any) before manual user selection
   autoSelectMostRecentPlayerIfUnpinned();
   gameLoop.onPlayersChanged = () => {
     originalOnPlayersChanged?.();
     updateJoinBanner();
-    devPanel.updateSelectorOptions();
-    autoSelectMostRecentPlayerIfUnpinned();
+    const didSelectEntity = autoSelectMostRecentPlayerIfUnpinned();
+    if (!didSelectEntity) {
+      devPanel.updateSelectorOptions();
+    }
   };
 
   // Sprint interaction
@@ -868,6 +872,7 @@ async function bootstrap(): Promise<void> {
       devContainer.classList.remove("collapsed");
       toggleSidebarBtn?.classList.add("active");
       quickSidebarTab?.classList.add("hidden");
+      devPanel.flushPendingUiRefresh();
     } else {
       devContainer.classList.add("collapsed");
       toggleSidebarBtn?.classList.remove("active");

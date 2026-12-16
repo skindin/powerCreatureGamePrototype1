@@ -3,6 +3,9 @@ import {
   getStanceDisabledBlockTypes,
   getSlotStageId,
   resolveStageScrollerSettings,
+  getControlSchemaRevision,
+  bumpControlSchemaRevision,
+  subscribeControlSchemaRevision,
   type ResolvedStageScrollerSettings,
   type BlockInputSlot,
   type ControlBlock,
@@ -29,29 +32,11 @@ import { DefaultControlBlocks, DefaultGamepadControlBlocks } from "./presets/Def
 
 export type MoveKeysSlot = NonNullable<WalkSprintControlBlock["moveKeys"]>;
 
-let controlSchemaRevision = 1;
-const controlSchemaRevisionListeners = new Set<() => void>();
-
-export function getControlSchemaRevision(): number {
-  return controlSchemaRevision;
-}
-
-export function bumpControlSchemaRevision(): number {
-  controlSchemaRevision += 1;
-  for (const cb of Array.from(controlSchemaRevisionListeners)) {
-    try {
-      cb();
-    } catch { }
-  }
-  return controlSchemaRevision;
-}
-
-export function subscribeControlSchemaRevision(cb: () => void): () => void {
-  controlSchemaRevisionListeners.add(cb);
-  return () => {
-    controlSchemaRevisionListeners.delete(cb);
-  };
-}
+export {
+  getControlSchemaRevision,
+  bumpControlSchemaRevision,
+  subscribeControlSchemaRevision,
+};
 
 export interface ControlLegendItem {
   id: string;
@@ -912,7 +897,7 @@ export function computeLegendSignature(
   charId: string,
   device: BlockDeviceChannel
 ): string {
-  return `${controlSchemaRevision}|${charId}|${device}|${items
+  return `${getControlSchemaRevision()}|${charId}|${device}|${items
     .map((it) => {
       const mk = it.moveKeyCodes
         ? `${it.moveKeyCodes.up || ""},${it.moveKeyCodes.down || ""},${it.moveKeyCodes.left || ""},${it.moveKeyCodes.right || ""}`

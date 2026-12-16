@@ -90,10 +90,14 @@ export class SinglePlayerHud {
   private visualBlocks: Map<string, VisualPowerBlock> = new Map();
   private visualHealthBlocks: Map<string, VisualHealthBlock> = new Map();
   private lastTargetCharacter: Character | null = null;
-  private lastHealthBlocksHtml: string = "";
-  private lastHealthTagsHtml: string = "";
-  private lastPowerBlocksHtml: string = "";
-  private lastPowerTagsHtml: string = "";
+  private healthBlockEls: Map<string, HTMLElement> = new Map();
+  private lastHealthBlockOrderKey: string = "";
+  private healthTagEls: Map<string, { root: HTMLElement; iconEl?: HTMLElement; nameEl: HTMLElement; rateEl: HTMLElement }> = new Map();
+  private lastHealthTagOrderKey: string = "";
+  private powerBlockEls: Map<string, HTMLElement> = new Map();
+  private lastPowerBlockOrderKey: string = "";
+  private powerTagEls: Map<string, { root: HTMLElement; iconEl?: HTMLElement; nameEl: HTMLElement; rateEl: HTMLElement }> = new Map();
+  private lastPowerTagOrderKey: string = "";
 
   constructor(index: number) {
     this.rootEl = document.createElement("div");
@@ -229,22 +233,26 @@ export class SinglePlayerHud {
     this.visualHpPct = -1;
     this.visualEnergyPct = -1;
     this.visualMainStaminaPct = -1;
-    if (this.lastHealthBlocksHtml !== "" && this.healthBlocksContainerEl) {
-      this.healthBlocksContainerEl.innerHTML = "";
+    if (this.lastHealthBlockOrderKey !== "" && this.healthBlocksContainerEl) {
+      this.healthBlocksContainerEl.textContent = "";
     }
-    if (this.lastHealthTagsHtml !== "" && this.healthModTagsEl) {
-      this.healthModTagsEl.innerHTML = "";
+    if (this.lastHealthTagOrderKey !== "" && this.healthModTagsEl) {
+      this.healthModTagsEl.textContent = "";
     }
-    if (this.lastPowerBlocksHtml !== "" && this.powerBlocksContainerEl) {
-      this.powerBlocksContainerEl.innerHTML = "";
+    if (this.lastPowerBlockOrderKey !== "" && this.powerBlocksContainerEl) {
+      this.powerBlocksContainerEl.textContent = "";
     }
-    if (this.lastPowerTagsHtml !== "" && this.powerTagsEl) {
-      this.powerTagsEl.innerHTML = "";
+    if (this.lastPowerTagOrderKey !== "" && this.powerTagsEl) {
+      this.powerTagsEl.textContent = "";
     }
-    this.lastHealthBlocksHtml = "";
-    this.lastHealthTagsHtml = "";
-    this.lastPowerBlocksHtml = "";
-    this.lastPowerTagsHtml = "";
+    this.healthBlockEls.clear();
+    this.healthTagEls.clear();
+    this.powerBlockEls.clear();
+    this.powerTagEls.clear();
+    this.lastHealthBlockOrderKey = "";
+    this.lastHealthTagOrderKey = "";
+    this.lastPowerBlockOrderKey = "";
+    this.lastPowerTagOrderKey = "";
   }
 
   private smoothPct(current: number, target: number, rate: number, dt: number): number {
@@ -549,78 +557,257 @@ export class SinglePlayerHud {
 
     const sortedBlocks = Array.from(this.visualHealthBlocks.values()).sort((a, b) => a.order - b.order);
 
-    if (sortedBlocks.length === 0) {
-      if (this.lastHealthBlocksHtml !== "") {
-        this.healthBlocksContainerEl.innerHTML = "";
-        this.lastHealthBlocksHtml = "";
+    const blockSpecs: Array<{
+      key: string;
+      className: string;
+      left: string;
+      width: string;
+      background: string;
+      borderStyle: string;
+      opacity: string;
+      title: string;
+    }> = [];
+    const tagSpecs: Array<{
+      key: string;
+      className: string;
+      icon: string;
+      name: string;
+      rate: string;
+      border: string;
+      background: string;
+      color: string;
+      opacity: string;
+      title: string;
+    }> = [];
+
+    if (sortedBlocks.length > 0) {
+      const positiveBlocks = sortedBlocks.filter((b) => b.isPositive);
+      const negativeBlocks = sortedBlocks.filter((b) => !b.isPositive);
+
+      // 1. Subtracting Modifiers (Damage, Aura, Hits):
+      // Rendered ON TOP OF and COMPLETELY WITHIN the health block.
+      let rightAnchorHp = visualHpPct;
+      for (const vb of negativeBlocks) {
+        if (vb.currentUnits <= 0.01) continue;
+        const widthPct = Math.max(0.4, (vb.currentUnits / Math.max(1, maxHp)) * 100);
+        const actualWidth = Math.min(rightAnchorHp, widthPct);
+        const leftPct = Math.max(0, rightAnchorHp - actualWidth);
+        const units = vb.stableUnits;
+        blockSpecs.push({
+          key: `neg:${vb.id}`,
+          className: "hud-power-block hud-block-neg",
+          left: `${leftPct.toFixed(1)}%`,
+          width: `${actualWidth.toFixed(1)}%`,
+          background: vb.color,
+          borderStyle: "1px solid rgba(0, 0, 0, 0.25)",
+          opacity: "1",
+          title: `${vb.name}: -${Math.round(vb.stableUnits)}${vb.isBurst ? "" : "/s"} (${units.toFixed(1)} HP / sec)`,
+        });
+        rightAnchorHp = leftPct;
       }
-      if (this.lastHealthTagsHtml !== "") {
-        this.healthModTagsEl.innerHTML = "";
-        this.lastHealthTagsHtml = "";
+
+      // 2. Positive Modifiers (Healing):
+      // Placed extending OUTWARD to the right of visualHpPct
+      let posLeftPct = visualHpPct;
+      for (const vb of positiveBlocks) {
+        if (vb.currentUnits <= 0.01) continue;
+        const units = vb.currentUnits;
+        const widthPct = Math.max(0.4, (units / Math.max(1, maxHp)) * 100);
+        blockSpecs.push({
+          key: `pos:${vb.id}`,
+          className: "hud-power-block hud-block-pos",
+          left: `${posLeftPct.toFixed(1)}%`,
+          width: `${widthPct.toFixed(1)}%`,
+          background: vb.color,
+          borderStyle: "1px solid rgba(0, 0, 0, 0.25)",
+          opacity: "1",
+          title: `${vb.name}: +${Math.round(vb.stableUnits)}${vb.isBurst ? "" : "/s"} (${units.toFixed(1)} HP / sec)`,
+        });
+        posLeftPct += widthPct;
       }
-      return;
+
+      // Mod tags with + and - signs
+      for (const vb of sortedBlocks) {
+        if (vb.currentUnits <= 0.01) continue;
+        const rateSuffix = vb.isBurst ? "" : "/s";
+        const amount = Math.round(vb.stableUnits);
+        const sign = vb.isPositive ? "+" : "-";
+        const tagOpacity = Math.min(1, Math.max(0.1, vb.currentUnits / (vb.isBurst ? 3 : 1.5))).toFixed(1);
+        tagSpecs.push({
+          key: vb.id,
+          className: "hud-power-tag",
+          icon: "",
+          name: vb.name,
+          rate: `${sign}${amount}${rateSuffix}`,
+          border: vb.color,
+          background: `${vb.color}33`,
+          color: vb.color,
+          opacity: tagOpacity,
+          title: `${vb.name}: ${sign}${amount}${rateSuffix}`,
+        });
+      }
     }
 
-    const positiveBlocks = sortedBlocks.filter((b) => b.isPositive);
-    const negativeBlocks = sortedBlocks.filter((b) => !b.isPositive);
+    this.lastHealthBlockOrderKey = SinglePlayerHud.syncBarBlockContainer(
+      this.healthBlocksContainerEl,
+      this.healthBlockEls,
+      this.lastHealthBlockOrderKey,
+      blockSpecs,
+      true
+    );
+    this.lastHealthTagOrderKey = SinglePlayerHud.syncTagContainer(
+      this.healthModTagsEl,
+      this.healthTagEls,
+      this.lastHealthTagOrderKey,
+      tagSpecs
+    );
+  }
 
-    let blocksHtml = "";
-
-    // 1. Subtracting Modifiers (Damage, Aura, Hits):
-    // Rendered ON TOP OF and COMPLETELY WITHIN the health block.
-    let rightAnchorHp = visualHpPct;
-    for (const vb of negativeBlocks) {
-      if (vb.currentUnits <= 0.01) continue;
-      const widthPct = Math.max(0.4, (vb.currentUnits / Math.max(1, maxHp)) * 100);
-      const actualWidth = Math.min(rightAnchorHp, widthPct);
-      const leftPct = Math.max(0, rightAnchorHp - actualWidth);
-      const units = vb.stableUnits;
-
-      blocksHtml += `
-        <div class="hud-power-block hud-block-neg" style="left: ${leftPct.toFixed(1)}%; width: ${actualWidth.toFixed(1)}%; top: 0; height: 100%; background: ${vb.color}; border-right: 1px solid rgba(0, 0, 0, 0.25);" title="${vb.name}: -${Math.round(vb.stableUnits)}${vb.isBurst ? "" : "/s"} (${units.toFixed(1)} HP / sec)"></div>
-      `;
-      rightAnchorHp = leftPct;
+  private static syncBarBlockContainer(
+    container: HTMLElement | null,
+    pool: Map<string, HTMLElement>,
+    prevOrderKey: string,
+    specs: Array<{
+      key: string;
+      className: string;
+      left: string;
+      width: string;
+      background: string;
+      borderStyle: string;
+      opacity: string;
+      title: string;
+    }>,
+    isHealth: boolean
+  ): string {
+    if (!container) return prevOrderKey;
+    if (specs.length === 0) {
+      if (prevOrderKey !== "") {
+        container.textContent = "";
+        pool.clear();
+      }
+      return "";
     }
-
-    // 2. Positive Modifiers (Healing):
-    // Placed extending OUTWARD to the right of visualHpPct
-    let posLeftPct = visualHpPct;
-    for (const vb of positiveBlocks) {
-      if (vb.currentUnits <= 0.01) continue;
-      const units = vb.currentUnits;
-      const widthPct = Math.max(0.4, (units / Math.max(1, maxHp)) * 100);
-      blocksHtml += `
-        <div class="hud-power-block hud-block-pos" style="left: ${posLeftPct.toFixed(1)}%; width: ${widthPct.toFixed(1)}%; top: 0; height: 100%; background: ${vb.color}; border-left: 1px solid rgba(0, 0, 0, 0.25);" title="${vb.name}: +${Math.round(vb.stableUnits)}${vb.isBurst ? "" : "/s"} (${units.toFixed(1)} HP / sec)"></div>
-      `;
-      posLeftPct += widthPct;
+    let nextOrderKey = specs[0].key;
+    for (let i = 1; i < specs.length; i++) {
+      nextOrderKey += "|" + specs[i].key;
     }
-
-    // Mod tags with + and - signs
-    let tagsHtml = "";
-    for (const vb of sortedBlocks) {
-      if (vb.currentUnits <= 0.01) continue;
-
-      const rateSuffix = vb.isBurst ? "" : "/s";
-      const amount = Math.round(vb.stableUnits);
-      const sign = vb.isPositive ? "+" : "-";
-      const tagOpacity = Math.min(1, Math.max(0.1, vb.currentUnits / (vb.isBurst ? 3 : 1.5))).toFixed(1);
-
-      tagsHtml += `
-        <div class="hud-power-tag" style="border-color: ${vb.color}; background: ${vb.color}33; color: ${vb.color}; opacity: ${tagOpacity};" title="${vb.name}: ${sign}${amount}${rateSuffix}">
-          <span class="hud-tag-name">${vb.name}</span>
-          <span class="hud-tag-rate">${sign}${amount}${rateSuffix}</span>
-        </div>
-      `;
+    const structureChanged = nextOrderKey !== prevOrderKey;
+    if (structureChanged) {
+      const keepKeys = new Set<string>(specs.map((s) => s.key));
+      for (const [k, el] of pool.entries()) {
+        if (!keepKeys.has(k)) {
+          el.remove();
+          pool.delete(k);
+        }
+      }
+      for (const spec of specs) {
+        let el = pool.get(spec.key);
+        if (!el) {
+          el = document.createElement("div");
+          el.className = spec.className;
+          el.style.top = "0";
+          el.style.height = "100%";
+          if (spec.key.startsWith("pos:")) {
+            el.style.borderLeft = spec.borderStyle;
+          } else if (isHealth || !spec.key.includes(":ant:")) {
+            el.style.borderRight = spec.borderStyle;
+          } else {
+            el.style.border = spec.borderStyle;
+          }
+          pool.set(spec.key, el);
+        }
+        container.appendChild(el);
+      }
     }
+    for (const spec of specs) {
+      const el = pool.get(spec.key)!;
+      if (el.style.left !== spec.left) el.style.left = spec.left;
+      if (el.style.width !== spec.width) el.style.width = spec.width;
+      if (el.style.background !== spec.background) el.style.background = spec.background;
+      if (el.style.opacity !== spec.opacity) el.style.opacity = spec.opacity;
+      if (el.title !== spec.title) el.title = spec.title;
+    }
+    return nextOrderKey;
+  }
 
-    if (blocksHtml !== this.lastHealthBlocksHtml) {
-      this.healthBlocksContainerEl.innerHTML = blocksHtml;
-      this.lastHealthBlocksHtml = blocksHtml;
+  private static syncTagContainer(
+    container: HTMLElement | null,
+    pool: Map<string, { root: HTMLElement; iconEl?: HTMLElement; nameEl: HTMLElement; rateEl: HTMLElement }>,
+    prevOrderKey: string,
+    specs: Array<{
+      key: string;
+      className: string;
+      icon: string;
+      name: string;
+      rate: string;
+      border: string;
+      background: string;
+      color: string;
+      opacity: string;
+      title: string;
+    }>
+  ): string {
+    if (!container) return prevOrderKey;
+    if (specs.length === 0) {
+      if (prevOrderKey !== "") {
+        container.textContent = "";
+        pool.clear();
+      }
+      return "";
     }
-    if (tagsHtml !== this.lastHealthTagsHtml) {
-      this.healthModTagsEl.innerHTML = tagsHtml;
-      this.lastHealthTagsHtml = tagsHtml;
+    let nextOrderKey = specs[0].key;
+    for (let i = 1; i < specs.length; i++) {
+      nextOrderKey += "|" + specs[i].key;
     }
+    if (nextOrderKey !== prevOrderKey) {
+      const keepKeys = new Set<string>(specs.map((s) => s.key));
+      for (const [k, rec] of pool.entries()) {
+        if (!keepKeys.has(k)) {
+          rec.root.remove();
+          pool.delete(k);
+        }
+      }
+      for (const spec of specs) {
+        let rec = pool.get(spec.key);
+        if (!rec) {
+          const root = document.createElement("div");
+          root.className = spec.className;
+          let iconEl: HTMLElement | undefined;
+          if (spec.icon) {
+            iconEl = document.createElement("span");
+            iconEl.className = "hud-tag-icon";
+            iconEl.textContent = spec.icon;
+            root.appendChild(iconEl);
+          }
+          const nameEl = document.createElement("span");
+          nameEl.className = "hud-tag-name";
+          const rateEl = document.createElement("span");
+          rateEl.className = "hud-tag-rate";
+          root.appendChild(nameEl);
+          root.appendChild(rateEl);
+          rec = { root, iconEl, nameEl, rateEl };
+          pool.set(spec.key, rec);
+        }
+        container.appendChild(rec.root);
+      }
+    }
+    for (const spec of specs) {
+      const rec = pool.get(spec.key)!;
+      if (rec.nameEl.textContent !== spec.name) rec.nameEl.textContent = spec.name;
+      if (rec.rateEl.textContent !== spec.rate) rec.rateEl.textContent = spec.rate;
+      if (spec.border && rec.root.style.border !== spec.border) {
+        if (spec.border.includes("solid") || spec.border.includes("dotted")) {
+          rec.root.style.border = spec.border;
+        } else if (rec.root.style.borderColor !== spec.border) {
+          rec.root.style.borderColor = spec.border;
+        }
+      }
+      if (spec.background && rec.root.style.background !== spec.background) rec.root.style.background = spec.background;
+      if (spec.color && rec.root.style.color !== spec.color) rec.root.style.color = spec.color;
+      if (rec.root.style.opacity !== spec.opacity) rec.root.style.opacity = spec.opacity;
+      if (rec.root.title !== spec.title) rec.root.title = spec.title;
+    }
+    return nextOrderKey;
   }
 
   private renderPowerBlocks(
@@ -792,117 +979,133 @@ export class SinglePlayerHud {
 
     const sortedBlocks = Array.from(this.visualBlocks.values()).sort((a, b) => a.order - b.order);
 
-    if (sortedBlocks.length === 0) {
-      if (this.lastPowerBlocksHtml !== "") {
-        this.powerBlocksContainerEl.innerHTML = "";
-        this.lastPowerBlocksHtml = "";
-      }
-      let emptyTagsHtml = "";
-      if (isAlertActive && alert) {
-        const rateSuffix = alert.isBurst ? "" : "/s";
-        const amountStr = `-${alert.cost}${rateSuffix}`;
-        emptyTagsHtml = `
-          <div class="hud-power-tag hud-tag-denied" title="${alert.abilityName}: ${amountStr} (${alert.reason})">
-            <span class="hud-tag-icon">⚠️</span>
-            <span class="hud-tag-name">${alert.abilityName}</span>
-            <span class="hud-tag-rate">${amountStr}</span>
-          </div>
-        `;
-      }
-      if (emptyTagsHtml !== this.lastPowerTagsHtml) {
-        this.powerTagsEl.innerHTML = emptyTagsHtml;
-        this.lastPowerTagsHtml = emptyTagsHtml;
-      }
-      return;
-    }
-
-    const positiveBlocks = sortedBlocks.filter((b) => b.isPositive);
-    const negativeBlocks = sortedBlocks.filter((b) => !b.isPositive);
-
-    let blocksHtml = "";
-
-    // 1. Subtracting Modifiers (Bursts, Power Draws, Anticipated Costs)
-    let rightAnchorEnergy = visualEnergyPct;
-    for (const vb of negativeBlocks) {
-      if (vb.currentWatts <= 0.01) continue;
-      const widthPct = Math.max(0.4, (vb.currentWatts / energyCap) * 100);
-      const actualWidth = Math.min(rightAnchorEnergy, widthPct);
-      const leftPct = Math.max(0, rightAnchorEnergy - actualWidth);
-      const joules = vb.stableWatts;
-
-      const anticipatedClass = vb.isAnticipated ? "hud-block-anticipated" : "";
-      const borderStyle = vb.isAnticipated
-        ? "border: 1.5px dotted rgba(255, 255, 255, 0.6);"
-        : "border-right: 1px solid rgba(0, 0, 0, 0.25);";
-      const opacityStyle = vb.isAnticipated ? "opacity: 0.52;" : "";
-
-      blocksHtml += `
-        <div class="hud-power-block hud-block-neg ${anticipatedClass}" style="left: ${leftPct.toFixed(1)}%; width: ${actualWidth.toFixed(1)}%; top: 0; height: 100%; background: ${vb.color}; ${borderStyle} ${opacityStyle}" title="${vb.name}${vb.isAnticipated ? " (Anticipated)" : ""}: -${Math.round(vb.stableWatts)}${vb.isBurst ? "" : "/s"} (${Math.round(joules)} J${vb.isBurst ? "" : " / sec"})"></div>
-      `;
-      rightAnchorEnergy = leftPct;
-    }
-
-    // 2. Positive Modifiers (Nutrition)
-    let posLeftPct = visualEnergyPct;
-    for (const vb of positiveBlocks) {
-      if (vb.currentWatts <= 0.01) continue;
-      const joules = vb.currentWatts;
-      const widthPct = Math.max(0.4, (joules / energyCap) * 100);
-      blocksHtml += `
-        <div class="hud-power-block hud-block-pos" style="left: ${posLeftPct.toFixed(1)}%; width: ${widthPct.toFixed(1)}%; top: 0; height: 100%; background: ${vb.color}; border-left: 1px solid rgba(0, 0, 0, 0.25);" title="${vb.name}: +${Math.round(vb.stableWatts)}${vb.isBurst ? "" : "/s"} (${Math.round(joules)} J / sec)"></div>
-      `;
-      posLeftPct += widthPct;
-    }
-
-    // Mod tags with + and - signs
-    let tagsHtml = "";
-    for (const vb of sortedBlocks) {
-      if (vb.currentWatts <= 0.01) continue;
-      if (isAlertActive && alert && vb.isAnticipated && vb.id === alert.abilityId) continue;
-
-      const rateSuffix = vb.isBurst ? "" : "/s";
-      const energyAmount = Math.round(vb.stableWatts);
-      const sign = vb.isPositive ? "+" : "-";
-
-      const tagAnticipatedClass = vb.isAnticipated ? "hud-tag-anticipated" : "";
-      const tagBorderStyle = vb.isAnticipated
-        ? `border: 1.5px dotted ${vb.color};`
-        : `border: 1.5px solid ${vb.color};`;
-      const tagBackground = vb.isAnticipated
-        ? `${vb.color}18`
-        : `${vb.color}33`;
-      const baseTagOpacity = vb.isAnticipated ? 0.65 : 1.0;
-      const tagOpacity = Math.min(baseTagOpacity, Math.max(0.1, (vb.currentWatts / 15) * baseTagOpacity)).toFixed(1);
-
-      tagsHtml += `
-        <div class="hud-power-tag ${tagAnticipatedClass}" style="${tagBorderStyle} background: ${tagBackground}; color: ${vb.color}; opacity: ${tagOpacity};" title="${vb.name}${vb.isAnticipated ? " (Anticipated)" : ""}: ${sign}${energyAmount}${rateSuffix}">
-          <span class="hud-tag-name">${vb.name}</span>
-          <span class="hud-tag-rate">${sign}${energyAmount}${rateSuffix}</span>
-        </div>
-      `;
-    }
+    const blockSpecs: Array<{
+      key: string;
+      className: string;
+      left: string;
+      width: string;
+      background: string;
+      borderStyle: string;
+      opacity: string;
+      title: string;
+    }> = [];
+    const tagSpecs: Array<{
+      key: string;
+      className: string;
+      icon: string;
+      name: string;
+      rate: string;
+      border: string;
+      background: string;
+      color: string;
+      opacity: string;
+      title: string;
+    }> = [];
 
     if (isAlertActive && alert) {
       const rateSuffix = alert.isBurst ? "" : "/s";
       const amountStr = `-${alert.cost}${rateSuffix}`;
-      tagsHtml =
-        `
-        <div class="hud-power-tag hud-tag-denied" title="${alert.abilityName}: ${amountStr} (${alert.reason})">
-          <span class="hud-tag-icon">⚠️</span>
-          <span class="hud-tag-name">${alert.abilityName}</span>
-          <span class="hud-tag-rate">${amountStr}</span>
-        </div>
-      ` + tagsHtml;
+      tagSpecs.push({
+        key: "__alert__",
+        className: "hud-power-tag hud-tag-denied",
+        icon: "⚠️",
+        name: alert.abilityName,
+        rate: amountStr,
+        border: "",
+        background: "",
+        color: "",
+        opacity: "1",
+        title: `${alert.abilityName}: ${amountStr} (${alert.reason})`,
+      });
     }
 
-    if (blocksHtml !== this.lastPowerBlocksHtml) {
-      this.powerBlocksContainerEl.innerHTML = blocksHtml;
-      this.lastPowerBlocksHtml = blocksHtml;
+    if (sortedBlocks.length > 0) {
+      const positiveBlocks = sortedBlocks.filter((b) => b.isPositive);
+      const negativeBlocks = sortedBlocks.filter((b) => !b.isPositive);
+
+      // 1. Subtracting Modifiers (Bursts, Power Draws, Anticipated Costs)
+      let rightAnchorEnergy = visualEnergyPct;
+      for (const vb of negativeBlocks) {
+        if (vb.currentWatts <= 0.01) continue;
+        const widthPct = Math.max(0.4, (vb.currentWatts / energyCap) * 100);
+        const actualWidth = Math.min(rightAnchorEnergy, widthPct);
+        const leftPct = Math.max(0, rightAnchorEnergy - actualWidth);
+        const joules = vb.stableWatts;
+        const antKey = vb.isAnticipated ? "ant" : "act";
+        blockSpecs.push({
+          key: `neg:${antKey}:${vb.id}`,
+          className: `hud-power-block hud-block-neg ${vb.isAnticipated ? "hud-block-anticipated" : ""}`,
+          left: `${leftPct.toFixed(1)}%`,
+          width: `${actualWidth.toFixed(1)}%`,
+          background: vb.color,
+          borderStyle: vb.isAnticipated
+            ? "1.5px dotted rgba(255, 255, 255, 0.6)"
+            : "1px solid rgba(0, 0, 0, 0.25)",
+          opacity: vb.isAnticipated ? "0.52" : "1",
+          title: `${vb.name}${vb.isAnticipated ? " (Anticipated)" : ""}: -${Math.round(vb.stableWatts)}${vb.isBurst ? "" : "/s"} (${Math.round(joules)} J${vb.isBurst ? "" : " / sec"})`,
+        });
+        rightAnchorEnergy = leftPct;
+      }
+
+      // 2. Positive Modifiers (Nutrition)
+      let posLeftPct = visualEnergyPct;
+      for (const vb of positiveBlocks) {
+        if (vb.currentWatts <= 0.01) continue;
+        const joules = vb.currentWatts;
+        const widthPct = Math.max(0.4, (joules / energyCap) * 100);
+        blockSpecs.push({
+          key: `pos:act:${vb.id}`,
+          className: "hud-power-block hud-block-pos",
+          left: `${posLeftPct.toFixed(1)}%`,
+          width: `${widthPct.toFixed(1)}%`,
+          background: vb.color,
+          borderStyle: "1px solid rgba(0, 0, 0, 0.25)",
+          opacity: "1",
+          title: `${vb.name}: +${Math.round(vb.stableWatts)}${vb.isBurst ? "" : "/s"} (${Math.round(joules)} J / sec)`,
+        });
+        posLeftPct += widthPct;
+      }
+
+      // Mod tags with + and - signs
+      for (const vb of sortedBlocks) {
+        if (vb.currentWatts <= 0.01) continue;
+        if (isAlertActive && alert && vb.isAnticipated && vb.id === alert.abilityId) continue;
+
+        const rateSuffix = vb.isBurst ? "" : "/s";
+        const energyAmount = Math.round(vb.stableWatts);
+        const sign = vb.isPositive ? "+" : "-";
+        const antKey = vb.isAnticipated ? "ant" : "act";
+        const baseTagOpacity = vb.isAnticipated ? 0.65 : 1.0;
+        const tagOpacity = Math.min(baseTagOpacity, Math.max(0.1, (vb.currentWatts / 15) * baseTagOpacity)).toFixed(1);
+
+        tagSpecs.push({
+          key: `${antKey}:${vb.id}`,
+          className: `hud-power-tag ${vb.isAnticipated ? "hud-tag-anticipated" : ""}`,
+          icon: "",
+          name: vb.name,
+          rate: `${sign}${energyAmount}${rateSuffix}`,
+          border: vb.isAnticipated ? `1.5px dotted ${vb.color}` : `1.5px solid ${vb.color}`,
+          background: vb.isAnticipated ? `${vb.color}18` : `${vb.color}33`,
+          color: vb.color,
+          opacity: tagOpacity,
+          title: `${vb.name}${vb.isAnticipated ? " (Anticipated)" : ""}: ${sign}${energyAmount}${rateSuffix}`,
+        });
+      }
     }
-    if (tagsHtml !== this.lastPowerTagsHtml) {
-      this.powerTagsEl.innerHTML = tagsHtml;
-      this.lastPowerTagsHtml = tagsHtml;
-    }
+
+    this.lastPowerBlockOrderKey = SinglePlayerHud.syncBarBlockContainer(
+      this.powerBlocksContainerEl,
+      this.powerBlockEls,
+      this.lastPowerBlockOrderKey,
+      blockSpecs,
+      false
+    );
+    this.lastPowerTagOrderKey = SinglePlayerHud.syncTagContainer(
+      this.powerTagsEl,
+      this.powerTagEls,
+      this.lastPowerTagOrderKey,
+      tagSpecs
+    );
   }
 }
 
@@ -921,11 +1124,22 @@ export class EnergyHud {
   private lastLegendEvalMs: number[] = [0, 0, 0, 0];
   private lastLegendHeights: number[] = [0, 0, 0, 0];
   private lastStageWheelSignatures: string[] = ["", "", "", ""];
+  private lastStageWheelKey: string[] = ["", "", "", ""];
+  private lastStageWheelEvalMs: number[] = [0, 0, 0, 0];
+  private lastStageWheelPlacement: ("cursor" | "screen")[] = ["screen", "screen", "screen", "screen"];
+  private lastStageWheelDims: Array<{ w: number; h: number }> = [
+    { w: 110, h: 56 },
+    { w: 110, h: 56 },
+    { w: 110, h: 56 },
+    { w: 110, h: 56 },
+  ];
   private lastMobileLegendSignature: string = "";
   private lastMobileLegendKey: string = "";
   private lastMobileLegendEvalMs: number = 0;
   private cachedCanvas: HTMLCanvasElement | null = null;
   private lastOverlayRect = { left: -1, top: -1, width: -1, height: -1 };
+  private lastCanvasBoundsCheckMs: number = 0;
+  private canvasBoundsDirty: boolean = true;
   private gameLoop: GameLoop;
   private devPanel: DevPanel;
 
@@ -1002,6 +1216,10 @@ export class EnergyHud {
         e.preventDefault();
         this.toggleCollapse();
       }
+    });
+
+    window.addEventListener("resize", () => {
+      this.canvasBoundsDirty = true;
     });
   }
 
@@ -1133,7 +1351,8 @@ export class EnergyHud {
     slotIdx: number,
     char: Character | null,
     device: BlockDeviceChannel,
-    density: "single" | "split2" | "quad"
+    density: "single" | "split2" | "quad",
+    nowMs: number = performance.now()
   ): void {
     const slot = this.slots[slotIdx];
     if (!slot) return;
@@ -1144,105 +1363,133 @@ export class EnergyHud {
         wheelEl.classList.add("hidden");
       }
       this.lastStageWheelSignatures[slotIdx] = "";
+      this.lastStageWheelKey[slotIdx] = "";
       return;
     }
 
-    const previews = buildStageScrollPreviews(char, device);
-    if (previews.length === 0) {
-      if (!wheelEl.classList.contains("hidden")) {
-        wheelEl.classList.add("hidden");
+    const stageKeyStr = `${char.stagedAction || ""}|${Object.entries(char.stagedActions || {}).map(([g, v]) => `${g}=${v}`).join(",")}`;
+    const fastKey = `${getControlSchemaRevision()}|${char.id}|${char.prefabId ?? ""}|${device}|${density}|${char.locomotionMode || "walk"}|${stageKeyStr}`;
+    let placement: "cursor" | "screen" = this.lastStageWheelPlacement[slotIdx];
+
+    if (fastKey !== this.lastStageWheelKey[slotIdx] || nowMs - this.lastStageWheelEvalMs[slotIdx] >= 500) {
+      this.lastStageWheelKey[slotIdx] = fastKey;
+      this.lastStageWheelEvalMs[slotIdx] = nowMs;
+
+      const previews = buildStageScrollPreviews(char, device);
+      if (previews.length === 0) {
+        if (!wheelEl.classList.contains("hidden")) {
+          wheelEl.classList.add("hidden");
+        }
+        this.lastStageWheelSignatures[slotIdx] = "";
+        return;
       }
-      this.lastStageWheelSignatures[slotIdx] = "";
-      return;
-    }
 
-    const scrollerCfg = getResolvedStageScrollerForCharacter(char, device);
-    const placement = scrollerCfg.hudPlacement;
-    const iconOnly = scrollerCfg.hudIconOnly;
-    const layout = scrollerCfg.hudLayout;
+      const scrollerCfg = getResolvedStageScrollerForCharacter(char, device);
+      placement = scrollerCfg.hudPlacement;
+      this.lastStageWheelPlacement[slotIdx] = placement;
+      const iconOnly = scrollerCfg.hudIconOnly;
+      const layout = scrollerCfg.hudLayout;
 
-    if (wheelEl.dataset.density !== density) {
-      wheelEl.dataset.density = density;
-    }
-    if (wheelEl.dataset.placement !== placement) {
-      wheelEl.dataset.placement = placement;
-    }
-    if (wheelEl.dataset.layout !== layout) {
-      wheelEl.dataset.layout = layout;
-    }
-    const iconOnlyFlag = iconOnly ? "1" : "0";
-    if (wheelEl.dataset.iconOnly !== iconOnlyFlag) {
-      wheelEl.dataset.iconOnly = iconOnlyFlag;
-    }
+      let attrChanged = false;
+      if (wheelEl.dataset.density !== density) {
+        wheelEl.dataset.density = density;
+        attrChanged = true;
+      }
+      if (wheelEl.dataset.placement !== placement) {
+        wheelEl.dataset.placement = placement;
+        attrChanged = true;
+      }
+      if (wheelEl.dataset.layout !== layout) {
+        wheelEl.dataset.layout = layout;
+        attrChanged = true;
+      }
+      const iconOnlyFlag = iconOnly ? "1" : "0";
+      if (wheelEl.dataset.iconOnly !== iconOnlyFlag) {
+        wheelEl.dataset.iconOnly = iconOnlyFlag;
+        attrChanged = true;
+      }
 
-    const sig =
-      `${getControlSchemaRevision()}|${density}|${placement}|${layout}|${iconOnlyFlag}|` +
-      previews
-        .map(
-          (p) =>
-            `${p.group}:${p.scrollUpIndex}:${p.scrollUpIcon || ""}:${p.scrollUpLabel}:${p.scrollUpKey || ""}|${p.currentIndex}:${p.currentIcon || ""}:${p.currentLabel}:${p.currentKey || ""}|${p.scrollDownIndex}:${p.scrollDownIcon || ""}:${p.scrollDownLabel}:${p.scrollDownKey || ""}|${p.stages.map((s) => `${s.index}:${s.active ? 1 : 0}:${s.icon || ""}:${s.label}:${s.key || ""}`).join(",")}`
-        )
-        .join(";");
+      const sig =
+        `${getControlSchemaRevision()}|${density}|${placement}|${layout}|${iconOnlyFlag}|` +
+        previews
+          .map(
+            (p) =>
+              `${p.group}:${p.scrollUpIndex}:${p.scrollUpIcon || ""}:${p.scrollUpLabel}:${p.scrollUpKey || ""}|${p.currentIndex}:${p.currentIcon || ""}:${p.currentLabel}:${p.currentKey || ""}|${p.scrollDownIndex}:${p.scrollDownIcon || ""}:${p.scrollDownLabel}:${p.scrollDownKey || ""}|${p.stages.map((s) => `${s.index}:${s.active ? 1 : 0}:${s.icon || ""}:${s.label}:${s.key || ""}`).join(",")}`
+          )
+          .join(";");
 
-    if (sig !== this.lastStageWheelSignatures[slotIdx]) {
-      this.lastStageWheelSignatures[slotIdx] = sig;
-      const showGroupHeader = previews.length > 1;
-      const renderRow = (
-        role: "up" | "cur" | "down" | "item",
-        arrow: string,
-        label: string,
-        icon?: string,
-        key?: string
-      ): string => {
-        const iconHtml = icon
-          ? `<span class="stage-wheel-icon">${escapeStageHudHtml(icon)}</span>`
-          : "";
-        const hideTextForIcons = iconOnly && Boolean(icon);
-        const labelHtml = hideTextForIcons
-          ? ""
-          : `<span class="stage-wheel-label">${escapeStageHudHtml(label)}</span>`;
-        const keyHtml = !hideTextForIcons && key
-          ? `<span class="stage-wheel-key">${escapeStageHudHtml(key)}</span>`
-          : "";
-        const arrowHtml = arrow
-          ? `<span class="stage-wheel-arrow">${arrow}</span>`
-          : "";
-        return `
-          <div class="stage-wheel-row stage-wheel-${role}" title="${escapeStageHudHtml(label)}">
-            ${arrowHtml}
-            ${iconHtml}
-            ${labelHtml}
-            ${keyHtml}
-          </div>
-        `;
-      };
-
-      wheelEl.innerHTML = previews
-        .map((p) => {
-          const groupTitle = showGroupHeader
-            ? `<div class="stage-wheel-group-title">${escapeStageHudHtml(p.group)}</div>`
+      let htmlChanged = false;
+      if (sig !== this.lastStageWheelSignatures[slotIdx]) {
+        this.lastStageWheelSignatures[slotIdx] = sig;
+        htmlChanged = true;
+        const showGroupHeader = previews.length > 1;
+        const renderRow = (
+          role: "up" | "cur" | "down" | "item",
+          arrow: string,
+          label: string,
+          icon?: string,
+          key?: string
+        ): string => {
+          const iconHtml = icon
+            ? `<span class="stage-wheel-icon">${escapeStageHudHtml(icon)}</span>`
             : "";
-          const rowsHtml = layout === "fixed"
-            ? p.stages
-                .map((s) => renderRow(s.active ? "cur" : "item", "", s.label, s.icon, s.key))
-                .join("")
-            : [
-                renderRow("up", "▲", p.scrollUpLabel, p.scrollUpIcon, p.scrollUpKey),
-                renderRow("cur", "", p.currentLabel, p.currentIcon, p.currentKey),
-                renderRow("down", "▼", p.scrollDownLabel, p.scrollDownIcon, p.scrollDownKey),
-              ].join("");
+          const hideTextForIcons = iconOnly && Boolean(icon);
+          const labelHtml = hideTextForIcons
+            ? ""
+            : `<span class="stage-wheel-label">${escapeStageHudHtml(label)}</span>`;
+          const keyHtml = !hideTextForIcons && key
+            ? `<span class="stage-wheel-key">${escapeStageHudHtml(key)}</span>`
+            : "";
+          const arrowHtml = arrow
+            ? `<span class="stage-wheel-arrow">${arrow}</span>`
+            : "";
           return `
-            <div class="stage-wheel-stack">
-              ${groupTitle}
-              ${rowsHtml}
+            <div class="stage-wheel-row stage-wheel-${role}" title="${escapeStageHudHtml(label)}">
+              ${arrowHtml}
+              ${iconHtml}
+              ${labelHtml}
+              ${keyHtml}
             </div>
           `;
-        })
-        .join("");
-    }
+        };
 
-    if (wheelEl.classList.contains("hidden")) {
-      wheelEl.classList.remove("hidden");
+        wheelEl.innerHTML = previews
+          .map((p) => {
+            const groupTitle = showGroupHeader
+              ? `<div class="stage-wheel-group-title">${escapeStageHudHtml(p.group)}</div>`
+              : "";
+            const rowsHtml = layout === "fixed"
+              ? p.stages
+                  .map((s) => renderRow(s.active ? "cur" : "item", "", s.label, s.icon, s.key))
+                  .join("")
+              : [
+                  renderRow("up", "▲", p.scrollUpLabel, p.scrollUpIcon, p.scrollUpKey),
+                  renderRow("cur", "", p.currentLabel, p.currentIcon, p.currentKey),
+                  renderRow("down", "▼", p.scrollDownLabel, p.scrollDownIcon, p.scrollDownKey),
+                ].join("");
+            return `
+              <div class="stage-wheel-stack">
+                ${groupTitle}
+                ${rowsHtml}
+              </div>
+            `;
+          })
+          .join("");
+      }
+
+      if (wheelEl.classList.contains("hidden")) {
+        wheelEl.classList.remove("hidden");
+        attrChanged = true;
+      }
+
+      if (placement === "cursor" && (htmlChanged || attrChanged)) {
+        this.lastStageWheelDims[slotIdx] = {
+          w: wheelEl.offsetWidth || 110,
+          h: wheelEl.offsetHeight || 56,
+        };
+      }
+    } else if (wheelEl.classList.contains("hidden")) {
+      return;
     }
 
     if (placement === "screen") {
@@ -1278,8 +1525,9 @@ export class EnergyHud {
       }
 
       const offsetRight = 20;
-      const wheelW = wheelEl.offsetWidth || 110;
-      const wheelH = wheelEl.offsetHeight || 56;
+      const dims = this.lastStageWheelDims[slotIdx];
+      const wheelW = dims?.w || 110;
+      const wheelH = dims?.h || 56;
       const halfH = wheelH * 0.5;
       const clampedLeft = Math.max(4, Math.min(localX + offsetRight, Math.max(4, slotW - wheelW - 6)));
       const clampedTop = Math.max(halfH + 4, Math.min(localY, Math.max(halfH + 4, slotH - halfH - 4)));
@@ -1339,13 +1587,18 @@ export class EnergyHud {
   public update(deltaSeconds?: number): void {
     if (!this.overlay) return;
 
-    // 1. Align overlay with canvas only when bounds actually change (avoids 60Hz forced reflows)
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+
+    // 1. Align overlay with canvas only when dirty or periodically (avoids 60Hz forced reflows)
     if (!this.cachedCanvas || !this.cachedCanvas.isConnected) {
       this.cachedCanvas = document.getElementById("game-canvas") as HTMLCanvasElement | null;
+      this.canvasBoundsDirty = true;
     }
     let overlayW = this.lastOverlayRect.width > 0 ? this.lastOverlayRect.width : 1000;
     let overlayResized = false;
-    if (this.cachedCanvas) {
+    if (this.cachedCanvas && (this.canvasBoundsDirty || this.lastOverlayRect.width <= 0 || now - this.lastCanvasBoundsCheckMs >= 300)) {
+      this.canvasBoundsDirty = false;
+      this.lastCanvasBoundsCheckMs = now;
       const left = this.cachedCanvas.offsetLeft;
       const top = this.cachedCanvas.offsetTop;
       const width = this.cachedCanvas.offsetWidth;
@@ -1366,7 +1619,6 @@ export class EnergyHud {
       }
     }
 
-    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     let dt =
       deltaSeconds !== undefined && deltaSeconds > 0
         ? deltaSeconds
@@ -1408,7 +1660,7 @@ export class EnergyHud {
       this.applyStyleIfChanged(s0.slotEl.style, "height", "100%");
 
       const legendH = this.updateViewportLegend(0, legendChar, legendDevice, "single", now, overlayResized);
-      this.updateStageWheelHud(0, legendChar, legendDevice, "single");
+      this.updateStageWheelHud(0, legendChar, legendDevice, "single", now);
       this.syncMobileLegend(legendChar, legendDevice, now);
 
       if (this.isCollapsed || !joinedChar) {
@@ -1437,6 +1689,7 @@ export class EnergyHud {
         this.lastLegendSignatures[i] = "";
         this.lastLegendKey[i] = "";
         this.lastStageWheelSignatures[i] = "";
+        this.lastStageWheelKey[i] = "";
         this.slots[i].hud.reset();
       }
     } else if (activePlayerEntries.length === 2) {
@@ -1459,7 +1712,7 @@ export class EnergyHud {
         this.applyStyleIfChanged(s.slotEl.style, "left", i === 0 ? "0px" : "50%");
 
         const legendH = this.updateViewportLegend(i, pe.character, dev, "split2", now, overlayResized);
-        this.updateStageWheelHud(i, pe.character, dev, "split2");
+        this.updateStageWheelHud(i, pe.character, dev, "split2", now);
 
         if (this.isCollapsed) {
           this.applyStyleIfChanged(s.hud.rootEl.style, "display", "none");
@@ -1489,6 +1742,7 @@ export class EnergyHud {
         this.lastLegendSignatures[i] = "";
         this.lastLegendKey[i] = "";
         this.lastStageWheelSignatures[i] = "";
+        this.lastStageWheelKey[i] = "";
         this.slots[i].hud.reset();
       }
     } else {
@@ -1519,7 +1773,7 @@ export class EnergyHud {
           this.applyStyleIfChanged(s.slotEl.style, "height", "50%");
 
           const legendH = this.updateViewportLegend(i, pe.character, dev, "quad", now, overlayResized);
-          this.updateStageWheelHud(i, pe.character, dev, "quad");
+          this.updateStageWheelHud(i, pe.character, dev, "quad", now);
 
           if (this.isCollapsed) {
             this.applyStyleIfChanged(s.hud.rootEl.style, "display", "none");
@@ -1542,6 +1796,7 @@ export class EnergyHud {
           this.lastLegendSignatures[i] = "";
           this.lastLegendKey[i] = "";
           this.lastStageWheelSignatures[i] = "";
+          this.lastStageWheelKey[i] = "";
           s.hud.reset();
         }
       }

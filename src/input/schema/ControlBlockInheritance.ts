@@ -1,7 +1,12 @@
 import { Character } from "../../character/Character.js";
 import type { Prefab } from "../../engine/prefab/Prefab.js";
 import { prefabManager } from "../../engine/prefab/PrefabManager.js";
-import type { ControlBlock, ControlSchema, CursorControlBlock } from "./ControlSchemaTypes.js";
+import {
+  getControlSchemaRevision,
+  type ControlBlock,
+  type ControlSchema,
+  type CursorControlBlock,
+} from "./ControlSchemaTypes.js";
 import {
   DefaultControlSchema,
   DefaultControlBlocks,
@@ -221,6 +226,11 @@ export class ControlBlockInheritance {
     return localCursorBlock;
   }
 
+  private static resolveBlocksCache = new WeakMap<
+    ControlBlock[],
+    Map<string, { rev: number; result: ControlBlock[] }>
+  >();
+
   /** Resolves all blocks for runtime evaluation, returning the original array directly when none inherit. */
   public static resolveBlocks(
     rawBlocks: ControlBlock[],
@@ -230,7 +240,21 @@ export class ControlBlockInheritance {
     if (!rawBlocks.some((b) => Boolean(b.inheritFromPrefabId))) {
       return rawBlocks;
     }
-    return rawBlocks.map((b) => this.resolveBlock(b, device, ownerPrefabId, false));
+    const rev = getControlSchemaRevision();
+    const cacheKey = `${device}|${ownerPrefabId ?? ""}`;
+    let perArray = this.resolveBlocksCache.get(rawBlocks);
+    if (!perArray) {
+      perArray = new Map();
+      this.resolveBlocksCache.set(rawBlocks, perArray);
+    } else {
+      const cached = perArray.get(cacheKey);
+      if (cached && cached.rev === rev) {
+        return cached.result;
+      }
+    }
+    const result = rawBlocks.map((b) => this.resolveBlock(b, device, ownerPrefabId, false));
+    perArray.set(cacheKey, { rev, result });
+    return result;
   }
 
   /** Materializes resolved settings onto `rawBlock` and clears inheritance metadata so it becomes independent. */

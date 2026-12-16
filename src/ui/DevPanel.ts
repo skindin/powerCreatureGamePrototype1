@@ -354,6 +354,18 @@ export class DevPanel {
   }
 
   public hasManualSelection: boolean = false;
+  private pendingUiRefresh: boolean = false;
+
+  private isPanelCollapsed(): boolean {
+    return Boolean(this.container && (this.container.classList.contains("collapsed") || this.container.classList.contains("hidden")));
+  }
+
+  public flushPendingUiRefresh(): void {
+    if (!this.pendingUiRefresh || this.isPanelCollapsed()) return;
+    this.pendingUiRefresh = false;
+    this.updateSelectorOptions();
+    this.renderScenePrefabs();
+  }
 
   public setSelectedEntity(entity: GameObject, isManual: boolean = true): void {
     if (isManual) {
@@ -361,8 +373,6 @@ export class DevPanel {
     }
     this.selectedEntity = entity;
     this.updateSelectorOptions();
-    this.renderEntityModules();
-    this.syncEntitySliders();
     this.onSelectionChange?.(entity);
   }
 
@@ -445,6 +455,11 @@ export class DevPanel {
     }
 
     const currentId = this.selectedEntity ? this.selectedEntity.id : "";
+
+    if (this.isPanelCollapsed()) {
+      this.pendingUiRefresh = true;
+      return;
+    }
 
     let html = "";
     for (const char of chars) {
@@ -1169,6 +1184,10 @@ export class DevPanel {
    * Also populates the Add Behavior dropdown with all behaviors not yet attached.
    */
   public renderEntityModules(): void {
+    if (this.isPanelCollapsed()) {
+      this.pendingUiRefresh = true;
+      return;
+    }
     const container = this.container.querySelector("#entity-modules-container") as HTMLElement;
     const addBtn = this.container.querySelector("#btn-add-behavior") as HTMLButtonElement;
     const dropdown = this.container.querySelector("#dropdown-add-behavior") as HTMLElement;
@@ -2636,6 +2655,10 @@ export class DevPanel {
   }
 
   public renderScenePrefabs(): void {
+    if (this.isPanelCollapsed()) {
+      this.pendingUiRefresh = true;
+      return;
+    }
     PrefabsPanelSection.renderScenePrefabs(this);
   }
 

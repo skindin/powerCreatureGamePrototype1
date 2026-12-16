@@ -3,6 +3,30 @@ import type { Character } from "../../character/Character.js";
 import type { GameObject } from "../../engine/GameObject.js";
 import type { Arena } from "../../engine/Arena.js";
 
+let controlSchemaRevision = 1;
+const controlSchemaRevisionListeners = new Set<() => void>();
+
+export function getControlSchemaRevision(): number {
+  return controlSchemaRevision;
+}
+
+export function bumpControlSchemaRevision(): number {
+  controlSchemaRevision += 1;
+  for (const cb of Array.from(controlSchemaRevisionListeners)) {
+    try {
+      cb();
+    } catch { }
+  }
+  return controlSchemaRevision;
+}
+
+export function subscribeControlSchemaRevision(cb: () => void): () => void {
+  controlSchemaRevisionListeners.add(cb);
+  return () => {
+    controlSchemaRevisionListeners.delete(cb);
+  };
+}
+
 export type DeviceChannel = "keyboardMouse" | "gamepad" | "touch";
 
 export type TriggerMode = "press" | "hold" | "release";

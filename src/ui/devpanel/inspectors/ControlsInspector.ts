@@ -60,6 +60,7 @@ import {
   isSlotVisibleInLegend,
   isVarVisibleInLegend,
   hasAnyMoveKeySet,
+  getControlSchemaRevision,
   bumpControlSchemaRevision,
 } from "../../../input/schema/ControlLegendBuilder.js";
 import { prefabManager } from "../../../engine/prefab/PrefabManager.js";
@@ -73,6 +74,7 @@ import { DevConfigPersistence } from "../DevConfigPersistence.js";
 export class ControlsInspector {
   private static modalChar: Character | null = null;
   private static modalPrefabId: string | undefined = undefined;
+  private static normalizedSchemaRevision = new WeakMap<ControlSchema, number>();
   private static modalPanel: DevPanel | null = null;
   public static popoutWindow: Window | null = null;
   public static isParentReloading: boolean = false;
@@ -466,6 +468,8 @@ export class ControlsInspector {
 
   public static ensureSchemaTags(schema: ControlSchema): void {
     if (!schema) return;
+    const rev = getControlSchemaRevision();
+    if (this.normalizedSchemaRevision.get(schema) === rev) return;
     this.ensureChannels(schema);
     // 1. Keyboard & Mouse Tags
     if (!schema.keyboardMouse.tags) {
@@ -561,6 +565,7 @@ export class ControlsInspector {
     if (!schema.touch.tags) {
       schema.touch.tags = [];
     }
+    this.normalizedSchemaRevision.set(schema, rev);
   }
 
   public static getActiveDeviceTags(schema: ControlSchema): InputTagBinding[] {
@@ -2632,8 +2637,8 @@ export class ControlsInspector {
                   ${this.renderInputSlot(b.id, "dashTrigger", b.dashTrigger, dashMode === "quickPress" ? "Quick Self-Throw Dash (Press)" : "Self-Throw Dash (Hold Aim / Release Launch)")}
                   <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
                     ${dashMode === "quickPress"
-                      ? "Press to immediately dash in your movement (or facing) direction."
-                      : "Hold to aim a telekinetic self-throw (stick magnitude scales distance; release near center cancels)."}
+            ? "Press to immediately dash in your movement (or facing) direction."
+            : "Hold to aim a telekinetic self-throw (stick magnitude scales distance; release near center cancels)."}
                   </div>
                 </div>
                 ${dashMode === "quickPress" ? `
@@ -2764,25 +2769,25 @@ export class ControlsInspector {
             ${isGp ? `
               <div style="display: flex; flex-direction: column; gap: 8px;">
                 ${this.renderControllerAimSettings(
-                  b.id,
-                  "aimInputModeOverride",
-                  b.aimInputModeOverride ?? "cursor",
-                  "cursorPresetId",
-                  b.cursorPresetId,
-                  "rawVectorPresetId",
-                  b.rawVectorPresetId,
-                  "Moving Object Input Mode"
-                )}
+          b.id,
+          "aimInputModeOverride",
+          b.aimInputModeOverride ?? "cursor",
+          "cursorPresetId",
+          b.cursorPresetId,
+          "rawVectorPresetId",
+          b.rawVectorPresetId,
+          "Moving Object Input Mode"
+        )}
                 ${this.renderControllerAimSettings(
-                  b.id,
-                  "objectAimModeOverride",
-                  b.objectAimModeOverride ?? "inherit",
-                  "objectCursorPresetId",
-                  b.objectCursorPresetId,
-                  "objectRawVectorPresetId",
-                  b.objectRawVectorPresetId,
-                  "Aiming Floating Object Mode"
-                )}
+          b.id,
+          "objectAimModeOverride",
+          b.objectAimModeOverride ?? "inherit",
+          "objectCursorPresetId",
+          b.objectCursorPresetId,
+          "objectRawVectorPresetId",
+          b.objectRawVectorPresetId,
+          "Aiming Floating Object Mode"
+        )}
               </div>
             ` : ""}
           </div>
@@ -2833,8 +2838,8 @@ export class ControlsInspector {
               </div>
               <div style="font-size: 0.68rem; color: #64748b; padding-top: 14px;">
                 ${punchInMoveDir
-                  ? "Strikes in the character's latest movement direction with physical punch force and cooldown."
-                  : "Strikes in the direction of the aim cursor with physical punch force and cooldown."}
+            ? "Strikes in the character's latest movement direction with physical punch force and cooldown."
+            : "Strikes in the direction of the aim cursor with physical punch force and cooldown."}
               </div>
             </div>
             <label style="display: flex; align-items: center; gap: 6px; font-size: 0.72rem; color: #cbd5e1; cursor: pointer;">
@@ -2858,8 +2863,8 @@ export class ControlsInspector {
               </div>
               <div style="font-size: 0.68rem; color: #64748b; padding-top: 14px;">
                 ${punchInMoveDir
-                  ? "Radiates a 3-layer psychokinetic wave from a short focal point in the latest movement direction."
-                  : "Radiates a 3-layer psychokinetic wave from a short focal point toward the aim cursor."}
+            ? "Radiates a 3-layer psychokinetic wave from a short focal point in the latest movement direction."
+            : "Radiates a 3-layer psychokinetic wave from a short focal point toward the aim cursor."}
               </div>
             </div>
             <label style="display: flex; align-items: center; gap: 6px; font-size: 0.72rem; color: #cbd5e1; cursor: pointer;">
@@ -3448,15 +3453,15 @@ export class ControlsInspector {
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start;">
               <div>
                 ${this.renderInputSlot(
-                  b.id,
-                  "pickupAndConsume",
-                  b.pickupAndConsume,
-                  b.pickupAndConsumeSwapNonFood ? "Pick Up & Eat Consumable (Empty or Non-Food)" : "Pick Up & Eat Consumable (Empty-Handed)"
-                )}
+          b.id,
+          "pickupAndConsume",
+          b.pickupAndConsume,
+          b.pickupAndConsumeSwapNonFood ? "Pick Up & Eat Consumable (Empty or Non-Food)" : "Pick Up & Eat Consumable (Empty-Handed)"
+        )}
                 <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
                   ${b.pickupAndConsumeSwapNonFood
-                    ? "With food in reach (empty-handed or holding a non-food item), pressing this grabs/swaps for the food and immediately starts eating."
-                    : "When empty-handed with a consumable in reach, pressing this grabs it and immediately starts eating."}
+            ? "With food in reach (empty-handed or holding a non-food item), pressing this grabs/swaps for the food and immediately starts eating."
+            : "When empty-handed with a consumable in reach, pressing this grabs it and immediately starts eating."}
                 </div>
               </div>
               <div>
@@ -3741,10 +3746,10 @@ export class ControlsInspector {
               </div>
               <div style="display: flex; flex-direction: column; gap: 6px;">
                 ${cursorPresets.map((p, idx) => {
-                  const pAround = p.controlMode === "aroundCharacter";
-                  const pBoost = Boolean(p.speedBoostEnabled);
-                  const pAnchor: "screen" | "player" = p.anchorMode ?? (p.followCharacter ? "player" : "screen");
-                  return `
+          const pAround = p.controlMode === "aroundCharacter";
+          const pBoost = Boolean(p.speedBoostEnabled);
+          const pAnchor: "screen" | "player" = p.anchorMode ?? (p.followCharacter ? "player" : "screen");
+          return `
                     <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(56, 189, 248, 0.22); border-radius: 5px;">
                       <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
                         <div style="display: flex; align-items: center; gap: 6px; flex: 1;">
@@ -3818,7 +3823,7 @@ export class ControlsInspector {
                       ` : ""}
                     </div>
                   `;
-                }).join("")}
+        }).join("")}
               </div>
             </div>
 
@@ -3833,8 +3838,8 @@ export class ControlsInspector {
               </div>
               <div style="display: flex; flex-direction: column; gap: 6px;">
                 ${rawVectorPresets.map((p, idx) => {
-                  const showMaxDist = Boolean(p.clampMaxDistance || p.mappingMode === "circle");
-                  return `
+          const showMaxDist = Boolean(p.clampMaxDistance || p.mappingMode === "circle");
+          return `
                     <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(168, 85, 247, 0.22); border-radius: 5px;">
                       <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
                         <div style="display: flex; align-items: center; gap: 6px; flex: 1;">
@@ -3874,7 +3879,7 @@ export class ControlsInspector {
                       </div>
                     </div>
                   `;
-                }).join("")}
+        }).join("")}
               </div>
             </div>
           </div>
@@ -3998,28 +4003,28 @@ export class ControlsInspector {
               <span style="font-size: 0.62rem; font-weight: 700; color: #cbd5e1; text-transform: uppercase;">When in Stance(s)</span>
               <div style="display: flex; flex-wrap: wrap; gap: 6px;">
                 ${stanceOptions.map((st) => {
-                  const checked = whenStances.includes(st.id);
-                  return `
+          const checked = whenStances.includes(st.id);
+          return `
                     <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.70rem; padding: 3px 8px; border-radius: 4px; cursor: pointer; background: ${checked ? "rgba(56,189,248,0.18)" : "rgba(15,23,42,0.7)"}; border: 1px solid ${checked ? "rgba(56,189,248,0.55)" : "rgba(148,163,184,0.22)"}; color: ${checked ? "#e0f2fe" : "#94a3b8"};">
                       <input type="checkbox" class="block-stance-gate-stance" data-block-id="${b.id}" data-stance="${st.id}" ${checked ? "checked" : ""} />
                       <span>${st.label}</span>
                     </label>
                   `;
-                }).join("")}
+        }).join("")}
               </div>
             </div>
             <div style="display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px dashed rgba(148,163,184,0.2);">
               <span style="font-size: 0.62rem; font-weight: 700; color: #fca5a5; text-transform: uppercase;">Disable Control Modules</span>
               <div style="display: flex; flex-wrap: wrap; gap: 6px;">
                 ${targetOptions.map((tgt) => {
-                  const checked = disabledTypes.includes(tgt.id);
-                  return `
+          const checked = disabledTypes.includes(tgt.id);
+          return `
                     <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.68rem; padding: 3px 8px; border-radius: 4px; cursor: pointer; background: ${checked ? "rgba(239,68,68,0.18)" : "rgba(15,23,42,0.7)"}; border: 1px solid ${checked ? "rgba(239,68,68,0.55)" : "rgba(148,163,184,0.22)"}; color: ${checked ? "#fecaca" : "#94a3b8"};">
                       <input type="checkbox" class="block-stance-gate-target" data-block-id="${b.id}" data-target="${tgt.id}" ${checked ? "checked" : ""} />
                       <span>${tgt.label}</span>
                     </label>
                   `;
-                }).join("")}
+        }).join("")}
               </div>
             </div>
           </div>
