@@ -2,7 +2,7 @@ import { Arena } from "../Arena.js";
 import { Vector2D } from "../GameObject.js";
 import { Character } from "../../character/Character.js";
 import { TrajectoryCalculation, TrajectoryPoint } from "../../character/ThrowModule.js";
-import { ViewSettings } from "../Renderer.js";
+import { ViewSettings, type ActiveAimCursor } from "../Renderer.js";
 import { VomitCapability } from "../../character/capabilities/VomitCapability.js";
 
 /**
@@ -1274,6 +1274,168 @@ export class TrajectoryRenderer {
     ctx.globalAlpha = 0.9;
     ctx.fill();
     ctx.restore();
+
+    ctx.restore();
+  }
+
+  /**
+   * Draws the circular virtual mouse joystick overlay centered around the character:
+   * - Shows the outer boundary circle (cyan/emerald in move mode, amber in aim mode)
+   * - Shows the preserved movement stick puck (solid in move mode, dashed/hollow when locked in aim mode)
+   * - Shows the transient aim stick puck when RMB aim mode is active
+   */
+  public drawMouseStickOverlay(
+    centerX: number,
+    centerY: number,
+    radiusPx: number,
+    state: NonNullable<ActiveAimCursor["mouseStickVisual"]>
+  ): void {
+    const ctx = this.ctx;
+    ctx.save();
+
+    // Outer circular boundary
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, radiusPx, 0, Math.PI * 2);
+    if (state.isAimMode) {
+      ctx.strokeStyle = "rgba(245, 158, 11, 0.78)";
+      ctx.lineWidth = 2.2;
+      ctx.fillStyle = "rgba(245, 158, 11, 0.04)";
+    } else if (state.isWalkHeld) {
+      ctx.strokeStyle = "rgba(52, 211, 153, 0.72)";
+      ctx.lineWidth = 2.0;
+      ctx.fillStyle = "rgba(52, 211, 153, 0.04)";
+    } else {
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.42)";
+      ctx.lineWidth = 1.5;
+      ctx.fillStyle = "rgba(56, 189, 248, 0.025)";
+    }
+    ctx.fill();
+    ctx.stroke();
+
+    // Faint deadzone circle
+    const dzRadius = Math.max(3, radiusPx * state.deadzone);
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, dzRadius, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Subtle center crosshair
+    ctx.beginPath();
+    ctx.moveTo(centerX - 4, centerY);
+    ctx.lineTo(centerX + 4, centerY);
+    ctx.moveTo(centerX, centerY - 4);
+    ctx.lineTo(centerX, centerY + 4);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Movement Stick puck & vector line
+    const movePxX = centerX + state.moveStickX * radiusPx;
+    const movePxY = centerY + state.moveStickY * radiusPx;
+    const moveMag = Math.hypot(state.moveStickX, state.moveStickY);
+
+    if (moveMag > 0.01) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(centerX, centerY);
+      ctx.lineTo(movePxX, movePxY);
+      if (state.isAimMode) {
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = state.isWalkHeld ? "rgba(52, 211, 153, 0.55)" : "rgba(56, 189, 248, 0.4)";
+        ctx.lineWidth = 1.5;
+      } else {
+        ctx.strokeStyle = state.isWalkHeld ? "#34d399" : "#38bdf8";
+        ctx.lineWidth = 2.0;
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (!state.isAimMode && moveMag > state.deadzone) {
+        const ang = Math.atan2(state.moveStickY, state.moveStickX);
+        const arrowLen = 7;
+        ctx.beginPath();
+        ctx.moveTo(movePxX, movePxY);
+        ctx.lineTo(movePxX - Math.cos(ang - 0.45) * arrowLen, movePxY - Math.sin(ang - 0.45) * arrowLen);
+        ctx.moveTo(movePxX, movePxY);
+        ctx.lineTo(movePxX - Math.cos(ang + 0.45) * arrowLen, movePxY - Math.sin(ang + 0.45) * arrowLen);
+        ctx.strokeStyle = state.isWalkHeld ? "#34d399" : "#38bdf8";
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
+
+      // Movement puck
+      ctx.beginPath();
+      ctx.arc(movePxX, movePxY, state.isAimMode ? 4.5 : 5, 0, Math.PI * 2);
+      if (state.isAimMode) {
+        ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+        ctx.fill();
+        ctx.strokeStyle = state.isWalkHeld ? "#34d399" : "#38bdf8";
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      } else {
+        ctx.shadowColor = state.isWalkHeld ? "rgba(52, 211, 153, 0.8)" : "rgba(56, 189, 248, 0.7)";
+        ctx.shadowBlur = 7;
+        ctx.fillStyle = state.isWalkHeld ? "#34d399" : "#38bdf8";
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Aim Stick puck & vector line (shown while RMB aim mode is active)
+    if (state.isAimMode) {
+      const aimPxX = centerX + state.aimStickX * radiusPx;
+      const aimPxY = centerY + state.aimStickY * radiusPx;
+      const aimMag = Math.hypot(state.aimStickX, state.aimStickY);
+
+      if (aimMag > 0.01) {
+        ctx.beginPath();
+        ctx.moveTo(centerX, centerY);
+        ctx.lineTo(aimPxX, aimPxY);
+        ctx.strokeStyle = "#f59e0b";
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+      }
+
+      ctx.beginPath();
+      ctx.arc(aimPxX, aimPxY, 5.5, 0, Math.PI * 2);
+      ctx.shadowColor = "rgba(245, 158, 11, 0.85)";
+      ctx.shadowBlur = 8;
+      ctx.fillStyle = "#f59e0b";
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+    }
+
+    // Pointer-lock prompt pill below circle when unlocked
+    if (!state.isPointerLocked) {
+      const label = "Click arena to lock mouse";
+      ctx.font = "600 10px Inter, system-ui, sans-serif";
+      const textW = ctx.measureText(label).width;
+      const pillW = textW + 14;
+      const pillH = 18;
+      const pillX = centerX - pillW / 2;
+      const pillY = centerY + radiusPx + 8;
+
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 6);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.84)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.fillStyle = "#e2e8f0";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, centerX, pillY + pillH / 2 + 0.5);
+    }
 
     ctx.restore();
   }

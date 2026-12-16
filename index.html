@@ -77,6 +77,10 @@
             <span class="sidebar-btn-icon">🎮</span>
             <span class="sidebar-btn-text">Controls</span>
           </button>
+          <button id="btn-mouse-stick-mode" class="sidebar-toggle-btn" title="Experimental KBM Virtual Mouse Joystick (LMB: Walk, Hold RMB: Aim Stick, Left Hand: Actions)">
+            <span class="sidebar-btn-icon">🕹️</span>
+            <span class="sidebar-btn-text">Mouse Stick</span>
+          </button>
           <button id="toggle-feedback-btn" class="sidebar-toggle-btn" title="Bugs & Suggestions Log">
             <span class="sidebar-btn-icon">🐞</span>
             <span class="sidebar-btn-text" id="feedback-badge-text">Feedback</span>
@@ -893,6 +897,20 @@
                 </thead>
                 <tbody id="online-leaderboard-body"></tbody>
               </table>
+            </div>
+            <div id="mouse-stick-hud" class="hidden" style="position: absolute; left: 12px; bottom: 12px; z-index: 25; max-width: 540px; padding: 8px 11px; border-radius: 9px; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(56, 189, 248, 0.45); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); backdrop-filter: blur(6px); color: #e2e8f0; font-size: 11px; line-height: 1.4; pointer-events: auto;">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px;">
+                <span style="font-weight: 700; color: #38bdf8; letter-spacing: 0.03em;">🕹️ MOUSE STICK (EXP)</span>
+                <div style="display: flex; align-items: center; gap: 5px;">
+                  <span style="color: #94a3b8; font-size: 10px;">Sens:</span>
+                  <button id="btn-mouse-stick-sens-down" type="button" style="width: 20px; height: 20px; border-radius: 4px; border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(30, 41, 59, 0.9); color: #f8fafc; cursor: pointer; font-weight: 700; line-height: 1;">-</button>
+                  <span id="mouse-stick-sens-val" style="min-width: 34px; text-align: center; font-weight: 600; color: #f8fafc;">1.00x</span>
+                  <button id="btn-mouse-stick-sens-up" type="button" style="width: 20px; height: 20px; border-radius: 4px; border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(30, 41, 59, 0.9); color: #f8fafc; cursor: pointer; font-weight: 700; line-height: 1;">+</button>
+                </div>
+              </div>
+              <div style="color: #cbd5e1; font-size: 10.5px;">
+                Mouse: Move Stick · LMB: Walk · Hold RMB: Aim Stick · W: Throw/Shoot · D: Punch · A: Laser · R: Vomit · F: Grab/Swap · E: Eat · Q: Drop · S: Brake/Cancel · Space: Jump · Shift: Sprint · C: Stance · X: Slam · Esc: Unlock
+              </div>
             </div>
             <canvas id="game-canvas"></canvas>
           </main>

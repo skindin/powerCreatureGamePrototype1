@@ -36,6 +36,16 @@ export interface ActiveAimCursor {
     threshold: number;
     isBoosted: boolean;
   } | null;
+  mouseStickVisual?: {
+    moveStickX: number;
+    moveStickY: number;
+    aimStickX: number;
+    aimStickY: number;
+    isAimMode: boolean;
+    isWalkHeld: boolean;
+    isPointerLocked: boolean;
+    deadzone: number;
+  } | null;
 }
 
 export interface SplitScreenPlayerView {
@@ -1341,10 +1351,30 @@ export class Renderer {
               const originScreenX = originEnt.position.x * ppu;
               const originScreenY = (originEnt.position.y - (originEnt.position.z ?? 0) * hoverScale) * ppu;
               const originPad = Math.max(14, (originEnt.colliderRadius || 0.35) * ppu + 6);
-              this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "rawVector", originScreenX, originScreenY, originPad);
+              const skipCenteredMouseStickReticle = Boolean(
+                cursor.mouseStickVisual &&
+                Math.hypot(cursorX - originScreenX, cursorY - originScreenY) <= 6
+              );
+              if (!skipCenteredMouseStickReticle) {
+                this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "rawVector", originScreenX, originScreenY, originPad);
+              }
             } else {
               this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "cursor");
             }
+          }
+
+          if (cursor.mouseStickVisual) {
+            const hoverScale = (this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both")
+              ? this.viewSettings.visualAltitudeScale : 0;
+            const originScreenX = cChar.position.x * ppu;
+            const originScreenY = (cChar.position.y - (cChar.position.z ?? 0) * hoverScale) * ppu;
+            const stickRadiusPx = Math.max(46, (cChar.colliderRadius || 0.44) * ppu + 26);
+            this.trajectoryRenderer.drawMouseStickOverlay(
+              originScreenX,
+              originScreenY,
+              stickRadiusPx,
+              cursor.mouseStickVisual
+            );
           }
 
           if (cursor.boostVisual) {

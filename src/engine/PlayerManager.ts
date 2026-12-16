@@ -12,6 +12,7 @@ import { ControlSchemaArbiter } from "../input/schema/ControlSchemaArbiter.js";
 import { ModularBlockEvaluator } from "../input/schema/ModularBlockEvaluator.js";
 import { ControlBlockInheritance } from "../input/schema/ControlBlockInheritance.js";
 import { projectStickToViewportEdge } from "../input/schema/RawVectorAimHelper.js";
+import { experimentalMouseStickMode } from "../input/ExperimentalMouseStickMode.js";
 import {
   DefaultControlBlocks,
   DefaultGamepadControlBlocks,
@@ -948,6 +949,32 @@ export class PlayerManager {
       const isHolding = kChar.heldObject !== null || Boolean(kChar.grappledTarget) || Boolean(kChar.telekineticTarget);
       const isHoldingConsumable = Boolean(kChar.canConsumeHeldObject ? kChar.canConsumeHeldObject() : false);
 
+      input.setExperimentalMouseStickMode(experimentalMouseStickMode.enabled);
+      if (experimentalMouseStickMode.enabled) {
+        experimentalMouseStickMode.setAimMode(input.isRightMouseDown);
+        experimentalMouseStickMode.isWalkHeld = input.isMouseDown;
+        const activeStick = experimentalMouseStickMode.getActiveAimStick();
+        const stickMag = Math.hypot(activeStick.x, activeStick.y);
+        if (stickMag > experimentalMouseStickMode.deadzone) {
+          const proj = projectStickToViewportEdge(
+            kChar.position,
+            activeStick,
+            input.keyboardViewport,
+            this.arena,
+            { mappingMode: "warpedViewport", deadzone: experimentalMouseStickMode.deadzone }
+          );
+          input.actualMousePos.x = proj.x;
+          input.actualMousePos.y = proj.y;
+          input.mousePos.x = proj.x;
+          input.mousePos.y = proj.y;
+        } else {
+          input.actualMousePos.x = kChar.position.x;
+          input.actualMousePos.y = kChar.position.y;
+          input.mousePos.x = kChar.position.x;
+          input.mousePos.y = kChar.position.y;
+        }
+      }
+
       // Target discovery in reach for pickup, grapple, swap, or telekinesis
       let grabTargetObject: GameObject | null = null;
       if (kChar.pickupModule || kChar.grappleModule || kChar.telekinesisModule) {
@@ -1017,7 +1044,21 @@ export class PlayerManager {
         kSchema.keyboardMouse.blocks = JSON.parse(JSON.stringify(DefaultControlBlocks));
       }
       if (kSchema.keyboardMouse.blocks && kSchema.keyboardMouse.blocks.length > 0) {
-        const packet = ModularBlockEvaluator.evaluateBlocks(kSchema.keyboardMouse.blocks, execCtx, input);
+        const evalBlocks = experimentalMouseStickMode.enabled
+          ? experimentalMouseStickMode.transformBlocksForMouseStickPreset(kSchema.keyboardMouse.blocks)
+          : kSchema.keyboardMouse.blocks;
+        const packet = ModularBlockEvaluator.evaluateBlocks(evalBlocks, execCtx, input);
+        if (experimentalMouseStickMode.enabled) {
+          const moveVec = experimentalMouseStickMode.getMoveVector(input.isMouseDown);
+          packet.moveX = moveVec.x;
+          packet.moveY = moveVec.y;
+          input.movementVector.x = moveVec.x;
+          input.movementVector.y = moveVec.y;
+          const activeStick = experimentalMouseStickMode.getActiveAimStick();
+          if (Math.hypot(activeStick.x, activeStick.y) > experimentalMouseStickMode.deadzone) {
+            kChar.facingAngle = Math.atan2(activeStick.y, activeStick.x);
+          }
+        }
         map.set("keyboard", packet);
         input.aimLockRawDelta = 0;
         input.aimLockRawDx = 0;
@@ -2682,7 +2723,28 @@ export class PlayerManager {
         }
 
         // Keyboard cursor is always visible (do NOT snap back to recordedMousePos when in Telekinetic Object Control Mode unless beginRawDrag locked aim)
-        if (
+        if (experimentalMouseStickMode.enabled) {
+          const activeStick = experimentalMouseStickMode.getActiveAimStick();
+          const stickMag = Math.hypot(activeStick.x, activeStick.y);
+          if (stickMag > experimentalMouseStickMode.deadzone) {
+            const proj = projectStickToViewportEdge(
+              char.position,
+              activeStick,
+              this.inputManager.keyboardViewport,
+              this.arena,
+              { mappingMode: "warpedViewport", deadzone: experimentalMouseStickMode.deadzone }
+            );
+            this.inputManager.actualMousePos.x = proj.x;
+            this.inputManager.actualMousePos.y = proj.y;
+            this.inputManager.mousePos.x = proj.x;
+            this.inputManager.mousePos.y = proj.y;
+          } else {
+            this.inputManager.actualMousePos.x = char.position.x;
+            this.inputManager.actualMousePos.y = char.position.y;
+            this.inputManager.mousePos.x = char.position.x;
+            this.inputManager.mousePos.y = char.position.y;
+          }
+        } else if (
           this.inputManager.lockedAimPos ||
           this.inputManager.isAwaitingUnlock ||
           (!this.inputManager.isTelekineticObjectControl && typeof document !== "undefined" && document.pointerLockElement)
@@ -2726,7 +2788,7 @@ export class PlayerManager {
         entry.wasCursorVisible = true;
         this.inputManager.isCursorVisible = true;
 
-        const aimPos = this.inputManager.lockedAimPos
+        const aimPos = (!experimentalMouseStickMode.enabled && this.inputManager.lockedAimPos)
           ? this.inputManager.lockedAimPos
           : this.inputManager.mousePos;
         this.inputManager.clampWorldPosToView(aimPos, this.inputManager.keyboardViewport, 0, this.arena);
@@ -2742,6 +2804,19 @@ export class PlayerManager {
           playerNumber: char.playerNumber,
           character: char,
           isGamepad: false,
+          aimMode: experimentalMouseStickMode.enabled ? "rawVector" : undefined,
+          mouseStickVisual: experimentalMouseStickMode.enabled
+            ? {
+                moveStickX: experimentalMouseStickMode.moveStick.x,
+                moveStickY: experimentalMouseStickMode.moveStick.y,
+                aimStickX: experimentalMouseStickMode.aimStick.x,
+                aimStickY: experimentalMouseStickMode.aimStick.y,
+                isAimMode: experimentalMouseStickMode.isAimMode,
+                isWalkHeld: experimentalMouseStickMode.isWalkHeld,
+                isPointerLocked: Boolean(this.inputManager.isPointerLocked || this.inputManager.experimentalMouseStickActive),
+                deadzone: experimentalMouseStickMode.deadzone,
+              }
+            : null,
         });
       } else if (entry.slotIndex !== undefined) {
         const slot = this.inputManager.gamepadSlots.get(entry.slotIndex);
