@@ -109,18 +109,17 @@ export class ExperimentalMouseStickMode {
     const normalized = Boolean(active);
     if (normalized === this.isAimMode) return;
     if (normalized) {
-      // Preserve the most recent movement vector while aiming in a different direction
+      // Preserve the current movement direction, and keep the cursor exactly where it is
       this.recordMoveStickIfValid();
+      this.aimStick.x = this.moveStick.x;
+      this.aimStick.y = this.moveStick.y;
       this.isAimMode = true;
-      this.aimStick.x = 0;
-      this.aimStick.y = 0;
     } else {
-      // Returning to movement control resets cursor to center, while keeping lastValidMoveVector
+      // Return to movement mode with the cursor staying at its current position
+      this.moveStick.x = this.aimStick.x;
+      this.moveStick.y = this.aimStick.y;
       this.isAimMode = false;
-      this.aimStick.x = 0;
-      this.aimStick.y = 0;
-      this.moveStick.x = 0;
-      this.moveStick.y = 0;
+      this.recordMoveStickIfValid();
     }
   }
 
