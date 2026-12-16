@@ -1358,7 +1358,7 @@ export class ControlsInspector {
                   🕹️ Experimental Mouse Stick Mode: ${experimentalMouseStickMode.enabled ? "ON" : "OFF"}
                 </div>
                 <div style="font-size: 0.68rem; color: #94a3b8; line-height: 1.35;">
-                  While ON, raw mouse steers two independent cursors (RMB: Walk, Hold LMB: Aim Cursor, Left Hand: Actions) and overrides the KBM blocks below without modifying them. Click the arena to lock mouse.
+                  While ON, raw mouse steers two independent cursors (LMB: Walk, Hold RMB: Aim Cursor, Left Hand: Actions) and overrides the KBM blocks below without modifying them. Click the arena to lock mouse.
                 </div>
               </div>
               <button id="btn-controls-toggle-mouse-stick" type="button" style="flex-shrink: 0; font-size: 0.74rem; padding: 5px 12px; border-radius: 6px; font-weight: 700; cursor: pointer; border: 1px solid ${experimentalMouseStickMode.enabled ? "rgba(239, 68, 68, 0.6)" : "rgba(56, 189, 248, 0.6)"}; background: ${experimentalMouseStickMode.enabled ? "rgba(239, 68, 68, 0.2)" : "rgba(56, 189, 248, 0.2)"}; color: #ffffff;">

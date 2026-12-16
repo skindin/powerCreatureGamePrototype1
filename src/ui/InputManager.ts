@@ -1391,7 +1391,7 @@ export class InputManager {
         this.isRightMouseDown = true;
         this.isKeyboardMeleeRequested = false;
         if (experimentalMouseStickMode.enabled && !isEditMode) {
-          experimentalMouseStickMode.isWalkHeld = true;
+          experimentalMouseStickMode.setAimMode(true);
           return;
         }
         if (this.onRightMouseDown) {
@@ -1403,7 +1403,7 @@ export class InputManager {
       this.isMouseDown = true;
 
       if (experimentalMouseStickMode.enabled && !isEditMode) {
-        experimentalMouseStickMode.setAimMode(true);
+        experimentalMouseStickMode.isWalkHeld = true;
         return;
       }
 
@@ -1484,7 +1484,7 @@ export class InputManager {
           return;
         }
         if (this.experimentalMouseStickActive || experimentalMouseStickMode.enabled) {
-          experimentalMouseStickMode.isWalkHeld = false;
+          experimentalMouseStickMode.setAimMode(false);
           return;
         }
         const wasLocked = Boolean(this.isPointerLocked || (typeof document !== "undefined" && document.pointerLockElement));
@@ -1515,9 +1515,7 @@ export class InputManager {
       }
       if (e.button !== 0) return;
       this.isMouseDown = false;
-      if (this.experimentalMouseStickActive || experimentalMouseStickMode.enabled) {
-        experimentalMouseStickMode.setAimMode(false);
-      }
+      experimentalMouseStickMode.isWalkHeld = false;
       this.justPickedUp = false;
       this.isThrowingPress = false;
       this.isKeyboardMeleeRequested = false;
