@@ -978,14 +978,18 @@ export class PlayerManager {
         const candidateEntities = [...this.allCharacters.filter((c) => c !== kChar), ...objects].filter(
           (c) => c !== kChar.heldObject && c !== (kChar as any).grappledTarget && c !== kChar.telekineticTarget
         );
+        const visScale = this.arena.visualAltitudeScale ?? 0.5;
+        const selectorPos = experimentalMouseStickMode.enabled
+          ? experimentalMouseStickMode.getSelectorWorldPos(kChar.position.x, kChar.position.y, kChar.position.z ?? 0, visScale)
+          : input.actualMousePos;
         const target = GrabIntentArbiter.findTarget(
           kChar,
-          input.actualMousePos.x,
-          input.actualMousePos.y,
+          selectorPos.x,
+          selectorPos.y,
           candidateEntities,
           this.arena.wallHeight,
           Infinity,
-          this.arena.visualAltitudeScale ?? 0.5
+          visScale
         );
         if (target) {
           grabTargetObject = target;
@@ -2242,15 +2246,19 @@ export class PlayerManager {
         if (pkt.grabTargetObjectId && pkt.grabTargetObjectId !== PlayerManager.getNetworkEntityId(currentlyHeld) && pkt.grabTargetObjectId !== currentlyHeld?.id) {
           targetObj = otherEntities.find((e) => this.matchesEntityId(e, pkt.grabTargetObjectId!)) || null;
         }
-        if (!targetObj && aimTarget) {
+        if (!targetObj && (aimTarget || (isKeyboardPlayer && experimentalMouseStickMode.enabled))) {
+          const visScale = this.arena.visualAltitudeScale ?? 0.5;
+          const selectorPos = (isKeyboardPlayer && experimentalMouseStickMode.enabled)
+            ? experimentalMouseStickMode.getSelectorWorldPos(char.position.x, char.position.y, char.position.z ?? 0, visScale)
+            : aimTarget!;
           targetObj = GrabIntentArbiter.findTarget(
             char,
-            aimTarget.x,
-            aimTarget.y,
+            selectorPos.x,
+            selectorPos.y,
             otherEntities,
             this.arena.wallHeight,
             Infinity,
-            this.arena.visualAltitudeScale ?? 0.5
+            visScale
           );
         }
 
@@ -2574,17 +2582,21 @@ export class PlayerManager {
               }
             }
           }
-        } else if (aimTarget) {
+        } else if (aimTarget || (isKeyboardPlayer && experimentalMouseStickMode.enabled)) {
           // Fallback for legacy calls without grabTargetObjectId
           const otherEntities = [...this.allCharacters.filter((c) => c !== char), ...objects];
+          const visScale = this.arena.visualAltitudeScale ?? 0.5;
+          const selectorPos = (isKeyboardPlayer && experimentalMouseStickMode.enabled)
+            ? experimentalMouseStickMode.getSelectorWorldPos(char.position.x, char.position.y, char.position.z ?? 0, visScale)
+            : aimTarget!;
           const target = GrabIntentArbiter.findTarget(
             char,
-            aimTarget.x,
-            aimTarget.y,
+            selectorPos.x,
+            selectorPos.y,
             otherEntities,
             this.arena.wallHeight,
             Infinity,
-            this.arena.visualAltitudeScale ?? 0.5
+            visScale
           );
           if (target) {
             const netTargetId = PlayerManager.getNetworkEntityId(target) || target.id;
@@ -2629,7 +2641,7 @@ export class PlayerManager {
                 }
               }
             } else {
-              const pickedUp = char.pickupModule ? char.pickupModule.pickupAndSwap(char, otherEntities, this.arena.wallHeight, aimTarget.x, aimTarget.y) : false;
+              const pickedUp = char.pickupModule ? char.pickupModule.pickupAndSwap(char, otherEntities, this.arena.wallHeight, selectorPos.x, selectorPos.y) : false;
               const held = char.heldObject as GameObject | null;
               if (pickedUp && held) {
                 this.lastHeldObjectIds.set(char.id, held.id);
@@ -2803,14 +2815,18 @@ export class PlayerManager {
               !(o as any).grappledBy &&
               !(o as any).telekinesedBy
           );
+          const visScale = this.arena.visualAltitudeScale ?? 0.5;
+          const selectorPos = experimentalMouseStickMode.enabled
+            ? experimentalMouseStickMode.getSelectorWorldPos(char.position.x, char.position.y, char.position.z ?? 0, visScale)
+            : this.inputManager.actualMousePos;
           const target = GrabIntentArbiter.findTarget(
             char,
-            this.inputManager.actualMousePos.x,
-            this.inputManager.actualMousePos.y,
+            selectorPos.x,
+            selectorPos.y,
             candidateEntities,
             this.arena.wallHeight,
             Infinity,
-            this.arena.visualAltitudeScale ?? 0.5
+            visScale
           );
           if (target) {
             targetGrabEntities.set(char, target);

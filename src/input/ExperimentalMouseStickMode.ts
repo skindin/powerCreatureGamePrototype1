@@ -188,6 +188,20 @@ export class ExperimentalMouseStickMode {
     return this.getMoveAngle();
   }
 
+  public getSelectorWorldPos(
+    charX: number,
+    charY: number,
+    charZ: number = 0,
+    visualAltitudeScale: number = 0
+  ): { x: number; y: number } {
+    const stick = this.getCursorStick();
+    const r = this.ringRadiusWorld;
+    return {
+      x: charX + stick.x * r,
+      y: charY - charZ * visualAltitudeScale + stick.y * r,
+    };
+  }
+
   public transformBlocksForMouseStickPreset(blocks: ControlBlock[], ownerPrefabId?: string): ControlBlock[] {
     const rev = getControlSchemaRevision();
     if (
