@@ -1099,16 +1099,11 @@ export class PlayerManager {
           } else if (isPunchRequested) {
             // Preserve walk-direction facing set above on the punch frame
           } else {
-            const cursorStick = experimentalMouseStickMode.getCursorStick();
-            if (Math.hypot(cursorStick.x, cursorStick.y) > experimentalMouseStickMode.deadzone) {
-              const nextFacing = Math.atan2(cursorStick.y, cursorStick.x);
-              kChar.facingAngle = nextFacing;
-              packet.facingAngle = nextFacing;
-            } else if (Math.hypot(moveVec.x, moveVec.y) > 0.001) {
-              const nextFacing = Math.atan2(moveVec.y, moveVec.x);
-              kChar.facingAngle = nextFacing;
-              packet.facingAngle = nextFacing;
-            }
+            const nextFacing = experimentalMouseStickMode.isAimMode
+              ? experimentalMouseStickMode.getAimAngle()
+              : experimentalMouseStickMode.getMoveAngle();
+            kChar.facingAngle = nextFacing;
+            packet.facingAngle = nextFacing;
           }
         }
         map.set("keyboard", packet);

@@ -99,26 +99,23 @@ export class ExperimentalMouseStickMode {
     this.notifyListeners();
   }
 
-  public setAimMode(locked: boolean): void {
-    const normalized = Boolean(locked);
+  public setAimMode(active: boolean): void {
+    const normalized = Boolean(active);
     if (normalized === this.isAimMode) return;
     this.isAimMode = normalized;
+    // Reset only the transient stroke direction filter on mode switch; both swivel pointers stay preserved
     this.rawStrokeX = 0;
     this.rawStrokeY = 0;
-    if (!normalized) {
-      // Unlocking aim resumes controlling both movement and aim together
-      this.aimStick.x = this.moveStick.x;
-      this.aimStick.y = this.moveStick.y;
-    }
   }
 
   public applyRawDelta(dx: number, dy: number): void {
     if (!this.enabled) return;
     const stepDist = Math.hypot(dx, dy);
     if (stepDist < 0.001) return;
-    const sens = Math.max(0.25, this.sensitivity);
-    const decayPx = Math.max(4, 14 / sens);
-    const maxStrokePx = Math.max(6, 18 / sens);
+
+    // Smooth quantization jitter from small integer mouse deltas before computing stroke direction
+    const decayPx = 8;
+    const maxStrokePx = 12;
     const blend = Math.exp(-stepDist / decayPx);
     this.rawStrokeX = this.rawStrokeX * blend + dx;
     this.rawStrokeY = this.rawStrokeY * blend + dy;
@@ -127,18 +124,27 @@ export class ExperimentalMouseStickMode {
       this.rawStrokeX = (this.rawStrokeX / strokeMag) * maxStrokePx;
       this.rawStrokeY = (this.rawStrokeY / strokeMag) * maxStrokePx;
     }
-    if (strokeMag >= 2.0) {
-      const ang = Math.atan2(this.rawStrokeY, this.rawStrokeX);
-      const ux = Math.cos(ang);
-      const uy = Math.sin(ang);
-      this.moveStick.x = ux;
-      this.moveStick.y = uy;
-      this.lastValidMoveVector.x = ux;
-      this.lastValidMoveVector.y = uy;
-      this.hasLastValidMoveVector = true;
+
+    if (strokeMag >= 1.5) {
+      const targetAngle = Math.atan2(this.rawStrokeY, this.rawStrokeX);
+      const target = this.isAimMode ? this.aimStick : this.moveStick;
+      const currentAngle = Math.atan2(target.y, target.x);
+      let diff = targetAngle - currentAngle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+
+      const sens = Math.max(0.25, this.sensitivity);
+      const alpha = 1 - Math.exp(-stepDist * 0.022 * sens);
+      const nextAngle = currentAngle + diff * alpha;
+      const ux = Math.cos(nextAngle);
+      const uy = Math.sin(nextAngle);
+      target.x = ux;
+      target.y = uy;
+
       if (!this.isAimMode) {
-        this.aimStick.x = ux;
-        this.aimStick.y = uy;
+        this.lastValidMoveVector.x = ux;
+        this.lastValidMoveVector.y = uy;
+        this.hasLastValidMoveVector = true;
       }
     }
   }

@@ -1311,8 +1311,48 @@ export class TrajectoryRenderer {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Locked Aim swivel pointer pinned on rim while RMB is held
-    if (state.isAimMode) {
+    const drawMovePointer = (active: boolean) => {
+      const mAng = state.moveAngle;
+      const mcos = Math.cos(mAng);
+      const msin = Math.sin(mAng);
+      const mperpx = -msin;
+      const mperpy = mcos;
+
+      ctx.save();
+      ctx.globalAlpha = active ? 1.0 : 0.36;
+
+      if (active) {
+        // Glowing rim arc around active move pointer
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, radiusPx, mAng - 0.34, mAng + 0.34);
+        ctx.strokeStyle = moveColor;
+        ctx.lineWidth = state.isWalkHeld ? 2.8 : 2.2;
+        ctx.lineCap = "round";
+        ctx.shadowColor = moveColor;
+        ctx.shadowBlur = 9;
+        ctx.stroke();
+      }
+
+      // Outward swivel chevron/wedge mounted on the rim
+      const mTipR = radiusPx + 10;
+      const mBaseR = radiusPx - 1;
+      const mBackR = radiusPx + 2.5;
+      const mShoulder = 6.5;
+      ctx.beginPath();
+      ctx.moveTo(centerX + mcos * mTipR, centerY + msin * mTipR);
+      ctx.lineTo(centerX + mcos * mBaseR + mperpx * mShoulder, centerY + msin * mBaseR + mperpy * mShoulder);
+      ctx.lineTo(centerX + mcos * mBackR, centerY + msin * mBackR);
+      ctx.lineTo(centerX + mcos * mBaseR - mperpx * mShoulder, centerY + msin * mBaseR - mperpy * mShoulder);
+      ctx.closePath();
+      ctx.fillStyle = moveColor;
+      ctx.fill();
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    const drawAimPointer = (active: boolean) => {
       const aAng = state.aimAngle;
       const acos = Math.cos(aAng);
       const asin = Math.sin(aAng);
@@ -1320,15 +1360,19 @@ export class TrajectoryRenderer {
       const aperpy = acos;
 
       ctx.save();
-      // Highlighted amber rim arc
-      ctx.beginPath();
-      ctx.arc(centerX, centerY, radiusPx, aAng - 0.24, aAng + 0.24);
-      ctx.strokeStyle = aimColor;
-      ctx.lineWidth = 2.4;
-      ctx.lineCap = "round";
-      ctx.shadowColor = aimColor;
-      ctx.shadowBlur = 8;
-      ctx.stroke();
+      ctx.globalAlpha = active ? 1.0 : 0.36;
+
+      if (active) {
+        // Highlighted amber rim arc around active aim pointer
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, radiusPx, aAng - 0.28, aAng + 0.28);
+        ctx.strokeStyle = aimColor;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = "round";
+        ctx.shadowColor = aimColor;
+        ctx.shadowBlur = 9;
+        ctx.stroke();
+      }
 
       // Outward amber sight diamond on the rim
       const tipR = radiusPx + 11;
@@ -1343,64 +1387,31 @@ export class TrajectoryRenderer {
       ctx.closePath();
       ctx.fillStyle = aimColor;
       ctx.fill();
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 1;
+      ctx.stroke();
 
       // Short dotted amber sightline extending outward
       ctx.beginPath();
       ctx.moveTo(centerX + acos * (radiusPx + 14), centerY + asin * (radiusPx + 14));
       ctx.lineTo(centerX + acos * (radiusPx + 36), centerY + asin * (radiusPx + 36));
       ctx.setLineDash([2, 4]);
-      ctx.globalAlpha = 0.55;
+      ctx.strokeStyle = aimColor;
+      ctx.globalAlpha = active ? 0.65 : 0.25;
       ctx.lineWidth = 1.6;
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
+    };
+
+    // Draw inactive pointer first, then active pointer on top
+    if (state.isAimMode) {
+      drawMovePointer(false);
+      drawAimPointer(true);
+    } else {
+      drawAimPointer(false);
+      drawMovePointer(true);
     }
-
-    // Active Move swivel pointer riding on the circle rim
-    const mAng = state.moveAngle;
-    const mcos = Math.cos(mAng);
-    const msin = Math.sin(mAng);
-    const mperpx = -msin;
-    const mperpy = mcos;
-
-    ctx.save();
-    // Glowing rim arc around move pointer
-    ctx.beginPath();
-    ctx.arc(centerX, centerY, radiusPx, mAng - 0.34, mAng + 0.34);
-    ctx.strokeStyle = moveColor;
-    ctx.lineWidth = state.isWalkHeld ? 2.6 : 1.8;
-    ctx.lineCap = "round";
-    ctx.shadowColor = moveColor;
-    ctx.shadowBlur = 8;
-    ctx.stroke();
-
-    // Outward swivel chevron/wedge mounted on the rim
-    const mTipR = radiusPx + 10;
-    const mBaseR = radiusPx - 1;
-    const mBackR = radiusPx + 2.5;
-    const mShoulder = 6.5;
-    ctx.beginPath();
-    ctx.moveTo(centerX + mcos * mTipR, centerY + msin * mTipR);
-    ctx.lineTo(centerX + mcos * mBaseR + mperpx * mShoulder, centerY + msin * mBaseR + mperpy * mShoulder);
-    ctx.lineTo(centerX + mcos * mBackR, centerY + msin * mBackR);
-    ctx.lineTo(centerX + mcos * mBaseR - mperpx * mShoulder, centerY + msin * mBaseR - mperpy * mShoulder);
-    ctx.closePath();
-    ctx.fillStyle = moveColor;
-    ctx.fill();
-    ctx.strokeStyle = "#0f172a";
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // Unified Move+Aim amber core notch inside the pointer tip when aim is unlocked
-    if (!state.isAimMode) {
-      ctx.shadowBlur = 4;
-      ctx.shadowColor = aimColor;
-      ctx.beginPath();
-      ctx.arc(centerX + mcos * (radiusPx + 4.5), centerY + msin * (radiusPx + 4.5), 2.1, 0, Math.PI * 2);
-      ctx.fillStyle = aimColor;
-      ctx.fill();
-    }
-    ctx.restore();
 
     // Pointer-lock prompt pill below circle when unlocked
     if (!state.isPointerLocked) {
