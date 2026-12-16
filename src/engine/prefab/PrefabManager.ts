@@ -20,6 +20,8 @@ import {
   GamepadHybridSchema,
 } from "../../input/schema/presets/DefaultControlSchemas.js";
 
+export const BARF_BALL_PREFAB_ID = "prefab_barf_ball";
+
 export const DEFAULT_CHARACTER_ICONS: Record<string, string> = {
   prefab_player: "☢️",
   prefab_speed_ball: "🛞",
@@ -131,6 +133,54 @@ export class PrefabManager {
     });
 
     this.prefabs.set(superApplePrefab.id, superApplePrefab);
+
+    // 🤮 Default "Barf Ball" consumable projectile prefab (dynamically sized/energized when vomited)
+    const barfBallArchetype = new GameObject({
+      id: "archetype_barf_ball",
+      name: "Barf Ball",
+      position: { x: 0, y: 0, z: 0 },
+      color: "#65a30d",
+      visualShape: "circle",
+      mass: 0.55,
+      colliderRadius: 0.25,
+      staticGroundFrictionMod: 0.42,
+      dynamicGroundFrictionMod: 0.42,
+      bounceMod: 0.25,
+      hasVerticalVelocity: true,
+      hasGravity: true,
+      hasVerticalPosition: true,
+      rollModule: new RollModule({
+        rollResistance: 0.25,
+        enabled: true,
+        bumpyRollEnabled: true,
+        bumpiness: 0.65,
+      }),
+      consumableModule: new ConsumableModule({
+        tag: "vomit",
+        totalEnergyJoules: 4000,
+        remainingEnergyJoules: 4000,
+        consumeRateWatts: 900,
+        healRate: 0,
+        minScaleFloor: 0.25,
+        minRadiusFloor: 0.12,
+        enabled: true,
+      }),
+    });
+    if (barfBallArchetype.bounceModule) {
+      barfBallArchetype.bounceModule.verticalBounce = true;
+    }
+    if (barfBallArchetype.consumableModule) {
+      barfBallArchetype.consumableModule.initialColliderRadius = 0.25;
+    }
+
+    const barfBallPrefab = new Prefab({
+      id: BARF_BALL_PREFAB_ID,
+      name: "Barf Ball",
+      icon: "🤮",
+      archetype: barfBallArchetype,
+    });
+
+    this.prefabs.set(barfBallPrefab.id, barfBallPrefab);
 
     // 🪨 Default "Stone" prefab: dense, rigid rock with low bounce that inflicts high impact damage when thrown
     const stoneArchetype = new GameObject({

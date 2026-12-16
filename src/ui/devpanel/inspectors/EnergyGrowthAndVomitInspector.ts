@@ -4,6 +4,7 @@ import {
   type GrowthCurveMode,
 } from "../../../character/EnergyGrowthModule.js";
 import { EnergyGrowthCapability } from "../../../character/capabilities/EnergyGrowthCapability.js";
+import { BARF_BALL_PREFAB_ID, prefabManager } from "../../../engine/prefab/PrefabManager.js";
 import { PropertyControl } from "../../PropertyControl.js";
 import type { DevPanel } from "../../DevPanel.js";
 
@@ -395,6 +396,9 @@ export class EnergyGrowthAndVomitInspector {
     const vm = char.vomitModule;
     if (!vm) return;
 
+    const barfPrefab = prefabManager.get(BARF_BALL_PREFAB_ID);
+    const currentGlobColor = barfPrefab?.archetype.color ?? vm.globColor;
+
     root.innerHTML = `
       <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 6px;">
         <div id="prop-socket-vomit-energy"></div>
@@ -406,9 +410,12 @@ export class EnergyGrowthAndVomitInspector {
         <div id="prop-socket-vomit-recoil"></div>
         <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 4px;">
           <span style="font-size: 0.76rem; color: #cbd5e1;">Barf Blob Color</span>
-          <input type="color" id="input-vomit-color" value="${vm.globColor}" style="width: 44px; height: 22px; background: transparent; border: none; cursor: pointer;" />
+          <input type="color" id="input-vomit-color" value="${currentGlobColor}" style="width: 44px; height: 22px; background: transparent; border: none; cursor: pointer;" />
         </div>
-        <button type="button" id="btn-test-vomit" class="btn-secondary-action" style="margin-top: 6px; padding: 5px 8px; font-size: 0.75rem; color: #84cc16; border-color: rgba(132, 204, 22, 0.4);">
+        <div style="font-size: 0.71rem; color: #94a3b8; line-height: 1.3; margin-top: 2px;">
+          Base appearance, physics &amp; consume speed (W) are editable on the 🤮 Barf Ball prefab in Scene Prefabs.
+        </div>
+        <button type="button" id="btn-test-vomit" class="btn-secondary-action" style="margin-top: 4px; padding: 5px 8px; font-size: 0.75rem; color: #84cc16; border-color: rgba(132, 204, 22, 0.4);">
           🤮 Eject Barf Ball Now
         </button>
       </div>
@@ -438,6 +445,11 @@ export class EnergyGrowthAndVomitInspector {
     const colorInput = root.querySelector("#input-vomit-color") as HTMLInputElement | null;
     colorInput?.addEventListener("change", () => {
       vm.globColor = colorInput.value;
+      const liveBarfPrefab = prefabManager.get(BARF_BALL_PREFAB_ID);
+      if (liveBarfPrefab) {
+        liveBarfPrefab.setProperty("color", colorInput.value, (panel as any).objects || []);
+        panel.renderScenePrefabs();
+      }
       panel.markDirty("player", char);
     });
 

@@ -130,6 +130,7 @@ export class ServerGameSimulation {
       deltaCompression: config?.deltaCompression ?? true,
     });
     this.prefabManager = new PrefabManager();
+    (this.arena as any).prefabManager = this.prefabManager;
     this.sceneSpawnerManager = new SceneSpawnerManager(this.prefabManager);
   }
 

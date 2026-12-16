@@ -3,6 +3,11 @@ import { ConsumableModule } from "../../engine/ConsumableModule.js";
 import { RollModule } from "../../engine/RollModule.js";
 import { ThrowModule } from "../ThrowModule.js";
 import { BallisticTrajectorySolver } from "../BallisticTrajectorySolver.js";
+import {
+  BARF_BALL_PREFAB_ID,
+  prefabManager,
+  type PrefabManager,
+} from "../../engine/prefab/PrefabManager.js";
 import type { Character, AnticipatedModifier } from "../Character.js";
 import type { Arena } from "../../engine/Arena.js";
 import type { VomitControlBlock } from "../../input/schema/ControlSchemaTypes.js";
@@ -24,8 +29,143 @@ export class VomitCapability {
 
   public static isVomitBall(char: Character, obj: GameObject | null | undefined): boolean {
     if (!obj || obj.isCharacter || !obj.consumableModule) return false;
+    if (obj.prefabId === BARF_BALL_PREFAB_ID) return true;
     const tag = (char.vomitModule?.consumableTag || "vomit").trim().toLowerCase();
     return (obj.consumableModule.tag || "").trim().toLowerCase() === tag;
+  }
+
+  private static createBarfBallFromPrefab(opts: {
+    globId: string;
+    spawnX: number;
+    spawnY: number;
+    spawnZ: number;
+    vx?: number;
+    vy?: number;
+    vz?: number;
+    globMass: number;
+    globRadius: number;
+    totalEnergyCap: number;
+    initialEnergy: number;
+    maxRadiusAtCap: number;
+    maxMassAtCap?: number;
+    minScaleFloor?: number;
+    fallbackColor?: string;
+    fallbackTag?: string;
+    fallbackConsumeRateWatts?: number;
+    fallbackBumpiness?: number;
+    overrideColor?: string;
+    overrideTag?: string;
+    overrideConsumeRateWatts?: number;
+    arena?: Arena;
+  }): GameObject {
+    const pm = ((opts.arena as any)?.prefabManager as PrefabManager | undefined) || prefabManager;
+    const prefab = pm.get(BARF_BALL_PREFAB_ID);
+    const bumpSeed = this.deterministicSeedFromId(opts.globId);
+    const minScale = opts.minScaleFloor ?? 0.25;
+
+    if (prefab) {
+      const glob = prefab.instantiate({ x: opts.spawnX, y: opts.spawnY, z: opts.spawnZ });
+      glob.id = opts.globId;
+      glob.name = `Barf Ball (${Math.round(opts.initialEnergy)}J)`;
+      glob.position.x = opts.spawnX;
+      glob.position.y = opts.spawnY;
+      glob.position.z = opts.spawnZ;
+      glob.velocity.x = opts.vx ?? 0;
+      glob.velocity.y = opts.vy ?? 0;
+      if (glob.rigidbodyModule) {
+        glob.rigidbodyModule.hasVerticalVelocity = true;
+      }
+      glob.verticalVelocity = opts.vz ?? 0;
+      glob.mass = opts.globMass;
+      if (glob.rigidbodyModule) {
+        glob.rigidbodyModule.massProp.set(opts.globMass, glob.properties);
+      }
+      glob.colliderRadius = opts.globRadius;
+      if (glob.colliderModule) {
+        glob.colliderModule.radiusProp.set(opts.globRadius, glob.properties);
+      }
+      if (opts.overrideColor) {
+        glob.color = opts.overrideColor;
+      }
+      if (glob.rollModule) {
+        glob.rollModule.seed = bumpSeed;
+      }
+      if (!glob.consumableModule) {
+        glob.consumableModule = new ConsumableModule({
+          tag: opts.fallbackTag || "vomit",
+          totalEnergyJoules: opts.totalEnergyCap,
+          remainingEnergyJoules: opts.initialEnergy,
+          consumeRateWatts: opts.fallbackConsumeRateWatts || 900,
+          minScaleFloor: minScale,
+          minRadiusFloor: 0.12,
+          enabled: true,
+        });
+      } else {
+        glob.consumableModule.enabled = true;
+        glob.consumableModule.isConsumed = false;
+        glob.consumableModule.totalEnergyJoulesProp.set(opts.totalEnergyCap, glob.properties);
+        glob.consumableModule.remainingEnergyJoulesProp.set(opts.initialEnergy, glob.properties);
+      }
+      glob.consumableModule.initialColliderRadius = opts.maxRadiusAtCap;
+      if (opts.maxMassAtCap !== undefined) {
+        glob.consumableModule.initialMass = opts.maxMassAtCap;
+      }
+      if (opts.overrideTag) {
+        glob.consumableModule.tag = opts.overrideTag;
+      }
+      if (opts.overrideConsumeRateWatts !== undefined && opts.overrideConsumeRateWatts > 0) {
+        glob.consumableModule.consumeRateWattsProp.set(opts.overrideConsumeRateWatts, glob.properties);
+      }
+      glob.overriddenProperties.add("name");
+      glob.overriddenProperties.add("mass");
+      glob.overriddenProperties.add("colliderRadius");
+      glob.overriddenProperties.add("consumable_totalEnergy");
+      glob.isRuntimeSpawned = true;
+      return glob;
+    }
+
+    const bumpiness = Math.max(0, Math.min(1.0, opts.fallbackBumpiness ?? 0.65));
+    const glob = new GameObject({
+      id: opts.globId,
+      name: `Barf Ball (${Math.round(opts.initialEnergy)}J)`,
+      position: { x: opts.spawnX, y: opts.spawnY, z: opts.spawnZ },
+      velocity: { x: opts.vx ?? 0, y: opts.vy ?? 0 },
+      verticalVelocity: opts.vz ?? 0,
+      hasVerticalVelocity: true,
+      mass: opts.globMass,
+      staticGroundFrictionMod: 0.42,
+      dynamicGroundFrictionMod: 0.42,
+      bounceMod: 0.25,
+      rollModule: new RollModule({
+        rollResistance: 0.25,
+        enabled: true,
+        bumpyRollEnabled: bumpiness > 0.01,
+        bumpiness,
+        seed: bumpSeed,
+      }),
+      hasGravity: true,
+      hasVerticalPosition: true,
+      colliderRadius: opts.globRadius,
+      color: opts.overrideColor || opts.fallbackColor || "#65a30d",
+    });
+    glob.isRuntimeSpawned = true;
+    if (glob.bounceModule) {
+      glob.bounceModule.verticalBounce = true;
+    }
+    glob.consumableModule = new ConsumableModule({
+      tag: opts.overrideTag || opts.fallbackTag || "vomit",
+      totalEnergyJoules: opts.totalEnergyCap,
+      remainingEnergyJoules: opts.initialEnergy,
+      consumeRateWatts: opts.overrideConsumeRateWatts || opts.fallbackConsumeRateWatts || 900,
+      minScaleFloor: minScale,
+      minRadiusFloor: 0.12,
+      enabled: true,
+    });
+    glob.consumableModule.initialColliderRadius = opts.maxRadiusAtCap;
+    if (opts.maxMassAtCap !== undefined) {
+      glob.consumableModule.initialMass = opts.maxMassAtCap;
+    }
+    return glob;
   }
 
   public static canDepositIntoMouth(char: Character): boolean {
@@ -127,50 +267,27 @@ export class VomitCapability {
 
       const safeOwner = (char.playerId || char.id || "local").replace(/[^a-zA-Z0-9_-]/g, "");
       const globId = `vomit_glob_${safeOwner}_${Date.now()}_${VomitCapability._globCounter++}`;
-      const bumpSeed = this.deterministicSeedFromId(globId);
-      const bumpiness = Math.max(0, Math.min(1.0, mod.globBumpiness ?? 0.65));
-      const glob = new GameObject({
-        id: globId,
-        name: `Barf Ball (${Math.round(initialEnergy)}J)`,
-        position: { x: spawnX, y: spawnY, z: spawnZ },
-        velocity: { x: 0, y: 0 },
-        verticalVelocity: 0,
-        hasVerticalVelocity: true,
-        mass: globMass,
-        staticGroundFrictionMod: 0.42,
-        dynamicGroundFrictionMod: 0.42,
-        bounceMod: 0.25,
-        rollModule: new RollModule({
-          rollResistance: 0.25,
-          enabled: true,
-          bumpyRollEnabled: bumpiness > 0.01,
-          bumpiness,
-          seed: bumpSeed,
-        }),
-        hasGravity: true,
-        hasVerticalPosition: true,
-        colliderRadius: globRadius,
-        color: mod.globColor || "#65a30d",
+      const { globRadius: maxRadiusAtCap, globMass: maxMassAtCap } = this.computeGlobPhysicalSize(char, maxBallCap);
+      const glob = this.createBarfBallFromPrefab({
+        globId,
+        spawnX,
+        spawnY,
+        spawnZ,
+        globMass,
+        globRadius,
+        totalEnergyCap: maxBallCap,
+        initialEnergy,
+        maxRadiusAtCap,
+        maxMassAtCap,
+        minScaleFloor: 0.25,
+        fallbackColor: mod.globColor,
+        fallbackTag: mod.consumableTag,
+        fallbackConsumeRateWatts: mod.consumeRateWatts || 900,
+        fallbackBumpiness: mod.globBumpiness,
+        arena,
       });
-      glob.isRuntimeSpawned = true;
       (glob as any)._localCreatedAtMs = Date.now();
       (glob as any)._lastLocalDepositMs = performance.now();
-      if (glob.bounceModule) {
-        glob.bounceModule.verticalBounce = true;
-      }
-
-      const { globRadius: maxRadiusAtCap, globMass: maxMassAtCap } = this.computeGlobPhysicalSize(char, maxBallCap);
-      glob.consumableModule = new ConsumableModule({
-        tag: mod.consumableTag || "vomit",
-        totalEnergyJoules: maxBallCap,
-        remainingEnergyJoules: initialEnergy,
-        consumeRateWatts: mod.consumeRateWatts || 900,
-        minScaleFloor: 0.25,
-        minRadiusFloor: 0.12,
-        enabled: true,
-      });
-      glob.consumableModule.initialColliderRadius = maxRadiusAtCap;
-      glob.consumableModule.initialMass = maxMassAtCap;
 
       // Register in scene object lists
       const worldObjects = (arena as any)?.worldObjects as GameObject[] | undefined;
@@ -336,48 +453,25 @@ export class VomitCapability {
     const spawnY = char.position.y + dirY * mouthDist;
     const spawnZ = Math.max(0, (char.position.z || 0) + (char.colliderRadius || 0.4) * 0.35);
 
-    const bumpSeed = this.deterministicSeedFromId(globId);
-    const bumpiness = Math.max(0, Math.min(1.0, mod.globBumpiness ?? 0.65));
-    const glob = new GameObject({
-      id: globId,
-      name: `Barf Ball (${Math.round(initialEnergy)}J)`,
-      position: { x: spawnX, y: spawnY, z: spawnZ },
-      velocity: { x: 0, y: 0 },
-      verticalVelocity: 0,
-      hasVerticalVelocity: true,
-      mass: globMass,
-      staticGroundFrictionMod: 0.42,
-      dynamicGroundFrictionMod: 0.42,
-      bounceMod: 0.25,
-      rollModule: new RollModule({
-        rollResistance: 0.25,
-        enabled: true,
-        bumpyRollEnabled: bumpiness > 0.01,
-        bumpiness,
-        seed: bumpSeed,
-      }),
-      hasGravity: true,
-      hasVerticalPosition: true,
-      colliderRadius: globRadius,
-      color: mod.globColor || "#65a30d",
-    });
-    glob.isRuntimeSpawned = true;
-    if (glob.bounceModule) {
-      glob.bounceModule.verticalBounce = true;
-    }
-
     const { globRadius: maxRadiusAtCap, globMass: maxMassAtCap } = this.computeGlobPhysicalSize(char, maxBallCap);
-    glob.consumableModule = new ConsumableModule({
-      tag: mod.consumableTag || "vomit",
-      totalEnergyJoules: maxBallCap,
-      remainingEnergyJoules: initialEnergy,
-      consumeRateWatts: mod.consumeRateWatts || 900,
+    const glob = this.createBarfBallFromPrefab({
+      globId,
+      spawnX,
+      spawnY,
+      spawnZ,
+      globMass,
+      globRadius,
+      totalEnergyCap: maxBallCap,
+      initialEnergy,
+      maxRadiusAtCap,
+      maxMassAtCap,
       minScaleFloor: 0.25,
-      minRadiusFloor: 0.12,
-      enabled: true,
+      fallbackColor: mod.globColor,
+      fallbackTag: mod.consumableTag,
+      fallbackConsumeRateWatts: mod.consumeRateWatts || 900,
+      fallbackBumpiness: mod.globBumpiness,
+      arena,
     });
-    glob.consumableModule.initialColliderRadius = maxRadiusAtCap;
-    glob.consumableModule.initialMass = maxMassAtCap;
 
     if (!objects.includes(glob)) {
       objects.push(glob);
@@ -1001,49 +1095,30 @@ export class VomitCapability {
     (char as any).lastVomitTrajectory = null;
     char.activeTrajectory = null;
 
-    // 3. Create physical rock-hard bumpy green freebody barf ball with ConsumableModule so it can be re-eaten
+    // 3. Create physical rock-hard bumpy green freebody barf ball from prefab with ConsumableModule so it can be re-eaten
     const globId = `vomit_glob_${Date.now()}_${VomitCapability._globCounter++}`;
-    const bumpSeed = this.deterministicSeedFromId(globId);
-    const bumpiness = Math.max(0, Math.min(1.0, mod.globBumpiness ?? 0.65));
-    const glob = new GameObject({
-      id: globId,
-      name: `Barf Ball (${Math.round(expelledEnergy)}J)`,
-      position: { x: spawnX, y: spawnY, z: spawnZ },
-      velocity: { x: vx, y: vy },
-      verticalVelocity: vz,
-      hasVerticalVelocity: true,
-      mass: globMass,
-      staticGroundFrictionMod: 0.42,
-      dynamicGroundFrictionMod: 0.42,
-      bounceMod: 0.25,
-      rollModule: new RollModule({
-        rollResistance: 0.25,
-        enabled: true,
-        bumpyRollEnabled: bumpiness > 0.01,
-        bumpiness,
-        seed: bumpSeed,
-      }),
-      hasGravity: true,
-      hasVerticalPosition: true,
-      colliderRadius: globRadius,
-      color: mod.globColor || "#65a30d",
-    });
-    glob.isRuntimeSpawned = true;
-    (glob as any)._localCreatedAtMs = Date.now();
-    if (glob.bounceModule) {
-      glob.bounceModule.verticalBounce = true;
-    }
-
-    glob.consumableModule = new ConsumableModule({
-      tag: mod.consumableTag || "vomit",
-      totalEnergyJoules: expelledEnergy,
-      remainingEnergyJoules: expelledEnergy,
-      consumeRateWatts: mod.consumeRateWatts || 1000,
+    const glob = this.createBarfBallFromPrefab({
+      globId,
+      spawnX,
+      spawnY,
+      spawnZ,
+      vx,
+      vy,
+      vz,
+      globMass,
+      globRadius,
+      totalEnergyCap: expelledEnergy,
+      initialEnergy: expelledEnergy,
+      maxRadiusAtCap: globRadius,
+      maxMassAtCap: globMass,
       minScaleFloor: 0.4,
-      minRadiusFloor: 0.12,
-      enabled: true,
+      fallbackColor: mod.globColor,
+      fallbackTag: mod.consumableTag,
+      fallbackConsumeRateWatts: mod.consumeRateWatts || 1000,
+      fallbackBumpiness: mod.globBumpiness,
+      arena,
     });
-    glob.consumableModule.initialColliderRadius = globRadius;
+    (glob as any)._localCreatedAtMs = Date.now();
 
     // Prevent self-collision on the initial launch frames (matches ThrowModule flight handoff)
     glob.lastThrower = char;
@@ -1134,47 +1209,31 @@ export class VomitCapability {
       char.energyPool.recordInstantConsumption("vomit", params.expelledEnergy);
     }
 
-    const bumpSeed = this.deterministicSeedFromId(params.globId);
-    const bumpiness = Math.max(0, Math.min(1.0, mod?.globBumpiness ?? 0.65));
-    const glob = new GameObject({
-      id: params.globId,
-      name: `Barf Ball (${Math.round(params.expelledEnergy)}J)`,
-      position: { x: params.spawnX, y: params.spawnY, z: params.spawnZ },
-      velocity: { x: params.vx, y: params.vy },
-      verticalVelocity: params.vz,
-      hasVerticalVelocity: true,
-      mass: params.globMass,
-      staticGroundFrictionMod: 0.42,
-      dynamicGroundFrictionMod: 0.42,
-      bounceMod: 0.25,
-      rollModule: new RollModule({
-        rollResistance: 0.25,
-        enabled: true,
-        bumpyRollEnabled: bumpiness > 0.01,
-        bumpiness,
-        seed: bumpSeed,
-      }),
-      hasGravity: true,
-      hasVerticalPosition: true,
-      colliderRadius: params.globRadius,
-      color: params.color || mod?.globColor || "#65a30d",
-    });
-    glob.isRuntimeSpawned = true;
-    (glob as any)._localCreatedAtMs = Date.now();
-    if (glob.bounceModule) {
-      glob.bounceModule.verticalBounce = true;
-    }
-
-    glob.consumableModule = new ConsumableModule({
-      tag: params.tag || mod?.consumableTag || "vomit",
-      totalEnergyJoules: params.expelledEnergy,
-      remainingEnergyJoules: params.expelledEnergy,
-      consumeRateWatts: params.consumeRateWatts || mod?.consumeRateWatts || 1000,
+    const glob = this.createBarfBallFromPrefab({
+      globId: params.globId,
+      spawnX: params.spawnX,
+      spawnY: params.spawnY,
+      spawnZ: params.spawnZ,
+      vx: params.vx,
+      vy: params.vy,
+      vz: params.vz,
+      globMass: params.globMass,
+      globRadius: params.globRadius,
+      totalEnergyCap: params.expelledEnergy,
+      initialEnergy: params.expelledEnergy,
+      maxRadiusAtCap: params.globRadius,
+      maxMassAtCap: params.globMass,
       minScaleFloor: 0.4,
-      minRadiusFloor: 0.12,
-      enabled: true,
+      fallbackColor: mod?.globColor,
+      fallbackTag: mod?.consumableTag,
+      fallbackConsumeRateWatts: mod?.consumeRateWatts || 1000,
+      fallbackBumpiness: mod?.globBumpiness,
+      overrideColor: params.color,
+      overrideTag: params.tag,
+      overrideConsumeRateWatts: params.consumeRateWatts,
+      arena,
     });
-    glob.consumableModule.initialColliderRadius = params.globRadius;
+    (glob as any)._localCreatedAtMs = Date.now();
 
     glob.lastThrower = char;
     glob.originalThrower = char;
