@@ -1,5 +1,6 @@
 import type { ControlBlock } from "./schema/ControlSchemaTypes.js";
 import { getControlSchemaRevision } from "./schema/ControlSchemaTypes.js";
+import { ControlBlockInheritance } from "./schema/ControlBlockInheritance.js";
 
 const STORAGE_KEY_ENABLED = "pcg_experimental_mouse_stick_mode";
 const STORAGE_KEY_SENS = "pcg_experimental_mouse_stick_sens";
@@ -18,6 +19,7 @@ export class ExperimentalMouseStickMode {
   private listeners: Set<() => void> = new Set();
   private cachedSourceBlocks: ControlBlock[] | null = null;
   private cachedRevision: number = -1;
+  private cachedOwnerPrefabId: string | undefined = undefined;
   private cachedTransformedBlocks: ControlBlock[] | null = null;
 
   constructor() {
@@ -128,19 +130,26 @@ export class ExperimentalMouseStickMode {
     return this.isAimMode ? this.aimStick : this.moveStick;
   }
 
-  public transformBlocksForMouseStickPreset(blocks: ControlBlock[]): ControlBlock[] {
+  public transformBlocksForMouseStickPreset(blocks: ControlBlock[], ownerPrefabId?: string): ControlBlock[] {
     const rev = getControlSchemaRevision();
     if (
       this.cachedSourceBlocks === blocks &&
       this.cachedRevision === rev &&
+      this.cachedOwnerPrefabId === ownerPrefabId &&
       this.cachedTransformedBlocks
     ) {
       return this.cachedTransformedBlocks;
     }
 
-    const cloned: ControlBlock[] = JSON.parse(JSON.stringify(blocks));
+    const resolved = ControlBlockInheritance.resolveBlocks(blocks, "keyboardMouse", ownerPrefabId);
+    const cloned: ControlBlock[] = JSON.parse(JSON.stringify(resolved));
+    let hasFacing = false;
     for (const block of cloned) {
       if (!block) continue;
+      // Strip inheritance metadata so ModularBlockEvaluator does not re-resolve parent prefab bindings over our overrides
+      block.inheritFromPrefabId = null;
+      delete block.overriddenFields;
+      block.enabled = block.type === "cursor" ? false : true;
       switch (block.type) {
         case "walkSprint":
         case "locomotion": {
@@ -278,6 +287,7 @@ export class ExperimentalMouseStickMode {
           break;
         }
         case "facing": {
+          hasFacing = true;
           block.mode = "mouseWorldPos";
           break;
         }
@@ -288,8 +298,19 @@ export class ExperimentalMouseStickMode {
       }
     }
 
+    if (!hasFacing) {
+      cloned.push({
+        type: "facing",
+        id: "block-facing-mouse-stick",
+        name: "Aim / Heading Facing",
+        enabled: true,
+        mode: "mouseWorldPos",
+      });
+    }
+
     this.cachedSourceBlocks = blocks;
     this.cachedRevision = rev;
+    this.cachedOwnerPrefabId = ownerPrefabId;
     this.cachedTransformedBlocks = cloned;
     return cloned;
   }

@@ -823,6 +823,10 @@ export class InputManager {
         this.isKeyboardSprintActive = false;
         this.isKeyboardJumpRequested = false;
         this.isAltHeld = false;
+        if (this.experimentalMouseStickActive) {
+          this.setExperimentalMouseStickMode(false);
+          this.wantsExperimentalMouseStickLock = experimentalMouseStickMode.enabled;
+        }
         this.onStopKeyboardSprint?.();
         this.updateMovementVector();
       }
@@ -1328,7 +1332,7 @@ export class InputManager {
         if (!this.telekineticVirtualMouseActive && !this.keyboardPlayerCursorVirtualActive && !this.experimentalMouseStickActive) {
           this.updateMousePos(e);
         }
-        if (this.wantsExperimentalMouseStickLock && !this.experimentalMouseStickActive) {
+        if ((this.wantsExperimentalMouseStickLock || experimentalMouseStickMode.enabled) && !this.experimentalMouseStickActive) {
           this.setExperimentalMouseStickMode(true);
         } else if (this.wantsKeyboardPlayerCursorLock && !this.keyboardPlayerCursorVirtualActive) {
           this.setKeyboardPlayerCursorMode(true, this.keyboardCursorSensitivity);
