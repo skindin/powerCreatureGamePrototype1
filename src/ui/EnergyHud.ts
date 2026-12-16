@@ -1157,6 +1157,7 @@ export class EnergyHud {
 
     const placement = char.controlSchema?.keyboardMouse?.stageHudPlacement ?? "cursor";
     const iconOnly = Boolean(char.controlSchema?.keyboardMouse?.stageHudIconOnly);
+    const layout = char.controlSchema?.keyboardMouse?.stageHudLayout ?? "carousel";
 
     if (wheelEl.dataset.density !== density) {
       wheelEl.dataset.density = density;
@@ -1164,17 +1165,20 @@ export class EnergyHud {
     if (wheelEl.dataset.placement !== placement) {
       wheelEl.dataset.placement = placement;
     }
+    if (wheelEl.dataset.layout !== layout) {
+      wheelEl.dataset.layout = layout;
+    }
     const iconOnlyFlag = iconOnly ? "1" : "0";
     if (wheelEl.dataset.iconOnly !== iconOnlyFlag) {
       wheelEl.dataset.iconOnly = iconOnlyFlag;
     }
 
     const sig =
-      `${getControlSchemaRevision()}|${density}|${placement}|${iconOnlyFlag}|` +
+      `${getControlSchemaRevision()}|${density}|${placement}|${layout}|${iconOnlyFlag}|` +
       previews
         .map(
           (p) =>
-            `${p.group}:${p.scrollUpIndex}:${p.scrollUpIcon || ""}:${p.scrollUpLabel}:${p.scrollUpKey || ""}|${p.currentIndex}:${p.currentIcon || ""}:${p.currentLabel}:${p.currentKey || ""}|${p.scrollDownIndex}:${p.scrollDownIcon || ""}:${p.scrollDownLabel}:${p.scrollDownKey || ""}`
+            `${p.group}:${p.scrollUpIndex}:${p.scrollUpIcon || ""}:${p.scrollUpLabel}:${p.scrollUpKey || ""}|${p.currentIndex}:${p.currentIcon || ""}:${p.currentLabel}:${p.currentKey || ""}|${p.scrollDownIndex}:${p.scrollDownIcon || ""}:${p.scrollDownLabel}:${p.scrollDownKey || ""}|${p.stages.map((s) => `${s.index}:${s.active ? 1 : 0}:${s.icon || ""}:${s.label}:${s.key || ""}`).join(",")}`
         )
         .join(";");
 
@@ -1182,7 +1186,7 @@ export class EnergyHud {
       this.lastStageWheelSignatures[slotIdx] = sig;
       const showGroupHeader = previews.length > 1;
       const renderRow = (
-        role: "up" | "cur" | "down",
+        role: "up" | "cur" | "down" | "item",
         arrow: string,
         label: string,
         icon?: string,
@@ -1213,12 +1217,19 @@ export class EnergyHud {
           const groupTitle = showGroupHeader
             ? `<div class="stage-wheel-group-title">${escapeStageHudHtml(p.group)}</div>`
             : "";
+          const rowsHtml = layout === "fixed"
+            ? p.stages
+                .map((s) => renderRow(s.active ? "cur" : "item", s.active ? "●" : "", s.label, s.icon, s.key))
+                .join("")
+            : [
+                renderRow("up", "▲", p.scrollUpLabel, p.scrollUpIcon, p.scrollUpKey),
+                renderRow("cur", "●", p.currentLabel, p.currentIcon, p.currentKey),
+                renderRow("down", "▼", p.scrollDownLabel, p.scrollDownIcon, p.scrollDownKey),
+              ].join("");
           return `
             <div class="stage-wheel-stack">
               ${groupTitle}
-              ${renderRow("up", "▲", p.scrollUpLabel, p.scrollUpIcon, p.scrollUpKey)}
-              ${renderRow("cur", "●", p.currentLabel, p.currentIcon, p.currentKey)}
-              ${renderRow("down", "▼", p.scrollDownLabel, p.scrollDownIcon, p.scrollDownKey)}
+              ${rowsHtml}
             </div>
           `;
         })

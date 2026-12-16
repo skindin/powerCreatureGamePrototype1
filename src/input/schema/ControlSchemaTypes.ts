@@ -764,6 +764,7 @@ export interface KeyboardMouseConfig {
   stageScrollCycle?: "normal" | "inverted" | "disabled"; // Mouse wheel cycling across integer-indexed staged slots (default: "normal")
   stageHudPlacement?: "cursor" | "screen"; // Stage wheel HUD position: follow cursor or stick to middle right of screen (default: "cursor")
   stageHudIconOnly?: boolean; // Hide text labels & keys in stage wheel HUD, showing only emojis (default: false)
+  stageHudLayout?: "carousel" | "fixed"; // "carousel" = center active stage with up/down neighbors; "fixed" = static order, move selection outline (default: "carousel")
   rules: ControlRule[];
 }
 

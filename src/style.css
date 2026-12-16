@@ -5428,7 +5428,9 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 1px 4px;
+  padding: 1px 5px;
+  border: 1.5px solid transparent;
+  border-radius: 5px;
   font-size: 0.7rem;
   line-height: 1.25;
   color: #cbd5e1;
@@ -5440,6 +5442,7 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   font-weight: 700;
   font-size: 0.78rem;
   opacity: 1;
+  border-color: #38bdf8;
 }
 
 .stage-wheel-arrow {

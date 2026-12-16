@@ -4080,6 +4080,13 @@ export class ControlsInspector {
                   <option value="screen" ${schema.keyboardMouse?.stageHudPlacement === "screen" ? "selected" : ""}>Stick to Screen</option>
                 </select>
               </label>
+              <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.68rem; color: #cbd5e1;" title="Choose whether scrolling reorders stages around the active middle slot or moves the selection highlight through a fixed list">
+                <span style="font-weight: 700; color: #c084fc;">Style</span>
+                <select id="kbm-stage-hud-layout" class="dev-select" style="font-size: 0.68rem; font-weight: 600; padding: 3px 6px; background: #0f172a; border: 1px solid rgba(168,85,247,0.45); color: #e9d5ff; border-radius: 4px;">
+                  <option value="carousel" ${(schema.keyboardMouse?.stageHudLayout ?? "carousel") === "carousel" ? "selected" : ""}>Reorder (Center Active)</option>
+                  <option value="fixed" ${schema.keyboardMouse?.stageHudLayout === "fixed" ? "selected" : ""}>Fixed Order (Move Selection)</option>
+                </select>
+              </label>
               <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.68rem; font-weight: 600; color: #e9d5ff; padding: 3px 7px; border-radius: 4px; background: #0f172a; border: 1px solid rgba(168,85,247,0.45); cursor: pointer;" title="Hide text labels and key badges in the Stage Wheel HUD, showing only emojis">
                 <input type="checkbox" id="kbm-stage-hud-icon-only" ${schema.keyboardMouse?.stageHudIconOnly ? "checked" : ""} style="accent-color: #c084fc; cursor: pointer;" />
                 <span>Emojis Only</span>
@@ -4953,6 +4960,14 @@ export class ControlsInspector {
       if (selectHudPlacement) {
         selectHudPlacement.addEventListener("change", () => {
           schema.keyboardMouse.stageHudPlacement = selectHudPlacement.value as "cursor" | "screen";
+          ControlsInspector.syncLiveWorkingSchema();
+          this.renderActiveView();
+        });
+      }
+      const selectHudLayout = root.querySelector("#kbm-stage-hud-layout") as HTMLSelectElement | null;
+      if (selectHudLayout) {
+        selectHudLayout.addEventListener("change", () => {
+          schema.keyboardMouse.stageHudLayout = selectHudLayout.value as "carousel" | "fixed";
           ControlsInspector.syncLiveWorkingSchema();
           this.renderActiveView();
         });

@@ -722,6 +722,14 @@ export function buildDynamicControlLegend(
   return items;
 }
 
+export interface StageScrollEntry {
+  index: number;
+  label: string;
+  icon?: string;
+  key?: string;
+  active: boolean;
+}
+
 export interface StageScrollPreview {
   group: string;
   scrollUpLabel: string;
@@ -737,6 +745,7 @@ export interface StageScrollPreview {
   scrollDownIndex: number;
   scrollDownKey?: string;
   totalStages: number;
+  stages: StageScrollEntry[];
 }
 
 /**
@@ -847,6 +856,18 @@ export function buildStageScrollPreviews(
     const curMeta = resolveBucketMeta(groupMap.get(curIdx) || []);
     const downMeta = resolveBucketMeta(groupMap.get(downIdx) || []);
 
+    const orderedNums = scrollCycleMode === "inverted" ? [...nums].reverse() : nums;
+    const stages: StageScrollEntry[] = orderedNums.map((n) => {
+      const meta = resolveBucketMeta(groupMap.get(n) || []);
+      return {
+        index: n,
+        label: meta.label,
+        ...(meta.icon ? { icon: meta.icon } : {}),
+        ...(meta.key ? { key: meta.key } : {}),
+        active: n === curIdx,
+      };
+    });
+
     previews.push({
       group,
       scrollUpLabel: upMeta.label,
@@ -862,6 +883,7 @@ export function buildStageScrollPreviews(
       scrollDownIndex: downIdx,
       ...(downMeta.key ? { scrollDownKey: downMeta.key } : {}),
       totalStages: nums.length,
+      stages,
     });
   }
 
