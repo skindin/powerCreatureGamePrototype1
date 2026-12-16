@@ -9,7 +9,6 @@ export class ExperimentalMouseStickMode {
   public enabled: boolean = false;
   public sensitivity: number = 1.0;
   public ringRadiusWorld: number = 1.5;
-  public cursorRadiusPx: number = 120;
   public aimProjectionWorld: number = 6.0;
   public deadzone: number = 0.06;
 
@@ -20,8 +19,13 @@ export class ExperimentalMouseStickMode {
   public lastValidAimVector: { x: number; y: number } = { x: 1, y: 0 };
   public isAimMode: boolean = false;
   public isWalkHeld: boolean = false;
+  private moveTarget: { x: number; y: number } = { x: 1, y: 0 };
+  private aimTarget: { x: number; y: number } = { x: 1, y: 0 };
   private moveVector: { x: number; y: number } = { x: 1, y: 0 };
   private aimVector: { x: number; y: number } = { x: 1, y: 0 };
+  private rawStrokeX: number = 0;
+  private rawStrokeY: number = 0;
+  private lastRawDeltaTimeMs: number = 0;
 
   private listeners: Set<() => void> = new Set();
   private cachedSourceBlocks: ControlBlock[] | null = null;
@@ -86,10 +90,17 @@ export class ExperimentalMouseStickMode {
     this.aimStick.y = 0;
     this.lastValidAimVector.x = 1;
     this.lastValidAimVector.y = 0;
+    this.moveTarget.x = 1;
+    this.moveTarget.y = 0;
+    this.aimTarget.x = 1;
+    this.aimTarget.y = 0;
     this.moveVector.x = 1;
     this.moveVector.y = 0;
     this.aimVector.x = 1;
     this.aimVector.y = 0;
+    this.rawStrokeX = 0;
+    this.rawStrokeY = 0;
+    this.lastRawDeltaTimeMs = 0;
     this.isAimMode = false;
     this.isWalkHeld = false;
     this.persistToStorage();
@@ -114,41 +125,77 @@ export class ExperimentalMouseStickMode {
   }
 
   public setAimMode(active: boolean): void {
-    this.isAimMode = Boolean(active);
+    const normalized = Boolean(active);
+    if (normalized === this.isAimMode) return;
+    this.isAimMode = normalized;
+    this.rawStrokeX = 0;
+    this.rawStrokeY = 0;
   }
 
   public applyRawDelta(dx: number, dy: number): void {
     if (!this.enabled) return;
-    if (Math.hypot(dx, dy) < 0.001) return;
+    const stepDist = Math.hypot(dx, dy);
+    if (stepDist < 0.001) return;
 
-    const sens = Math.max(0.25, this.sensitivity);
-    const radius = Math.max(40, this.cursorRadiusPx);
-    const vec = this.isAimMode ? this.aimVector : this.moveVector;
-    vec.x += (dx * sens) / radius;
-    vec.y += (dy * sens) / radius;
+    const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (nowMs - this.lastRawDeltaTimeMs > 80) {
+      this.rawStrokeX = 0;
+      this.rawStrokeY = 0;
+    }
+    this.lastRawDeltaTimeMs = nowMs;
+
+    // Smooth small integer delta quantization to pick a clean point on the edge of the unit circle
+    const decayPx = 5;
+    const maxStrokePx = 10;
+    const blend = Math.exp(-stepDist / decayPx);
+    this.rawStrokeX = this.rawStrokeX * blend + dx;
+    this.rawStrokeY = this.rawStrokeY * blend + dy;
+    const strokeMag = Math.hypot(this.rawStrokeX, this.rawStrokeY);
+    if (strokeMag > maxStrokePx) {
+      this.rawStrokeX = (this.rawStrokeX / strokeMag) * maxStrokePx;
+      this.rawStrokeY = (this.rawStrokeY / strokeMag) * maxStrokePx;
+    }
+
+    if (strokeMag >= 1.5) {
+      const ang = Math.atan2(this.rawStrokeY, this.rawStrokeX);
+      const target = this.isAimMode ? this.aimTarget : this.moveTarget;
+      target.x = Math.cos(ang);
+      target.y = Math.sin(ang);
+    }
+  }
+
+  private stepPassiveVector(
+    vec: { x: number; y: number },
+    target: { x: number; y: number },
+    stick: { x: number; y: number },
+    lastValid: { x: number; y: number },
+    alpha: number
+  ): void {
+    vec.x += (target.x - vec.x) * alpha;
+    vec.y += (target.y - vec.y) * alpha;
     const mag = Math.hypot(vec.x, vec.y);
     if (mag > 1.0) {
       vec.x /= mag;
       vec.y /= mag;
     }
-
     const clampedMag = Math.min(1.0, mag);
     if (clampedMag > this.deadzone) {
       const ux = vec.x / clampedMag;
       const uy = vec.y / clampedMag;
-      if (this.isAimMode) {
-        this.aimStick.x = ux;
-        this.aimStick.y = uy;
-        this.lastValidAimVector.x = ux;
-        this.lastValidAimVector.y = uy;
-      } else {
-        this.moveStick.x = ux;
-        this.moveStick.y = uy;
-        this.lastValidMoveVector.x = ux;
-        this.lastValidMoveVector.y = uy;
-        this.hasLastValidMoveVector = true;
-      }
+      stick.x = ux;
+      stick.y = uy;
+      lastValid.x = ux;
+      lastValid.y = uy;
     }
+  }
+
+  public tick(dt: number): void {
+    if (!this.enabled || dt <= 0) return;
+    const rate = 8.0 * Math.max(0.25, this.sensitivity);
+    const alpha = 1 - Math.exp(-rate * dt);
+    this.stepPassiveVector(this.moveVector, this.moveTarget, this.moveStick, this.lastValidMoveVector, alpha);
+    this.hasLastValidMoveVector = true;
+    this.stepPassiveVector(this.aimVector, this.aimTarget, this.aimStick, this.lastValidAimVector, alpha);
   }
 
   public getMoveVector(isForwardHeld: boolean, _fallbackFacingAngle: number = 0): { x: number; y: number } {

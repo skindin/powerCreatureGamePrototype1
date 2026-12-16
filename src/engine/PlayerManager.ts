@@ -962,6 +962,7 @@ export class PlayerManager {
       if (experimentalMouseStickMode.enabled) {
         experimentalMouseStickMode.setAimMode(input.isRightMouseDown);
         experimentalMouseStickMode.setWalkHeld(input.isMouseDown);
+        experimentalMouseStickMode.tick(1 / 60);
         const activeStick = experimentalMouseStickMode.getActiveAimStick();
         const aimDist = experimentalMouseStickMode.aimProjectionWorld;
         const aimX = kChar.position.x + activeStick.x * aimDist;
@@ -2841,15 +2842,15 @@ export class PlayerManager {
           aimMode: experimentalMouseStickMode.enabled ? "cursor" : undefined,
           mouseStickVisual: experimentalMouseStickMode.enabled
             ? {
-                ringRadiusWorld: experimentalMouseStickMode.ringRadiusWorld,
-                moveX: experimentalMouseStickMode.moveStick.x,
-                moveY: experimentalMouseStickMode.moveStick.y,
-                aimX: experimentalMouseStickMode.aimStick.x,
-                aimY: experimentalMouseStickMode.aimStick.y,
-                isAimMode: experimentalMouseStickMode.isAimMode,
-                isWalkHeld: experimentalMouseStickMode.isWalkHeld,
-                isPointerLocked: Boolean(this.inputManager.isPointerLocked || this.inputManager.experimentalMouseStickActive),
-              }
+              ringRadiusWorld: experimentalMouseStickMode.ringRadiusWorld,
+              moveX: experimentalMouseStickMode.moveStick.x,
+              moveY: experimentalMouseStickMode.moveStick.y,
+              aimX: experimentalMouseStickMode.aimStick.x,
+              aimY: experimentalMouseStickMode.aimStick.y,
+              isAimMode: experimentalMouseStickMode.isAimMode,
+              isWalkHeld: experimentalMouseStickMode.isWalkHeld,
+              isPointerLocked: Boolean(this.inputManager.isPointerLocked || this.inputManager.experimentalMouseStickActive),
+            }
             : null,
         });
       } else if (entry.slotIndex !== undefined) {
