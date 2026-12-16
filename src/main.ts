@@ -1023,6 +1023,12 @@ async function bootstrap(): Promise<void> {
       if (detail?.confirmKey) {
         inputManager.suppressKeysUntilRelease([detail.confirmKey]);
       }
+      if (experimentalMouseStickMode.enabled) {
+        inputManager.hasGameViewFocus = true;
+        inputManager.isKeyboardSuspended = false;
+        inputManager.updateCanvasCursorClass();
+        inputManager.setExperimentalMouseStickMode(true);
+      }
     }
   });
   inputManager.isGamepadCancelSuppressed = (slotIndex: number) =>

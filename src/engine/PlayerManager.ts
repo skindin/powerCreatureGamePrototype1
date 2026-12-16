@@ -614,6 +614,9 @@ export class PlayerManager {
       this.inputManager.hasGameViewFocus = true;
       this.inputManager.isKeyboardSuspended = false;
       this.inputManager.updateCanvasCursorClass();
+      if (experimentalMouseStickMode.enabled) {
+        this.inputManager.setExperimentalMouseStickMode(true);
+      }
     } else if (slotIndex !== undefined) {
       const slot = this.inputManager.gamepadSlots.get(slotIndex);
       if (slot) {
@@ -718,6 +721,12 @@ export class PlayerManager {
     }
 
     this.inputManager.isKeyboardActive = true;
+    this.inputManager.hasGameViewFocus = true;
+    this.inputManager.isKeyboardSuspended = false;
+    this.inputManager.updateCanvasCursorClass();
+    if (experimentalMouseStickMode.enabled) {
+      this.inputManager.setExperimentalMouseStickMode(true);
+    }
     const entry: PlayerEntry = {
       id: "keyboard",
       name: char.name || "Keyboard & Mouse",

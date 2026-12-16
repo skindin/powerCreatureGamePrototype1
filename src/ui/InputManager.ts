@@ -364,7 +364,15 @@ export class InputManager {
   public setExperimentalMouseStickMode(active: boolean): void {
     this.wantsExperimentalMouseStickLock = active;
     const gameRunning = !this.isGameRunning || this.isGameRunning();
-    const canEngage = active && this.hasGameViewFocus && !this.isKeyboardSuspended && !this.devPanel?.isEditMode && gameRunning;
+    const isMenuBlocking = Boolean(this.isControllerMenuBlockingInput?.());
+    const canEngage =
+      active &&
+      this.isKeyboardActive &&
+      this.hasGameViewFocus &&
+      !this.isKeyboardSuspended &&
+      !this.devPanel?.isEditMode &&
+      gameRunning &&
+      !isMenuBlocking;
     if (canEngage) {
       if (!this.experimentalMouseStickActive) {
         this.experimentalMouseStickActive = true;
@@ -1338,16 +1346,19 @@ export class InputManager {
         if (!this.telekineticVirtualMouseActive && !this.keyboardPlayerCursorVirtualActive && !this.experimentalMouseStickActive) {
           this.updateMousePos(e);
         }
-        if ((this.wantsExperimentalMouseStickLock || experimentalMouseStickMode.enabled) && !this.experimentalMouseStickActive) {
-          this.setExperimentalMouseStickMode(true);
-        } else if (this.wantsKeyboardPlayerCursorLock && !this.keyboardPlayerCursorVirtualActive) {
-          this.setKeyboardPlayerCursorMode(true, this.keyboardCursorSensitivity);
-        }
 
         // On-demand join if keyboard player is not yet active (only when game is running & clicked inside game view)
         if (!this.isKeyboardActive) {
           this.onKeyboardJoin?.();
           return;
+        }
+
+        if (!this.isControllerMenuBlockingInput?.()) {
+          if ((this.wantsExperimentalMouseStickLock || experimentalMouseStickMode.enabled) && !this.experimentalMouseStickActive) {
+            this.setExperimentalMouseStickMode(true);
+          } else if (this.wantsKeyboardPlayerCursorLock && !this.keyboardPlayerCursorVirtualActive) {
+            this.setKeyboardPlayerCursorMode(true, this.keyboardCursorSensitivity);
+          }
         }
 
         // If we just clicked to focus/resume the game view, don't trigger an accidental throw or grab
