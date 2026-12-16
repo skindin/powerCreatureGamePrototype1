@@ -334,6 +334,9 @@ export class InputManager {
   public aimLockRawDx: number = 0; // Raw physical horizontal mouse delta during lock
   public aimLockRawDy: number = 0; // Raw physical vertical mouse delta during lock
   public arcModulationDeltaY: number = 0; // Accumulated vertical mouse delta for trajectory modulation
+  public wheelNotchDelta: number = 0; // Discrete scroll-wheel notches pending consumption by stage cycling
+  private _wheelStepAccum: number = 0;
+  private _lastWheelEventTime: number = 0;
   public arcModulationCursor: Vector2D | null = null; // Screen-space position of modulation cursor during right-click lock
   public arcDetentSide: "lower" | "higher" | null = null; // Active side of the efficiency detent threshold
   public isRawDragging: boolean = false;
@@ -348,6 +351,12 @@ export class InputManager {
   public wantsKeyboardPlayerCursorLock: boolean = false;
   public keyboardPlayerCursorVirtualActive: boolean = false;
   public keyboardCursorSensitivity: number = 1.0;
+
+  public consumeWheelNotchDelta(): number {
+    const val = this.wheelNotchDelta;
+    this.wheelNotchDelta = 0;
+    return val;
+  }
 
   public setKeyboardPlayerCursorMode(active: boolean, sensitivity: number = 1.0): void {
     this.wantsKeyboardPlayerCursorLock = active;
@@ -561,6 +570,8 @@ export class InputManager {
     this.rawDragLastClientY = null;
     this.arcModulationCursor = null;
     this.arcModulationDeltaY = 0;
+    this.wheelNotchDelta = 0;
+    this._wheelStepAccum = 0;
     this.arcDetentSide = null;
     if (typeof document !== "undefined") {
       document.body.classList.remove("pointer-locked");
@@ -1395,12 +1406,28 @@ export class InputManager {
         const step = isShift ? dir * (this.laserScrollSensitivity * 3.0) : dir * this.laserScrollSensitivity;
         this.onLaserWheelAdjust?.(step);
       } else {
-        // Change throw trajectory height:
-        // Scroll UP (negative deltaY) = higher/steeper arc
-        // Scroll DOWN (positive deltaY) = flatter/lower arc
+        // Change throw trajectory height & emit discrete scroll notches for stage cycling
         const sign = Math.sign(e.deltaY);
         const notchDelta = (sign !== 0 ? sign : (e.deltaY < 0 ? -1 : 1)) * 15;
         this.arcModulationDeltaY += notchDelta;
+
+        const deltaPx = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
+        const nowWheel = performance.now();
+        if (nowWheel - this._lastWheelEventTime > 250 || (this._wheelStepAccum !== 0 && Math.sign(deltaPx) !== Math.sign(this._wheelStepAccum))) {
+          this._wheelStepAccum = 0;
+        }
+        this._lastWheelEventTime = nowWheel;
+        this._wheelStepAccum += deltaPx;
+        const WHEEL_NOTCH_THRESHOLD = 50;
+        if (Math.abs(this._wheelStepAccum) >= WHEEL_NOTCH_THRESHOLD) {
+          const dir = Math.sign(this._wheelStepAccum);
+          this.wheelNotchDelta += dir;
+          if (Math.abs(deltaPx) >= 80) {
+            this._wheelStepAccum = 0;
+          } else {
+            this._wheelStepAccum -= dir * WHEEL_NOTCH_THRESHOLD;
+          }
+        }
       }
     }, { passive: false });
 

@@ -1852,7 +1852,10 @@ export class ControlsInspector {
 
     const isStaged = slot?.inputMode === "staged";
     const stageCode = slot?.stageCode ?? null;
-    const stageLabel = stageCode ? this.formatChannelKeyLabel(stageCode) : "Set Stage Key";
+    const stageIndex = typeof slot?.stageIndex === "number" && Number.isFinite(slot.stageIndex)
+      ? Math.trunc(slot.stageIndex)
+      : null;
+    const stageLabel = stageCode ? this.formatChannelKeyLabel(stageCode) : (stageIndex !== null ? "Optional Key" : "Set Stage Key");
     const stageMode = slot?.stageMode || "switch";
     const stageDefault = Boolean(slot?.stageDefault);
     const stageGroup = slot?.stageGroup || "";
@@ -1883,6 +1886,12 @@ export class ControlsInspector {
         </div>
         <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px;">
           ${isStaged ? `
+            <!-- Stage Slot # (Mouse Wheel Cycle Index) -->
+            <label style="display: inline-flex; align-items: center; gap: 3px; background: rgba(168, 85, 247, 0.14); border: 1px solid rgba(168, 85, 247, 0.45); border-radius: 4px; padding: 1px 5px;" title="Integer stage slot number for Mouse Wheel cycling (e.g. 1, 2, 3). Slots with numbers automatically loop when scrolling; leave blank for key-only.">
+              <span style="font-size: 0.64rem; font-weight: 800; color: #c084fc;">#</span>
+              <input type="number" min="1" max="99" step="1" class="block-slot-stage-index" data-block-id="${blockId}" data-slot-name="${slotName}" value="${stageIndex !== null ? stageIndex : ""}" placeholder="—" style="width: 34px; font-size: 0.68rem; font-weight: 700; background: transparent; color: #f3e8ff; border: none; outline: none; text-align: center;" />
+            </label>
+
             <!-- Stage Key Badge -->
             <div style="display: inline-flex; align-items: center; gap: 2px; background: rgba(168, 85, 247, 0.14); border: 1px solid rgba(168, 85, 247, 0.45); border-radius: 4px; padding: 1px 4px;">
               <button class="btn-block-slot-stage-bind btn-secondary-action" data-block-id="${blockId}" data-slot-name="${slotName}" type="button" style="
@@ -1892,8 +1901,8 @@ export class ControlsInspector {
                 border: none;
                 background: transparent;
                 ${isListeningStage ? "color: #ef4444; font-weight: 700; animation: pulse 1s infinite;" : (stageCode ? "color: #f3e8ff;" : "color: #c084fc; font-style: italic;")}
-              " title="Click to bind the key/button that arms this mode">
-                ${formatKeyBadgeInner(stageCode, stageLabel, Boolean(isListeningStage), "🎯 Stage Key...")}
+              " title="Optional direct key/button that jumps straight to this mode">
+                ${formatKeyBadgeInner(stageCode, stageLabel, Boolean(isListeningStage), stageIndex !== null ? "⌨️ Optional Key" : "🎯 Stage Key...")}
               </button>
               ${stageCode ? `
                 <button class="btn-block-slot-stage-clear" data-block-id="${blockId}" data-slot-name="${slotName}" type="button" style="
@@ -4054,7 +4063,17 @@ export class ControlsInspector {
             <strong style="color: #38bdf8;">${isGamepad ? "🎮 Gamepad Modular Controls" : "🧱 Modular Control System"}:</strong>
             ${isGamepad ? "Configure controller bindings with prebuilt capability modules. Click any slot to bind by pressing a controller button/trigger or key, or click <strong>✕</strong> to clear/disable." : "Each capability has its own self-contained block with prebuilt logic. Click any slot to rebind, or click <strong>✕</strong> to clear/disable."}
           </div>
-          <div style="display: flex; gap: 6px; align-items: center;">
+          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+            ${!isGamepad ? `
+              <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.68rem; color: #cbd5e1;" title="Automatically cycle and loop through numbered staged slots (#1, #2, ...) using the mouse wheel">
+                <span style="font-weight: 700; color: #c084fc;">🖱️ Wheel Stage Cycle</span>
+                <select id="kbm-stage-scroll-cycle" class="dev-select" style="font-size: 0.68rem; font-weight: 600; padding: 3px 6px; background: #0f172a; border: 1px solid rgba(168,85,247,0.45); color: #e9d5ff; border-radius: 4px;">
+                  <option value="normal" ${(schema.keyboardMouse?.stageScrollCycle ?? "normal") === "normal" ? "selected" : ""}>On (Scroll Down → Next)</option>
+                  <option value="inverted" ${schema.keyboardMouse?.stageScrollCycle === "inverted" ? "selected" : ""}>Inverted (Scroll Up → Next)</option>
+                  <option value="disabled" ${schema.keyboardMouse?.stageScrollCycle === "disabled" ? "selected" : ""}>Off</option>
+                </select>
+              </label>
+            ` : ""}
             <select id="select-add-control-block" class="dev-select" style="font-size: 0.72rem; font-weight: 700; padding: 4px 8px; background: rgba(56,189,248,0.15); border: 1px solid #38bdf8; color: #38bdf8; border-radius: 4px;">
               <option value="" disabled selected>+ Add Control Module...</option>
               <option value="walkSprint">+ Walk & Sprint (Movement & Speed)</option>
@@ -4910,6 +4929,16 @@ export class ControlsInspector {
         }
       };
 
+      // Mouse Wheel Stage Cycle setting (KBM)
+      const selectStageScroll = root.querySelector("#kbm-stage-scroll-cycle") as HTMLSelectElement | null;
+      if (selectStageScroll) {
+        selectStageScroll.addEventListener("change", () => {
+          schema.keyboardMouse.stageScrollCycle = selectStageScroll.value as "normal" | "inverted" | "disabled";
+          ControlsInspector.syncLiveWorkingSchema();
+          this.renderActiveView();
+        });
+      }
+
       // Add Control Block dropdown
       const selectAddBlock = root.querySelector("#select-add-control-block") as HTMLSelectElement;
       if (selectAddBlock) {
@@ -5417,6 +5446,25 @@ export class ControlsInspector {
             slot.inputMode = nextMode;
             if (nextMode === "staged") {
               slot.stageMode = slot.stageMode || "switch";
+            }
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Stage Slot # (Integer Index for Mouse Wheel Cycling)
+      root.querySelectorAll(".block-slot-stage-index").forEach((inp) => {
+        inp.addEventListener("change", (e) => {
+          const bId = (inp as HTMLElement).dataset.blockId;
+          const slotName = (inp as HTMLElement).dataset.slotName;
+          const block = blocks.find((b) => b.id === bId);
+          if (block && slotName) {
+            const slot = (block as any)[slotName] as BlockInputSlot | undefined;
+            if (slot) {
+              const raw = (e.target as HTMLInputElement).value.trim();
+              const parsed = parseInt(raw, 10);
+              slot.stageIndex = raw !== "" && Number.isFinite(parsed) && parsed >= 1 ? parsed : null;
             }
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();

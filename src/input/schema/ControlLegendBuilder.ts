@@ -1,6 +1,7 @@
 import type { Character } from "../../character/Character.js";
 import {
   getStanceDisabledBlockTypes,
+  getSlotStageId,
   type BlockInputSlot,
   type ControlBlock,
   type ControlBlockBase,
@@ -62,6 +63,8 @@ export interface ControlLegendItem {
   stageActive?: boolean;
   stageMode?: "switch" | "toggle" | "oneShot";
   stageLabel?: string;
+  stageIndex?: number;
+  stageKeyIsVirtual?: boolean;
   moveKeyCodes?: { up?: string; down?: string; left?: string; right?: string };
 }
 
@@ -305,6 +308,8 @@ export function buildDynamicControlLegend(
       stageActive?: boolean;
       stageMode?: "switch" | "toggle" | "oneShot";
       stageLabel?: string;
+      stageIndex?: number;
+      stageKeyIsVirtual?: boolean;
       moveKeyCodes?: { up?: string; down?: string; left?: string; right?: string };
     }
   ) => {
@@ -328,6 +333,8 @@ export function buildDynamicControlLegend(
             stageActive: Boolean(extra.stageActive),
             ...(extra.stageMode ? { stageMode: extra.stageMode } : {}),
             ...(extra.stageLabel ? { stageLabel: extra.stageLabel } : {}),
+            ...(typeof extra.stageIndex === "number" ? { stageIndex: extra.stageIndex } : {}),
+            ...(extra.stageKeyIsVirtual ? { stageKeyIsVirtual: true } : {}),
           }
         : {}),
       ...(extra?.moveKeyCodes ? { moveKeyCodes: extra.moveKeyCodes } : {}),
@@ -345,11 +352,17 @@ export function buildDynamicControlLegend(
     let stageActive: boolean | undefined;
     let stageMode: "switch" | "toggle" | "oneShot" | undefined;
     let stageLabel: string | undefined;
-    if (slot!.inputMode === "staged" && slot!.stageCode && slot!.stageCode.trim()) {
-      const code = slot!.stageCode.trim();
+    let stageIndex: number | undefined;
+    let stageKeyIsVirtual: boolean | undefined;
+    const stageId = getSlotStageId(slot);
+    if (stageId) {
+      const hasStageCode = Boolean(slot!.stageCode && slot!.stageCode.trim());
+      const hasStageIndex = typeof slot!.stageIndex === "number" && Number.isFinite(slot!.stageIndex);
       const group = slot!.stageGroup && slot!.stageGroup.trim() ? slot!.stageGroup.trim() : "default";
-      stageKey = formatLegendKeyToken(code);
-      stageActive = char.getStage(group) === code;
+      stageIndex = hasStageIndex ? Math.trunc(slot!.stageIndex!) : undefined;
+      stageKey = hasStageCode ? formatLegendKeyToken(slot!.stageCode!.trim()) : `#${stageIndex}`;
+      stageKeyIsVirtual = !hasStageCode && hasStageIndex;
+      stageActive = char.getStage(group) === stageId;
       stageMode = slot!.stageMode || "switch";
       stageLabel = slot!.stageLabel;
     }
@@ -358,7 +371,7 @@ export function buildDynamicControlLegend(
       slotName,
       formatSlotKeyTokens(slot!),
       action,
-      stageKey ? { stageKey, stageActive, stageMode, stageLabel } : undefined
+      stageKey ? { stageKey, stageActive, stageMode, stageLabel, stageIndex, stageKeyIsVirtual } : undefined
     );
   };
 
@@ -681,6 +694,26 @@ export function buildDynamicControlLegend(
     }
   }
 
+  if (device === "keyboardMouse" && char.controlSchema?.keyboardMouse?.stageScrollCycle !== "disabled") {
+    const uniqueIndices = new Set<number>();
+    for (const it of items) {
+      if (typeof it.stageIndex === "number" && Number.isFinite(it.stageIndex)) {
+        uniqueIndices.add(it.stageIndex);
+      }
+    }
+    if (uniqueIndices.size >= 2) {
+      items.push({
+        id: "stage-scroll:wheel",
+        blockId: "stage-scroll",
+        blockType: "facing",
+        varKey: "stageScroll",
+        keys: ["Scroll"],
+        action: "Switch Mode",
+        device,
+      });
+    }
+  }
+
   return items;
 }
 
@@ -697,7 +730,7 @@ export function computeLegendSignature(
       const mk = it.moveKeyCodes
         ? `${it.moveKeyCodes.up || ""},${it.moveKeyCodes.down || ""},${it.moveKeyCodes.left || ""},${it.moveKeyCodes.right || ""}`
         : "";
-      return `${it.id}:${it.stageKey || ""}:${it.stageActive ? "1" : "0"}:${it.stageLabel || ""}:${mk}:${it.keys.join("+")}=${it.action}`;
+      return `${it.id}:${it.stageKey || ""}:${it.stageIndex ?? ""}:${it.stageActive ? "1" : "0"}:${it.stageLabel || ""}:${mk}:${it.keys.join("+")}=${it.action}`;
     })
     .join(";")}`;
 }

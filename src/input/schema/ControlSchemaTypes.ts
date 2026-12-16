@@ -332,6 +332,22 @@ export interface BlockInputSlot {
   stageMode?: InputSlotStageMode;  // "switch" (radio hotbar), "toggle" (re-press disarms), or "oneShot" (disarms on release)
   stageDefault?: boolean;          // When true, starts active automatically on spawn or when active stage becomes unavailable
   stageLabel?: string;             // Optional friendly label for this staged mode
+  stageIndex?: number | null;      // Optional integer slot number (e.g. 1, 2, 3) for mouse-wheel cycling across stages
+}
+
+/**
+ * Returns the canonical stage ID for a staged BlockInputSlot (integer `#N` when stageIndex is set,
+ * otherwise `stageCode`), or `null` when the slot is direct or has neither stageIndex nor stageCode.
+ */
+export function getSlotStageId(slot?: BlockInputSlot | null): string | null {
+  if (!slot || slot.inputMode !== "staged") return null;
+  if (typeof slot.stageIndex === "number" && Number.isFinite(slot.stageIndex)) {
+    return `#${Math.trunc(slot.stageIndex)}`;
+  }
+  if (slot.stageCode && slot.stageCode.trim()) {
+    return slot.stageCode.trim();
+  }
+  return null;
 }
 
 export interface ControlBlockBase {
@@ -745,6 +761,7 @@ export interface KeyboardMouseConfig {
   };
   channels?: PrebuiltControlChannels;
   pipeline?: InputPipelineBinding[];
+  stageScrollCycle?: "normal" | "inverted" | "disabled"; // Mouse wheel cycling across integer-indexed staged slots (default: "normal")
   rules: ControlRule[];
 }
 

@@ -892,7 +892,7 @@ function buildKeyboardMouseSvg(items: ControlLegendItem[]): string {
       blockType: item.blockType,
     });
 
-    if (item.stageKey) {
+    if (item.stageKey && !item.stageKeyIsVirtual) {
       const stageNorm = normalizeKbmToken(item.stageKey);
       routeToken(stageNorm, item.stageKey, {
         action: item.stageLabel || item.action,
