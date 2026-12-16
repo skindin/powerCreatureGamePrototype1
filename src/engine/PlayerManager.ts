@@ -1098,12 +1098,6 @@ export class PlayerManager {
             }
           } else if (isPunchRequested) {
             // Preserve walk-direction facing set above on the punch frame
-          } else if (experimentalMouseStickMode.isAimMode) {
-            if (Math.hypot(activeAimStick.x, activeAimStick.y) > experimentalMouseStickMode.deadzone) {
-              const nextFacing = Math.atan2(activeAimStick.y, activeAimStick.x);
-              kChar.facingAngle = nextFacing;
-              packet.facingAngle = nextFacing;
-            }
           } else {
             const cursorStick = experimentalMouseStickMode.getCursorStick();
             if (Math.hypot(cursorStick.x, cursorStick.y) > experimentalMouseStickMode.deadzone) {
@@ -2850,7 +2844,7 @@ export class PlayerManager {
         const cursorStick = experimentalMouseStickMode.getCursorStick();
         const mouseCursorX = char.position.x + cursorStick.x * cursorRadiusWorld;
         const mouseCursorY = char.position.y + cursorStick.y * cursorRadiusWorld;
-        const hasSeparateAimCursor = true;
+        const hasSeparateAimCursor = experimentalMouseStickMode.isAimMode;
 
         activeAimCursors.push({
           x: aimPos.x,
@@ -2992,7 +2986,7 @@ export class PlayerManager {
       this.inputManager.actualMousePos.y = aimY;
       this.inputManager.mousePos.x = aimX;
       this.inputManager.mousePos.y = aimY;
-      const hasSeparateAimCursor = true;
+      const hasSeparateAimCursor = experimentalMouseStickMode.isAimMode;
       activeAimCursors.push({
         x: aimX,
         y: aimY,

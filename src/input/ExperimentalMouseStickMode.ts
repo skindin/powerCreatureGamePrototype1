@@ -105,14 +105,15 @@ export class ExperimentalMouseStickMode {
     }
   }
 
-  public setAimMode(active: boolean): void {
-    const normalized = Boolean(active);
+  public setAimMode(locked: boolean): void {
+    const normalized = Boolean(locked);
     if (normalized === this.isAimMode) return;
-    if (normalized) {
-      this.recordMoveStickIfValid();
-    }
-    // Neither moveStick nor aimStick is ever reset or copied onto the other
     this.isAimMode = normalized;
+    if (!normalized) {
+      // Unlocking aim resumes controlling both movement and aim together
+      this.aimStick.x = this.moveStick.x;
+      this.aimStick.y = this.moveStick.y;
+    }
   }
 
   public getCircleRadiusWorld(vp?: { width: number; height: number; scale: number } | null): number {
@@ -127,16 +128,17 @@ export class ExperimentalMouseStickMode {
   public applyRawDelta(dxCanvasPx: number, dyCanvasPx: number, circleRadiusCanvasPx?: number): void {
     if (!this.enabled) return;
     const denom = Math.max(20, circleRadiusCanvasPx ?? this.baseStickRadiusPx);
-    const target = this.isAimMode ? this.aimStick : this.moveStick;
-    target.x += (dxCanvasPx * this.sensitivity) / denom;
-    target.y += (dyCanvasPx * this.sensitivity) / denom;
-    const mag = Math.hypot(target.x, target.y);
+    this.moveStick.x += (dxCanvasPx * this.sensitivity) / denom;
+    this.moveStick.y += (dyCanvasPx * this.sensitivity) / denom;
+    const mag = Math.hypot(this.moveStick.x, this.moveStick.y);
     if (mag > 1.0) {
-      target.x /= mag;
-      target.y /= mag;
+      this.moveStick.x /= mag;
+      this.moveStick.y /= mag;
     }
+    this.recordMoveStickIfValid();
     if (!this.isAimMode) {
-      this.recordMoveStickIfValid();
+      this.aimStick.x = this.moveStick.x;
+      this.aimStick.y = this.moveStick.y;
     }
   }
 
@@ -144,15 +146,13 @@ export class ExperimentalMouseStickMode {
     if (!this.enabled || !isForwardHeld) {
       return { x: 0, y: 0 };
     }
-    if (!this.isAimMode) {
-      const mag = Math.hypot(this.moveStick.x, this.moveStick.y);
-      if (mag > this.deadzone) {
-        this.recordMoveStickIfValid();
-        return {
-          x: this.lastValidMoveVector.x,
-          y: this.lastValidMoveVector.y,
-        };
-      }
+    const mag = Math.hypot(this.moveStick.x, this.moveStick.y);
+    if (mag > this.deadzone) {
+      this.recordMoveStickIfValid();
+      return {
+        x: this.lastValidMoveVector.x,
+        y: this.lastValidMoveVector.y,
+      };
     }
     if (this.hasLastValidMoveVector && Math.hypot(this.lastValidMoveVector.x, this.lastValidMoveVector.y) > 0.001) {
       return {
@@ -177,7 +177,7 @@ export class ExperimentalMouseStickMode {
   }
 
   public getWalkDirectionAngle(fallbackFacingAngle: number = 0): number {
-    if (!this.isAimMode && Math.hypot(this.moveStick.x, this.moveStick.y) > this.deadzone) {
+    if (Math.hypot(this.moveStick.x, this.moveStick.y) > this.deadzone) {
       return Math.atan2(this.moveStick.y, this.moveStick.x);
     }
     if (this.hasLastValidMoveVector && Math.hypot(this.lastValidMoveVector.x, this.lastValidMoveVector.y) > 0.001) {
