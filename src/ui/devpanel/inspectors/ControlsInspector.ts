@@ -3909,6 +3909,7 @@ export class ControlsInspector {
       case "stageScroller": {
         const b = block as StageScrollerControlBlock;
         const scrollCycle = b.scrollCycleMode ?? "normal";
+        const notchesPerStage = Math.max(1, Math.min(10, Math.round(Number(b.notchesPerStage ?? 1) || 1)));
         const hudPlacement = b.hudPlacement ?? "screen";
         const hudLayout = b.hudLayout ?? "fixed";
         const hudIconOnly = b.hudIconOnly ?? true;
@@ -3925,6 +3926,10 @@ export class ControlsInspector {
                   <option value="inverted" ${scrollCycle === "inverted" ? "selected" : ""}>Inverted (Scroll Up → Next)</option>
                   <option value="disabled" ${scrollCycle === "disabled" ? "selected" : ""}>Off</option>
                 </select>
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 3px; font-size: 0.64rem; color: #94a3b8; font-weight: 600;">
+                <span>Notches / Stage</span>
+                <input type="number" class="block-stage-scroller-notches" data-block-id="${b.id}" min="1" max="10" step="1" value="${notchesPerStage}" title="Number of scroll wheel clicks required to switch 1 stage (higher values help compensate for sensitive or low-quality scroll wheels)" style="font-size: 0.70rem; padding: 3px 6px; background: #0f172a; color: #e9d5ff; border: 1px solid rgba(168,85,247,0.45); border-radius: 4px; width: 100%; box-sizing: border-box;" />
               </label>
               <label style="display: flex; flex-direction: column; gap: 3px; font-size: 0.64rem; color: #94a3b8; font-weight: 600;">
                 <span>HUD Placement</span>
@@ -5356,6 +5361,7 @@ export class ControlsInspector {
               name: "Stage Scroller",
               enabled: true,
               scrollCycleMode: "normal",
+              notchesPerStage: 1,
               hudPlacement: "screen",
               hudLayout: "fixed",
               hudIconOnly: true,
@@ -6511,6 +6517,19 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as StageScrollerControlBlock | undefined;
           if (block) {
             block.scrollCycleMode = (e.target as HTMLSelectElement).value as "normal" | "inverted" | "disabled";
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+      root.querySelectorAll(".block-stage-scroller-notches").forEach((inp) => {
+        inp.addEventListener("change", (e) => {
+          const bId = (inp as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as StageScrollerControlBlock | undefined;
+          if (block) {
+            const parsed = Math.max(1, Math.min(10, Math.round(Number((e.target as HTMLInputElement).value) || 1)));
+            block.notchesPerStage = parsed;
+            (e.target as HTMLInputElement).value = String(parsed);
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }

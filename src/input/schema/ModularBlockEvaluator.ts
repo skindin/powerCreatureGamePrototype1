@@ -373,26 +373,42 @@ export class ModularBlockEvaluator {
 
     // Process Mouse Wheel stage cycling (automatically counts valid integer slots & loops)
     if (!execCtx.gamepadStates) {
-      const scrollCycleMode = resolveStageScrollerSettings(blocks, execCtx.schema?.keyboardMouse).scrollCycleMode;
+      const stageScrollerSettings = resolveStageScrollerSettings(blocks, execCtx.schema?.keyboardMouse);
+      const scrollCycleMode = stageScrollerSettings.scrollCycleMode;
+      const notchesPerStage = stageScrollerSettings.notchesPerStage;
       const rawWheelNotches = input.consumeWheelNotchDelta();
       let wheelConsumedByStageCycle = false;
-      if (scrollCycleMode !== "disabled" && rawWheelNotches !== 0) {
+      if (scrollCycleMode === "disabled") {
+        (char as any)._stageWheelNotchAccum = 0;
+      } else if (rawWheelNotches !== 0) {
+        if (notchesPerStage > 1 && now - ((char as any)._stageWheelLastNotchMs ?? 0) > 400) {
+          (char as any)._stageWheelNotchAccum = 0;
+        }
+        (char as any)._stageWheelLastNotchMs = now;
         const stepDir = scrollCycleMode === "inverted" ? -rawWheelNotches : rawWheelNotches;
+        let accum = ((char as any)._stageWheelNotchAccum ?? 0) + stepDir;
+        const stageSteps = Math.trunc(accum / notchesPerStage);
+        if (stageSteps !== 0) {
+          accum -= stageSteps * notchesPerStage;
+        }
+        (char as any)._stageWheelNotchAccum = accum;
+
         for (const [group, entry] of stageRegistry.entries()) {
           if (entry.indexedStageNums.length < 2) continue;
+          wheelConsumedByStageCycle = true;
+          if (stageSteps === 0) continue;
           const nums = entry.indexedStageNums;
           const curStage = char.getStage(group);
           const curPos = nums.findIndex((n) => `#${n}` === curStage);
           const nextPos = curPos < 0
-            ? (stepDir > 0 ? 0 : nums.length - 1)
-            : (((curPos + stepDir) % nums.length) + nums.length) % nums.length;
+            ? (stageSteps > 0 ? 0 : nums.length - 1)
+            : (((curPos + stageSteps) % nums.length) + nums.length) % nums.length;
           const nextStageId = `#${nums[nextPos]}`;
           if (nextStageId !== curStage) {
             char.setStage(group, nextStageId);
             delete oneShotArmedExecutions[group];
             applyStageSwitchCleanup(nextStageId, entry);
           }
-          wheelConsumedByStageCycle = true;
         }
       }
       if (wheelConsumedByStageCycle) {
@@ -433,6 +449,7 @@ export class ModularBlockEvaluator {
           }
         }
         if (switchedAnyGroup) {
+          (char as any)._stageWheelNotchAccum = 0;
           applyStageSwitchCleanup(switchedTargetId, switchedEntry);
         }
         tokens.consume(stageCode, "stage-switcher", "stage.switch");

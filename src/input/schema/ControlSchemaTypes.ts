@@ -729,6 +729,7 @@ export interface GrappleControlBlock extends ControlBlockBase {
 export interface StageScrollerControlBlock extends ControlBlockBase {
   type: "stageScroller";
   scrollCycleMode?: "normal" | "inverted" | "disabled";
+  notchesPerStage?: number;
   hudPlacement?: "cursor" | "screen";
   hudLayout?: "carousel" | "fixed";
   hudIconOnly?: boolean;
@@ -757,6 +758,7 @@ export type ControlBlock =
 export interface ResolvedStageScrollerSettings {
   enabled: boolean;
   scrollCycleMode: "normal" | "inverted" | "disabled";
+  notchesPerStage: number;
   hudPlacement: "cursor" | "screen";
   hudLayout: "carousel" | "fixed";
   hudIconOnly: boolean;
@@ -772,6 +774,7 @@ export function resolveStageScrollerSettings(
     return {
       enabled,
       scrollCycleMode: enabled ? (blk.scrollCycleMode ?? "normal") : "disabled",
+      notchesPerStage: Math.max(1, Math.min(10, Math.round(Number(blk.notchesPerStage ?? 1) || 1))),
       hudPlacement: blk.hudPlacement ?? "screen",
       hudLayout: blk.hudLayout ?? "fixed",
       hudIconOnly: blk.hudIconOnly ?? true,
@@ -780,6 +783,7 @@ export function resolveStageScrollerSettings(
   return {
     enabled: (kbmConfig?.stageScrollCycle ?? "normal") !== "disabled",
     scrollCycleMode: kbmConfig?.stageScrollCycle ?? "normal",
+    notchesPerStage: 1,
     hudPlacement: kbmConfig?.stageHudPlacement ?? "cursor",
     hudLayout: kbmConfig?.stageHudLayout ?? "carousel",
     hudIconOnly: Boolean(kbmConfig?.stageHudIconOnly),

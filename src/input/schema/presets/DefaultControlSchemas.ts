@@ -262,6 +262,7 @@ export const DefaultControlBlocks: ControlBlock[] = [
     name: "Stage Scroller",
     enabled: true,
     scrollCycleMode: "normal",
+    notchesPerStage: 1,
     hudPlacement: "screen",
     hudLayout: "fixed",
     hudIconOnly: true,
