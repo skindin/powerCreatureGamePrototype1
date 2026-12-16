@@ -1344,15 +1344,36 @@ export class Renderer {
             const moveColor = cursor.mouseStickVisual.isWalkHeld ? "#34d399" : "#38bdf8";
             const moveScreenX = cursor.mouseStickVisual.cursorWorldX * ppu;
             const moveScreenY = cursor.mouseStickVisual.cursorWorldY * ppu;
+            const originPad = Math.max(14, (cChar.colliderRadius || 0.44) * ppu + 6);
             const isAimActive = cursor.mouseStickVisual.isAimMode;
 
             // Draw inactive cursor first, active cursor second so active always renders on top
             if (isAimActive) {
-              this.trajectoryRenderer.drawMouseStickCursor(moveScreenX, moveScreenY, "move", false, moveColor);
+              this.trajectoryRenderer.drawMouseStickCursor(
+                moveScreenX,
+                moveScreenY,
+                "move",
+                false,
+                moveColor,
+                circleCenterX,
+                circleCenterY,
+                originPad,
+                cursor.mouseStickVisual.isWalkHeld
+              );
               this.trajectoryRenderer.drawMouseStickCursor(cursorX, cursorY, "aim", true, aimColor);
             } else {
               this.trajectoryRenderer.drawMouseStickCursor(cursorX, cursorY, "aim", false, aimColor);
-              this.trajectoryRenderer.drawMouseStickCursor(moveScreenX, moveScreenY, "move", true, moveColor);
+              this.trajectoryRenderer.drawMouseStickCursor(
+                moveScreenX,
+                moveScreenY,
+                "move",
+                true,
+                moveColor,
+                circleCenterX,
+                circleCenterY,
+                originPad,
+                cursor.mouseStickVisual.isWalkHeld
+              );
             }
           } else if (!cChar.activeTrajectory || isDirectionalCursorPreview || (isCursorHoldingGun && !isCursorThrowOverride)) {
             const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);

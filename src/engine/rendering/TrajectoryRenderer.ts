@@ -1334,78 +1334,103 @@ export class TrajectoryRenderer {
   }
 
   /**
-   * Draws either the MOVE cursor or the AIM cursor for Mouse Stick mode with distinct
-   * non-rotating geometry, a micro-label ("MOVE" / "AIM"), and an active highlight halo.
+   * Draws either the MOVE cursor (character-to-cursor steering leash + glowing circular orb)
+   * or the AIM cursor (floating precision crosshair + active lock-on corner brackets),
+   * with no text labels.
    */
   public drawMouseStickCursor(
     screenX: number,
     screenY: number,
     kind: "move" | "aim",
     isActive: boolean,
-    color: string
+    color: string,
+    originScreenX?: number,
+    originScreenY?: number,
+    originPadPx: number = 18,
+    isWalkHeld: boolean = false
   ): void {
     const ctx = this.ctx;
     ctx.save();
-    ctx.globalAlpha = isActive ? 1.0 : 0.42;
-
-    if (isActive) {
-      // Active highlight halo ring
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(screenX, screenY, 14, 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.globalAlpha = 0.14;
-      ctx.fill();
-      ctx.globalAlpha = 0.92;
-      ctx.shadowColor = color;
-      ctx.shadowBlur = 10;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    ctx.shadowColor = isActive ? color : "rgba(0, 0, 0, 0.8)";
-    ctx.shadowBlur = isActive ? 6 : 2;
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
 
     if (kind === "move") {
-      // Non-rotating movement ring + 4 cardinal directional nubs + center dot
-      const r = 7.5;
+      // Character-to-cursor steering leash
+      if (originScreenX !== undefined && originScreenY !== undefined) {
+        const dx = screenX - originScreenX;
+        const dy = screenY - originScreenY;
+        const dist = Math.hypot(dx, dy);
+        if (dist > originPadPx + 8) {
+          const ux = dx / dist;
+          const uy = dy / dist;
+          const sx = originScreenX + ux * originPadPx;
+          const sy = originScreenY + uy * originPadPx;
+          const ex = screenX - ux * 8;
+          const ey = screenY - uy * 8;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(ex, ey);
+          ctx.lineCap = "round";
+          if (isActive) {
+            const grad = ctx.createLinearGradient(sx, sy, ex, ey);
+            grad.addColorStop(0, "rgba(255, 255, 255, 0.08)");
+            grad.addColorStop(1, color);
+            ctx.strokeStyle = grad;
+            ctx.globalAlpha = isWalkHeld ? 0.85 : 0.48;
+            ctx.lineWidth = isWalkHeld ? 2.2 : 1.4;
+          } else {
+            ctx.setLineDash([3, 5]);
+            ctx.strokeStyle = color;
+            ctx.globalAlpha = isWalkHeld ? 0.32 : 0.18;
+            ctx.lineWidth = 1.2;
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      ctx.globalAlpha = isActive ? 1.0 : 0.42;
+      if (isActive) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(screenX, screenY, 12.5, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.14;
+        ctx.fill();
+        ctx.globalAlpha = 0.9;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 10;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.shadowColor = isActive ? color : "rgba(0, 0, 0, 0.8)";
+      ctx.shadowBlur = isActive ? 6 : 2;
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+
       ctx.beginPath();
-      ctx.arc(screenX, screenY, r, 0, Math.PI * 2);
+      ctx.arc(screenX, screenY, isActive ? 6.5 : 5.2, 0, Math.PI * 2);
       ctx.lineWidth = isActive ? 2.2 : 1.3;
       ctx.stroke();
 
-      const nubInner = r;
-      const nubOuter = r + 3.2;
       ctx.beginPath();
-      ctx.moveTo(screenX, screenY - nubInner);
-      ctx.lineTo(screenX, screenY - nubOuter);
-      ctx.moveTo(screenX, screenY + nubInner);
-      ctx.lineTo(screenX, screenY + nubOuter);
-      ctx.moveTo(screenX - nubInner, screenY);
-      ctx.lineTo(screenX - nubOuter, screenY);
-      ctx.moveTo(screenX + nubInner, screenY);
-      ctx.lineTo(screenX + nubOuter, screenY);
-      ctx.lineWidth = isActive ? 2.0 : 1.2;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(screenX, screenY, isActive ? 2.6 : 2.0, 0, Math.PI * 2);
+      ctx.arc(screenX, screenY, isActive ? 2.6 : 1.8, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // Non-rotating precision aim crosshair: inner ring + 4 gap-separated ticks + pinpoint dot
-      ctx.beginPath();
-      ctx.arc(screenX, screenY, 5.5, 0, Math.PI * 2);
-      ctx.lineWidth = isActive ? 2.0 : 1.2;
-      ctx.stroke();
+      // Floating precision crosshair + active lock-on corner brackets (no tether line)
+      ctx.globalAlpha = isActive ? 1.0 : 0.42;
+      ctx.shadowColor = isActive ? color : "rgba(0, 0, 0, 0.8)";
+      ctx.shadowBlur = isActive ? 9 : 2;
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
 
-      const tIn = 4.0;
-      const tOut = 10.5;
+      const tIn = 3.5;
+      const tOut = isActive ? 10.5 : 8.0;
       ctx.beginPath();
       ctx.moveTo(screenX, screenY - tIn);
       ctx.lineTo(screenX, screenY - tOut);
@@ -1415,37 +1440,36 @@ export class TrajectoryRenderer {
       ctx.lineTo(screenX - tOut, screenY);
       ctx.moveTo(screenX + tIn, screenY);
       ctx.lineTo(screenX + tOut, screenY);
-      ctx.lineWidth = isActive ? 2.2 : 1.3;
+      ctx.lineWidth = isActive ? 2.1 : 1.3;
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.arc(screenX, screenY, 1.8, 0, Math.PI * 2);
+      ctx.arc(screenX, screenY, 1.7, 0, Math.PI * 2);
       ctx.fill();
-    }
 
-    // Micro-label ("MOVE" or "AIM") beneath cursor
-    const label = kind === "move" ? "MOVE" : "AIM";
-    ctx.shadowBlur = 0;
-    ctx.font = isActive ? "700 9px Inter, system-ui, sans-serif" : "600 8px Inter, system-ui, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const labelY = screenY + (isActive ? 21 : 17);
-    if (isActive) {
-      const tw = ctx.measureText(label).width;
-      const pw = tw + 8;
-      const ph = 12;
-      ctx.beginPath();
-      ctx.roundRect(screenX - pw / 2, labelY - ph / 2, pw, ph, 4);
-      ctx.fillStyle = "rgba(9, 13, 22, 0.88)";
-      ctx.fill();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.fillStyle = "#ffffff";
-      ctx.fillText(label, screenX, labelY + 0.5);
-    } else {
-      ctx.fillStyle = color;
-      ctx.fillText(label, screenX, labelY);
+      if (isActive) {
+        const b = 12;
+        const arm = 4.5;
+        ctx.beginPath();
+        // Top-left
+        ctx.moveTo(screenX - b, screenY - b + arm);
+        ctx.lineTo(screenX - b, screenY - b);
+        ctx.lineTo(screenX - b + arm, screenY - b);
+        // Top-right
+        ctx.moveTo(screenX + b - arm, screenY - b);
+        ctx.lineTo(screenX + b, screenY - b);
+        ctx.lineTo(screenX + b, screenY - b + arm);
+        // Bottom-right
+        ctx.moveTo(screenX + b, screenY + b - arm);
+        ctx.lineTo(screenX + b, screenY + b);
+        ctx.lineTo(screenX + b - arm, screenY + b);
+        // Bottom-left
+        ctx.moveTo(screenX - b + arm, screenY + b);
+        ctx.lineTo(screenX - b, screenY + b);
+        ctx.lineTo(screenX - b, screenY + b - arm);
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
     }
 
     ctx.restore();
