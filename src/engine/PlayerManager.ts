@@ -1053,7 +1053,28 @@ export class PlayerManager {
           input.movementVector.x = moveVec.x;
           input.movementVector.y = moveVec.y;
           const activeAimStick = experimentalMouseStickMode.getActiveAimStick();
-          if (experimentalMouseStickMode.isAimMode) {
+          const isShootingOrAimingAction = Boolean(
+            (kChar as any).isFiringWeapon ||
+            (kChar as any).isHoldingTkGunFire ||
+            (kChar.heldObject?.gunModule?.enabled && input.isKeyPressed("KeyW")) ||
+            (packet as any).isLaserFiring ||
+            (packet as any).isLaserAiming ||
+            packet.isAiming ||
+            packet.isThrow ||
+            (packet as any).isMeleeRequested ||
+            (packet as any).isVomitAiming ||
+            (packet as any).isVomitRequested
+          );
+          if (isShootingOrAimingAction) {
+            if (
+              packet.facingAngle === undefined &&
+              Math.hypot(activeAimStick.x, activeAimStick.y) > experimentalMouseStickMode.deadzone
+            ) {
+              const nextFacing = Math.atan2(activeAimStick.y, activeAimStick.x);
+              kChar.facingAngle = nextFacing;
+              packet.facingAngle = nextFacing;
+            }
+          } else if (experimentalMouseStickMode.isAimMode) {
             if (Math.hypot(activeAimStick.x, activeAimStick.y) > experimentalMouseStickMode.deadzone) {
               const nextFacing = Math.atan2(activeAimStick.y, activeAimStick.x);
               kChar.facingAngle = nextFacing;
