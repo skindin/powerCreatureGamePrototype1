@@ -61,6 +61,20 @@ export class GameLoop {
   private lastInspectorUpdateMs = 0;
   private accumulator = 0;
   private readonly fixedDt = 1 / 60; // 60Hz fixed simulation timestep
+  private rafId: number | null = null;
+  private clockResyncGraceUntilMs = 0;
+  private clockListenersBound = false;
+  private readonly handleWindowFocusOrVisible = () => {
+    if (typeof document !== "undefined" && document.hidden) return;
+    const now = performance.now();
+    this.lastTime = now;
+    this.accumulator = 0;
+    this.clockResyncGraceUntilMs = now + 300;
+    if (this.activeMode !== "online") {
+      this.timeDilation = 1.0;
+      this.targetTimeDilation = 1.0;
+    }
+  };
 
   public getGhostSnapshot?: (dt: number) => import("../network/RelayClient.js").GhostSnapshot | null;
   public getShowGhostClones?: () => boolean;
@@ -268,26 +282,40 @@ export class GameLoop {
   public start(): void {
     if (this.isRunning) return;
     if (this.backgroundTimerId !== null) clearInterval(this.backgroundTimerId);
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (!this.clockListenersBound && typeof window !== "undefined") {
+      window.addEventListener("focus", this.handleWindowFocusOrVisible);
+      if (typeof document !== "undefined") {
+        document.addEventListener("visibilitychange", this.handleWindowFocusOrVisible);
+      }
+      this.clockListenersBound = true;
+    }
     this.backgroundTimerId = setInterval(() => this.stepIfBackgrounded(performance.now()), 16);
     this.isRunning = true;
     this.lastTime = performance.now();
+    this.accumulator = 0;
+    this.clockResyncGraceUntilMs = this.lastTime + 300;
     if (!this.isPhysicsPaused) {
       this.runInitialSpawnerPrefill();
     }
     this.syncKeyboardViewport(false);
-    requestAnimationFrame((t) => this.tick(t));
+    this.rafId = requestAnimationFrame(() => this.tick());
   }
 
   public stepIfBackgrounded(nowMs: number = performance.now()): void {
-    if (!this.isRunning || this.isPhysicsPaused) return;
+    if (!this.isRunning || this.isPhysicsPaused || this.activeMode !== "online") return;
     const isHidden = typeof document !== "undefined" && document.hidden;
     if (!isHidden) return;
 
     let deltaSeconds = (nowMs - this.lastTime) / 1000;
     this.lastTime = nowMs;
     if (deltaSeconds <= 0) return;
-    if (deltaSeconds > 0.2) {
-      deltaSeconds = 0.2;
+    if (deltaSeconds > 0.1) {
+      deltaSeconds = this.fixedDt;
+      this.accumulator = 0;
     }
 
     if (Math.abs(this.timeDilation - this.targetTimeDilation) > 0.0001) {
@@ -297,8 +325,9 @@ export class GameLoop {
     }
 
     this.accumulator += deltaSeconds * this.timeDilation;
-    if (this.accumulator > this.fixedDt * 4) {
-      this.accumulator = this.fixedDt * 4;
+    const maxAccum = this.fixedDt * 2;
+    if (this.accumulator > maxAccum) {
+      this.accumulator = maxAccum;
     }
     while (this.accumulator >= this.fixedDt) {
       this.syncKeyboardViewport(false);
@@ -314,6 +343,17 @@ export class GameLoop {
     if (this.backgroundTimerId !== null) {
       clearInterval(this.backgroundTimerId);
       this.backgroundTimerId = null;
+    }
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.clockListenersBound && typeof window !== "undefined") {
+      window.removeEventListener("focus", this.handleWindowFocusOrVisible);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", this.handleWindowFocusOrVisible);
+      }
+      this.clockListenersBound = false;
     }
     this.isRunning = false;
   }
@@ -626,9 +666,10 @@ export class GameLoop {
     return false;
   }
 
-  private tick(currentTime: number): void {
+  private tick(): void {
     if (!this.isRunning) return;
 
+    const currentTime = performance.now();
     let deltaSeconds = (currentTime - this.lastTime) / 1000;
     this.lastTime = currentTime;
 
@@ -636,9 +677,10 @@ export class GameLoop {
       deltaSeconds = 0;
     }
 
-    // Prevent spiral of death on tab unfocus
-    if (deltaSeconds > 0.2) {
-      deltaSeconds = 0.2;
+    // Discard large inactivity / unfocus / freeze gaps instead of running multi-step catch-up bursts
+    if (deltaSeconds > 0.1) {
+      deltaSeconds = this.fixedDt;
+      this.accumulator = 0;
     }
 
     if (!this.isPhysicsPaused) {
@@ -650,8 +692,9 @@ export class GameLoop {
       }
 
       this.accumulator += deltaSeconds * this.timeDilation;
-      if (this.accumulator > this.fixedDt * 4) {
-        this.accumulator = this.fixedDt * 4;
+      const maxAccum = currentTime < this.clockResyncGraceUntilMs ? this.fixedDt : this.fixedDt * 2;
+      if (this.accumulator > maxAccum) {
+        this.accumulator = maxAccum;
       }
 
       // Fixed timestep simulation updates
@@ -678,7 +721,7 @@ export class GameLoop {
     }
     this.energyHud?.update(deltaSeconds);
 
-    requestAnimationFrame((t) => this.tick(t));
+    this.rafId = requestAnimationFrame(() => this.tick());
   }
 
   private updatePhysics(dt: number): void {
