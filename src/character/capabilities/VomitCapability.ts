@@ -3,14 +3,12 @@ import { ConsumableModule } from "../../engine/ConsumableModule.js";
 import { RollModule } from "../../engine/RollModule.js";
 import { ThrowModule } from "../ThrowModule.js";
 import { BallisticTrajectorySolver } from "../BallisticTrajectorySolver.js";
-import {
-  BARF_BALL_PREFAB_ID,
-  prefabManager,
-  type PrefabManager,
-} from "../../engine/prefab/PrefabManager.js";
+import type { PrefabManager } from "../../engine/prefab/PrefabManager.js";
 import type { Character, AnticipatedModifier } from "../Character.js";
 import type { Arena } from "../../engine/Arena.js";
 import type { VomitControlBlock } from "../../input/schema/ControlSchemaTypes.js";
+
+const BARF_BALL_PREFAB_ID = "prefab_barf_ball";
 
 /**
  * Isolated capability slice for Projectile Vomit ("Throw Up").
@@ -21,6 +19,11 @@ import type { VomitControlBlock } from "../../input/schema/ControlSchemaTypes.js
  */
 export class VomitCapability {
   private static _globCounter = 1;
+  private static _defaultPrefabManager: PrefabManager | null = null;
+
+  public static registerDefaultPrefabManager(pm: PrefabManager): void {
+    this._defaultPrefabManager = pm;
+  }
 
   public static canVomit(char: Character): boolean {
     const mod = char.vomitModule;
@@ -58,8 +61,8 @@ export class VomitCapability {
     overrideConsumeRateWatts?: number;
     arena?: Arena;
   }): GameObject {
-    const pm = ((opts.arena as any)?.prefabManager as PrefabManager | undefined) || prefabManager;
-    const prefab = pm.get(BARF_BALL_PREFAB_ID);
+    const pm = ((opts.arena as any)?.prefabManager as PrefabManager | undefined) || this._defaultPrefabManager;
+    const prefab = pm?.get(BARF_BALL_PREFAB_ID);
     const bumpSeed = this.deterministicSeedFromId(opts.globId);
     const minScale = opts.minScaleFloor ?? 0.25;
 

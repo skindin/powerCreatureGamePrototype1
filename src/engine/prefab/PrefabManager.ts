@@ -5,6 +5,7 @@ import { GunModule } from "../GunModule.js";
 import { Prefab } from "./Prefab.js";
 import { Arena } from "../Arena.js";
 import { Character } from "../../character/Character.js";
+import { VomitCapability } from "../../character/capabilities/VomitCapability.js";
 import {
   SerializedPrefabConfig,
   SerializedCharacterConfig,
@@ -1321,3 +1322,4 @@ export class PrefabManager {
 }
 
 export const prefabManager = new PrefabManager();
+VomitCapability.registerDefaultPrefabManager(prefabManager);
