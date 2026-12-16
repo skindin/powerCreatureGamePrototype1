@@ -1122,13 +1122,7 @@ export class InputManager {
         this.lastClientX = e.clientX;
         this.lastClientY = e.clientY;
 
-        const rect = this.canvas.getBoundingClientRect();
-        const scaleX = rect.width > 0 ? this.canvas.width / rect.width : 1;
-        const scaleY = rect.height > 0 ? this.canvas.height / rect.height : 1;
-        const ppu = Math.max(1, this.pixelsPerUnit);
-        const radiusWorld = experimentalMouseStickMode.getCircleRadiusWorld(this.keyboardViewport);
-        const radiusCanvasPx = Math.max(20, radiusWorld * ppu);
-        experimentalMouseStickMode.applyRawDelta(movementDx * scaleX, movementDy * scaleY, radiusCanvasPx);
+        experimentalMouseStickMode.applyRawDelta(movementDx, movementDy);
         return;
       }
       if (this.telekineticVirtualMouseActive || this.keyboardPlayerCursorVirtualActive) {

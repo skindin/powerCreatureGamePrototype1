@@ -1279,18 +1279,23 @@ export class TrajectoryRenderer {
   }
 
   /**
-   * Draws the max-magnitude circular boundary around the character for Mouse Stick mode
-   * (plus a compact prompt pill when pointer lock is not yet active).
+   * Draws the faint dotted swivel ring around the character with directional swivel pointer(s):
+   * - Unified mode (!isAimMode): cyan/emerald move pointer on the rim with an amber aim core
+   * - Aim-locked mode (isAimMode): locked amber aim sight + sightline pinned on the rim while
+   *   the active move pointer continues swiveling freely around the ring
    */
   public drawMouseStickOverlay(
     centerX: number,
     centerY: number,
     radiusPx: number,
-    state: NonNullable<ActiveAimCursor["mouseStickVisual"]>
+    state: NonNullable<ActiveAimCursor["mouseStickVisual"]>,
+    moveColor: string = "#38bdf8",
+    aimColor: string = "#f59e0b"
   ): void {
     const ctx = this.ctx;
     ctx.save();
 
+    // Faint dotted swivel circle
     ctx.beginPath();
     ctx.arc(centerX, centerY, radiusPx, 0, Math.PI * 2);
     ctx.setLineDash([2, 6]);
@@ -1299,12 +1304,103 @@ export class TrajectoryRenderer {
     if (state.isAimMode) {
       ctx.strokeStyle = "rgba(245, 158, 11, 0.42)";
     } else if (state.isWalkHeld) {
-      ctx.strokeStyle = "rgba(52, 211, 153, 0.34)";
+      ctx.strokeStyle = "rgba(52, 211, 153, 0.38)";
     } else {
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.24)";
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.26)";
     }
     ctx.stroke();
     ctx.setLineDash([]);
+
+    // Locked Aim swivel pointer pinned on rim while RMB is held
+    if (state.isAimMode) {
+      const aAng = state.aimAngle;
+      const acos = Math.cos(aAng);
+      const asin = Math.sin(aAng);
+      const aperpx = -asin;
+      const aperpy = acos;
+
+      ctx.save();
+      // Highlighted amber rim arc
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, radiusPx, aAng - 0.24, aAng + 0.24);
+      ctx.strokeStyle = aimColor;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = "round";
+      ctx.shadowColor = aimColor;
+      ctx.shadowBlur = 8;
+      ctx.stroke();
+
+      // Outward amber sight diamond on the rim
+      const tipR = radiusPx + 11;
+      const midR = radiusPx + 4.5;
+      const baseR = radiusPx - 2;
+      const sideW = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(centerX + acos * tipR, centerY + asin * tipR);
+      ctx.lineTo(centerX + acos * midR + aperpx * sideW, centerY + asin * midR + aperpy * sideW);
+      ctx.lineTo(centerX + acos * baseR, centerY + asin * baseR);
+      ctx.lineTo(centerX + acos * midR - aperpx * sideW, centerY + asin * midR - aperpy * sideW);
+      ctx.closePath();
+      ctx.fillStyle = aimColor;
+      ctx.fill();
+
+      // Short dotted amber sightline extending outward
+      ctx.beginPath();
+      ctx.moveTo(centerX + acos * (radiusPx + 14), centerY + asin * (radiusPx + 14));
+      ctx.lineTo(centerX + acos * (radiusPx + 36), centerY + asin * (radiusPx + 36));
+      ctx.setLineDash([2, 4]);
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Active Move swivel pointer riding on the circle rim
+    const mAng = state.moveAngle;
+    const mcos = Math.cos(mAng);
+    const msin = Math.sin(mAng);
+    const mperpx = -msin;
+    const mperpy = mcos;
+
+    ctx.save();
+    // Glowing rim arc around move pointer
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, radiusPx, mAng - 0.34, mAng + 0.34);
+    ctx.strokeStyle = moveColor;
+    ctx.lineWidth = state.isWalkHeld ? 2.6 : 1.8;
+    ctx.lineCap = "round";
+    ctx.shadowColor = moveColor;
+    ctx.shadowBlur = 8;
+    ctx.stroke();
+
+    // Outward swivel chevron/wedge mounted on the rim
+    const mTipR = radiusPx + 10;
+    const mBaseR = radiusPx - 1;
+    const mBackR = radiusPx + 2.5;
+    const mShoulder = 6.5;
+    ctx.beginPath();
+    ctx.moveTo(centerX + mcos * mTipR, centerY + msin * mTipR);
+    ctx.lineTo(centerX + mcos * mBaseR + mperpx * mShoulder, centerY + msin * mBaseR + mperpy * mShoulder);
+    ctx.lineTo(centerX + mcos * mBackR, centerY + msin * mBackR);
+    ctx.lineTo(centerX + mcos * mBaseR - mperpx * mShoulder, centerY + msin * mBaseR - mperpy * mShoulder);
+    ctx.closePath();
+    ctx.fillStyle = moveColor;
+    ctx.fill();
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Unified Move+Aim amber core notch inside the pointer tip when aim is unlocked
+    if (!state.isAimMode) {
+      ctx.shadowBlur = 4;
+      ctx.shadowColor = aimColor;
+      ctx.beginPath();
+      ctx.arc(centerX + mcos * (radiusPx + 4.5), centerY + msin * (radiusPx + 4.5), 2.1, 0, Math.PI * 2);
+      ctx.fillStyle = aimColor;
+      ctx.fill();
+    }
+    ctx.restore();
 
     // Pointer-lock prompt pill below circle when unlocked
     if (!state.isPointerLocked) {
@@ -1314,7 +1410,7 @@ export class TrajectoryRenderer {
       const pillW = textW + 14;
       const pillH = 18;
       const pillX = centerX - pillW / 2;
-      const pillY = centerY + radiusPx + 8;
+      const pillY = centerY + radiusPx + 14;
 
       ctx.beginPath();
       ctx.roundRect(pillX, pillY, pillW, pillH, 6);
@@ -1328,148 +1424,6 @@ export class TrajectoryRenderer {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(label, centerX, pillY + pillH / 2 + 0.5);
-    }
-
-    ctx.restore();
-  }
-
-  /**
-   * Draws either the MOVE cursor (character-to-cursor steering leash + glowing circular orb)
-   * or the AIM cursor (floating precision crosshair + active lock-on corner brackets),
-   * with no text labels.
-   */
-  public drawMouseStickCursor(
-    screenX: number,
-    screenY: number,
-    kind: "move" | "aim",
-    isActive: boolean,
-    color: string,
-    originScreenX?: number,
-    originScreenY?: number,
-    originPadPx: number = 18,
-    isWalkHeld: boolean = false
-  ): void {
-    const ctx = this.ctx;
-    ctx.save();
-
-    if (kind === "move") {
-      // Character-to-cursor steering leash
-      if (originScreenX !== undefined && originScreenY !== undefined) {
-        const dx = screenX - originScreenX;
-        const dy = screenY - originScreenY;
-        const dist = Math.hypot(dx, dy);
-        if (dist > originPadPx + 8) {
-          const ux = dx / dist;
-          const uy = dy / dist;
-          const sx = originScreenX + ux * originPadPx;
-          const sy = originScreenY + uy * originPadPx;
-          const ex = screenX - ux * 8;
-          const ey = screenY - uy * 8;
-
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(sx, sy);
-          ctx.lineTo(ex, ey);
-          ctx.lineCap = "round";
-          if (isActive) {
-            const grad = ctx.createLinearGradient(sx, sy, ex, ey);
-            grad.addColorStop(0, "rgba(255, 255, 255, 0.08)");
-            grad.addColorStop(1, color);
-            ctx.strokeStyle = grad;
-            ctx.globalAlpha = isWalkHeld ? 0.85 : 0.48;
-            ctx.lineWidth = isWalkHeld ? 2.2 : 1.4;
-          } else {
-            ctx.setLineDash([3, 5]);
-            ctx.strokeStyle = color;
-            ctx.globalAlpha = isWalkHeld ? 0.32 : 0.18;
-            ctx.lineWidth = 1.2;
-          }
-          ctx.stroke();
-          ctx.restore();
-        }
-      }
-
-      ctx.globalAlpha = isActive ? 1.0 : 0.42;
-      if (isActive) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(screenX, screenY, 12.5, 0, Math.PI * 2);
-        ctx.fillStyle = color;
-        ctx.globalAlpha = 0.14;
-        ctx.fill();
-        ctx.globalAlpha = 0.9;
-        ctx.shadowColor = color;
-        ctx.shadowBlur = 10;
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      ctx.shadowColor = isActive ? color : "rgba(0, 0, 0, 0.8)";
-      ctx.shadowBlur = isActive ? 6 : 2;
-      ctx.strokeStyle = color;
-      ctx.fillStyle = color;
-
-      ctx.beginPath();
-      ctx.arc(screenX, screenY, isActive ? 6.5 : 5.2, 0, Math.PI * 2);
-      ctx.lineWidth = isActive ? 2.2 : 1.3;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(screenX, screenY, isActive ? 2.6 : 1.8, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      // Floating precision crosshair + active lock-on corner brackets (no tether line)
-      ctx.globalAlpha = isActive ? 1.0 : 0.42;
-      ctx.shadowColor = isActive ? color : "rgba(0, 0, 0, 0.8)";
-      ctx.shadowBlur = isActive ? 9 : 2;
-      ctx.strokeStyle = color;
-      ctx.fillStyle = color;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-
-      const tIn = 3.5;
-      const tOut = isActive ? 10.5 : 8.0;
-      ctx.beginPath();
-      ctx.moveTo(screenX, screenY - tIn);
-      ctx.lineTo(screenX, screenY - tOut);
-      ctx.moveTo(screenX, screenY + tIn);
-      ctx.lineTo(screenX, screenY + tOut);
-      ctx.moveTo(screenX - tIn, screenY);
-      ctx.lineTo(screenX - tOut, screenY);
-      ctx.moveTo(screenX + tIn, screenY);
-      ctx.lineTo(screenX + tOut, screenY);
-      ctx.lineWidth = isActive ? 2.1 : 1.3;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(screenX, screenY, 1.7, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (isActive) {
-        const b = 12;
-        const arm = 4.5;
-        ctx.beginPath();
-        // Top-left
-        ctx.moveTo(screenX - b, screenY - b + arm);
-        ctx.lineTo(screenX - b, screenY - b);
-        ctx.lineTo(screenX - b + arm, screenY - b);
-        // Top-right
-        ctx.moveTo(screenX + b - arm, screenY - b);
-        ctx.lineTo(screenX + b, screenY - b);
-        ctx.lineTo(screenX + b, screenY - b + arm);
-        // Bottom-right
-        ctx.moveTo(screenX + b, screenY + b - arm);
-        ctx.lineTo(screenX + b, screenY + b);
-        ctx.lineTo(screenX + b - arm, screenY + b);
-        // Bottom-left
-        ctx.moveTo(screenX - b + arm, screenY + b);
-        ctx.lineTo(screenX - b, screenY + b);
-        ctx.lineTo(screenX - b, screenY + b - arm);
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
-      }
     }
 
     ctx.restore();

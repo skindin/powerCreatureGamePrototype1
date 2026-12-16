@@ -37,10 +37,9 @@ export interface ActiveAimCursor {
     isBoosted: boolean;
   } | null;
   mouseStickVisual?: {
-    circleRadiusWorld: number;
-    cursorWorldX: number;
-    cursorWorldY: number;
-    hasSeparateAimCursor: boolean;
+    ringRadiusWorld: number;
+    moveAngle: number;
+    aimAngle: number;
     isAimMode: boolean;
     isWalkHeld: boolean;
     isPointerLocked: boolean;
@@ -1331,51 +1330,22 @@ export class Renderer {
           if (cursor.mouseStickVisual) {
             const circleCenterX = cChar.position.x * ppu;
             const circleCenterY = cChar.position.y * ppu;
-            const circleRadiusPx = cursor.mouseStickVisual.circleRadiusWorld * ppu;
-            this.trajectoryRenderer.drawMouseStickOverlay(
-              circleCenterX,
-              circleCenterY,
-              circleRadiusPx,
-              cursor.mouseStickVisual
+            const ringRadiusPx = Math.max(
+              (cChar.colliderRadius || 0.44) * ppu + 16,
+              cursor.mouseStickVisual.ringRadiusWorld * ppu
             );
-
             const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
             const aimColor = isCancelZone ? "#ef4444" : "#f59e0b";
             const moveColor = cursor.mouseStickVisual.isWalkHeld ? "#34d399" : "#38bdf8";
-            const moveScreenX = cursor.mouseStickVisual.cursorWorldX * ppu;
-            const moveScreenY = cursor.mouseStickVisual.cursorWorldY * ppu;
-            const originPad = Math.max(14, (cChar.colliderRadius || 0.44) * ppu + 6);
-            const isAimLocked = cursor.mouseStickVisual.isAimMode;
 
-            if (isAimLocked) {
-              // Locked aim reticle with corner brackets + active movement cursor & leash on top
-              this.trajectoryRenderer.drawMouseStickCursor(cursorX, cursorY, "aim", true, aimColor);
-              this.trajectoryRenderer.drawMouseStickCursor(
-                moveScreenX,
-                moveScreenY,
-                "move",
-                true,
-                moveColor,
-                circleCenterX,
-                circleCenterY,
-                originPad,
-                cursor.mouseStickVisual.isWalkHeld
-              );
-            } else {
-              // Unified move + aim cursor
-              this.trajectoryRenderer.drawMouseStickCursor(
-                moveScreenX,
-                moveScreenY,
-                "move",
-                true,
-                moveColor,
-                circleCenterX,
-                circleCenterY,
-                originPad,
-                cursor.mouseStickVisual.isWalkHeld
-              );
-              this.trajectoryRenderer.drawMouseStickCursor(cursorX, cursorY, "aim", false, aimColor);
-            }
+            this.trajectoryRenderer.drawMouseStickOverlay(
+              circleCenterX,
+              circleCenterY,
+              ringRadiusPx,
+              cursor.mouseStickVisual,
+              moveColor,
+              aimColor
+            );
           } else if (!cChar.activeTrajectory || isDirectionalCursorPreview || (isCursorHoldingGun && !isCursorThrowOverride)) {
             const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
             const reticleColor = isCancelZone ? "#ef4444" : cursor.color;
