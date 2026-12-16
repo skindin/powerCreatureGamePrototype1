@@ -109,8 +109,9 @@ export class RollMovementCapability {
 
       // Active braking: temporarily increases roll resistance and does not require energy
       const brakeResistance = mod.brakeRollResistanceProp.get(char.properties);
-      roll.rollResistanceProp.literalValue = brakeResistance;
-      roll.rollResistanceProp.set(brakeResistance, char.properties);
+      if (Math.abs(roll.rollResistanceProp.get(char.properties) - brakeResistance) > 1e-6) {
+        roll.rollResistanceProp.set(brakeResistance, char.properties);
+      }
       char.properties?.set("rollResistance", brakeResistance);
 
       const spinDecel = (brakeResistance / R) * dt;
@@ -157,8 +158,9 @@ export class RollMovementCapability {
     mod.isBraking = false;
     // When not braking, restore free roll resistance
     const freeResistance = mod.freeRollResistanceProp.get(char.properties);
-    roll.rollResistanceProp.literalValue = freeResistance;
-    roll.rollResistanceProp.set(freeResistance, char.properties);
+    if (Math.abs(roll.rollResistanceProp.get(char.properties) - freeResistance) > 1e-6) {
+      roll.rollResistanceProp.set(freeResistance, char.properties);
+    }
     char.properties?.set("rollResistance", freeResistance);
     const inputMag = Math.hypot(movementInput.x, movementInput.y);
 

@@ -1167,8 +1167,9 @@ export class Character extends GameObject {
         this.rollMovementModule.isRolling = false;
         this.rollMovementModule.isBraking = false;
         const freeResistance = this.rollMovementModule.freeRollResistanceProp.get(this.properties);
-        this.rollModule.rollResistanceProp.literalValue = freeResistance;
-        this.rollModule.rollResistanceProp.set(freeResistance, this.properties);
+        if (Math.abs(this.rollModule.rollResistanceProp.get(this.properties) - freeResistance) > 1e-6) {
+          this.rollModule.rollResistanceProp.set(freeResistance, this.properties);
+        }
         this.properties?.set("rollResistance", freeResistance);
       } else {
         this.isBraking = true;

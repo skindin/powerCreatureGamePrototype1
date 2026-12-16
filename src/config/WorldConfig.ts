@@ -1009,6 +1009,8 @@ function serializeCharacterCore(
  * Applies saved character configuration onto an active Character instance.
  */
 export function applyCharacterConfig(char: Character, config: SerializedCharacterConfig): void {
+  char.properties?.beginBatch();
+  try {
   if (config.controlSchema) {
     char.controlSchema = JSON.parse(JSON.stringify(config.controlSchema));
   }
@@ -1813,6 +1815,9 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
       if (config.telekinesisModule.allowPartialPower !== undefined) char.telekinesisModule.allowPartialPower = config.telekinesisModule.allowPartialPower;
     }
     char.telekinesisModule.registerProperties(char.properties);
+  }
+  } finally {
+    char.properties?.endBatch();
   }
 }
 

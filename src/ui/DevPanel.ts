@@ -11,6 +11,7 @@ import { GravityModule } from "../engine/GravityModule.js";
 import { VerticalPositionModule } from "../engine/VerticalPositionModule.js";
 import { RigidbodyModule } from "../engine/RigidbodyModule.js";
 import { PropertyControl } from "./PropertyControl.js";
+import { TagSelectorControl } from "./TagSelectorControl.js";
 import { FloatScrubber } from "./FloatScrubber.js";
 import { consumableTagRegistry } from "../engine/properties/ConsumableTagRegistry.js";
 import { DynamicProperty } from "../engine/properties/DynamicProperty.js";
@@ -354,6 +355,7 @@ export class DevPanel {
   }
 
   public hasManualSelection: boolean = false;
+  private lastRenderedModulesEntity: GameObject | null = null;
   private pendingUiRefresh: boolean = false;
   private deferredRefreshRafId: number | null = null;
   private deferredRefreshTimerId: ReturnType<typeof setTimeout> | null = null;
@@ -375,7 +377,7 @@ export class DevPanel {
       this.deferredRefreshTimerId = setTimeout(() => {
         this.deferredRefreshTimerId = null;
         if (!this.isPanelCollapsed()) {
-          this.updateSelectorOptions();
+          this.updateSelectorOptions(true);
         } else {
           this.pendingUiRefresh = true;
         }
@@ -386,8 +388,9 @@ export class DevPanel {
   public flushPendingUiRefresh(): void {
     if (!this.pendingUiRefresh || this.isPanelCollapsed()) return;
     this.pendingUiRefresh = false;
-    this.updateSelectorOptions();
+    this.updateSelectorOptions(true);
     this.renderScenePrefabs();
+    this.renderSceneSpawners();
   }
 
   public setSelectedEntity(entity: GameObject, isManual: boolean = true): void {
@@ -397,7 +400,7 @@ export class DevPanel {
     this.selectedEntity = entity;
     this.onSelectionChange?.(entity);
     if (isManual) {
-      this.updateSelectorOptions();
+      this.updateSelectorOptions(true);
     } else {
       this.scheduleUiRefresh();
     }
@@ -467,9 +470,10 @@ export class DevPanel {
     }
   }
 
-  public updateSelectorOptions(): void {
+  public updateSelectorOptions(rebuildModules: boolean = false): void {
     if (!this.entitySelectorEl) return;
 
+    const prevSelected = this.selectedEntity;
     const chars = this.getAllCharacters ? this.getAllCharacters() : (this.character ? [this.character] : []);
 
     // If current selected entity was a character that is no longer active in the arena, switch cleanly
@@ -513,7 +517,9 @@ export class DevPanel {
       this.objectSpecificControlsEl.style.display = Boolean(this.selectedEntity) ? "flex" : "none";
     }
 
-    this.renderEntityModules();
+    if (rebuildModules || this.selectedEntity !== prevSelected || this.lastRenderedModulesEntity !== this.selectedEntity) {
+      this.renderEntityModules();
+    }
     this.syncEntitySliders();
     this.updatePrefabInfoBadge();
   }
@@ -1099,9 +1105,8 @@ export class DevPanel {
     this.modePlayBtn = this.container.querySelector("#mode-play")!;
     this.modeEditBtn = this.container.querySelector("#mode-edit")!;
 
-    this.updateSelectorOptions();
+    this.updateSelectorOptions(true);
     this.bindEvents();
-    this.renderEntityModules();
     this.renderScenePrefabs();
     this.renderSceneSpawners();
   }
@@ -1220,12 +1225,17 @@ export class DevPanel {
     const dropdown = this.container.querySelector("#dropdown-add-behavior") as HTMLElement;
     if (!container || !addBtn || !dropdown) return;
 
+    PropertyControl.disposeInside(container);
+    TagSelectorControl.disposeInside(container);
+
     const e = this.selectedEntity;
     if (!e) {
+      this.lastRenderedModulesEntity = null;
       container.innerHTML = `<div style="padding: 16px; text-align: center; color: var(--text-muted); font-size: 0.82rem;">No entity currently selected.<br><span style="font-size: 0.75rem; color: #64748b;">Press Spacebar or Controller (A) to spawn a player.</span></div>`;
       addBtn.style.display = "none";
       return;
     }
+    this.lastRenderedModulesEntity = e;
     addBtn.style.display = "flex";
     EntityModuleCardsHtml.renderCardsAndCatalog(this, e, container, addBtn, dropdown);
 
@@ -2690,6 +2700,10 @@ export class DevPanel {
   }
 
   public renderSceneSpawners(): void {
+    if (this.isPanelCollapsed()) {
+      this.pendingUiRefresh = true;
+      return;
+    }
     SpawnersPanelSection.renderSceneSpawners(this);
   }
 

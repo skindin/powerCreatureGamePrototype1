@@ -47,8 +47,11 @@ export class DynamicProperty {
    */
   public set(value: number, registry?: ObjectPropertiesRegistry | null): void {
     if (this.isReference && this.referenceKey && registry && registry.has(this.referenceKey)) {
+      const prev = registry.get(this.referenceKey);
+      if (Object.is(prev, value)) return;
       registry.set(this.referenceKey, value);
     } else {
+      if (Object.is(this.literalValue, value)) return;
       this.literalValue = value;
     }
     this.notify();
@@ -109,6 +112,8 @@ export class DynamicProperty {
 export class ObjectPropertiesRegistry {
   private _properties: Map<string, number> = new Map();
   private _changeListeners: Set<() => void> = new Set();
+  private _batchDepth: number = 0;
+  private _batchDirty: boolean = false;
 
   constructor(initialEntries?: Record<string, number>) {
     if (initialEntries) {
@@ -126,7 +131,23 @@ export class ObjectPropertiesRegistry {
     return this._properties.get(name);
   }
 
+  public beginBatch(): void {
+    this._batchDepth++;
+  }
+
+  public endBatch(): void {
+    if (this._batchDepth <= 0) return;
+    this._batchDepth--;
+    if (this._batchDepth === 0 && this._batchDirty) {
+      this._batchDirty = false;
+      this.notify();
+    }
+  }
+
   public set(name: string, value: number): void {
+    if (this._properties.has(name) && Object.is(this._properties.get(name), value)) {
+      return;
+    }
     this._properties.set(name, value);
     this.notify();
   }
@@ -199,6 +220,10 @@ export class ObjectPropertiesRegistry {
   }
 
   public notify(): void {
+    if (this._batchDepth > 0) {
+      this._batchDirty = true;
+      return;
+    }
     for (const cb of this._changeListeners) {
       cb();
     }

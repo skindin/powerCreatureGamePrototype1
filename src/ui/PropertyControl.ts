@@ -10,6 +10,15 @@ import { GameObject } from "../engine/GameObject.js";
  */
 export class PropertyControl {
   public static defaultSaveHandler?: (owner: GameObject, prop: DynamicProperty, val: number, label: string) => Promise<void> | void;
+  private static _activeInstances: Set<PropertyControl> = new Set();
+
+  public static disposeInside(rootEl: HTMLElement): void {
+    for (const ctrl of Array.from(PropertyControl._activeInstances)) {
+      if (rootEl.contains(ctrl._container) || (ctrl._wasConnected && !ctrl._container.isConnected)) {
+        ctrl.dispose();
+      }
+    }
+  }
 
   private _container: HTMLElement;
   private _property: DynamicProperty;
@@ -23,6 +32,16 @@ export class PropertyControl {
   private _searchTerm: string = "";
   private _onUserChange?: (val: number) => void;
   private _onSaveIndividual?: (prop: DynamicProperty, val: number) => Promise<void> | void;
+  private _unsubProp: (() => void) | null = null;
+  private _unsubRegistry: (() => void) | null = null;
+  private _disposed: boolean = false;
+  private _wasConnected: boolean = false;
+  private _pendingSyncRaf: number | null = null;
+  private _numInput: HTMLInputElement | null = null;
+  private _renderedIsRef: boolean = false;
+  private _renderedIsLimbo: boolean = false;
+  private _renderedDropdownOpen: boolean = false;
+  private _renderedFormattedVal: string = "";
 
   constructor(options: {
     property: DynamicProperty;
@@ -54,9 +73,11 @@ export class PropertyControl {
     this._container = document.createElement("div");
     this._container.className = "prop-socket-control";
 
+    PropertyControl._activeInstances.add(this);
+
     // Auto re-render on property changes
-    this._property.subscribe(() => this.render());
-    this._owner.properties.subscribe(() => this.render());
+    this._unsubProp = this._property.subscribe(() => this._onExternalChange(false));
+    this._unsubRegistry = this._owner.properties.subscribe(() => this._onExternalChange(true));
 
     this.render();
   }
@@ -65,7 +86,93 @@ export class PropertyControl {
     return this._container;
   }
 
+  public dispose(): void {
+    if (this._disposed) return;
+    this._disposed = true;
+    if (this._pendingSyncRaf !== null) {
+      if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this._pendingSyncRaf);
+      }
+      this._pendingSyncRaf = null;
+    }
+    if (this._unsubProp) {
+      this._unsubProp();
+      this._unsubProp = null;
+    }
+    if (this._unsubRegistry) {
+      this._unsubRegistry();
+      this._unsubRegistry = null;
+    }
+    PropertyControl._activeInstances.delete(this);
+    this._numInput = null;
+  }
+
+  public destroy(): void {
+    this.dispose();
+  }
+
+  private _onExternalChange(fromRegistry: boolean): void {
+    if (this._disposed) return;
+    if (this._container.isConnected) {
+      this._wasConnected = true;
+    } else if (this._wasConnected) {
+      this.dispose();
+      return;
+    } else {
+      return;
+    }
+
+    if (fromRegistry && !this._property.isReference && !this._isDropdownOpen) {
+      return;
+    }
+
+    if (this._pendingSyncRaf !== null) return;
+    if (typeof requestAnimationFrame === "function") {
+      this._pendingSyncRaf = requestAnimationFrame(() => this._flushExternalSync());
+    } else {
+      this._flushExternalSync();
+    }
+  }
+
+  private _flushExternalSync(): void {
+    this._pendingSyncRaf = null;
+    if (this._disposed) return;
+    if (this._container.isConnected) {
+      this._wasConnected = true;
+    } else if (this._wasConnected) {
+      this.dispose();
+      return;
+    } else {
+      return;
+    }
+
+    const isRef = this._property.isReference;
+    const isLimbo = this._property.isLimbo(this._owner.properties);
+    const resolvedVal = this._property.get(this._owner.properties);
+    const formatted = Number(resolvedVal.toFixed(this._decimals)).toString();
+
+    if (
+      this._numInput &&
+      isRef === this._renderedIsRef &&
+      isLimbo === this._renderedIsLimbo &&
+      !this._isDropdownOpen &&
+      !this._renderedDropdownOpen
+    ) {
+      if (formatted !== this._renderedFormattedVal && document.activeElement !== this._numInput) {
+        this._numInput.value = formatted;
+        this._renderedFormattedVal = formatted;
+      }
+      return;
+    }
+
+    this.render();
+  }
+
   public render(): void {
+    if (this._disposed) return;
+    if (this._container.isConnected) {
+      this._wasConnected = true;
+    }
     const isRef = this._property.isReference;
     const isLimbo = this._property.isLimbo(this._owner.properties);
     const resolvedVal = this._property.get(this._owner.properties);
@@ -242,6 +349,12 @@ export class PropertyControl {
     if (this._isDropdownOpen) {
       this._container.appendChild(this._renderDropdown());
     }
+
+    this._numInput = numInput;
+    this._renderedIsRef = isRef;
+    this._renderedIsLimbo = isLimbo;
+    this._renderedDropdownOpen = this._isDropdownOpen;
+    this._renderedFormattedVal = numInput.value;
   }
 
   private _renderDropdown(): HTMLElement {
