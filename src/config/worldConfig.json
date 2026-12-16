@@ -1,6 +1,6 @@
 {
-  "version": 187,
-  "lastSaved": "2026-12-16T08:12:39.660Z",
+  "version": 207,
+  "lastSaved": "2026-12-16T13:54:31.455Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2556,14 +2556,14 @@
               "showInLegend": true
             },
             "swap": {
-              "code": "KeyE",
+              "code": "MouseMiddle",
               "requireCleanPress": true
             },
             "consume": {
-              "code": "MouseLeft",
+              "code": "KeyE",
               "requireCleanPress": true,
               "mode": "toggle",
-              "inputMode": "staged",
+              "inputMode": "direct",
               "stageMode": "switch",
               "stageCode": null,
               "stageIndex": 2
@@ -2586,14 +2586,15 @@
             },
             "consumeMode": "toggle",
             "pickupAndConsume": {
-              "code": "MouseLeft",
+              "code": "KeyE",
               "requireCleanPress": false,
-              "inputMode": "staged",
+              "inputMode": "direct",
               "stageMode": "switch",
               "stageCode": null,
               "stageIndex": 2
             },
-            "pickupAndConsumeWhenEmpty": true
+            "pickupAndConsumeWhenEmpty": true,
+            "pickupAndConsumeSwapNonFood": true
           },
           {
             "type": "throw",
@@ -2694,7 +2695,7 @@
               "stageCode": null,
               "stageMode": "switch",
               "stageLabel": "Laser",
-              "stageIndex": 3
+              "stageIndex": 2
             },
             "powerLevel": {
               "source": "none",
@@ -6134,14 +6135,14 @@
                   "showInLegend": true
                 },
                 "swap": {
-                  "code": "KeyE",
+                  "code": "MouseMiddle",
                   "requireCleanPress": true
                 },
                 "consume": {
-                  "code": "MouseLeft",
+                  "code": "KeyE",
                   "requireCleanPress": true,
                   "mode": "toggle",
-                  "inputMode": "staged",
+                  "inputMode": "direct",
                   "stageMode": "switch",
                   "stageCode": null,
                   "stageIndex": 2
@@ -6164,14 +6165,15 @@
                 },
                 "consumeMode": "toggle",
                 "pickupAndConsume": {
-                  "code": "MouseLeft",
+                  "code": "KeyE",
                   "requireCleanPress": false,
-                  "inputMode": "staged",
+                  "inputMode": "direct",
                   "stageMode": "switch",
                   "stageCode": null,
                   "stageIndex": 2
                 },
-                "pickupAndConsumeWhenEmpty": true
+                "pickupAndConsumeWhenEmpty": true,
+                "pickupAndConsumeSwapNonFood": true
               },
               {
                 "type": "throw",
@@ -6272,7 +6274,7 @@
                   "stageCode": null,
                   "stageMode": "switch",
                   "stageLabel": "Laser",
-                  "stageIndex": 3
+                  "stageIndex": 2
                 },
                 "powerLevel": {
                   "source": "none",
@@ -8880,14 +8882,14 @@
                 "showInLegend": true
               },
               "swap": {
-                "code": "KeyE",
+                "code": "MouseMiddle",
                 "requireCleanPress": true
               },
               "consume": {
-                "code": "MouseLeft",
+                "code": "KeyE",
                 "requireCleanPress": true,
                 "mode": "toggle",
-                "inputMode": "staged",
+                "inputMode": "direct",
                 "stageMode": "switch",
                 "stageCode": null,
                 "stageIndex": 2
@@ -8910,14 +8912,15 @@
               },
               "consumeMode": "toggle",
               "pickupAndConsume": {
-                "code": "MouseLeft",
+                "code": "KeyE",
                 "requireCleanPress": false,
-                "inputMode": "staged",
+                "inputMode": "direct",
                 "stageMode": "switch",
                 "stageCode": null,
                 "stageIndex": 2
               },
-              "pickupAndConsumeWhenEmpty": true
+              "pickupAndConsumeWhenEmpty": true,
+              "pickupAndConsumeSwapNonFood": true
             },
             {
               "type": "throw",
@@ -9018,7 +9021,7 @@
                 "stageCode": null,
                 "stageMode": "switch",
                 "stageLabel": "Laser",
-                "stageIndex": 3
+                "stageIndex": 2
               },
               "powerLevel": {
                 "source": "none",
@@ -11435,13 +11438,6 @@
                 "inheritFromPrefabId": "prefab_player"
               },
               {
-                "type": "laser",
-                "id": "block-laser",
-                "name": "Laser Beam",
-                "enabled": true,
-                "inheritFromPrefabId": "prefab_player"
-              },
-              {
                 "type": "facing",
                 "id": "block-facing",
                 "name": "Aim / Heading Facing",
@@ -11474,7 +11470,7 @@
                   "requireCleanPress": false
                 },
                 "brake": {
-                  "code": "AltLeft",
+                  "code": "KeyZ",
                   "requireCleanPress": false
                 },
                 "faceRollDirection": true
@@ -13942,13 +13938,6 @@
               "type": "melee",
               "id": "block-melee",
               "name": "Melee Combat",
-              "enabled": true,
-              "inheritFromPrefabId": "prefab_player"
-            },
-            {
-              "type": "laser",
-              "id": "block-laser",
-              "name": "Laser Beam",
               "enabled": true,
               "inheritFromPrefabId": "prefab_player"
             },
@@ -19925,141 +19914,42 @@
                 "id": "block-walk",
                 "name": "Walk & Sprint",
                 "enabled": true,
-                "moveKeys": {
-                  "upKey": "KeyW",
-                  "downKey": "KeyS",
-                  "leftKey": "KeyA",
-                  "rightKey": "KeyD"
-                },
-                "sprint": {
-                  "code": "ShiftLeft",
-                  "mode": "toggle",
-                  "requireCleanPress": true
-                },
-                "mode": "wasd",
-                "forwardTrigger": {
-                  "code": "MouseLeft"
-                },
-                "reverseKey": null,
-                "strafeLeftKey": null,
-                "strafeRightKey": null,
-                "cursorSteerTrigger": {
-                  "code": "GamepadLB"
-                },
-                "cursorSteerMode": "whenHoldingButton"
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "jump",
                 "id": "block-jump",
                 "name": "Jump",
                 "enabled": true,
-                "jump": {
-                  "code": "Space",
-                  "requireCleanPress": false
-                },
-                "requireCleanPress": false,
-                "descendTrigger": {
-                  "code": null,
-                  "requireCleanPress": false
-                },
-                "flightToggleTrigger": {
-                  "code": null,
-                  "requireCleanPress": true
-                }
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "itemInteraction",
                 "id": "block-items",
                 "name": "Item Interaction",
                 "enabled": true,
-                "pickup": {
-                  "code": null
-                },
-                "drop": {
-                  "code": "KeyQ",
-                  "requireCleanPress": true
-                },
-                "swap": {
-                  "code": "KeyF",
-                  "requireCleanPress": true
-                },
-                "consume": {
-                  "code": "KeyE",
-                  "requireCleanPress": false
-                },
-                "swapRequiresHolding": false,
-                "triggerPickupWhenEmptyHanded": true,
-                "additionalPickup": {
-                  "code": null,
-                  "gateButtons": []
-                },
-                "fireWeapon": {
-                  "code": "MouseLeft",
-                  "requireCleanPress": false
-                },
-                "consumeMode": "toggle",
-                "pickupAndConsume": {
-                  "code": "KeyE",
-                  "requireCleanPress": true
-                },
-                "pickupAndConsumeWhenEmpty": true
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "throw",
                 "id": "block-throw",
                 "name": "Throwing & Ballistics",
                 "enabled": true,
-                "mode": "holdAndRelease",
-                "chargeTrigger": {
-                  "code": "MouseLeft",
-                  "requireCleanPress": false
-                },
-                "aimTrigger": {
-                  "code": "MouseRight",
-                  "requireCleanPress": false
-                },
-                "fireTrigger": {
-                  "code": "MouseLeft",
-                  "requireCleanPress": true
-                },
-                "quickTrigger": {
-                  "code": "MouseRight"
-                },
-                "cancelTrigger": {
-                  "code": "MouseRight",
-                  "requireCleanPress": true
-                },
-                "arcModulation": {
-                  "source": "mouseDeltaY",
-                  "autoCursorLock": true,
-                  "sensitivity": 0.005
-                },
-                "enableProximityCancel": true,
-                "cancelRadius": 1.5,
-                "triggerMargin": 0.15,
-                "throwOverrideTrigger": {
-                  "code": "KeyQ",
-                  "requireCleanPress": false
-                },
-                "latchThrowOverride": true
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "melee",
                 "id": "block-melee",
                 "name": "Melee Combat",
                 "enabled": true,
-                "punch": {
-                  "code": "KeyR",
-                  "requireCleanPress": true
-                },
-                "punchInMovementDirection": false
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "facing",
                 "id": "block-facing",
                 "name": "Aim / Heading Facing",
                 "enabled": true,
-                "mode": "fromMovement"
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "vomit",
@@ -20068,28 +19958,44 @@
                 "enabled": true,
                 "mode": "depositInMouth",
                 "depositTrigger": {
-                  "code": "AltLeft",
-                  "requireCleanPress": false
+                  "code": "MouseLeft",
+                  "requireCleanPress": false,
+                  "inputMode": "staged",
+                  "stageCode": "Digit3",
+                  "stageMode": "switch",
+                  "stageLabel": "Throw Up",
+                  "stageIndex": 3
                 },
                 "chargeTrigger": {
                   "code": "MouseLeft",
-                  "gateButtons": [],
-                  "requireCleanPress": true
+                  "requireCleanPress": true,
+                  "inputMode": "staged",
+                  "stageCode": "Digit3",
+                  "stageMode": "switch",
+                  "stageLabel": "Throw Up",
+                  "stageIndex": 3
                 },
                 "aimTrigger": {
-                  "code": "AltLeft",
+                  "code": null,
                   "requireCleanPress": false
                 },
                 "fireTrigger": {
                   "code": "MouseLeft",
-                  "requireCleanPress": true
+                  "requireCleanPress": true,
+                  "inputMode": "staged",
+                  "stageCode": "Digit3",
+                  "stageMode": "switch",
+                  "stageLabel": "Throw Up",
+                  "stageIndex": 3
                 },
                 "quickTrigger": {
                   "code": "MouseLeft",
-                  "gateButtons": [
-                    "AltLeft"
-                  ],
-                  "requireCleanPress": true
+                  "requireCleanPress": true,
+                  "inputMode": "staged",
+                  "stageCode": "Digit3",
+                  "stageMode": "switch",
+                  "stageLabel": "Throw Up",
+                  "stageIndex": 3
                 },
                 "arcModulation": {
                   "source": "mouseDeltaY",
@@ -20100,7 +20006,11 @@
                 "cancelRadius": 1.5,
                 "chargeBallSize": true,
                 "sizeChargeRate": 20000,
-                "arcStrategy": "horizontalDirection"
+                "arcStrategy": "horizontalDirection",
+                "cancelTrigger": {
+                  "code": "MouseRight",
+                  "requireCleanPress": true
+                }
               },
               {
                 "type": "slam",
@@ -20108,8 +20018,13 @@
                 "name": "Ground Slam",
                 "enabled": true,
                 "slamTrigger": {
-                  "code": "KeyR",
-                  "requireCleanPress": false
+                  "code": "MouseRight",
+                  "requireCleanPress": false,
+                  "inputMode": "direct",
+                  "stageCode": null,
+                  "stageMode": "switch",
+                  "stageLabel": "Punch / Slam",
+                  "stageIndex": 2
                 }
               },
               {
@@ -22867,175 +22782,42 @@
               "id": "block-walk",
               "name": "Walk & Sprint",
               "enabled": true,
-              "moveKeys": {
-                "upKey": "KeyW",
-                "downKey": "KeyS",
-                "leftKey": "KeyA",
-                "rightKey": "KeyD"
-              },
-              "sprint": {
-                "code": "ShiftLeft",
-                "mode": "toggle",
-                "requireCleanPress": true
-              },
-              "mode": "wasd",
-              "forwardTrigger": {
-                "code": "MouseLeft"
-              },
-              "reverseKey": null,
-              "strafeLeftKey": null,
-              "strafeRightKey": null,
-              "cursorSteerTrigger": {
-                "code": "GamepadLB"
-              },
-              "cursorSteerMode": "whenHoldingButton"
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "jump",
               "id": "block-jump",
               "name": "Jump",
               "enabled": true,
-              "jump": {
-                "code": "Space",
-                "requireCleanPress": false
-              },
-              "requireCleanPress": false,
-              "descendTrigger": {
-                "code": null,
-                "requireCleanPress": false
-              },
-              "flightToggleTrigger": {
-                "code": null,
-                "requireCleanPress": true
-              }
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "itemInteraction",
               "id": "block-items",
               "name": "Item Interaction",
               "enabled": true,
-              "pickup": {
-                "code": null
-              },
-              "drop": {
-                "code": "KeyQ",
-                "requireCleanPress": true
-              },
-              "swap": {
-                "code": "KeyF",
-                "requireCleanPress": true
-              },
-              "consume": {
-                "code": "KeyE",
-                "requireCleanPress": false
-              },
-              "swapRequiresHolding": false,
-              "triggerPickupWhenEmptyHanded": true,
-              "additionalPickup": {
-                "code": null,
-                "gateButtons": []
-              },
-              "fireWeapon": {
-                "code": "MouseLeft",
-                "requireCleanPress": false,
-                "inputMode": "staged",
-                "stageCode": "Digit1",
-                "stageMode": "switch",
-                "stageDefault": true,
-                "stageLabel": "Throw / Shoot",
-                "stageIndex": 1
-              },
-              "consumeMode": "toggle",
-              "pickupAndConsume": {
-                "code": "KeyE",
-                "requireCleanPress": true
-              },
-              "pickupAndConsumeWhenEmpty": true
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "throw",
               "id": "block-throw",
               "name": "Throwing & Ballistics",
               "enabled": true,
-              "mode": "holdAndRelease",
-              "chargeTrigger": {
-                "code": "MouseLeft",
-                "requireCleanPress": false,
-                "inputMode": "staged",
-                "stageCode": "Digit1",
-                "stageMode": "switch",
-                "stageDefault": true,
-                "stageLabel": "Throw / Shoot",
-                "stageIndex": 1
-              },
-              "aimTrigger": {
-                "code": null,
-                "requireCleanPress": false
-              },
-              "fireTrigger": {
-                "code": "MouseLeft",
-                "requireCleanPress": true,
-                "inputMode": "staged",
-                "stageCode": "Digit1",
-                "stageMode": "switch",
-                "stageDefault": true,
-                "stageLabel": "Throw / Shoot",
-                "stageIndex": 1
-              },
-              "quickTrigger": {
-                "code": "MouseLeft",
-                "requireCleanPress": true,
-                "inputMode": "staged",
-                "stageCode": "Digit1",
-                "stageMode": "switch",
-                "stageDefault": true,
-                "stageLabel": "Throw / Shoot",
-                "stageIndex": 1
-              },
-              "cancelTrigger": {
-                "code": "MouseRight",
-                "requireCleanPress": true
-              },
-              "arcModulation": {
-                "source": "mouseDeltaY",
-                "autoCursorLock": true,
-                "sensitivity": 0.005
-              },
-              "enableProximityCancel": true,
-              "cancelRadius": 1.5,
-              "triggerMargin": 0.15,
-              "throwOverrideTrigger": {
-                "code": "KeyQ",
-                "requireCleanPress": false
-              },
-              "latchThrowOverride": true,
-              "throwStyleToggleTrigger": {
-                "code": "KeyT",
-                "requireCleanPress": true
-              }
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "melee",
               "id": "block-melee",
               "name": "Melee Combat",
               "enabled": true,
-              "punch": {
-                "code": "MouseLeft",
-                "requireCleanPress": true,
-                "inputMode": "staged",
-                "stageCode": "Digit2",
-                "stageMode": "switch",
-                "stageLabel": "Punch / Slam",
-                "stageIndex": 2
-              },
-              "punchInMovementDirection": false
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "facing",
               "id": "block-facing",
               "name": "Aim / Heading Facing",
               "enabled": true,
-              "mode": "fromMovement"
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "vomit",
@@ -23104,10 +22886,10 @@
               "name": "Ground Slam",
               "enabled": true,
               "slamTrigger": {
-                "code": "MouseLeft",
+                "code": "MouseRight",
                 "requireCleanPress": false,
-                "inputMode": "staged",
-                "stageCode": "Digit2",
+                "inputMode": "direct",
+                "stageCode": null,
                 "stageMode": "switch",
                 "stageLabel": "Punch / Slam",
                 "stageIndex": 2
@@ -25562,7 +25344,12 @@
                 "enabled": true,
                 "trigger": {
                   "code": "MouseLeft",
-                  "requireCleanPress": true
+                  "requireCleanPress": true,
+                  "inputMode": "staged",
+                  "stageCode": "Digit2",
+                  "stageMode": "switch",
+                  "stageLabel": "Telepunch",
+                  "stageIndex": 1
                 },
                 "punchInMovementDirection": false
               },
@@ -28080,7 +27867,7 @@
                 "stageCode": "Digit2",
                 "stageMode": "switch",
                 "stageLabel": "Telepunch",
-                "stageIndex": 2
+                "stageIndex": 1
               },
               "punchInMovementDirection": false
             },
