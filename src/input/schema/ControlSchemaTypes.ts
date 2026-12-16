@@ -762,6 +762,8 @@ export interface KeyboardMouseConfig {
   channels?: PrebuiltControlChannels;
   pipeline?: InputPipelineBinding[];
   stageScrollCycle?: "normal" | "inverted" | "disabled"; // Mouse wheel cycling across integer-indexed staged slots (default: "normal")
+  stageHudPlacement?: "cursor" | "screen"; // Stage wheel HUD position: follow cursor or stick to middle right of screen (default: "cursor")
+  stageHudIconOnly?: boolean; // Hide text labels & keys in stage wheel HUD, showing only emojis (default: false)
   rules: ControlRule[];
 }
 

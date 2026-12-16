@@ -5515,6 +5515,35 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   font-size: 0.62rem;
 }
 
+.viewport-stage-wheel-hud[data-placement="screen"] {
+  left: auto;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  will-change: auto;
+}
+
+.viewport-stage-wheel-hud[data-placement="screen"][data-density="split2"] {
+  right: 8px;
+}
+
+.viewport-stage-wheel-hud[data-placement="screen"][data-density="quad"] {
+  right: 6px;
+}
+
+.viewport-stage-wheel-hud[data-icon-only="1"] .stage-wheel-row {
+  gap: 5px;
+  padding: 2px 3px;
+}
+
+.viewport-stage-wheel-hud[data-icon-only="1"] .stage-wheel-icon {
+  font-size: 0.86rem;
+}
+
+.viewport-stage-wheel-hud[data-icon-only="1"] .stage-wheel-row.stage-wheel-cur .stage-wheel-icon {
+  font-size: 1rem;
+}
+
 .hud-player-badge {
   display: inline-flex;
   align-items: center;

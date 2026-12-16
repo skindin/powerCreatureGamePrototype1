@@ -4073,6 +4073,17 @@ export class ControlsInspector {
                   <option value="disabled" ${schema.keyboardMouse?.stageScrollCycle === "disabled" ? "selected" : ""}>Off</option>
                 </select>
               </label>
+              <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.68rem; color: #cbd5e1;" title="Place the Stage Wheel HUD beside your mouse cursor or anchored to the middle right of the screen">
+                <span style="font-weight: 700; color: #c084fc;">HUD</span>
+                <select id="kbm-stage-hud-placement" class="dev-select" style="font-size: 0.68rem; font-weight: 600; padding: 3px 6px; background: #0f172a; border: 1px solid rgba(168,85,247,0.45); color: #e9d5ff; border-radius: 4px;">
+                  <option value="cursor" ${(schema.keyboardMouse?.stageHudPlacement ?? "cursor") === "cursor" ? "selected" : ""}>Follow Cursor</option>
+                  <option value="screen" ${schema.keyboardMouse?.stageHudPlacement === "screen" ? "selected" : ""}>Stick to Screen</option>
+                </select>
+              </label>
+              <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.68rem; font-weight: 600; color: #e9d5ff; padding: 3px 7px; border-radius: 4px; background: #0f172a; border: 1px solid rgba(168,85,247,0.45); cursor: pointer;" title="Hide text labels and key badges in the Stage Wheel HUD, showing only emojis">
+                <input type="checkbox" id="kbm-stage-hud-icon-only" ${schema.keyboardMouse?.stageHudIconOnly ? "checked" : ""} style="accent-color: #c084fc; cursor: pointer;" />
+                <span>Emojis Only</span>
+              </label>
             ` : ""}
             <select id="select-add-control-block" class="dev-select" style="font-size: 0.72rem; font-weight: 700; padding: 4px 8px; background: rgba(56,189,248,0.15); border: 1px solid #38bdf8; color: #38bdf8; border-radius: 4px;">
               <option value="" disabled selected>+ Add Control Module...</option>
@@ -4929,11 +4940,27 @@ export class ControlsInspector {
         }
       };
 
-      // Mouse Wheel Stage Cycle setting (KBM)
+      // Mouse Wheel Stage Cycle & Stage Wheel HUD settings (KBM)
       const selectStageScroll = root.querySelector("#kbm-stage-scroll-cycle") as HTMLSelectElement | null;
       if (selectStageScroll) {
         selectStageScroll.addEventListener("change", () => {
           schema.keyboardMouse.stageScrollCycle = selectStageScroll.value as "normal" | "inverted" | "disabled";
+          ControlsInspector.syncLiveWorkingSchema();
+          this.renderActiveView();
+        });
+      }
+      const selectHudPlacement = root.querySelector("#kbm-stage-hud-placement") as HTMLSelectElement | null;
+      if (selectHudPlacement) {
+        selectHudPlacement.addEventListener("change", () => {
+          schema.keyboardMouse.stageHudPlacement = selectHudPlacement.value as "cursor" | "screen";
+          ControlsInspector.syncLiveWorkingSchema();
+          this.renderActiveView();
+        });
+      }
+      const chkHudIconOnly = root.querySelector("#kbm-stage-hud-icon-only") as HTMLInputElement | null;
+      if (chkHudIconOnly) {
+        chkHudIconOnly.addEventListener("change", () => {
+          schema.keyboardMouse.stageHudIconOnly = chkHudIconOnly.checked;
           ControlsInspector.syncLiveWorkingSchema();
           this.renderActiveView();
         });

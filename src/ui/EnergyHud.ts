@@ -1155,12 +1155,22 @@ export class EnergyHud {
       return;
     }
 
+    const placement = char.controlSchema?.keyboardMouse?.stageHudPlacement ?? "cursor";
+    const iconOnly = Boolean(char.controlSchema?.keyboardMouse?.stageHudIconOnly);
+
     if (wheelEl.dataset.density !== density) {
       wheelEl.dataset.density = density;
     }
+    if (wheelEl.dataset.placement !== placement) {
+      wheelEl.dataset.placement = placement;
+    }
+    const iconOnlyFlag = iconOnly ? "1" : "0";
+    if (wheelEl.dataset.iconOnly !== iconOnlyFlag) {
+      wheelEl.dataset.iconOnly = iconOnlyFlag;
+    }
 
     const sig =
-      `${getControlSchemaRevision()}|${density}|` +
+      `${getControlSchemaRevision()}|${density}|${placement}|${iconOnlyFlag}|` +
       previews
         .map(
           (p) =>
@@ -1181,14 +1191,18 @@ export class EnergyHud {
         const iconHtml = icon
           ? `<span class="stage-wheel-icon">${escapeStageHudHtml(icon)}</span>`
           : "";
-        const keyHtml = key
+        const hideTextForIcons = iconOnly && Boolean(icon);
+        const labelHtml = hideTextForIcons
+          ? ""
+          : `<span class="stage-wheel-label">${escapeStageHudHtml(label)}</span>`;
+        const keyHtml = !hideTextForIcons && key
           ? `<span class="stage-wheel-key">${escapeStageHudHtml(key)}</span>`
           : "";
         return `
-          <div class="stage-wheel-row stage-wheel-${role}">
+          <div class="stage-wheel-row stage-wheel-${role}" title="${escapeStageHudHtml(label)}">
             <span class="stage-wheel-arrow">${arrow}</span>
             ${iconHtml}
-            <span class="stage-wheel-label">${escapeStageHudHtml(label)}</span>
+            ${labelHtml}
             ${keyHtml}
           </div>
         `;
@@ -1213,6 +1227,12 @@ export class EnergyHud {
 
     if (wheelEl.classList.contains("hidden")) {
       wheelEl.classList.remove("hidden");
+    }
+
+    if (placement === "screen") {
+      if (wheelEl.style.left !== "") wheelEl.style.left = "";
+      if (wheelEl.style.top !== "") wheelEl.style.top = "";
+      return;
     }
 
     // Position the vertical stack directly to the right of the player's cursor in viewport CSS pixels
