@@ -9,7 +9,7 @@ export class ExperimentalMouseStickMode {
   public enabled: boolean = false;
   public sensitivity: number = 1.0;
   public baseStickRadiusPx: number = 130;
-  public maxCircleRadiusWorld: number = 5.0;
+  public maxCircleRadiusWorld: number = 2.0;
   public deadzone: number = 0.06;
 
   public moveStick: { x: number; y: number } = { x: 0, y: 0 };
@@ -119,7 +119,7 @@ export class ExperimentalMouseStickMode {
     const targetWorld = this.maxCircleRadiusWorld;
     if (vp && vp.scale > 0.0001 && vp.width > 0 && vp.height > 0) {
       const fitHalfWorld = (Math.min(vp.width, vp.height) * 0.44) / vp.scale;
-      return Math.max(2.0, Math.min(targetWorld, fitHalfWorld));
+      return Math.max(1.0, Math.min(targetWorld, fitHalfWorld));
     }
     return targetWorld;
   }
