@@ -1241,6 +1241,7 @@ export class InputManager {
       }
 
       if (e.button === 1) {
+        e.preventDefault();
         this.isMiddleMouseDown = true;
         return;
       }
@@ -1250,10 +1251,6 @@ export class InputManager {
         if (this.onRightMouseDown) {
           this.onRightMouseDown(this.mousePos.x, this.mousePos.y);
         }
-        return;
-      }
-      if (e.button === 1) {
-        this.isMiddleMouseDown = false;
         return;
       }
       if (e.button !== 0) return; // Only primary left click
@@ -1277,6 +1274,12 @@ export class InputManager {
 
       if (this.handleClick) {
         this.handleClick(this.mousePos.x, this.mousePos.y, e);
+      }
+    });
+
+    this.canvas.addEventListener("auxclick", (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
       }
     });
 
@@ -1312,9 +1315,12 @@ export class InputManager {
       if (this.isRawDragging) {
         this.endRawDrag();
       }
+      if (e.button === 1) {
+        this.isMiddleMouseDown = false;
+        return;
+      }
       if (e.button === 2) {
         this.isRightMouseDown = false;
-        this.isMiddleMouseDown = false;
         this.isKeyboardMeleeRequested = false;
         this.aimLockRawDelta = 0;
         this.aimLockRawDx = 0;

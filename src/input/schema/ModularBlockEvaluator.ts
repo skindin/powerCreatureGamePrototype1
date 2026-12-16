@@ -1196,7 +1196,6 @@ export class ModularBlockEvaluator {
         laserBlock.aimTrigger.code === throwOvCodePreEval)
     );
 
-    let isPassiveStagedLaserAim = false;
     if (laserBlock && !suppressLaserAimForThrowCancel) {
       const hasAimTrigger = Boolean(laserBlock.aimTrigger?.code);
       const isStagedLaserFire = Boolean(getSlotStageId(laserBlock.fireTrigger));
@@ -1204,32 +1203,25 @@ export class ModularBlockEvaluator {
         isLaserAiming = true;
       } else if (!hasAimTrigger && isStagedLaserFire && isSlotStageSatisfied(laserBlock.fireTrigger)) {
         isLaserAiming = true;
-        isPassiveStagedLaserAim = true;
       } else if (!hasAimTrigger && isSlotActive(laserBlock.fireTrigger, "hold", false, laserBlock.id, "laser.fire")) {
         isLaserAiming = true;
         isLaserFiring = true;
-        isPassiveStagedLaserAim = false;
       }
 
       if (isLaserAiming && !isLaserFiring) {
         if (laserBlock.fireTrigger?.autoFireWhenAiming) {
           isLaserFiring = true;
-          isPassiveStagedLaserAim = false;
         } else if (isSlotActive(laserBlock.fireTrigger, "hold", false, laserBlock.id, "laser.fire")) {
           isLaserFiring = true;
-          isPassiveStagedLaserAim = false;
         }
       } else if (!isLaserAiming && isStagedLaserFire && isSlotActive(laserBlock.fireTrigger, "hold", false, laserBlock.id, "laser.fire")) {
         isLaserAiming = true;
         isLaserFiring = true;
-        isPassiveStagedLaserAim = false;
       }
     }
 
     const slotConflictsWithActiveLaser = (slot?: BlockInputSlot | null): boolean => {
       if (!isLaserAiming && !isLaserFiring) return false;
-      if (isLaserFiring) return true;
-      if (!isPassiveStagedLaserAim) return true;
       if (!slot?.code) return false;
       const laserFireCode = laserBlock?.fireTrigger?.code;
       const laserAimCode = laserBlock?.aimTrigger?.code;
@@ -1328,6 +1320,20 @@ export class ModularBlockEvaluator {
         }
       }
     }
+
+    const slotConflictsWithActiveVomit = (slot?: BlockInputSlot | null): boolean => {
+      if (!isVomitAiming && !isVomitRequested && !(char as any).isChargingVomit) return false;
+      if (!slot?.code || !vomitBlock) return false;
+      const vomitSlots = [
+        vomitBlock.chargeTrigger,
+        vomitBlock.aimTrigger,
+        vomitBlock.fireTrigger,
+        vomitBlock.quickTrigger,
+        vomitBlock.depositTrigger,
+        vomitBlock.cancelTrigger,
+      ];
+      return vomitSlots.some((vs) => Boolean(vs?.code && vs.code === slot.code));
+    };
 
     // Telekinetic Elevation Movement Mode (configurable on TelekinesisControlBlock, defaults to MouseRight / GamepadLT):
     // Locks horizontal X/Y movement of the floating object at its current oscillation center and lets vertical drag
@@ -3513,9 +3519,7 @@ export class ModularBlockEvaluator {
             !char.slamModule ||
             !char.slamModule.enabled ||
             slotConflictsWithActiveLaser(slot) ||
-            isVomitAiming ||
-            (char as any).isChargingVomit ||
-            isVomitRequested
+            slotConflictsWithActiveVomit(slot)
           ) {
             (char as any)._slamStartedInAir = false;
             break;
@@ -3561,9 +3565,7 @@ export class ModularBlockEvaluator {
             !char.meleeModule ||
             !char.meleeModule.enabled ||
             slotConflictsWithActiveLaser(b.punch) ||
-            isVomitAiming ||
-            (char as any).isChargingVomit ||
-            isVomitRequested ||
+            slotConflictsWithActiveVomit(b.punch) ||
             (isSlamHeld && (!slamClaimedCode || !b.punch?.code || b.punch.code === slamClaimedCode))
           ) {
             break;
@@ -3591,9 +3593,7 @@ export class ModularBlockEvaluator {
             !char.telepunchModule.enabled ||
             char.telepunchModule.isBlockedByHeldItem(char) ||
             slotConflictsWithActiveLaser(slot) ||
-            isVomitAiming ||
-            (char as any).isChargingVomit ||
-            isVomitRequested
+            slotConflictsWithActiveVomit(slot)
           ) {
             break;
           }
@@ -3724,7 +3724,14 @@ export class ModularBlockEvaluator {
             }
           };
 
-          if (isLaserAiming || isLaserFiring || !char.vomitModule || !char.vomitModule.enabled) {
+          const vomitLaserConflict = [
+            b.depositTrigger,
+            b.chargeTrigger,
+            b.aimTrigger,
+            b.fireTrigger,
+            b.quickTrigger,
+          ].some((s) => slotConflictsWithActiveLaser(s));
+          if (vomitLaserConflict || !char.vomitModule || !char.vomitModule.enabled) {
             (char as any).isChargingVomit = false;
             (char as any).isHoldingVomitRelease = false;
             (char as any).isAimingVomitWallClear = false;
@@ -4219,7 +4226,14 @@ export class ModularBlockEvaluator {
           if (!isStickReleaseMode) {
             clearRawThrowStickState();
           }
-          if (isLaserAiming || isLaserFiring || isVomitAiming || isVomitRequested || (char as any).isChargingVomit) {
+          const throwModalConflict = [
+            b.chargeTrigger,
+            b.aimTrigger,
+            b.fireTrigger,
+            b.quickTrigger,
+            b.throwOverrideTrigger,
+          ].some((s) => slotConflictsWithActiveLaser(s) || slotConflictsWithActiveVomit(s));
+          if (throwModalConflict) {
             char.isChargingThrow = false;
             char.isChargingShove = false;
             char.shoveChargeStartTime = null;
@@ -5187,12 +5201,9 @@ export class ModularBlockEvaluator {
 
         case "itemInteraction": {
           const b = block as ItemInteractionControlBlock;
-          if (isVomitAiming || (char as any).isChargingVomit || isVomitRequested) {
-            break;
-          }
 
           // Pickup
-          if (!slotConflictsWithActiveLaser(b.pickup) && isSlotActive(b.pickup, "down", true, b.id, "pickup.grab")) {
+          if (!slotConflictsWithActiveLaser(b.pickup) && !slotConflictsWithActiveVomit(b.pickup) && isSlotActive(b.pickup, "down", true, b.id, "pickup.grab")) {
             if (!execCtx.isHoldingItem && !char.grappledTarget && !char.telekineticTarget && grabTargetObjectId) {
               isGrabHeld = true;
               if (b.pickup?.code) {
@@ -5205,7 +5216,7 @@ export class ModularBlockEvaluator {
           }
 
           // Additional Pickup
-          if (b.additionalPickup && !slotConflictsWithActiveLaser(b.additionalPickup) && isSlotActive(b.additionalPickup, "down", true, b.id, "pickup.grab")) {
+          if (b.additionalPickup && !slotConflictsWithActiveLaser(b.additionalPickup) && !slotConflictsWithActiveVomit(b.additionalPickup) && isSlotActive(b.additionalPickup, "down", true, b.id, "pickup.grab")) {
             if (!execCtx.isHoldingItem && !char.grappledTarget && !char.telekineticTarget && grabTargetObjectId) {
               isGrabHeld = true;
               if (b.additionalPickup?.code) {
@@ -5240,6 +5251,7 @@ export class ModularBlockEvaluator {
             pickupAndConsumeEnabled &&
             pickupAndConsumeSlot?.code &&
             !slotConflictsWithActiveLaser(pickupAndConsumeSlot) &&
+            !slotConflictsWithActiveVomit(pickupAndConsumeSlot) &&
             isHandEmptyForEatGrab &&
             grabTargetObjectId &&
             isTargetEdibleForChar &&
@@ -5303,7 +5315,7 @@ export class ModularBlockEvaluator {
             );
             if (shouldDeferDropToRelease && dropCode) {
               const isDropPhysDown = isButtonCodePhysicallyDown(dropCode);
-              if ((char as any)._gunThrowOverrideLatched || isDropSuppressedByCancel || isDropCanceledByThrowPreview || slotConflictsWithActiveLaser(b.drop)) {
+              if ((char as any)._gunThrowOverrideLatched || isDropSuppressedByCancel || isDropCanceledByThrowPreview || slotConflictsWithActiveLaser(b.drop) || slotConflictsWithActiveVomit(b.drop)) {
                 (char as any)._pendingReleaseDropCode = null;
               } else if (isDropPhysDown && isSlotActive(b.drop, "down", true, b.id, "pickup.dropHold")) {
                 (char as any)._pendingReleaseDropCode = dropCode;
@@ -5317,6 +5329,7 @@ export class ModularBlockEvaluator {
                 !isDropCanceledByThrowPreview &&
                 !isDropSuppressedByCancel &&
                 !slotConflictsWithActiveLaser(b.drop) &&
+                !slotConflictsWithActiveVomit(b.drop) &&
                 isSlotActive(b.drop, "down", true, b.id, "pickup.drop")
               ) {
                 shouldTriggerDropNow = true;
@@ -5357,7 +5370,7 @@ export class ModularBlockEvaluator {
           }
 
           // Swap
-          if (!slotConflictsWithActiveLaser(b.swap) && isSlotActive(b.swap, "down", true, b.id, "pickup.swap")) {
+          if (!slotConflictsWithActiveLaser(b.swap) && !slotConflictsWithActiveVomit(b.swap) && isSlotActive(b.swap, "down", true, b.id, "pickup.swap")) {
             if (b.swapRequiresHolding && !execCtx.isHoldingItem && !char.telekineticTarget) {
               // Denied: user configured swap to require holding an item
             } else if (execCtx.isHoldingItem || char.telekineticTarget) {
@@ -5419,7 +5432,7 @@ export class ModularBlockEvaluator {
             const consumeCode = b.consume?.code;
             const isConsumePhysDown = isButtonCodePhysicallyDown(consumeCode);
             const gatesDown = !b.consume?.gateButtons?.length || b.consume.gateButtons.every((g) => tokens.isDown(g));
-            const isConsumeActive = isConsumePhysDown && gatesDown && isSlotStageSatisfied(b.consume) && !isSlotStageLocked(b.consume) && !slotConflictsWithActiveLaser(b.consume);
+            const isConsumeActive = isConsumePhysDown && gatesDown && isSlotStageSatisfied(b.consume) && !isSlotStageLocked(b.consume) && !slotConflictsWithActiveLaser(b.consume) && !slotConflictsWithActiveVomit(b.consume);
 
             const prevKey = `_prevConsumeActive_${b.id}`;
             const wasConsumeActive = Boolean((char as any)[prevKey]);
@@ -5499,7 +5512,7 @@ export class ModularBlockEvaluator {
             }
           } else {
             // Traditional hold mode: active while holding the button, OR if auto-started by pickupAndConsume
-            if (canConsumeHeld && !slotConflictsWithActiveLaser(b.consume) && isSlotActive(b.consume, "hold", false, b.id, "consume.bite")) {
+            if (canConsumeHeld && !slotConflictsWithActiveLaser(b.consume) && !slotConflictsWithActiveVomit(b.consume) && isSlotActive(b.consume, "hold", false, b.id, "consume.bite")) {
               isUsingItem = true;
               (char as any)._isConsumeToggledOn = false;
               (char as any)._toggledConsumeItemId = null;
@@ -5555,10 +5568,8 @@ export class ModularBlockEvaluator {
             !isTkElevationControlNow &&
             !isThrowOverrideActive &&
             !isFireBlockedByCleaning &&
-            !isLaserAiming &&
-            !isLaserFiring &&
-            !isVomitAiming &&
-            !(char as any).isChargingVomit &&
+            !slotConflictsWithActiveLaser(b.fireWeapon) &&
+            !slotConflictsWithActiveVomit(b.fireWeapon) &&
             !char.isDying &&
             !char.isHeld &&
             b.fireWeapon && (
