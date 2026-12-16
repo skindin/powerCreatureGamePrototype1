@@ -38,6 +38,9 @@ export interface ActiveAimCursor {
   } | null;
   mouseStickVisual?: {
     circleRadiusWorld: number;
+    cursorWorldX: number;
+    cursorWorldY: number;
+    hasSeparateAimCursor: boolean;
     isAimMode: boolean;
     isWalkHeld: boolean;
     isPointerLocked: boolean;
@@ -1339,9 +1342,12 @@ export class Renderer {
 
           if (!cChar.activeTrajectory || isDirectionalCursorPreview || (isCursorHoldingGun && !isCursorThrowOverride)) {
             const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
+            const showAmberAim = Boolean(
+              cursor.mouseStickVisual?.isAimMode || cursor.mouseStickVisual?.hasSeparateAimCursor
+            );
             const reticleColor = isCancelZone
               ? "#ef4444"
-              : (cursor.mouseStickVisual?.isAimMode ? "#f59e0b" : cursor.color);
+              : (showAmberAim ? "#f59e0b" : cursor.color);
             if (cursorAimMode === "rawVector") {
               const originEnt = (
                 cChar.grappledTarget &&
@@ -1365,6 +1371,12 @@ export class Renderer {
             } else {
               this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "cursor");
             }
+          }
+
+          if (cursor.mouseStickVisual?.hasSeparateAimCursor) {
+            const moveCursorX = cursor.mouseStickVisual.cursorWorldX * ppu;
+            const moveCursorY = cursor.mouseStickVisual.cursorWorldY * ppu;
+            this.trajectoryRenderer.drawAimReticle(moveCursorX, moveCursorY, cursor.color, false, "cursor");
           }
 
           if (cursor.boostVisual) {

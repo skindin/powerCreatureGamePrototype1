@@ -12,10 +12,12 @@ export class ExperimentalMouseStickMode {
   public maxCircleRadiusWorld: number = 5.0;
   public deadzone: number = 0.06;
 
+  public cursorStick: { x: number; y: number } = { x: 0, y: 0 };
   public moveStick: { x: number; y: number } = { x: 0, y: 0 };
   public lastValidMoveVector: { x: number; y: number } = { x: 1, y: 0 };
   public hasLastValidMoveVector: boolean = false;
   public aimStick: { x: number; y: number } = { x: 0, y: 0 };
+  public hasCustomAimStick: boolean = false;
   public isAimMode: boolean = false;
   public isWalkHeld: boolean = false;
 
@@ -73,6 +75,8 @@ export class ExperimentalMouseStickMode {
     const normalized = Boolean(next);
     if (this.enabled === normalized) return;
     this.enabled = normalized;
+    this.cursorStick.x = 0;
+    this.cursorStick.y = 0;
     this.moveStick.x = 0;
     this.moveStick.y = 0;
     this.lastValidMoveVector.x = 1;
@@ -80,6 +84,7 @@ export class ExperimentalMouseStickMode {
     this.hasLastValidMoveVector = false;
     this.aimStick.x = 0;
     this.aimStick.y = 0;
+    this.hasCustomAimStick = false;
     this.isAimMode = false;
     this.isWalkHeld = false;
     this.persistToStorage();
@@ -109,15 +114,16 @@ export class ExperimentalMouseStickMode {
     const normalized = Boolean(active);
     if (normalized === this.isAimMode) return;
     if (normalized) {
-      // Preserve the current movement direction, and keep the cursor exactly where it is
+      // Preserve the current movement direction, and start aiming from the cursor's current position
       this.recordMoveStickIfValid();
-      this.aimStick.x = this.moveStick.x;
-      this.aimStick.y = this.moveStick.y;
+      this.aimStick.x = this.cursorStick.x;
+      this.aimStick.y = this.cursorStick.y;
+      this.hasCustomAimStick = true;
       this.isAimMode = true;
     } else {
-      // Return to movement mode with the cursor staying at its current position
-      this.moveStick.x = this.aimStick.x;
-      this.moveStick.y = this.aimStick.y;
+      // Preserve aimStick untouched! Return movement control to the cursor's current position.
+      this.moveStick.x = this.cursorStick.x;
+      this.moveStick.y = this.cursorStick.y;
       this.isAimMode = false;
       this.recordMoveStickIfValid();
     }
@@ -134,17 +140,26 @@ export class ExperimentalMouseStickMode {
 
   public applyRawDelta(dxCanvasPx: number, dyCanvasPx: number, circleRadiusCanvasPx?: number): void {
     if (!this.enabled) return;
-    const stick = this.isAimMode ? this.aimStick : this.moveStick;
     const denom = Math.max(20, circleRadiusCanvasPx ?? this.baseStickRadiusPx);
-    stick.x += (dxCanvasPx * this.sensitivity) / denom;
-    stick.y += (dyCanvasPx * this.sensitivity) / denom;
-    const mag = Math.hypot(stick.x, stick.y);
+    this.cursorStick.x += (dxCanvasPx * this.sensitivity) / denom;
+    this.cursorStick.y += (dyCanvasPx * this.sensitivity) / denom;
+    const mag = Math.hypot(this.cursorStick.x, this.cursorStick.y);
     if (mag > 1.0) {
-      stick.x /= mag;
-      stick.y /= mag;
+      this.cursorStick.x /= mag;
+      this.cursorStick.y /= mag;
     }
-    if (!this.isAimMode) {
+    if (this.isAimMode) {
+      this.aimStick.x = this.cursorStick.x;
+      this.aimStick.y = this.cursorStick.y;
+      this.hasCustomAimStick = true;
+    } else {
+      this.moveStick.x = this.cursorStick.x;
+      this.moveStick.y = this.cursorStick.y;
       this.recordMoveStickIfValid();
+      if (!this.hasCustomAimStick) {
+        this.aimStick.x = this.cursorStick.x;
+        this.aimStick.y = this.cursorStick.y;
+      }
     }
   }
 
@@ -176,8 +191,12 @@ export class ExperimentalMouseStickMode {
     return { x: vx, y: vy };
   }
 
+  public getCursorStick(): { x: number; y: number } {
+    return this.cursorStick;
+  }
+
   public getActiveAimStick(): { x: number; y: number } {
-    return this.isAimMode ? this.aimStick : this.moveStick;
+    return this.aimStick;
   }
 
   public transformBlocksForMouseStickPreset(blocks: ControlBlock[], ownerPrefabId?: string): ControlBlock[] {

@@ -1052,15 +1052,24 @@ export class PlayerManager {
           packet.moveY = moveVec.y;
           input.movementVector.x = moveVec.x;
           input.movementVector.y = moveVec.y;
-          const activeStick = experimentalMouseStickMode.getActiveAimStick();
-          if (Math.hypot(activeStick.x, activeStick.y) > experimentalMouseStickMode.deadzone) {
-            const nextFacing = Math.atan2(activeStick.y, activeStick.x);
-            kChar.facingAngle = nextFacing;
-            packet.facingAngle = nextFacing;
-          } else if (!experimentalMouseStickMode.isAimMode && Math.hypot(moveVec.x, moveVec.y) > 0.001) {
-            const nextFacing = Math.atan2(moveVec.y, moveVec.x);
-            kChar.facingAngle = nextFacing;
-            packet.facingAngle = nextFacing;
+          const activeAimStick = experimentalMouseStickMode.getActiveAimStick();
+          if (experimentalMouseStickMode.isAimMode) {
+            if (Math.hypot(activeAimStick.x, activeAimStick.y) > experimentalMouseStickMode.deadzone) {
+              const nextFacing = Math.atan2(activeAimStick.y, activeAimStick.x);
+              kChar.facingAngle = nextFacing;
+              packet.facingAngle = nextFacing;
+            }
+          } else {
+            const cursorStick = experimentalMouseStickMode.getCursorStick();
+            if (Math.hypot(cursorStick.x, cursorStick.y) > experimentalMouseStickMode.deadzone) {
+              const nextFacing = Math.atan2(cursorStick.y, cursorStick.x);
+              kChar.facingAngle = nextFacing;
+              packet.facingAngle = nextFacing;
+            } else if (Math.hypot(moveVec.x, moveVec.y) > 0.001) {
+              const nextFacing = Math.atan2(moveVec.y, moveVec.x);
+              kChar.facingAngle = nextFacing;
+              packet.facingAngle = nextFacing;
+            }
           }
         }
         map.set("keyboard", packet);
@@ -2792,6 +2801,11 @@ export class PlayerManager {
           this.inputManager.actualMousePos.y = aimPos.y;
         }
 
+        const cursorRadiusWorld = experimentalMouseStickMode.getCircleRadiusWorld(this.inputManager.keyboardViewport);
+        const cursorStick = experimentalMouseStickMode.getCursorStick();
+        const mouseCursorX = char.position.x + cursorStick.x * cursorRadiusWorld;
+        const mouseCursorY = char.position.y + cursorStick.y * cursorRadiusWorld;
+
         activeAimCursors.push({
           x: aimPos.x,
           y: aimPos.y,
@@ -2802,7 +2816,10 @@ export class PlayerManager {
           aimMode: experimentalMouseStickMode.enabled ? "cursor" : undefined,
           mouseStickVisual: experimentalMouseStickMode.enabled
             ? {
-                circleRadiusWorld: experimentalMouseStickMode.getCircleRadiusWorld(this.inputManager.keyboardViewport),
+                circleRadiusWorld: cursorRadiusWorld,
+                cursorWorldX: mouseCursorX,
+                cursorWorldY: mouseCursorY,
+                hasSeparateAimCursor: !experimentalMouseStickMode.isAimMode && experimentalMouseStickMode.hasCustomAimStick,
                 isAimMode: experimentalMouseStickMode.isAimMode,
                 isWalkHeld: experimentalMouseStickMode.isWalkHeld,
                 isPointerLocked: Boolean(this.inputManager.isPointerLocked || this.inputManager.experimentalMouseStickActive),
@@ -2922,6 +2939,9 @@ export class PlayerManager {
       const radiusWorld = experimentalMouseStickMode.getCircleRadiusWorld(this.inputManager.keyboardViewport);
       const aimX = char.position.x + activeStick.x * radiusWorld;
       const aimY = char.position.y + activeStick.y * radiusWorld;
+      const cursorStick = experimentalMouseStickMode.getCursorStick();
+      const mouseCursorX = char.position.x + cursorStick.x * radiusWorld;
+      const mouseCursorY = char.position.y + cursorStick.y * radiusWorld;
       this.inputManager.actualMousePos.x = aimX;
       this.inputManager.actualMousePos.y = aimY;
       this.inputManager.mousePos.x = aimX;
@@ -2936,6 +2956,9 @@ export class PlayerManager {
         aimMode: "cursor",
         mouseStickVisual: {
           circleRadiusWorld: radiusWorld,
+          cursorWorldX: mouseCursorX,
+          cursorWorldY: mouseCursorY,
+          hasSeparateAimCursor: !experimentalMouseStickMode.isAimMode && experimentalMouseStickMode.hasCustomAimStick,
           isAimMode: experimentalMouseStickMode.isAimMode,
           isWalkHeld: experimentalMouseStickMode.isWalkHeld,
           isPointerLocked: Boolean(this.inputManager.isPointerLocked || this.inputManager.experimentalMouseStickActive),
