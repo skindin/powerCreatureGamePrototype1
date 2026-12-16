@@ -131,6 +131,25 @@ export class VomitModule {
     return Math.max(0, this.recoilMultiplierProp.get(props));
   }
 
+  public applyConfig(config: Partial<VomitModuleConfig>, props?: PropertyMap): void {
+    if (config.enabled !== undefined) this.enabled = config.enabled;
+    if (config.energyPerGlob !== undefined) this.energyPerGlobProp.set(config.energyPerGlob, props);
+    if (config.maxBallEnergy !== undefined) this.maxBallEnergyProp.set(config.maxBallEnergy, props);
+    if (config.maxBallRadius !== undefined) this.maxBallRadiusProp.set(config.maxBallRadius, props);
+    if (config.maxLaunchEnergy !== undefined) this.maxLaunchEnergyProp.set(config.maxLaunchEnergy, props);
+    if (config.minRemainingEnergyFloor !== undefined) {
+      this.minRemainingEnergyFloorProp.set(config.minRemainingEnergyFloor, props);
+    }
+    if (config.launchSpeed !== undefined) this.launchSpeedProp.set(config.launchSpeed, props);
+    if (config.launchVerticalSpeed !== undefined) this.launchVerticalSpeedProp.set(config.launchVerticalSpeed, props);
+    if (config.cooldownSeconds !== undefined) this.cooldownSecondsProp.set(config.cooldownSeconds, props);
+    if (config.recoilMultiplier !== undefined) this.recoilMultiplierProp.set(config.recoilMultiplier, props);
+    if (config.globColor !== undefined) this.globColor = config.globColor;
+    if (config.globBumpiness !== undefined) this.globBumpiness = config.globBumpiness;
+    if (config.consumableTag !== undefined) this.consumableTag = config.consumableTag;
+    if (config.consumeRateWatts !== undefined) this.consumeRateWatts = config.consumeRateWatts;
+  }
+
   public toConfig(props?: PropertyMap): VomitModuleConfig {
     return {
       enabled: this.enabled,

@@ -276,6 +276,15 @@ export class PlayerDeltaBuilder {
       if (l.includes("max power out")) return "energyPool.maxPowerOutput";
       if (l.includes("muscle") || l.includes("metabolic eff")) return "energyPool.muscleEfficiency";
       if (l.includes("edge assist") || l.includes("hang radius")) return "wallEdgeAssistModule.hangDistance";
+      if (l.includes("min / base barf ball energy")) return "vomitModule.energyPerGlob";
+      if (l.includes("max barf ball energy")) return "vomitModule.maxBallEnergy";
+      if (l.includes("max barf ball radius")) return "vomitModule.maxBallRadius";
+      if (l.includes("max launch velocity energy")) return "vomitModule.maxLaunchEnergy";
+      if (l.includes("min remaining energy floor")) return "vomitModule.minRemainingEnergyFloor";
+      if (l.includes("recoil multiplier")) return "vomitModule.recoilMultiplier";
+      if (l.includes("cooldown (s)") && isChar && (owner as Character).vomitModule && !(owner as Character).slamModule) {
+        return "vomitModule.cooldownSeconds";
+      }
       if (l.includes("mass")) return "mass";
       if (l.includes("strength")) return "strength";
       if (l.includes("collider radius")) return "colliderRadius";
@@ -428,6 +437,22 @@ export class PlayerDeltaBuilder {
       "Edge Assist Radius (u)": "wallEdgeAssistModule.hangDistance",
       "rollMovementModule.rollConsumesEnergy": "rollMovementModule.consumesEnergy",
       "rollMovementModule.rollAllowPartialPower": "rollMovementModule.allowPartialPower",
+      vomitEnergyPerGlob: "vomitModule.energyPerGlob",
+      "Min / Base Barf Ball Energy (J)": "vomitModule.energyPerGlob",
+      vomitMaxBallEnergy: "vomitModule.maxBallEnergy",
+      "Max Barf Ball Energy Cap (J)": "vomitModule.maxBallEnergy",
+      vomitMaxBallRadius: "vomitModule.maxBallRadius",
+      "Max Barf Ball Radius (u)": "vomitModule.maxBallRadius",
+      vomitMaxLaunchEnergy: "vomitModule.maxLaunchEnergy",
+      "Max Launch Velocity Energy Cap (J)": "vomitModule.maxLaunchEnergy",
+      vomitMinRemainingEnergyFloor: "vomitModule.minRemainingEnergyFloor",
+      "Min Remaining Energy Floor (J)": "vomitModule.minRemainingEnergyFloor",
+      vomitLaunchSpeed: "vomitModule.launchSpeed",
+      vomitLaunchVerticalSpeed: "vomitModule.launchVerticalSpeed",
+      vomitCooldownSeconds: "vomitModule.cooldownSeconds",
+      "Cooldown (s)": "vomitModule.cooldownSeconds",
+      vomitRecoilMultiplier: "vomitModule.recoilMultiplier",
+      "Recoil Multiplier (×)": "vomitModule.recoilMultiplier",
     };
 
     if (aliasMap[norm]) {

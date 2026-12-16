@@ -1180,7 +1180,12 @@ export class EntityModuleLifecycle {
       case "vomit":
         if (destChar) {
           if (srcChar?.vomitModule) {
-            destChar.vomitModule = new VomitModule(srcChar.vomitModule.toConfig(srcChar.properties));
+            const cfg = srcChar.vomitModule.toConfig(srcChar.properties);
+            if (destChar.vomitModule) {
+              destChar.vomitModule.applyConfig(cfg, destChar.properties);
+            } else {
+              destChar.vomitModule = new VomitModule(cfg);
+            }
           } else {
             destChar.vomitModule = null;
           }
@@ -1190,7 +1195,11 @@ export class EntityModuleLifecycle {
       case "zeroEnergyDeath":
         if (destChar) {
           if (srcChar?.zeroEnergyDeathModule) {
-            destChar.zeroEnergyDeathModule = new ZeroEnergyDeathModule(srcChar.zeroEnergyDeathModule.toConfig());
+            if (destChar.zeroEnergyDeathModule) {
+              destChar.zeroEnergyDeathModule.enabled = srcChar.zeroEnergyDeathModule.enabled;
+            } else {
+              destChar.zeroEnergyDeathModule = new ZeroEnergyDeathModule(srcChar.zeroEnergyDeathModule.toConfig());
+            }
           } else {
             destChar.zeroEnergyDeathModule = null;
           }

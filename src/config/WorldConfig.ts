@@ -1741,26 +1741,85 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
   if (config.hasEnergyGrowth === false) {
     char.energyGrowthModule = null;
   } else if (config.energyGrowthModule || config.hasEnergyGrowth === true) {
-    char.energyGrowthModule = new EnergyGrowthModule(
-      config.energyGrowthModule ? { ...config.energyGrowthModule, baseValues: undefined } : { enabled: true }
-    );
-    if (char.energyPool && config.energyPool?.currentEnergy === undefined) {
-      const startFrac = char.energyGrowthModule.getStartingEnergyFraction();
-      const maxE = char.energyPool.getMaxEnergy(char.properties);
-      char.energyPool.setCurrentEnergy(startFrac * maxE, char.properties);
+    if (!char.energyGrowthModule) {
+      char.energyGrowthModule = new EnergyGrowthModule(
+        config.energyGrowthModule ? { ...config.energyGrowthModule, baseValues: undefined } : { enabled: true }
+      );
+      if (char.energyPool && config.energyPool?.currentEnergy === undefined) {
+        const startFrac = char.energyGrowthModule.getStartingEnergyFraction();
+        const maxE = char.energyPool.getMaxEnergy(char.properties);
+        char.energyPool.setCurrentEnergy(startFrac * maxE, char.properties);
+      }
+    } else if (config.energyGrowthModule) {
+      const eg = char.energyGrowthModule;
+      const cfg = config.energyGrowthModule;
+      if (cfg.enabled !== undefined) eg.enabled = cfg.enabled;
+      if (cfg.minScaleMultiplier !== undefined) {
+        eg.minScaleMultiplier = Math.max(0.05, cfg.minScaleMultiplier);
+      }
+      if (cfg.maxScaleMultiplier !== undefined) {
+        eg.maxScaleMultiplier = Math.max(eg.minScaleMultiplier + 0.05, cfg.maxScaleMultiplier);
+      }
+      if (cfg.startingScaleMultiplier !== undefined) {
+        eg.startingScaleMultiplier = Math.max(
+          eg.minScaleMultiplier,
+          Math.min(eg.maxScaleMultiplier, cfg.startingScaleMultiplier)
+        );
+      }
+      if (cfg.scaleMass !== undefined) eg.scaleMass = cfg.scaleMass;
+      if (cfg.scaleCollider !== undefined) eg.scaleCollider = cfg.scaleCollider;
+      if (cfg.scaleSprite !== undefined) eg.scaleSprite = cfg.scaleSprite;
+      if (cfg.autoScaleReachWithCollider !== undefined) {
+        eg.autoScaleReachWithCollider = cfg.autoScaleReachWithCollider;
+      }
+      if (Array.isArray(cfg.scaledProperties)) {
+        eg.scaledProperties = cfg.scaledProperties
+          .filter((r) => r && (r.propertyKey || r.key) && (r.propertyKey || r.key) !== "strength")
+          .map((r) => {
+            const k = (r.propertyKey || r.key)!;
+            const cm = r.curveMode ?? r.curve ?? "cross_section";
+            return {
+              propertyKey: k,
+              key: k,
+              enabled: r.enabled !== false,
+              curveMode: cm,
+              curve: cm,
+              rateMultiplier: Number.isFinite(r.rateMultiplier) ? Number(r.rateMultiplier) : 1.0,
+              customExponent: r.customExponent ?? 0.67,
+            };
+          });
+      }
+      if (config.hasEnergyGrowth === true) {
+        eg.baseValues = {};
+        eg.lastAppliedValues = {};
+        eg.hasInitializedStartingEnergy = false;
+        if (char.energyPool && config.energyPool?.currentEnergy === undefined) {
+          const startFrac = eg.getStartingEnergyFraction();
+          const maxE = char.energyPool.getMaxEnergy(char.properties);
+          char.energyPool.setCurrentEnergy(startFrac * maxE, char.properties);
+        }
+      }
     }
   }
 
   if (config.hasVomit === false) {
     char.vomitModule = null;
   } else if (config.vomitModule || config.hasVomit === true) {
-    char.vomitModule = new VomitModule(config.vomitModule ?? { enabled: true });
+    if (!char.vomitModule) {
+      char.vomitModule = new VomitModule(config.vomitModule ?? { enabled: true });
+    } else if (config.vomitModule) {
+      char.vomitModule.applyConfig(config.vomitModule, char.properties);
+    }
   }
 
   if (config.hasZeroEnergyDeath === false) {
     char.zeroEnergyDeathModule = null;
   } else if (config.zeroEnergyDeathModule || config.hasZeroEnergyDeath === true) {
-    char.zeroEnergyDeathModule = new ZeroEnergyDeathModule(config.zeroEnergyDeathModule ?? { enabled: true });
+    if (!char.zeroEnergyDeathModule) {
+      char.zeroEnergyDeathModule = new ZeroEnergyDeathModule(config.zeroEnergyDeathModule ?? { enabled: true });
+    } else if (config.zeroEnergyDeathModule?.enabled !== undefined) {
+      char.zeroEnergyDeathModule.enabled = config.zeroEnergyDeathModule.enabled;
+    }
   }
 
   if (config.hasFlight === false) {
