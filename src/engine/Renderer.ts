@@ -1328,11 +1328,24 @@ export class Renderer {
             cursorAimMode === "cursor"
           );
           if (cursor.mouseStickVisual) {
-            const circleCenterX = cChar.position.x * ppu;
-            const circleCenterY = cChar.position.y * ppu;
+            const effPos = this.getEffectiveObjectPosition(cChar, arena, visibleCharacters);
+            const useBigger = this.viewSettings.verticalVisuals === "bigger" || this.viewSettings.verticalVisuals === "both";
+            const hoverScale = useHover ? this.viewSettings.visualAltitudeScale : 0;
+            const vx = cChar.visualOffset ? cChar.visualOffset.x : 0;
+            const vy = cChar.visualOffset ? cChar.visualOffset.y : 0;
+            const circleCenterX = (effPos.x - vx) * ppu;
+            const circleCenterY = (effPos.y - vy - effPos.z * hoverScale) * ppu;
+            const altitudeScale = useBigger ? Renderer.getAltitudeScale(effPos.z, arena.wallHeight) : 1.0;
+            const effectiveSpriteRadius =
+              cChar.energyGrowthModule && cChar.energyGrowthModule.enabled
+                ? cChar.energyGrowthModule.scaleSprite
+                  ? (cChar.visualSpriteRadius ?? cChar.colliderRadius)
+                  : (cChar.energyGrowthModule.baseValues["colliderRadius"] ?? cChar.colliderRadius)
+                : cChar.colliderRadius;
+            const spriteRadiusPx = (effectiveSpriteRadius || 0.44) * ppu * altitudeScale;
             const ringRadiusPx = Math.max(
-              (cChar.colliderRadius || 0.44) * ppu + 16,
-              cursor.mouseStickVisual.ringRadiusWorld * ppu
+              spriteRadiusPx + 16,
+              cursor.mouseStickVisual.ringRadiusWorld * ppu * altitudeScale
             );
             const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
             const aimColor = isCancelZone ? "#ef4444" : "#f59e0b";
