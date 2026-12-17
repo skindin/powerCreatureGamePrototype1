@@ -11506,7 +11506,11 @@
                 "id": "block-melee",
                 "name": "Melee Combat",
                 "enabled": true,
-                "inheritFromPrefabId": "prefab_player"
+                "inheritFromPrefabId": "prefab_player",
+                "overriddenFields": [
+                  "holdToRepeat"
+                ],
+                "holdToRepeat": true
               },
               {
                 "type": "facing",
@@ -11883,7 +11887,11 @@
                 "id": "block-melee-gp",
                 "name": "Melee Combat",
                 "enabled": true,
-                "inheritFromPrefabId": "prefab_player"
+                "inheritFromPrefabId": "prefab_player",
+                "overriddenFields": [
+                  "holdToRepeat"
+                ],
+                "holdToRepeat": true
               },
               {
                 "type": "facing",
@@ -14024,7 +14032,11 @@
               "id": "block-melee",
               "name": "Melee Combat",
               "enabled": true,
-              "inheritFromPrefabId": "prefab_player"
+              "inheritFromPrefabId": "prefab_player",
+              "overriddenFields": [
+                "holdToRepeat"
+              ],
+              "holdToRepeat": true
             },
             {
               "type": "facing",
@@ -14401,7 +14413,11 @@
               "id": "block-melee-gp",
               "name": "Melee Combat",
               "enabled": true,
-              "inheritFromPrefabId": "prefab_player"
+              "inheritFromPrefabId": "prefab_player",
+              "overriddenFields": [
+                "holdToRepeat"
+              ],
+              "holdToRepeat": true
             },
             {
               "type": "facing",

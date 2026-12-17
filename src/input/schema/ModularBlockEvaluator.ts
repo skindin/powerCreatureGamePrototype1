@@ -1839,12 +1839,19 @@ export class ModularBlockEvaluator {
       !isGunThrowOverrideHeldPreEval &&
       (isTkObjectControlNow || isFireWeaponDownPreEval)
     );
+    const meleeHoldSlotPreEval =
+      meleeBlockForMode?.holdToRepeat && meleeBlockForMode.punch
+        ? { ...meleeBlockForMode.punch, requireCleanPress: false }
+        : meleeBlockForMode?.punch;
     const isMeleePreEval = Boolean(
       meleeBlockForMode &&
       !isLaserAiming &&
       !isLaserFiring &&
       !isVomitAiming &&
-      isSlotActive(meleeBlockForMode.punch, "down", false, meleeBlockForMode.id, "check")
+      (meleeBlockForMode.holdToRepeat
+        ? (!isSlotStageLocked(meleeBlockForMode.punch, true) &&
+          isSlotActive(meleeHoldSlotPreEval, "hold", false, meleeBlockForMode.id, "check"))
+        : isSlotActive(meleeBlockForMode.punch, "down", false, meleeBlockForMode.id, "check"))
     );
     const isTelepunchPreEval = Boolean(
       telepunchBlockForMode &&
@@ -3707,10 +3714,17 @@ export class ModularBlockEvaluator {
             b.punch.code === slamReleasedInAirPunchCode &&
             isSlotStageSatisfied(b.punch)
           );
-          if (releasedSharedSlamInAir || isSlotActive(b.punch, "down", true, b.id, "melee.punch")) {
+          const holdRepeat = Boolean(b.holdToRepeat);
+          const holdSlot = holdRepeat && b.punch ? { ...b.punch, requireCleanPress: false } : b.punch;
+          const isMeleeTriggered = releasedSharedSlamInAir || (
+            holdRepeat
+              ? (!isSlotStageLocked(b.punch, true) && isSlotActive(holdSlot, "hold", false, b.id, "melee.punch"))
+              : isSlotActive(b.punch, "down", true, b.id, "melee.punch")
+          );
+          if (isMeleeTriggered) {
             isMeleeRequested = true;
             if (!releasedSharedSlamInAir) {
-              claimSlot(b.punch, b.id, "melee.punch", true);
+              claimSlot(holdRepeat ? holdSlot : b.punch, b.id, "melee.punch", true);
             }
           }
           break;

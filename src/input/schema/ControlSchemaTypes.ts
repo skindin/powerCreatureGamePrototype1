@@ -458,6 +458,7 @@ export interface MeleeControlBlock extends ControlBlockBase {
   type: "melee";
   punch?: BlockInputSlot;
   punchInMovementDirection?: boolean; // When true, strikes in the character's latest movement direction instead of toward cursor
+  holdToRepeat?: boolean; // When true, holding the melee button automatically repeats attacks as soon as the cooldown finishes (default false)
   aimInputModeOverride?: ControllerAimModeOverride;
   cursorPresetId?: string;
   rawVectorPresetId?: string;

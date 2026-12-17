@@ -2916,6 +2916,7 @@ export class ControlsInspector {
         const b = block as MeleeControlBlock;
         b.punch = b.punch || { code: "KeyF" };
         const punchInMoveDir = Boolean(b.punchInMovementDirection);
+        const holdToRepeat = Boolean(b.holdToRepeat);
         return `
           <div style="display: flex; flex-direction: column; gap: 10px;">
             <div style="display: flex; gap: 16px; align-items: start; flex-wrap: wrap;">
@@ -2931,6 +2932,10 @@ export class ControlsInspector {
             <label style="display: flex; align-items: center; gap: 6px; font-size: 0.72rem; color: #cbd5e1; cursor: pointer;">
               <input type="checkbox" class="melee-punch-in-move-dir" data-block-id="${b.id}" ${punchInMoveDir ? "checked" : ""} />
               <span>Punch in latest movement direction (instead of cursor)</span>
+            </label>
+            <label style="display: flex; align-items: center; gap: 6px; font-size: 0.72rem; color: #cbd5e1; cursor: pointer;">
+              <input type="checkbox" class="melee-hold-to-repeat" data-block-id="${b.id}" ${holdToRepeat ? "checked" : ""} />
+              <span>Hold button to auto-repeat melee as soon as cooldown finishes</span>
             </label>
             ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Punch Aim Mode")}
           </div>
@@ -5998,6 +6003,19 @@ export class ControlsInspector {
             blk.punchInMovementDirection = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
+          }
+        });
+      });
+
+      // Melee Hold-to-Repeat Toggle
+      root.querySelectorAll(".melee-hold-to-repeat").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const blk = blocks.find((b) => b.id === bId) as MeleeControlBlock | undefined;
+          if (blk) {
+            blk.holdToRepeat = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });

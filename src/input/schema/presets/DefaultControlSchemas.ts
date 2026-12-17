@@ -1152,6 +1152,7 @@ export const SpeedBallControlBlocks: ControlBlock[] = [
       stageLabel: "Punch",
     },
     punchInMovementDirection: false,
+    holdToRepeat: true,
   },
   {
     type: "vomit",
@@ -1311,6 +1312,7 @@ export const SpeedBallGamepadControlBlocks: ControlBlock[] = [
     enabled: true,
     punch: { code: "GamepadB", requireCleanPress: true },
     punchInMovementDirection: true,
+    holdToRepeat: true,
   },
   {
     type: "vomit",
