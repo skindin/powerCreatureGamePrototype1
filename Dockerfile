@@ -14,11 +14,11 @@ ENV PORT=3000
 
 COPY package*.json ./
 RUN npm install --omit=dev
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/server/dist ./server/dist
 COPY server.js ./
 COPY server ./server
 COPY data ./data
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/server/dist ./server/dist
 COPY --from=builder /app/src/config ./src/config
 
 EXPOSE 3000
