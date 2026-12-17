@@ -247,13 +247,21 @@ export class ControlsInspector {
             blk.elevationControlTrigger = { code: "MouseRight", requireCleanPress: false };
           }
         } else if (blk.type === "itemInteraction") {
-          if (blk.pickupAndConsume === undefined) {
-            blk.pickupAndConsume = { code: "KeyE", requireCleanPress: true };
-          } else if (blk.pickupAndConsume.requireCleanPress === undefined) {
-            blk.pickupAndConsume.requireCleanPress = true;
+          if ((!blk.consume || !blk.consume.code) && blk.pickupAndConsume?.code) {
+            blk.consume = { ...blk.pickupAndConsume, requireCleanPress: false, mode: blk.consumeMode || "toggle" };
           }
+          delete blk.pickupAndConsume;
           if (blk.pickupAndConsumeWhenEmpty === undefined) {
             blk.pickupAndConsumeWhenEmpty = true;
+          }
+          if (blk.consumeHoldContinue === undefined) {
+            blk.consumeHoldContinue = true;
+          }
+          if (blk.consumeHoldThresholdMs === undefined) {
+            blk.consumeHoldThresholdMs = 220;
+          }
+          if (blk.consumeChainPickupOnHold === undefined) {
+            blk.consumeChainPickupOnHold = true;
           }
         } else if (blk.type === "flight") {
           if (!blk.mode) blk.mode = "wasd";
@@ -291,13 +299,21 @@ export class ControlsInspector {
             blk.elevationControlTrigger = { code: "GamepadLT", requireCleanPress: false };
           }
         } else if (blk.type === "itemInteraction") {
-          if (blk.pickupAndConsume === undefined) {
-            blk.pickupAndConsume = { code: "GamepadRB", requireCleanPress: true };
-          } else if (blk.pickupAndConsume.requireCleanPress === undefined) {
-            blk.pickupAndConsume.requireCleanPress = true;
+          if ((!blk.consume || !blk.consume.code) && blk.pickupAndConsume?.code) {
+            blk.consume = { ...blk.pickupAndConsume, requireCleanPress: false, mode: blk.consumeMode || "toggle" };
           }
+          delete blk.pickupAndConsume;
           if (blk.pickupAndConsumeWhenEmpty === undefined) {
             blk.pickupAndConsumeWhenEmpty = true;
+          }
+          if (blk.consumeHoldContinue === undefined) {
+            blk.consumeHoldContinue = true;
+          }
+          if (blk.consumeHoldThresholdMs === undefined) {
+            blk.consumeHoldThresholdMs = 220;
+          }
+          if (blk.consumeChainPickupOnHold === undefined) {
+            blk.consumeChainPickupOnHold = true;
           }
         } else if (blk.type === "flight") {
           if (!blk.mode) blk.mode = "analogStick";
@@ -3456,17 +3472,26 @@ export class ControlsInspector {
       case "itemInteraction": {
         const b = block as ItemInteractionControlBlock;
         const isGp = this.activeTab === "gamepad";
-        b.pickup = b.pickup || { code: "MouseLeft" };
-        b.drop = b.drop || { code: "KeyQ" };
-        b.swap = b.swap || { code: "KeyF" };
-        b.consume = b.consume || { code: "KeyE" };
+        b.pickup = b.pickup || { code: isGp ? "GamepadX" : "MouseLeft" };
+        b.drop = b.drop || { code: isGp ? "GamepadY" : "KeyQ" };
+        b.swap = b.swap || { code: isGp ? "GamepadB" : "KeyF" };
+        if ((!b.consume || !b.consume.code) && b.pickupAndConsume?.code) {
+          b.consume = { ...b.pickupAndConsume, requireCleanPress: false, mode: b.consumeMode || "toggle" };
+        }
+        delete b.pickupAndConsume;
+        b.consume = b.consume || { code: isGp ? "GamepadRB" : "KeyE" };
         b.consumeMode = b.consumeMode || (b.consume as any)?.mode || "toggle";
+        b.consumeHoldContinue = b.consumeHoldContinue ?? true;
+        b.consumeHoldThresholdMs = Math.max(40, Math.min(1500, Number(b.consumeHoldThresholdMs ?? 220) || 220));
+        b.consumeChainPickupOnHold = b.consumeChainPickupOnHold ?? true;
         b.swapRequiresHolding = Boolean(b.swapRequiresHolding);
         b.triggerPickupWhenEmptyHanded = b.triggerPickupWhenEmptyHanded ?? true;
-        if (b.pickupAndConsume === undefined) {
-          b.pickupAndConsume = { code: isGp ? "GamepadRB" : "KeyE", requireCleanPress: true };
-        }
         b.pickupAndConsumeWhenEmpty = b.pickupAndConsumeWhenEmpty ?? true;
+
+        const effectiveConsumeUiMode =
+          b.consumeMode === "hold"
+            ? "hold"
+            : (b.consumeHoldContinue === false ? "toggle" : "tapToggleHold");
 
         return `
           <div style="display: flex; flex-direction: column; gap: 10px;">
@@ -3481,26 +3506,62 @@ export class ControlsInspector {
                 ${this.renderInputSlot(b.id, "swap", b.swap, "Swap Ground/Held Item")}
               </div>
               <div>
-                ${this.renderInputSlot(b.id, "consume", b.consume, "Consume / Bite Item")}
-                <div style="margin-top: 4px; display: flex; align-items: center; gap: 6px;">
+                ${this.renderInputSlot(b.id, "consume", b.consume, "Eat / Consume Item")}
+                <div style="margin-top: 4px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                   <span style="font-size: 0.62rem; color: #94a3b8;">Mode:</span>
                   <select class="block-consume-mode dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;">
-                    <option value="toggle" ${b.consumeMode !== "hold" ? "selected" : ""}>Toggle (Press once)</option>
-                    <option value="hold" ${b.consumeMode === "hold" ? "selected" : ""}>Hold to Eat</option>
+                    <option value="tapToggleHold" ${effectiveConsumeUiMode === "tapToggleHold" ? "selected" : ""}>Tap Toggle + Hold</option>
+                    <option value="toggle" ${effectiveConsumeUiMode === "toggle" ? "selected" : ""}>Pure Toggle</option>
+                    <option value="hold" ${effectiveConsumeUiMode === "hold" ? "selected" : ""}>Pure Hold</option>
                   </select>
                 </div>
               </div>
               <div>
                 ${this.renderInputSlot(b.id, "fireWeapon", b.fireWeapon, "Fire Weapon / Shoot Gun")}
               </div>
+              <div>
+                ${this.renderInputSlot(b.id, "additionalPickup", b.additionalPickup, "Additional Empty-Handed Pickup (Optional)")}
+              </div>
             </div>
             
-            <!-- Prebuilt Options -->
-            <div style="display: flex; flex-wrap: wrap; gap: 16px; padding-top: 8px; border-top: 1px dashed rgba(148,163,184,0.2); font-size: 0.68rem; color: #94a3b8;">
-              <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
-                <input type="checkbox" class="block-item-consume-toggle" data-block-id="${b.id}" ${b.consumeMode !== "hold" ? "checked" : ""} />
-                <span>Toggle Eat / Primary Ability (press once to start eating until done or dropped)</span>
-              </label>
+            <!-- Eat / Consume Behavior Settings -->
+            <div style="display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(148,163,184,0.18); border-radius: 5px; font-size: 0.68rem; color: #cbd5e1;">
+              <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+                <span style="font-size: 0.64rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #38bdf8;">Eat / Consume Behavior</span>
+                ${effectiveConsumeUiMode === "tapToggleHold" ? `
+                  <label style="display: flex; align-items: center; gap: 6px; font-size: 0.66rem; color: #94a3b8;">
+                    <span>Tap vs. Hold Threshold (ms):</span>
+                    <input type="number" class="block-item-consume-hold-ms" data-block-id="${b.id}" value="${b.consumeHoldThresholdMs}" min="40" max="1500" step="10" style="width: 64px; font-size: 0.68rem; padding: 2px 5px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;" />
+                  </label>
+                ` : ""}
+              </div>
+              <div style="font-size: 0.60rem; color: #64748b; line-height: 1.35;">
+                ${effectiveConsumeUiMode === "tapToggleHold"
+            ? "Quick tap (< threshold) toggles eating on or off. Starting a hold never stops eating; holding past the threshold continues eating and stops when released."
+            : effectiveConsumeUiMode === "toggle"
+              ? "Pure Toggle: press to start or stop eating; holding or releasing never interrupts eating."
+              : "Pure Hold: eats only while holding the Eat button and stops immediately on release."}
+              </div>
+              <div style="display: flex; flex-wrap: wrap; gap: 12px 18px; color: #94a3b8;">
+                <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
+                  <input type="checkbox" class="block-item-pickup-and-consume" data-block-id="${b.id}" ${b.pickupAndConsumeWhenEmpty ? "checked" : ""} />
+                  <span>Allow Eat press to pick up &amp; eat in-reach food when empty-handed</span>
+                </label>
+                <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
+                  <input type="checkbox" class="block-item-pickup-and-consume-swap" data-block-id="${b.id}" ${b.pickupAndConsumeSwapNonFood ? "checked" : ""} />
+                  <span>Allow Eat press to swap &amp; drop held non-food item for in-reach food</span>
+                </label>
+                ${effectiveConsumeUiMode !== "toggle" ? `
+                  <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
+                    <input type="checkbox" class="block-item-consume-chain-hold" data-block-id="${b.id}" ${b.consumeChainPickupOnHold ? "checked" : ""} />
+                    <span>While holding Eat, pick up &amp; eat the next selected food automatically</span>
+                  </label>
+                ` : ""}
+              </div>
+            </div>
+
+            <!-- Swap Options -->
+            <div style="display: flex; flex-wrap: wrap; gap: 16px; padding-top: 4px; border-top: 1px dashed rgba(148,163,184,0.2); font-size: 0.68rem; color: #94a3b8;">
               <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
                 <input type="checkbox" class="block-item-swap-requires-holding" data-block-id="${b.id}" ${b.swapRequiresHolding ? "checked" : ""} />
                 <span>Swap requires already holding an item (strict swap)</span>
@@ -3509,37 +3570,6 @@ export class ControlsInspector {
                 <input type="checkbox" class="block-item-trigger-pickup-empty" data-block-id="${b.id}" ${b.triggerPickupWhenEmptyHanded ? "checked" : ""} />
                 <span>Swap button triggers pickup when empty-handed</span>
               </label>
-              <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
-                <input type="checkbox" class="block-item-pickup-and-consume" data-block-id="${b.id}" ${b.pickupAndConsumeWhenEmpty ? "checked" : ""} />
-                <span>Immediately pick up & start eating in-reach consumable on press (requires empty hand)</span>
-              </label>
-              <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
-                <input type="checkbox" class="block-item-pickup-and-consume-swap" data-block-id="${b.id}" ${b.pickupAndConsumeSwapNonFood ? "checked" : ""} />
-                <span>Swap & drop non-food held item when picking up & eating food</span>
-              </label>
-            </div>
-
-            <!-- Extra Pickup & Auto-Eat Slots -->
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start;">
-              <div>
-                ${this.renderInputSlot(
-          b.id,
-          "pickupAndConsume",
-          b.pickupAndConsume,
-          b.pickupAndConsumeSwapNonFood ? "Pick Up & Eat Consumable (Empty or Non-Food)" : "Pick Up & Eat Consumable (Empty-Handed)"
-        )}
-                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
-                  ${b.pickupAndConsumeSwapNonFood
-            ? "With food in reach (empty-handed or holding a non-food item), pressing this grabs/swaps for the food and immediately starts eating."
-            : "When empty-handed with a consumable in reach, pressing this grabs it and immediately starts eating."}
-                </div>
-              </div>
-              <div>
-                ${this.renderInputSlot(b.id, "additionalPickup", b.additionalPickup, "Additional Empty-Handed Pickup Button (Optional)")}
-                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
-                  Extra dedicated button to pick up when empty-handed.
-                </div>
-              </div>
             </div>
             ${this.renderControllerAimSettings(
               b.id,
@@ -5226,12 +5256,14 @@ export class ControlsInspector {
               pickup: { code: "GamepadX", requireCleanPress: true },
               drop: { code: "GamepadY", requireCleanPress: true },
               swap: { code: "GamepadB", requireCleanPress: true },
-              consume: { code: "GamepadLB", requireCleanPress: false, mode: "toggle" },
+              consume: { code: "GamepadRB", requireCleanPress: false, mode: "toggle" },
               consumeMode: "toggle",
+              consumeHoldContinue: true,
+              consumeHoldThresholdMs: 220,
+              consumeChainPickupOnHold: true,
               fireWeapon: { code: "GamepadRT", requireCleanPress: false },
               swapRequiresHolding: false,
               triggerPickupWhenEmptyHanded: true,
-              pickupAndConsume: { code: "GamepadRB", requireCleanPress: true },
               pickupAndConsumeWhenEmpty: true,
             } : {
               type: "itemInteraction",
@@ -5243,10 +5275,12 @@ export class ControlsInspector {
               swap: { code: "KeyF" },
               consume: { code: "KeyE", mode: "toggle" },
               consumeMode: "toggle",
+              consumeHoldContinue: true,
+              consumeHoldThresholdMs: 220,
+              consumeChainPickupOnHold: true,
               fireWeapon: { code: "MouseRight", requireCleanPress: false },
               swapRequiresHolding: false,
               triggerPickupWhenEmptyHanded: true,
-              pickupAndConsume: { code: "KeyE", requireCleanPress: true },
               pickupAndConsumeWhenEmpty: true,
             });
           } else if (type === "throw") {
@@ -6685,36 +6719,56 @@ export class ControlsInspector {
         });
       });
 
-      // Item consume mode dropdown
+      // Item consume mode dropdown (Tap Toggle + Hold / Pure Toggle / Pure Hold)
       root.querySelectorAll(".block-consume-mode").forEach((sel) => {
         sel.addEventListener("change", (e) => {
           const bId = (sel as HTMLElement).dataset.blockId;
           const block = blocks.find((b) => b.id === bId) as ItemInteractionControlBlock;
           if (block) {
-            block.consumeMode = (e.target as HTMLSelectElement).value as any;
+            const val = (e.target as HTMLSelectElement).value;
+            if (val === "hold") {
+              block.consumeMode = "hold";
+              block.consumeHoldContinue = true;
+            } else if (val === "toggle") {
+              block.consumeMode = "toggle";
+              block.consumeHoldContinue = false;
+            } else {
+              block.consumeMode = "toggle";
+              block.consumeHoldContinue = true;
+            }
             if (block.consume) {
               (block.consume as any).mode = block.consumeMode;
             }
-            const chk = root.querySelector(`.block-item-consume-toggle[data-block-id="${bId}"]`) as HTMLInputElement | null;
-            if (chk) chk.checked = block.consumeMode !== "hold";
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Item consume Tap vs Hold threshold (ms)
+      root.querySelectorAll(".block-item-consume-hold-ms").forEach((inp) => {
+        inp.addEventListener("change", (e) => {
+          const bId = (inp as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as ItemInteractionControlBlock;
+          if (block) {
+            const raw = Number((e.target as HTMLInputElement).value);
+            const clamped = Math.max(40, Math.min(1500, Number.isFinite(raw) ? Math.round(raw) : 220));
+            block.consumeHoldThresholdMs = clamped;
+            (e.target as HTMLInputElement).value = String(clamped);
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }
         });
       });
 
-      // Item consume toggle checkbox
-      root.querySelectorAll(".block-item-consume-toggle").forEach((chk) => {
+      // Item consume chain pickup while holding checkbox
+      root.querySelectorAll(".block-item-consume-chain-hold").forEach((chk) => {
         chk.addEventListener("change", (e) => {
           const bId = (chk as HTMLElement).dataset.blockId;
           const block = blocks.find((b) => b.id === bId) as ItemInteractionControlBlock;
           if (block) {
-            block.consumeMode = (e.target as HTMLInputElement).checked ? "toggle" : "hold";
-            if (block.consume) {
-              (block.consume as any).mode = block.consumeMode;
-            }
-            const sel = root.querySelector(`.block-consume-mode[data-block-id="${bId}"]`) as HTMLSelectElement | null;
-            if (sel) sel.value = block.consumeMode;
+            block.consumeChainPickupOnHold = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

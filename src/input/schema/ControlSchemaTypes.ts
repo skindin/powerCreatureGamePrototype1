@@ -241,27 +241,27 @@ export type BindingCondition =
 
 export type RawInputSource =
   | {
-      type: "button";
-      device: "keyboard" | "mouse" | "gamepad";
-      code: string;
-      chordModifiers?: string[];
-      additionalCodes?: string[];
-    }
+    type: "button";
+    device: "keyboard" | "mouse" | "gamepad";
+    code: string;
+    chordModifiers?: string[];
+    additionalCodes?: string[];
+  }
   | {
-      type: "1d_scalar";
-      source: "mouseDeltaY" | "mouseDeltaX" | "mouseWheel" | "gamepadTriggerR" | "gamepadTriggerL";
-    }
+    type: "1d_scalar";
+    source: "mouseDeltaY" | "mouseDeltaX" | "mouseWheel" | "gamepadTriggerR" | "gamepadTriggerL";
+  }
   | {
-      type: "2d_vector";
-      source: "mouseWorldPos" | "mouseScreenPos" | "gamepadLeftStick" | "gamepadRightStick";
-    }
+    type: "2d_vector";
+    source: "mouseWorldPos" | "mouseScreenPos" | "gamepadLeftStick" | "gamepadRightStick";
+  }
   | {
-      type: "composite_4key";
-      upKey: string;
-      downKey: string;
-      leftKey: string;
-      rightKey: string;
-    };
+    type: "composite_4key";
+    upKey: string;
+    downKey: string;
+    leftKey: string;
+    rightKey: string;
+  };
 
 export interface ButtonProcessorConfig {
   type: "button";
@@ -584,14 +584,18 @@ export interface ItemInteractionControlBlock extends ControlBlockBase {
   consume?: BlockInputSlot & {
     mode?: "hold" | "toggle";
   };
-  consumeMode?: "hold" | "toggle";           // "toggle" by default: press once to eat until done or toggled off; "hold" requires holding button
+  consumeMode?: "hold" | "toggle";           // "toggle" by default (Tap toggles on/off; Hold continues & stops on release when consumeHoldContinue !== false); "hold" is pure hold-to-eat
+  consumeHoldContinue?: boolean;             // Default true (in toggle mode): holding >= consumeHoldThresholdMs continues eating and stops on release; quick tap toggles on/off
+  consumeHoldThresholdMs?: number;           // Default 220 (ms): press duration >= threshold counts as a hold; shorter counts as a quick tap
+  consumeChainPickupOnHold?: boolean;        // Default true: while holding the eat button to eat, automatically pick up & eat the next selected food
   fireWeapon?: BlockInputSlot;               // Button/Trigger to fire held weapon / gun
   swapRequiresHolding?: boolean;             // Default false
   triggerPickupWhenEmptyHanded?: boolean;    // Default false: if swap or secondary is pressed when empty-handed, triggers pickup
   additionalPickup?: BlockInputSlot;         // Optional extra button that triggers pickup when emptyhanded
-  pickupAndConsume?: BlockInputSlot;         // Button to immediately pick up an in-reach consumable and start eating it when empty-handed (Default: KeyE)
-  pickupAndConsumeWhenEmpty?: boolean;       // Default true: allow pickupAndConsume button to grab + eat consumables when empty-handed
-  pickupAndConsumeSwapNonFood?: boolean;     // Default false: if holding a non-food item when pressing pickupAndConsume with food in reach, swap/drop the non-food item and eat the food
+  /** @deprecated Merged into `consume`. Kept optional for backward compatibility with older saved schemas. */
+  pickupAndConsume?: BlockInputSlot;
+  pickupAndConsumeWhenEmpty?: boolean;       // Default true: allow Eat button to grab + eat in-reach consumables when empty-handed
+  pickupAndConsumeSwapNonFood?: boolean;     // Default false: if holding a non-food item when pressing/holding Eat with food in reach, swap/drop the non-food item and eat the food
   aimInputModeOverride?: ControllerAimModeOverride;
   cursorPresetId?: string;
   rawVectorPresetId?: string;
@@ -893,7 +897,7 @@ export function collectActiveBlockSlots(block: ControlBlock): Array<{ slotName: 
     vomit: vomitSlots,
     laser: ["aimTrigger", "fireTrigger"],
     throw: throwSlots,
-    itemInteraction: ["pickup", "drop", "swap", "consume", "fireWeapon", "additionalPickup", "pickupAndConsume"],
+    itemInteraction: ["pickup", "drop", "swap", "consume", "fireWeapon", "additionalPickup"],
     cursor: ["modeToggleTrigger", "activationTrigger", "recenterTrigger"],
   };
   const keys = slotKeysByType[block.type] || [];
@@ -1152,7 +1156,7 @@ export interface ControlExecutionContext {
   character: Character;
   arena?: Arena;
   dt: number;
-  
+
   // Real-time states
   isGrounded: boolean;
   isClimbing: boolean;
@@ -1163,12 +1167,12 @@ export interface ControlExecutionContext {
   stagedAction: string | null;
   stagedActions?: Record<string, string>;
   getStage?: (group?: string) => string;
-  
+
   // Aim positions
   mouseAimPos: Vector2D;
   reticleAimPos: Vector2D;
   facingAngle: number;
-  
+
   // Query helpers
   isKeyDown: (code: string) => boolean;
   isMouseButtonDown: (button: number) => boolean;

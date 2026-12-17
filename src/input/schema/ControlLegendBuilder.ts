@@ -668,12 +668,10 @@ export function buildDynamicControlLegend(
         const swapLabel = b.triggerPickupWhenEmptyHanded && !isSlotSet(b.pickup) ? "Pick Up / Swap" : "Swap";
         pushSlot(b, "swap", b.swap, swapLabel);
         if (char.consumeModule?.enabled) {
-          pushSlot(b, "consume", b.consume, "Eat");
+          const consumeSlot = b.consume?.code ? b.consume : b.pickupAndConsume;
+          pushSlot(b, "consume", consumeSlot, "Eat");
         }
         pushSlot(b, "fireWeapon", b.fireWeapon, "Shoot");
-        if (char.consumeModule?.enabled && b.pickupAndConsumeWhenEmpty !== false) {
-          pushSlot(b, "pickupAndConsume", b.pickupAndConsume, "Grab & Eat");
-        }
         pushSlot(b, "additionalPickup", b.additionalPickup, "Pick Up");
         break;
       }

@@ -305,7 +305,11 @@ export class ExperimentalMouseStickMode {
           block.triggerPickupWhenEmptyHanded = true;
           block.drop = { code: "KeyQ", requireCleanPress: true };
           block.consume = { code: "KeyE", requireCleanPress: false, mode: "toggle" };
-          block.pickupAndConsume = { code: "KeyE", requireCleanPress: true };
+          block.consumeMode = "toggle";
+          block.consumeHoldContinue = true;
+          block.consumeHoldThresholdMs = 220;
+          block.consumeChainPickupOnHold = true;
+          delete block.pickupAndConsume;
           block.pickupAndConsumeWhenEmpty = true;
           block.fireWeapon = { code: "KeyW", requireCleanPress: false, inputMode: "direct" };
           break;

@@ -198,8 +198,8 @@ export class ModularBlockEvaluator {
     const explicitCentralIndices = new Set<number>(
       Array.isArray(scrollerBlkForStages?.stages)
         ? scrollerBlkForStages!.stages
-            .filter((d) => d && typeof d.index === "number" && Number.isFinite(d.index))
-            .map((d) => Math.max(1, Math.trunc(d.index)))
+          .filter((d) => d && typeof d.index === "number" && Number.isFinite(d.index))
+          .map((d) => Math.max(1, Math.trunc(d.index)))
         : []
     );
     const useCentralizedStages = hasExplicitStageDefinitions(blocks);
@@ -5332,9 +5332,27 @@ export class ModularBlockEvaluator {
 
         case "itemInteraction": {
           const b = block as ItemInteractionControlBlock;
+          const effectiveConsumeSlotPre: BlockInputSlot | undefined =
+            b.consume?.code ? b.consume : b.pickupAndConsume;
+          const consumeCodePre = effectiveConsumeSlotPre?.code ?? null;
+          const allowPickupWhenEmptyPre = b.pickupAndConsumeWhenEmpty !== false;
+          const targetInReachPre = execCtx.targetInReach;
+          const isTargetEdibleForCharPre = Boolean(
+            targetInReachPre &&
+            char.consumeModule &&
+            char.consumeModule.enabled &&
+            (char.consumeModule.canConsume(targetInReachPre) ||
+              (targetInReachPre.consumableModule && targetInReachPre.consumableModule.enabled))
+          );
 
-          // Pickup
-          if (!slotConflictsWithActiveLaser(b.pickup) && !slotConflictsWithActiveVomit(b.pickup) && isSlotActive(b.pickup, "down", true, b.id, "pickup.grab")) {
+          // Pickup (if bound to the same button as Eat and empty-hand grab-to-eat is enabled on an edible target, defer to Eat below)
+          const pickupDeferredToConsume = Boolean(
+            allowPickupWhenEmptyPre &&
+            isTargetEdibleForCharPre &&
+            consumeCodePre &&
+            b.pickup?.code === consumeCodePre
+          );
+          if (!pickupDeferredToConsume && !slotConflictsWithActiveLaser(b.pickup) && !slotConflictsWithActiveVomit(b.pickup) && isSlotActive(b.pickup, "down", true, b.id, "pickup.grab")) {
             if (!execCtx.isHoldingItem && !char.grappledTarget && !char.telekineticTarget && grabTargetObjectId) {
               isGrabHeld = true;
               if (b.pickup?.code) {
@@ -5347,7 +5365,13 @@ export class ModularBlockEvaluator {
           }
 
           // Additional Pickup
-          if (b.additionalPickup && !slotConflictsWithActiveLaser(b.additionalPickup) && !slotConflictsWithActiveVomit(b.additionalPickup) && isSlotActive(b.additionalPickup, "down", true, b.id, "pickup.grab")) {
+          const addPickupDeferredToConsume = Boolean(
+            allowPickupWhenEmptyPre &&
+            isTargetEdibleForCharPre &&
+            consumeCodePre &&
+            b.additionalPickup?.code === consumeCodePre
+          );
+          if (!addPickupDeferredToConsume && b.additionalPickup && !slotConflictsWithActiveLaser(b.additionalPickup) && !slotConflictsWithActiveVomit(b.additionalPickup) && isSlotActive(b.additionalPickup, "down", true, b.id, "pickup.grab")) {
             if (!execCtx.isHoldingItem && !char.grappledTarget && !char.telekineticTarget && grabTargetObjectId) {
               isGrabHeld = true;
               if (b.additionalPickup?.code) {
@@ -5357,66 +5381,6 @@ export class ModularBlockEvaluator {
               }
               claimSlot(b.additionalPickup, b.id, "pickup.grab", true);
             }
-          }
-
-          // Empty-Handed (or Swap Non-Food) Pick Up & Eat Consumable (Default: KeyE / GamepadRB)
-          const pickupAndConsumeEnabled = b.pickupAndConsumeWhenEmpty !== false;
-          const pickupAndConsumeSlot = b.pickupAndConsume !== undefined
-            ? b.pickupAndConsume
-            : (!execCtx.gamepadStates ? { code: "KeyE", requireCleanPress: true } : { code: "GamepadRB", requireCleanPress: true });
-          const isHandEmptyForEatGrab =
-            !isGrabHeld &&
-            !execCtx.isHoldingItem &&
-            !char.heldObject &&
-            !char.grappledTarget &&
-            !char.telekineticTarget;
-          const heldItemForEatGrab = char.heldObject || char.grappledTarget || char.telekineticTarget;
-          const isHoldingEdibleForEatGrab = Boolean(
-            heldItemForEatGrab &&
-            (execCtx.heldItemIsEdible ||
-              (char.consumeModule && char.consumeModule.enabled && char.consumeModule.canConsume(heldItemForEatGrab)) ||
-              (heldItemForEatGrab.consumableModule && heldItemForEatGrab.consumableModule.enabled))
-          );
-          const canSwapNonFoodForEatGrab = Boolean(
-            b.pickupAndConsumeSwapNonFood &&
-            !isHandEmptyForEatGrab &&
-            Boolean(heldItemForEatGrab) &&
-            !isHoldingEdibleForEatGrab
-          );
-          const targetInReach = execCtx.targetInReach;
-          const isTargetEdibleForChar = Boolean(
-            targetInReach &&
-            char.consumeModule &&
-            char.consumeModule.enabled &&
-            (char.consumeModule.canConsume(targetInReach) ||
-              (targetInReach.consumableModule && targetInReach.consumableModule.enabled))
-          );
-          if (
-            pickupAndConsumeEnabled &&
-            pickupAndConsumeSlot?.code &&
-            !slotConflictsWithActiveLaser(pickupAndConsumeSlot) &&
-            !slotConflictsWithActiveVomit(pickupAndConsumeSlot) &&
-            (isHandEmptyForEatGrab || canSwapNonFoodForEatGrab) &&
-            grabTargetObjectId &&
-            isTargetEdibleForChar &&
-            isSlotActive(pickupAndConsumeSlot, "down", true, b.id, "pickup.grabAndConsume")
-          ) {
-            if (canSwapNonFoodForEatGrab) {
-              isSwap = true;
-              (char as any)._isConsumeToggledOn = false;
-              (char as any)._toggledConsumeItemId = null;
-            } else {
-              isGrabHeld = true;
-            }
-            (char as any)._pendingConsumeAfterGrab = true;
-            (char as any)._pendingConsumeTargetId = getNetEntityId(targetInReach) || targetInReach!.id;
-            (char as any)._consumeHoldPressStartTime = now;
-            (char as any)._consumeTempHoldActive = false;
-            (char as any)._consumeHoldCode = pickupAndConsumeSlot.code;
-            (char as any)._pickupPressCode = pickupAndConsumeSlot.code;
-            (char as any)._throwRequiresFreshPress = true;
-            (char as any)._fireRequiresFreshPress = true;
-            claimSlot(pickupAndConsumeSlot, b.id, "pickup.grabAndConsume", true);
           }
 
           // Drop (defers to release when drop shares a button with latched gun-throw override, and never drops when canceling an active throw)
@@ -5550,7 +5514,25 @@ export class ModularBlockEvaluator {
             }
           }
 
-          // Unify held (lifting/grabbing), grappled (dragging), and telekinetic targets for consume toggle state
+          // Unified Eat / Consume & Pick-Up-To-Eat State Machine
+          // - Tap-Toggle + Hold (default):
+          //     * Quick tap (< holdThresholdMs) toggles eating ON or OFF (and grabs+eats food if empty-handed & enabled)
+          //     * Starting a hold NEVER stops eating; holding >= holdThresholdMs continues eating and stops on release
+          //     * While holding to eat, automatically picks up & eats the next selected food (when consumeChainPickupOnHold !== false)
+          // - Pure Toggle (consumeMode !== "hold" && consumeHoldContinue === false):
+          //     * Pressing toggles eating ON/OFF; releasing never stops eating
+          // - Pure Hold (consumeMode === "hold"):
+          //     * Eats strictly while holding Eat; stops immediately on release
+          const effectiveConsumeSlot = effectiveConsumeSlotPre;
+          const consumeCode = consumeCodePre;
+          const isToggleMode = b.consumeMode !== "hold" && (b.consume as any)?.mode !== "hold";
+          const holdContinueEnabled = b.consumeHoldContinue !== false;
+          const holdThresholdMs = Math.max(40, Math.min(1500, Number(b.consumeHoldThresholdMs ?? 220) || 220));
+          const allowPickupWhenEmpty = allowPickupWhenEmptyPre;
+          const allowSwapNonFood = Boolean(b.pickupAndConsumeSwapNonFood);
+          const allowChainPickupOnHold = b.consumeChainPickupOnHold !== false;
+
+          // Unify held (lifting/grabbing), grappled (dragging), and telekinetic targets for consume state
           const activeConsumableTarget = char.heldObject || char.grappledTarget || char.telekineticTarget;
           const currentHeldItemId = activeConsumableTarget?.id ?? null;
           if ((char as any)._isConsumeToggledOn) {
@@ -5568,112 +5550,243 @@ export class ModularBlockEvaluator {
             }
           }
 
-          // Consume / Eat / Primary Item Ability (Default: "toggle" mode; can be configured to "hold")
-          const isToggleMode = b.consumeMode !== "hold" && (b.consume as any)?.mode !== "hold";
+          // If the player explicitly dropped, swapped (via swap key), or threw an item, abort active eat-hold session
+          // so releasing/holding Eat won't immediately re-grab the discarded item.
+          if (isDrop || isSwap || isThrow) {
+            (char as any)._consumePressDownTime = null;
+            (char as any)._consumePressStartedWhileEating = false;
+            (char as any)._consumePressPromotedToHold = false;
+            (char as any)._consumeHoldSessionActive = false;
+            (char as any)._consumePressTriggeredGrab = false;
+            (char as any)._pendingConsumeAfterGrab = false;
+            (char as any)._pendingConsumeTargetId = null;
+            (char as any)._consumePendingGrabSentAt = 0;
+          }
+
           const canConsumeHeld = Boolean(
             (execCtx.isHoldingItem || Boolean(char.grappledTarget) || Boolean(char.telekineticTarget)) &&
             (execCtx.heldItemIsEdible ||
               execCtx.heldItemHasPrimaryAbility ||
               (activeConsumableTarget && char.hasPrimaryItemAbility?.()))
           );
+          const isHandEmptyForEatGrab =
+            !isGrabHeld &&
+            !execCtx.isHoldingItem &&
+            !char.heldObject &&
+            !char.grappledTarget &&
+            !char.telekineticTarget;
+          const isHoldingEdibleForEatGrab = Boolean(
+            activeConsumableTarget &&
+            (execCtx.heldItemIsEdible ||
+              (char.consumeModule && char.consumeModule.enabled && char.consumeModule.canConsume(activeConsumableTarget)) ||
+              (activeConsumableTarget.consumableModule && activeConsumableTarget.consumableModule.enabled))
+          );
+          const canSwapNonFoodForEatGrab = Boolean(
+            allowSwapNonFood &&
+            !isHandEmptyForEatGrab &&
+            Boolean(activeConsumableTarget) &&
+            !isHoldingEdibleForEatGrab &&
+            !isDrop &&
+            !isSwap &&
+            !isThrow
+          );
+          const targetInReach = targetInReachPre;
+          const isTargetEdibleForChar = isTargetEdibleForCharPre;
+
+          const isConsumePhysDown = isButtonCodePhysicallyDown(consumeCode);
+          const consumeGatesDown =
+            !effectiveConsumeSlot?.gateButtons?.length ||
+            effectiveConsumeSlot.gateButtons.every((g) => tokens.isDown(g));
+          const isConsumeActive = Boolean(
+            consumeCode &&
+            isConsumePhysDown &&
+            consumeGatesDown &&
+            isSlotStageSatisfied(effectiveConsumeSlot) &&
+            !isSlotStageLocked(effectiveConsumeSlot) &&
+            !slotConflictsWithActiveLaser(effectiveConsumeSlot) &&
+            !slotConflictsWithActiveVomit(effectiveConsumeSlot)
+          );
+
+          const prevConsumeKey = `_prevConsumeActive_${b.id}`;
+          const wasConsumeActive = Boolean((char as any)[prevConsumeKey]);
+          (char as any)[prevConsumeKey] = isConsumeActive;
+
+          const isConsumeTokenBlockedByOther = Boolean(
+            consumeCode &&
+            tokens.isConsumed(consumeCode) &&
+            !tokens.isClaimedBy(consumeCode, b.id)
+          );
+          const isConsumeJustPressed = isConsumeActive && !wasConsumeActive && !isConsumeTokenBlockedByOther;
+          const isConsumeJustReleased = !isConsumeActive && wasConsumeActive;
+
+          const triggerEatGrab = (isHoldChain: boolean): boolean => {
+            if (!grabTargetObjectId || !isTargetEdibleForChar || !targetInReach) return false;
+            const canEmptyGrab = isHandEmptyForEatGrab && (isHoldChain ? allowChainPickupOnHold : allowPickupWhenEmpty);
+            const canSwapGrab = canSwapNonFoodForEatGrab;
+            if (!canEmptyGrab && !canSwapGrab) return false;
+
+            const targetNetId = getNetEntityId(targetInReach) || targetInReach.id;
+            const pendingSentAt = Number((char as any)._consumePendingGrabSentAt ?? 0);
+            if (
+              (char as any)._pendingConsumeAfterGrab &&
+              (char as any)._pendingConsumeTargetId === targetNetId &&
+              now - pendingSentAt < 200
+            ) {
+              return false;
+            }
+
+            if (canSwapGrab) {
+              isSwap = true;
+              (char as any)._isConsumeToggledOn = false;
+              (char as any)._toggledConsumeItemId = null;
+            } else {
+              isGrabHeld = true;
+            }
+            (char as any)._pendingConsumeAfterGrab = true;
+            (char as any)._pendingConsumeTargetId = targetNetId;
+            (char as any)._consumePendingGrabSentAt = now;
+            (char as any)._consumePressTriggeredGrab = true;
+            if (consumeCode) {
+              (char as any)._pickupPressCode = consumeCode;
+              (char as any)._throwRequiresFreshPress = true;
+              (char as any)._fireRequiresFreshPress = true;
+              tokens.consume(consumeCode, b.id, "consume.grabAndEat");
+            }
+            return true;
+          };
 
           if (isToggleMode) {
-            const CONSUME_HOLD_THRESHOLD_MS = 220;
-            const consumeCode = b.consume?.code;
-            const isConsumePhysDown = isButtonCodePhysicallyDown(consumeCode);
-            const gatesDown = !b.consume?.gateButtons?.length || b.consume.gateButtons.every((g) => tokens.isDown(g));
-            const isConsumeActive = isConsumePhysDown && gatesDown && isSlotStageSatisfied(b.consume) && !isSlotStageLocked(b.consume) && !slotConflictsWithActiveLaser(b.consume) && !slotConflictsWithActiveVomit(b.consume);
-
-            const prevKey = `_prevConsumeActive_${b.id}`;
-            const wasConsumeActive = Boolean((char as any)[prevKey]);
-            (char as any)[prevKey] = isConsumeActive;
-
-            // Clear stale temporary-hold tracking if eating stopped externally (finished, dropped, thrown, barfed, etc.)
-            if (!(char as any)._isConsumeToggledOn && !(char as any)._pendingConsumeAfterGrab) {
-              (char as any)._consumeHoldPressStartTime = null;
-              (char as any)._consumeTempHoldActive = false;
-              (char as any)._consumeHoldCode = null;
-            }
-
-            // Leading-edge press: strictly true ONLY on the exact frame the button transitions from not-pressed to pressed!
-            const isConsumeJustPressed = isConsumeActive && !wasConsumeActive;
-
+            // 1. Leading edge (Button Pressed Down)
             if (isConsumeJustPressed) {
-              let consumedAction = false;
-              if ((char as any)._isConsumeToggledOn) {
-                // Pressing again while toggle-eating toggles eating OFF
-                (char as any)._isConsumeToggledOn = false;
-                (char as any)._toggledConsumeItemId = null;
-                (char as any)._consumeHoldPressStartTime = null;
-                (char as any)._consumeTempHoldActive = false;
-                (char as any)._consumeHoldCode = null;
-                consumedAction = true;
+              const alreadyEating = Boolean((char as any)._isConsumeToggledOn && canConsumeHeld && currentHeldItemId);
+              (char as any)._consumePressDownTime = now;
+              (char as any)._consumePressStartedWhileEating = alreadyEating;
+              (char as any)._consumePressPromotedToHold = false;
+              (char as any)._consumePressTriggeredGrab = false;
+
+              if (alreadyEating) {
+                if (!holdContinueEnabled) {
+                  // Pure Toggle Mode: pressing again immediately toggles OFF
+                  (char as any)._isConsumeToggledOn = false;
+                  (char as any)._toggledConsumeItemId = null;
+                  (char as any)._consumePressDownTime = null;
+                  (char as any)._consumePressStartedWhileEating = false;
+                }
+                // Hybrid Tap-Toggle + Hold Mode: starting a hold NEVER stops eating.
+                // Releasing before holdThresholdMs toggles OFF; holding >= holdThresholdMs continues eating and stops on release.
+                if (consumeCode) {
+                  tokens.consume(consumeCode, b.id, "consume.toggle");
+                }
               } else if (canConsumeHeld && currentHeldItemId) {
-                // Pressing while holding an edible/primary ability item starts eating
-                // (stays toggled on a quick tap, or temporarily switches to hold-to-eat if held past threshold)
+                // Holding an edible item and not eating yet: start eating immediately
                 (char as any)._isConsumeToggledOn = true;
                 (char as any)._toggledConsumeItemId = currentHeldItemId;
-                (char as any)._consumeHoldPressStartTime = now;
-                (char as any)._consumeTempHoldActive = false;
-                (char as any)._consumeHoldCode = consumeCode ?? null;
-                consumedAction = true;
-              }
-              // Only consume the press token if consume toggled or hand wasn't empty;
-              // if hand is empty with no food in reach yet, keep the token clean so holding E picks up food on contact!
-              if (consumeCode && (consumedAction || !isHandEmptyForEatGrab)) {
-                tokens.consume(consumeCode, b.id, "consume.toggle");
+                if (consumeCode) {
+                  tokens.consume(consumeCode, b.id, "consume.toggle");
+                }
+              } else {
+                // Empty-handed or holding non-food: attempt immediate grab & eat if enabled
+                triggerEatGrab(false);
               }
             }
 
-            // Temporary hold-to-eat detection while in toggle mode:
-            // Holding the eat button past CONSUME_HOLD_THRESHOLD_MS switches this eat session to hold mode,
-            // stopping automatically on release and returning cleanly to toggle mode for the next press.
-            const holdStart = (char as any)._consumeHoldPressStartTime as number | null | undefined;
-            if ((char as any)._isConsumeToggledOn && typeof holdStart === "number") {
-              const holdCode = ((char as any)._consumeHoldCode as string | null | undefined) || consumeCode;
-              const isHoldBtnDown = holdCode === consumeCode
-                ? isConsumeActive
-                : isButtonCodePhysicallyDown(holdCode);
-              if (isHoldBtnDown) {
-                if (now - holdStart >= CONSUME_HOLD_THRESHOLD_MS) {
-                  (char as any)._consumeTempHoldActive = true;
+            // 2. While Button Held Down
+            if (isConsumeActive && typeof (char as any)._consumePressDownTime === "number") {
+              const heldDuration = now - ((char as any)._consumePressDownTime as number);
+              if (holdContinueEnabled && heldDuration >= holdThresholdMs) {
+                (char as any)._consumePressPromotedToHold = true;
+                (char as any)._consumeHoldSessionActive = true;
+                if (canConsumeHeld && currentHeldItemId && !(char as any)._isConsumeToggledOn && !isDrop && !isSwap && !isThrow) {
+                  (char as any)._isConsumeToggledOn = true;
+                  (char as any)._toggledConsumeItemId = currentHeldItemId;
                 }
-              } else {
-                if ((char as any)._consumeTempHoldActive) {
+                if (consumeCode) {
+                  tokens.consume(consumeCode, b.id, "consume.hold");
+                }
+              }
+
+              // Seamless chain pickup of the next selected food ONLY while actively holding to eat
+              if (
+                holdContinueEnabled &&
+                allowChainPickupOnHold &&
+                (char as any)._consumeHoldSessionActive &&
+                (isHandEmptyForEatGrab || canSwapNonFoodForEatGrab)
+              ) {
+                triggerEatGrab(true);
+              }
+            }
+
+            // 3. Button Released (or interrupted by stage/laser/vomit)
+            if (!isConsumeActive) {
+              const hadPress = typeof (char as any)._consumePressDownTime === "number" || isConsumeJustReleased;
+              if (hadPress) {
+                const wasPromotedToHold = Boolean((char as any)._consumePressPromotedToHold);
+                const startedWhileEating = Boolean((char as any)._consumePressStartedWhileEating);
+
+                if (holdContinueEnabled && wasPromotedToHold) {
+                  // Held past threshold and now released: stop eating cleanly
+                  (char as any)._isConsumeToggledOn = false;
+                  (char as any)._toggledConsumeItemId = null;
+                  (char as any)._pendingConsumeAfterGrab = false;
+                  (char as any)._pendingConsumeTargetId = null;
+                } else if (holdContinueEnabled && startedWhileEating && !wasPromotedToHold) {
+                  // Quick tap while already eating: toggle eating OFF
                   (char as any)._isConsumeToggledOn = false;
                   (char as any)._toggledConsumeItemId = null;
                 }
-                (char as any)._consumeHoldPressStartTime = null;
-                (char as any)._consumeTempHoldActive = false;
-                (char as any)._consumeHoldCode = null;
+                // Otherwise: quick tap when not eating (or grab+eat quick tap) leaves _isConsumeToggledOn = true!
               }
+              (char as any)._consumePressDownTime = null;
+              (char as any)._consumePressStartedWhileEating = false;
+              (char as any)._consumePressPromotedToHold = false;
+              (char as any)._consumeHoldSessionActive = false;
+              (char as any)._consumePressTriggeredGrab = false;
             }
 
+            // 4. Emit isUsingItem while eating is active for the current held item
             if ((char as any)._isConsumeToggledOn) {
               if (currentHeldItemId && currentHeldItemId === (char as any)._toggledConsumeItemId && canConsumeHeld && !isDrop && !isSwap && !isThrow) {
                 isUsingItem = true;
               } else {
                 (char as any)._isConsumeToggledOn = false;
                 (char as any)._toggledConsumeItemId = null;
-                (char as any)._consumeHoldPressStartTime = null;
-                (char as any)._consumeTempHoldActive = false;
-                (char as any)._consumeHoldCode = null;
               }
             }
           } else {
-            // Traditional hold mode: active while holding the button, OR if auto-started by pickupAndConsume
-            if (canConsumeHeld && !slotConflictsWithActiveLaser(b.consume) && !slotConflictsWithActiveVomit(b.consume) && isSlotActive(b.consume, "hold", false, b.id, "consume.bite")) {
-              isUsingItem = true;
-              (char as any)._isConsumeToggledOn = false;
-              (char as any)._toggledConsumeItemId = null;
-              claimSlot(b.consume, b.id, "consume.bite", false);
-            } else if ((char as any)._isConsumeToggledOn) {
-              if (currentHeldItemId && currentHeldItemId === (char as any)._toggledConsumeItemId && canConsumeHeld && !isDrop && !isSwap && !isThrow) {
+            // Pure Hold Mode: eats strictly while holding Eat; stops immediately on release.
+            if (isConsumeJustPressed) {
+              (char as any)._consumePressDownTime = now;
+              (char as any)._consumePressPromotedToHold = true;
+              (char as any)._consumeHoldSessionActive = true;
+              (char as any)._consumePressTriggeredGrab = false;
+              if (isHandEmptyForEatGrab || canSwapNonFoodForEatGrab) {
+                triggerEatGrab(false);
+              }
+            }
+
+            if (isConsumeActive && !isConsumeTokenBlockedByOther) {
+              (char as any)._consumeHoldSessionActive = true;
+              if (canConsumeHeld && currentHeldItemId && !isDrop && !isSwap && !isThrow) {
                 isUsingItem = true;
-              } else {
                 (char as any)._isConsumeToggledOn = false;
                 (char as any)._toggledConsumeItemId = null;
+                claimSlot(effectiveConsumeSlot, b.id, "consume.bite", false);
+              } else if (
+                allowChainPickupOnHold &&
+                (isHandEmptyForEatGrab || canSwapNonFoodForEatGrab)
+              ) {
+                triggerEatGrab(true);
               }
+            } else {
+              (char as any)._isConsumeToggledOn = false;
+              (char as any)._toggledConsumeItemId = null;
+              (char as any)._pendingConsumeAfterGrab = false;
+              (char as any)._pendingConsumeTargetId = null;
+              (char as any)._consumePressDownTime = null;
+              (char as any)._consumePressStartedWhileEating = false;
+              (char as any)._consumePressPromotedToHold = false;
+              (char as any)._consumeHoldSessionActive = false;
+              (char as any)._consumePressTriggeredGrab = false;
             }
           }
 

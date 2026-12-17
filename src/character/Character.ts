@@ -1374,6 +1374,12 @@ export class Character extends GameObject {
     (this as any)._pendingConsumeTargetId = null;
     (this as any)._isConsumeToggledOn = false;
     (this as any)._toggledConsumeItemId = null;
+    (this as any)._consumePressDownTime = null;
+    (this as any)._consumePressStartedWhileEating = false;
+    (this as any)._consumePressPromotedToHold = false;
+    (this as any)._consumeHoldSessionActive = false;
+    (this as any)._consumePressTriggeredGrab = false;
+    (this as any)._consumePendingGrabSentAt = 0;
   }
 
   /**
