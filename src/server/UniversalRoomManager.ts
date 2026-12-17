@@ -149,6 +149,13 @@ export class UniversalRoomManager {
           console.log(`🌐 [UniversalRoom] Loaded persistent world config (v${config.version}) from ${p}`);
           this.currentWorldConfig = config;
           this.simulation.initializeFromConfig(config);
+          if (this.simulation.characters.has("player-1")) {
+            const p1 = this.simulation.characters.get("player-1");
+            p1?.cleanupBeforeRemoval();
+            this.simulation.characters.delete("player-1");
+            this.simulation.removePlayerFromLeaderboard("player-1");
+            this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
+          }
           return;
         }
       }
@@ -161,6 +168,13 @@ export class UniversalRoomManager {
       this.simulation.initializeFromConfig(this.currentWorldConfig);
     } else {
       this.simulation.initializeDefaultScenario();
+    }
+    if (this.simulation.characters.has("player-1")) {
+      const p1 = this.simulation.characters.get("player-1");
+      p1?.cleanupBeforeRemoval();
+      this.simulation.characters.delete("player-1");
+      this.simulation.removePlayerFromLeaderboard("player-1");
+      this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
     }
   }
 
@@ -1137,27 +1151,42 @@ export class UniversalRoomManager {
 
         if (data.type === "join_room") {
           const newlySpawnedCharIds: string[] = [];
-          // If the client provided a list of local players already active on their machine
-          if (Array.isArray(data.localPlayers) && data.localPlayers.length > 0) {
-            const requestedLocalIds = new Set(data.localPlayers.map((lp: any) => lp.localPlayerId).filter(Boolean));
-            // Prune any characters that were created as temporary default but not requested by this client
+          // Only register local players that explicitly picked a creature (hasPickedCharacter === true + prefabId).
+          // Any empty list OR legacy/cached client sending an unpicked placeholder ({ localPlayerId: "keyboard" }
+          // without prefabId / hasPickedCharacter) must NOT spawn a character or enter the leaderboard until add_player.
+          const validLocalPlayers = Array.isArray(data.localPlayers)
+            ? data.localPlayers.filter(
+                (lp: any) =>
+                  Boolean(
+                    lp &&
+                    lp.localPlayerId &&
+                    lp.hasPickedCharacter === true &&
+                    typeof lp.prefabId === "string" &&
+                    lp.prefabId.length > 0
+                  )
+              )
+            : [];
+
+          if (validLocalPlayers.length > 0) {
+            const requestedLocalIds = new Set(validLocalPlayers.map((lp: any) => lp.localPlayerId));
             for (const localId of Array.from(client.characters.keys())) {
               if (!requestedLocalIds.has(localId)) {
                 this.unregisterCharacter(client, localId);
               }
             }
-            for (const lp of data.localPlayers) {
-              if (lp.localPlayerId) {
-                const isNew = !client.characters.has(lp.localPlayerId);
-                const requestedName = lp.name || (lp.localPlayerId === "keyboard" ? data.name : undefined);
-                const reg = this.registerCharacter(client, lp.localPlayerId, requestedName, lp.spawnPos, lp.prefabId);
-                reg.isDefaultPlaceholder = false;
-                if (isNew) newlySpawnedCharIds.push(reg.serverCharId);
-              }
+            for (const lp of validLocalPlayers) {
+              const isNew = !client.characters.has(lp.localPlayerId);
+              const requestedName = lp.name || (lp.localPlayerId === "keyboard" ? data.name : undefined);
+              const reg = this.registerCharacter(client, lp.localPlayerId, requestedName, lp.spawnPos, lp.prefabId);
+              reg.isDefaultPlaceholder = false;
+              if (isNew) newlySpawnedCharIds.push(reg.serverCharId);
+            }
+          } else if (client.characters.size > 0) {
+            // Re-joining without any picked character: remove any stale characters for this client
+            for (const localId of Array.from(client.characters.keys())) {
+              this.unregisterCharacter(client, localId);
             }
           }
-          // No local players yet (client is still choosing a creature): do NOT create any character.
-          // The character is only created on add_player once the player actually picks.
 
           const primary = client.characters.get("keyboard") || client.characters.values().next().value;
           const previewNumber = primary ? primary.playerNumber : this.allocatePlayerNumber();

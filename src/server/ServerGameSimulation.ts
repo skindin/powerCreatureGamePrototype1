@@ -442,7 +442,7 @@ export class ServerGameSimulation {
   public getLeaderboard(limit: number = 10): LeaderboardEntry[] {
     const entries: Array<Omit<LeaderboardEntry, "rank">> = [];
     for (const [key, ch] of this.characters.entries()) {
-      if (isDummyEntity(ch)) continue;
+      if (isDummyEntity(ch) || key === "player-1") continue;
       const pNum = ch.playerNumber || 1;
       const displayName = resolvePlayerDisplayName(ch.name, pNum, this.prefabManager);
       entries.push({

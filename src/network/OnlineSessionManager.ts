@@ -142,6 +142,8 @@ export class OnlineSessionManager {
         (this.gameLoop.playerManager.baseCharacter as any).confirmedSpawnEpoch = 0;
       }
       for (const p of this.gameLoop.playerManager.players.values()) {
+        const ch = p.character as any;
+        if (ch.isDying || ch.isAwaitingCharacterSelect || ch.isAwaitingRespawn) continue;
         this.client.localPlayers.set(p.id, {
           localPlayerId: p.id,
           serverCharId: p.id === "keyboard"
@@ -193,6 +195,8 @@ export class OnlineSessionManager {
         this.client.localPlayers.delete("keyboard");
       }
       for (const p of this.gameLoop.playerManager.players.values()) {
+        const ch = p.character as any;
+        if (ch.isDying || ch.isAwaitingCharacterSelect || ch.isAwaitingRespawn) continue;
         this.client.addPlayer(
           p.id,
           this.resolveCustomPlayerName(p.id, p.character),
@@ -816,7 +820,7 @@ export class OnlineSessionManager {
         }
       }
     }
-    if (isCustom && isReservedOrArchetypeName(info.name, prefabManager)) {
+    if (isCustom && isReservedOrArchetypeName(info.name, prefabManager) && this.client.localPlayers.size > 0) {
       this.client.renamePlayer(resolvedChosenName, "keyboard");
     }
     if (this.dom.mySlot) {

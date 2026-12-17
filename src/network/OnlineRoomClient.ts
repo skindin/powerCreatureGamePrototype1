@@ -235,7 +235,12 @@ export class OnlineRoomClient {
           type: "join_room",
           name: this.hasCustomName ? this.playerName : undefined,
           prefabId: activeLocalPlayers[0]?.prefabId,
-          localPlayers: activeLocalPlayers.map(p => ({ localPlayerId: p.localPlayerId, name: p.name, prefabId: p.prefabId })),
+          localPlayers: activeLocalPlayers.map(p => ({
+            localPlayerId: p.localPlayerId,
+            name: p.name,
+            prefabId: p.prefabId,
+            hasPickedCharacter: Boolean(p.prefabId),
+          })),
         }));
 
         this.startPingLoop();
