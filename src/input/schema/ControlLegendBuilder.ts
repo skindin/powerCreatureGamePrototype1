@@ -3,10 +3,13 @@ import {
   getStanceDisabledBlockTypes,
   getSlotStageId,
   resolveStageScrollerSettings,
+  hasExplicitStageDefinitions,
+  resolveStageDefinitions,
   getControlSchemaRevision,
   bumpControlSchemaRevision,
   subscribeControlSchemaRevision,
   type ResolvedStageScrollerSettings,
+  type StageDefinition,
   type BlockInputSlot,
   type ControlBlock,
   type ControlBlockBase,
@@ -293,6 +296,9 @@ export function buildDynamicControlLegend(
 ): ControlLegendItem[] {
   const blocks = getResolvedBlocksForCharacter(char, device);
   const disabledByStance = getStanceDisabledBlockTypes(blocks, char.locomotionMode);
+  const stageDefs = resolveStageDefinitions(blocks);
+  const useCentralizedStages = hasExplicitStageDefinitions(blocks);
+  const stageDefByIndex = new Map<number, StageDefinition>(stageDefs.map((d) => [Math.trunc(d.index), d]));
   const items: ControlLegendItem[] = [];
   const seenSignatures = new Set<string>();
 
@@ -357,16 +363,21 @@ export function buildDynamicControlLegend(
     let stageKeyIsVirtual: boolean | undefined;
     const stageId = getSlotStageId(slot);
     if (stageId) {
-      const hasStageCode = Boolean(slot!.stageCode && slot!.stageCode.trim());
       const hasStageIndex = typeof slot!.stageIndex === "number" && Number.isFinite(slot!.stageIndex);
-      const group = slot!.stageGroup && slot!.stageGroup.trim() ? slot!.stageGroup.trim() : "default";
+      const rawIdx = hasStageIndex ? Math.trunc(slot!.stageIndex!) : undefined;
+      const centralDef = rawIdx !== undefined ? stageDefByIndex.get(rawIdx) : undefined;
+      const group = (useCentralizedStages && centralDef)
+        ? "default"
+        : (slot!.stageGroup && slot!.stageGroup.trim() ? slot!.stageGroup.trim() : "default");
+      const effCode = centralDef ? centralDef.activationCode : slot!.stageCode;
+      const hasStageCode = Boolean(effCode && effCode.trim());
       stageGroup = group;
-      stageIndex = hasStageIndex ? Math.trunc(slot!.stageIndex!) : undefined;
-      stageKey = hasStageCode ? formatLegendKeyToken(slot!.stageCode!.trim()) : `#${stageIndex}`;
+      stageIndex = rawIdx;
+      stageKey = hasStageCode ? formatLegendKeyToken(effCode!.trim()) : `#${stageIndex}`;
       stageKeyIsVirtual = !hasStageCode && hasStageIndex;
       stageActive = char.getStage(group) === stageId;
-      stageMode = slot!.stageMode || "switch";
-      stageLabel = slot!.stageLabel;
+      stageMode = centralDef ? (centralDef.mode || "switch") : (slot!.stageMode || "switch");
+      stageLabel = centralDef?.label || slot!.stageLabel;
     }
     pushItem(
       block,
@@ -759,12 +770,17 @@ export function buildStageScrollPreviews(
   const scrollCycleMode = scrollerCfg.scrollCycleMode;
   if (!scrollerCfg.enabled || scrollCycleMode === "disabled") return [];
 
+  const blocks = getResolvedBlocksForCharacter(char, device);
+  const stageDefs = resolveStageDefinitions(blocks);
+  const stageDefByIndex = new Map<number, StageDefinition>(stageDefs.map((d) => [Math.trunc(d.index), d]));
   const items = buildDynamicControlLegend(char, device);
   const byGroup = new Map<string, Map<number, ControlLegendItem[]>>();
 
   for (const it of items) {
     if (typeof it.stageIndex !== "number" || !Number.isFinite(it.stageIndex)) continue;
     const idx = Math.trunc(it.stageIndex);
+    const def = stageDefByIndex.get(idx);
+    if (def && def.inScrollWheel === false) continue;
     const group = it.stageGroup && it.stageGroup.trim() ? it.stageGroup.trim() : "default";
     let groupMap = byGroup.get(group);
     if (!groupMap) {

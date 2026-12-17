@@ -751,6 +751,15 @@ export interface GrappleControlBlock extends ControlBlockBase {
   rawVectorPresetId?: string;
 }
 
+export interface StageDefinition {
+  index: number;
+  label?: string;
+  activationCode?: string | null;
+  mode?: InputSlotStageMode;
+  isDefault?: boolean;
+  inScrollWheel?: boolean;
+}
+
 export interface StageScrollerControlBlock extends ControlBlockBase {
   type: "stageScroller";
   scrollCycleMode?: "normal" | "inverted" | "disabled";
@@ -758,6 +767,7 @@ export interface StageScrollerControlBlock extends ControlBlockBase {
   hudPlacement?: "cursor" | "screen";
   hudLayout?: "carousel" | "fixed";
   hudIconOnly?: boolean;
+  stages?: StageDefinition[];
 }
 
 export type ControlBlock =
@@ -813,6 +823,155 @@ export function resolveStageScrollerSettings(
     hudLayout: kbmConfig?.stageHudLayout ?? "carousel",
     hudIconOnly: Boolean(kbmConfig?.stageHudIconOnly),
   };
+}
+
+/**
+ * Returns only the active input slots belonging to `block` given its current mode
+ * (so hidden trigger variants in Throw / Vomit modes don't hijack stage settings).
+ */
+export function collectActiveBlockSlots(block: ControlBlock): Array<{ slotName: string; slot: BlockInputSlot }> {
+  const out: Array<{ slotName: string; slot: BlockInputSlot }> = [];
+  const pushIfSlot = (slotName: string, val: unknown) => {
+    if (val && typeof val === "object" && ("code" in (val as any) || "inputMode" in (val as any) || "stageCode" in (val as any))) {
+      out.push({ slotName, slot: val as BlockInputSlot });
+    }
+  };
+  const b = block as any;
+  const throwMode = block.type === "throw" ? b.mode : undefined;
+  const throwSlots = throwMode === "aimAndFire"
+    ? ["throwStyleToggleTrigger", "aimTrigger", "fireTrigger", "cancelTrigger", "throwOverrideTrigger"]
+    : throwMode === "aimWallClear"
+      ? ["throwStyleToggleTrigger", "aimTrigger", "cancelTrigger", "throwOverrideTrigger"]
+      : (throwMode === "quickOptimal" || throwMode === "quickWallClear")
+        ? ["throwStyleToggleTrigger", "quickTrigger", "cancelTrigger", "throwOverrideTrigger"]
+        : ["throwStyleToggleTrigger", "chargeTrigger", "cancelTrigger", "throwOverrideTrigger"];
+  const vomitMode = block.type === "vomit" ? (b.mode || "depositInMouth") : undefined;
+  const vomitSlots = vomitMode === "depositInMouth"
+    ? ["depositTrigger"]
+    : vomitMode === "aimAndFire"
+      ? ["aimTrigger", "fireTrigger", "cancelTrigger"]
+      : vomitMode === "aimWallClear"
+        ? ["aimTrigger", "cancelTrigger"]
+        : (vomitMode === "quickOptimal" || vomitMode === "quickWallClear")
+          ? ["quickTrigger", "cancelTrigger"]
+          : ["chargeTrigger", "cancelTrigger"];
+  const slotKeysByType: Record<string, string[]> = {
+    walkSprint: ["forwardTrigger", "cursorSteerTrigger", "sprint", "brake", "jump"],
+    locomotion: ["forwardTrigger", "cursorSteerTrigger", "sprint", "brake", "jump"],
+    rollMovement: ["forwardTrigger", "cursorSteerTrigger", "sprint", "brake"],
+    locomotionStance: ["cycleTrigger", "walkTrigger", "rollTrigger", "flyTrigger", "shiftTrigger"],
+    jump: ["jump", "jumpTrigger", "descendTrigger", "flightToggleTrigger"],
+    flight: ["forwardTrigger", "ascendTrigger", "descendTrigger", "flightToggleTrigger", "dashTrigger", "dashCancelTrigger"],
+    telekinesis: ["objectControlTrigger", "elevationControlTrigger", "grabTrigger", "releaseTrigger", "flingTrigger"],
+    grapple: ["grabTrigger", "releaseTrigger", "shoveTrigger"],
+    melee: ["punch"],
+    telepunch: ["trigger"],
+    slam: ["slamTrigger"],
+    vomit: vomitSlots,
+    laser: ["aimTrigger", "fireTrigger"],
+    throw: throwSlots,
+    itemInteraction: ["pickup", "drop", "swap", "consume", "fireWeapon", "additionalPickup", "pickupAndConsume"],
+    cursor: ["modeToggleTrigger", "activationTrigger", "recenterTrigger"],
+  };
+  const keys = slotKeysByType[block.type] || [];
+  for (const k of keys) {
+    pushIfSlot(k, b[k]);
+  }
+  return out;
+}
+
+export function hasExplicitStageDefinitions(resolvedBlocks: ControlBlock[] | undefined): boolean {
+  if (!resolvedBlocks) return false;
+  const blk = resolvedBlocks.find(
+    (b): b is StageScrollerControlBlock => Boolean(b && b.enabled && b.type === "stageScroller")
+  );
+  return Boolean(blk && Array.isArray(blk.stages) && blk.stages.length > 0);
+}
+
+/**
+ * Resolves the centralized StageDefinition list from the Stage Scroller module when present,
+ * or synthesizes it cleanly from legacy per-slot stage settings so older schemas stay compatible.
+ */
+export function resolveStageDefinitions(resolvedBlocks: ControlBlock[] | undefined): StageDefinition[] {
+  if (!resolvedBlocks || resolvedBlocks.length === 0) return [];
+  const scroller = resolvedBlocks.find(
+    (b): b is StageScrollerControlBlock => Boolean(b && b.enabled && b.type === "stageScroller")
+  );
+  if (scroller && Array.isArray(scroller.stages) && scroller.stages.length > 0) {
+    const byIndex = new Map<number, StageDefinition>();
+    let foundDefault = false;
+    for (const raw of scroller.stages) {
+      if (!raw || typeof raw.index !== "number" || !Number.isFinite(raw.index)) continue;
+      const idx = Math.max(1, Math.trunc(raw.index));
+      const isDef = Boolean(raw.isDefault) && !foundDefault;
+      if (isDef) foundDefault = true;
+      byIndex.set(idx, {
+        index: idx,
+        label: raw.label?.trim() || undefined,
+        activationCode: raw.activationCode && raw.activationCode.trim() ? raw.activationCode.trim() : null,
+        mode: raw.mode || "switch",
+        isDefault: isDef,
+        inScrollWheel: raw.inScrollWheel !== false,
+      });
+    }
+    return Array.from(byIndex.values()).sort((a, b) => a.index - b.index);
+  }
+
+  // Legacy synthesis from active staged slots
+  const modePriority: Record<InputSlotStageMode, number> = { switch: 1, toggle: 2, oneShot: 3 };
+  const synthesized = new Map<number, StageDefinition>();
+  for (const blk of resolvedBlocks) {
+    if (!blk || !blk.enabled) continue;
+    for (const { slot } of collectActiveBlockSlots(blk)) {
+      if (!slot || slot.inputMode !== "staged") continue;
+      if (typeof slot.stageIndex !== "number" || !Number.isFinite(slot.stageIndex)) continue;
+      const idx = Math.max(1, Math.trunc(slot.stageIndex));
+      let def = synthesized.get(idx);
+      if (!def) {
+        def = {
+          index: idx,
+          label: slot.stageLabel?.trim() || undefined,
+          activationCode: slot.stageCode && slot.stageCode.trim() ? slot.stageCode.trim() : null,
+          mode: slot.stageMode || "switch",
+          isDefault: Boolean(slot.stageDefault),
+          inScrollWheel: true,
+        };
+        synthesized.set(idx, def);
+      } else {
+        if (!def.label && slot.stageLabel?.trim()) {
+          def.label = slot.stageLabel.trim();
+        }
+        if (!def.activationCode && slot.stageCode?.trim()) {
+          def.activationCode = slot.stageCode.trim();
+        }
+        const candMode: InputSlotStageMode = slot.stageMode || "switch";
+        const curMode: InputSlotStageMode = def.mode || "switch";
+        if (modePriority[candMode] >= modePriority[curMode]) {
+          def.mode = candMode;
+        }
+        if (slot.stageDefault) {
+          def.isDefault = true;
+        }
+      }
+    }
+  }
+
+  const list = Array.from(synthesized.values()).sort((a, b) => a.index - b.index);
+  let hasDefault = false;
+  for (const d of list) {
+    if (d.isDefault && !hasDefault) {
+      hasDefault = true;
+    } else {
+      d.isDefault = false;
+    }
+  }
+  if (!hasDefault && list.length > 0) {
+    const firstSwitch = list.find((d) => (d.mode || "switch") === "switch");
+    if (firstSwitch) {
+      firstSwitch.isDefault = true;
+    }
+  }
+  return list;
 }
 
 export interface KeyboardMouseConfig {

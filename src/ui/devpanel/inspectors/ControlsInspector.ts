@@ -1,45 +1,49 @@
 import { Character } from "../../../character/Character.js";
 import type { DevPanel } from "../../DevPanel.js";
-import type {
-  ControlSchema,
-  ControlRule,
-  DeviceChannel,
-  LocomotionParadigm,
-  AimingParadigm,
-  ConditionType,
-  ConditionGate,
-  StageGroup,
-  TriggerMode,
-  InputTagBinding,
-  InputTriggerBinding,
-  ActionInvocation,
-  ActionStatement,
-  NestedThreadStatement,
-  ControlBlock,
-  BlockInputSlot,
-  LocomotionControlBlock,
-  WalkSprintControlBlock,
-  RollMovementControlBlock,
-  JumpControlBlock,
-  FlightControlBlock,
-  TelekinesisControlBlock,
-  GrappleControlBlock,
-  MeleeControlBlock,
-  TelepunchControlBlock,
-  SlamControlBlock,
-  LaserControlBlock,
-  ThrowControlBlock,
-  ItemInteractionControlBlock,
-  FacingControlBlock,
-  CursorControlBlock,
-  StageScrollerControlBlock,
-  LocomotionStanceControlBlock,
-  StanceAbilityGateControlBlock,
-  StanceGateMode,
-  StanceGateTargetBlockType,
-  VomitControlBlock,
-  StickCursorPreset,
-  RawVectorPreset,
+import {
+  collectActiveBlockSlots,
+  resolveStageDefinitions,
+  type ControlSchema,
+  type ControlRule,
+  type DeviceChannel,
+  type LocomotionParadigm,
+  type AimingParadigm,
+  type ConditionType,
+  type ConditionGate,
+  type StageGroup,
+  type TriggerMode,
+  type InputTagBinding,
+  type InputTriggerBinding,
+  type ActionInvocation,
+  type ActionStatement,
+  type NestedThreadStatement,
+  type ControlBlock,
+  type BlockInputSlot,
+  type LocomotionControlBlock,
+  type WalkSprintControlBlock,
+  type RollMovementControlBlock,
+  type JumpControlBlock,
+  type FlightControlBlock,
+  type TelekinesisControlBlock,
+  type GrappleControlBlock,
+  type MeleeControlBlock,
+  type TelepunchControlBlock,
+  type SlamControlBlock,
+  type LaserControlBlock,
+  type ThrowControlBlock,
+  type ItemInteractionControlBlock,
+  type FacingControlBlock,
+  type CursorControlBlock,
+  type StageScrollerControlBlock,
+  type StageDefinition,
+  type InputSlotStageMode,
+  type LocomotionStanceControlBlock,
+  type StanceAbilityGateControlBlock,
+  type StanceGateMode,
+  type StanceGateTargetBlockType,
+  type VomitControlBlock,
+  type StickCursorPreset,
+  type RawVectorPreset,
 } from "../../../input/schema/ControlSchemaTypes.js";
 import {
   DefaultControlSchema,
@@ -88,7 +92,10 @@ export class ControlsInspector {
     gateIdx?: number;
     isMoveKey?: "upKey" | "downKey" | "leftKey" | "rightKey" | "reverseKey" | "strafeLeftKey" | "strafeRightKey";
     isStageKey?: boolean;
+    stageDefIndex?: number;
   } | null = null;
+  private static activeStageDefinitions: StageDefinition[] = [];
+  private static activeResolvedBlocks: ControlBlock[] = [];
   private static showJsonEditor: boolean = false;
   private static jsonErrorMessage: string | null = null;
   private static collapsedRuleIds: Set<string> = new Set<string>();
@@ -1841,12 +1848,6 @@ export class ControlsInspector {
       !this.listeningBlockTarget.isMoveKey &&
       !this.listeningBlockTarget.isStageKey;
 
-    const isListeningStage =
-      this.listeningBlockTarget &&
-      this.listeningBlockTarget.blockId === blockId &&
-      this.listeningBlockTarget.slotName === slotName &&
-      Boolean(this.listeningBlockTarget.isStageKey);
-
     const code = slot?.code;
     const isSet = isSlotSet(slot);
     const showInLegend = isSlotVisibleInLegend(slot);
@@ -1857,26 +1858,31 @@ export class ControlsInspector {
       : this.defaultCleanForSlot(slotName);
 
     const isStaged = slot?.inputMode === "staged";
-    const stageCode = slot?.stageCode ?? null;
     const stageIndex = typeof slot?.stageIndex === "number" && Number.isFinite(slot.stageIndex)
       ? Math.trunc(slot.stageIndex)
       : null;
-    const stageLabel = stageCode ? this.formatChannelKeyLabel(stageCode) : (stageIndex !== null ? "Optional Key" : "Set Stage Key");
-    const stageMode = slot?.stageMode || "switch";
-    const stageDefault = Boolean(slot?.stageDefault);
-    const stageGroup = slot?.stageGroup || "";
+    const stageDefs = this.activeStageDefinitions;
+    const matchedDef = stageIndex !== null ? stageDefs.find((d) => Math.trunc(d.index) === stageIndex) : undefined;
+    const hasLegacyCodeOnly = isStaged && stageIndex === null && Boolean(slot?.stageCode);
 
-    const formatKeyBadgeInner = (kCode: string | null | undefined, kLabel: string, isListening: boolean, emptyText: string) => {
-      if (isListening) return "🔴 Press...";
-      if (!kCode) return emptyText;
-      return kCode.startsWith("Gamepad") ? `🎮 ${kLabel}` : kCode.startsWith("Mouse") ? `🖱️ ${kLabel}` : `⌨️ ${kLabel}`;
+    const renderStageOptionLabel = (d: StageDefinition): string => {
+      const idx = Math.trunc(d.index);
+      const customName = d.label?.trim();
+      const autoName = customName || this.inferStageAutoName(idx);
+      const details: string[] = [];
+      if (d.activationCode) details.push(this.formatChannelKeyLabel(d.activationCode));
+      if (d.isDefault) details.push("Default");
+      else if (d.mode === "toggle") details.push("Toggle");
+      else if (d.mode === "oneShot") details.push("One-Shot");
+      const suffix = details.length > 0 ? ` (${details.join(" · ")})` : "";
+      return `#${idx}${autoName ? ` — ${autoName}` : ""}${suffix}`;
     };
 
     return `
       <div style="display: flex; flex-direction: column; gap: 3px;">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
           ${labelPrefix ? `<span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">${labelPrefix}</span>` : `<span></span>`}
-          <div style="display: inline-flex; align-items: center; border-radius: 4px; overflow: hidden; border: 1px solid rgba(148, 163, 184, 0.28); background: rgba(15, 23, 42, 0.55);" title="Direct: press button to act immediately. Staged: press stage key once to arm this mode, then press trigger button.">
+          <div style="display: inline-flex; align-items: center; border-radius: 4px; overflow: hidden; border: 1px solid rgba(148, 163, 184, 0.28); background: rgba(15, 23, 42, 0.55);" title="Direct: press button to act immediately. Staged: enable this control whenever its assigned Stage is active.">
             <button type="button" class="btn-block-slot-mode" data-block-id="${blockId}" data-slot-name="${slotName}" data-mode="direct" style="
               font-size: 0.58rem; font-weight: 700; padding: 1px 6px; border: none; cursor: pointer;
               background: ${!isStaged ? "rgba(56, 189, 248, 0.25)" : "transparent"};
@@ -1892,31 +1898,19 @@ export class ControlsInspector {
         </div>
         <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px;">
           ${isStaged ? `
-            <!-- Stage Slot # (Mouse Wheel Cycle Index) -->
-            <label style="display: inline-flex; align-items: center; gap: 3px; background: rgba(168, 85, 247, 0.14); border: 1px solid rgba(168, 85, 247, 0.45); border-radius: 4px; padding: 1px 5px;" title="Integer stage slot number for Mouse Wheel cycling (e.g. 1, 2, 3). Slots with numbers automatically loop when scrolling; leave blank for key-only.">
-              <span style="font-size: 0.64rem; font-weight: 800; color: #c084fc;">#</span>
-              <input type="number" min="1" max="99" step="1" class="block-slot-stage-index" data-block-id="${blockId}" data-slot-name="${slotName}" value="${stageIndex !== null ? stageIndex : ""}" placeholder="—" style="width: 34px; font-size: 0.68rem; font-weight: 700; background: transparent; color: #f3e8ff; border: none; outline: none; text-align: center;" />
-            </label>
-
-            <!-- Stage Key Badge -->
-            <div style="display: inline-flex; align-items: center; gap: 2px; background: rgba(168, 85, 247, 0.14); border: 1px solid rgba(168, 85, 247, 0.45); border-radius: 4px; padding: 1px 4px;">
-              <button class="btn-block-slot-stage-bind btn-secondary-action" data-block-id="${blockId}" data-slot-name="${slotName}" type="button" style="
-                font-size: 0.70rem;
-                padding: 2px 5px;
-                font-weight: 600;
-                border: none;
-                background: transparent;
-                ${isListeningStage ? "color: #ef4444; font-weight: 700; animation: pulse 1s infinite;" : (stageCode ? "color: #f3e8ff;" : "color: #c084fc; font-style: italic;")}
-              " title="Optional direct key/button that jumps straight to this mode">
-                ${formatKeyBadgeInner(stageCode, stageLabel, Boolean(isListeningStage), stageIndex !== null ? "⌨️ Optional Key" : "🎯 Stage Key...")}
-              </button>
-              ${stageCode ? `
-                <button class="btn-block-slot-stage-clear" data-block-id="${blockId}" data-slot-name="${slotName}" type="button" style="
-                  font-size: 0.62rem; color: #ef4444; background: transparent; border: none; cursor: pointer; padding: 0 2px; line-height: 1;
-                " title="Clear stage key">✕</button>
-              ` : ""}
+            <div style="display: inline-flex; align-items: center; gap: 4px; background: rgba(168, 85, 247, 0.14); border: 1px solid rgba(168, 85, 247, 0.45); border-radius: 4px; padding: 1px 5px;" title="Choose which Stage enables this control. Configure Stage activation keys, Toggle/Default rules once inside the Stages &amp; Scroller module.">
+              <span style="font-size: 0.62rem; font-weight: 700; color: #c084fc;">🎯 Stage</span>
+              <select class="block-slot-stage-select dev-select" data-block-id="${blockId}" data-slot-name="${slotName}" style="font-size: 0.68rem; font-weight: 600; background: #0f172a; color: #f3e8ff; border: 1px solid rgba(168, 85, 247, 0.35); border-radius: 3px; padding: 1px 5px; max-width: 195px;">
+                ${stageIndex === null ? `<option value="" selected disabled>${hasLegacyCodeOnly ? `Key ${this.escHtml(this.formatChannelKeyLabel(slot!.stageCode!))} (pick #)` : "Select Stage..."}</option>` : ""}
+                ${stageDefs.map((d) => `
+                  <option value="${Math.trunc(d.index)}" ${matchedDef && Math.trunc(d.index) === stageIndex ? "selected" : ""}>${this.escHtml(renderStageOptionLabel(d))}</option>
+                `).join("")}
+                ${stageIndex !== null && !matchedDef ? `<option value="${stageIndex}" selected>#${stageIndex} (Missing)</option>` : ""}
+                <option value="__new__">+ New Stage...</option>
+              </select>
+              <button type="button" class="btn-slot-scroll-to-stages" title="Jump to Stages &amp; Scroller to edit stage keys, Toggle mode, or Default" style="font-size: 0.60rem; padding: 1px 5px; background: rgba(168, 85, 247, 0.2); border: 1px solid rgba(168, 85, 247, 0.4); color: #e9d5ff; border-radius: 3px; cursor: pointer; font-weight: 600;">⚙</button>
             </div>
-            <span style="font-size: 0.72rem; font-weight: 700; color: #a855f7;" title="Then press trigger button">→</span>
+            <span style="font-size: 0.72rem; font-weight: 700; color: #a855f7;" title="When active, press trigger button">→</span>
           ` : ""}
 
           <!-- Primary Input Slot Badge -->
@@ -1998,28 +1992,104 @@ export class ControlsInspector {
           </label>
           ${this.renderLegendToggle(blockId, slotName, showInLegend, isSet, true)}
         </div>
-        ${isStaged ? `
-          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 6px; background: rgba(168, 85, 247, 0.08); border: 1px solid rgba(168, 85, 247, 0.22); border-radius: 4px;">
-            <label style="display: inline-flex; align-items: center; gap: 3px; font-size: 0.60rem; color: #cbd5e1;">
-              <span>Mode</span>
-              <select class="block-slot-stage-mode" data-block-id="${blockId}" data-slot-name="${slotName}" style="font-size: 0.60rem; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 3px; padding: 1px 4px;">
-                <option value="switch" ${stageMode === "switch" ? "selected" : ""}>Switch (Hotbar)</option>
-                <option value="toggle" ${stageMode === "toggle" ? "selected" : ""}>Toggle</option>
-                <option value="oneShot" ${stageMode === "oneShot" ? "selected" : ""}>One-Shot</option>
-              </select>
-            </label>
-            <label style="display: inline-flex; align-items: center; gap: 3px; font-size: 0.60rem; color: ${stageDefault ? "#c084fc" : "#94a3b8"}; cursor: pointer;" title="Start in this staged mode automatically on spawn">
-              <input type="checkbox" class="block-slot-stage-default" data-block-id="${blockId}" data-slot-name="${slotName}" ${stageDefault ? "checked" : ""} style="cursor: pointer; width: 11px; height: 11px; accent-color: #a855f7;" />
-              <span>Default</span>
-            </label>
-            <label style="display: inline-flex; align-items: center; gap: 3px; font-size: 0.60rem; color: #94a3b8;" title="Mutual-exclusion group name (slots in the same group switch between each other; defaults to 'default')">
-              <span>Group</span>
-              <input type="text" class="block-slot-stage-group" data-block-id="${blockId}" data-slot-name="${slotName}" value="${stageGroup.replace(/"/g, "&quot;")}" placeholder="default" style="width: 64px; font-size: 0.60rem; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 3px; padding: 1px 4px;" />
-            </label>
-          </div>
-        ` : ""}
       </div>
     `;
+  }
+
+  private static inferStageAutoName(stageIndex: number): string {
+    const names: string[] = [];
+    const slotLabel = (blkType: string, slotName: string): string => {
+      if (blkType === "throw") return "Throw";
+      if (blkType === "laser") return "Laser";
+      if (blkType === "vomit") return "Vomit";
+      if (blkType === "melee") return "Punch";
+      if (blkType === "telepunch") return "Telepunch";
+      if (blkType === "slam") return "Slam";
+      if (blkType === "grapple") return slotName === "shoveTrigger" ? "Shove" : "Grapple";
+      if (blkType === "telekinesis") return slotName === "flingTrigger" ? "TK Fling" : "Telekinesis";
+      if (blkType === "itemInteraction") {
+        if (slotName === "fireWeapon") return "Shoot";
+        if (slotName === "consume" || slotName === "pickupAndConsume") return "Eat";
+        return "Item";
+      }
+      if (blkType === "flight") return "Flight";
+      return blkType;
+    };
+    for (const blk of this.activeResolvedBlocks) {
+      if (!blk || !blk.enabled) continue;
+      for (const { slotName, slot } of collectActiveBlockSlots(blk)) {
+        if (slot?.inputMode !== "staged" || typeof slot.stageIndex !== "number") continue;
+        if (Math.trunc(slot.stageIndex) !== stageIndex) continue;
+        const lbl = slotLabel(blk.type, slotName);
+        if (!names.includes(lbl)) names.push(lbl);
+      }
+    }
+    return names.slice(0, 2).join(" / ");
+  }
+
+  private static getConnectedControlsForStage(stageIndex: number): string[] {
+    const labels: string[] = [];
+    const niceName = (blk: ControlBlock, slotName: string): string => {
+      const mod = blk.name || blk.type;
+      const friendlySlot =
+        slotName === "fireWeapon" ? "Fire Weapon"
+          : slotName === "chargeTrigger" ? "Charge/Hold"
+            : slotName === "fireTrigger" ? "Fire"
+              : slotName === "quickTrigger" ? "Quick Fire"
+                : slotName === "aimTrigger" ? "Aim"
+                  : slotName;
+      return `${mod} → ${friendlySlot}`;
+    };
+    for (const blk of this.activeResolvedBlocks) {
+      if (!blk || !blk.enabled) continue;
+      for (const { slotName, slot } of collectActiveBlockSlots(blk)) {
+        if (slot?.inputMode !== "staged" || typeof slot.stageIndex !== "number") continue;
+        if (Math.trunc(slot.stageIndex) === stageIndex) {
+          labels.push(niceName(blk, slotName));
+        }
+      }
+    }
+    return labels;
+  }
+
+  private static ensureStageScrollerWithStages(
+    rawBlocks: ControlBlock[],
+    deviceChannel: BlockDeviceChannel,
+    targetPrefabId: string | undefined
+  ): StageScrollerControlBlock {
+    const resolvedAll = ControlBlockInheritance.resolveBlocks(rawBlocks, deviceChannel, targetPrefabId);
+    let rawScroller = rawBlocks.find((b) => b.type === "stageScroller") as StageScrollerControlBlock | undefined;
+    if (!rawScroller) {
+      rawScroller = {
+        type: "stageScroller",
+        id: `block-stage-scroller-${Date.now().toString(36)}`,
+        name: "Stages & Scroller",
+        enabled: true,
+        scrollCycleMode: "normal",
+        notchesPerStage: 1,
+        hudPlacement: "screen",
+        hudLayout: "fixed",
+        hudIconOnly: true,
+        stages: [],
+      };
+      rawBlocks.push(rawScroller);
+      resolvedAll.push(rawScroller);
+    } else {
+      rawScroller.enabled = true;
+    }
+    const proxy = ControlBlockInheritance.createOverrideTrackingProxy(
+      rawScroller,
+      deviceChannel,
+      targetPrefabId,
+      (rootPrefabId, affectedPrefabIds) => this.handleParentBlockMutation(rootPrefabId, affectedPrefabIds)
+    ) as StageScrollerControlBlock;
+    if (!Array.isArray(proxy.stages) || proxy.stages.length === 0) {
+      const synthesized = resolveStageDefinitions(resolvedAll);
+      proxy.stages = synthesized.length > 0
+        ? synthesized.map((s) => ({ ...s }))
+        : [{ index: 1, label: "", activationCode: null, mode: "switch", isDefault: true, inScrollWheel: true }];
+    }
+    return proxy;
   }
 
   private static renderLegendToggle(
@@ -3929,10 +3999,81 @@ export class ControlsInspector {
         const hudPlacement = b.hudPlacement ?? "screen";
         const hudLayout = b.hudLayout ?? "fixed";
         const hudIconOnly = b.hudIconOnly ?? true;
+        const stageDefs = this.activeStageDefinitions.length > 0
+          ? this.activeStageDefinitions
+          : resolveStageDefinitions(this.activeResolvedBlocks);
+        const hasExplicitStages = Array.isArray(b.stages) && b.stages.length > 0;
         return `
-          <div style="display: flex; flex-direction: column; gap: 8px;">
-            <div style="font-size: 0.68rem; color: #94a3b8;">
-              Loops through numbered staged slots (#1, #2, ...) with the mouse wheel and displays the Stage Scroll HUD on screen.
+          <div style="display: flex; flex-direction: column; gap: 10px;">
+            <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 6px; background: rgba(168, 85, 247, 0.08); border: 1px solid rgba(168, 85, 247, 0.28);">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                <div>
+                  <div style="font-size: 0.72rem; font-weight: 700; color: #e9d5ff;">📋 Stages (Configure Activation Once)</div>
+                  <div style="font-size: 0.62rem; color: #94a3b8;">
+                    Define each stage's key, Toggle/Switch mode, Default, and Wheel here. Any control assigned to a stage enables together when that stage is active.${!hasExplicitStages && stageDefs.length > 0 ? " (Showing auto-detected stages; editing here saves centralized definitions.)" : ""}
+                  </div>
+                </div>
+                <button type="button" class="btn-stage-def-add" data-block-id="${b.id}" style="font-size: 0.68rem; font-weight: 700; padding: 4px 9px; background: rgba(168, 85, 247, 0.24); border: 1px solid rgba(168, 85, 247, 0.6); color: #f3e8ff; border-radius: 4px; cursor: pointer;">+ Add Stage</button>
+              </div>
+
+              ${stageDefs.length === 0 ? `
+                <div style="font-size: 0.66rem; color: #94a3b8; font-style: italic; padding: 8px; text-align: center; border: 1px dashed rgba(168,85,247,0.3); border-radius: 4px;">
+                  No stages defined yet. Click <strong>+ Add Stage</strong>, or switch any control slot to <strong>Staged</strong>.
+                </div>
+              ` : stageDefs.map((def) => {
+          const sIdx = Math.trunc(def.index);
+          const isListeningDef = this.listeningBlockTarget?.blockId === b.id && this.listeningBlockTarget?.stageDefIndex === sIdx;
+          const actCode = def.activationCode;
+          const actLabel = actCode ? this.formatChannelKeyLabel(actCode) : "";
+          const modeVal = def.mode || "switch";
+          const connected = this.getConnectedControlsForStage(sIdx);
+          return `
+                  <div style="display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border-radius: 5px; background: rgba(15, 23, 42, 0.85); border: 1px solid ${def.isDefault ? "rgba(192, 132, 252, 0.55)" : "rgba(148, 163, 184, 0.2)"};">
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">
+                      <span style="font-size: 0.72rem; font-weight: 800; color: #c084fc; background: rgba(168, 85, 247, 0.18); border: 1px solid rgba(168, 85, 247, 0.45); border-radius: 4px; padding: 2px 7px;">#${sIdx}</span>
+                      <input type="text" class="block-stage-def-label" data-block-id="${b.id}" data-stage-index="${sIdx}" value="${this.escHtml(def.label || "")}" placeholder="${this.escHtml(this.inferStageAutoName(sIdx) || `Stage #${sIdx} name...`)}" style="flex: 1; min-width: 110px; font-size: 0.70rem; padding: 3px 6px; background: #090d16; color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 4px;" title="Optional display name for this stage" />
+
+                      <!-- Activation Key -->
+                      <div style="display: inline-flex; align-items: center; gap: 2px; background: rgba(168, 85, 247, 0.14); border: 1px solid rgba(168, 85, 247, 0.45); border-radius: 4px; padding: 1px 4px;">
+                        <button type="button" class="btn-stage-def-key-bind" data-block-id="${b.id}" data-stage-index="${sIdx}" style="font-size: 0.68rem; padding: 2px 6px; font-weight: 600; border: none; background: transparent; cursor: pointer; ${isListeningDef ? "color: #ef4444; font-weight: 700; animation: pulse 1s infinite;" : (actCode ? "color: #f3e8ff;" : "color: #c084fc; font-style: italic;")}" title="Key/button that activates (or toggles) Stage #${sIdx}">
+                          ${isListeningDef ? "🔴 Press..." : (actCode ? (actCode.startsWith("Gamepad") ? `🎮 ${actLabel}` : actCode.startsWith("Mouse") ? `🖱️ ${actLabel}` : `⌨️ ${actLabel}`) : "🎯 Key...")}
+                        </button>
+                        ${actCode ? `
+                          <button type="button" class="btn-stage-def-key-clear" data-block-id="${b.id}" data-stage-index="${sIdx}" style="font-size: 0.60rem; color: #ef4444; background: transparent; border: none; cursor: pointer; padding: 0 2px; line-height: 1;" title="Clear stage activation key">✕</button>
+                        ` : ""}
+                      </div>
+
+                      <!-- Mode -->
+                      <select class="block-stage-def-mode dev-select" data-block-id="${b.id}" data-stage-index="${sIdx}" style="font-size: 0.66rem; background: #090d16; color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 4px; padding: 2px 5px;" title="Switch: stays active until another stage is picked. Toggle: pressing key again returns to Default stage. One-Shot: returns to Default after action release.">
+                        <option value="switch" ${modeVal === "switch" ? "selected" : ""}>Switch</option>
+                        <option value="toggle" ${modeVal === "toggle" ? "selected" : ""}>Toggle</option>
+                        <option value="oneShot" ${modeVal === "oneShot" ? "selected" : ""}>One-Shot</option>
+                      </select>
+
+                      <!-- Default -->
+                      <label style="display: inline-flex; align-items: center; gap: 3px; font-size: 0.64rem; color: ${def.isDefault ? "#c084fc" : "#94a3b8"}; cursor: pointer; user-select: none;" title="Default stage on spawn and target when Toggle/One-Shot turns off">
+                        <input type="checkbox" class="block-stage-def-default" data-block-id="${b.id}" data-stage-index="${sIdx}" ${def.isDefault ? "checked" : ""} style="cursor: pointer; accent-color: #a855f7;" />
+                        <span>Default</span>
+                      </label>
+
+                      <!-- Scroll Wheel -->
+                      <label style="display: inline-flex; align-items: center; gap: 3px; font-size: 0.64rem; color: ${def.inScrollWheel !== false ? "#38bdf8" : "#64748b"}; cursor: pointer; user-select: none;" title="Include Stage #${sIdx} in mouse wheel cycling">
+                        <input type="checkbox" class="block-stage-def-wheel" data-block-id="${b.id}" data-stage-index="${sIdx}" ${def.inScrollWheel !== false ? "checked" : ""} style="cursor: pointer; accent-color: #38bdf8;" />
+                        <span>Wheel</span>
+                      </label>
+
+                      <button type="button" class="btn-stage-def-delete" data-block-id="${b.id}" data-stage-index="${sIdx}" style="font-size: 0.64rem; color: #ef4444; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 3px; cursor: pointer; padding: 1px 5px;" title="Remove Stage #${sIdx}">✕</button>
+                    </div>
+                    <div style="font-size: 0.60rem; color: ${connected.length > 0 ? "#cbd5e1" : "#64748b"}; padding-left: 4px;">
+                      <strong>Connected:</strong> ${connected.length > 0 ? this.escHtml(connected.join(", ")) : "<em>None yet — set any control slot to Staged → #" + sIdx + "</em>"}
+                    </div>
+                  </div>
+                `;
+        }).join("")}
+            </div>
+
+            <div style="font-size: 0.66rem; color: #94a3b8;">
+              Scroll Wheel loops through stages with <strong>Wheel</strong> checked and displays the Stage Scroll HUD on screen.
             </div>
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 8px; align-items: center;">
               <label style="display: flex; flex-direction: column; gap: 3px; font-size: 0.64rem; color: #94a3b8; font-weight: 600;">
@@ -4119,6 +4260,10 @@ export class ControlsInspector {
   private static renderBlocksHtml(schema: ControlSchema): string {
     const blocks = this.getActiveBlocks(schema);
     const isGamepad = this.activeTab === "gamepad";
+    const channel: BlockDeviceChannel = isGamepad ? "gamepad" : "keyboardMouse";
+    const resolvedList = ControlBlockInheritance.resolveBlocks(blocks, channel, this.getTargetPrefabId(this.modalChar));
+    this.activeResolvedBlocks = resolvedList;
+    this.activeStageDefinitions = resolveStageDefinitions(resolvedList);
 
     return `
       <div style="display: flex; flex-direction: column; gap: 10px;">
@@ -4148,7 +4293,7 @@ export class ControlsInspector {
               <option value="vomit">+ Projectile Vomit</option>
               <option value="laser">+ Laser Beam</option>
               <option value="facing">+ Heading / Facing Angle</option>
-              <option value="stageScroller">+ Stage Scroller (Wheel Cycling & HUD)</option>
+              <option value="stageScroller">+ Stages &amp; Scroller (Stage Keys, Toggle &amp; Wheel)</option>
             </select>
           </div>
         </div>
@@ -4294,14 +4439,15 @@ export class ControlsInspector {
     slotName: string,
     gateIdx?: number,
     isMoveKey?: "upKey" | "downKey" | "leftKey" | "rightKey" | "reverseKey" | "strafeLeftKey" | "strafeRightKey",
-    isStageKey?: boolean
+    isStageKey?: boolean,
+    stageDefIndex?: number
   ): void {
     if (this.recorderCleanup) {
       this.recorderCleanup();
       this.recorderCleanup = null;
     }
 
-    this.listeningBlockTarget = { blockId, slotName, gateIdx, isMoveKey, isStageKey };
+    this.listeningBlockTarget = { blockId, slotName, gateIdx, isMoveKey, isStageKey, stageDefIndex };
     this.renderActiveView();
 
     const commitTrigger = (code: string) => {
@@ -4311,14 +4457,23 @@ export class ControlsInspector {
       const rawBlock = blocks.find((b) => b.id === blockId);
       if (!rawBlock) return;
       const deviceChannel: BlockDeviceChannel = this.activeTab === "gamepad" ? "gamepad" : "keyboardMouse";
+      const targetPrefabId = this.getTargetPrefabId(this.modalChar);
       const block = ControlBlockInheritance.createOverrideTrackingProxy(
         rawBlock,
         deviceChannel,
-        this.getTargetPrefabId(this.modalChar),
+        targetPrefabId,
         (rootPrefabId, affectedPrefabIds) => this.handleParentBlockMutation(rootPrefabId, affectedPrefabIds)
       );
 
-      if (isMoveKey && (block.type === "locomotion" || block.type === "walkSprint" || block.type === "rollMovement" || block.type === "flight")) {
+      if (stageDefIndex !== undefined && block.type === "stageScroller") {
+        const scroller = this.ensureStageScrollerWithStages(blocks, deviceChannel, targetPrefabId);
+        const list = Array.isArray(scroller.stages) ? scroller.stages.map((d) => ({ ...d })) : [];
+        const entry = list.find((d) => Math.trunc(d.index) === Math.trunc(stageDefIndex));
+        if (entry) {
+          entry.activationCode = code;
+          scroller.stages = list;
+        }
+      } else if (isMoveKey && (block.type === "locomotion" || block.type === "walkSprint" || block.type === "rollMovement" || block.type === "flight")) {
         const loco = block as WalkSprintControlBlock | RollMovementControlBlock | FlightControlBlock;
         if (isMoveKey === "reverseKey" || isMoveKey === "strafeLeftKey" || isMoveKey === "strafeRightKey") {
           (loco as any)[isMoveKey] = code;
@@ -5371,16 +5526,21 @@ export class ControlsInspector {
               rawVectorPresets: DEFAULT_RAW_VECTOR_PRESETS.map((p) => ({ ...p })),
             });
           } else if (type === "stageScroller") {
+            const resolvedAll = ControlBlockInheritance.resolveBlocks(rawBlocks, deviceChannel, targetPrefabId);
+            const synthesized = resolveStageDefinitions(resolvedAll);
             rawBlocks.push({
               type: "stageScroller",
               id: newId,
-              name: "Stage Scroller",
+              name: "Stages & Scroller",
               enabled: true,
               scrollCycleMode: "normal",
               notchesPerStage: 1,
               hudPlacement: "screen",
               hudLayout: "fixed",
               hudIconOnly: true,
+              stages: synthesized.length > 0
+                ? synthesized.map((s) => ({ ...s }))
+                : [{ index: 1, label: "", activationCode: null, mode: "switch", isDefault: true, inScrollWheel: true }],
             });
           }
           ControlsInspector.syncLiveWorkingSchema();
@@ -5504,7 +5664,15 @@ export class ControlsInspector {
             }
             slot.inputMode = nextMode;
             if (nextMode === "staged") {
-              slot.stageMode = slot.stageMode || "switch";
+              const scroller = this.ensureStageScrollerWithStages(rawBlocks, deviceChannel, targetPrefabId);
+              const list = scroller.stages || [];
+              if (typeof slot.stageIndex !== "number" || !Number.isFinite(slot.stageIndex)) {
+                slot.stageIndex = list.length > 0 ? Math.trunc(list[0].index) : 1;
+              }
+              delete slot.stageGroup;
+              delete slot.stageCode;
+              delete slot.stageMode;
+              delete slot.stageDefault;
             }
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
@@ -5512,102 +5680,181 @@ export class ControlsInspector {
         });
       });
 
-      // Stage Slot # (Integer Index for Mouse Wheel Cycling)
-      root.querySelectorAll(".block-slot-stage-index").forEach((inp) => {
-        inp.addEventListener("change", (e) => {
-          const bId = (inp as HTMLElement).dataset.blockId;
-          const slotName = (inp as HTMLElement).dataset.slotName;
-          const block = blocks.find((b) => b.id === bId);
-          if (block && slotName) {
-            const slot = (block as any)[slotName] as BlockInputSlot | undefined;
-            if (slot) {
-              const raw = (e.target as HTMLInputElement).value.trim();
-              const parsed = parseInt(raw, 10);
-              slot.stageIndex = raw !== "" && Number.isFinite(parsed) && parsed >= 1 ? parsed : null;
-            }
-            ControlsInspector.syncLiveWorkingSchema();
-            this.renderActiveView();
-          }
-        });
-      });
-
-      // Bind Staged Mode Key
-      root.querySelectorAll(".btn-block-slot-stage-bind").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const bId = (btn as HTMLElement).dataset.blockId;
-          const slotName = (btn as HTMLElement).dataset.slotName;
-          if (bId && slotName) {
-            this.startBlockKeyListening(bId, slotName, undefined, undefined, true);
-          }
-        });
-      });
-
-      // Clear Staged Mode Key
-      root.querySelectorAll(".btn-block-slot-stage-clear").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const bId = (btn as HTMLElement).dataset.blockId;
-          const slotName = (btn as HTMLElement).dataset.slotName;
-          const block = blocks.find((b) => b.id === bId);
-          if (block && slotName) {
-            const slot = (block as any)[slotName] as BlockInputSlot | undefined;
-            if (slot) {
-              slot.stageCode = null;
-            }
-            ControlsInspector.syncLiveWorkingSchema();
-            this.renderActiveView();
-          }
-        });
-      });
-
-      // Stage Mode Select (Switch / Toggle / One-Shot)
-      root.querySelectorAll(".block-slot-stage-mode").forEach((sel) => {
+      // Slot Stage Dropdown Assignment (Stage-First)
+      root.querySelectorAll(".block-slot-stage-select").forEach((sel) => {
         sel.addEventListener("change", (e) => {
           const bId = (sel as HTMLElement).dataset.blockId;
           const slotName = (sel as HTMLElement).dataset.slotName;
+          const rawVal = (e.target as HTMLSelectElement).value;
           const block = blocks.find((b) => b.id === bId);
           if (block && slotName) {
-            const slot = (block as any)[slotName] as BlockInputSlot | undefined;
-            if (slot) {
-              slot.stageMode = (e.target as HTMLSelectElement).value as "switch" | "toggle" | "oneShot";
+            let slot = (block as any)[slotName] as BlockInputSlot | undefined;
+            if (!slot) {
+              slot = { code: null, inputMode: "staged" };
+              (block as any)[slotName] = slot;
             }
+            const scroller = this.ensureStageScrollerWithStages(rawBlocks, deviceChannel, targetPrefabId);
+            const list = (scroller.stages || []).map((d) => ({ ...d }));
+            if (rawVal === "__new__") {
+              const maxIdx = list.reduce((m, d) => Math.max(m, Math.trunc(d.index)), 0);
+              const nextIdx = maxIdx + 1;
+              list.push({
+                index: nextIdx,
+                label: "",
+                activationCode: null,
+                mode: "switch",
+                isDefault: list.length === 0,
+                inScrollWheel: true,
+              });
+              scroller.stages = list;
+              slot.stageIndex = nextIdx;
+            } else {
+              const parsed = parseInt(rawVal, 10);
+              if (Number.isFinite(parsed) && parsed >= 1) {
+                slot.stageIndex = parsed;
+              }
+            }
+            delete slot.stageGroup;
+            delete slot.stageCode;
+            delete slot.stageMode;
+            delete slot.stageDefault;
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
         });
       });
 
-      // Stage Default Checkbox
-      root.querySelectorAll(".block-slot-stage-default").forEach((chk) => {
-        chk.addEventListener("change", (e) => {
-          const bId = (chk as HTMLElement).dataset.blockId;
-          const slotName = (chk as HTMLElement).dataset.slotName;
-          const block = blocks.find((b) => b.id === bId);
-          if (block && slotName) {
-            const slot = (block as any)[slotName] as BlockInputSlot | undefined;
-            if (slot) {
-              slot.stageDefault = (e.target as HTMLInputElement).checked;
-            }
+      // Jump to Stages & Scroller card from slot
+      root.querySelectorAll(".btn-slot-scroll-to-stages").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          let scrollerBlock = rawBlocks.find((b) => b.type === "stageScroller");
+          if (!scrollerBlock) {
+            this.ensureStageScrollerWithStages(rawBlocks, deviceChannel, targetPrefabId);
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
+            scrollerBlock = rawBlocks.find((b) => b.type === "stageScroller");
+          }
+          const doc = btn.ownerDocument;
+          if (scrollerBlock && doc) {
+            const card = doc.querySelector(`.control-block-card[data-block-id="${scrollerBlock.id}"]`);
+            if (card) {
+              card.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
           }
         });
       });
 
-      // Stage Group Input
-      root.querySelectorAll(".block-slot-stage-group").forEach((inp) => {
+      // Centralized Stage Definitions Manager (Add / Label / Key / Mode / Default / Wheel / Delete)
+      const mutateStageDefs = (
+        mutator: (list: StageDefinition[]) => void
+      ) => {
+        const scroller = this.ensureStageScrollerWithStages(rawBlocks, deviceChannel, targetPrefabId);
+        const list = (scroller.stages || []).map((d) => ({ ...d }));
+        mutator(list);
+        list.sort((a, b) => a.index - b.index);
+        scroller.stages = list;
+        ControlsInspector.syncLiveWorkingSchema();
+        this.renderActiveView();
+      };
+
+      root.querySelectorAll(".btn-stage-def-add").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          mutateStageDefs((list) => {
+            const maxIdx = list.reduce((m, d) => Math.max(m, Math.trunc(d.index)), 0);
+            list.push({
+              index: maxIdx + 1,
+              label: "",
+              activationCode: null,
+              mode: "switch",
+              isDefault: list.length === 0,
+              inScrollWheel: true,
+            });
+          });
+        });
+      });
+
+      root.querySelectorAll(".block-stage-def-label").forEach((inp) => {
         inp.addEventListener("change", (e) => {
-          const bId = (inp as HTMLElement).dataset.blockId;
-          const slotName = (inp as HTMLElement).dataset.slotName;
-          const block = blocks.find((b) => b.id === bId);
-          if (block && slotName) {
-            const slot = (block as any)[slotName] as BlockInputSlot | undefined;
-            if (slot) {
-              const val = (e.target as HTMLInputElement).value.trim();
-              slot.stageGroup = val || undefined;
-            }
-            ControlsInspector.syncLiveWorkingSchema();
-            this.renderActiveView();
+          const idx = parseInt((inp as HTMLElement).dataset.stageIndex || "", 10);
+          if (!Number.isFinite(idx)) return;
+          const nextLabel = (e.target as HTMLInputElement).value.trim();
+          mutateStageDefs((list) => {
+            const item = list.find((d) => Math.trunc(d.index) === idx);
+            if (item) item.label = nextLabel || undefined;
+          });
+        });
+      });
+
+      root.querySelectorAll(".btn-stage-def-key-bind").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const bId = (btn as HTMLElement).dataset.blockId;
+          const idx = parseInt((btn as HTMLElement).dataset.stageIndex || "", 10);
+          if (bId && Number.isFinite(idx)) {
+            this.startBlockKeyListening(bId, "stages", undefined, undefined, true, idx);
           }
+        });
+      });
+
+      root.querySelectorAll(".btn-stage-def-key-clear").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = parseInt((btn as HTMLElement).dataset.stageIndex || "", 10);
+          if (!Number.isFinite(idx)) return;
+          mutateStageDefs((list) => {
+            const item = list.find((d) => Math.trunc(d.index) === idx);
+            if (item) item.activationCode = null;
+          });
+        });
+      });
+
+      root.querySelectorAll(".block-stage-def-mode").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const idx = parseInt((sel as HTMLElement).dataset.stageIndex || "", 10);
+          if (!Number.isFinite(idx)) return;
+          const val = (e.target as HTMLSelectElement).value as InputSlotStageMode;
+          mutateStageDefs((list) => {
+            const item = list.find((d) => Math.trunc(d.index) === idx);
+            if (item) item.mode = val;
+          });
+        });
+      });
+
+      root.querySelectorAll(".block-stage-def-default").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const idx = parseInt((chk as HTMLElement).dataset.stageIndex || "", 10);
+          if (!Number.isFinite(idx)) return;
+          const checked = (e.target as HTMLInputElement).checked;
+          mutateStageDefs((list) => {
+            for (const d of list) {
+              if (Math.trunc(d.index) === idx) {
+                d.isDefault = checked;
+              } else if (checked) {
+                d.isDefault = false;
+              }
+            }
+          });
+        });
+      });
+
+      root.querySelectorAll(".block-stage-def-wheel").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const idx = parseInt((chk as HTMLElement).dataset.stageIndex || "", 10);
+          if (!Number.isFinite(idx)) return;
+          const checked = (e.target as HTMLInputElement).checked;
+          mutateStageDefs((list) => {
+            const item = list.find((d) => Math.trunc(d.index) === idx);
+            if (item) item.inScrollWheel = checked;
+          });
+        });
+      });
+
+      root.querySelectorAll(".btn-stage-def-delete").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = parseInt((btn as HTMLElement).dataset.stageIndex || "", 10);
+          if (!Number.isFinite(idx)) return;
+          mutateStageDefs((list) => {
+            const pos = list.findIndex((d) => Math.trunc(d.index) === idx);
+            if (pos >= 0) list.splice(pos, 1);
+          });
         });
       });
 

@@ -2,6 +2,9 @@ import {
   getStanceDisabledBlockTypes,
   getSlotStageId,
   resolveStageScrollerSettings,
+  collectActiveBlockSlots,
+  hasExplicitStageDefinitions,
+  resolveStageDefinitions,
   type ControlBlock,
   type ControlExecutionContext,
   type BlockInputSlot,
@@ -68,57 +71,6 @@ export class ModularBlockEvaluator {
 
   public static setAccumulatorValue(id: string, value: number): void {
     this.accumulators.set(id, value);
-  }
-
-  private static collectBlockSlots(block: ControlBlock): Array<{ slotName: string; slot: BlockInputSlot }> {
-    const out: Array<{ slotName: string; slot: BlockInputSlot }> = [];
-    const pushIfSlot = (slotName: string, val: unknown) => {
-      if (val && typeof val === "object" && ("code" in (val as any) || "inputMode" in (val as any) || "stageCode" in (val as any))) {
-        out.push({ slotName, slot: val as BlockInputSlot });
-      }
-    };
-    const b = block as any;
-    const throwMode = block.type === "throw" ? b.mode : undefined;
-    const throwSlots = throwMode === "aimAndFire"
-      ? ["throwStyleToggleTrigger", "aimTrigger", "fireTrigger", "cancelTrigger", "throwOverrideTrigger"]
-      : throwMode === "aimWallClear"
-        ? ["throwStyleToggleTrigger", "aimTrigger", "cancelTrigger", "throwOverrideTrigger"]
-        : (throwMode === "quickOptimal" || throwMode === "quickWallClear")
-          ? ["throwStyleToggleTrigger", "quickTrigger", "cancelTrigger", "throwOverrideTrigger"]
-          : ["throwStyleToggleTrigger", "chargeTrigger", "cancelTrigger", "throwOverrideTrigger"];
-    const vomitMode = block.type === "vomit" ? (b.mode || "depositInMouth") : undefined;
-    const vomitSlots = vomitMode === "depositInMouth"
-      ? ["depositTrigger"]
-      : vomitMode === "aimAndFire"
-        ? ["aimTrigger", "fireTrigger", "cancelTrigger"]
-        : vomitMode === "aimWallClear"
-          ? ["aimTrigger", "cancelTrigger"]
-          : (vomitMode === "quickOptimal" || vomitMode === "quickWallClear")
-            ? ["quickTrigger", "cancelTrigger"]
-            : ["chargeTrigger", "cancelTrigger"];
-    const slotKeysByType: Record<string, string[]> = {
-      walkSprint: ["forwardTrigger", "cursorSteerTrigger", "sprint", "brake", "jump"],
-      locomotion: ["forwardTrigger", "cursorSteerTrigger", "sprint", "brake", "jump"],
-      rollMovement: ["forwardTrigger", "cursorSteerTrigger", "sprint", "brake"],
-      locomotionStance: ["cycleTrigger", "walkTrigger", "rollTrigger", "flyTrigger", "shiftTrigger"],
-      jump: ["jump", "jumpTrigger", "descendTrigger", "flightToggleTrigger"],
-      flight: ["forwardTrigger", "ascendTrigger", "descendTrigger", "flightToggleTrigger", "dashTrigger", "dashCancelTrigger"],
-      telekinesis: ["objectControlTrigger", "elevationControlTrigger", "grabTrigger", "releaseTrigger", "flingTrigger"],
-      grapple: ["grabTrigger", "releaseTrigger", "shoveTrigger"],
-      melee: ["punch"],
-      telepunch: ["trigger"],
-      slam: ["slamTrigger"],
-      vomit: vomitSlots,
-      laser: ["aimTrigger", "fireTrigger"],
-      throw: throwSlots,
-      itemInteraction: ["pickup", "drop", "swap", "consume", "fireWeapon", "additionalPickup", "pickupAndConsume"],
-      cursor: ["modeToggleTrigger", "activationTrigger", "recenterTrigger"],
-    };
-    const keys = slotKeysByType[block.type] || [];
-    for (const k of keys) {
-      pushIfSlot(k, b[k]);
-    }
-    return out;
   }
 
   public static evaluateBlocks(
@@ -238,8 +190,21 @@ export class ModularBlockEvaluator {
       return false;
     };
 
-    const getStageGroupName = (slot?: BlockInputSlot | null): string =>
-      slot?.stageGroup && slot.stageGroup.trim() ? slot.stageGroup.trim() : "default";
+    const stageDefs = resolveStageDefinitions(blocks);
+    const useCentralizedStages = hasExplicitStageDefinitions(blocks);
+    const centralStageIndices = new Set(stageDefs.map((d) => Math.trunc(d.index)));
+
+    const getStageGroupName = (slot?: BlockInputSlot | null): string => {
+      if (
+        useCentralizedStages &&
+        slot?.inputMode === "staged" &&
+        typeof slot.stageIndex === "number" &&
+        centralStageIndices.has(Math.trunc(slot.stageIndex))
+      ) {
+        return "default";
+      }
+      return slot?.stageGroup && slot.stageGroup.trim() ? slot.stageGroup.trim() : "default";
+    };
 
     interface StageGroupRegistryEntry {
       stageIds: Set<string>;
@@ -254,42 +219,77 @@ export class ModularBlockEvaluator {
     const allStageCodes = new Set<string>();
     const modePriority: Record<InputSlotStageMode, number> = { switch: 1, toggle: 2, oneShot: 3 };
 
+    const getOrCreateRegistryEntry = (group: string): StageGroupRegistryEntry => {
+      let entry = stageRegistry.get(group);
+      if (!entry) {
+        entry = {
+          stageIds: new Set<string>(),
+          indexedStageNums: [],
+          stageCodeToStageId: new Map<string, string>(),
+          defaultStageId: null,
+          stageModeById: new Map<string, InputSlotStageMode>(),
+          triggerCodesById: new Map<string, Set<string>>(),
+        };
+        stageRegistry.set(group, entry);
+        indexedSetsByGroup.set(group, new Set<number>());
+      }
+      return entry;
+    };
+
+    if (useCentralizedStages) {
+      const defEntry = getOrCreateRegistryEntry("default");
+      const defWheelSet = indexedSetsByGroup.get("default")!;
+      for (const def of stageDefs) {
+        const idx = Math.trunc(def.index);
+        const stageId = `#${idx}`;
+        defEntry.stageIds.add(stageId);
+        if (def.inScrollWheel !== false) {
+          defWheelSet.add(idx);
+        }
+        if (def.activationCode && def.activationCode.trim()) {
+          const sCode = def.activationCode.trim();
+          defEntry.stageCodeToStageId.set(sCode, stageId);
+          allStageCodes.add(sCode);
+        }
+        defEntry.stageModeById.set(stageId, def.mode || "switch");
+        if (def.isDefault && !defEntry.defaultStageId) {
+          defEntry.defaultStageId = stageId;
+        }
+      }
+    }
+
     for (const blk of blocks) {
       if (!blk || !blk.enabled) continue;
       if (!isBlockRelevantToCharacter(blk, char, deviceChannel)) continue;
-      for (const { slot } of this.collectBlockSlots(blk)) {
+      for (const { slot } of collectActiveBlockSlots(blk)) {
         const stageId = getSlotStageId(slot);
         if (!stageId) continue;
         const group = getStageGroupName(slot);
-        let entry = stageRegistry.get(group);
-        if (!entry) {
-          entry = {
-            stageIds: new Set<string>(),
-            indexedStageNums: [],
-            stageCodeToStageId: new Map<string, string>(),
-            defaultStageId: null,
-            stageModeById: new Map<string, InputSlotStageMode>(),
-            triggerCodesById: new Map<string, Set<string>>(),
-          };
-          stageRegistry.set(group, entry);
-          indexedSetsByGroup.set(group, new Set<number>());
-        }
-        entry.stageIds.add(stageId);
-        if (typeof slot.stageIndex === "number" && Number.isFinite(slot.stageIndex)) {
-          indexedSetsByGroup.get(group)!.add(Math.trunc(slot.stageIndex));
-        }
-        if (slot.stageCode && slot.stageCode.trim()) {
-          const sCode = slot.stageCode.trim();
-          entry.stageCodeToStageId.set(sCode, stageId);
-          allStageCodes.add(sCode);
-        }
-        if (slot.stageDefault && !entry.defaultStageId) {
-          entry.defaultStageId = stageId;
-        }
-        const candidateMode: InputSlotStageMode = slot.stageMode || "switch";
-        const existingMode = entry.stageModeById.get(stageId) || "switch";
-        if (modePriority[candidateMode] >= modePriority[existingMode]) {
-          entry.stageModeById.set(stageId, candidateMode);
+        const entry = getOrCreateRegistryEntry(group);
+        const isManagedByCentral =
+          useCentralizedStages &&
+          group === "default" &&
+          typeof slot.stageIndex === "number" &&
+          centralStageIndices.has(Math.trunc(slot.stageIndex));
+
+        if (!isManagedByCentral) {
+          entry.stageIds.add(stageId);
+          if (typeof slot.stageIndex === "number" && Number.isFinite(slot.stageIndex)) {
+            indexedSetsByGroup.get(group)!.add(Math.trunc(slot.stageIndex));
+          }
+          if (slot.stageCode && slot.stageCode.trim()) {
+            const sCode = slot.stageCode.trim();
+            entry.stageCodeToStageId.set(sCode, stageId);
+            allStageCodes.add(sCode);
+          }
+          if (slot.stageDefault && !entry.defaultStageId) {
+            entry.defaultStageId = stageId;
+          }
+          const candidateMode: InputSlotStageMode = slot.stageMode || "switch";
+          const existingMode = entry.stageModeById.get(stageId) || "switch";
+          if (modePriority[candidateMode] >= modePriority[existingMode]) {
+            entry.stageModeById.set(stageId, candidateMode);
+          }
         }
         if (slot.code) {
           let trigSet = entry.triggerCodesById.get(stageId);
@@ -603,16 +603,18 @@ export class ModularBlockEvaluator {
       }
 
       const oneShotSid = getSlotStageId(slot);
-      if (
-        (isActionExecution || intent === "vomit.deposit" || intent === "laser.fire") &&
-        slot.stageMode === "oneShot" &&
-        oneShotSid
-      ) {
+      if (oneShotSid) {
         const grp = getStageGroupName(slot);
-        oneShotArmedExecutions[grp] = {
-          stageId: oneShotSid,
-          triggerCode: slot.code ?? null,
-        };
+        const effStageMode = stageRegistry.get(grp)?.stageModeById.get(oneShotSid) ?? slot.stageMode;
+        if (
+          (isActionExecution || intent === "vomit.deposit" || intent === "laser.fire") &&
+          effStageMode === "oneShot"
+        ) {
+          oneShotArmedExecutions[grp] = {
+            stageId: oneShotSid,
+            triggerCode: slot.code ?? null,
+          };
+        }
       }
     };
 
