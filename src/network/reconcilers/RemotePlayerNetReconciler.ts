@@ -211,9 +211,60 @@ export class RemotePlayerNetReconciler {
   }
 
   /**
+   * Fully removes a remote character that is dead / choosing its next creature so it does not exist
+   * on this client at all (no rendering, collisions, targeting, grabs, or stale interpolation).
+   */
+  public static removeHiddenRemoteCharacter(gameLoop: GameLoop, charId: string): void {
+    const remChar = gameLoop.playerManager.remotePlayers.get(charId);
+    if (remChar) {
+      remChar.isDying = true;
+      (remChar as any).isAwaitingRespawn = true;
+      remChar.isLaserAiming = false;
+      remChar.isLaserFiring = false;
+      if (remChar.laserModule) {
+        remChar.laserModule.isFiring = false;
+        remChar.laserModule.isAiming = false;
+      }
+      if (remChar.flightModule) remChar.flightModule.isActivelyFlying = false;
+      remChar.releaseAllGrabs(gameLoop.arena);
+      gameLoop.playerManager.removeRemoteCharacter(charId);
+      if (remChar.playerId) gameLoop.interpolator.clearEntity(remChar.playerId);
+      if (remChar.serverCharId) gameLoop.interpolator.clearEntity(remChar.serverCharId);
+    }
+    gameLoop.interpolator.clearEntity(charId);
+    const matches = (ent: any) =>
+      Boolean(ent && (ent === remChar || ent.playerId === charId || ent.serverCharId === charId || ent.id === charId));
+    for (const obj of gameLoop.objects) {
+      if (matches(obj.heldBy)) {
+        obj.isHeld = false;
+        obj.heldBy = null;
+        obj.wakeUp();
+      }
+      if (matches((obj as any).grappledBy)) (obj as any).grappledBy = null;
+      if (matches((obj as any).telekinesedBy)) (obj as any).telekinesedBy = null;
+    }
+    for (const ch of gameLoop.allCharacters) {
+      if (matches(ch.heldBy)) {
+        ch.isHeld = false;
+        ch.heldBy = null;
+      }
+      if (matches(ch.heldObject)) ch.heldObject = null;
+      if (matches(ch.grappledBy)) ch.grappledBy = null;
+      if (matches(ch.telekinesedBy)) ch.telekinesedBy = null;
+      if (matches(ch.grappledTarget)) GrappleCapability.releaseGrapple(ch);
+      if (matches(ch.telekineticTarget)) TelekinesisCapability.releaseTarget(ch);
+    }
+  }
+
+  /**
    * Synchronize a remote player character (HP, laser debounce, melee punch sequence, heldObject).
    */
   public static syncRemoteCharacterState(gameLoop: GameLoop, c: GhostEntityState): void {
+    // Dead / choosing remote players must not exist on this client until they spawn again
+    if (c.isDying || c.isAwaitingCharacterSelect) {
+      RemotePlayerNetReconciler.removeHiddenRemoteCharacter(gameLoop, c.id);
+      return;
+    }
     const prevRemChar = gameLoop.playerManager.remotePlayers.get(c.id);
     const wasDying = Boolean(prevRemChar?.isDying);
     gameLoop.playerManager.syncRemoteCharacter(c);
@@ -560,7 +611,7 @@ export class RemotePlayerNetReconciler {
   ): void {
     const samples: any[] = [];
     for (const gc of ghostChars) {
-      if (gc.isDying) continue;
+      if (gc.isDying || gc.isAwaitingCharacterSelect) continue;
       samples.push({
         id: gc.id,
         x: gc.x,

@@ -249,6 +249,9 @@ export class ServerTelemetryBroadcaster {
         (targetPId === "keyboard" && (c === primaryChar || charId === "player" || charId === "keyboard"))
       );
 
+      // Characters choosing a creature (initial pick or respawn) are hidden & disabled for everyone
+      const isHiddenChoosing = Boolean(c.isDying || (c as any).isAwaitingCharacterSelect);
+
       const charHolder =
         (c.heldBy instanceof Character ? c.heldBy : null) ||
         allCharacters.find((other) => other.heldObject === c) ||
@@ -295,9 +298,10 @@ export class ServerTelemetryBroadcaster {
         isUsingItem: Boolean(c.isUsingItem),
         locomotionMode: c.locomotionMode,
         isBraking: Boolean((c as any).isBraking),
-        isDying: Boolean(c.isDying),
+        isDying: isHiddenChoosing,
+        isAwaitingCharacterSelect: Boolean((c as any).isAwaitingCharacterSelect) || undefined,
         spawnEpoch: (c as any).spawnEpoch ?? 0,
-        isActivelyFlying: Boolean(c.flightModule?.isActivelyFlying),
+        isActivelyFlying: !isHiddenChoosing && Boolean(c.flightModule?.isActivelyFlying),
         flightEnabled: Boolean(c.flightModule?.enabled),
         angX: c.rollModule ? Number(c.rollModule.angularVelocity.x.toFixed(3)) : undefined,
         angY: c.rollModule ? Number(c.rollModule.angularVelocity.y.toFixed(3)) : undefined,
@@ -328,7 +332,7 @@ export class ServerTelemetryBroadcaster {
         slamOriginY: c.slamModule ? Number(c.slamModule.lastVisualSlamPos.y.toFixed(3)) : undefined,
         slamOriginZ: c.slamModule ? Number(c.slamModule.lastVisualSlamPos.z.toFixed(3)) : undefined,
         slamRadius: c.slamModule ? Number(c.slamModule.lastVisualSlamRadius.toFixed(3)) : undefined,
-        isSlamArmed: Boolean(c.isSlamArmed),
+        isSlamArmed: !isHiddenChoosing && Boolean(c.isSlamArmed),
         lastDashTime: c.flightModule ? c.flightModule.lastVisualDashTime : undefined,
         dashOriginX: c.flightModule ? Number(c.flightModule.lastVisualDashPos.x.toFixed(3)) : undefined,
         dashOriginY: c.flightModule ? Number(c.flightModule.lastVisualDashPos.y.toFixed(3)) : undefined,
@@ -338,8 +342,8 @@ export class ServerTelemetryBroadcaster {
         dashSpeed: c.flightModule ? Number(c.flightModule.lastVisualDashSpeed.toFixed(2)) : undefined,
         isTkLowPower: Boolean(c.telekinesisModule && c.telekinesisModule.enabled && c.telekinesisModule.isBelowMinEnergy(c)),
         isUnderKnockback: Boolean(c.isUnderKnockback),
-        isLaserAiming: Boolean(c.isLaserAiming),
-        isLaserFiring: Boolean(c.laserModule ? (c.laserModule.enabled && c.laserModule.isFiring) : c.isLaserFiring),
+        isLaserAiming: !isHiddenChoosing && Boolean(c.isLaserAiming),
+        isLaserFiring: !isHiddenChoosing && Boolean(c.laserModule ? (c.laserModule.enabled && c.laserModule.isFiring) : c.isLaserFiring),
         laserAimX: c.laserAimTarget ? Number(c.laserAimTarget.x.toFixed(3)) : undefined,
         laserAimY: c.laserAimTarget ? Number(c.laserAimTarget.y.toFixed(3)) : undefined,
         laserPowerFraction: typeof c.laserPowerFraction === "number" ? Number(c.laserPowerFraction.toFixed(2)) : undefined,

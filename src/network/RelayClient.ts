@@ -101,6 +101,7 @@ export interface GhostEntityState {
   locomotionMode?: "walk" | "roll" | "fly";
   isBraking?: boolean;
   isDying?: boolean;
+  isAwaitingCharacterSelect?: boolean;
   spawnEpoch?: number;
   isActivelyFlying?: boolean;
   flightEnabled?: boolean;
@@ -165,6 +166,17 @@ export interface GrappleStateEvent {
   grapplerId: string;
   targetId: string;
   tick: number;
+}
+
+export interface CharacterPresenceEvent {
+  eventId: string;
+  seq: number;
+  charId: string;
+  state: "choosing" | "spawned";
+  spawnEpoch: number;
+  tick: number;
+  deathEvent?: DeathRespawnEvent;
+  character?: GhostEntityState;
 }
 
 export interface LeaderboardEntry {

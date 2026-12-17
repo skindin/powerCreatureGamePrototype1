@@ -775,7 +775,7 @@ export class Renderer {
 
     // Moving player dots on minimap
     for (const char of allCharacters) {
-      if (char.isDying) continue;
+      if (char.isDying || (char as any).isAwaitingCharacterSelect) continue;
       const dotX = mapX + char.position.x * mapScale;
       const dotY = mapY + char.position.y * mapScale;
       const col = char.playerColor || char.color || "#ffffff";
@@ -866,7 +866,7 @@ export class Renderer {
   ): void {
     const ctx = this.ctx;
     const character = localHeroCharacter || characters[0] || null;
-    const visibleCharacters = characters.filter((c) => !c.isDying);
+    const visibleCharacters = characters.filter((c) => !c.isDying && !(c as any).isAwaitingCharacterSelect);
 
     // Helper to evaluate if a character is remote from the perspective of THIS view:
     // In split-screen mode: isolated to localHeroCharacter (other players hidden from this viewport's local HUD)
@@ -1080,7 +1080,7 @@ export class Renderer {
 
       if (Array.isArray(activeAimCursorsOrIsGamepad)) {
         for (const cursor of activeAimCursorsOrIsGamepad) {
-          if (cursor.character && (isRemoteForThisView(cursor.character) || cursor.character.isDying)) continue;
+          if (cursor.character && (isRemoteForThisView(cursor.character) || cursor.character.isDying || (cursor.character as any).isAwaitingCharacterSelect)) continue;
           activeAimTargets.push({ x: cursor.x, y: cursor.y, z: 0 });
         }
       }
@@ -1259,7 +1259,7 @@ export class Renderer {
       if (Array.isArray(activeAimCursorsOrIsGamepad)) {
         for (const cursor of activeAimCursorsOrIsGamepad) {
           const cChar = cursor.character;
-          if (isRemoteForThisView(cChar) || cChar.isDying) continue;
+          if (isRemoteForThisView(cChar) || cChar.isDying || (cChar as any).isAwaitingCharacterSelect) continue;
 
           const cursorX = cursor.x * ppu;
           const cursorY = cursor.y * ppu;
@@ -1362,7 +1362,7 @@ export class Renderer {
       } else {
         // Legacy singleplayer fallback
         const isUsingGamepad = activeAimCursorsOrIsGamepad;
-        if (character && !character.isDying && !isRemoteForThisView(character)) {
+        if (character && !character.isDying && !(character as any).isAwaitingCharacterSelect && !isRemoteForThisView(character)) {
           const activeAimCursor = character.aimTarget || (isUsingGamepad ? legacyGamepadAimPos : null);
           const isCharLaserMode = Boolean(
             character.isLaserAiming ||

@@ -3,7 +3,7 @@ import type { GameLoop } from "../engine/GameLoop.js";
 import { Character } from "../character/Character.js";
 import type { GameObject } from "../engine/GameObject.js";
 import type { PlayerInputPacket } from "../engine/physics/StateHistoryBuffer.js";
-import type { GhostSnapshot, GrappleStateEvent } from "./RelayClient.js";
+import type { GhostSnapshot, GrappleStateEvent, CharacterPresenceEvent } from "./RelayClient.js";
 import { OnlineHudController } from "./OnlineHudController.js";
 import { LocalPlayerNetReconciler } from "./reconcilers/LocalPlayerNetReconciler.js";
 import { RemotePlayerNetReconciler } from "./reconcilers/RemotePlayerNetReconciler.js";
@@ -62,6 +62,8 @@ export class OnlineSessionManager {
   private processedBulletIds: Set<string> = new Set<string>();
   private processedGrappleEventIds: Set<string> = new Set<string>();
   private latestGrappleSeqByGrappler: Map<string, number> = new Map<string, number>();
+  /** Latest priority presence state per remote character (monotonic by spawnEpoch). */
+  private remotePresence: Map<string, { epoch: number; state: "choosing" | "spawned" }> = new Map();
   private lastAppliedSnapshotSeq: number = 0;
 
   constructor(client: OnlineRoomClient, dom: OnlineSessionDOMElements) {
@@ -111,6 +113,7 @@ export class OnlineSessionManager {
     this.processedBulletIds.clear();
     this.processedGrappleEventIds.clear();
     this.latestGrappleSeqByGrappler.clear();
+    this.remotePresence.clear();
     this.lastAppliedSnapshotSeq = 0;
     (this.dom as any)._lastStatsSig = "";
     if (this.dom.rosterList) {
@@ -206,6 +209,7 @@ export class OnlineSessionManager {
     this.processedBulletIds.clear();
     this.processedGrappleEventIds.clear();
     this.latestGrappleSeqByGrappler.clear();
+    this.remotePresence.clear();
     this.lastAppliedSnapshotSeq = 0;
     (this.dom as any)._lastStatsSig = "";
     if (this.dom.rosterList) {
@@ -379,6 +383,8 @@ export class OnlineSessionManager {
             player.character.prefabId || "prefab_player"
           );
         } else {
+          // Brand-new creature picked: keep it hidden & non-telemetry until the server confirms its spawn
+          (player.character as any).isAwaitingCharacterSelect = true;
           this.client.addPlayer(
             player.id,
             this.resolveCustomPlayerName(player.id, player.character),
@@ -422,6 +428,10 @@ export class OnlineSessionManager {
       const list: Array<{ localPlayerId: string; name?: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number } }> = [];
       if (this.gameLoop?.playerManager) {
         for (const p of this.gameLoop.playerManager.players.values()) {
+          // Players still choosing (dead / awaiting respawn) have no server character yet;
+          // they get one via switch_character once they pick.
+          const ch = p.character as any;
+          if (ch.isDying || ch.isAwaitingCharacterSelect || ch.isAwaitingRespawn) continue;
           list.push({
             localPlayerId: p.id,
             name: this.resolveCustomPlayerName(p.id, p.character),
@@ -441,6 +451,7 @@ export class OnlineSessionManager {
       this.processedDeathRespawnEventIds.clear();
       this.processedGrappleEventIds.clear();
       this.latestGrappleSeqByGrappler.clear();
+      this.remotePresence.clear();
       this.lastAppliedSnapshotSeq = 0;
       if (this.gameLoop) {
         (this.gameLoop as any)._authoritativeGrappleEvents?.clear?.();
@@ -515,6 +526,12 @@ export class OnlineSessionManager {
     this.client.onGrappleStateEvents = (events) => {
       if (this.gameLoop && this.gameLoop.activeMode === "online") {
         this.handleGrappleStateEvents(events);
+      }
+    };
+
+    this.client.onCharacterPresence = (event) => {
+      if (this.gameLoop && this.gameLoop.activeMode === "online") {
+        this.handleCharacterPresence(event);
       }
     };
 
@@ -877,6 +894,7 @@ export class OnlineSessionManager {
         (targetChar as any).confirmedSpawnEpoch = info.spawnEpoch ?? 1;
         (targetChar as any).awaitingServerSpawnConfirm = false;
         (targetChar as any).isAwaitingRespawn = false;
+        (targetChar as any).isAwaitingCharacterSelect = false;
 
         // Also ensure primaryCharacter / baseCharacter stay in sync if separate
         if (this.gameLoop?.primaryCharacter && this.gameLoop.primaryCharacter !== targetChar && info.localPlayerId === "keyboard") {
@@ -968,6 +986,7 @@ export class OnlineSessionManager {
   }
 
   private handlePlayerLeft(charId: string): void {
+    this.remotePresence.delete(charId);
     console.log(`🌐 [OnlineSession] Remote player left: ${charId}`);
     this.gameLoop?.playerManager.removeRemoteCharacter(charId);
     this.gameLoop?.interpolator.clearEntity(charId);
@@ -1004,6 +1023,47 @@ export class OnlineSessionManager {
       if (matchesLeft(ch.telekineticTarget)) {
         TelekinesisCapability.releaseTarget(ch);
       }
+    }
+  }
+
+  private isLocalNetId(charId: string): boolean {
+    const cid = this.client.clientId;
+    return Boolean(cid && (charId === cid || charId.startsWith(`${cid}:`)));
+  }
+
+  /**
+   * Priority presence transitions pushed immediately by the server (bypassing snapshot cadence):
+   * - "choosing": player died / is picking a creature -> remove it from this client entirely
+   * - "spawned": player picked -> create/reveal it right away at its authoritative spawn
+   */
+  private handleCharacterPresence(ev: CharacterPresenceEvent): void {
+    if (!this.gameLoop || !ev || !ev.charId) return;
+
+    // Apply the authoritative death immediately (deduplicated with the snapshot copy by eventId)
+    if (ev.state === "choosing" && ev.deathEvent) {
+      LocalPlayerNetReconciler.processDeathRespawnEvents(
+        this.gameLoop,
+        this.client,
+        this.processedDeathRespawnEventIds,
+        [ev.deathEvent]
+      );
+    }
+    // Local characters are driven by spawn_confirmed / player_added / death events
+    if (this.isLocalNetId(ev.charId)) return;
+
+    const prev = this.remotePresence.get(ev.charId);
+    if (prev && (ev.spawnEpoch < prev.epoch || (ev.spawnEpoch === prev.epoch && ev.state === prev.state))) {
+      return; // stale or duplicate retransmit
+    }
+    this.remotePresence.set(ev.charId, { epoch: ev.spawnEpoch, state: ev.state });
+
+    if (ev.state === "choosing") {
+      RemotePlayerNetReconciler.removeHiddenRemoteCharacter(this.gameLoop, ev.charId);
+      return;
+    }
+    if (ev.character && !ev.character.isDying && !ev.character.isAwaitingCharacterSelect) {
+      this.gameLoop.interpolator.clearEntity(ev.charId);
+      RemotePlayerNetReconciler.syncRemoteCharacterState(this.gameLoop, ev.character);
     }
   }
 
@@ -1152,7 +1212,15 @@ export class OnlineSessionManager {
         if (isDummy) {
           RemotePlayerNetReconciler.syncDummyCharacter(this.gameLoop, c);
         } else if (!isLocal) {
-          RemotePlayerNetReconciler.syncRemoteCharacterState(this.gameLoop, c);
+          // Never let a delayed alive snapshot resurrect a player that is choosing its next creature
+          const pres = this.remotePresence.get(c.id);
+          const isStaleAlive =
+            !c.isDying && pres && pres.state === "choosing" && (c.spawnEpoch ?? 0) <= pres.epoch;
+          if (isStaleAlive) {
+            RemotePlayerNetReconciler.removeHiddenRemoteCharacter(this.gameLoop, c.id);
+          } else {
+            RemotePlayerNetReconciler.syncRemoteCharacterState(this.gameLoop, c);
+          }
         } else {
           LocalPlayerNetReconciler.reconcileLocalCharacterStats(this.gameLoop, this.client, c);
         }

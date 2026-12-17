@@ -389,7 +389,7 @@ export class EntityPass {
     isSplitScreenViewport = false,
     remoteOverrides?: Map<string, { x: number; y: number; z: number; facingAngle?: number; isClimbing?: boolean }>
   ): void {
-    if (char.isDying) return;
+    if (char.isDying || (char as any).isAwaitingCharacterSelect) return;
     const useBigger = viewSettings.verticalVisuals === "bigger" || viewSettings.verticalVisuals === "both";
     const useHover = viewSettings.verticalVisuals === "hover" || viewSettings.verticalVisuals === "both";
     const hoverScale = useHover ? viewSettings.visualAltitudeScale : 0;

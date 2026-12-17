@@ -16,6 +16,8 @@ import type { PlayerInputPacket, ReliableActionCommand } from "../engine/physics
 import { WorldConfig, applyCharacterConfig, serializeCharacter } from "../config/WorldConfig.js";
 import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
 import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
+import { ServerTelemetryBroadcaster } from "./ServerTelemetryBroadcaster.js";
+import type { CharacterPresenceEvent, DeathRespawnEvent } from "../network/RelayClient.js";
 import initialWorldConfig from "../config/worldConfig.json";
 
 export type ConnectionQuality = "good" | "poor" | "critical";
@@ -85,6 +87,12 @@ export class UniversalRoomManager {
   };
   private needsMapReload: boolean = false;
   private serverPingSeq: number = 0;
+  private presenceSeq: number = 0;
+  /** Priority character presence (choosing / spawned) events retransmitted until every connected client ACKs. */
+  private pendingPresenceEvents: Map<
+    string,
+    { event: CharacterPresenceEvent; acks: Set<string>; createdMs: number; lastPushMs: number }
+  > = new Map();
 
   private loopInterval: NodeJS.Timeout | null = null;
   private heartbeatInterval: NodeJS.Timeout | null = null;
@@ -113,6 +121,12 @@ export class UniversalRoomManager {
       this.broadcastMessage({ type: "grapple_state_event", event });
     };
     this.simulation.getConnectedClientIds = () => Array.from(this.clients.keys());
+    this.simulation.onDeathRespawn = (char, event) => {
+      // Only player characters enter character choice (dummies respawn instantly)
+      if (!(char as any).isAwaitingCharacterSelect) return;
+      const charId = char.playerId || (char as any).serverCharId || char.id;
+      this.broadcastCharacterPresence(charId, "choosing", event);
+    };
     this.loadInitialWorldConfig();
   }
 
@@ -488,6 +502,7 @@ export class UniversalRoomManager {
       // Broadcast authoritative state at 60Hz to all connected clients
       this.broadcastSnapshot();
       this.retransmitPendingGrappleEvents();
+      this.retransmitPendingPresenceEvents();
     }
   }
 
@@ -577,6 +592,82 @@ export class UniversalRoomManager {
               client.ws.send(payload);
             } catch (_) { }
           }
+        }
+        record.lastPushMs = now;
+      }
+    }
+  }
+
+  /**
+   * Immediately pushes a priority character presence transition to every connected client,
+   * bypassing snapshot cadence & backpressure skipping. Retransmitted every 50ms until ACKed.
+   */
+  public broadcastCharacterPresence(
+    charId: string,
+    state: "choosing" | "spawned",
+    deathEvent?: DeathRespawnEvent
+  ): void {
+    const sChar = this.simulation.characters.get(charId);
+    const seq = ++this.presenceSeq;
+    const event: CharacterPresenceEvent = {
+      eventId: `presence_${state}_${seq}_${this.simulation.currentTick}`,
+      seq,
+      charId,
+      state,
+      spawnEpoch: sChar ? ((sChar as any).spawnEpoch ?? 1) : 0,
+      tick: this.simulation.currentTick,
+      deathEvent,
+    };
+    const now = performance.now();
+    this.pendingPresenceEvents.set(event.eventId, { event, acks: new Set<string>(), createdMs: now, lastPushMs: now });
+    for (const [clientId, client] of this.clients.entries()) {
+      this.sendPresenceTo(clientId, client, event);
+    }
+  }
+
+  private sendPresenceTo(clientId: string, client: ConnectedRoomClient, event: CharacterPresenceEvent): void {
+    if (client.ws.readyState !== WebSocket.OPEN) return;
+    let payloadEvent = event;
+    if (event.state === "spawned") {
+      const sChar = this.simulation.characters.get(event.charId);
+      if (!sChar || sChar.isDying || (sChar as any).isAwaitingCharacterSelect) return;
+      // Reuse the exact sanitized per-recipient character serializer (private energy stripped for non-owners)
+      const snap = ServerTelemetryBroadcaster.createGhostSnapshot(
+        this.simulation.currentTick,
+        this.simulation.allCharacters,
+        this.simulation.characters,
+        [],
+        this.simulation.arena,
+        new Map(),
+        [],
+        [],
+        client.lastPingMs || 0,
+        clientId
+      );
+      const charState = snap.characters?.find((c) => c.id === event.charId);
+      if (charState) payloadEvent = { ...event, character: charState };
+    }
+    try {
+      client.ws.send(JSON.stringify({ type: "character_presence", event: payloadEvent }));
+    } catch (_) { }
+  }
+
+  private retransmitPendingPresenceEvents(): void {
+    if (this.pendingPresenceEvents.size === 0) return;
+    const now = performance.now();
+    for (const [id, record] of this.pendingPresenceEvents.entries()) {
+      if (now - record.createdMs > 3000) {
+        this.pendingPresenceEvents.delete(id);
+        continue;
+      }
+      const waiting = Array.from(this.clients.entries()).filter(([cId]) => !record.acks.has(cId));
+      if (waiting.length === 0) {
+        this.pendingPresenceEvents.delete(id);
+        continue;
+      }
+      if (now - record.lastPushMs >= 50) {
+        for (const [cId, client] of waiting) {
+          this.sendPresenceTo(cId, client, record.event);
         }
         record.lastPushMs = now;
       }
@@ -877,7 +968,9 @@ export class UniversalRoomManager {
     // The server assigns starting 2D coordinates (x, y) and vertical elevation (z)
     // based on available open clearing spawn locations, or explicit spawn position if provided:
     const defaultSpawn = HealthModule.getRandomSpawnPosition({
-      existingEntities: Array.from(this.simulation.characters.values()),
+      existingEntities: Array.from(this.simulation.characters.values()).filter(
+        (c) => !c.isDying && !(c as any).isAwaitingCharacterSelect
+      ),
     });
     const spawnX = defaultSpawn.x;
     const spawnY = defaultSpawn.y;
@@ -913,7 +1006,7 @@ export class UniversalRoomManager {
       ...this.simulation.objects,
     ];
     for (const ent of otherEntities) {
-      if (ent.isHeld) continue;
+      if (ent.isHeld || (ent as any).isDying || (ent as any).isAwaitingCharacterSelect) continue;
       const minDistance = character.colliderRadius + ent.colliderRadius;
       const ox = ent.position.x - character.position.x;
       const oy = ent.position.y - character.position.y;
@@ -1043,6 +1136,7 @@ export class UniversalRoomManager {
         }
 
         if (data.type === "join_room") {
+          const newlySpawnedCharIds: string[] = [];
           // If the client provided a list of local players already active on their machine
           if (Array.isArray(data.localPlayers) && data.localPlayers.length > 0) {
             const requestedLocalIds = new Set(data.localPlayers.map((lp: any) => lp.localPlayerId).filter(Boolean));
@@ -1054,35 +1148,26 @@ export class UniversalRoomManager {
             }
             for (const lp of data.localPlayers) {
               if (lp.localPlayerId) {
+                const isNew = !client.characters.has(lp.localPlayerId);
                 const requestedName = lp.name || (lp.localPlayerId === "keyboard" ? data.name : undefined);
                 const reg = this.registerCharacter(client, lp.localPlayerId, requestedName, lp.spawnPos, lp.prefabId);
-                if (lp.localPlayerId !== "keyboard") {
-                  reg.isDefaultPlaceholder = false;
-                }
-              }
-            }
-          } else {
-            // Default: ensure "keyboard" is registered as a replaceable placeholder until steered
-            if (!client.characters.has("keyboard")) {
-              const placeholderEntry = this.registerCharacter(client, "keyboard", data.name, data.spawnPos, data.prefabId);
-              placeholderEntry.isDefaultPlaceholder = true;
-            } else if (data.name && typeof data.name === "string" && data.name.trim().length > 0) {
-              const entry = client.characters.get("keyboard")!;
-              if (!this.isReservedOrArchetypeName(data.name)) {
-                entry.name = data.name.trim();
-                const sChar = this.simulation.characters.get(entry.serverCharId);
-                if (sChar) {
-                  sChar.name = entry.name;
-                  sChar.hasCustomName = true;
-                }
+                reg.isDefaultPlaceholder = false;
+                if (isNew) newlySpawnedCharIds.push(reg.serverCharId);
               }
             }
           }
+          // No local players yet (client is still choosing a creature): do NOT create any character.
+          // The character is only created on add_player once the player actually picks.
 
           const primary = client.characters.get("keyboard") || client.characters.values().next().value;
-          const playerNumber = primary ? primary.playerNumber : 1;
-          const name = primary ? primary.name : "Player 1";
-          const color = primary ? primary.color : PLAYER_COLORS[0];
+          const previewNumber = primary ? primary.playerNumber : this.allocatePlayerNumber();
+          const playerNumber = previewNumber;
+          const name = primary
+            ? primary.name
+            : (typeof data.name === "string" && !this.isReservedOrArchetypeName(data.name)
+              ? data.name.trim()
+              : `Player ${previewNumber}`);
+          const color = primary ? primary.color : PLAYER_COLORS[(previewNumber - 1) % PLAYER_COLORS.length];
 
           ws.send(JSON.stringify({
             type: "room_joined",
@@ -1100,6 +1185,17 @@ export class UniversalRoomManager {
             worldSnapshot: this.simulation.getAuthoritativeWorldSnapshot(),
           }));
           this.simulation.emitActiveGrapplesForClient(clientId);
+          for (const charId of newlySpawnedCharIds) {
+            this.broadcastCharacterPresence(charId, "spawned");
+          }
+          return;
+        }
+
+        if (data.type === "character_presence_ack") {
+          const ids: string[] = Array.isArray(data.eventIds) ? data.eventIds : (data.eventId ? [data.eventId] : []);
+          for (const id of ids) {
+            this.pendingPresenceEvents.get(id)?.acks.add(clientId);
+          }
           return;
         }
 
@@ -1134,12 +1230,19 @@ export class UniversalRoomManager {
             spawnPos: entry.spawnPos,
             spawnEpoch: entry.spawnEpoch ?? 1,
           }));
+          // Priority: tell every client the new character exists right now (not on next snapshot)
+          this.broadcastCharacterPresence(entry.serverCharId, "spawned");
           return;
         }
 
         if (data.type === "switch_character") {
           const localPlayerId = data.localPlayerId || "keyboard";
-          const charEntry = client.characters.get(localPlayerId);
+          let charEntry = client.characters.get(localPlayerId);
+          if (!charEntry && data.prefabId) {
+            // Reconnected while choosing (no server character yet): create it now that a creature is picked
+            charEntry = this.registerCharacter(client, localPlayerId, data.name, undefined, data.prefabId);
+            charEntry.isDefaultPlaceholder = false;
+          }
           if (charEntry) {
             const newPrefabId = data.prefabId || "prefab_player";
             charEntry.prefabId = newPrefabId;
@@ -1215,6 +1318,8 @@ export class UniversalRoomManager {
                   }));
                 } catch (_) { }
               }
+              // Priority: reveal the freshly spawned creature to every client immediately
+              this.broadcastCharacterPresence(charEntry.serverCharId, "spawned");
             }
             this.simulation.syncGrappleTransitions();
             this.broadcastSnapshot();
@@ -1238,12 +1343,9 @@ export class UniversalRoomManager {
           const localPlayerId = data.localPlayerId || "keyboard";
           let charEntry = client.characters.get(localPlayerId);
           if (!charEntry) {
-            if (client.characters.size === 0) {
-              charEntry = this.registerCharacter(client, localPlayerId, data.character?.name, undefined, data.character?.prefabId);
-            } else {
-              // Ignore packets for unmapped/unregistered local players on this client to prevent ghost characters
-              return;
-            }
+            // Never auto-create characters from raw input: a client without a registered character
+            // is still choosing its creature and must stay absent from the world until add_player.
+            return;
           }
           const serverCharId = charEntry.serverCharId;
 

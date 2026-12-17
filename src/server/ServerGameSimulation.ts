@@ -104,6 +104,7 @@ export class ServerGameSimulation {
   // Authoritative grab result priority broadcast callback
   public onGrabResult?: (result: any) => void;
   public onGrappleStateEvent?: (event: GrappleStateEvent, targetClientId?: string) => void;
+  public onDeathRespawn?: (char: Character, event: DeathRespawnEvent) => void;
   public getConnectedClientIds?: () => string[];
 
   // Authoritative kills leaderboard keyed by canonical serverCharId
@@ -467,23 +468,30 @@ export class ServerGameSimulation {
     (char as any).isServerEntity = true;
     if (char.healthModule && !char.healthModule.onDeathRespawn) {
       char.healthModule.onDeathRespawn = (entity, respawnPos) => {
-        this.recordCharacterDeath(entity as Character);
+        const dyingChar = entity as Character;
+        this.recordCharacterDeath(dyingChar);
         this.syncGrappleTransitions();
-        const charId = (entity as Character).playerId || (entity as any).serverCharId || entity.id;
+        const charId = dyingChar.playerId || (dyingChar as any).serverCharId || dyingChar.id;
+        if (!isDummyEntity(dyingChar)) {
+          this.clearCharacterTelemetry(charId);
+          this.jitterBuffer.clear(charId);
+        }
         const eventId = `death-${charId}-${this.currentTick}`;
+        const event: DeathRespawnEvent = {
+          eventId,
+          targetEntityId: charId,
+          tick: this.currentTick,
+          respawnX: respawnPos.x,
+          respawnY: respawnPos.y,
+          respawnZ: respawnPos.z,
+          maxHp: entity.healthModule ? entity.healthModule.getMaxHp(entity.properties) : 100,
+        };
         this.pendingDeathRespawnEvents.set(eventId, {
-          event: {
-            eventId,
-            targetEntityId: charId,
-            tick: this.currentTick,
-            respawnX: respawnPos.x,
-            respawnY: respawnPos.y,
-            respawnZ: respawnPos.z,
-            maxHp: entity.healthModule ? entity.healthModule.getMaxHp(entity.properties) : 100,
-          },
+          event,
           createdTick: this.currentTick,
           acks: new Set<string>(),
         });
+        this.onDeathRespawn?.(dyingChar, event);
       };
     }
   }
@@ -1102,7 +1110,14 @@ export class ServerGameSimulation {
     // Ensure every character has its death respawn hook before any damage sources resolve
     for (const char of this.allCharacters) {
       this.ensureDeathRespawnHook(char);
+      if (char.isDying || (char as any).isAwaitingCharacterSelect) continue;
       if (char.heldObject && char.heldObject instanceof Character) {
+        if (char.heldObject.isDying || (char.heldObject as any).isAwaitingCharacterSelect) {
+          char.heldObject.isHeld = false;
+          char.heldObject.heldBy = null;
+          char.heldObject = null;
+          continue;
+        }
         const relPos = char.calculateHeldObjectPosition(this.arena);
         char.heldObject.position.x = relPos.x;
         char.heldObject.position.y = relPos.y;
@@ -1120,19 +1135,24 @@ export class ServerGameSimulation {
 
     // 4. Update all freebody objects & character-level gun cooldowns (object guns are updated inside bulletManager.update)
     for (const c of this.allCharacters) {
-      if (c.isDying) continue;
+      if (c.isDying || (c as any).isAwaitingCharacterSelect) continue;
       c.gunModule?.update(dt, Boolean(c.isUsingItem));
     }
     for (const obj of this.objects) {
       if (obj.isHeld && obj.heldBy && obj.heldBy instanceof Character) {
-        const relPos = obj.heldBy.calculateHeldObjectPosition(this.arena);
-        obj.position.x = relPos.x;
-        obj.position.y = relPos.y;
-        obj.position.z = relPos.z;
-        obj.velocity.x = obj.heldBy.velocity.x;
-        obj.velocity.y = obj.heldBy.velocity.y;
-        obj.verticalVelocity = 0;
-        continue;
+        if (obj.heldBy.isDying || (obj.heldBy as any).isAwaitingCharacterSelect) {
+          obj.isHeld = false;
+          obj.heldBy = null;
+        } else {
+          const relPos = obj.heldBy.calculateHeldObjectPosition(this.arena);
+          obj.position.x = relPos.x;
+          obj.position.y = relPos.y;
+          obj.position.z = relPos.z;
+          obj.velocity.x = obj.heldBy.velocity.x;
+          obj.velocity.y = obj.heldBy.velocity.y;
+          obj.verticalVelocity = 0;
+          continue;
+        }
       }
       obj.updatePosition(dt, this.arena);
       if (obj.healthModule && obj.healthModule.enabled && !obj.isCharacter) {
@@ -1140,20 +1160,24 @@ export class ServerGameSimulation {
       }
     }
 
+    const activeCharacters = this.allCharacters.filter(
+      (c) => !c.isDying && !(c as any).isAwaitingCharacterSelect
+    );
+
     // 4a. Step authoritative bullets (cooldown, ray-swept damage & knockback)
-    this.bulletManager.update(dt, this.arena, this.allCharacters, this.objects);
+    this.bulletManager.update(dt, this.arena, activeCharacters, this.objects);
 
     // 4b. Consumption for non-player characters
-    for (const char of this.allCharacters) {
+    for (const char of activeCharacters) {
       if (!inputDrivenChars.has(char)) {
         this.applyItemUse(char, char.isUsingItem, dt);
       }
     }
 
     // 4c. Process Damage Aura emitters across all entities
-    const allEntities = [...this.allCharacters, ...this.objects];
+    const allEntities = [...activeCharacters, ...this.objects];
     for (const ent of allEntities) {
-      if ((ent as any).isDying) continue;
+      if ((ent as any).isDying || (ent as any).isAwaitingCharacterSelect) continue;
       if (ent.damageAuraModule && ent.damageAuraModule.enabled) {
         ent.damageAuraModule.update(dt, ent, this.arena);
       }
@@ -1167,9 +1191,12 @@ export class ServerGameSimulation {
       this.ensureDeathRespawnHook(char);
     }
 
-    // 5. Deterministic collision resolution across all entities
+    // 5. Deterministic collision resolution across all active entities
+    const activeForCollisions = this.allCharacters.filter(
+      (c) => !c.isDying && !(c as any).isAwaitingCharacterSelect
+    );
     CollisionResolver.resolveEntityCollisions(
-      [...this.allCharacters, ...this.objects],
+      [...activeForCollisions, ...this.objects],
       this.arena,
       dt,
       null,

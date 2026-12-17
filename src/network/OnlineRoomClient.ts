@@ -73,6 +73,7 @@ export class OnlineRoomClient {
   public onSnapshotReceived?: (snapshot: GhostSnapshot) => void;
   public onContestedGrabEvents?: (events: import("../server/ContestedGrabArbiter.js").ContestedGrabResult[]) => void;
   public onGrappleStateEvents?: (events: import("./RelayClient.js").GrappleStateEvent[]) => void;
+  public onCharacterPresence?: (event: import("./RelayClient.js").CharacterPresenceEvent) => void;
   public onGrabResult?: (result: {
     type: string;
     targetObjectId: string;
@@ -234,9 +235,7 @@ export class OnlineRoomClient {
           type: "join_room",
           name: this.hasCustomName ? this.playerName : undefined,
           prefabId: activeLocalPlayers[0]?.prefabId,
-          localPlayers: activeLocalPlayers.length > 0
-            ? activeLocalPlayers.map(p => ({ localPlayerId: p.localPlayerId, name: p.name, prefabId: p.prefabId }))
-            : [{ localPlayerId: "keyboard", name: this.hasCustomName ? this.playerName : undefined }],
+          localPlayers: activeLocalPlayers.map(p => ({ localPlayerId: p.localPlayerId, name: p.name, prefabId: p.prefabId })),
         }));
 
         this.startPingLoop();
@@ -277,19 +276,9 @@ export class OnlineRoomClient {
                 });
                 this.onPlayerRegistered?.(reg);
               }
-            } else {
-              const defaultReg = {
-                localPlayerId: "keyboard",
-                serverCharId: this.clientId || "client",
-                playerNumber: this.playerNumber,
-                color: this.assignedColor,
-                name: this.playerName,
-                spawnEpoch: 1,
-                awaitingSpawnConfirm: false,
-              };
-              this.localPlayers.set("keyboard", defaultReg);
-              this.onPlayerRegistered?.(defaultReg);
             }
+            // An empty registeredPlayers list means this client is still choosing its creature:
+            // never fabricate a placeholder character.
 
             this.notifyStats();
 
@@ -304,12 +293,33 @@ export class OnlineRoomClient {
           }
 
           if (msg.type === "player_added") {
+            const isFirstRegistration = this.localPlayers.size === 0 ||
+              Array.from(this.localPlayers.values()).every((e) => !e.spawnPos);
             this.localPlayers.set(msg.localPlayerId, {
               ...msg,
               spawnEpoch: msg.spawnEpoch ?? 1,
               awaitingSpawnConfirm: false,
             });
+            // First creature picked after joining empty-handed: adopt its authoritative slot as this client's identity
+            if ((msg.localPlayerId === "keyboard" || isFirstRegistration) && typeof msg.playerNumber === "number") {
+              this.playerNumber = msg.playerNumber;
+              if (msg.color) this.assignedColor = msg.color;
+            }
             this.onPlayerRegistered?.(msg);
+            this.notifyStats();
+            return;
+          }
+
+          if (msg.type === "character_presence") {
+            this.lastServerMessageTime = Date.now();
+            if (msg.event && msg.event.eventId) {
+              if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+                try {
+                  this.ws.send(JSON.stringify({ type: "character_presence_ack", eventIds: [msg.event.eventId] }));
+                } catch (_) {}
+              }
+              this.onCharacterPresence?.(msg.event);
+            }
             return;
           }
 
@@ -674,6 +684,7 @@ export class OnlineRoomClient {
       const isAwaitingRespawn = Boolean(
         character?.isAwaitingRespawn ||
         character?.isDying ||
+        character?.isAwaitingCharacterSelect ||
         (character as any)?.awaitingServerSpawnConfirm
       );
 
