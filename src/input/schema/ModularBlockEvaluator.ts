@@ -78,6 +78,24 @@ export class ModularBlockEvaluator {
       }
     };
     const b = block as any;
+    const throwMode = block.type === "throw" ? b.mode : undefined;
+    const throwSlots = throwMode === "aimAndFire"
+      ? ["throwStyleToggleTrigger", "aimTrigger", "fireTrigger", "cancelTrigger", "throwOverrideTrigger"]
+      : throwMode === "aimWallClear"
+        ? ["throwStyleToggleTrigger", "aimTrigger", "cancelTrigger", "throwOverrideTrigger"]
+        : (throwMode === "quickOptimal" || throwMode === "quickWallClear")
+          ? ["throwStyleToggleTrigger", "quickTrigger", "cancelTrigger", "throwOverrideTrigger"]
+          : ["throwStyleToggleTrigger", "chargeTrigger", "cancelTrigger", "throwOverrideTrigger"];
+    const vomitMode = block.type === "vomit" ? (b.mode || "depositInMouth") : undefined;
+    const vomitSlots = vomitMode === "depositInMouth"
+      ? ["depositTrigger"]
+      : vomitMode === "aimAndFire"
+        ? ["aimTrigger", "fireTrigger", "cancelTrigger"]
+        : vomitMode === "aimWallClear"
+          ? ["aimTrigger", "cancelTrigger"]
+          : (vomitMode === "quickOptimal" || vomitMode === "quickWallClear")
+            ? ["quickTrigger", "cancelTrigger"]
+            : ["chargeTrigger", "cancelTrigger"];
     const slotKeysByType: Record<string, string[]> = {
       walkSprint: ["forwardTrigger", "cursorSteerTrigger", "sprint", "brake", "jump"],
       locomotion: ["forwardTrigger", "cursorSteerTrigger", "sprint", "brake", "jump"],
@@ -90,9 +108,9 @@ export class ModularBlockEvaluator {
       melee: ["punch"],
       telepunch: ["trigger"],
       slam: ["slamTrigger"],
-      vomit: ["depositTrigger", "chargeTrigger", "aimTrigger", "fireTrigger", "quickTrigger", "cancelTrigger"],
+      vomit: vomitSlots,
       laser: ["aimTrigger", "fireTrigger"],
-      throw: ["throwStyleToggleTrigger", "chargeTrigger", "aimTrigger", "fireTrigger", "quickTrigger", "cancelTrigger", "throwOverrideTrigger"],
+      throw: throwSlots,
       itemInteraction: ["pickup", "drop", "swap", "consume", "fireWeapon", "additionalPickup", "pickupAndConsume"],
       cursor: ["modeToggleTrigger", "activationTrigger", "recenterTrigger"],
     };
@@ -288,7 +306,10 @@ export class ModularBlockEvaluator {
       const nums = Array.from(indexedSetsByGroup.get(group) ?? []).sort((a, b) => a - b);
       entry.indexedStageNums = nums;
       if (!entry.defaultStageId && nums.length > 0) {
-        entry.defaultStageId = `#${nums[0]}`;
+        const firstSwitchNum = nums.find((n) => (entry.stageModeById.get(`#${n}`) ?? "switch") === "switch");
+        if (firstSwitchNum !== undefined) {
+          entry.defaultStageId = `#${firstSwitchNum}`;
+        }
       }
     }
 
@@ -3384,9 +3405,9 @@ export class ModularBlockEvaluator {
             } else {
               char.activeDashPreview = execCtx.arena
                 ? FlightCapability.computeDashPreview(char, dashDirX, dashDirY, execCtx.arena, {
-                    magnitude: dashMagnitude,
-                    isCancelZone: isDashCancelZone,
-                  })
+                  magnitude: dashMagnitude,
+                  isCancelZone: isDashCancelZone,
+                })
                 : null;
               claimSlot(dashSlot, b.id, "flight.dashAim", false);
             }
@@ -3399,9 +3420,9 @@ export class ModularBlockEvaluator {
               char.flightModule.isAimingDash = true;
               char.activeDashPreview = execCtx.arena
                 ? FlightCapability.computeDashPreview(char, dashDirX, dashDirY, execCtx.arena, {
-                    magnitude: dashMagnitude,
-                    isCancelZone: isDashCancelZone,
-                  })
+                  magnitude: dashMagnitude,
+                  isCancelZone: isDashCancelZone,
+                })
                 : null;
               claimSlot(dashSlot, b.id, "flight.dashAim", false);
             }
