@@ -1250,6 +1250,7 @@ export class InputManager {
         return;
       }
       if (e.button === 2) {
+        e.preventDefault();
         this.isRightMouseDown = true;
         this.isKeyboardMeleeRequested = false;
         if (this.onRightMouseDown) {
@@ -1282,13 +1283,26 @@ export class InputManager {
     });
 
     this.canvas.addEventListener("auxclick", (e) => {
-      if (e.button === 1) {
+      if (e.button === 1 || e.button === 2) {
         e.preventDefault();
       }
     });
 
+    // Capture-phase guard so right-click / Shift+right-click over the canvas or canvas HUD overlays never opens a browser context menu
+    window.addEventListener("contextmenu", (e) => {
+      const target = e.target as Node | null;
+      const isCanvasOrOverlay =
+        target === this.canvas ||
+        (target instanceof Node && this.canvas.contains(target)) ||
+        (this.hasGameViewFocus && !this.isKeyboardSuspended && !(target instanceof HTMLElement && target.closest("#dev-panel, .modal-overlay, input, textarea, select")));
+      if (isCanvasOrOverlay) {
+        e.preventDefault();
+      }
+    }, { capture: true });
+
     this.canvas.addEventListener("contextmenu", (e) => {
       e.preventDefault(); // Prevent browser context menu
+      e.stopPropagation();
       if (this.isEditPanning) return;
       // Do not hijack mouse during virtual-mouse object control mode or unlock
       if (this.telekineticVirtualMouseActive) return;
