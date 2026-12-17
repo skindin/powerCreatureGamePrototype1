@@ -2948,8 +2948,10 @@ export class ModularBlockEvaluator {
       (char as any)[dtStateKey] = dtState;
 
       if (dtEnabled && doubleTapConfig && doubleTapConfig.dirCodes.length > 0) {
+        let anyDirKeyDown = false;
         for (const code of doubleTapConfig.dirCodes) {
           const downNow = tokens.isDown(code);
+          if (downNow) anyDirKeyDown = true;
           const wasDown = Boolean(dtState.prevDown[code]);
           dtState.prevDown[code] = downNow;
 
@@ -2972,7 +2974,7 @@ export class ModularBlockEvaluator {
         if (isBraking || isExhausted) {
           dtState.active = false;
           dtState.zeroMoveSince = null;
-        } else if (doubleTapConfig.moveMag > 0.05) {
+        } else if (anyDirKeyDown || doubleTapConfig.moveMag > 0.05) {
           dtState.zeroMoveSince = null;
         } else if (dtState.active) {
           // Small 90ms grace window when rolling fingers between direction keys (e.g. W -> D)
