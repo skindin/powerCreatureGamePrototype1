@@ -89,6 +89,19 @@ export class SinglePlayerHud {
   // Smooth interpolation tracking: blocks smoothly grow from 0 and shrink back to 0
   private visualBlocks: Map<string, VisualPowerBlock> = new Map();
   private visualHealthBlocks: Map<string, VisualHealthBlock> = new Map();
+  private static styleCache = new WeakMap<HTMLElement, Record<string, string>>();
+
+  private static setStyle(el: HTMLElement, prop: string, value: string): void {
+    let cache = SinglePlayerHud.styleCache.get(el);
+    if (!cache) {
+      cache = Object.create(null) as Record<string, string>;
+      SinglePlayerHud.styleCache.set(el, cache);
+    }
+    if (cache[prop] === value) return;
+    cache[prop] = value;
+    (el.style as any)[prop] = value;
+  }
+
   private lastTargetCharacter: Character | null = null;
   private healthBlockEls: Map<string, HTMLElement> = new Map();
   private lastHealthBlockOrderKey: string = "";
@@ -272,14 +285,14 @@ export class SinglePlayerHud {
     // 1. Badge visibility
     if (showBadge && playerLabel) {
       if (this.badgeEl) {
-        this.badgeEl.classList.remove("hidden");
-        this.badgeEl.style.borderColor = playerColor ? `${playerColor}88` : "rgba(255,255,255,0.2)";
-        this.badgeEl.style.color = playerColor || "#f8fafc";
+        if (this.badgeEl.classList.contains("hidden")) this.badgeEl.classList.remove("hidden");
+        SinglePlayerHud.setStyle(this.badgeEl, "borderColor", playerColor ? `${playerColor}88` : "rgba(255,255,255,0.2)");
+        SinglePlayerHud.setStyle(this.badgeEl, "color", playerColor || "#f8fafc");
       }
-      if (this.badgeNameEl) this.badgeNameEl.textContent = playerLabel;
-      if (this.badgeDotEl && playerColor) this.badgeDotEl.style.backgroundColor = playerColor;
+      if (this.badgeNameEl && this.badgeNameEl.textContent !== playerLabel) this.badgeNameEl.textContent = playerLabel;
+      if (this.badgeDotEl && playerColor) SinglePlayerHud.setStyle(this.badgeDotEl, "backgroundColor", playerColor);
     } else if (this.badgeEl) {
-      this.badgeEl.classList.add("hidden");
+      if (!this.badgeEl.classList.contains("hidden")) this.badgeEl.classList.add("hidden");
     }
 
     // 2. Character change detection
@@ -343,50 +356,44 @@ export class SinglePlayerHud {
     const flashEnergy = isAlertActive && (alert?.limitingResource === "energy" || alert?.limitingResource === "both");
 
     if (this.flashStaminaEl) {
-      if (flashStamina) {
-        this.flashStaminaEl.classList.add("hud-flash-active");
-      } else {
-        this.flashStaminaEl.classList.remove("hud-flash-active");
-      }
+      const has = this.flashStaminaEl.classList.contains("hud-flash-active");
+      if (flashStamina !== has) this.flashStaminaEl.classList.toggle("hud-flash-active", flashStamina);
     }
     if (this.flashEnergyEl) {
-      if (flashEnergy) {
-        this.flashEnergyEl.classList.add("hud-flash-active");
-      } else {
-        this.flashEnergyEl.classList.remove("hud-flash-active");
-      }
+      const has = this.flashEnergyEl.classList.contains("hud-flash-active");
+      if (flashEnergy !== has) this.flashEnergyEl.classList.toggle("hud-flash-active", flashEnergy);
     }
 
     // Current Stamina Fill (Solid Emerald on Row 1) - tracks visualMainStaminaPct smoothly across full row
     if (this.lowerStaminaFillEl) {
-      this.lowerStaminaFillEl.style.width = `${this.visualMainStaminaPct.toFixed(2)}%`;
+      SinglePlayerHud.setStyle(this.lowerStaminaFillEl, "width", `${this.visualMainStaminaPct.toFixed(2)}%`);
       if (flashStamina) {
-        this.lowerStaminaFillEl.style.borderRight = "1.5px solid #ffffff";
-        this.lowerStaminaFillEl.style.background = "linear-gradient(90deg, #b91c1c, #ef4444, #f87171)";
-        this.lowerStaminaFillEl.style.boxShadow = "0 0 12px rgba(239, 68, 68, 0.9)";
+        SinglePlayerHud.setStyle(this.lowerStaminaFillEl, "borderRight", "1.5px solid #ffffff");
+        SinglePlayerHud.setStyle(this.lowerStaminaFillEl, "background", "linear-gradient(90deg, #b91c1c, #ef4444, #f87171)");
+        SinglePlayerHud.setStyle(this.lowerStaminaFillEl, "boxShadow", "0 0 12px rgba(239, 68, 68, 0.9)");
       } else if (isExhausted) {
-        this.lowerStaminaFillEl.style.borderRight = "1.5px solid #fca5a5";
-        this.lowerStaminaFillEl.style.background = "linear-gradient(90deg, #991b1b, #dc2626, #ef4444)";
-        this.lowerStaminaFillEl.style.boxShadow = "0 0 6px rgba(239, 68, 68, 0.6)";
+        SinglePlayerHud.setStyle(this.lowerStaminaFillEl, "borderRight", "1.5px solid #fca5a5");
+        SinglePlayerHud.setStyle(this.lowerStaminaFillEl, "background", "linear-gradient(90deg, #991b1b, #dc2626, #ef4444)");
+        SinglePlayerHud.setStyle(this.lowerStaminaFillEl, "boxShadow", "0 0 6px rgba(239, 68, 68, 0.6)");
       } else {
-        this.lowerStaminaFillEl.style.borderRight = "1.5px solid #86efac";
-        this.lowerStaminaFillEl.style.background = "linear-gradient(90deg, #15803d, #16a34a, #22c55e)";
-        this.lowerStaminaFillEl.style.boxShadow = "0 0 6px rgba(34, 197, 94, 0.4)";
+        SinglePlayerHud.setStyle(this.lowerStaminaFillEl, "borderRight", "1.5px solid #86efac");
+        SinglePlayerHud.setStyle(this.lowerStaminaFillEl, "background", "linear-gradient(90deg, #15803d, #16a34a, #22c55e)");
+        SinglePlayerHud.setStyle(this.lowerStaminaFillEl, "boxShadow", "0 0 6px rgba(34, 197, 94, 0.4)");
       }
     }
 
     // Stamina Cap Tick Notch: hidden since main stamina now occupies the full row width
     if (this.staminaCapTickEl) {
-      this.staminaCapTickEl.style.display = "none";
+      SinglePlayerHud.setStyle(this.staminaCapTickEl, "display", "none");
     }
 
     // Exhaustion Recovery Tick Notch (Red tick indicating when player will recover from exhaustion)
     if (this.exhaustionTickEl) {
       if (isExhausted) {
-        this.exhaustionTickEl.style.left = `${recoveryPct.toFixed(2)}%`;
-        this.exhaustionTickEl.style.display = "block";
+        SinglePlayerHud.setStyle(this.exhaustionTickEl, "left", `${recoveryPct.toFixed(2)}%`);
+        SinglePlayerHud.setStyle(this.exhaustionTickEl, "display", "block");
       } else {
-        this.exhaustionTickEl.style.display = "none";
+        SinglePlayerHud.setStyle(this.exhaustionTickEl, "display", "none");
       }
     }
 
@@ -401,15 +408,18 @@ export class SinglePlayerHud {
     if (this.tkMinEnergyTickEl) {
       if (tkMinPct > 0.2 && tkMinPct < 99.8) {
         const belowTkCutoff = curEnergy <= tkMinEnergy;
-        this.tkMinEnergyTickEl.style.left = `${tkMinPct.toFixed(2)}%`;
-        this.tkMinEnergyTickEl.style.display = "block";
-        this.tkMinEnergyTickEl.style.background = belowTkCutoff ? "#e9d5ff" : "#c084fc";
-        this.tkMinEnergyTickEl.style.boxShadow = belowTkCutoff
-          ? "0 0 7px rgba(233, 213, 255, 0.95)"
-          : "0 0 4px rgba(192, 132, 252, 0.7)";
-        this.tkMinEnergyTickEl.title = `Telekinesis Cutoff: ${Math.round(tkMinEnergy)} J`;
+        SinglePlayerHud.setStyle(this.tkMinEnergyTickEl, "left", `${tkMinPct.toFixed(2)}%`);
+        SinglePlayerHud.setStyle(this.tkMinEnergyTickEl, "display", "block");
+        SinglePlayerHud.setStyle(this.tkMinEnergyTickEl, "background", belowTkCutoff ? "#e9d5ff" : "#c084fc");
+        SinglePlayerHud.setStyle(
+          this.tkMinEnergyTickEl,
+          "boxShadow",
+          belowTkCutoff ? "0 0 7px rgba(233, 213, 255, 0.95)" : "0 0 4px rgba(192, 132, 252, 0.7)"
+        );
+        const tkTitle = `Telekinesis Cutoff: ${Math.round(tkMinEnergy)} J`;
+        if (this.tkMinEnergyTickEl.title !== tkTitle) this.tkMinEnergyTickEl.title = tkTitle;
       } else {
-        this.tkMinEnergyTickEl.style.display = "none";
+        SinglePlayerHud.setStyle(this.tkMinEnergyTickEl, "display", "none");
       }
     }
 
@@ -417,15 +427,18 @@ export class SinglePlayerHud {
       const distinctFromTk = tkMinPct <= 0.2 || Math.abs(flightMinPct - tkMinPct) > 1.0;
       if (flightMinPct > 0.2 && flightMinPct < 99.8 && distinctFromTk) {
         const belowFlightCutoff = curEnergy <= flightMinEnergy;
-        this.flightMinEnergyTickEl.style.left = `${flightMinPct.toFixed(2)}%`;
-        this.flightMinEnergyTickEl.style.display = "block";
-        this.flightMinEnergyTickEl.style.background = belowFlightCutoff ? "#e0e7ff" : "#818cf8";
-        this.flightMinEnergyTickEl.style.boxShadow = belowFlightCutoff
-          ? "0 0 7px rgba(224, 231, 255, 0.95)"
-          : "0 0 4px rgba(129, 140, 248, 0.7)";
-        this.flightMinEnergyTickEl.title = `Flight Cutoff: ${Math.round(flightMinEnergy)} J`;
+        SinglePlayerHud.setStyle(this.flightMinEnergyTickEl, "left", `${flightMinPct.toFixed(2)}%`);
+        SinglePlayerHud.setStyle(this.flightMinEnergyTickEl, "display", "block");
+        SinglePlayerHud.setStyle(this.flightMinEnergyTickEl, "background", belowFlightCutoff ? "#e0e7ff" : "#818cf8");
+        SinglePlayerHud.setStyle(
+          this.flightMinEnergyTickEl,
+          "boxShadow",
+          belowFlightCutoff ? "0 0 7px rgba(224, 231, 255, 0.95)" : "0 0 4px rgba(129, 140, 248, 0.7)"
+        );
+        const flTitle = `Flight Cutoff: ${Math.round(flightMinEnergy)} J`;
+        if (this.flightMinEnergyTickEl.title !== flTitle) this.flightMinEnergyTickEl.title = flTitle;
       } else {
-        this.flightMinEnergyTickEl.style.display = "none";
+        SinglePlayerHud.setStyle(this.flightMinEnergyTickEl, "display", "none");
       }
     }
 
@@ -435,15 +448,18 @@ export class SinglePlayerHud {
         (flightMinPct <= 0.2 || Math.abs(dashMinPct - flightMinPct) > 1.0);
       if (dashMinPct > 0.2 && dashMinPct < 99.8 && distinctFromOthers) {
         const belowDashCutoff = curEnergy <= dashMinEnergy;
-        this.dashMinEnergyTickEl.style.left = `${dashMinPct.toFixed(2)}%`;
-        this.dashMinEnergyTickEl.style.display = "block";
-        this.dashMinEnergyTickEl.style.background = belowDashCutoff ? "#fae8ff" : "#e879f9";
-        this.dashMinEnergyTickEl.style.boxShadow = belowDashCutoff
-          ? "0 0 7px rgba(250, 232, 255, 0.95)"
-          : "0 0 4px rgba(232, 121, 249, 0.7)";
-        this.dashMinEnergyTickEl.title = `Self-Throw Dash Cutoff: ${Math.round(dashMinEnergy)} J`;
+        SinglePlayerHud.setStyle(this.dashMinEnergyTickEl, "left", `${dashMinPct.toFixed(2)}%`);
+        SinglePlayerHud.setStyle(this.dashMinEnergyTickEl, "display", "block");
+        SinglePlayerHud.setStyle(this.dashMinEnergyTickEl, "background", belowDashCutoff ? "#fae8ff" : "#e879f9");
+        SinglePlayerHud.setStyle(
+          this.dashMinEnergyTickEl,
+          "boxShadow",
+          belowDashCutoff ? "0 0 7px rgba(250, 232, 255, 0.95)" : "0 0 4px rgba(232, 121, 249, 0.7)"
+        );
+        const dTitle = `Self-Throw Dash Cutoff: ${Math.round(dashMinEnergy)} J`;
+        if (this.dashMinEnergyTickEl.title !== dTitle) this.dashMinEnergyTickEl.title = dTitle;
       } else {
-        this.dashMinEnergyTickEl.style.display = "none";
+        SinglePlayerHud.setStyle(this.dashMinEnergyTickEl, "display", "none");
       }
     }
 
@@ -454,21 +470,21 @@ export class SinglePlayerHud {
     }
     if (this.gunTrackWrapperEl) {
       if (heldGun && heldGun.enabled) {
-        this.gunTrackWrapperEl.style.display = "flex";
+        SinglePlayerHud.setStyle(this.gunTrackWrapperEl, "display", "flex");
         const heat = Math.min(1.0, Math.max(0.0, heldGun.heat));
 
         if (this.gunFillEl) {
-          this.gunFillEl.style.width = `${(heat * 100).toFixed(1)}%`;
+          SinglePlayerHud.setStyle(this.gunFillEl, "width", `${(heat * 100).toFixed(1)}%`);
           if (heldGun.isOverheated) {
-            this.gunFillEl.style.background = "linear-gradient(90deg, #b91c1c, #ef4444, #f87171)";
-            this.gunFillEl.style.boxShadow = "0 0 10px rgba(239, 68, 68, 0.8)";
+            SinglePlayerHud.setStyle(this.gunFillEl, "background", "linear-gradient(90deg, #b91c1c, #ef4444, #f87171)");
+            SinglePlayerHud.setStyle(this.gunFillEl, "boxShadow", "0 0 10px rgba(239, 68, 68, 0.8)");
           } else {
-            this.gunFillEl.style.background = "linear-gradient(90deg, #f59e0b, #ef4444)";
-            this.gunFillEl.style.boxShadow = "0 0 6px rgba(245, 158, 11, 0.4)";
+            SinglePlayerHud.setStyle(this.gunFillEl, "background", "linear-gradient(90deg, #f59e0b, #ef4444)");
+            SinglePlayerHud.setStyle(this.gunFillEl, "boxShadow", "0 0 6px rgba(245, 158, 11, 0.4)");
           }
         }
       } else {
-        this.gunTrackWrapperEl.style.display = "none";
+        SinglePlayerHud.setStyle(this.gunTrackWrapperEl, "display", "none");
       }
     }
   }
@@ -544,14 +560,14 @@ export class SinglePlayerHud {
 
     // Base health fill and white baseline line track visualHpPct smoothly
     if (this.healthFillEl) {
-      this.healthFillEl.style.width = `${visualHpPct.toFixed(2)}%`;
+      SinglePlayerHud.setStyle(this.healthFillEl, "width", `${visualHpPct.toFixed(2)}%`);
     }
     if (this.healthBaselineLineEl) {
       if (visualHpPct <= 0.001) {
-        this.healthBaselineLineEl.style.display = "none";
+        SinglePlayerHud.setStyle(this.healthBaselineLineEl, "display", "none");
       } else {
-        this.healthBaselineLineEl.style.display = "block";
-        this.healthBaselineLineEl.style.left = `${visualHpPct.toFixed(2)}%`;
+        SinglePlayerHud.setStyle(this.healthBaselineLineEl, "display", "block");
+        SinglePlayerHud.setStyle(this.healthBaselineLineEl, "left", `${visualHpPct.toFixed(2)}%`);
       }
     }
 
@@ -721,10 +737,10 @@ export class SinglePlayerHud {
     }
     for (const spec of specs) {
       const el = pool.get(spec.key)!;
-      if (el.style.left !== spec.left) el.style.left = spec.left;
-      if (el.style.width !== spec.width) el.style.width = spec.width;
-      if (el.style.background !== spec.background) el.style.background = spec.background;
-      if (el.style.opacity !== spec.opacity) el.style.opacity = spec.opacity;
+      SinglePlayerHud.setStyle(el, "left", spec.left);
+      SinglePlayerHud.setStyle(el, "width", spec.width);
+      SinglePlayerHud.setStyle(el, "background", spec.background);
+      SinglePlayerHud.setStyle(el, "opacity", spec.opacity);
       if (el.title !== spec.title) el.title = spec.title;
     }
     return nextOrderKey;
@@ -795,16 +811,16 @@ export class SinglePlayerHud {
       const rec = pool.get(spec.key)!;
       if (rec.nameEl.textContent !== spec.name) rec.nameEl.textContent = spec.name;
       if (rec.rateEl.textContent !== spec.rate) rec.rateEl.textContent = spec.rate;
-      if (spec.border && rec.root.style.border !== spec.border) {
+      if (spec.border) {
         if (spec.border.includes("solid") || spec.border.includes("dotted")) {
-          rec.root.style.border = spec.border;
-        } else if (rec.root.style.borderColor !== spec.border) {
-          rec.root.style.borderColor = spec.border;
+          SinglePlayerHud.setStyle(rec.root, "border", spec.border);
+        } else {
+          SinglePlayerHud.setStyle(rec.root, "borderColor", spec.border);
         }
       }
-      if (spec.background && rec.root.style.background !== spec.background) rec.root.style.background = spec.background;
-      if (spec.color && rec.root.style.color !== spec.color) rec.root.style.color = spec.color;
-      if (rec.root.style.opacity !== spec.opacity) rec.root.style.opacity = spec.opacity;
+      if (spec.background) SinglePlayerHud.setStyle(rec.root, "background", spec.background);
+      if (spec.color) SinglePlayerHud.setStyle(rec.root, "color", spec.color);
+      SinglePlayerHud.setStyle(rec.root, "opacity", spec.opacity);
       if (rec.root.title !== spec.title) rec.root.title = spec.title;
     }
     return nextOrderKey;
@@ -957,23 +973,23 @@ export class SinglePlayerHud {
 
     // Base energy fill and white baseline line track visualEnergyPct smoothly
     if (this.energyFillEl) {
-      this.energyFillEl.style.width = `${visualEnergyPct.toFixed(2)}%`;
+      SinglePlayerHud.setStyle(this.energyFillEl, "width", `${visualEnergyPct.toFixed(2)}%`);
       if (flashEnergy) {
-        this.energyFillEl.style.borderRight = "1.5px solid #ffffff";
-        this.energyFillEl.style.background = "linear-gradient(90deg, #b91c1c, #ef4444, #f87171)";
-        this.energyFillEl.style.boxShadow = "0 0 12px rgba(239, 68, 68, 0.9)";
+        SinglePlayerHud.setStyle(this.energyFillEl, "borderRight", "1.5px solid #ffffff");
+        SinglePlayerHud.setStyle(this.energyFillEl, "background", "linear-gradient(90deg, #b91c1c, #ef4444, #f87171)");
+        SinglePlayerHud.setStyle(this.energyFillEl, "boxShadow", "0 0 12px rgba(239, 68, 68, 0.9)");
       } else {
-        this.energyFillEl.style.borderRight = "1.5px solid #fde68a";
-        this.energyFillEl.style.background = "linear-gradient(90deg, #b45309, #d97706, #fbbf24)";
-        this.energyFillEl.style.boxShadow = "0 0 6px rgba(245, 158, 11, 0.4)";
+        SinglePlayerHud.setStyle(this.energyFillEl, "borderRight", "1.5px solid #fde68a");
+        SinglePlayerHud.setStyle(this.energyFillEl, "background", "linear-gradient(90deg, #b45309, #d97706, #fbbf24)");
+        SinglePlayerHud.setStyle(this.energyFillEl, "boxShadow", "0 0 6px rgba(245, 158, 11, 0.4)");
       }
     }
     if (this.energyBaselineLineEl) {
       if (visualEnergyPct <= 0.001) {
-        this.energyBaselineLineEl.style.display = "none";
+        SinglePlayerHud.setStyle(this.energyBaselineLineEl, "display", "none");
       } else {
-        this.energyBaselineLineEl.style.display = "block";
-        this.energyBaselineLineEl.style.left = `${visualEnergyPct.toFixed(2)}%`;
+        SinglePlayerHud.setStyle(this.energyBaselineLineEl, "display", "block");
+        SinglePlayerHud.setStyle(this.energyBaselineLineEl, "left", `${visualEnergyPct.toFixed(2)}%`);
       }
     }
 
@@ -1538,6 +1554,10 @@ export class EnergyHud {
   }
 
   public syncMobileLegend(char: Character | null, device: BlockDeviceChannel, nowMs: number = performance.now()): void {
+    const mobileMenuEl = document.getElementById("mobile-expanded-menu");
+    if (mobileMenuEl && mobileMenuEl.classList.contains("hidden")) {
+      return;
+    }
     const listEl = document.getElementById("mobile-dynamic-controls-list");
     if (!listEl) return;
     if (!char) {
@@ -1552,9 +1572,6 @@ export class EnergyHud {
     const stageKeyStr = `${char.stagedAction || ""}|${Object.entries(char.stagedActions || {}).map(([g, v]) => `${g}=${v}`).join(",")}`;
     const fastKey = `${getControlSchemaRevision()}|${char.id}|${char.prefabId ?? ""}|${device}|${char.name ?? ""}|${stageKeyStr}`;
     if (fastKey === this.lastMobileLegendKey && nowMs - this.lastMobileLegendEvalMs < 250) {
-      return;
-    }
-    if (this.lastMobileLegendKey !== "" && listEl.offsetParent === null && nowMs - this.lastMobileLegendEvalMs < 1000) {
       return;
     }
 

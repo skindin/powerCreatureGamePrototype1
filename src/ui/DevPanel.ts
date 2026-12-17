@@ -1228,6 +1228,14 @@ export class DevPanel {
     PropertyControl.disposeInside(container);
     TagSelectorControl.disposeInside(container);
 
+    if (this.isSectionCollapsed("behaviors")) {
+      this.lastRenderedModulesEntity = null;
+      if (container.innerHTML !== "") {
+        container.innerHTML = "";
+      }
+      return;
+    }
+
     const e = this.selectedEntity;
     if (!e) {
       this.lastRenderedModulesEntity = null;
@@ -1525,6 +1533,15 @@ export class DevPanel {
       const body = this.container.querySelector(`#collapse-body-${collapseId}`) as HTMLElement;
       if (body) {
         body.style.display = isCollapsed ? "none" : (body.dataset.displayType || "block");
+      }
+
+      if (collapseId === "behaviors") {
+        this.renderEntityModules();
+        if (!isCollapsed) {
+          this.syncEntitySliders();
+        }
+      } else if (collapseId === "diagnostics" && !isCollapsed) {
+        this.updateInspector();
       }
     });
 
@@ -2432,18 +2449,21 @@ export class DevPanel {
   }
 
   public updateInspector(): void {
+    if (this.isPanelCollapsed()) return;
     const e = this.selectedEntity;
     if (!e) {
-      this.inspectorEl.innerHTML = `
-        <div class="inspect-item" style="grid-column: span 2; text-align: center; color: var(--text-muted); padding: 12px 0;">
-          <span>⏸️ Simulation Paused — No entity selected</span>
-        </div>
-      `;
+      if (!this.isSectionCollapsed("diagnostics")) {
+        this.inspectorEl.innerHTML = `
+          <div class="inspect-item" style="grid-column: span 2; text-align: center; color: var(--text-muted); padding: 12px 0;">
+            <span>⏸️ Simulation Paused — No entity selected</span>
+          </div>
+        `;
+      }
       return;
     }
-    const speed = Math.hypot(e.velocity.x, e.velocity.y).toFixed(2);
     const isChar = e instanceof Character;
     const char = isChar ? (e as Character) : null;
+    this.updateSceneSaveButtonState();
 
     // Update Simulation Tick & Active Mode Badges
     const loop = this.getGameLoop?.();
@@ -2456,7 +2476,6 @@ export class DevPanel {
         ? (tickNum === 0 ? `⏸️ STOPPED (Tick 0)` : `⏸️ PAUSED (Tick ${tickNum})`)
         : `Tick ${tickNum} (${modeLabel})`;
     }
-    this.updateSceneSaveButtonState();
     const entityModeBadge = this.container.querySelector("#badge-entity-effective-mode") as HTMLElement | null;
     if (entityModeBadge && e) {
       const eff = e.getEffectiveCollisionMode(1 / 60);
@@ -2471,6 +2490,9 @@ export class DevPanel {
       const secs = (count / 60).toFixed(2);
       bufferBadge.textContent = `${count}/${cap} ticks (${secs}s)`;
     }
+
+    if (!this.isSectionCollapsed("diagnostics")) {
+      const speed = Math.hypot(e.velocity.x, e.velocity.y).toFixed(2);
 
     this.inspectorEl.innerHTML = `
       <div class="inspect-item">
@@ -2579,9 +2601,10 @@ export class DevPanel {
       </div>
       ` : ''}
     `;
+    }
 
     // Real-time update of live Energy Pool & Stamina status bars
-    if (isChar && char) {
+    if (!this.isSectionCollapsed("behaviors") && isChar && char) {
       if (char.energyPool) {
         const ep = char.energyPool;
         const curE = ep.getCurrentEnergy(char.properties);
@@ -2644,7 +2667,7 @@ export class DevPanel {
       }
     }
 
-    if (e.consumableModule) {
+    if (!this.isSectionCollapsed("behaviors") && e.consumableModule) {
       const cm = e.consumableModule;
       const curE = cm.getRemainingEnergy(e.properties);
       const maxE = cm.getTotalEnergy(e.properties);

@@ -1581,6 +1581,9 @@ body.edit-mode #game-canvas {
   border-left: none !important;
   transform: translateX(100%);
   opacity: 0;
+  visibility: hidden;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   pointer-events: none;
   overflow: hidden;
 }
@@ -5865,7 +5868,7 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
   letter-spacing: 0.04em;
   text-transform: none;
-  transition: all 0.1s ease;
+  transition: opacity 0.1s ease;
 }
 
 .hud-tag-name {
