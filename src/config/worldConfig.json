@@ -1,6 +1,6 @@
 {
-  "version": 212,
-  "lastSaved": "2026-12-16T14:19:56.176Z",
+  "version": 269,
+  "lastSaved": "2026-12-17T03:49:26.727Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2556,7 +2556,7 @@
               "showInLegend": true
             },
             "swap": {
-              "code": "MouseMiddle",
+              "code": "KeyF",
               "requireCleanPress": true
             },
             "consume": {
@@ -2578,11 +2578,12 @@
               "code": "MouseLeft",
               "requireCleanPress": false,
               "inputMode": "staged",
-              "stageCode": null,
-              "stageMode": "switch",
-              "stageDefault": true,
+              "stageCode": "KeyC",
+              "stageMode": "toggle",
+              "stageDefault": false,
               "stageLabel": "Throw / Shoot",
-              "stageIndex": 1
+              "stageIndex": 1,
+              "stageGroup": "shoot"
             },
             "consumeMode": "toggle",
             "pickupAndConsume": {
@@ -2594,7 +2595,7 @@
               "stageIndex": 2
             },
             "pickupAndConsumeWhenEmpty": true,
-            "pickupAndConsumeSwapNonFood": true
+            "pickupAndConsumeSwapNonFood": false
           },
           {
             "type": "throw",
@@ -2606,9 +2607,6 @@
               "code": "MouseLeft",
               "requireCleanPress": false,
               "inputMode": "staged",
-              "stageCode": null,
-              "stageMode": "switch",
-              "stageDefault": true,
               "stageLabel": "Throw / Shoot",
               "stageIndex": 1
             },
@@ -2655,7 +2653,9 @@
             "latchThrowOverride": true,
             "throwStyleToggleTrigger": {
               "code": "KeyT",
-              "requireCleanPress": true
+              "requireCleanPress": true,
+              "inputMode": "direct",
+              "stageIndex": 1
             },
             "powerThrowMode": "chargeToMax",
             "powerThrowChargeSpeed": 150,
@@ -2693,9 +2693,10 @@
               "requireCleanPress": false,
               "inputMode": "staged",
               "stageCode": null,
-              "stageMode": "switch",
+              "stageMode": "toggle",
               "stageLabel": "Laser",
-              "stageIndex": 2
+              "stageIndex": 2,
+              "stageDefault": true
             },
             "powerLevel": {
               "source": "none",
@@ -2718,7 +2719,25 @@
             "hudPlacement": "screen",
             "hudLayout": "fixed",
             "hudIconOnly": true,
-            "notchesPerStage": 1
+            "notchesPerStage": 1,
+            "stages": [
+              {
+                "index": 1,
+                "label": "Throw / Shoot",
+                "activationCode": "KeyC",
+                "mode": "toggle",
+                "isDefault": false,
+                "inScrollWheel": true
+              },
+              {
+                "index": 2,
+                "label": "Laser",
+                "activationCode": null,
+                "mode": "toggle",
+                "isDefault": true,
+                "inScrollWheel": true
+              }
+            ]
           }
         ]
       },
@@ -4193,75 +4212,6 @@
         "bumpiness": 0.28,
         "seed": 108
       }
-    },
-    {
-      "id": "super-apple-center",
-      "name": "Super Apple",
-      "prefabId": "prefab_super_apple",
-      "position": {
-        "x": 15,
-        "y": 15,
-        "z": 0
-      },
-      "color": "#ff1493",
-      "visualShape": "circle",
-      "isSleeping": true,
-      "hasRigidbody": true,
-      "hasCollider": true,
-      "hasFriction": true,
-      "hasBounce": true,
-      "hasVerticalPosition": true,
-      "hasGravity": true,
-      "hasRollModule": false,
-      "hasConsumableModule": true,
-      "hasGunModule": false,
-      "hasHealthModule": false,
-      "hasDamageAuraModule": false,
-      "hasDamageSolverModule": false,
-      "mass": 0.45,
-      "colliderRadius": 0.3,
-      "bounceMod": 0.2,
-      "verticalBounce": true,
-      "staticGroundFrictionMod": 1,
-      "dynamicGroundFrictionMod": 1,
-      "rigidbodyModule": {
-        "enabled": true,
-        "mass": 0.45,
-        "collisionMode": "dynamic",
-        "hasVerticalVelocity": true
-      },
-      "colliderModule": {
-        "enabled": true,
-        "radius": 0.3
-      },
-      "frictionModule": {
-        "enabled": true,
-        "staticFrictionMod": 1,
-        "dynamicFrictionMod": 1
-      },
-      "bounceModule": {
-        "enabled": true,
-        "bounceMod": 0.2,
-        "verticalBounce": true
-      },
-      "verticalPositionModule": {
-        "enabled": true,
-        "z": 0
-      },
-      "gravityModule": {
-        "enabled": true
-      },
-      "consumableModule": {
-        "enabled": true,
-        "tag": "food",
-        "totalEnergyJoules": 10000,
-        "remainingEnergyJoules": 10000,
-        "consumeRateWatts": 2000,
-        "healRate": 0,
-        "minScaleFloor": 1,
-        "minRadiusFloor": 0.3,
-        "unlimited": true
-      }
     }
   ],
   "prefabs": [
@@ -4408,6 +4358,86 @@
           "minScaleFloor": 1,
           "minRadiusFloor": 0.3,
           "unlimited": true
+        }
+      }
+    },
+    {
+      "id": "prefab_barf_ball",
+      "name": "Barf Ball",
+      "icon": "🤮",
+      "archetype": {
+        "id": "archetype_barf_ball",
+        "name": "Barf Ball",
+        "position": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "color": "#65a30d",
+        "visualShape": "circle",
+        "isSleeping": false,
+        "hasRigidbody": true,
+        "hasCollider": true,
+        "hasFriction": true,
+        "hasBounce": true,
+        "hasVerticalPosition": true,
+        "hasGravity": true,
+        "hasRollModule": true,
+        "hasConsumableModule": true,
+        "hasGunModule": false,
+        "hasHealthModule": false,
+        "hasDamageAuraModule": false,
+        "hasDamageSolverModule": false,
+        "mass": 0.55,
+        "colliderRadius": 0.25,
+        "bounceMod": 0.25,
+        "verticalBounce": true,
+        "staticGroundFrictionMod": 0.42,
+        "dynamicGroundFrictionMod": 0.42,
+        "rigidbodyModule": {
+          "enabled": true,
+          "mass": 0.55,
+          "collisionMode": "dynamic",
+          "hasVerticalVelocity": true
+        },
+        "colliderModule": {
+          "enabled": true,
+          "radius": 0.25
+        },
+        "frictionModule": {
+          "enabled": true,
+          "staticFrictionMod": 0.42,
+          "dynamicFrictionMod": 0.42
+        },
+        "bounceModule": {
+          "enabled": true,
+          "bounceMod": 0.25,
+          "verticalBounce": true
+        },
+        "verticalPositionModule": {
+          "enabled": true,
+          "z": 0
+        },
+        "gravityModule": {
+          "enabled": true
+        },
+        "rollModule": {
+          "enabled": true,
+          "rollResistance": 0.25,
+          "bumpyRollEnabled": true,
+          "bumpiness": 0.65,
+          "seed": 65774
+        },
+        "consumableModule": {
+          "enabled": true,
+          "tag": "vomit",
+          "totalEnergyJoules": 4000,
+          "remainingEnergyJoules": 4000,
+          "consumeRateWatts": 8000,
+          "healRate": 0,
+          "minScaleFloor": 0.25,
+          "minRadiusFloor": 0.12,
+          "unlimited": false
         }
       }
     },
@@ -6136,7 +6166,7 @@
                   "showInLegend": true
                 },
                 "swap": {
-                  "code": "MouseMiddle",
+                  "code": "KeyF",
                   "requireCleanPress": true
                 },
                 "consume": {
@@ -6158,11 +6188,12 @@
                   "code": "MouseLeft",
                   "requireCleanPress": false,
                   "inputMode": "staged",
-                  "stageCode": null,
-                  "stageMode": "switch",
-                  "stageDefault": true,
+                  "stageCode": "KeyC",
+                  "stageMode": "toggle",
+                  "stageDefault": false,
                   "stageLabel": "Throw / Shoot",
-                  "stageIndex": 1
+                  "stageIndex": 1,
+                  "stageGroup": "shoot"
                 },
                 "consumeMode": "toggle",
                 "pickupAndConsume": {
@@ -6174,7 +6205,7 @@
                   "stageIndex": 2
                 },
                 "pickupAndConsumeWhenEmpty": true,
-                "pickupAndConsumeSwapNonFood": true
+                "pickupAndConsumeSwapNonFood": false
               },
               {
                 "type": "throw",
@@ -6186,9 +6217,6 @@
                   "code": "MouseLeft",
                   "requireCleanPress": false,
                   "inputMode": "staged",
-                  "stageCode": null,
-                  "stageMode": "switch",
-                  "stageDefault": true,
                   "stageLabel": "Throw / Shoot",
                   "stageIndex": 1
                 },
@@ -6235,7 +6263,9 @@
                 "latchThrowOverride": true,
                 "throwStyleToggleTrigger": {
                   "code": "KeyT",
-                  "requireCleanPress": true
+                  "requireCleanPress": true,
+                  "inputMode": "direct",
+                  "stageIndex": 1
                 },
                 "powerThrowMode": "chargeToMax",
                 "powerThrowChargeSpeed": 150,
@@ -6273,9 +6303,10 @@
                   "requireCleanPress": false,
                   "inputMode": "staged",
                   "stageCode": null,
-                  "stageMode": "switch",
+                  "stageMode": "toggle",
                   "stageLabel": "Laser",
-                  "stageIndex": 2
+                  "stageIndex": 2,
+                  "stageDefault": true
                 },
                 "powerLevel": {
                   "source": "none",
@@ -6298,7 +6329,25 @@
                 "hudPlacement": "screen",
                 "hudLayout": "fixed",
                 "hudIconOnly": true,
-                "notchesPerStage": 1
+                "notchesPerStage": 1,
+                "stages": [
+                  {
+                    "index": 1,
+                    "label": "Throw / Shoot",
+                    "activationCode": "KeyC",
+                    "mode": "toggle",
+                    "isDefault": false,
+                    "inScrollWheel": true
+                  },
+                  {
+                    "index": 2,
+                    "label": "Laser",
+                    "activationCode": null,
+                    "mode": "toggle",
+                    "isDefault": true,
+                    "inScrollWheel": true
+                  }
+                ]
               }
             ]
           },
@@ -8884,7 +8933,7 @@
                 "showInLegend": true
               },
               "swap": {
-                "code": "MouseMiddle",
+                "code": "KeyF",
                 "requireCleanPress": true
               },
               "consume": {
@@ -8906,11 +8955,12 @@
                 "code": "MouseLeft",
                 "requireCleanPress": false,
                 "inputMode": "staged",
-                "stageCode": null,
-                "stageMode": "switch",
-                "stageDefault": true,
+                "stageCode": "KeyC",
+                "stageMode": "toggle",
+                "stageDefault": false,
                 "stageLabel": "Throw / Shoot",
-                "stageIndex": 1
+                "stageIndex": 1,
+                "stageGroup": "shoot"
               },
               "consumeMode": "toggle",
               "pickupAndConsume": {
@@ -8922,7 +8972,7 @@
                 "stageIndex": 2
               },
               "pickupAndConsumeWhenEmpty": true,
-              "pickupAndConsumeSwapNonFood": true
+              "pickupAndConsumeSwapNonFood": false
             },
             {
               "type": "throw",
@@ -8934,9 +8984,6 @@
                 "code": "MouseLeft",
                 "requireCleanPress": false,
                 "inputMode": "staged",
-                "stageCode": null,
-                "stageMode": "switch",
-                "stageDefault": true,
                 "stageLabel": "Throw / Shoot",
                 "stageIndex": 1
               },
@@ -8983,7 +9030,9 @@
               "latchThrowOverride": true,
               "throwStyleToggleTrigger": {
                 "code": "KeyT",
-                "requireCleanPress": true
+                "requireCleanPress": true,
+                "inputMode": "direct",
+                "stageIndex": 1
               },
               "powerThrowMode": "chargeToMax",
               "powerThrowChargeSpeed": 150,
@@ -9021,9 +9070,10 @@
                 "requireCleanPress": false,
                 "inputMode": "staged",
                 "stageCode": null,
-                "stageMode": "switch",
+                "stageMode": "toggle",
                 "stageLabel": "Laser",
-                "stageIndex": 2
+                "stageIndex": 2,
+                "stageDefault": true
               },
               "powerLevel": {
                 "source": "none",
@@ -9046,7 +9096,25 @@
               "hudPlacement": "screen",
               "hudLayout": "fixed",
               "hudIconOnly": true,
-              "notchesPerStage": 1
+              "notchesPerStage": 1,
+              "stages": [
+                {
+                  "index": 1,
+                  "label": "Throw / Shoot",
+                  "activationCode": "KeyC",
+                  "mode": "toggle",
+                  "isDefault": false,
+                  "inScrollWheel": true
+                },
+                {
+                  "index": 2,
+                  "label": "Laser",
+                  "activationCode": null,
+                  "mode": "toggle",
+                  "isDefault": true,
+                  "inScrollWheel": true
+                }
+              ]
             }
           ]
         },
@@ -11514,7 +11582,21 @@
                 "id": "block-stage-scroller",
                 "name": "Stage Scroller",
                 "enabled": true,
-                "inheritFromPrefabId": "prefab_player"
+                "scrollCycleMode": "normal",
+                "hudPlacement": "screen",
+                "hudLayout": "fixed",
+                "hudIconOnly": true,
+                "notchesPerStage": 1,
+                "stages": [
+                  {
+                    "index": 1,
+                    "label": "Throw / Shoot",
+                    "activationCode": "KeyC",
+                    "mode": "toggle",
+                    "isDefault": false,
+                    "inScrollWheel": true
+                  }
+                ]
               }
             ]
           },
@@ -14018,7 +14100,21 @@
               "id": "block-stage-scroller",
               "name": "Stage Scroller",
               "enabled": true,
-              "inheritFromPrefabId": "prefab_player"
+              "scrollCycleMode": "normal",
+              "hudPlacement": "screen",
+              "hudLayout": "fixed",
+              "hudIconOnly": true,
+              "notchesPerStage": 1,
+              "stages": [
+                {
+                  "index": 1,
+                  "label": "Throw / Shoot",
+                  "activationCode": "KeyC",
+                  "mode": "toggle",
+                  "isDefault": false,
+                  "inScrollWheel": true
+                }
+              ]
             }
           ]
         },
@@ -19964,10 +20060,11 @@
                   "code": "MouseLeft",
                   "requireCleanPress": false,
                   "inputMode": "staged",
-                  "stageCode": "Digit3",
-                  "stageMode": "switch",
+                  "stageCode": "KeyC",
+                  "stageMode": "toggle",
                   "stageLabel": "Throw Up",
-                  "stageIndex": 3
+                  "stageIndex": 3,
+                  "stageDefault": true
                 },
                 "chargeTrigger": {
                   "code": "MouseLeft",
@@ -21256,8 +21353,8 @@
         "vomitModule": {
           "enabled": true,
           "energyPerGlob": 1200,
-          "maxBallEnergy": 4000,
-          "maxBallRadius": 0.5,
+          "maxBallEnergy": 8000,
+          "maxBallRadius": 0.4,
           "maxLaunchEnergy": 2000,
           "minRemainingEnergyFloor": 500,
           "launchSpeed": 11,
@@ -22832,10 +22929,11 @@
                 "code": "MouseLeft",
                 "requireCleanPress": false,
                 "inputMode": "staged",
-                "stageCode": "Digit3",
-                "stageMode": "switch",
+                "stageCode": "KeyC",
+                "stageMode": "toggle",
                 "stageLabel": "Throw Up",
-                "stageIndex": 3
+                "stageIndex": 3,
+                "stageDefault": true
               },
               "chargeTrigger": {
                 "code": "MouseLeft",
