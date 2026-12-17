@@ -465,6 +465,9 @@ export function buildDynamicControlLegend(
         addMovementVars(b, b.mode || "wasd", "Move");
         if (char.walkingModule?.canSprint !== false) {
           pushSlot(b, "sprint", b.sprint, "Sprint");
+          if (b.doubleTapDirectionToSprint && !isSlotSet(b.sprint) && isVarVisibleInLegend(b, "doubleTapSprint", true)) {
+            pushItem(b, "doubleTapSprint", ["2× Move"], "Sprint");
+          }
         }
         if (char.rollMovementModule && isSlotSet(b.brake)) {
           pushSlot(b, "brake", b.brake, "Brake");
@@ -477,6 +480,9 @@ export function buildDynamicControlLegend(
         const rollMode = b.mode || (device === "gamepad" ? "analogStick" : "wasd");
         addMovementVars(b, rollMode, "Roll");
         pushSlot(b, "sprint", b.sprint, "Fast Roll");
+        if (b.doubleTapDirectionToSprint && !isSlotSet(b.sprint) && isVarVisibleInLegend(b, "doubleTapSprint", true)) {
+          pushItem(b, "doubleTapSprint", ["2× Move"], "Fast Roll");
+        }
         pushSlot(b, "brake", b.brake, "Brake");
         break;
       }

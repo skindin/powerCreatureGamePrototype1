@@ -280,7 +280,7 @@ export class ControlsInspector {
             blk.forwardTrigger = { code: "MouseRight", requireCleanPress: false };
           }
           if (!blk.sprint) {
-            blk.sprint = { code: "ShiftLeft", mode: "hold", requireCleanPress: false };
+            blk.sprint = { code: null, mode: "hold", requireCleanPress: false };
           }
           if (!blk.brake) {
             blk.brake = { code: "Space", requireCleanPress: false };
@@ -2174,7 +2174,7 @@ export class ControlsInspector {
         b.strafeRightKey = b.strafeRightKey !== undefined ? b.strafeRightKey : "KeyD";
         b.cursorSteerTrigger = b.cursorSteerTrigger || { code: "GamepadLB" };
         b.cursorSteerMode = b.cursorSteerMode || "whenHoldingButton";
-        b.sprint = b.sprint || { code: "ShiftLeft", mode: "hold" };
+        b.sprint = b.sprint || { code: null, mode: "hold" };
 
         const renderMoveKey = (dir: string, keyName: "upKey" | "downKey" | "leftKey" | "rightKey" | "reverseKey" | "strafeLeftKey" | "strafeRightKey") => {
           const isListening = this.listeningBlockTarget?.blockId === b.id && this.listeningBlockTarget?.isMoveKey === keyName;
@@ -2321,6 +2321,18 @@ export class ControlsInspector {
                     <option value="toggle" ${b.sprint.mode === "toggle" ? "selected" : ""}>Toggle Sprint</option>
                   </select>
                 </div>
+                <div style="margin-top: 6px; display: flex; flex-direction: column; gap: 4px;">
+                  <label style="display: flex; align-items: center; gap: 5px; font-size: 0.64rem; color: #cbd5e1; cursor: pointer;">
+                    <input type="checkbox" class="block-double-tap-sprint" data-block-id="${b.id}" ${b.doubleTapDirectionToSprint ? "checked" : ""} />
+                    <span>Double-tap any direction key to sprint</span>
+                  </label>
+                  ${b.doubleTapDirectionToSprint ? `
+                    <label style="display: flex; align-items: center; gap: 6px; font-size: 0.62rem; color: #94a3b8; padding-left: 18px;">
+                      <span>Double-Tap Window (ms):</span>
+                      <input type="number" class="block-double-tap-sprint-window" data-block-id="${b.id}" value="${Math.max(100, Math.min(800, Number(b.doubleTapSprintWindowMs ?? 280) || 280))}" min="100" max="800" step="10" style="width: 58px; font-size: 0.66rem; padding: 1px 4px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;" />
+                    </label>
+                  ` : ""}
+                </div>
               </div>
             </div>
           </div>
@@ -2338,7 +2350,7 @@ export class ControlsInspector {
         b.reverseKey = b.reverseKey !== undefined ? b.reverseKey : "KeyS";
         b.strafeLeftKey = b.strafeLeftKey !== undefined ? b.strafeLeftKey : "KeyA";
         b.strafeRightKey = b.strafeRightKey !== undefined ? b.strafeRightKey : "KeyD";
-        b.sprint = b.sprint || { code: isGp ? "GamepadLS" : "ShiftLeft", mode: "hold" };
+        b.sprint = b.sprint || { code: isGp ? "GamepadLS" : null, mode: "hold" };
         b.brake = b.brake || { code: isGp ? "GamepadLT" : "Space" };
         const faceRoll = b.faceRollDirection !== false;
 
@@ -2450,6 +2462,18 @@ export class ControlsInspector {
                     <option value="hold" ${b.sprint.mode !== "toggle" ? "selected" : ""}>Hold to Sprint</option>
                     <option value="toggle" ${b.sprint.mode === "toggle" ? "selected" : ""}>Toggle Sprint</option>
                   </select>
+                </div>
+                <div style="margin-top: 6px; display: flex; flex-direction: column; gap: 4px;">
+                  <label style="display: flex; align-items: center; gap: 5px; font-size: 0.64rem; color: #cbd5e1; cursor: pointer;">
+                    <input type="checkbox" class="block-double-tap-sprint" data-block-id="${b.id}" ${b.doubleTapDirectionToSprint ? "checked" : ""} />
+                    <span>Double-tap any direction key to sprint</span>
+                  </label>
+                  ${b.doubleTapDirectionToSprint ? `
+                    <label style="display: flex; align-items: center; gap: 6px; font-size: 0.62rem; color: #94a3b8; padding-left: 18px;">
+                      <span>Double-Tap Window (ms):</span>
+                      <input type="number" class="block-double-tap-sprint-window" data-block-id="${b.id}" value="${Math.max(100, Math.min(800, Number(b.doubleTapSprintWindowMs ?? 280) || 280))}" min="100" max="800" step="10" style="width: 58px; font-size: 0.66rem; padding: 1px 4px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;" />
+                    </label>
+                  ` : ""}
                 </div>
               </div>
               <div>
@@ -3577,25 +3601,25 @@ export class ControlsInspector {
               </label>
             </div>
             ${this.renderControllerAimSettings(
-              b.id,
-              "aimInputModeOverride",
-              b.aimInputModeOverride,
-              "cursorPresetId",
-              b.cursorPresetId,
-              "rawVectorPresetId",
-              b.rawVectorPresetId,
-              "Item Selection Input Mode"
-            )}
+                b.id,
+                "aimInputModeOverride",
+                b.aimInputModeOverride,
+                "cursorPresetId",
+                b.cursorPresetId,
+                "rawVectorPresetId",
+                b.rawVectorPresetId,
+                "Item Selection Input Mode"
+              )}
             ${this.renderControllerAimSettings(
-              b.id,
-              "gunAimInputModeOverride",
-              b.gunAimInputModeOverride,
-              "gunCursorPresetId",
-              b.gunCursorPresetId,
-              "gunRawVectorPresetId",
-              b.gunRawVectorPresetId,
-              "Gun / Weapon Aiming Mode"
-            )}
+                b.id,
+                "gunAimInputModeOverride",
+                b.gunAimInputModeOverride,
+                "gunCursorPresetId",
+                b.gunCursorPresetId,
+                "gunRawVectorPresetId",
+                b.gunRawVectorPresetId,
+                "Gun / Weapon Aiming Mode"
+              )}
           </div>
         `;
       }
@@ -5207,7 +5231,9 @@ export class ControlsInspector {
               reverseKey: "KeyS",
               strafeLeftKey: "KeyA",
               strafeRightKey: "KeyD",
-              sprint: { code: "ShiftLeft", mode: "hold" },
+              sprint: { code: null, mode: "hold" },
+              doubleTapDirectionToSprint: true,
+              doubleTapSprintWindowMs: 280,
             });
           } else if (type === "rollMovement") {
             rawBlocks.push(isGamepad ? {
@@ -5232,7 +5258,9 @@ export class ControlsInspector {
               reverseKey: "KeyS",
               strafeLeftKey: "KeyA",
               strafeRightKey: "KeyD",
-              sprint: { code: "ShiftLeft", mode: "hold", requireCleanPress: false },
+              sprint: { code: null, mode: "hold", requireCleanPress: false },
+              doubleTapDirectionToSprint: true,
+              doubleTapSprintWindowMs: 280,
               brake: { code: "Space", requireCleanPress: false },
               faceRollDirection: true,
             });
@@ -6124,6 +6152,39 @@ export class ControlsInspector {
           if (block && block.sprint) {
             block.sprint.mode = (e.target as HTMLSelectElement).value as any;
             block.sprint.requireCleanPress = block.sprint.mode === "toggle";
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      // Double-tap direction key to sprint toggle
+      root.querySelectorAll(".block-double-tap-sprint").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as WalkSprintControlBlock | RollMovementControlBlock;
+          if (block) {
+            block.doubleTapDirectionToSprint = (e.target as HTMLInputElement).checked;
+            if (block.doubleTapDirectionToSprint && block.doubleTapSprintWindowMs === undefined) {
+              block.doubleTapSprintWindowMs = 280;
+            }
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Double-tap sprint window (ms)
+      root.querySelectorAll(".block-double-tap-sprint-window").forEach((inp) => {
+        inp.addEventListener("change", (e) => {
+          const bId = (inp as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as WalkSprintControlBlock | RollMovementControlBlock;
+          if (block) {
+            const raw = Number((e.target as HTMLInputElement).value);
+            const clamped = Math.max(100, Math.min(800, Number.isFinite(raw) ? Math.round(raw) : 280));
+            block.doubleTapSprintWindowMs = clamped;
+            (e.target as HTMLInputElement).value = String(clamped);
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

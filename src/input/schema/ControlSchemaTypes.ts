@@ -410,6 +410,8 @@ export interface WalkSprintControlBlock extends ControlBlockBase {
   sprint?: BlockInputSlot & {
     mode?: "hold" | "toggle";
   };
+  doubleTapDirectionToSprint?: boolean; // When true, double-tapping any directional move key triggers sprint until movement stops
+  doubleTapSprintWindowMs?: number;     // Max time window (ms) between taps to trigger double-tap sprint (default 280)
   brake?: BlockInputSlot; // Dedicated brake key/button for rolling creatures
   jump?: BlockInputSlot; // Legacy fallback if jump is embedded in this block
 }
@@ -438,6 +440,8 @@ export interface RollMovementControlBlock extends ControlBlockBase {
   sprint?: BlockInputSlot & {
     mode?: "hold" | "toggle";
   };
+  doubleTapDirectionToSprint?: boolean; // When true, double-tapping any directional move key triggers fast roll / sprint until movement stops
+  doubleTapSprintWindowMs?: number;     // Max time window (ms) between taps to trigger double-tap sprint (default 280)
   brake?: BlockInputSlot; // Dedicated brake key/button for rolling creatures (e.g. Space / Gamepad LT)
   faceRollDirection?: boolean; // Default true: automatically face roll movement direction
 }

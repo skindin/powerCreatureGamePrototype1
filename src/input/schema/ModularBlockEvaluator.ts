@@ -2920,25 +2920,109 @@ export class ModularBlockEvaluator {
     const evalSprintSlot = (
       sprintSlot: (BlockInputSlot & { mode?: "hold" | "toggle" }) | undefined,
       blockId: string,
-      intentPrefix: string
+      intentPrefix: string,
+      doubleTapConfig?: {
+        enabled?: boolean;
+        windowMs?: number;
+        dirCodes: string[];
+        moveMag: number;
+      }
     ): void => {
-      if (!sprintSlot) return;
-      const isSprintHold = sprintSlot.mode !== "toggle";
-      if (!isSprintHold) {
-        const toggleSprintSlot: BlockInputSlot = { ...sprintSlot, requireCleanPress: true };
-        if (isSlotActive(toggleSprintSlot, "down", true, blockId, `${intentPrefix}.sprintToggle`)) {
-          char.isSprinting = !char.isSprinting;
-          claimSlot(toggleSprintSlot, blockId, `${intentPrefix}.sprintToggle`, true);
+      let doubleTapTriggered = false;
+      const dtEnabled = Boolean(doubleTapConfig?.enabled);
+      const dtWindowMs = Math.max(100, Math.min(800, Number(doubleTapConfig?.windowMs ?? 280) || 280));
+      const dtStateKey = `_doubleTapSprintState_${blockId}`;
+      const dtState: {
+        active: boolean;
+        zeroMoveSince: number | null;
+        prevDown: Record<string, boolean>;
+        lastPressTime: Record<string, number>;
+        releasedSincePress: Record<string, boolean>;
+      } = (char as any)[dtStateKey] || {
+        active: false,
+        zeroMoveSince: null,
+        prevDown: {},
+        lastPressTime: {},
+        releasedSincePress: {},
+      };
+      (char as any)[dtStateKey] = dtState;
+
+      if (dtEnabled && doubleTapConfig && doubleTapConfig.dirCodes.length > 0) {
+        for (const code of doubleTapConfig.dirCodes) {
+          const downNow = tokens.isDown(code);
+          const wasDown = Boolean(dtState.prevDown[code]);
+          dtState.prevDown[code] = downNow;
+
+          if (downNow && !wasDown) {
+            const lastPress = dtState.lastPressTime[code] ?? 0;
+            const hadRelease = Boolean(dtState.releasedSincePress[code]);
+            if (hadRelease && now - lastPress <= dtWindowMs) {
+              dtState.active = true;
+              dtState.zeroMoveSince = null;
+              doubleTapTriggered = true;
+            }
+            dtState.lastPressTime[code] = now;
+            dtState.releasedSincePress[code] = false;
+          } else if (!downNow && wasDown) {
+            dtState.releasedSincePress[code] = true;
+          }
         }
-        if (char.isSprinting) isSprinting = true;
+
+        const isExhausted = Boolean(char.energyPool?.isExhausted);
+        if (isBraking || isExhausted) {
+          dtState.active = false;
+          dtState.zeroMoveSince = null;
+        } else if (doubleTapConfig.moveMag > 0.05) {
+          dtState.zeroMoveSince = null;
+        } else if (dtState.active) {
+          // Small 90ms grace window when rolling fingers between direction keys (e.g. W -> D)
+          if (dtState.zeroMoveSince === null) {
+            dtState.zeroMoveSince = now;
+          } else if (now - dtState.zeroMoveSince >= 90) {
+            dtState.active = false;
+            dtState.zeroMoveSince = null;
+          }
+        }
       } else {
-        if (isSlotActive(sprintSlot, "hold", false, blockId, `${intentPrefix}.sprint`)) {
-          isSprinting = true;
-          claimSlot(sprintSlot, blockId, `${intentPrefix}.sprint`, false);
+        dtState.active = false;
+        dtState.zeroMoveSince = null;
+      }
+
+      const hasExplicitSprintCode = Boolean(sprintSlot?.code);
+      if (hasExplicitSprintCode && sprintSlot) {
+        const isSprintHold = sprintSlot.mode !== "toggle";
+        if (!isSprintHold) {
+          const toggleSprintSlot: BlockInputSlot = { ...sprintSlot, requireCleanPress: true };
+          if (isSlotActive(toggleSprintSlot, "down", true, blockId, `${intentPrefix}.sprintToggle`)) {
+            char.isSprinting = !char.isSprinting;
+            if (!char.isSprinting) {
+              dtState.active = false;
+            }
+            claimSlot(toggleSprintSlot, blockId, `${intentPrefix}.sprintToggle`, true);
+          }
+          if (doubleTapTriggered) {
+            char.isSprinting = true;
+          }
+          if (char.isSprinting || dtState.active) {
+            isSprinting = true;
+          }
         } else {
-          isSprinting = false;
+          if (isSlotActive(sprintSlot, "hold", false, blockId, `${intentPrefix}.sprint`)) {
+            isSprinting = true;
+            claimSlot(sprintSlot, blockId, `${intentPrefix}.sprint`, false);
+          } else if (dtState.active) {
+            isSprinting = true;
+          } else {
+            isSprinting = false;
+          }
+          char.isSprinting = isSprinting;
         }
+      } else if (dtEnabled) {
+        isSprinting = dtState.active;
         char.isSprinting = isSprinting;
+      } else if (sprintSlot) {
+        isSprinting = false;
+        char.isSprinting = false;
       }
     };
 
@@ -2992,7 +3076,19 @@ export class ModularBlockEvaluator {
           const { vx, vy } = evalHorizontalModeBlock(b, "roll", b.faceRollDirection !== false);
           moveX += vx;
           moveY += vy;
-          evalSprintSlot(b.sprint, b.id, "roll");
+          const rollDirCodes = [
+            b.moveKeys?.upKey,
+            b.moveKeys?.downKey,
+            b.moveKeys?.leftKey,
+            b.moveKeys?.rightKey,
+            ...(effectiveRollMode === "walkToMouse" ? [b.reverseKey, b.strafeLeftKey, b.strafeRightKey] : []),
+          ].filter((c): c is string => Boolean(c));
+          evalSprintSlot(b.sprint, b.id, "roll", {
+            enabled: Boolean(b.doubleTapDirectionToSprint),
+            windowMs: b.doubleTapSprintWindowMs,
+            dirCodes: rollDirCodes,
+            moveMag: Math.hypot(moveX, moveY),
+          });
           break;
         }
 
@@ -3240,8 +3336,20 @@ export class ModularBlockEvaluator {
             }
           }
 
-          // Sprint
-          evalSprintSlot(b.sprint, b.id, "locomotion");
+          // Sprint (explicit sprint button and/or double-tap any direction key)
+          const walkDirCodes = [
+            b.moveKeys?.upKey,
+            b.moveKeys?.downKey,
+            b.moveKeys?.leftKey,
+            b.moveKeys?.rightKey,
+            ...(b.mode === "walkToMouse" ? [b.reverseKey, b.strafeLeftKey, b.strafeRightKey] : []),
+          ].filter((c): c is string => Boolean(c));
+          evalSprintSlot(b.sprint, b.id, "locomotion", {
+            enabled: Boolean(b.doubleTapDirectionToSprint),
+            windowMs: b.doubleTapSprintWindowMs,
+            dirCodes: walkDirCodes,
+            moveMag: Math.hypot(moveX, moveY),
+          });
 
           // Brake (legacy fallback on walk block if any)
           if (b.brake && b.brake.code) {

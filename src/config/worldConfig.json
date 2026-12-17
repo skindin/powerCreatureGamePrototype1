@@ -2507,7 +2507,7 @@
               "rightKey": "KeyD"
             },
             "sprint": {
-              "code": "ShiftLeft",
+              "code": null,
               "mode": "toggle",
               "requireCleanPress": true
             },
@@ -2521,7 +2521,9 @@
             "cursorSteerTrigger": {
               "code": "GamepadLB"
             },
-            "cursorSteerMode": "whenHoldingButton"
+            "cursorSteerMode": "whenHoldingButton",
+            "doubleTapDirectionToSprint": true,
+            "doubleTapSprintWindowMs": 280
           },
           {
             "type": "jump",
@@ -6117,7 +6119,7 @@
                   "rightKey": "KeyD"
                 },
                 "sprint": {
-                  "code": "ShiftLeft",
+                  "code": null,
                   "mode": "toggle",
                   "requireCleanPress": true
                 },
@@ -6131,7 +6133,9 @@
                 "cursorSteerTrigger": {
                   "code": "GamepadLB"
                 },
-                "cursorSteerMode": "whenHoldingButton"
+                "cursorSteerMode": "whenHoldingButton",
+                "doubleTapDirectionToSprint": true,
+                "doubleTapSprintWindowMs": 280
               },
               {
                 "type": "jump",
@@ -8884,7 +8888,7 @@
                 "rightKey": "KeyD"
               },
               "sprint": {
-                "code": "ShiftLeft",
+                "code": null,
                 "mode": "toggle",
                 "requireCleanPress": true
               },
@@ -8898,7 +8902,9 @@
               "cursorSteerTrigger": {
                 "code": "GamepadLB"
               },
-              "cursorSteerMode": "whenHoldingButton"
+              "cursorSteerMode": "whenHoldingButton",
+              "doubleTapDirectionToSprint": true,
+              "doubleTapSprintWindowMs": 280
             },
             {
               "type": "jump",
@@ -11524,7 +11530,7 @@
                 "id": "block-rollMovement-mwrryhrs",
                 "name": "Roll Movement & Brake",
                 "enabled": true,
-                "mode": "wasd",
+                "mode": "inheritLocomotion",
                 "moveKeys": {
                   "upKey": "KeyW",
                   "downKey": "KeyS",
@@ -11540,7 +11546,7 @@
                 "strafeLeftKey": "KeyA",
                 "strafeRightKey": "KeyD",
                 "sprint": {
-                  "code": "ShiftLeft",
+                  "code": null,
                   "mode": "hold",
                   "requireCleanPress": false
                 },
@@ -11548,7 +11554,9 @@
                   "code": "KeyZ",
                   "requireCleanPress": false
                 },
-                "faceRollDirection": true
+                "faceRollDirection": true,
+                "doubleTapDirectionToSprint": true,
+                "doubleTapSprintWindowMs": 280
               },
               {
                 "type": "locomotionStance",
@@ -14052,7 +14060,7 @@
               "id": "block-rollMovement-mwrryhrs",
               "name": "Roll Movement & Brake",
               "enabled": true,
-              "mode": "wasd",
+              "mode": "inheritLocomotion",
               "moveKeys": {
                 "upKey": "KeyW",
                 "downKey": "KeyS",
@@ -14068,7 +14076,7 @@
               "strafeLeftKey": "KeyA",
               "strafeRightKey": "KeyD",
               "sprint": {
-                "code": "ShiftLeft",
+                "code": null,
                 "mode": "hold",
                 "requireCleanPress": false
               },
@@ -14076,7 +14084,9 @@
                 "code": "KeyZ",
                 "requireCleanPress": false
               },
-              "faceRollDirection": true
+              "faceRollDirection": true,
+              "doubleTapDirectionToSprint": true,
+              "doubleTapSprintWindowMs": 280
             },
             {
               "type": "locomotionStance",
