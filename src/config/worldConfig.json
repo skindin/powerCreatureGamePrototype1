@@ -1,6 +1,6 @@
 {
-  "version": 269,
-  "lastSaved": "2026-12-17T03:49:26.727Z",
+  "version": 272,
+  "lastSaved": "2026-12-17T11:12:06.383Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2588,16 +2588,11 @@
               "stageGroup": "shoot"
             },
             "consumeMode": "toggle",
-            "pickupAndConsume": {
-              "code": "KeyE",
-              "requireCleanPress": false,
-              "inputMode": "direct",
-              "stageMode": "switch",
-              "stageCode": null,
-              "stageIndex": 2
-            },
             "pickupAndConsumeWhenEmpty": true,
-            "pickupAndConsumeSwapNonFood": false
+            "pickupAndConsumeSwapNonFood": false,
+            "consumeHoldContinue": true,
+            "consumeHoldThresholdMs": 220,
+            "consumeChainPickupOnHold": true
           },
           {
             "type": "throw",
@@ -3149,10 +3144,6 @@
             "additionalPickup": {
               "code": null
             },
-            "pickupAndConsume": {
-              "code": "GamepadY",
-              "requireCleanPress": false
-            },
             "pickupAndConsumeWhenEmpty": true,
             "consumeMode": "toggle",
             "fireWeapon": {
@@ -3160,7 +3151,10 @@
             },
             "rawVectorPresetId": "raw_clamped_close",
             "gunRawVectorPresetId": "raw_clamped_close",
-            "aimInputModeOverride": "inherit"
+            "aimInputModeOverride": "inherit",
+            "consumeHoldContinue": true,
+            "consumeHoldThresholdMs": 220,
+            "consumeChainPickupOnHold": true
           },
           {
             "type": "throw",
@@ -6200,16 +6194,11 @@
                   "stageGroup": "shoot"
                 },
                 "consumeMode": "toggle",
-                "pickupAndConsume": {
-                  "code": "KeyE",
-                  "requireCleanPress": false,
-                  "inputMode": "direct",
-                  "stageMode": "switch",
-                  "stageCode": null,
-                  "stageIndex": 2
-                },
                 "pickupAndConsumeWhenEmpty": true,
-                "pickupAndConsumeSwapNonFood": false
+                "pickupAndConsumeSwapNonFood": false,
+                "consumeHoldContinue": true,
+                "consumeHoldThresholdMs": 220,
+                "consumeChainPickupOnHold": true
               },
               {
                 "type": "throw",
@@ -6761,10 +6750,6 @@
                 "additionalPickup": {
                   "code": null
                 },
-                "pickupAndConsume": {
-                  "code": "GamepadY",
-                  "requireCleanPress": false
-                },
                 "pickupAndConsumeWhenEmpty": true,
                 "consumeMode": "toggle",
                 "fireWeapon": {
@@ -6772,7 +6757,10 @@
                 },
                 "rawVectorPresetId": "raw_clamped_close",
                 "gunRawVectorPresetId": "raw_clamped_close",
-                "aimInputModeOverride": "inherit"
+                "aimInputModeOverride": "inherit",
+                "consumeHoldContinue": true,
+                "consumeHoldThresholdMs": 220,
+                "consumeChainPickupOnHold": true
               },
               {
                 "type": "throw",
@@ -8969,16 +8957,11 @@
                 "stageGroup": "shoot"
               },
               "consumeMode": "toggle",
-              "pickupAndConsume": {
-                "code": "KeyE",
-                "requireCleanPress": false,
-                "inputMode": "direct",
-                "stageMode": "switch",
-                "stageCode": null,
-                "stageIndex": 2
-              },
               "pickupAndConsumeWhenEmpty": true,
-              "pickupAndConsumeSwapNonFood": false
+              "pickupAndConsumeSwapNonFood": false,
+              "consumeHoldContinue": true,
+              "consumeHoldThresholdMs": 220,
+              "consumeChainPickupOnHold": true
             },
             {
               "type": "throw",
@@ -9530,10 +9513,6 @@
               "additionalPickup": {
                 "code": null
               },
-              "pickupAndConsume": {
-                "code": "GamepadY",
-                "requireCleanPress": false
-              },
               "pickupAndConsumeWhenEmpty": true,
               "consumeMode": "toggle",
               "fireWeapon": {
@@ -9541,7 +9520,10 @@
               },
               "rawVectorPresetId": "raw_clamped_close",
               "gunRawVectorPresetId": "raw_clamped_close",
-              "aimInputModeOverride": "inherit"
+              "aimInputModeOverride": "inherit",
+              "consumeHoldContinue": true,
+              "consumeHoldThresholdMs": 220,
+              "consumeChainPickupOnHold": true
             },
             {
               "type": "throw",
@@ -25448,7 +25430,7 @@
                   "requireCleanPress": false
                 },
                 "flightToggleTrigger": {
-                  "code": "KeyX",
+                  "code": "KeyC",
                   "requireCleanPress": true
                 },
                 "requireCleanAscendPress": false,
@@ -25534,7 +25516,7 @@
                 "floatActivationMode": "hold",
                 "frozenObjectAnchor": "player",
                 "movementToggleTrigger": {
-                  "code": "KeyC",
+                  "code": "KeyZ",
                   "requireCleanPress": true
                 }
               },
@@ -27967,7 +27949,7 @@
                 "requireCleanPress": false
               },
               "flightToggleTrigger": {
-                "code": "KeyX",
+                "code": "KeyC",
                 "requireCleanPress": true
               },
               "requireCleanAscendPress": false,
@@ -28053,7 +28035,7 @@
               "floatActivationMode": "hold",
               "frozenObjectAnchor": "player",
               "movementToggleTrigger": {
-                "code": "KeyC",
+                "code": "KeyZ",
                 "requireCleanPress": true
               }
             },
