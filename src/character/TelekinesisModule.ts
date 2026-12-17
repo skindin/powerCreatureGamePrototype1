@@ -75,6 +75,9 @@ export class TelekinesisModule {
   /** When true, vertical levitation is intentionally switched off (0 W) so gravity rests the object on the surface while horizontal TK control stays active */
   public isGroundedHold: boolean = false;
 
+  /** When true (manually toggled by user), all telekinetic levitation, movement, and throwing are shut off (0 W) while keeping the item attached for eating/shooting */
+  public isMovementDisabled: boolean = false;
+
   /** Accumulated deliberate upward elevation delta required to lift out of Grounded Hold Mode */
   public groundedLiftAccum: number = 0;
 
@@ -188,6 +191,11 @@ export class TelekinesisModule {
     const minE = this.getMinEnergy(reg);
     if (minE <= 0) return false;
     return character.energyPool.getCurrentEnergy(reg) <= minE;
+  }
+
+  /** True when telekinetic levitation/movement/throws are suppressed either by manual toggle or by falling at/below minEnergy. */
+  public isMovementSuppressed(character: Character): boolean {
+    return this.isMovementDisabled || this.isBelowMinEnergy(character);
   }
 
   public grab(character: Character, target: GameObject): boolean {

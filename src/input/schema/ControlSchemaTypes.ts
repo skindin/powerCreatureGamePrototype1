@@ -734,6 +734,7 @@ export interface TelekinesisControlBlock extends ControlBlockBase {
   type: "telekinesis";
   objectControlTrigger?: BlockInputSlot; // Hold to freeze floating object and enter Object Control Mode with virtual cursor (e.g. MouseLeft / GamepadRT)
   elevationControlTrigger?: BlockInputSlot; // Hold to lock horizontal movement of floating object and adjust elevation with vertical drag (e.g. MouseRight / GamepadLT)
+  movementToggleTrigger?: BlockInputSlot; // Press to toggle telekinetic object movement on/off (keep holding item at 0 W for eating/shooting without moving it)
   grabTrigger?: BlockInputSlot;          // Optional dedicated remote grab trigger (falls back to Item Interaction pickup when empty)
   releaseTrigger?: BlockInputSlot;       // Optional dedicated release trigger (falls back to Item Interaction drop when empty)
   flingTrigger?: BlockInputSlot;         // Optional dedicated quick fling trigger (falls back to Throwing block when empty)
@@ -894,7 +895,7 @@ export function collectActiveBlockSlots(block: ControlBlock): Array<{ slotName: 
     locomotionStance: ["cycleTrigger", "walkTrigger", "rollTrigger", "flyTrigger", "shiftTrigger"],
     jump: ["jump", "jumpTrigger", "descendTrigger", "flightToggleTrigger"],
     flight: flightSlots,
-    telekinesis: ["objectControlTrigger", "elevationControlTrigger", "grabTrigger", "releaseTrigger", "flingTrigger"],
+    telekinesis: ["objectControlTrigger", "elevationControlTrigger", "movementToggleTrigger", "grabTrigger", "releaseTrigger", "flingTrigger"],
     grapple: ["grabTrigger", "releaseTrigger", "shoveTrigger"],
     melee: ["punch"],
     telepunch: ["trigger"],

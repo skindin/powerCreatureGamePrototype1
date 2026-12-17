@@ -25440,7 +25440,7 @@
                 "strafeLeftKey": "KeyA",
                 "strafeRightKey": "KeyD",
                 "ascendTrigger": {
-                  "code": "Space",
+                  "code": null,
                   "requireCleanPress": false
                 },
                 "descendTrigger": {
@@ -25448,7 +25448,7 @@
                   "requireCleanPress": false
                 },
                 "flightToggleTrigger": {
-                  "code": "Space",
+                  "code": "KeyX",
                   "requireCleanPress": true
                 },
                 "requireCleanAscendPress": false,
@@ -25456,11 +25456,11 @@
                 "altitudeMode": "fixedSurfaceOffset",
                 "coastHeight": 1.5,
                 "dashTrigger": {
-                  "code": "ShiftLeft",
+                  "code": "Space",
                   "requireCleanPress": true
                 },
                 "dashCancelTrigger": {
-                  "code": "KeyX",
+                  "code": null,
                   "requireCleanPress": true
                 },
                 "dashMode": "quickPress",
@@ -25532,7 +25532,11 @@
                 "elevationMode": "fixedSurfaceOffset",
                 "floatHeight": 1.5,
                 "floatActivationMode": "hold",
-                "frozenObjectAnchor": "player"
+                "frozenObjectAnchor": "player",
+                "movementToggleTrigger": {
+                  "code": "KeyC",
+                  "requireCleanPress": true
+                }
               },
               {
                 "type": "stageScroller",
@@ -25808,7 +25812,7 @@
                   "requireCleanPress": false
                 },
                 "descendTrigger": {
-                  "code": "GamepadX",
+                  "code": null,
                   "requireCleanPress": false
                 },
                 "flightToggleTrigger": {
@@ -25904,7 +25908,11 @@
                 "aimInputModeOverride": "cursor",
                 "objectAimModeOverride": "inherit",
                 "cursorPresetId": "cursor_precision",
-                "frozenObjectAnchor": "player"
+                "frozenObjectAnchor": "player",
+                "movementToggleTrigger": {
+                  "code": "GamepadX",
+                  "requireCleanPress": true
+                }
               }
             ],
             "hasCursorBlockMigrated": true
@@ -27951,7 +27959,7 @@
               "strafeLeftKey": "KeyA",
               "strafeRightKey": "KeyD",
               "ascendTrigger": {
-                "code": "Space",
+                "code": null,
                 "requireCleanPress": false
               },
               "descendTrigger": {
@@ -27959,7 +27967,7 @@
                 "requireCleanPress": false
               },
               "flightToggleTrigger": {
-                "code": "Space",
+                "code": "KeyX",
                 "requireCleanPress": true
               },
               "requireCleanAscendPress": false,
@@ -27967,11 +27975,11 @@
               "altitudeMode": "fixedSurfaceOffset",
               "coastHeight": 1.5,
               "dashTrigger": {
-                "code": "ShiftLeft",
+                "code": "Space",
                 "requireCleanPress": true
               },
               "dashCancelTrigger": {
-                "code": "KeyX",
+                "code": null,
                 "requireCleanPress": true
               },
               "dashMode": "quickPress",
@@ -28043,7 +28051,11 @@
               "elevationMode": "fixedSurfaceOffset",
               "floatHeight": 1.5,
               "floatActivationMode": "hold",
-              "frozenObjectAnchor": "player"
+              "frozenObjectAnchor": "player",
+              "movementToggleTrigger": {
+                "code": "KeyC",
+                "requireCleanPress": true
+              }
             },
             {
               "type": "stageScroller",
@@ -28319,7 +28331,7 @@
                 "requireCleanPress": false
               },
               "descendTrigger": {
-                "code": "GamepadX",
+                "code": null,
                 "requireCleanPress": false
               },
               "flightToggleTrigger": {
@@ -28415,7 +28427,11 @@
               "aimInputModeOverride": "cursor",
               "objectAimModeOverride": "inherit",
               "cursorPresetId": "cursor_precision",
-              "frozenObjectAnchor": "player"
+              "frozenObjectAnchor": "player",
+              "movementToggleTrigger": {
+                "code": "GamepadX",
+                "requireCleanPress": true
+              }
             }
           ],
           "hasCursorBlockMigrated": true

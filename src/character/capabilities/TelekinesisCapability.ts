@@ -55,6 +55,10 @@ export class TelekinesisCapability {
     return char.energyPool.getCurrentEnergy(reg) <= minE;
   }
 
+  public static isMovementSuppressed(char: Character): boolean {
+    return Boolean(char.telekinesisModule?.isMovementDisabled) || TelekinesisCapability.isBelowMinEnergy(char);
+  }
+
   public static canUseTelekinesis(char: Character): boolean {
     return Boolean(char.telekinesisModule && char.telekinesisModule.enabled);
   }
@@ -141,7 +145,7 @@ export class TelekinesisCapability {
     mod.waveRamp = 0;
     mod.isGroundedHold = false;
     mod.groundedLiftAccum = 0;
-    mod.targetHoldZ = TelekinesisCapability.isBelowMinEnergy(char)
+    mod.targetHoldZ = TelekinesisCapability.isMovementSuppressed(char)
       ? null
       : Math.max(
           (target.supportingSurfaceHeight ?? 0) + mod.getHoldHoverHeight(char.properties),
@@ -300,7 +304,7 @@ export class TelekinesisCapability {
         }
         speedScale = 1.0;
       } else {
-        if (TelekinesisCapability.isBelowMinEnergy(char) || char.energyPool.isExhausted || requestedJoules <= 0) {
+        if (TelekinesisCapability.isMovementSuppressed(char) || char.energyPool.isExhausted || requestedJoules <= 0) {
           char.energyPool.notifyInsufficientEnergy({
             abilityId: "telekinesis",
             demandedAmount: demandedJoules,
@@ -389,7 +393,7 @@ export class TelekinesisCapability {
     if (!target || !mod || !mod.enabled || !mod.consumesEnergy || !char.energyPool || !char.energyPool.enabled) {
       return Boolean(target && mod && mod.enabled);
     }
-    if (TelekinesisCapability.isBelowMinEnergy(char)) {
+    if (TelekinesisCapability.isMovementSuppressed(char)) {
       return true;
     }
 
@@ -474,9 +478,9 @@ export class TelekinesisCapability {
       return;
     }
 
-    // Emergency-stop minimum energy cutoff: keep the item attached so the character can still
+    // Passive hold / emergency-stop minimum energy cutoff: keep the item attached so the character can still
     // interact with it (eat consumables, aim/shoot guns), but shut off all levitation & movement (0 W).
-    if (TelekinesisCapability.isBelowMinEnergy(char)) {
+    if (TelekinesisCapability.isMovementSuppressed(char)) {
       if (mod.appliedWaveVx !== 0 || mod.appliedWaveVy !== 0 || mod.appliedWaveVz !== 0) {
         target.velocity.x -= mod.appliedWaveVx;
         target.velocity.y -= mod.appliedWaveVy;
@@ -534,7 +538,7 @@ export class TelekinesisCapability {
           TelekinesisCapability.releaseTarget(char);
           return;
         }
-        if (TelekinesisCapability.isBelowMinEnergy(char)) {
+        if (TelekinesisCapability.isMovementSuppressed(char)) {
           if (mod.appliedWaveVx !== 0 || mod.appliedWaveVy !== 0 || mod.appliedWaveVz !== 0) {
             target.velocity.x -= mod.appliedWaveVx;
             target.velocity.y -= mod.appliedWaveVy;

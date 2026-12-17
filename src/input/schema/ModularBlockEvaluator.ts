@@ -821,7 +821,32 @@ export class ModularBlockEvaluator {
       (char as any)._tkObjectControlRequiresFreshPress = false;
     }
 
-    const isTkEnergyCutoff = TelekinesisCapability.isBelowMinEnergy(char);
+    const tkMoveToggleSlot = tkControlBlock?.movementToggleTrigger;
+    const isThrowPreviewActiveForTkToggle = Boolean(
+      char.isChargingThrow ||
+      char.isHoldingThrowRelease ||
+      char.isAimingWallClear ||
+      char.isTriggerPullThrowing ||
+      char.isAimingTrajectory
+    );
+    if (
+      char.telekinesisModule &&
+      char.telekinesisModule.enabled &&
+      tkMoveToggleSlot?.code &&
+      !isThrowPreviewActiveForTkToggle
+    ) {
+      const moveToggleCleanSlot: BlockInputSlot = { ...tkMoveToggleSlot, requireCleanPress: true };
+      if (isSlotActive(moveToggleCleanSlot, "down", true, tkControlBlock!.id, "tk.movementToggle")) {
+        char.telekinesisModule.isMovementDisabled = !char.telekinesisModule.isMovementDisabled;
+        if (char.telekinesisModule.isMovementDisabled) {
+          char.telekinesisModule.targetHoldZ = null;
+          char.isTelekineticElevationControl = false;
+        }
+        claimSlot(moveToggleCleanSlot, tkControlBlock!.id, "tk.movementToggle", true);
+      }
+    }
+
+    const isTkEnergyCutoff = TelekinesisCapability.isMovementSuppressed(char);
     const isTkTargetGun = Boolean(char.telekineticTarget?.gunModule && char.telekineticTarget.gunModule.enabled);
 
     let isTkObjectControlNow = Boolean(

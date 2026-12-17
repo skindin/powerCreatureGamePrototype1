@@ -2780,6 +2780,7 @@ export class ControlsInspector {
         const isGp = this.activeTab === "gamepad";
         b.objectControlTrigger = b.objectControlTrigger || { code: isGp ? "GamepadRT" : "MouseLeft", requireCleanPress: false };
         b.elevationControlTrigger = b.elevationControlTrigger || { code: isGp ? "GamepadLT" : "MouseRight", requireCleanPress: false };
+        b.movementToggleTrigger = b.movementToggleTrigger || { code: isGp ? "GamepadX" : "KeyC", requireCleanPress: true };
         b.grabTrigger = b.grabTrigger || { code: null, requireCleanPress: true };
         b.releaseTrigger = b.releaseTrigger || { code: null, requireCleanPress: true };
         b.flingTrigger = b.flingTrigger || { code: null, requireCleanPress: true };
@@ -2841,6 +2842,12 @@ export class ControlsInspector {
                 ${this.renderInputSlot(b.id, "elevationControlTrigger", b.elevationControlTrigger, elevSlotLabel)}
                 <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
                   ${elevSlotHelp}
+                </div>
+              </div>
+              <div>
+                ${this.renderInputSlot(b.id, "movementToggleTrigger", b.movementToggleTrigger, "Toggle Object Moving (Hold Without Moving)")}
+                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
+                  Press to toggle telekinetic movement/levitation on or off while keeping the item attached (0 W) so you can still eat or aim/shoot guns. Automatically stays off below Min Energy.
                 </div>
               </div>
               <div>

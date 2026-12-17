@@ -223,10 +223,7 @@ export function isBlockRelevantToCharacter(
     case "jump":
       return Boolean(char.jumpModule?.enabled);
     case "flight":
-      return Boolean(
-        char.flightModule &&
-        (char.flightModule.enabled || char.locomotionStanceModule?.enabled)
-      );
+      return Boolean(char.flightModule);
     case "telekinesis":
       return Boolean(char.telekinesisModule?.enabled);
     case "grapple":
@@ -542,6 +539,7 @@ export function buildDynamicControlLegend(
             ? (b.floatActivationMode === "hold" ? "Hold Float" : "Float")
             : "TK Height";
         pushSlot(b, "elevationControlTrigger", b.elevationControlTrigger, elevLabel);
+        pushSlot(b, "movementToggleTrigger", b.movementToggleTrigger, "Toggle Move");
         if (elevMode === "manualDrag") {
           if (isVarVisibleInLegend(b, "elevationDrag", true)) {
             const dragKey = device === "gamepad" ? "R-Stick ↕" : "Mouse ↕";
