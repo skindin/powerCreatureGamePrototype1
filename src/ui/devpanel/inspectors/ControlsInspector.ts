@@ -4065,7 +4065,7 @@ export class ControlsInspector {
                       <button type="button" class="btn-stage-def-delete" data-block-id="${b.id}" data-stage-index="${sIdx}" style="font-size: 0.64rem; color: #ef4444; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 3px; cursor: pointer; padding: 1px 5px;" title="Remove Stage #${sIdx}">✕</button>
                     </div>
                     <div style="font-size: 0.60rem; color: ${connected.length > 0 ? "#cbd5e1" : "#64748b"}; padding-left: 4px;">
-                      <strong>Connected:</strong> ${connected.length > 0 ? this.escHtml(connected.join(", ")) : "<em>None yet — set any control slot to Staged → #" + sIdx + "</em>"}
+                      <strong>Connected:</strong> ${connected.length > 0 ? this.escHtml(connected.join(", ")) : "<em>None on this creature (auto-skipped in gameplay) — set any control slot to Staged → #" + sIdx + "</em>"}
                     </div>
                   </div>
                 `;

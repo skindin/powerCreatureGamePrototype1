@@ -855,13 +855,36 @@ export function collectActiveBlockSlots(block: ControlBlock): Array<{ slotName: 
         : (vomitMode === "quickOptimal" || vomitMode === "quickWallClear")
           ? ["quickTrigger", "cancelTrigger"]
           : ["chargeTrigger", "cancelTrigger"];
+  const isDriveMode = b.mode === "walkToMouse" || b.mode === "stickDirectionDriveButton";
+  const hasSteerButton = b.cursorSteerMode === "whenHoldingButton" || b.cursorSteerMode === "toggleButton";
+  const walkSlots = [
+    ...(isDriveMode ? ["forwardTrigger"] : []),
+    ...(hasSteerButton ? ["cursorSteerTrigger"] : []),
+    "sprint",
+    "brake",
+    "jump",
+  ];
+  const rollSlots = [
+    ...(isDriveMode ? ["forwardTrigger"] : []),
+    ...(hasSteerButton ? ["cursorSteerTrigger"] : []),
+    "sprint",
+    "brake",
+  ];
+  const flightSlots = [
+    ...(isDriveMode ? ["forwardTrigger"] : []),
+    "ascendTrigger",
+    "descendTrigger",
+    "flightToggleTrigger",
+    "dashTrigger",
+    "dashCancelTrigger",
+  ];
   const slotKeysByType: Record<string, string[]> = {
-    walkSprint: ["forwardTrigger", "cursorSteerTrigger", "sprint", "brake", "jump"],
-    locomotion: ["forwardTrigger", "cursorSteerTrigger", "sprint", "brake", "jump"],
-    rollMovement: ["forwardTrigger", "cursorSteerTrigger", "sprint", "brake"],
+    walkSprint: walkSlots,
+    locomotion: walkSlots,
+    rollMovement: rollSlots,
     locomotionStance: ["cycleTrigger", "walkTrigger", "rollTrigger", "flyTrigger", "shiftTrigger"],
     jump: ["jump", "jumpTrigger", "descendTrigger", "flightToggleTrigger"],
-    flight: ["forwardTrigger", "ascendTrigger", "descendTrigger", "flightToggleTrigger", "dashTrigger", "dashCancelTrigger"],
+    flight: flightSlots,
     telekinesis: ["objectControlTrigger", "elevationControlTrigger", "grabTrigger", "releaseTrigger", "flingTrigger"],
     grapple: ["grabTrigger", "releaseTrigger", "shoveTrigger"],
     melee: ["punch"],
@@ -914,18 +937,77 @@ export function resolveStageDefinitions(resolvedBlocks: ControlBlock[] | undefin
         inScrollWheel: raw.inScrollWheel !== false,
       });
     }
+    // Also synthesize any non-central legacy staged slots whose stageIndex is not in scroller.stages
+    const modePriority: Record<InputSlotStageMode, number> = { switch: 1, toggle: 2, oneShot: 3 };
+    const extraIndices = new Set<number>();
+    for (const blk of resolvedBlocks) {
+      if (!blk || !blk.enabled) continue;
+      for (const { slot } of collectActiveBlockSlots(blk)) {
+        if (!slot || slot.inputMode !== "staged") continue;
+        if (typeof slot.stageIndex !== "number" || !Number.isFinite(slot.stageIndex)) continue;
+        const idx = Math.max(1, Math.trunc(slot.stageIndex));
+        if (byIndex.has(idx) && !extraIndices.has(idx)) continue;
+        extraIndices.add(idx);
+        let def = byIndex.get(idx);
+        if (!def) {
+          const isDef = Boolean(slot.stageDefault) && !foundDefault;
+          if (isDef) foundDefault = true;
+          def = {
+            index: idx,
+            label: slot.stageLabel?.trim() || undefined,
+            activationCode: slot.stageCode && slot.stageCode.trim() ? slot.stageCode.trim() : null,
+            mode: slot.stageMode || "switch",
+            isDefault: isDef,
+            inScrollWheel: true,
+          };
+          byIndex.set(idx, def);
+        } else {
+          if (!def.label && slot.stageLabel?.trim()) {
+            def.label = slot.stageLabel.trim();
+          }
+          if (!def.activationCode && slot.stageCode?.trim()) {
+            def.activationCode = slot.stageCode.trim();
+          }
+          const candMode: InputSlotStageMode = slot.stageMode || "switch";
+          const curMode: InputSlotStageMode = def.mode || "switch";
+          if (modePriority[candMode] >= modePriority[curMode]) {
+            def.mode = candMode;
+          }
+          if (slot.stageDefault && !foundDefault) {
+            def.isDefault = true;
+            foundDefault = true;
+          }
+        }
+      }
+    }
     return Array.from(byIndex.values()).sort((a, b) => a.index - b.index);
   }
 
   // Legacy synthesis from active staged slots
   const modePriority: Record<InputSlotStageMode, number> = { switch: 1, toggle: 2, oneShot: 3 };
   const synthesized = new Map<number, StageDefinition>();
+  const directCodes = new Set<string>();
+  const stageTriggerCodes = new Map<number, Set<string>>();
   for (const blk of resolvedBlocks) {
     if (!blk || !blk.enabled) continue;
     for (const { slot } of collectActiveBlockSlots(blk)) {
-      if (!slot || slot.inputMode !== "staged") continue;
+      if (!slot) continue;
+      if (slot.inputMode !== "staged") {
+        if (slot.code && slot.code.trim()) {
+          directCodes.add(slot.code.trim());
+        }
+        continue;
+      }
       if (typeof slot.stageIndex !== "number" || !Number.isFinite(slot.stageIndex)) continue;
       const idx = Math.max(1, Math.trunc(slot.stageIndex));
+      if (slot.code && slot.code.trim()) {
+        let codes = stageTriggerCodes.get(idx);
+        if (!codes) {
+          codes = new Set<string>();
+          stageTriggerCodes.set(idx, codes);
+        }
+        codes.add(slot.code.trim());
+      }
       let def = synthesized.get(idx);
       if (!def) {
         def = {
@@ -969,6 +1051,14 @@ export function resolveStageDefinitions(resolvedBlocks: ControlBlock[] | undefin
     const firstSwitch = list.find((d) => (d.mode || "switch") === "switch");
     if (firstSwitch) {
       firstSwitch.isDefault = true;
+    } else if (list.length >= 2) {
+      list[0].isDefault = true;
+    } else {
+      const onlyCodes = stageTriggerCodes.get(list[0].index);
+      const hasCompetingDirect = Boolean(onlyCodes && Array.from(onlyCodes).some((c) => directCodes.has(c)));
+      if (!hasCompetingDirect) {
+        list[0].isDefault = true;
+      }
     }
   }
   return list;

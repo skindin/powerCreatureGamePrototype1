@@ -23,6 +23,7 @@ import {
   type ItemInteractionControlBlock,
   type FacingControlBlock,
   type CursorControlBlock,
+  type StageScrollerControlBlock,
   type LocomotionStanceControlBlock,
   type ControllerAimInputMode,
   type ControllerAimModeOverride,
@@ -191,15 +192,47 @@ export class ModularBlockEvaluator {
     };
 
     const stageDefs = resolveStageDefinitions(blocks);
+    const scrollerBlkForStages = blocks.find(
+      (blk): blk is StageScrollerControlBlock => Boolean(blk && blk.enabled && blk.type === "stageScroller")
+    );
+    const explicitCentralIndices = new Set<number>(
+      Array.isArray(scrollerBlkForStages?.stages)
+        ? scrollerBlkForStages!.stages
+            .filter((d) => d && typeof d.index === "number" && Number.isFinite(d.index))
+            .map((d) => Math.max(1, Math.trunc(d.index)))
+        : []
+    );
     const useCentralizedStages = hasExplicitStageDefinitions(blocks);
-    const centralStageIndices = new Set(stageDefs.map((d) => Math.trunc(d.index)));
+
+    // Pre-scan relevant enabled blocks for direct trigger codes vs used centralized stage indices
+    const directTriggerCodes = new Set<string>();
+    const relevantStagedSlots: BlockInputSlot[] = [];
+    const usedCentralStageIndices = new Set<number>();
+    for (const blk of blocks) {
+      if (!blk || !blk.enabled) continue;
+      if (!isBlockRelevantToCharacter(blk, char, deviceChannel)) continue;
+      for (const { slot } of collectActiveBlockSlots(blk)) {
+        if (!slot) continue;
+        if (slot.inputMode !== "staged") {
+          if (slot.code && slot.code.trim()) {
+            directTriggerCodes.add(slot.code.trim());
+          }
+          continue;
+        }
+        relevantStagedSlots.push(slot);
+        if (typeof slot.stageIndex === "number" && Number.isFinite(slot.stageIndex)) {
+          usedCentralStageIndices.add(Math.max(1, Math.trunc(slot.stageIndex)));
+        }
+      }
+    }
 
     const getStageGroupName = (slot?: BlockInputSlot | null): string => {
       if (
         useCentralizedStages &&
         slot?.inputMode === "staged" &&
         typeof slot.stageIndex === "number" &&
-        centralStageIndices.has(Math.trunc(slot.stageIndex))
+        Number.isFinite(slot.stageIndex) &&
+        explicitCentralIndices.has(Math.max(1, Math.trunc(slot.stageIndex)))
       ) {
         return "default";
       }
@@ -209,14 +242,14 @@ export class ModularBlockEvaluator {
     interface StageGroupRegistryEntry {
       stageIds: Set<string>;
       indexedStageNums: number[];
-      stageCodeToStageId: Map<string, string>;
+      stageCodeToStageIds: Map<string, string[]>;
       defaultStageId: string | null;
       stageModeById: Map<string, InputSlotStageMode>;
       triggerCodesById: Map<string, Set<string>>;
     }
     const stageRegistry = new Map<string, StageGroupRegistryEntry>();
     const indexedSetsByGroup = new Map<string, Set<number>>();
-    const allStageCodes = new Set<string>();
+    let allStageCodes = new Set<string>();
     const modePriority: Record<InputSlotStageMode, number> = { switch: 1, toggle: 2, oneShot: 3 };
 
     const getOrCreateRegistryEntry = (group: string): StageGroupRegistryEntry => {
@@ -225,7 +258,7 @@ export class ModularBlockEvaluator {
         entry = {
           stageIds: new Set<string>(),
           indexedStageNums: [],
-          stageCodeToStageId: new Map<string, string>(),
+          stageCodeToStageIds: new Map<string, string[]>(),
           defaultStageId: null,
           stageModeById: new Map<string, InputSlotStageMode>(),
           triggerCodesById: new Map<string, Set<string>>(),
@@ -236,20 +269,31 @@ export class ModularBlockEvaluator {
       return entry;
     };
 
+    const addStageCodeMapping = (entry: StageGroupRegistryEntry, code: string, stageId: string) => {
+      let list = entry.stageCodeToStageIds.get(code);
+      if (!list) {
+        list = [];
+        entry.stageCodeToStageIds.set(code, list);
+      }
+      if (!list.includes(stageId)) {
+        list.push(stageId);
+      }
+    };
+
     if (useCentralizedStages) {
       const defEntry = getOrCreateRegistryEntry("default");
       const defWheelSet = indexedSetsByGroup.get("default")!;
       for (const def of stageDefs) {
-        const idx = Math.trunc(def.index);
+        const idx = Math.max(1, Math.trunc(def.index));
+        if (!explicitCentralIndices.has(idx)) continue;
+        if (!usedCentralStageIndices.has(idx)) continue;
         const stageId = `#${idx}`;
         defEntry.stageIds.add(stageId);
         if (def.inScrollWheel !== false) {
           defWheelSet.add(idx);
         }
         if (def.activationCode && def.activationCode.trim()) {
-          const sCode = def.activationCode.trim();
-          defEntry.stageCodeToStageId.set(sCode, stageId);
-          allStageCodes.add(sCode);
+          addStageCodeMapping(defEntry, def.activationCode.trim(), stageId);
         }
         defEntry.stageModeById.set(stageId, def.mode || "switch");
         if (def.isDefault && !defEntry.defaultStageId) {
@@ -258,68 +302,91 @@ export class ModularBlockEvaluator {
       }
     }
 
-    for (const blk of blocks) {
-      if (!blk || !blk.enabled) continue;
-      if (!isBlockRelevantToCharacter(blk, char, deviceChannel)) continue;
-      for (const { slot } of collectActiveBlockSlots(blk)) {
-        const stageId = getSlotStageId(slot);
-        if (!stageId) continue;
-        const group = getStageGroupName(slot);
-        const entry = getOrCreateRegistryEntry(group);
-        const isManagedByCentral =
-          useCentralizedStages &&
-          group === "default" &&
-          typeof slot.stageIndex === "number" &&
-          centralStageIndices.has(Math.trunc(slot.stageIndex));
+    for (const slot of relevantStagedSlots) {
+      const stageId = getSlotStageId(slot);
+      if (!stageId) continue;
+      const group = getStageGroupName(slot);
+      const entry = getOrCreateRegistryEntry(group);
+      const isManagedByCentral =
+        useCentralizedStages &&
+        group === "default" &&
+        typeof slot.stageIndex === "number" &&
+        Number.isFinite(slot.stageIndex) &&
+        explicitCentralIndices.has(Math.max(1, Math.trunc(slot.stageIndex)));
 
-        if (!isManagedByCentral) {
-          entry.stageIds.add(stageId);
-          if (typeof slot.stageIndex === "number" && Number.isFinite(slot.stageIndex)) {
-            indexedSetsByGroup.get(group)!.add(Math.trunc(slot.stageIndex));
-          }
-          if (slot.stageCode && slot.stageCode.trim()) {
-            const sCode = slot.stageCode.trim();
-            entry.stageCodeToStageId.set(sCode, stageId);
-            allStageCodes.add(sCode);
-          }
-          if (slot.stageDefault && !entry.defaultStageId) {
-            entry.defaultStageId = stageId;
-          }
-          const candidateMode: InputSlotStageMode = slot.stageMode || "switch";
-          const existingMode = entry.stageModeById.get(stageId) || "switch";
-          if (modePriority[candidateMode] >= modePriority[existingMode]) {
-            entry.stageModeById.set(stageId, candidateMode);
-          }
+      if (!isManagedByCentral) {
+        entry.stageIds.add(stageId);
+        if (typeof slot.stageIndex === "number" && Number.isFinite(slot.stageIndex)) {
+          indexedSetsByGroup.get(group)!.add(Math.max(1, Math.trunc(slot.stageIndex)));
         }
-        if (slot.code) {
-          let trigSet = entry.triggerCodesById.get(stageId);
-          if (!trigSet) {
-            trigSet = new Set<string>();
-            entry.triggerCodesById.set(stageId, trigSet);
-          }
-          trigSet.add(slot.code);
+        if (slot.stageCode && slot.stageCode.trim()) {
+          addStageCodeMapping(entry, slot.stageCode.trim(), stageId);
         }
+        if (slot.stageDefault && !entry.defaultStageId) {
+          entry.defaultStageId = stageId;
+        }
+        const candidateMode: InputSlotStageMode = slot.stageMode || "switch";
+        const existingMode = entry.stageModeById.get(stageId) || "switch";
+        if (modePriority[candidateMode] >= modePriority[existingMode]) {
+          entry.stageModeById.set(stageId, candidateMode);
+        }
+      }
+      if (slot.code) {
+        let trigSet = entry.triggerCodesById.get(stageId);
+        if (!trigSet) {
+          trigSet = new Set<string>();
+          entry.triggerCodesById.set(stageId, trigSet);
+        }
+        trigSet.add(slot.code);
       }
     }
 
     for (const [group, entry] of stageRegistry.entries()) {
       const nums = Array.from(indexedSetsByGroup.get(group) ?? []).sort((a, b) => a - b);
       entry.indexedStageNums = nums;
-      if (!entry.defaultStageId && nums.length > 0) {
+      const onlyStageId = entry.stageIds.size === 1 ? Array.from(entry.stageIds)[0] : null;
+      const onlyStageTrigs = onlyStageId ? entry.triggerCodesById.get(onlyStageId) : undefined;
+      const hasCompetingDirectSlot = Boolean(
+        onlyStageTrigs && Array.from(onlyStageTrigs).some((c) => directTriggerCodes.has(c))
+      );
+      const onlyStageMode = onlyStageId ? (entry.stageModeById.get(onlyStageId) ?? "switch") : "switch";
+      const isSingleStageOverlay = Boolean(
+        onlyStageId && !entry.defaultStageId && onlyStageMode !== "switch" && hasCompetingDirectSlot
+      );
+
+      if (!entry.defaultStageId && entry.stageIds.size > 0 && !isSingleStageOverlay) {
         const firstSwitchNum = nums.find((n) => (entry.stageModeById.get(`#${n}`) ?? "switch") === "switch");
         if (firstSwitchNum !== undefined) {
           entry.defaultStageId = `#${firstSwitchNum}`;
+        } else if (nums.length > 0) {
+          entry.defaultStageId = `#${nums[0]}`;
+        } else {
+          entry.defaultStageId = Array.from(entry.stageIds)[0];
         }
+      }
+
+      // If this group only has a single non-overlay stage, don't let its inherited activation key disarm it or steal keys (e.g. KeyC Walk/Roll toggle)
+      if (onlyStageId && !hasCompetingDirectSlot && onlyStageMode !== "oneShot") {
+        entry.stageCodeToStageIds.clear();
+      }
+    }
+
+    allStageCodes = new Set<string>();
+    for (const entry of stageRegistry.values()) {
+      for (const sCode of entry.stageCodeToStageIds.keys()) {
+        allStageCodes.add(sCode);
       }
     }
 
     if (!(char as any)._prevStageKeyDown) (char as any)._prevStageKeyDown = {};
     if (!(char as any)._stageGroupInitialized) (char as any)._stageGroupInitialized = {};
+    if (!(char as any)._stageExplicitlyDisarmed) (char as any)._stageExplicitlyDisarmed = {};
     if (!(char as any)._stageSwitchLockedCodes) (char as any)._stageSwitchLockedCodes = new Set<string>();
     if (!(char as any)._oneShotArmedExecutions) (char as any)._oneShotArmedExecutions = {};
 
     const prevStageKeyDown = (char as any)._prevStageKeyDown as Record<string, boolean>;
     const stageGroupInitialized = (char as any)._stageGroupInitialized as Record<string, boolean>;
+    const stageExplicitlyDisarmed = (char as any)._stageExplicitlyDisarmed as Record<string, boolean>;
     const stageSwitchLockedCodes = (char as any)._stageSwitchLockedCodes as Set<string>;
     const oneShotArmedExecutions = (char as any)._oneShotArmedExecutions as Record<
       string,
@@ -343,6 +410,7 @@ export class ModularBlockEvaluator {
             ? entry.defaultStageId
             : "none";
           char.setStage(group, fallback);
+          stageExplicitlyDisarmed[group] = fallback === "none";
         }
       }
     }
@@ -351,13 +419,15 @@ export class ModularBlockEvaluator {
     for (const [group, entry] of stageRegistry.entries()) {
       if (!stageGroupInitialized[group]) {
         stageGroupInitialized[group] = true;
-        if (entry.defaultStageId) {
-          char.setStage(group, entry.defaultStageId);
-        }
+        stageExplicitlyDisarmed[group] = false;
+        char.setStage(group, entry.defaultStageId ?? "none");
       } else {
         const curStage = char.getStage(group);
         if (curStage !== "none" && !entry.stageIds.has(curStage)) {
+          stageExplicitlyDisarmed[group] = false;
           char.setStage(group, entry.defaultStageId ?? "none");
+        } else if (curStage === "none" && entry.defaultStageId && !stageExplicitlyDisarmed[group]) {
+          char.setStage(group, entry.defaultStageId);
         }
       }
     }
@@ -427,6 +497,7 @@ export class ModularBlockEvaluator {
           const nextStageId = `#${nums[nextPos]}`;
           if (nextStageId !== curStage) {
             char.setStage(group, nextStageId);
+            stageExplicitlyDisarmed[group] = false;
             delete oneShotArmedExecutions[group];
             applyStageSwitchCleanup(nextStageId, entry);
           }
@@ -444,28 +515,46 @@ export class ModularBlockEvaluator {
       prevStageKeyDown[stageCode] = isDownNow;
       if (isDownNow && !wasDown && !tokens.isConsumed(stageCode)) {
         let switchedAnyGroup = false;
+        let matchedAnyStageKey = false;
         let switchedTargetId: string | null = null;
         let switchedEntry: StageGroupRegistryEntry | undefined;
         for (const [group, entry] of stageRegistry.entries()) {
-          const targetStageId = entry.stageCodeToStageId.get(stageCode);
-          if (!targetStageId) continue;
+          const targets = entry.stageCodeToStageIds.get(stageCode);
+          if (!targets || targets.length === 0) continue;
+          matchedAnyStageKey = true;
           const prevStage = char.getStage(group);
-          const mode = entry.stageModeById.get(targetStageId) ?? "switch";
-          if (prevStage === targetStageId) {
-            if (mode === "toggle") {
-              const fallback = entry.defaultStageId && entry.defaultStageId !== targetStageId
-                ? entry.defaultStageId
-                : "none";
-              char.setStage(group, fallback);
+          if (targets.length === 1) {
+            const targetStageId = targets[0];
+            const mode = entry.stageModeById.get(targetStageId) ?? "switch";
+            if (prevStage === targetStageId) {
+              if (mode === "toggle") {
+                const fallback = entry.defaultStageId && entry.defaultStageId !== targetStageId
+                  ? entry.defaultStageId
+                  : "none";
+                char.setStage(group, fallback);
+                stageExplicitlyDisarmed[group] = fallback === "none";
+                switchedAnyGroup = true;
+                switchedTargetId = fallback;
+                switchedEntry = entry;
+              }
+            } else {
+              char.setStage(group, targetStageId);
+              stageExplicitlyDisarmed[group] = false;
+              delete oneShotArmedExecutions[group];
               switchedAnyGroup = true;
-              switchedTargetId = fallback;
+              switchedTargetId = targetStageId;
               switchedEntry = entry;
             }
           } else {
-            char.setStage(group, targetStageId);
+            const pos = targets.indexOf(prevStage);
+            const nextId = pos >= 0
+              ? targets[(pos + 1) % targets.length]
+              : (targets.find((id) => id !== prevStage) ?? targets[0]);
+            char.setStage(group, nextId);
+            stageExplicitlyDisarmed[group] = false;
             delete oneShotArmedExecutions[group];
             switchedAnyGroup = true;
-            switchedTargetId = targetStageId;
+            switchedTargetId = nextId;
             switchedEntry = entry;
           }
         }
@@ -473,7 +562,9 @@ export class ModularBlockEvaluator {
           (char as any)._stageWheelNotchAccum = 0;
           applyStageSwitchCleanup(switchedTargetId, switchedEntry);
         }
-        tokens.consume(stageCode, "stage-switcher", "stage.switch");
+        if (switchedAnyGroup || matchedAnyStageKey) {
+          tokens.consume(stageCode, "stage-switcher", "stage.switch");
+        }
       }
     }
 
