@@ -80,6 +80,43 @@ export class LocomotionModulesInspector {
         });
         brakeResEl.appendChild(c.element);
       }
+      const rollBounceEl = container.querySelector("#prop-socket-roll-bounce");
+      if (rollBounceEl) {
+        const c = new PropertyControl({
+          property: char.rollMovementModule.rollBounceProp,
+          owner: char,
+          label: "Rolling Bounciness (0-1)",
+          step: 0.05,
+          onUserChange: (val: number) => {
+            if (char.bounceModule && !char.rollMovementModule?.isBraking && char.locomotionMode === "roll") {
+              const clamped = Math.max(0, Math.min(1, val));
+              char.bounceModule.bounceModProp.set(clamped, char.properties);
+              char.properties?.set("bounceMod", clamped);
+            }
+          },
+        });
+        rollBounceEl.appendChild(c.element);
+      }
+      const brakeBounceEl = container.querySelector("#prop-socket-roll-brake-bounce");
+      if (brakeBounceEl) {
+        const c = new PropertyControl({
+          property: char.rollMovementModule.brakeBounceProp,
+          owner: char,
+          label: "Braking Bounciness (0-1)",
+          step: 0.05,
+          onUserChange: (val: number) => {
+            if (
+              char.bounceModule &&
+              (char.rollMovementModule?.isBraking || char.locomotionStanceModule?.isRollDisabledByWalkStance)
+            ) {
+              const clamped = Math.max(0, Math.min(1, val));
+              char.bounceModule.bounceModProp.set(clamped, char.properties);
+              char.properties?.set("bounceMod", clamped);
+            }
+          },
+        });
+        brakeBounceEl.appendChild(c.element);
+      }
       const antiDriftEl = container.querySelector("#prop-socket-roll-anti-drift-resistance");
       if (antiDriftEl) {
         const c = new PropertyControl({

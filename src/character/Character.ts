@@ -401,6 +401,11 @@ export class Character extends GameObject {
       if (this.rollModule) {
         this.rollModule.enabled = true;
       }
+      if (val === "roll" && this.rollMovementModule && !this.isBraking) {
+        RollMovementCapability.applyBounceMod(this, this.rollMovementModule.rollBounceProp.get(this.properties));
+      }
+    } else if (this.rollMovementModule) {
+      RollMovementCapability.applyBounceMod(this, this.rollMovementModule.brakeBounceProp.get(this.properties));
     }
   }
 
@@ -417,6 +422,11 @@ export class Character extends GameObject {
         if (this.rollModule) {
           this.rollModule.enabled = true;
         }
+        if (mode === "roll" && this.rollMovementModule && !this.isBraking) {
+          RollMovementCapability.applyBounceMod(this, this.rollMovementModule.rollBounceProp.get(this.properties));
+        }
+      } else if (this.rollMovementModule) {
+        RollMovementCapability.applyBounceMod(this, this.rollMovementModule.brakeBounceProp.get(this.properties));
       }
       return mode;
     }
@@ -1171,6 +1181,7 @@ export class Character extends GameObject {
           this.rollModule.rollResistanceProp.set(freeResistance, this.properties);
         }
         this.properties?.set("rollResistance", freeResistance);
+        RollMovementCapability.applyBounceMod(this, this.rollMovementModule.rollBounceProp.get(this.properties));
       } else {
         this.isBraking = true;
         RollMovementCapability.actuate(this, { x: 0, y: 0 }, true, false, dt, arena);

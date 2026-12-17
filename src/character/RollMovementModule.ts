@@ -11,6 +11,8 @@ export interface RollMovementModuleOptions {
   brakeDeceleration?: number;
   freeRollResistance?: number;
   brakeRollResistance?: number;
+  rollBounce?: number;
+  brakeBounce?: number;
   antiDriftResistance?: number;
   maxRollPower?: number;
   maxSprintPower?: number;
@@ -54,6 +56,10 @@ export class RollMovementModule {
   // Braking roll resistance applied to RollModule while holding brake (u/s²)
   public brakeRollResistanceProp: DynamicProperty;
 
+  // Bounciness (0-1) applied to BounceModule while rolling vs. while braking (and auto-braking to walk)
+  public rollBounceProp: DynamicProperty;
+  public brakeBounceProp: DynamicProperty;
+
   // Anti-drift deceleration perpendicular to intended movement direction (u/s², consumes 0 energy)
   public antiDriftResistanceProp: DynamicProperty;
 
@@ -90,6 +96,8 @@ export class RollMovementModule {
     this.brakeDecelerationProp = new DynamicProperty(options?.brakeDeceleration ?? 55.0);
     this.freeRollResistanceProp = new DynamicProperty(options?.freeRollResistance ?? 0.08);
     this.brakeRollResistanceProp = new DynamicProperty(options?.brakeRollResistance ?? 2.5);
+    this.rollBounceProp = new DynamicProperty(options?.rollBounce ?? 0.85);
+    this.brakeBounceProp = new DynamicProperty(options?.brakeBounce ?? 0.2);
     this.antiDriftResistanceProp = new DynamicProperty(options?.antiDriftResistance ?? 5.0);
 
     this.maxRollPowerProp = new DynamicProperty(options?.maxRollPower ?? 800.0);
@@ -112,6 +120,8 @@ export class RollMovementModule {
     registry.add("rollBrakeDeceleration", this.brakeDecelerationProp.literalValue);
     registry.add("freeRollResistance", this.freeRollResistanceProp.literalValue);
     registry.add("brakeRollResistance", this.brakeRollResistanceProp.literalValue);
+    registry.add("rollBounce", this.rollBounceProp.literalValue);
+    registry.add("brakeBounce", this.brakeBounceProp.literalValue);
     registry.add("antiDriftResistance", this.antiDriftResistanceProp.literalValue);
     registry.add("maxRollPower", this.maxRollPowerProp.literalValue);
     registry.add("maxSprintRollPower", this.maxSprintPowerProp.literalValue);
@@ -130,6 +140,20 @@ export class RollMovementModule {
   }
   public set brakeRollResistance(val: number) {
     this.brakeRollResistanceProp.literalValue = val;
+  }
+
+  public get rollBounce(): number {
+    return this.rollBounceProp.literalValue;
+  }
+  public set rollBounce(val: number) {
+    this.rollBounceProp.literalValue = val;
+  }
+
+  public get brakeBounce(): number {
+    return this.brakeBounceProp.literalValue;
+  }
+  public set brakeBounce(val: number) {
+    this.brakeBounceProp.literalValue = val;
   }
 
   public get antiDriftResistance(): number {

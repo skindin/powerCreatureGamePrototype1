@@ -398,6 +398,8 @@ export interface SerializedCharacterConfig {
     brakeDeceleration?: number;
     freeRollResistance?: number;
     brakeRollResistance?: number;
+    rollBounce?: number;
+    brakeBounce?: number;
     antiDriftResistance?: number;
     rollPowerCapacity?: number;
     sprintPowerCapacity?: number;
@@ -906,6 +908,8 @@ function serializeCharacterCore(
       brakeDeceleration: char.rollMovementModule.brakeDecelerationProp.get(char.properties),
       freeRollResistance: char.rollMovementModule.freeRollResistanceProp.get(char.properties),
       brakeRollResistance: char.rollMovementModule.brakeRollResistanceProp.get(char.properties),
+      rollBounce: char.rollMovementModule.rollBounceProp.get(char.properties),
+      brakeBounce: char.rollMovementModule.brakeBounceProp.get(char.properties),
       antiDriftResistance: char.rollMovementModule.antiDriftResistanceProp.get(char.properties),
       rollPowerCapacity: char.rollMovementModule.maxRollPowerProp.get(char.properties),
       sprintPowerCapacity: char.rollMovementModule.maxSprintPowerProp.get(char.properties),
@@ -1011,870 +1015,889 @@ function serializeCharacterCore(
 export function applyCharacterConfig(char: Character, config: SerializedCharacterConfig): void {
   char.properties?.beginBatch();
   try {
-  if (config.controlSchema) {
-    char.controlSchema = JSON.parse(JSON.stringify(config.controlSchema));
-  }
-  if (config.name) char.name = config.name;
-  if (config.color) {
-    if (!char.playerColor) {
-      char.color = config.color;
-      char.playerColor = config.color;
-    } else {
-      char.color = char.playerColor;
+    if (config.controlSchema) {
+      char.controlSchema = JSON.parse(JSON.stringify(config.controlSchema));
     }
-  }
-  if (config.mass !== undefined) {
-    char.mass = config.mass;
-    if (char.rigidbodyModule) char.rigidbodyModule.massProp.set(config.mass, char.properties);
-    char.properties?.set("mass", config.mass);
-  }
-  if (config.colliderRadius !== undefined) {
-    char.colliderRadius = config.colliderRadius;
-    if (char.colliderModule) char.colliderModule.radiusProp.set(config.colliderRadius, char.properties);
-    char.properties?.set("colliderRadius", config.colliderRadius);
-  }
+    if (config.name) char.name = config.name;
+    if (config.color) {
+      if (!char.playerColor) {
+        char.color = config.color;
+        char.playerColor = config.color;
+      } else {
+        char.color = char.playerColor;
+      }
+    }
+    if (config.mass !== undefined) {
+      char.mass = config.mass;
+      if (char.rigidbodyModule) char.rigidbodyModule.massProp.set(config.mass, char.properties);
+      char.properties?.set("mass", config.mass);
+    }
+    if (config.colliderRadius !== undefined) {
+      char.colliderRadius = config.colliderRadius;
+      if (char.colliderModule) char.colliderModule.radiusProp.set(config.colliderRadius, char.properties);
+      char.properties?.set("colliderRadius", config.colliderRadius);
+    }
 
-  if (config.hasWalking === false && !config.walkingModule) {
-    char.walkingModule = null;
-  } else if (config.hasWalking === false && config.walkingModule === undefined) {
-    char.walkingModule = null;
-  } else if (config.walkingModule || config.hasWalking === true) {
-    if (!char.walkingModule) {
-      char.walkingModule = new WalkingModule();
-    }
-    const wm = char.walkingModule;
-    if (wm) {
-      wm.enabled = config.walkingModule?.enabled ?? true;
-      if (config.walkingModule) {
-        if (config.walkingModule.maxWalkForce !== undefined) {
-          wm.maxWalkForceProp.set(config.walkingModule.maxWalkForce, char.properties);
-          char.properties?.set("maxWalkForce", config.walkingModule.maxWalkForce);
-        }
-        if (config.walkingModule.maxWalkSpeed !== undefined) {
-          wm.maxWalkSpeedProp.set(config.walkingModule.maxWalkSpeed, char.properties);
-          char.properties?.set("maxWalkSpeed", config.walkingModule.maxWalkSpeed);
-        }
-        if (config.walkingModule.sprintSpeed !== undefined) {
-          wm.maxSprintSpeedProp.set(config.walkingModule.sprintSpeed, char.properties);
-          char.properties?.set("sprintSpeed", config.walkingModule.sprintSpeed);
-        }
-        if (config.walkingModule.canSprint !== undefined) wm.canSprint = config.walkingModule.canSprint;
-        if (config.walkingModule.walkInAir !== undefined) wm.walkInAir = config.walkingModule.walkInAir;
-        if (config.walkingModule.walkConsumesEnergy !== undefined) wm.walkConsumesEnergy = config.walkingModule.walkConsumesEnergy;
-        if (config.walkingModule.walkAllowPartialPower !== undefined) wm.walkAllowPartialPower = config.walkingModule.walkAllowPartialPower;
-        if (config.walkingModule.sprintConsumesEnergy !== undefined) wm.sprintConsumesEnergy = config.walkingModule.sprintConsumesEnergy;
-        if (config.walkingModule.sprintAllowPartialPower !== undefined) wm.sprintAllowPartialPower = config.walkingModule.sprintAllowPartialPower;
+    if (config.hasWalking === false && !config.walkingModule) {
+      char.walkingModule = null;
+    } else if (config.hasWalking === false && config.walkingModule === undefined) {
+      char.walkingModule = null;
+    } else if (config.walkingModule || config.hasWalking === true) {
+      if (!char.walkingModule) {
+        char.walkingModule = new WalkingModule();
+      }
+      const wm = char.walkingModule;
+      if (wm) {
+        wm.enabled = config.walkingModule?.enabled ?? true;
+        if (config.walkingModule) {
+          if (config.walkingModule.maxWalkForce !== undefined) {
+            wm.maxWalkForceProp.set(config.walkingModule.maxWalkForce, char.properties);
+            char.properties?.set("maxWalkForce", config.walkingModule.maxWalkForce);
+          }
+          if (config.walkingModule.maxWalkSpeed !== undefined) {
+            wm.maxWalkSpeedProp.set(config.walkingModule.maxWalkSpeed, char.properties);
+            char.properties?.set("maxWalkSpeed", config.walkingModule.maxWalkSpeed);
+          }
+          if (config.walkingModule.sprintSpeed !== undefined) {
+            wm.maxSprintSpeedProp.set(config.walkingModule.sprintSpeed, char.properties);
+            char.properties?.set("sprintSpeed", config.walkingModule.sprintSpeed);
+          }
+          if (config.walkingModule.canSprint !== undefined) wm.canSprint = config.walkingModule.canSprint;
+          if (config.walkingModule.walkInAir !== undefined) wm.walkInAir = config.walkingModule.walkInAir;
+          if (config.walkingModule.walkConsumesEnergy !== undefined) wm.walkConsumesEnergy = config.walkingModule.walkConsumesEnergy;
+          if (config.walkingModule.walkAllowPartialPower !== undefined) wm.walkAllowPartialPower = config.walkingModule.walkAllowPartialPower;
+          if (config.walkingModule.sprintConsumesEnergy !== undefined) wm.sprintConsumesEnergy = config.walkingModule.sprintConsumesEnergy;
+          if (config.walkingModule.sprintAllowPartialPower !== undefined) wm.sprintAllowPartialPower = config.walkingModule.sprintAllowPartialPower;
 
-        const walkPower = config.walkingModule.maxWalkPower ?? (config.walkingModule as any).walkPowerCapacity;
-        if (walkPower !== undefined && wm.maxWalkPowerProp) {
-          wm.maxWalkPowerProp.set(walkPower, char.properties);
-          char.properties?.set("walkPowerCapacity", walkPower);
-        }
-        const sprintPower = config.walkingModule.maxSprintPower ?? (config.walkingModule as any).sprintPowerCapacity;
-        if (sprintPower !== undefined && wm.maxSprintPowerProp) {
-          wm.maxSprintPowerProp.set(sprintPower, char.properties);
-          char.properties?.set("sprintPowerCapacity", sprintPower);
-        }
-        if (config.walkingModule.airFriction !== undefined && wm.airFrictionProp) {
-          wm.airFrictionProp.set(config.walkingModule.airFriction, char.properties);
-          char.properties?.set("airFriction", config.walkingModule.airFriction);
-        }
-      }
-      if (config.hasWalking === false) {
-        char.walkingModule = null;
-      }
-    }
-  }
-
-  if (config.hasJump === false) {
-    char.jumpModule = null;
-  } else if (config.jumpModule || config.hasJump === true) {
-    if (!char.jumpModule) {
-      char.jumpModule = new JumpModule();
-    }
-    const jm = char.jumpModule;
-    if (jm) {
-      jm.enabled = config.jumpModule?.enabled ?? true;
-      if (config.jumpModule) {
-        if (config.jumpModule.jumpImpulse !== undefined) {
-          jm.jumpStrengthProp.set(config.jumpModule.jumpImpulse, char.properties);
-          char.properties?.set("jumpImpulse", config.jumpModule.jumpImpulse);
-        }
-        if (config.jumpModule.maxInitialSpeed !== undefined) {
-          jm.maxInitialSpeedProp.set(config.jumpModule.maxInitialSpeed, char.properties);
-          char.properties?.set("maxInitialSpeed", config.jumpModule.maxInitialSpeed);
-        }
-        const jumpPower = config.jumpModule.jumpPowerCapacity ?? (config.jumpModule as any).maxPower;
-        if (jumpPower !== undefined && char.jumpPowerCapacityProp) {
-          char.jumpPowerCapacityProp.set(jumpPower, char.properties);
-          char.properties?.set("jumpPowerCapacity", jumpPower);
-        }
-        if (config.jumpModule.jumpConsumesEnergy !== undefined) char.jumpConsumesEnergy = config.jumpModule.jumpConsumesEnergy;
-        if (config.jumpModule.jumpAllowPartialPower !== undefined) char.jumpAllowPartialPower = config.jumpModule.jumpAllowPartialPower;
-        if (config.jumpModule.jumpRequireNonPositiveVelocity !== undefined) {
-          char.jumpRequireNonPositiveVelocity = config.jumpModule.jumpRequireNonPositiveVelocity;
-        }
-      }
-    }
-  }
-
-  if (config.hasThrow === false) {
-    char.throwModule = null;
-  } else if (config.throwModule || config.hasThrow === true) {
-    if (!char.throwModule) {
-      char.throwModule = new ThrowModule();
-    }
-    const tm = char.throwModule;
-    if (tm) {
-      tm.enabled = config.throwModule?.enabled ?? true;
-      if (config.throwModule) {
-        if (config.throwModule.throwForce !== undefined) {
-          tm.baseThrowForceProp.set(config.throwModule.throwForce, char.properties);
-          char.properties?.set("throwForce", config.throwModule.throwForce);
-        }
-        const throwPower = config.throwModule.throwPowerCapacity ?? config.throwModule.maxPower;
-        if (throwPower !== undefined) {
-          tm.maxPowerProp.set(throwPower, char.properties);
-          char.properties?.set("throwPowerCapacity", throwPower);
-        }
-        if (config.throwModule.maxThrowSpeed !== undefined) {
-          tm.maxThrowSpeedProp.set(config.throwModule.maxThrowSpeed, char.properties);
-          char.properties?.set("maxThrowSpeed", config.throwModule.maxThrowSpeed);
-        }
-        if (config.throwModule.maxThrowHeight !== undefined) {
-          tm.maxThrowHeightProp.set(config.throwModule.maxThrowHeight, char.properties);
-          char.properties?.set("maxThrowHeight", config.throwModule.maxThrowHeight);
-        }
-        if (config.throwModule.consumesEnergy !== undefined) tm.consumesEnergy = config.throwModule.consumesEnergy;
-      }
-    }
-  }
-
-  if (config.hasPickup === false) {
-    char.pickupModule = null;
-  } else if (config.pickupModule || config.hasPickup === true) {
-    if (!char.pickupModule) {
-      char.pickupModule = new PickupModule();
-    }
-    const pm = char.pickupModule;
-    if (pm) {
-      pm.enabled = config.pickupModule?.enabled ?? true;
-      if (config.pickupModule) {
-        if (config.pickupModule.pickupReach !== undefined && pm.pickupReachProp) {
-          pm.pickupReachProp.set(config.pickupModule.pickupReach, char.properties);
-          char.properties?.set("pickupReach", config.pickupModule.pickupReach);
-        }
-        const pickupPower = config.pickupModule.maxPower ?? (config.pickupModule as any).pickupPowerCapacity;
-        if (pickupPower !== undefined && pm.maxPowerProp) {
-          pm.maxPowerProp.set(pickupPower, char.properties);
-          char.properties?.set("pickupPowerCapacity", pickupPower);
-        }
-        if (config.pickupModule.consumesEnergy !== undefined) pm.consumesEnergy = config.pickupModule.consumesEnergy;
-        if (config.pickupModule.allowPartialPower !== undefined) pm.allowPartialPower = config.pickupModule.allowPartialPower;
-      }
-    }
-  }
-
-  if (config.hasGrapple === false) {
-    char.grappleModule = null;
-  } else if (config.grappleModule || config.hasGrapple === true) {
-    if (!char.grappleModule) {
-      char.grappleModule = new GrappleModule();
-    }
-    const gm = char.grappleModule;
-    if (gm) {
-      gm.enabled = config.grappleModule?.enabled ?? true;
-      if (config.grappleModule) {
-        if (config.grappleModule.grappleReach !== undefined && gm.grappleReachProp) {
-          gm.grappleReachProp.set(config.grappleModule.grappleReach, char.properties);
-          char.properties?.set("grappleReach", config.grappleModule.grappleReach);
-        }
-        if (config.grappleModule.shoveImpulse !== undefined && gm.shoveImpulseProp) {
-          gm.shoveImpulseProp.set(config.grappleModule.shoveImpulse, char.properties);
-          char.properties?.set("shoveImpulse", config.grappleModule.shoveImpulse);
-        }
-        if (config.grappleModule.breakoutDistanceRatio !== undefined && gm.breakoutDistanceRatioProp) {
-          gm.breakoutDistanceRatioProp.set(config.grappleModule.breakoutDistanceRatio, char.properties);
-          char.properties?.set("grappleBreakoutRatio", config.grappleModule.breakoutDistanceRatio);
-        }
-        const grapplePower = config.grappleModule.maxPower;
-        if (grapplePower !== undefined && gm.maxPowerProp) {
-          gm.maxPowerProp.set(grapplePower, char.properties);
-          char.properties?.set("grappleMaxPower", grapplePower);
-        }
-        if (config.grappleModule.consumesEnergy !== undefined) gm.consumesEnergy = config.grappleModule.consumesEnergy;
-        if (config.grappleModule.allowPartialPower !== undefined) gm.allowPartialPower = config.grappleModule.allowPartialPower;
-      }
-    }
-  }
-
-  if (config.hasClimbing === false) {
-    char.climbingModule = null;
-  } else if (config.climbingModule || config.hasClimbing === true) {
-    if (!char.climbingModule) {
-      char.climbingModule = new ClimbingModule();
-    }
-    char.climbingModule.enabled = config.climbingModule?.enabled ?? true;
-    if (config.climbingModule) {
-      const climbSpeed = config.climbingModule.climbSpeed ?? (config.climbingModule as any).maxClimbSpeed;
-      if (climbSpeed !== undefined && char.climbingModule.maxClimbSpeedProp) {
-        char.climbingModule.maxClimbSpeedProp.set(climbSpeed, char.properties);
-        char.properties?.set("climbSpeed", climbSpeed);
-      }
-      const adhesion = config.climbingModule.maxAdhesion ?? (config.climbingModule as any).wallAdhesionRange;
-      if (adhesion !== undefined && char.climbingModule.maxAdhesionProp) {
-        char.climbingModule.maxAdhesionProp.set(adhesion, char.properties);
-        char.properties?.set("wallAdhesionRange", adhesion);
-      }
-      const climbPower = config.climbingModule.maxPower ?? (config.climbingModule as any).climbPowerCapacity;
-      if (climbPower !== undefined && char.climbingModule.maxPowerProp) {
-        char.climbingModule.maxPowerProp.set(climbPower, char.properties);
-        char.properties?.set("climbPowerCapacity", climbPower);
-      }
-      if (config.climbingModule.horizontalClimb !== undefined) char.climbingModule.horizontalClimb = config.climbingModule.horizontalClimb;
-      if ((config.climbingModule as any).horizontalClimbMultiplier !== undefined && (char.climbingModule as any).horizontalClimbMultiplierProp) {
-        (char.climbingModule as any).horizontalClimbMultiplierProp.set((config.climbingModule as any).horizontalClimbMultiplier, char.properties);
-      }
-      if (config.climbingModule.consumesEnergy !== undefined) char.climbingModule.consumesEnergy = config.climbingModule.consumesEnergy;
-      if (config.climbingModule.allowPartialPower !== undefined) char.climbingModule.allowPartialPower = config.climbingModule.allowPartialPower;
-    }
-  }
-
-  if (config.hasHealth === false) {
-    char.healthModule = null;
-  } else if (config.healthModule || config.hasHealth === true) {
-    if (!char.healthModule) {
-      char.healthModule = new HealthModule();
-    }
-    char.healthModule.enabled = config.healthModule?.enabled ?? true;
-    if (config.healthModule) {
-      if (config.healthModule.maxHp !== undefined) {
-        char.healthModule.maxHp = config.healthModule.maxHp;
-        char.properties?.set("maxHp", config.healthModule.maxHp);
-      }
-      if (config.healthModule.currentHp !== undefined) char.healthModule.currentHp = config.healthModule.currentHp;
-      if (config.healthModule.naturalHealRate !== undefined) {
-        char.healthModule.maxHealRate = config.healthModule.naturalHealRate;
-        char.properties?.set("naturalHealRate", config.healthModule.naturalHealRate);
-      }
-      if (config.healthModule.joulesPerHp !== undefined && char.healthModule.joulesPerHpProp) {
-        char.healthModule.joulesPerHpProp.set(config.healthModule.joulesPerHp, char.properties);
-        char.properties?.set("joulesPerHp", config.healthModule.joulesPerHp);
-        char.properties?.set("hpPerJoule", config.healthModule.joulesPerHp);
-      } else if (config.healthModule.hpPerJoule !== undefined && char.healthModule.joulesPerHpProp) {
-        const val = config.healthModule.hpPerJoule;
-        const converted = val < 1.0 ? 1.0 / Math.max(0.0001, val) : val;
-        char.healthModule.joulesPerHpProp.set(converted, char.properties);
-        char.properties?.set("joulesPerHp", converted);
-        char.properties?.set("hpPerJoule", converted);
-      }
-      if (config.healthModule.maxPower !== undefined && char.healthModule.maxPowerProp) {
-        char.healthModule.maxPowerProp.set(config.healthModule.maxPower, char.properties);
-        char.properties?.set("healthMaxPower", config.healthModule.maxPower);
-      }
-      if (config.healthModule.consumesEnergy !== undefined) char.healthModule.consumesEnergy = config.healthModule.consumesEnergy;
-      if (config.healthModule.allowPartialPower !== undefined) char.healthModule.allowPartialPower = config.healthModule.allowPartialPower;
-    }
-  }
-
-  if (config.hasEnergyPool === false) {
-    char.energyPool = null;
-  } else if (config.energyPool || config.hasEnergyPool === true) {
-    if (!char.energyPool) {
-      char.energyPool = new EnergyPool();
-    }
-    const ep = char.energyPool;
-    if (ep) {
-      ep.enabled = config.energyPool?.enabled ?? true;
-      if (config.energyPool) {
-        if (config.energyPool.staminaCapacity !== undefined && ep.maxStaminaProp) {
-          ep.maxStaminaProp.set(config.energyPool.staminaCapacity, char.properties);
-          char.properties?.set("staminaCapacity", config.energyPool.staminaCapacity);
-        }
-        if (config.energyPool.staminaRegenRate !== undefined && ep.staminaRegenRateProp) {
-          ep.staminaRegenRateProp.set(config.energyPool.staminaRegenRate, char.properties);
-          char.properties?.set("staminaRegenRate", config.energyPool.staminaRegenRate);
-        }
-        if (config.energyPool.regenStaminaWhileUsingEnergy !== undefined) {
-          ep.regenStaminaWhileUsingEnergy = config.energyPool.regenStaminaWhileUsingEnergy;
-        }
-        if (config.energyPool.recoveryThresholdRatio !== undefined) {
-          ep.recoveryThresholdRatio = Math.max(0.05, Math.min(0.95, config.energyPool.recoveryThresholdRatio));
-        }
-        if (config.energyPool.energyPoolCapacity !== undefined && ep.maxEnergyProp) {
-          ep.maxEnergyProp.set(config.energyPool.energyPoolCapacity, char.properties);
-          char.properties?.set("energyPoolCapacity", config.energyPool.energyPoolCapacity);
-        }
-        if (config.energyPool.muscleEfficiency !== undefined && ep.muscleEfficiencyProp) {
-          ep.muscleEfficiencyProp.set(config.energyPool.muscleEfficiency, char.properties);
-          char.properties?.set("muscleEfficiency", config.energyPool.muscleEfficiency);
-        }
-        if (config.energyPool.currentStamina !== undefined && ep.currentStaminaProp) ep.currentStaminaProp.set(config.energyPool.currentStamina, char.properties);
-        if (config.energyPool.currentEnergy !== undefined && ep.currentEnergyProp) ep.currentEnergyProp.set(config.energyPool.currentEnergy, char.properties);
-        if (config.energyPool.infiniteEnergy !== undefined) ep.infiniteEnergy = config.energyPool.infiniteEnergy;
-        if (config.energyPool.debugAutoRefillOnEmpty !== undefined) ep.debugAutoRefillOnEmpty = config.energyPool.debugAutoRefillOnEmpty;
-      }
-    }
-  }
-
-  if (config.hasWallEdgeAssist === false) {
-    char.wallEdgeAssistModule = null;
-  } else if (config.wallEdgeAssistModule || config.hasWallEdgeAssist === true) {
-    if (!char.wallEdgeAssistModule) {
-      char.wallEdgeAssistModule = new WallEdgeAssistModule();
-    }
-    const wea = char.wallEdgeAssistModule;
-    if (wea) {
-      wea.enabled = config.wallEdgeAssistModule?.enabled ?? true;
-      if (config.wallEdgeAssistModule) {
-        const hang = config.wallEdgeAssistModule.hangDistance ?? config.wallEdgeAssistModule.assistRadius;
-        if (hang !== undefined && wea.hangDistanceProp) {
-          wea.hangDistanceProp.set(hang, char.properties);
-          char.properties?.set("hangDistance", hang);
-          char.properties?.set("assistRadius", hang);
-        }
-        if (config.wallEdgeAssistModule.preventWalkOff !== undefined) wea.preventWalkOff = config.wallEdgeAssistModule.preventWalkOff;
-      }
-    }
-  }
-
-  if (config.hasConsume === false) {
-    char.consumeModule = null;
-  } else if (config.consumeModule || config.hasConsume === true) {
-    if (!char.consumeModule) char.consumeModule = new ConsumeModule();
-    char.consumeModule.enabled = config.consumeModule?.enabled ?? true;
-    if (config.consumeModule) {
-      if (config.consumeModule.consumptionSpeedMultiplier !== undefined && char.consumeModule.consumptionSpeedMultiplierProp) {
-        char.consumeModule.consumptionSpeedMultiplierProp.set(config.consumeModule.consumptionSpeedMultiplier, char.properties);
-        char.properties?.set("consumptionSpeedMultiplier", config.consumeModule.consumptionSpeedMultiplier);
-      }
-      if (config.consumeModule.acceptedTags) {
-        char.consumeModule.acceptedTags = [...config.consumeModule.acceptedTags];
-      }
-    }
-  }
-
-  if (config.hasLaser === false) {
-    char.laserModule = null;
-  } else if (config.laserModule || config.hasLaser === true) {
-    if (!char.laserModule) char.laserModule = new LaserModule();
-    char.laserModule.enabled = config.laserModule?.enabled ?? true;
-    if (config.laserModule) {
-      if (config.laserModule.damageRate !== undefined && char.laserModule.damageRateProp) {
-        char.laserModule.damageRateProp.set(config.laserModule.damageRate, char.properties);
-        char.properties?.set("laserDamageRate", config.laserModule.damageRate);
-      }
-      if (config.laserModule.thickness !== undefined && char.laserModule.thicknessProp) {
-        char.laserModule.thicknessProp.set(config.laserModule.thickness, char.properties);
-        char.properties?.set("laserThickness", config.laserModule.thickness);
-      }
-      const laserPower = config.laserModule.maxPower ?? (config.laserModule as any).powerRating;
-      if (laserPower !== undefined && char.laserModule.maxPowerProp) {
-        char.laserModule.maxPowerProp.set(laserPower, char.properties);
-        char.properties?.set("laserMaxPower", laserPower);
-      }
-      if (config.laserModule.allowPartialPower !== undefined) char.laserModule.allowPartialPower = config.laserModule.allowPartialPower;
-    }
-  }
-
-  if (config.hasMelee === false) {
-    char.meleeModule = null;
-  } else if (config.meleeModule || config.hasMelee === true) {
-    if (!char.meleeModule) char.meleeModule = new MeleeModule();
-    char.meleeModule.enabled = config.meleeModule?.enabled ?? true;
-    if (config.meleeModule) {
-      if (config.meleeModule.impactForce !== undefined && char.meleeModule.maxForceProp) {
-        char.meleeModule.maxForceProp.set(config.meleeModule.impactForce, char.properties);
-        char.properties?.set("meleeMaxForce", config.meleeModule.impactForce);
-      }
-      if (config.meleeModule.maxPower !== undefined && char.meleeModule.maxPowerProp) {
-        char.meleeModule.maxPowerProp.set(config.meleeModule.maxPower, char.properties);
-        char.properties?.set("meleeMaxPower", config.meleeModule.maxPower);
-      }
-      if (config.meleeModule.punchFrequency !== undefined && char.meleeModule.punchFrequencyProp) {
-        char.meleeModule.punchFrequencyProp.set(config.meleeModule.punchFrequency, char.properties);
-        char.properties?.set("meleeFrequency", config.meleeModule.punchFrequency);
-      }
-      if (config.meleeModule.reach !== undefined && char.meleeModule.reachProp) {
-        char.meleeModule.reachProp.set(config.meleeModule.reach, char.properties);
-        char.properties?.set("meleeReach", config.meleeModule.reach);
-      }
-      if (config.meleeModule.width !== undefined && char.meleeModule.widthProp) {
-        char.meleeModule.widthProp.set(config.meleeModule.width, char.properties);
-        char.properties?.set("meleeWidth", config.meleeModule.width);
-      }
-      if (config.meleeModule.allowPartialPower !== undefined) char.meleeModule.allowPartialPower = config.meleeModule.allowPartialPower;
-    }
-  }
-
-  if (config.hasTelepunch === false) {
-    char.telepunchModule = null;
-  } else if (config.telepunchModule || config.hasTelepunch === true) {
-    if (!char.telepunchModule) {
-      char.telepunchModule = new TelepunchModule(config.telepunchModule ?? { enabled: true });
-    } else if (config.telepunchModule) {
-      const cfg = config.telepunchModule;
-      if (cfg.enabled !== undefined) char.telepunchModule.enabled = cfg.enabled;
-      if (cfg.startOffset !== undefined) char.telepunchModule.startOffsetProp.set(cfg.startOffset, char.properties);
-      if (cfg.maxRange !== undefined) char.telepunchModule.maxRangeProp.set(cfg.maxRange, char.properties);
-      if (cfg.waveSpeed !== undefined) char.telepunchModule.waveSpeedProp.set(cfg.waveSpeed, char.properties);
-      if (cfg.arcAngleDeg !== undefined) char.telepunchModule.arcAngleDegProp.set(cfg.arcAngleDeg, char.properties);
-      if (cfg.impactForce !== undefined) char.telepunchModule.impactForceProp.set(cfg.impactForce, char.properties);
-      if (cfg.maxPower !== undefined) char.telepunchModule.maxPowerProp.set(cfg.maxPower, char.properties);
-      if (cfg.frequency !== undefined) char.telepunchModule.frequencyProp.set(cfg.frequency, char.properties);
-      if (cfg.damageMultiplier !== undefined) char.telepunchModule.damageMultiplierProp.set(cfg.damageMultiplier, char.properties);
-      if (cfg.kickbackMultiplier !== undefined) char.telepunchModule.kickbackMultiplierProp.set(cfg.kickbackMultiplier, char.properties);
-      if (cfg.verticalLayerSpan !== undefined) {
-        char.telepunchModule.verticalLayerSpan = Math.max(0, Math.min(4, Math.round(cfg.verticalLayerSpan)));
-      }
-      if (cfg.requireEmptyHanded !== undefined) char.telepunchModule.requireEmptyHanded = Boolean(cfg.requireEmptyHanded);
-      if (cfg.deflectBullets !== undefined) char.telepunchModule.deflectBullets = Boolean(cfg.deflectBullets);
-      if (cfg.allowPartialPower !== undefined) char.telepunchModule.allowPartialPower = Boolean(cfg.allowPartialPower);
-    }
-    char.telepunchModule.registerProperties(char.properties);
-  }
-
-  if (config.hasSlam === false) {
-    char.slamModule = null;
-  } else if (config.slamModule || config.hasSlam === true) {
-    if (!char.slamModule) {
-      char.slamModule = new SlamModule(config.slamModule ?? { enabled: true });
-    } else if (config.slamModule) {
-      const cfg = config.slamModule;
-      if (cfg.enabled !== undefined) char.slamModule.enabled = cfg.enabled;
-      if (cfg.maxForce !== undefined) char.slamModule.maxForceProp.set(cfg.maxForce, char.properties);
-      if (cfg.maxPower !== undefined) char.slamModule.maxPowerProp.set(cfg.maxPower, char.properties);
-      if (cfg.momentumScale !== undefined) char.slamModule.momentumScaleProp.set(cfg.momentumScale, char.properties);
-      if (cfg.baseRadius !== undefined) char.slamModule.baseRadiusProp.set(cfg.baseRadius, char.properties);
-      if (cfg.maxRadius !== undefined) char.slamModule.maxRadiusProp.set(cfg.maxRadius, char.properties);
-      if (cfg.radiusScale !== undefined) char.slamModule.radiusScaleProp.set(cfg.radiusScale, char.properties);
-      if (cfg.outwardKnockbackScale !== undefined) char.slamModule.outwardKnockbackScaleProp.set(cfg.outwardKnockbackScale, char.properties);
-      if (cfg.upwardLaunchScale !== undefined) char.slamModule.upwardLaunchScaleProp.set(cfg.upwardLaunchScale, char.properties);
-      if (cfg.damageMultiplier !== undefined) char.slamModule.damageMultiplierProp.set(cfg.damageMultiplier, char.properties);
-      if (cfg.minTriggerHeight !== undefined) char.slamModule.minTriggerHeightProp.set(cfg.minTriggerHeight, char.properties);
-      if (cfg.groundHeightTolerance !== undefined) char.slamModule.groundHeightToleranceProp.set(cfg.groundHeightTolerance, char.properties);
-      if (cfg.cooldownSec !== undefined) char.slamModule.cooldownSecProp.set(cfg.cooldownSec, char.properties);
-      if (cfg.allowPartialPower !== undefined) char.slamModule.allowPartialPower = Boolean(cfg.allowPartialPower);
-    }
-    char.slamModule.registerProperties(char.properties);
-  }
-
-  if (config.hasDamageAuraModule === false) {
-    char.damageAuraModule = null;
-  } else if (config.damageAuraModule || config.hasDamageAuraModule === true) {
-    if (!char.damageAuraModule) char.damageAuraModule = new DamageAuraModule();
-    char.damageAuraModule.enabled = config.damageAuraModule?.enabled ?? true;
-    if (config.damageAuraModule) {
-      if (config.damageAuraModule.damageRadius !== undefined) char.damageAuraModule.damageRadiusProp.set(config.damageAuraModule.damageRadius, char.properties);
-      if (config.damageAuraModule.damageRate !== undefined) char.damageAuraModule.damageRateProp.set(config.damageAuraModule.damageRate, char.properties);
-    }
-  }
-
-  if (config.hasBounce === false) {
-    char.bounceModule = null;
-  } else if (config.bounceModule || config.bounceMod !== undefined || config.hasBounce === true) {
-    if (!char.bounceModule) {
-      char.bounceModule = new BounceModule({
-        bounceMod: config.bounceModule?.bounceMod ?? config.bounceMod ?? 0.4,
-        verticalBounce: config.bounceModule?.verticalBounce ?? config.verticalBounce ?? false,
-        enabled: config.bounceModule?.enabled ?? true,
-      });
-    }
-    char.bounceModule.enabled = config.bounceModule?.enabled ?? true;
-    const bMod = config.bounceModule?.bounceMod ?? config.bounceMod;
-    if (bMod !== undefined) {
-      char.bounceMod = bMod;
-      char.bounceModule.bounceMod = bMod;
-      char.bounceModule.bounceModProp.set(bMod, char.properties);
-    }
-    const vBounce = config.bounceModule?.verticalBounce ?? config.verticalBounce;
-    if (vBounce !== undefined) {
-      char.bounceModule.verticalBounce = vBounce;
-    }
-  }
-
-  if (config.hasRigidbody === false) {
-    char.rigidbodyModule = null;
-  } else if (config.rigidbodyModule || config.hasRigidbody === true) {
-    if (!char.rigidbodyModule) {
-      char.rigidbodyModule = new RigidbodyModule({
-        mass: config.rigidbodyModule?.mass ?? config.mass ?? 60,
-        velocity: { x: 0, y: 0 },
-        hasVerticalVelocity: config.rigidbodyModule?.hasVerticalVelocity ?? true,
-        verticalVelocity: 0,
-        collisionMode: config.rigidbodyModule?.collisionMode ?? "dynamic",
-        enabled: config.rigidbodyModule?.enabled ?? true,
-      });
-    }
-    char.rigidbodyModule.enabled = config.rigidbodyModule?.enabled ?? true;
-    if (config.rigidbodyModule) {
-      if (config.rigidbodyModule.mass !== undefined) char.rigidbodyModule.massProp.set(config.rigidbodyModule.mass, char.properties);
-      if (config.rigidbodyModule.collisionMode !== undefined) char.rigidbodyModule.collisionMode = config.rigidbodyModule.collisionMode;
-      if (config.rigidbodyModule.hasVerticalVelocity !== undefined) char.rigidbodyModule.hasVerticalVelocity = config.rigidbodyModule.hasVerticalVelocity;
-    }
-  }
-
-  if (config.hasCollider === false) {
-    char.colliderModule = null;
-  } else if (config.colliderModule || config.hasCollider === true) {
-    if (!char.colliderModule) {
-      char.colliderModule = new ColliderModule({
-        radius: config.colliderModule?.radius ?? config.colliderRadius ?? 0.4,
-        enabled: config.colliderModule?.enabled ?? true,
-      });
-    }
-    char.colliderModule.enabled = config.colliderModule?.enabled ?? true;
-    if (config.colliderModule?.radius !== undefined) {
-      char.colliderModule.radiusProp.set(config.colliderModule.radius, char.properties);
-    }
-  }
-
-  if (config.hasFriction === false) {
-    char.frictionModule = null;
-  } else if (config.frictionModule || config.hasFriction === true) {
-    if (!char.frictionModule) {
-      char.frictionModule = new FrictionModule({
-        staticFrictionMod: config.frictionModule?.staticFrictionMod ?? 1.0,
-        dynamicFrictionMod: config.frictionModule?.dynamicFrictionMod ?? 1.0,
-        enabled: config.frictionModule?.enabled ?? true,
-      });
-    }
-    char.frictionModule.enabled = config.frictionModule?.enabled ?? true;
-    if (config.frictionModule?.staticFrictionMod !== undefined) {
-      char.frictionModule.staticFrictionProp.set(config.frictionModule.staticFrictionMod, char.properties);
-    }
-    if (config.frictionModule?.dynamicFrictionMod !== undefined) {
-      char.frictionModule.dynamicFrictionProp.set(config.frictionModule.dynamicFrictionMod, char.properties);
-    }
-  }
-
-  if (config.hasVerticalPosition === false) {
-    char.verticalPositionModule = null;
-  } else if (config.verticalPositionModule || config.hasVerticalPosition === true) {
-    if (!char.verticalPositionModule) {
-      char.verticalPositionModule = new VerticalPositionModule({
-        z: config.verticalPositionModule?.z ?? char.position.z ?? 0,
-        hasVerticalVelocity: true,
-        verticalVelocity: 0,
-        enabled: config.verticalPositionModule?.enabled ?? true,
-      });
-    }
-    char.verticalPositionModule.enabled = config.verticalPositionModule?.enabled ?? true;
-  }
-
-  if (config.hasGravity === false) {
-    char.gravityModule = null;
-  } else if (config.gravityModule || config.hasGravity === true) {
-    if (!char.gravityModule) {
-      char.gravityModule = new GravityModule({
-        enabled: config.gravityModule?.enabled ?? true,
-      });
-    }
-    char.gravityModule.enabled = config.gravityModule?.enabled ?? true;
-  }
-
-  if (config.hasRollModule === false) {
-    char.rollModule = null;
-  } else if (config.rollModule || config.hasRollModule === true) {
-    if (!char.rollModule) {
-      char.rollModule = new RollModule({
-        enabled: config.rollModule?.enabled ?? true,
-        rollResistance: config.rollModule?.rollResistance ?? 0.08,
-        bumpyRollEnabled: config.rollModule?.bumpyRollEnabled ?? false,
-        bumpiness: config.rollModule?.bumpiness ?? 0,
-        seed: config.rollModule?.seed,
-      });
-    } else {
-      char.rollModule.enabled = config.rollModule?.enabled ?? true;
-      if (config.rollModule) {
-        if (config.rollModule.rollResistance !== undefined) {
-          char.rollModule.rollResistanceProp.set(config.rollModule.rollResistance, char.properties);
-        }
-        if (config.rollModule.bumpyRollEnabled !== undefined) {
-          char.rollModule.bumpyRollEnabled = config.rollModule.bumpyRollEnabled;
-        }
-        if (config.rollModule.bumpiness !== undefined) {
-          char.rollModule.bumpinessProp.set(config.rollModule.bumpiness, char.properties);
-        }
-      }
-    }
-  }
-
-  if (config.hasRollMovement === false) {
-    char.rollMovementModule = null;
-  } else if (config.rollMovementModule || config.hasRollMovement === true) {
-    if (!char.rollMovementModule) {
-      char.rollMovementModule = new RollMovementModule({
-        enabled: config.rollMovementModule?.enabled ?? true,
-        baseAcceleration: config.rollMovementModule?.baseAcceleration ?? 22.0,
-        sprintAcceleration: config.rollMovementModule?.sprintAcceleration ?? 45.0,
-        maxRollSpeed: config.rollMovementModule?.maxRollSpeed ?? 18.0,
-        maxSprintSpeed: config.rollMovementModule?.maxSprintSpeed ?? 32.0,
-        brakeDeceleration: config.rollMovementModule?.brakeDeceleration ?? 55.0,
-        freeRollResistance: config.rollMovementModule?.freeRollResistance ?? (char.rollModule ? char.rollModule.rollResistanceProp.get(char.properties) : 0.08),
-        brakeRollResistance: config.rollMovementModule?.brakeRollResistance ?? 1.5,
-        antiDriftResistance: config.rollMovementModule?.antiDriftResistance ?? 5.0,
-        maxRollPower: config.rollMovementModule?.rollPowerCapacity ?? 800.0,
-        maxSprintPower: config.rollMovementModule?.sprintPowerCapacity ?? 1800.0,
-        maxBrakePower: config.rollMovementModule?.brakePowerCapacity ?? 400.0,
-        rollConsumesEnergy: config.rollMovementModule?.consumesEnergy ?? true,
-        rollAllowPartialPower: config.rollMovementModule?.allowPartialPower ?? true,
-        sprintConsumesEnergy: config.rollMovementModule?.sprintConsumesEnergy ?? true,
-        sprintAllowPartialPower: config.rollMovementModule?.sprintAllowPartialPower ?? true,
-        brakeConsumesEnergy: config.rollMovementModule?.brakeConsumesEnergy ?? false,
-        brakeAllowPartialPower: config.rollMovementModule?.brakeAllowPartialPower ?? true,
-        enforceMaxRollSpeed: config.rollMovementModule?.enforceMaxRollSpeed ?? false,
-        enforceMaxSprintSpeed: config.rollMovementModule?.enforceMaxSprintSpeed ?? false,
-      });
-      char.rollMovementModule.registerProperties(char.properties);
-    } else {
-      if (config.rollMovementModule?.enabled !== undefined) {
-        char.rollMovementModule.enabled = config.rollMovementModule.enabled;
-      }
-      if (config.rollMovementModule) {
-        if (config.rollMovementModule.baseAcceleration !== undefined) {
-          char.rollMovementModule.baseAccelerationProp.set(config.rollMovementModule.baseAcceleration, char.properties);
-        }
-        if (config.rollMovementModule.sprintAcceleration !== undefined) {
-          char.rollMovementModule.sprintAccelerationProp.set(config.rollMovementModule.sprintAcceleration, char.properties);
-        }
-        if (config.rollMovementModule.maxRollSpeed !== undefined) {
-          char.rollMovementModule.maxRollSpeedProp.set(config.rollMovementModule.maxRollSpeed, char.properties);
-        }
-        if (config.rollMovementModule.maxSprintSpeed !== undefined) {
-          char.rollMovementModule.maxSprintSpeedProp.set(config.rollMovementModule.maxSprintSpeed, char.properties);
-        }
-        if (config.rollMovementModule.brakeDeceleration !== undefined) {
-          char.rollMovementModule.brakeDecelerationProp.set(config.rollMovementModule.brakeDeceleration, char.properties);
-        }
-        if (config.rollMovementModule.freeRollResistance !== undefined) {
-          char.rollMovementModule.freeRollResistanceProp.set(config.rollMovementModule.freeRollResistance, char.properties);
-          if (char.rollModule && !char.rollMovementModule.isBraking) {
-            char.rollModule.rollResistanceProp.set(config.rollMovementModule.freeRollResistance, char.properties);
+          const walkPower = config.walkingModule.maxWalkPower ?? (config.walkingModule as any).walkPowerCapacity;
+          if (walkPower !== undefined && wm.maxWalkPowerProp) {
+            wm.maxWalkPowerProp.set(walkPower, char.properties);
+            char.properties?.set("walkPowerCapacity", walkPower);
+          }
+          const sprintPower = config.walkingModule.maxSprintPower ?? (config.walkingModule as any).sprintPowerCapacity;
+          if (sprintPower !== undefined && wm.maxSprintPowerProp) {
+            wm.maxSprintPowerProp.set(sprintPower, char.properties);
+            char.properties?.set("sprintPowerCapacity", sprintPower);
+          }
+          if (config.walkingModule.airFriction !== undefined && wm.airFrictionProp) {
+            wm.airFrictionProp.set(config.walkingModule.airFriction, char.properties);
+            char.properties?.set("airFriction", config.walkingModule.airFriction);
           }
         }
-        if (config.rollMovementModule.brakeRollResistance !== undefined) {
-          char.rollMovementModule.brakeRollResistanceProp.set(config.rollMovementModule.brakeRollResistance, char.properties);
-        }
-        if (config.rollMovementModule.antiDriftResistance !== undefined) {
-          char.rollMovementModule.antiDriftResistanceProp.set(config.rollMovementModule.antiDriftResistance, char.properties);
-        }
-        if (config.rollMovementModule.rollPowerCapacity !== undefined) {
-          char.rollMovementModule.maxRollPowerProp.set(config.rollMovementModule.rollPowerCapacity, char.properties);
-        }
-        if (config.rollMovementModule.sprintPowerCapacity !== undefined) {
-          char.rollMovementModule.maxSprintPowerProp.set(config.rollMovementModule.sprintPowerCapacity, char.properties);
-        }
-        if (config.rollMovementModule.brakePowerCapacity !== undefined) {
-          char.rollMovementModule.maxBrakePowerProp.set(config.rollMovementModule.brakePowerCapacity, char.properties);
-        }
-        if (config.rollMovementModule.consumesEnergy !== undefined) {
-          char.rollMovementModule.rollConsumesEnergy = config.rollMovementModule.consumesEnergy;
-        }
-        if (config.rollMovementModule.allowPartialPower !== undefined) {
-          char.rollMovementModule.rollAllowPartialPower = config.rollMovementModule.allowPartialPower;
-        }
-        if (config.rollMovementModule.sprintConsumesEnergy !== undefined) {
-          char.rollMovementModule.sprintConsumesEnergy = config.rollMovementModule.sprintConsumesEnergy;
-        }
-        if (config.rollMovementModule.sprintAllowPartialPower !== undefined) {
-          char.rollMovementModule.sprintAllowPartialPower = config.rollMovementModule.sprintAllowPartialPower;
-        }
-        if (config.rollMovementModule.brakeConsumesEnergy !== undefined) {
-          char.rollMovementModule.brakeConsumesEnergy = config.rollMovementModule.brakeConsumesEnergy;
-        }
-        if (config.rollMovementModule.brakeAllowPartialPower !== undefined) {
-          char.rollMovementModule.brakeAllowPartialPower = config.rollMovementModule.brakeAllowPartialPower;
-        }
-        if (config.rollMovementModule.enforceMaxRollSpeed !== undefined) {
-          char.rollMovementModule.enforceMaxRollSpeed = config.rollMovementModule.enforceMaxRollSpeed;
-        }
-        if (config.rollMovementModule.enforceMaxSprintSpeed !== undefined) {
-          char.rollMovementModule.enforceMaxSprintSpeed = config.rollMovementModule.enforceMaxSprintSpeed;
+        if (config.hasWalking === false) {
+          char.walkingModule = null;
         }
       }
     }
-  }
 
-  if (config.hasLocomotionStance === false) {
-    char.locomotionStanceModule = null;
-    (char as any)._internalLocomotionMode = "walk";
-  } else if (config.locomotionStanceModule || config.hasLocomotionStance === true) {
-    if (!char.locomotionStanceModule) {
-      char.locomotionStanceModule = new LocomotionStanceModule({
-        enabled: config.locomotionStanceModule?.enabled ?? true,
-        activeMode: (config.locomotionStanceModule?.activeMode as any) ?? "roll",
-        supportedModes: (config.locomotionStanceModule?.supportedModes as any) ?? ["roll", "walk"],
-        canWalkWhileRolling: config.locomotionStanceModule?.canWalkWhileRolling ?? false,
-      });
-    } else {
-      char.locomotionStanceModule.enabled = config.locomotionStanceModule?.enabled ?? true;
-      if (config.locomotionStanceModule) {
-        if (config.locomotionStanceModule.activeMode !== undefined) {
-          char.locomotionStanceModule.activeMode = config.locomotionStanceModule.activeMode as any;
-        }
-        if (config.locomotionStanceModule.supportedModes !== undefined && Array.isArray(config.locomotionStanceModule.supportedModes)) {
-          char.locomotionStanceModule.supportedModes = [...(config.locomotionStanceModule.supportedModes as any)];
-        }
-        if (config.locomotionStanceModule.canWalkWhileRolling !== undefined) {
-          char.locomotionStanceModule.canWalkWhileRolling = config.locomotionStanceModule.canWalkWhileRolling;
+    if (config.hasJump === false) {
+      char.jumpModule = null;
+    } else if (config.jumpModule || config.hasJump === true) {
+      if (!char.jumpModule) {
+        char.jumpModule = new JumpModule();
+      }
+      const jm = char.jumpModule;
+      if (jm) {
+        jm.enabled = config.jumpModule?.enabled ?? true;
+        if (config.jumpModule) {
+          if (config.jumpModule.jumpImpulse !== undefined) {
+            jm.jumpStrengthProp.set(config.jumpModule.jumpImpulse, char.properties);
+            char.properties?.set("jumpImpulse", config.jumpModule.jumpImpulse);
+          }
+          if (config.jumpModule.maxInitialSpeed !== undefined) {
+            jm.maxInitialSpeedProp.set(config.jumpModule.maxInitialSpeed, char.properties);
+            char.properties?.set("maxInitialSpeed", config.jumpModule.maxInitialSpeed);
+          }
+          const jumpPower = config.jumpModule.jumpPowerCapacity ?? (config.jumpModule as any).maxPower;
+          if (jumpPower !== undefined && char.jumpPowerCapacityProp) {
+            char.jumpPowerCapacityProp.set(jumpPower, char.properties);
+            char.properties?.set("jumpPowerCapacity", jumpPower);
+          }
+          if (config.jumpModule.jumpConsumesEnergy !== undefined) char.jumpConsumesEnergy = config.jumpModule.jumpConsumesEnergy;
+          if (config.jumpModule.jumpAllowPartialPower !== undefined) char.jumpAllowPartialPower = config.jumpModule.jumpAllowPartialPower;
+          if (config.jumpModule.jumpRequireNonPositiveVelocity !== undefined) {
+            char.jumpRequireNonPositiveVelocity = config.jumpModule.jumpRequireNonPositiveVelocity;
+          }
         }
       }
     }
-    char.locomotionStanceModule.isRollDisabledByWalkStance = false;
-    (char as any)._internalLocomotionMode = char.locomotionStanceModule.activeMode;
-  }
 
-  if (config.hasDamageSolverModule === false) {
-    char.damageSolverModule = null;
-  } else if (config.damageSolverModule || config.hasDamageSolverModule === true) {
-    if (!char.damageSolverModule) char.damageSolverModule = new DamageSolverModule();
-    char.damageSolverModule.enabled = config.damageSolverModule?.enabled ?? true;
-    if (config.damageSolverModule) {
-      if (config.damageSolverModule.impactSusceptibility !== undefined) char.damageSolverModule.impactSusceptibilityProp.set(config.damageSolverModule.impactSusceptibility, char.properties);
-      if (config.damageSolverModule.piercingMultiplier !== undefined) char.damageSolverModule.piercingMultiplierProp.set(config.damageSolverModule.piercingMultiplier, char.properties);
-      if (config.damageSolverModule.minShockThreshold !== undefined) char.damageSolverModule.damageThresholdHpProp.set(config.damageSolverModule.minShockThreshold, char.properties);
-      if (config.damageSolverModule.selfImpactWeight !== undefined) char.damageSolverModule.selfImpactWeightProp.set(config.damageSolverModule.selfImpactWeight, char.properties);
+    if (config.hasThrow === false) {
+      char.throwModule = null;
+    } else if (config.throwModule || config.hasThrow === true) {
+      if (!char.throwModule) {
+        char.throwModule = new ThrowModule();
+      }
+      const tm = char.throwModule;
+      if (tm) {
+        tm.enabled = config.throwModule?.enabled ?? true;
+        if (config.throwModule) {
+          if (config.throwModule.throwForce !== undefined) {
+            tm.baseThrowForceProp.set(config.throwModule.throwForce, char.properties);
+            char.properties?.set("throwForce", config.throwModule.throwForce);
+          }
+          const throwPower = config.throwModule.throwPowerCapacity ?? config.throwModule.maxPower;
+          if (throwPower !== undefined) {
+            tm.maxPowerProp.set(throwPower, char.properties);
+            char.properties?.set("throwPowerCapacity", throwPower);
+          }
+          if (config.throwModule.maxThrowSpeed !== undefined) {
+            tm.maxThrowSpeedProp.set(config.throwModule.maxThrowSpeed, char.properties);
+            char.properties?.set("maxThrowSpeed", config.throwModule.maxThrowSpeed);
+          }
+          if (config.throwModule.maxThrowHeight !== undefined) {
+            tm.maxThrowHeightProp.set(config.throwModule.maxThrowHeight, char.properties);
+            char.properties?.set("maxThrowHeight", config.throwModule.maxThrowHeight);
+          }
+          if (config.throwModule.consumesEnergy !== undefined) tm.consumesEnergy = config.throwModule.consumesEnergy;
+        }
+      }
     }
-  }
 
-  if (config.hasEnergyGrowth === false) {
-    char.energyGrowthModule = null;
-  } else if (config.energyGrowthModule || config.hasEnergyGrowth === true) {
-    if (!char.energyGrowthModule) {
-      char.energyGrowthModule = new EnergyGrowthModule(
-        config.energyGrowthModule ? { ...config.energyGrowthModule, baseValues: undefined } : { enabled: true }
-      );
-      if (char.energyPool && config.energyPool?.currentEnergy === undefined) {
-        const startFrac = char.energyGrowthModule.getStartingEnergyFraction();
-        const maxE = char.energyPool.getMaxEnergy(char.properties);
-        char.energyPool.setCurrentEnergy(startFrac * maxE, char.properties);
+    if (config.hasPickup === false) {
+      char.pickupModule = null;
+    } else if (config.pickupModule || config.hasPickup === true) {
+      if (!char.pickupModule) {
+        char.pickupModule = new PickupModule();
       }
-    } else if (config.energyGrowthModule) {
-      const eg = char.energyGrowthModule;
-      const cfg = config.energyGrowthModule;
-      if (cfg.enabled !== undefined) eg.enabled = cfg.enabled;
-      if (cfg.minScaleMultiplier !== undefined) {
-        eg.minScaleMultiplier = Math.max(0.05, cfg.minScaleMultiplier);
+      const pm = char.pickupModule;
+      if (pm) {
+        pm.enabled = config.pickupModule?.enabled ?? true;
+        if (config.pickupModule) {
+          if (config.pickupModule.pickupReach !== undefined && pm.pickupReachProp) {
+            pm.pickupReachProp.set(config.pickupModule.pickupReach, char.properties);
+            char.properties?.set("pickupReach", config.pickupModule.pickupReach);
+          }
+          const pickupPower = config.pickupModule.maxPower ?? (config.pickupModule as any).pickupPowerCapacity;
+          if (pickupPower !== undefined && pm.maxPowerProp) {
+            pm.maxPowerProp.set(pickupPower, char.properties);
+            char.properties?.set("pickupPowerCapacity", pickupPower);
+          }
+          if (config.pickupModule.consumesEnergy !== undefined) pm.consumesEnergy = config.pickupModule.consumesEnergy;
+          if (config.pickupModule.allowPartialPower !== undefined) pm.allowPartialPower = config.pickupModule.allowPartialPower;
+        }
       }
-      if (cfg.maxScaleMultiplier !== undefined) {
-        eg.maxScaleMultiplier = Math.max(eg.minScaleMultiplier + 0.05, cfg.maxScaleMultiplier);
+    }
+
+    if (config.hasGrapple === false) {
+      char.grappleModule = null;
+    } else if (config.grappleModule || config.hasGrapple === true) {
+      if (!char.grappleModule) {
+        char.grappleModule = new GrappleModule();
       }
-      if (cfg.startingScaleMultiplier !== undefined) {
-        eg.startingScaleMultiplier = Math.max(
-          eg.minScaleMultiplier,
-          Math.min(eg.maxScaleMultiplier, cfg.startingScaleMultiplier)
+      const gm = char.grappleModule;
+      if (gm) {
+        gm.enabled = config.grappleModule?.enabled ?? true;
+        if (config.grappleModule) {
+          if (config.grappleModule.grappleReach !== undefined && gm.grappleReachProp) {
+            gm.grappleReachProp.set(config.grappleModule.grappleReach, char.properties);
+            char.properties?.set("grappleReach", config.grappleModule.grappleReach);
+          }
+          if (config.grappleModule.shoveImpulse !== undefined && gm.shoveImpulseProp) {
+            gm.shoveImpulseProp.set(config.grappleModule.shoveImpulse, char.properties);
+            char.properties?.set("shoveImpulse", config.grappleModule.shoveImpulse);
+          }
+          if (config.grappleModule.breakoutDistanceRatio !== undefined && gm.breakoutDistanceRatioProp) {
+            gm.breakoutDistanceRatioProp.set(config.grappleModule.breakoutDistanceRatio, char.properties);
+            char.properties?.set("grappleBreakoutRatio", config.grappleModule.breakoutDistanceRatio);
+          }
+          const grapplePower = config.grappleModule.maxPower;
+          if (grapplePower !== undefined && gm.maxPowerProp) {
+            gm.maxPowerProp.set(grapplePower, char.properties);
+            char.properties?.set("grappleMaxPower", grapplePower);
+          }
+          if (config.grappleModule.consumesEnergy !== undefined) gm.consumesEnergy = config.grappleModule.consumesEnergy;
+          if (config.grappleModule.allowPartialPower !== undefined) gm.allowPartialPower = config.grappleModule.allowPartialPower;
+        }
+      }
+    }
+
+    if (config.hasClimbing === false) {
+      char.climbingModule = null;
+    } else if (config.climbingModule || config.hasClimbing === true) {
+      if (!char.climbingModule) {
+        char.climbingModule = new ClimbingModule();
+      }
+      char.climbingModule.enabled = config.climbingModule?.enabled ?? true;
+      if (config.climbingModule) {
+        const climbSpeed = config.climbingModule.climbSpeed ?? (config.climbingModule as any).maxClimbSpeed;
+        if (climbSpeed !== undefined && char.climbingModule.maxClimbSpeedProp) {
+          char.climbingModule.maxClimbSpeedProp.set(climbSpeed, char.properties);
+          char.properties?.set("climbSpeed", climbSpeed);
+        }
+        const adhesion = config.climbingModule.maxAdhesion ?? (config.climbingModule as any).wallAdhesionRange;
+        if (adhesion !== undefined && char.climbingModule.maxAdhesionProp) {
+          char.climbingModule.maxAdhesionProp.set(adhesion, char.properties);
+          char.properties?.set("wallAdhesionRange", adhesion);
+        }
+        const climbPower = config.climbingModule.maxPower ?? (config.climbingModule as any).climbPowerCapacity;
+        if (climbPower !== undefined && char.climbingModule.maxPowerProp) {
+          char.climbingModule.maxPowerProp.set(climbPower, char.properties);
+          char.properties?.set("climbPowerCapacity", climbPower);
+        }
+        if (config.climbingModule.horizontalClimb !== undefined) char.climbingModule.horizontalClimb = config.climbingModule.horizontalClimb;
+        if ((config.climbingModule as any).horizontalClimbMultiplier !== undefined && (char.climbingModule as any).horizontalClimbMultiplierProp) {
+          (char.climbingModule as any).horizontalClimbMultiplierProp.set((config.climbingModule as any).horizontalClimbMultiplier, char.properties);
+        }
+        if (config.climbingModule.consumesEnergy !== undefined) char.climbingModule.consumesEnergy = config.climbingModule.consumesEnergy;
+        if (config.climbingModule.allowPartialPower !== undefined) char.climbingModule.allowPartialPower = config.climbingModule.allowPartialPower;
+      }
+    }
+
+    if (config.hasHealth === false) {
+      char.healthModule = null;
+    } else if (config.healthModule || config.hasHealth === true) {
+      if (!char.healthModule) {
+        char.healthModule = new HealthModule();
+      }
+      char.healthModule.enabled = config.healthModule?.enabled ?? true;
+      if (config.healthModule) {
+        if (config.healthModule.maxHp !== undefined) {
+          char.healthModule.maxHp = config.healthModule.maxHp;
+          char.properties?.set("maxHp", config.healthModule.maxHp);
+        }
+        if (config.healthModule.currentHp !== undefined) char.healthModule.currentHp = config.healthModule.currentHp;
+        if (config.healthModule.naturalHealRate !== undefined) {
+          char.healthModule.maxHealRate = config.healthModule.naturalHealRate;
+          char.properties?.set("naturalHealRate", config.healthModule.naturalHealRate);
+        }
+        if (config.healthModule.joulesPerHp !== undefined && char.healthModule.joulesPerHpProp) {
+          char.healthModule.joulesPerHpProp.set(config.healthModule.joulesPerHp, char.properties);
+          char.properties?.set("joulesPerHp", config.healthModule.joulesPerHp);
+          char.properties?.set("hpPerJoule", config.healthModule.joulesPerHp);
+        } else if (config.healthModule.hpPerJoule !== undefined && char.healthModule.joulesPerHpProp) {
+          const val = config.healthModule.hpPerJoule;
+          const converted = val < 1.0 ? 1.0 / Math.max(0.0001, val) : val;
+          char.healthModule.joulesPerHpProp.set(converted, char.properties);
+          char.properties?.set("joulesPerHp", converted);
+          char.properties?.set("hpPerJoule", converted);
+        }
+        if (config.healthModule.maxPower !== undefined && char.healthModule.maxPowerProp) {
+          char.healthModule.maxPowerProp.set(config.healthModule.maxPower, char.properties);
+          char.properties?.set("healthMaxPower", config.healthModule.maxPower);
+        }
+        if (config.healthModule.consumesEnergy !== undefined) char.healthModule.consumesEnergy = config.healthModule.consumesEnergy;
+        if (config.healthModule.allowPartialPower !== undefined) char.healthModule.allowPartialPower = config.healthModule.allowPartialPower;
+      }
+    }
+
+    if (config.hasEnergyPool === false) {
+      char.energyPool = null;
+    } else if (config.energyPool || config.hasEnergyPool === true) {
+      if (!char.energyPool) {
+        char.energyPool = new EnergyPool();
+      }
+      const ep = char.energyPool;
+      if (ep) {
+        ep.enabled = config.energyPool?.enabled ?? true;
+        if (config.energyPool) {
+          if (config.energyPool.staminaCapacity !== undefined && ep.maxStaminaProp) {
+            ep.maxStaminaProp.set(config.energyPool.staminaCapacity, char.properties);
+            char.properties?.set("staminaCapacity", config.energyPool.staminaCapacity);
+          }
+          if (config.energyPool.staminaRegenRate !== undefined && ep.staminaRegenRateProp) {
+            ep.staminaRegenRateProp.set(config.energyPool.staminaRegenRate, char.properties);
+            char.properties?.set("staminaRegenRate", config.energyPool.staminaRegenRate);
+          }
+          if (config.energyPool.regenStaminaWhileUsingEnergy !== undefined) {
+            ep.regenStaminaWhileUsingEnergy = config.energyPool.regenStaminaWhileUsingEnergy;
+          }
+          if (config.energyPool.recoveryThresholdRatio !== undefined) {
+            ep.recoveryThresholdRatio = Math.max(0.05, Math.min(0.95, config.energyPool.recoveryThresholdRatio));
+          }
+          if (config.energyPool.energyPoolCapacity !== undefined && ep.maxEnergyProp) {
+            ep.maxEnergyProp.set(config.energyPool.energyPoolCapacity, char.properties);
+            char.properties?.set("energyPoolCapacity", config.energyPool.energyPoolCapacity);
+          }
+          if (config.energyPool.muscleEfficiency !== undefined && ep.muscleEfficiencyProp) {
+            ep.muscleEfficiencyProp.set(config.energyPool.muscleEfficiency, char.properties);
+            char.properties?.set("muscleEfficiency", config.energyPool.muscleEfficiency);
+          }
+          if (config.energyPool.currentStamina !== undefined && ep.currentStaminaProp) ep.currentStaminaProp.set(config.energyPool.currentStamina, char.properties);
+          if (config.energyPool.currentEnergy !== undefined && ep.currentEnergyProp) ep.currentEnergyProp.set(config.energyPool.currentEnergy, char.properties);
+          if (config.energyPool.infiniteEnergy !== undefined) ep.infiniteEnergy = config.energyPool.infiniteEnergy;
+          if (config.energyPool.debugAutoRefillOnEmpty !== undefined) ep.debugAutoRefillOnEmpty = config.energyPool.debugAutoRefillOnEmpty;
+        }
+      }
+    }
+
+    if (config.hasWallEdgeAssist === false) {
+      char.wallEdgeAssistModule = null;
+    } else if (config.wallEdgeAssistModule || config.hasWallEdgeAssist === true) {
+      if (!char.wallEdgeAssistModule) {
+        char.wallEdgeAssistModule = new WallEdgeAssistModule();
+      }
+      const wea = char.wallEdgeAssistModule;
+      if (wea) {
+        wea.enabled = config.wallEdgeAssistModule?.enabled ?? true;
+        if (config.wallEdgeAssistModule) {
+          const hang = config.wallEdgeAssistModule.hangDistance ?? config.wallEdgeAssistModule.assistRadius;
+          if (hang !== undefined && wea.hangDistanceProp) {
+            wea.hangDistanceProp.set(hang, char.properties);
+            char.properties?.set("hangDistance", hang);
+            char.properties?.set("assistRadius", hang);
+          }
+          if (config.wallEdgeAssistModule.preventWalkOff !== undefined) wea.preventWalkOff = config.wallEdgeAssistModule.preventWalkOff;
+        }
+      }
+    }
+
+    if (config.hasConsume === false) {
+      char.consumeModule = null;
+    } else if (config.consumeModule || config.hasConsume === true) {
+      if (!char.consumeModule) char.consumeModule = new ConsumeModule();
+      char.consumeModule.enabled = config.consumeModule?.enabled ?? true;
+      if (config.consumeModule) {
+        if (config.consumeModule.consumptionSpeedMultiplier !== undefined && char.consumeModule.consumptionSpeedMultiplierProp) {
+          char.consumeModule.consumptionSpeedMultiplierProp.set(config.consumeModule.consumptionSpeedMultiplier, char.properties);
+          char.properties?.set("consumptionSpeedMultiplier", config.consumeModule.consumptionSpeedMultiplier);
+        }
+        if (config.consumeModule.acceptedTags) {
+          char.consumeModule.acceptedTags = [...config.consumeModule.acceptedTags];
+        }
+      }
+    }
+
+    if (config.hasLaser === false) {
+      char.laserModule = null;
+    } else if (config.laserModule || config.hasLaser === true) {
+      if (!char.laserModule) char.laserModule = new LaserModule();
+      char.laserModule.enabled = config.laserModule?.enabled ?? true;
+      if (config.laserModule) {
+        if (config.laserModule.damageRate !== undefined && char.laserModule.damageRateProp) {
+          char.laserModule.damageRateProp.set(config.laserModule.damageRate, char.properties);
+          char.properties?.set("laserDamageRate", config.laserModule.damageRate);
+        }
+        if (config.laserModule.thickness !== undefined && char.laserModule.thicknessProp) {
+          char.laserModule.thicknessProp.set(config.laserModule.thickness, char.properties);
+          char.properties?.set("laserThickness", config.laserModule.thickness);
+        }
+        const laserPower = config.laserModule.maxPower ?? (config.laserModule as any).powerRating;
+        if (laserPower !== undefined && char.laserModule.maxPowerProp) {
+          char.laserModule.maxPowerProp.set(laserPower, char.properties);
+          char.properties?.set("laserMaxPower", laserPower);
+        }
+        if (config.laserModule.allowPartialPower !== undefined) char.laserModule.allowPartialPower = config.laserModule.allowPartialPower;
+      }
+    }
+
+    if (config.hasMelee === false) {
+      char.meleeModule = null;
+    } else if (config.meleeModule || config.hasMelee === true) {
+      if (!char.meleeModule) char.meleeModule = new MeleeModule();
+      char.meleeModule.enabled = config.meleeModule?.enabled ?? true;
+      if (config.meleeModule) {
+        if (config.meleeModule.impactForce !== undefined && char.meleeModule.maxForceProp) {
+          char.meleeModule.maxForceProp.set(config.meleeModule.impactForce, char.properties);
+          char.properties?.set("meleeMaxForce", config.meleeModule.impactForce);
+        }
+        if (config.meleeModule.maxPower !== undefined && char.meleeModule.maxPowerProp) {
+          char.meleeModule.maxPowerProp.set(config.meleeModule.maxPower, char.properties);
+          char.properties?.set("meleeMaxPower", config.meleeModule.maxPower);
+        }
+        if (config.meleeModule.punchFrequency !== undefined && char.meleeModule.punchFrequencyProp) {
+          char.meleeModule.punchFrequencyProp.set(config.meleeModule.punchFrequency, char.properties);
+          char.properties?.set("meleeFrequency", config.meleeModule.punchFrequency);
+        }
+        if (config.meleeModule.reach !== undefined && char.meleeModule.reachProp) {
+          char.meleeModule.reachProp.set(config.meleeModule.reach, char.properties);
+          char.properties?.set("meleeReach", config.meleeModule.reach);
+        }
+        if (config.meleeModule.width !== undefined && char.meleeModule.widthProp) {
+          char.meleeModule.widthProp.set(config.meleeModule.width, char.properties);
+          char.properties?.set("meleeWidth", config.meleeModule.width);
+        }
+        if (config.meleeModule.allowPartialPower !== undefined) char.meleeModule.allowPartialPower = config.meleeModule.allowPartialPower;
+      }
+    }
+
+    if (config.hasTelepunch === false) {
+      char.telepunchModule = null;
+    } else if (config.telepunchModule || config.hasTelepunch === true) {
+      if (!char.telepunchModule) {
+        char.telepunchModule = new TelepunchModule(config.telepunchModule ?? { enabled: true });
+      } else if (config.telepunchModule) {
+        const cfg = config.telepunchModule;
+        if (cfg.enabled !== undefined) char.telepunchModule.enabled = cfg.enabled;
+        if (cfg.startOffset !== undefined) char.telepunchModule.startOffsetProp.set(cfg.startOffset, char.properties);
+        if (cfg.maxRange !== undefined) char.telepunchModule.maxRangeProp.set(cfg.maxRange, char.properties);
+        if (cfg.waveSpeed !== undefined) char.telepunchModule.waveSpeedProp.set(cfg.waveSpeed, char.properties);
+        if (cfg.arcAngleDeg !== undefined) char.telepunchModule.arcAngleDegProp.set(cfg.arcAngleDeg, char.properties);
+        if (cfg.impactForce !== undefined) char.telepunchModule.impactForceProp.set(cfg.impactForce, char.properties);
+        if (cfg.maxPower !== undefined) char.telepunchModule.maxPowerProp.set(cfg.maxPower, char.properties);
+        if (cfg.frequency !== undefined) char.telepunchModule.frequencyProp.set(cfg.frequency, char.properties);
+        if (cfg.damageMultiplier !== undefined) char.telepunchModule.damageMultiplierProp.set(cfg.damageMultiplier, char.properties);
+        if (cfg.kickbackMultiplier !== undefined) char.telepunchModule.kickbackMultiplierProp.set(cfg.kickbackMultiplier, char.properties);
+        if (cfg.verticalLayerSpan !== undefined) {
+          char.telepunchModule.verticalLayerSpan = Math.max(0, Math.min(4, Math.round(cfg.verticalLayerSpan)));
+        }
+        if (cfg.requireEmptyHanded !== undefined) char.telepunchModule.requireEmptyHanded = Boolean(cfg.requireEmptyHanded);
+        if (cfg.deflectBullets !== undefined) char.telepunchModule.deflectBullets = Boolean(cfg.deflectBullets);
+        if (cfg.allowPartialPower !== undefined) char.telepunchModule.allowPartialPower = Boolean(cfg.allowPartialPower);
+      }
+      char.telepunchModule.registerProperties(char.properties);
+    }
+
+    if (config.hasSlam === false) {
+      char.slamModule = null;
+    } else if (config.slamModule || config.hasSlam === true) {
+      if (!char.slamModule) {
+        char.slamModule = new SlamModule(config.slamModule ?? { enabled: true });
+      } else if (config.slamModule) {
+        const cfg = config.slamModule;
+        if (cfg.enabled !== undefined) char.slamModule.enabled = cfg.enabled;
+        if (cfg.maxForce !== undefined) char.slamModule.maxForceProp.set(cfg.maxForce, char.properties);
+        if (cfg.maxPower !== undefined) char.slamModule.maxPowerProp.set(cfg.maxPower, char.properties);
+        if (cfg.momentumScale !== undefined) char.slamModule.momentumScaleProp.set(cfg.momentumScale, char.properties);
+        if (cfg.baseRadius !== undefined) char.slamModule.baseRadiusProp.set(cfg.baseRadius, char.properties);
+        if (cfg.maxRadius !== undefined) char.slamModule.maxRadiusProp.set(cfg.maxRadius, char.properties);
+        if (cfg.radiusScale !== undefined) char.slamModule.radiusScaleProp.set(cfg.radiusScale, char.properties);
+        if (cfg.outwardKnockbackScale !== undefined) char.slamModule.outwardKnockbackScaleProp.set(cfg.outwardKnockbackScale, char.properties);
+        if (cfg.upwardLaunchScale !== undefined) char.slamModule.upwardLaunchScaleProp.set(cfg.upwardLaunchScale, char.properties);
+        if (cfg.damageMultiplier !== undefined) char.slamModule.damageMultiplierProp.set(cfg.damageMultiplier, char.properties);
+        if (cfg.minTriggerHeight !== undefined) char.slamModule.minTriggerHeightProp.set(cfg.minTriggerHeight, char.properties);
+        if (cfg.groundHeightTolerance !== undefined) char.slamModule.groundHeightToleranceProp.set(cfg.groundHeightTolerance, char.properties);
+        if (cfg.cooldownSec !== undefined) char.slamModule.cooldownSecProp.set(cfg.cooldownSec, char.properties);
+        if (cfg.allowPartialPower !== undefined) char.slamModule.allowPartialPower = Boolean(cfg.allowPartialPower);
+      }
+      char.slamModule.registerProperties(char.properties);
+    }
+
+    if (config.hasDamageAuraModule === false) {
+      char.damageAuraModule = null;
+    } else if (config.damageAuraModule || config.hasDamageAuraModule === true) {
+      if (!char.damageAuraModule) char.damageAuraModule = new DamageAuraModule();
+      char.damageAuraModule.enabled = config.damageAuraModule?.enabled ?? true;
+      if (config.damageAuraModule) {
+        if (config.damageAuraModule.damageRadius !== undefined) char.damageAuraModule.damageRadiusProp.set(config.damageAuraModule.damageRadius, char.properties);
+        if (config.damageAuraModule.damageRate !== undefined) char.damageAuraModule.damageRateProp.set(config.damageAuraModule.damageRate, char.properties);
+      }
+    }
+
+    if (config.hasBounce === false) {
+      char.bounceModule = null;
+    } else if (config.bounceModule || config.bounceMod !== undefined || config.hasBounce === true) {
+      if (!char.bounceModule) {
+        char.bounceModule = new BounceModule({
+          bounceMod: config.bounceModule?.bounceMod ?? config.bounceMod ?? 0.4,
+          verticalBounce: config.bounceModule?.verticalBounce ?? config.verticalBounce ?? false,
+          enabled: config.bounceModule?.enabled ?? true,
+        });
+      }
+      char.bounceModule.enabled = config.bounceModule?.enabled ?? true;
+      const bMod = config.bounceModule?.bounceMod ?? config.bounceMod;
+      if (bMod !== undefined) {
+        char.bounceMod = bMod;
+        char.bounceModule.bounceMod = bMod;
+        char.bounceModule.bounceModProp.set(bMod, char.properties);
+      }
+      const vBounce = config.bounceModule?.verticalBounce ?? config.verticalBounce;
+      if (vBounce !== undefined) {
+        char.bounceModule.verticalBounce = vBounce;
+      }
+    }
+
+    if (config.hasRigidbody === false) {
+      char.rigidbodyModule = null;
+    } else if (config.rigidbodyModule || config.hasRigidbody === true) {
+      if (!char.rigidbodyModule) {
+        char.rigidbodyModule = new RigidbodyModule({
+          mass: config.rigidbodyModule?.mass ?? config.mass ?? 60,
+          velocity: { x: 0, y: 0 },
+          hasVerticalVelocity: config.rigidbodyModule?.hasVerticalVelocity ?? true,
+          verticalVelocity: 0,
+          collisionMode: config.rigidbodyModule?.collisionMode ?? "dynamic",
+          enabled: config.rigidbodyModule?.enabled ?? true,
+        });
+      }
+      char.rigidbodyModule.enabled = config.rigidbodyModule?.enabled ?? true;
+      if (config.rigidbodyModule) {
+        if (config.rigidbodyModule.mass !== undefined) char.rigidbodyModule.massProp.set(config.rigidbodyModule.mass, char.properties);
+        if (config.rigidbodyModule.collisionMode !== undefined) char.rigidbodyModule.collisionMode = config.rigidbodyModule.collisionMode;
+        if (config.rigidbodyModule.hasVerticalVelocity !== undefined) char.rigidbodyModule.hasVerticalVelocity = config.rigidbodyModule.hasVerticalVelocity;
+      }
+    }
+
+    if (config.hasCollider === false) {
+      char.colliderModule = null;
+    } else if (config.colliderModule || config.hasCollider === true) {
+      if (!char.colliderModule) {
+        char.colliderModule = new ColliderModule({
+          radius: config.colliderModule?.radius ?? config.colliderRadius ?? 0.4,
+          enabled: config.colliderModule?.enabled ?? true,
+        });
+      }
+      char.colliderModule.enabled = config.colliderModule?.enabled ?? true;
+      if (config.colliderModule?.radius !== undefined) {
+        char.colliderModule.radiusProp.set(config.colliderModule.radius, char.properties);
+      }
+    }
+
+    if (config.hasFriction === false) {
+      char.frictionModule = null;
+    } else if (config.frictionModule || config.hasFriction === true) {
+      if (!char.frictionModule) {
+        char.frictionModule = new FrictionModule({
+          staticFrictionMod: config.frictionModule?.staticFrictionMod ?? 1.0,
+          dynamicFrictionMod: config.frictionModule?.dynamicFrictionMod ?? 1.0,
+          enabled: config.frictionModule?.enabled ?? true,
+        });
+      }
+      char.frictionModule.enabled = config.frictionModule?.enabled ?? true;
+      if (config.frictionModule?.staticFrictionMod !== undefined) {
+        char.frictionModule.staticFrictionProp.set(config.frictionModule.staticFrictionMod, char.properties);
+      }
+      if (config.frictionModule?.dynamicFrictionMod !== undefined) {
+        char.frictionModule.dynamicFrictionProp.set(config.frictionModule.dynamicFrictionMod, char.properties);
+      }
+    }
+
+    if (config.hasVerticalPosition === false) {
+      char.verticalPositionModule = null;
+    } else if (config.verticalPositionModule || config.hasVerticalPosition === true) {
+      if (!char.verticalPositionModule) {
+        char.verticalPositionModule = new VerticalPositionModule({
+          z: config.verticalPositionModule?.z ?? char.position.z ?? 0,
+          hasVerticalVelocity: true,
+          verticalVelocity: 0,
+          enabled: config.verticalPositionModule?.enabled ?? true,
+        });
+      }
+      char.verticalPositionModule.enabled = config.verticalPositionModule?.enabled ?? true;
+    }
+
+    if (config.hasGravity === false) {
+      char.gravityModule = null;
+    } else if (config.gravityModule || config.hasGravity === true) {
+      if (!char.gravityModule) {
+        char.gravityModule = new GravityModule({
+          enabled: config.gravityModule?.enabled ?? true,
+        });
+      }
+      char.gravityModule.enabled = config.gravityModule?.enabled ?? true;
+    }
+
+    if (config.hasRollModule === false) {
+      char.rollModule = null;
+    } else if (config.rollModule || config.hasRollModule === true) {
+      if (!char.rollModule) {
+        char.rollModule = new RollModule({
+          enabled: config.rollModule?.enabled ?? true,
+          rollResistance: config.rollModule?.rollResistance ?? 0.08,
+          bumpyRollEnabled: config.rollModule?.bumpyRollEnabled ?? false,
+          bumpiness: config.rollModule?.bumpiness ?? 0,
+          seed: config.rollModule?.seed,
+        });
+      } else {
+        char.rollModule.enabled = config.rollModule?.enabled ?? true;
+        if (config.rollModule) {
+          if (config.rollModule.rollResistance !== undefined) {
+            char.rollModule.rollResistanceProp.set(config.rollModule.rollResistance, char.properties);
+          }
+          if (config.rollModule.bumpyRollEnabled !== undefined) {
+            char.rollModule.bumpyRollEnabled = config.rollModule.bumpyRollEnabled;
+          }
+          if (config.rollModule.bumpiness !== undefined) {
+            char.rollModule.bumpinessProp.set(config.rollModule.bumpiness, char.properties);
+          }
+        }
+      }
+    }
+
+    if (config.hasRollMovement === false) {
+      char.rollMovementModule = null;
+    } else if (config.rollMovementModule || config.hasRollMovement === true) {
+      if (!char.rollMovementModule) {
+        char.rollMovementModule = new RollMovementModule({
+          enabled: config.rollMovementModule?.enabled ?? true,
+          baseAcceleration: config.rollMovementModule?.baseAcceleration ?? 22.0,
+          sprintAcceleration: config.rollMovementModule?.sprintAcceleration ?? 45.0,
+          maxRollSpeed: config.rollMovementModule?.maxRollSpeed ?? 18.0,
+          maxSprintSpeed: config.rollMovementModule?.maxSprintSpeed ?? 32.0,
+          brakeDeceleration: config.rollMovementModule?.brakeDeceleration ?? 55.0,
+          freeRollResistance: config.rollMovementModule?.freeRollResistance ?? (char.rollModule ? char.rollModule.rollResistanceProp.get(char.properties) : 0.08),
+          brakeRollResistance: config.rollMovementModule?.brakeRollResistance ?? 1.5,
+          rollBounce: config.rollMovementModule?.rollBounce ?? (char.bounceModule ? char.bounceModule.bounceModProp.get(char.properties) : 0.85),
+          brakeBounce: config.rollMovementModule?.brakeBounce ?? 0.2,
+          antiDriftResistance: config.rollMovementModule?.antiDriftResistance ?? 5.0,
+          maxRollPower: config.rollMovementModule?.rollPowerCapacity ?? 800.0,
+          maxSprintPower: config.rollMovementModule?.sprintPowerCapacity ?? 1800.0,
+          maxBrakePower: config.rollMovementModule?.brakePowerCapacity ?? 400.0,
+          rollConsumesEnergy: config.rollMovementModule?.consumesEnergy ?? true,
+          rollAllowPartialPower: config.rollMovementModule?.allowPartialPower ?? true,
+          sprintConsumesEnergy: config.rollMovementModule?.sprintConsumesEnergy ?? true,
+          sprintAllowPartialPower: config.rollMovementModule?.sprintAllowPartialPower ?? true,
+          brakeConsumesEnergy: config.rollMovementModule?.brakeConsumesEnergy ?? false,
+          brakeAllowPartialPower: config.rollMovementModule?.brakeAllowPartialPower ?? true,
+          enforceMaxRollSpeed: config.rollMovementModule?.enforceMaxRollSpeed ?? false,
+          enforceMaxSprintSpeed: config.rollMovementModule?.enforceMaxSprintSpeed ?? false,
+        });
+        char.rollMovementModule.registerProperties(char.properties);
+      } else {
+        if (config.rollMovementModule?.enabled !== undefined) {
+          char.rollMovementModule.enabled = config.rollMovementModule.enabled;
+        }
+        if (config.rollMovementModule) {
+          if (config.rollMovementModule.baseAcceleration !== undefined) {
+            char.rollMovementModule.baseAccelerationProp.set(config.rollMovementModule.baseAcceleration, char.properties);
+          }
+          if (config.rollMovementModule.sprintAcceleration !== undefined) {
+            char.rollMovementModule.sprintAccelerationProp.set(config.rollMovementModule.sprintAcceleration, char.properties);
+          }
+          if (config.rollMovementModule.maxRollSpeed !== undefined) {
+            char.rollMovementModule.maxRollSpeedProp.set(config.rollMovementModule.maxRollSpeed, char.properties);
+          }
+          if (config.rollMovementModule.maxSprintSpeed !== undefined) {
+            char.rollMovementModule.maxSprintSpeedProp.set(config.rollMovementModule.maxSprintSpeed, char.properties);
+          }
+          if (config.rollMovementModule.brakeDeceleration !== undefined) {
+            char.rollMovementModule.brakeDecelerationProp.set(config.rollMovementModule.brakeDeceleration, char.properties);
+          }
+          if (config.rollMovementModule.freeRollResistance !== undefined) {
+            char.rollMovementModule.freeRollResistanceProp.set(config.rollMovementModule.freeRollResistance, char.properties);
+            if (char.rollModule && !char.rollMovementModule.isBraking) {
+              char.rollModule.rollResistanceProp.set(config.rollMovementModule.freeRollResistance, char.properties);
+            }
+          }
+          if (config.rollMovementModule.brakeRollResistance !== undefined) {
+            char.rollMovementModule.brakeRollResistanceProp.set(config.rollMovementModule.brakeRollResistance, char.properties);
+          }
+          if (config.rollMovementModule.rollBounce !== undefined) {
+            char.rollMovementModule.rollBounceProp.set(config.rollMovementModule.rollBounce, char.properties);
+            if (char.bounceModule && !char.rollMovementModule.isBraking && char.locomotionMode === "roll") {
+              char.bounceModule.bounceModProp.set(config.rollMovementModule.rollBounce, char.properties);
+              char.properties?.set("bounceMod", config.rollMovementModule.rollBounce);
+            }
+          }
+          if (config.rollMovementModule.brakeBounce !== undefined) {
+            char.rollMovementModule.brakeBounceProp.set(config.rollMovementModule.brakeBounce, char.properties);
+            if (
+              char.bounceModule &&
+              (char.rollMovementModule.isBraking || char.locomotionStanceModule?.isRollDisabledByWalkStance)
+            ) {
+              char.bounceModule.bounceModProp.set(config.rollMovementModule.brakeBounce, char.properties);
+              char.properties?.set("bounceMod", config.rollMovementModule.brakeBounce);
+            }
+          }
+          if (config.rollMovementModule.antiDriftResistance !== undefined) {
+            char.rollMovementModule.antiDriftResistanceProp.set(config.rollMovementModule.antiDriftResistance, char.properties);
+          }
+          if (config.rollMovementModule.rollPowerCapacity !== undefined) {
+            char.rollMovementModule.maxRollPowerProp.set(config.rollMovementModule.rollPowerCapacity, char.properties);
+          }
+          if (config.rollMovementModule.sprintPowerCapacity !== undefined) {
+            char.rollMovementModule.maxSprintPowerProp.set(config.rollMovementModule.sprintPowerCapacity, char.properties);
+          }
+          if (config.rollMovementModule.brakePowerCapacity !== undefined) {
+            char.rollMovementModule.maxBrakePowerProp.set(config.rollMovementModule.brakePowerCapacity, char.properties);
+          }
+          if (config.rollMovementModule.consumesEnergy !== undefined) {
+            char.rollMovementModule.rollConsumesEnergy = config.rollMovementModule.consumesEnergy;
+          }
+          if (config.rollMovementModule.allowPartialPower !== undefined) {
+            char.rollMovementModule.rollAllowPartialPower = config.rollMovementModule.allowPartialPower;
+          }
+          if (config.rollMovementModule.sprintConsumesEnergy !== undefined) {
+            char.rollMovementModule.sprintConsumesEnergy = config.rollMovementModule.sprintConsumesEnergy;
+          }
+          if (config.rollMovementModule.sprintAllowPartialPower !== undefined) {
+            char.rollMovementModule.sprintAllowPartialPower = config.rollMovementModule.sprintAllowPartialPower;
+          }
+          if (config.rollMovementModule.brakeConsumesEnergy !== undefined) {
+            char.rollMovementModule.brakeConsumesEnergy = config.rollMovementModule.brakeConsumesEnergy;
+          }
+          if (config.rollMovementModule.brakeAllowPartialPower !== undefined) {
+            char.rollMovementModule.brakeAllowPartialPower = config.rollMovementModule.brakeAllowPartialPower;
+          }
+          if (config.rollMovementModule.enforceMaxRollSpeed !== undefined) {
+            char.rollMovementModule.enforceMaxRollSpeed = config.rollMovementModule.enforceMaxRollSpeed;
+          }
+          if (config.rollMovementModule.enforceMaxSprintSpeed !== undefined) {
+            char.rollMovementModule.enforceMaxSprintSpeed = config.rollMovementModule.enforceMaxSprintSpeed;
+          }
+        }
+      }
+    }
+
+    if (config.hasLocomotionStance === false) {
+      char.locomotionStanceModule = null;
+      (char as any)._internalLocomotionMode = "walk";
+    } else if (config.locomotionStanceModule || config.hasLocomotionStance === true) {
+      if (!char.locomotionStanceModule) {
+        char.locomotionStanceModule = new LocomotionStanceModule({
+          enabled: config.locomotionStanceModule?.enabled ?? true,
+          activeMode: (config.locomotionStanceModule?.activeMode as any) ?? "roll",
+          supportedModes: (config.locomotionStanceModule?.supportedModes as any) ?? ["roll", "walk"],
+          canWalkWhileRolling: config.locomotionStanceModule?.canWalkWhileRolling ?? false,
+        });
+      } else {
+        char.locomotionStanceModule.enabled = config.locomotionStanceModule?.enabled ?? true;
+        if (config.locomotionStanceModule) {
+          if (config.locomotionStanceModule.activeMode !== undefined) {
+            char.locomotionStanceModule.activeMode = config.locomotionStanceModule.activeMode as any;
+          }
+          if (config.locomotionStanceModule.supportedModes !== undefined && Array.isArray(config.locomotionStanceModule.supportedModes)) {
+            char.locomotionStanceModule.supportedModes = [...(config.locomotionStanceModule.supportedModes as any)];
+          }
+          if (config.locomotionStanceModule.canWalkWhileRolling !== undefined) {
+            char.locomotionStanceModule.canWalkWhileRolling = config.locomotionStanceModule.canWalkWhileRolling;
+          }
+        }
+      }
+      char.locomotionStanceModule.isRollDisabledByWalkStance = false;
+      (char as any)._internalLocomotionMode = char.locomotionStanceModule.activeMode;
+    }
+
+    if (config.hasDamageSolverModule === false) {
+      char.damageSolverModule = null;
+    } else if (config.damageSolverModule || config.hasDamageSolverModule === true) {
+      if (!char.damageSolverModule) char.damageSolverModule = new DamageSolverModule();
+      char.damageSolverModule.enabled = config.damageSolverModule?.enabled ?? true;
+      if (config.damageSolverModule) {
+        if (config.damageSolverModule.impactSusceptibility !== undefined) char.damageSolverModule.impactSusceptibilityProp.set(config.damageSolverModule.impactSusceptibility, char.properties);
+        if (config.damageSolverModule.piercingMultiplier !== undefined) char.damageSolverModule.piercingMultiplierProp.set(config.damageSolverModule.piercingMultiplier, char.properties);
+        if (config.damageSolverModule.minShockThreshold !== undefined) char.damageSolverModule.damageThresholdHpProp.set(config.damageSolverModule.minShockThreshold, char.properties);
+        if (config.damageSolverModule.selfImpactWeight !== undefined) char.damageSolverModule.selfImpactWeightProp.set(config.damageSolverModule.selfImpactWeight, char.properties);
+      }
+    }
+
+    if (config.hasEnergyGrowth === false) {
+      char.energyGrowthModule = null;
+    } else if (config.energyGrowthModule || config.hasEnergyGrowth === true) {
+      if (!char.energyGrowthModule) {
+        char.energyGrowthModule = new EnergyGrowthModule(
+          config.energyGrowthModule ? { ...config.energyGrowthModule, baseValues: undefined } : { enabled: true }
         );
-      }
-      if (cfg.scaleMass !== undefined) eg.scaleMass = cfg.scaleMass;
-      if (cfg.scaleCollider !== undefined) eg.scaleCollider = cfg.scaleCollider;
-      if (cfg.scaleSprite !== undefined) eg.scaleSprite = cfg.scaleSprite;
-      if (cfg.autoScaleReachWithCollider !== undefined) {
-        eg.autoScaleReachWithCollider = cfg.autoScaleReachWithCollider;
-      }
-      if (Array.isArray(cfg.scaledProperties)) {
-        eg.scaledProperties = cfg.scaledProperties
-          .filter((r) => r && (r.propertyKey || r.key) && (r.propertyKey || r.key) !== "strength")
-          .map((r) => {
-            const k = (r.propertyKey || r.key)!;
-            const cm = r.curveMode ?? r.curve ?? "cross_section";
-            return {
-              propertyKey: k,
-              key: k,
-              enabled: r.enabled !== false,
-              curveMode: cm,
-              curve: cm,
-              rateMultiplier: Number.isFinite(r.rateMultiplier) ? Number(r.rateMultiplier) : 1.0,
-              customExponent: r.customExponent ?? 0.67,
-            };
-          });
-      }
-      if (config.hasEnergyGrowth === true) {
-        eg.baseValues = {};
-        eg.lastAppliedValues = {};
-        eg.hasInitializedStartingEnergy = false;
         if (char.energyPool && config.energyPool?.currentEnergy === undefined) {
-          const startFrac = eg.getStartingEnergyFraction();
+          const startFrac = char.energyGrowthModule.getStartingEnergyFraction();
           const maxE = char.energyPool.getMaxEnergy(char.properties);
           char.energyPool.setCurrentEnergy(startFrac * maxE, char.properties);
         }
+      } else if (config.energyGrowthModule) {
+        const eg = char.energyGrowthModule;
+        const cfg = config.energyGrowthModule;
+        if (cfg.enabled !== undefined) eg.enabled = cfg.enabled;
+        if (cfg.minScaleMultiplier !== undefined) {
+          eg.minScaleMultiplier = Math.max(0.05, cfg.minScaleMultiplier);
+        }
+        if (cfg.maxScaleMultiplier !== undefined) {
+          eg.maxScaleMultiplier = Math.max(eg.minScaleMultiplier + 0.05, cfg.maxScaleMultiplier);
+        }
+        if (cfg.startingScaleMultiplier !== undefined) {
+          eg.startingScaleMultiplier = Math.max(
+            eg.minScaleMultiplier,
+            Math.min(eg.maxScaleMultiplier, cfg.startingScaleMultiplier)
+          );
+        }
+        if (cfg.scaleMass !== undefined) eg.scaleMass = cfg.scaleMass;
+        if (cfg.scaleCollider !== undefined) eg.scaleCollider = cfg.scaleCollider;
+        if (cfg.scaleSprite !== undefined) eg.scaleSprite = cfg.scaleSprite;
+        if (cfg.autoScaleReachWithCollider !== undefined) {
+          eg.autoScaleReachWithCollider = cfg.autoScaleReachWithCollider;
+        }
+        if (Array.isArray(cfg.scaledProperties)) {
+          eg.scaledProperties = cfg.scaledProperties
+            .filter((r) => r && (r.propertyKey || r.key) && (r.propertyKey || r.key) !== "strength")
+            .map((r) => {
+              const k = (r.propertyKey || r.key)!;
+              const cm = r.curveMode ?? r.curve ?? "cross_section";
+              return {
+                propertyKey: k,
+                key: k,
+                enabled: r.enabled !== false,
+                curveMode: cm,
+                curve: cm,
+                rateMultiplier: Number.isFinite(r.rateMultiplier) ? Number(r.rateMultiplier) : 1.0,
+                customExponent: r.customExponent ?? 0.67,
+              };
+            });
+        }
+        if (config.hasEnergyGrowth === true) {
+          eg.baseValues = {};
+          eg.lastAppliedValues = {};
+          eg.hasInitializedStartingEnergy = false;
+          if (char.energyPool && config.energyPool?.currentEnergy === undefined) {
+            const startFrac = eg.getStartingEnergyFraction();
+            const maxE = char.energyPool.getMaxEnergy(char.properties);
+            char.energyPool.setCurrentEnergy(startFrac * maxE, char.properties);
+          }
+        }
       }
     }
-  }
 
-  if (config.hasVomit === false) {
-    char.vomitModule = null;
-  } else if (config.vomitModule || config.hasVomit === true) {
-    if (!char.vomitModule) {
-      char.vomitModule = new VomitModule(config.vomitModule ?? { enabled: true });
-    } else if (config.vomitModule) {
-      char.vomitModule.applyConfig(config.vomitModule, char.properties);
+    if (config.hasVomit === false) {
+      char.vomitModule = null;
+    } else if (config.vomitModule || config.hasVomit === true) {
+      if (!char.vomitModule) {
+        char.vomitModule = new VomitModule(config.vomitModule ?? { enabled: true });
+      } else if (config.vomitModule) {
+        char.vomitModule.applyConfig(config.vomitModule, char.properties);
+      }
     }
-  }
 
-  if (config.hasZeroEnergyDeath === false) {
-    char.zeroEnergyDeathModule = null;
-  } else if (config.zeroEnergyDeathModule || config.hasZeroEnergyDeath === true) {
-    if (!char.zeroEnergyDeathModule) {
-      char.zeroEnergyDeathModule = new ZeroEnergyDeathModule(config.zeroEnergyDeathModule ?? { enabled: true });
-    } else if (config.zeroEnergyDeathModule?.enabled !== undefined) {
-      char.zeroEnergyDeathModule.enabled = config.zeroEnergyDeathModule.enabled;
+    if (config.hasZeroEnergyDeath === false) {
+      char.zeroEnergyDeathModule = null;
+    } else if (config.zeroEnergyDeathModule || config.hasZeroEnergyDeath === true) {
+      if (!char.zeroEnergyDeathModule) {
+        char.zeroEnergyDeathModule = new ZeroEnergyDeathModule(config.zeroEnergyDeathModule ?? { enabled: true });
+      } else if (config.zeroEnergyDeathModule?.enabled !== undefined) {
+        char.zeroEnergyDeathModule.enabled = config.zeroEnergyDeathModule.enabled;
+      }
     }
-  }
 
-  if (config.hasFlight === false) {
-    char.flightModule = null;
-    (char as any)._flightAutoGroundedOff = false;
-    char.hasFlightControlBlock = false;
-  } else if (config.flightModule || config.hasFlight === true) {
-    if (!char.flightModule) {
-      char.flightModule = new FlightModule(config.flightModule ?? { enabled: true });
-    } else if (config.flightModule) {
-      if (config.flightModule.enabled !== undefined) char.flightModule.enabled = config.flightModule.enabled;
-      if (config.flightModule.maxPower !== undefined) char.flightModule.maxPowerProp.set(config.flightModule.maxPower, char.properties);
-      if (config.flightModule.maxHorizontalSpeed !== undefined) char.flightModule.maxHorizontalSpeedProp.set(config.flightModule.maxHorizontalSpeed, char.properties);
-      if (config.flightModule.maxAscentSpeed !== undefined) char.flightModule.maxAscentSpeedProp.set(config.flightModule.maxAscentSpeed, char.properties);
-      if (config.flightModule.maxSinkSpeed !== undefined) char.flightModule.maxSinkSpeedProp.set(config.flightModule.maxSinkSpeed, char.properties);
-      if (config.flightModule.maxFlightAltitude !== undefined) char.flightModule.maxFlightAltitudeProp.set(config.flightModule.maxFlightAltitude, char.properties);
-      if (config.flightModule.groundAnchorRange !== undefined) char.flightModule.groundAnchorRangeProp.set(config.flightModule.groundAnchorRange, char.properties);
-      if (config.flightModule.stability !== undefined) char.flightModule.stabilityProp.set(config.flightModule.stability, char.properties);
-      if (config.flightModule.minEnergy !== undefined) char.flightModule.minEnergyProp.set(config.flightModule.minEnergy, char.properties);
-      if (config.flightModule.consumesEnergy !== undefined) char.flightModule.consumesEnergy = config.flightModule.consumesEnergy;
-      if (config.flightModule.allowPartialPower !== undefined) char.flightModule.allowPartialPower = config.flightModule.allowPartialPower;
-      if (config.flightModule.dashEnabled !== undefined) char.flightModule.dashEnabled = config.flightModule.dashEnabled;
-      if (config.flightModule.dashHorizontalSpeed !== undefined) char.flightModule.dashHorizontalSpeedProp.set(config.flightModule.dashHorizontalSpeed, char.properties);
-      if (config.flightModule.dashUpwardSpeed !== undefined) char.flightModule.dashUpwardSpeedProp.set(config.flightModule.dashUpwardSpeed, char.properties);
-      if (config.flightModule.dashMaxPower !== undefined) char.flightModule.dashMaxPowerProp.set(config.flightModule.dashMaxPower, char.properties);
-      if (config.flightModule.dashCooldownSec !== undefined) char.flightModule.dashCooldownSecProp.set(config.flightModule.dashCooldownSec, char.properties);
-      if (config.flightModule.dashMinEnergy !== undefined) char.flightModule.dashMinEnergyProp.set(config.flightModule.dashMinEnergy, char.properties);
-      if (config.flightModule.dashConsumesEnergy !== undefined) char.flightModule.dashConsumesEnergy = config.flightModule.dashConsumesEnergy;
-      if (config.flightModule.dashAllowPartialPower !== undefined) char.flightModule.dashAllowPartialPower = config.flightModule.dashAllowPartialPower;
-      if (config.flightModule.dashRequireGroundAnchor !== undefined) char.flightModule.dashRequireGroundAnchor = config.flightModule.dashRequireGroundAnchor;
+    if (config.hasFlight === false) {
+      char.flightModule = null;
+      (char as any)._flightAutoGroundedOff = false;
+      char.hasFlightControlBlock = false;
+    } else if (config.flightModule || config.hasFlight === true) {
+      if (!char.flightModule) {
+        char.flightModule = new FlightModule(config.flightModule ?? { enabled: true });
+      } else if (config.flightModule) {
+        if (config.flightModule.enabled !== undefined) char.flightModule.enabled = config.flightModule.enabled;
+        if (config.flightModule.maxPower !== undefined) char.flightModule.maxPowerProp.set(config.flightModule.maxPower, char.properties);
+        if (config.flightModule.maxHorizontalSpeed !== undefined) char.flightModule.maxHorizontalSpeedProp.set(config.flightModule.maxHorizontalSpeed, char.properties);
+        if (config.flightModule.maxAscentSpeed !== undefined) char.flightModule.maxAscentSpeedProp.set(config.flightModule.maxAscentSpeed, char.properties);
+        if (config.flightModule.maxSinkSpeed !== undefined) char.flightModule.maxSinkSpeedProp.set(config.flightModule.maxSinkSpeed, char.properties);
+        if (config.flightModule.maxFlightAltitude !== undefined) char.flightModule.maxFlightAltitudeProp.set(config.flightModule.maxFlightAltitude, char.properties);
+        if (config.flightModule.groundAnchorRange !== undefined) char.flightModule.groundAnchorRangeProp.set(config.flightModule.groundAnchorRange, char.properties);
+        if (config.flightModule.stability !== undefined) char.flightModule.stabilityProp.set(config.flightModule.stability, char.properties);
+        if (config.flightModule.minEnergy !== undefined) char.flightModule.minEnergyProp.set(config.flightModule.minEnergy, char.properties);
+        if (config.flightModule.consumesEnergy !== undefined) char.flightModule.consumesEnergy = config.flightModule.consumesEnergy;
+        if (config.flightModule.allowPartialPower !== undefined) char.flightModule.allowPartialPower = config.flightModule.allowPartialPower;
+        if (config.flightModule.dashEnabled !== undefined) char.flightModule.dashEnabled = config.flightModule.dashEnabled;
+        if (config.flightModule.dashHorizontalSpeed !== undefined) char.flightModule.dashHorizontalSpeedProp.set(config.flightModule.dashHorizontalSpeed, char.properties);
+        if (config.flightModule.dashUpwardSpeed !== undefined) char.flightModule.dashUpwardSpeedProp.set(config.flightModule.dashUpwardSpeed, char.properties);
+        if (config.flightModule.dashMaxPower !== undefined) char.flightModule.dashMaxPowerProp.set(config.flightModule.dashMaxPower, char.properties);
+        if (config.flightModule.dashCooldownSec !== undefined) char.flightModule.dashCooldownSecProp.set(config.flightModule.dashCooldownSec, char.properties);
+        if (config.flightModule.dashMinEnergy !== undefined) char.flightModule.dashMinEnergyProp.set(config.flightModule.dashMinEnergy, char.properties);
+        if (config.flightModule.dashConsumesEnergy !== undefined) char.flightModule.dashConsumesEnergy = config.flightModule.dashConsumesEnergy;
+        if (config.flightModule.dashAllowPartialPower !== undefined) char.flightModule.dashAllowPartialPower = config.flightModule.dashAllowPartialPower;
+        if (config.flightModule.dashRequireGroundAnchor !== undefined) char.flightModule.dashRequireGroundAnchor = config.flightModule.dashRequireGroundAnchor;
+      }
+      char.flightModule.registerProperties(char.properties);
     }
-    char.flightModule.registerProperties(char.properties);
-  }
 
-  if (config.hasTelekinesis === false) {
-    char.telekinesisModule = null;
-    char.isTelekineticObjectControl = false;
-    char.isTelekineticElevationControl = false;
-  } else if (config.telekinesisModule || config.hasTelekinesis === true) {
-    if (!char.telekinesisModule) {
-      char.telekinesisModule = new TelekinesisModule(config.telekinesisModule ?? { enabled: true });
-    } else if (config.telekinesisModule) {
-      if (config.telekinesisModule.enabled !== undefined) char.telekinesisModule.enabled = config.telekinesisModule.enabled;
-      if (config.telekinesisModule.maxPower !== undefined) char.telekinesisModule.maxPowerProp.set(config.telekinesisModule.maxPower, char.properties);
-      if (config.telekinesisModule.telekinesisReach !== undefined) char.telekinesisModule.telekinesisReachProp.set(config.telekinesisModule.telekinesisReach, char.properties);
-      if (config.telekinesisModule.maxMoveSpeed !== undefined) char.telekinesisModule.maxMoveSpeedProp.set(config.telekinesisModule.maxMoveSpeed, char.properties);
-      if (config.telekinesisModule.holdHoverHeight !== undefined) char.telekinesisModule.holdHoverHeightProp.set(config.telekinesisModule.holdHoverHeight, char.properties);
-      if (config.telekinesisModule.groundAnchorRange !== undefined) char.telekinesisModule.groundAnchorRangeProp.set(config.telekinesisModule.groundAnchorRange, char.properties);
-      if (config.telekinesisModule.stability !== undefined) char.telekinesisModule.stabilityProp.set(config.telekinesisModule.stability, char.properties);
-      if (config.telekinesisModule.minEnergy !== undefined) char.telekinesisModule.minEnergyProp.set(config.telekinesisModule.minEnergy, char.properties);
-      if (config.telekinesisModule.consumesEnergy !== undefined) char.telekinesisModule.consumesEnergy = config.telekinesisModule.consumesEnergy;
-      if (config.telekinesisModule.allowPartialPower !== undefined) char.telekinesisModule.allowPartialPower = config.telekinesisModule.allowPartialPower;
+    if (config.hasTelekinesis === false) {
+      char.telekinesisModule = null;
+      char.isTelekineticObjectControl = false;
+      char.isTelekineticElevationControl = false;
+    } else if (config.telekinesisModule || config.hasTelekinesis === true) {
+      if (!char.telekinesisModule) {
+        char.telekinesisModule = new TelekinesisModule(config.telekinesisModule ?? { enabled: true });
+      } else if (config.telekinesisModule) {
+        if (config.telekinesisModule.enabled !== undefined) char.telekinesisModule.enabled = config.telekinesisModule.enabled;
+        if (config.telekinesisModule.maxPower !== undefined) char.telekinesisModule.maxPowerProp.set(config.telekinesisModule.maxPower, char.properties);
+        if (config.telekinesisModule.telekinesisReach !== undefined) char.telekinesisModule.telekinesisReachProp.set(config.telekinesisModule.telekinesisReach, char.properties);
+        if (config.telekinesisModule.maxMoveSpeed !== undefined) char.telekinesisModule.maxMoveSpeedProp.set(config.telekinesisModule.maxMoveSpeed, char.properties);
+        if (config.telekinesisModule.holdHoverHeight !== undefined) char.telekinesisModule.holdHoverHeightProp.set(config.telekinesisModule.holdHoverHeight, char.properties);
+        if (config.telekinesisModule.groundAnchorRange !== undefined) char.telekinesisModule.groundAnchorRangeProp.set(config.telekinesisModule.groundAnchorRange, char.properties);
+        if (config.telekinesisModule.stability !== undefined) char.telekinesisModule.stabilityProp.set(config.telekinesisModule.stability, char.properties);
+        if (config.telekinesisModule.minEnergy !== undefined) char.telekinesisModule.minEnergyProp.set(config.telekinesisModule.minEnergy, char.properties);
+        if (config.telekinesisModule.consumesEnergy !== undefined) char.telekinesisModule.consumesEnergy = config.telekinesisModule.consumesEnergy;
+        if (config.telekinesisModule.allowPartialPower !== undefined) char.telekinesisModule.allowPartialPower = config.telekinesisModule.allowPartialPower;
+      }
+      char.telekinesisModule.registerProperties(char.properties);
     }
-    char.telekinesisModule.registerProperties(char.properties);
-  }
   } finally {
     char.properties?.endBatch();
   }

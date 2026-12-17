@@ -38,6 +38,13 @@ export class LocomotionCapability {
             if (char.rollMovementModule) {
               char.rollMovementModule.isRolling = false;
               char.rollMovementModule.isBraking = false;
+              if (char.bounceModule) {
+                const brakeBounce = Math.max(0, Math.min(1, char.rollMovementModule.brakeBounceProp.get(char.properties)));
+                if (Math.abs(char.bounceModule.bounceModProp.get(char.properties) - brakeBounce) > 1e-6) {
+                  char.bounceModule.bounceModProp.set(brakeBounce, char.properties);
+                }
+                char.properties?.set("bounceMod", brakeBounce);
+              }
             }
           }
         } else {
@@ -47,6 +54,13 @@ export class LocomotionCapability {
             char.rollModule.angularVelocity.x = 0;
             char.rollModule.angularVelocity.y = 0;
             char.rollModule.angularVelocity.z = 0;
+          }
+          if (char.rollMovementModule && char.bounceModule) {
+            const brakeBounce = Math.max(0, Math.min(1, char.rollMovementModule.brakeBounceProp.get(char.properties)));
+            if (Math.abs(char.bounceModule.bounceModProp.get(char.properties) - brakeBounce) > 1e-6) {
+              char.bounceModule.bounceModProp.set(brakeBounce, char.properties);
+            }
+            char.properties?.set("bounceMod", brakeBounce);
           }
         }
       } else if (stance.isRollDisabledByWalkStance) {

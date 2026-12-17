@@ -12463,6 +12463,8 @@
           "brakeDeceleration": 60,
           "freeRollResistance": 0.06,
           "brakeRollResistance": 15,
+          "rollBounce": 0.85,
+          "brakeBounce": 0.2,
           "antiDriftResistance": 30,
           "rollPowerCapacity": 700,
           "sprintPowerCapacity": 1700,

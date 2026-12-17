@@ -467,6 +467,8 @@ export class PrefabManager {
         brakeDeceleration: 60,
         freeRollResistance: 0.06,
         brakeRollResistance: 10,
+        rollBounce: 0.85,
+        brakeBounce: 0.2,
         antiDriftResistance: 11,
         rollPowerCapacity: 700,
         sprintPowerCapacity: 1700,

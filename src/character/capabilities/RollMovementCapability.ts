@@ -8,6 +8,15 @@ import type { Arena } from "../../engine/Arena.js";
  * registers metabolic energy demand, and handles active physical counter-torque braking.
  */
 export class RollMovementCapability {
+  public static applyBounceMod(char: Character, targetBounce: number): void {
+    if (!char.bounceModule) return;
+    const clamped = Math.max(0, Math.min(1, targetBounce));
+    if (Math.abs(char.bounceModule.bounceModProp.get(char.properties) - clamped) > 1e-6) {
+      char.bounceModule.bounceModProp.set(clamped, char.properties);
+    }
+    char.properties?.set("bounceMod", clamped);
+  }
+
   public static canRoll(char: Character): boolean {
     return Boolean(
       char.rollMovementModule &&
@@ -107,12 +116,13 @@ export class RollMovementCapability {
       mod.isBraking = true;
       mod.isRolling = false;
 
-      // Active braking: temporarily increases roll resistance and does not require energy
+      // Active braking: temporarily increases roll resistance, lowers bounce, and does not require energy
       const brakeResistance = mod.brakeRollResistanceProp.get(char.properties);
       if (Math.abs(roll.rollResistanceProp.get(char.properties) - brakeResistance) > 1e-6) {
         roll.rollResistanceProp.set(brakeResistance, char.properties);
       }
       char.properties?.set("rollResistance", brakeResistance);
+      RollMovementCapability.applyBounceMod(char, mod.brakeBounceProp.get(char.properties));
 
       const spinDecel = (brakeResistance / R) * dt;
       if (Math.abs(roll.angularVelocity.z) <= spinDecel) {
@@ -156,12 +166,13 @@ export class RollMovementCapability {
     }
 
     mod.isBraking = false;
-    // When not braking, restore free roll resistance
+    // When not braking, restore free roll resistance and rolling bounce
     const freeResistance = mod.freeRollResistanceProp.get(char.properties);
     if (Math.abs(roll.rollResistanceProp.get(char.properties) - freeResistance) > 1e-6) {
       roll.rollResistanceProp.set(freeResistance, char.properties);
     }
     char.properties?.set("rollResistance", freeResistance);
+    RollMovementCapability.applyBounceMod(char, mod.rollBounceProp.get(char.properties));
     const inputMag = Math.hypot(movementInput.x, movementInput.y);
 
     if (inputMag > 0.05) {
