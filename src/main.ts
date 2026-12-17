@@ -32,7 +32,6 @@ import { CharacterSelectModal } from "./ui/CharacterSelectModal.js";
 import { ControlMapOverlay } from "./ui/ControlMapOverlay.js";
 import { registerViewportLayoutGameLoop } from "./ui/ViewportLayout.js";
 import { ClientActionDispatcher } from "./network/ClientActionDispatcher.js";
-import { experimentalMouseStickMode } from "./input/ExperimentalMouseStickMode.js";
 
 // Prevent Vite from triggering full browser reloads when worldConfig.json is updated on disk
 if ((import.meta as any).hot) {
@@ -1023,12 +1022,6 @@ async function bootstrap(): Promise<void> {
       if (detail?.confirmKey) {
         inputManager.suppressKeysUntilRelease([detail.confirmKey]);
       }
-      if (experimentalMouseStickMode.enabled) {
-        inputManager.hasGameViewFocus = true;
-        inputManager.isKeyboardSuspended = false;
-        inputManager.updateCanvasCursorClass();
-        inputManager.setExperimentalMouseStickMode(true);
-      }
     }
   });
   inputManager.isGamepadCancelSuppressed = (slotIndex: number) =>
@@ -1535,34 +1528,6 @@ async function bootstrap(): Promise<void> {
     document.getElementById("mobile-expanded-menu")?.classList.add("hidden");
     openControlsBuilder();
   });
-
-  const btnMouseStickMode = document.getElementById("btn-mouse-stick-mode");
-  const mouseStickHud = document.getElementById("mouse-stick-hud");
-  const mouseStickSensVal = document.getElementById("mouse-stick-sens-val");
-  const btnMouseStickSensDown = document.getElementById("btn-mouse-stick-sens-down");
-  const btnMouseStickSensUp = document.getElementById("btn-mouse-stick-sens-up");
-
-  const syncMouseStickUi = () => {
-    const isEnabled = experimentalMouseStickMode.enabled;
-    btnMouseStickMode?.classList.toggle("active", isEnabled);
-    mouseStickHud?.classList.toggle("hidden", !isEnabled);
-    if (mouseStickSensVal) {
-      mouseStickSensVal.textContent = `${experimentalMouseStickMode.sensitivity.toFixed(2)}x`;
-    }
-    inputManager.setExperimentalMouseStickMode(isEnabled);
-  };
-
-  btnMouseStickMode?.addEventListener("click", () => {
-    experimentalMouseStickMode.setEnabled(!experimentalMouseStickMode.enabled);
-  });
-  btnMouseStickSensDown?.addEventListener("click", () => {
-    experimentalMouseStickMode.setSensitivity(experimentalMouseStickMode.sensitivity - 0.15);
-  });
-  btnMouseStickSensUp?.addEventListener("click", () => {
-    experimentalMouseStickMode.setSensitivity(experimentalMouseStickMode.sensitivity + 0.15);
-  });
-  experimentalMouseStickMode.onChange(syncMouseStickUi);
-  syncMouseStickUi();
 
   btnCloseViewSettings?.addEventListener("click", () => {
     setViewSettingsOpen(false);

@@ -65,7 +65,6 @@ import {
 } from "../../../input/schema/ControlLegendBuilder.js";
 import { prefabManager } from "../../../engine/prefab/PrefabManager.js";
 import { DevConfigPersistence } from "../DevConfigPersistence.js";
-import { experimentalMouseStickMode } from "../../../input/ExperimentalMouseStickMode.js";
 
 /**
  * ControlsInspector provides a dedicated separate program window (and fallback modal dialog)
@@ -100,7 +99,6 @@ export class ControlsInspector {
   private static recorderCleanup: (() => void) | null = null;
   private static keydownListener: ((e: KeyboardEvent) => void) | null = null;
   private static modifiedPrefabIds: Set<string> = new Set<string>();
-  private static mouseStickUnsubscribe: (() => void) | null = null;
 
   private static syncPrefabSchemaToActiveCharacters(prefabId: string): void {
     const p = prefabManager.get(prefabId);
@@ -1351,23 +1349,7 @@ export class ControlsInspector {
         <!-- Scrollable Modal Body -->
         <div id="controls-scroll-body" style="flex: 1 1 0px; min-height: 0; overflow-y: scroll; scrollbar-width: thin; scrollbar-color: rgba(148, 163, 184, 0.4) rgba(15, 23, 42, 0.6); padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; background: #090d16;">
           
-          ${this.activeTab === "keyboardMouse" ? `
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid ${experimentalMouseStickMode.enabled ? "rgba(56, 189, 248, 0.65)" : "rgba(148, 163, 184, 0.25)"}; background: ${experimentalMouseStickMode.enabled ? "rgba(14, 116, 144, 0.22)" : "rgba(15, 23, 42, 0.85)"};">
-              <div style="display: flex; flex-direction: column; gap: 3px;">
-                <div style="font-size: 0.78rem; font-weight: 700; color: ${experimentalMouseStickMode.enabled ? "#38bdf8" : "#f8fafc"};">
-                  🕹️ Experimental Mouse Stick Mode: ${experimentalMouseStickMode.enabled ? "ON" : "OFF"}
-                </div>
-                <div style="font-size: 0.68rem; color: #94a3b8; line-height: 1.35;">
-                  While ON, raw mouse steers the Move compass around the ring (LMB: Walk); hold RMB to transfer raw mouse control to the Aim compass (neither resets; faces aim only while shooting/throwing) and overrides the KBM blocks below without modifying them. Click the arena to lock mouse.
-                  While ON, raw mouse moves a unified Move + Aim cursor inside the circle (LMB: Walk); hold RMB to lock Aim in place while raw mouse continues controlling only Movement (faces aim only while shooting/throwing) and overrides the KBM blocks below without modifying them. Click the arena to lock mouse.
-                </div>
-              </div>
-              <button id="btn-controls-toggle-mouse-stick" type="button" style="flex-shrink: 0; font-size: 0.74rem; padding: 5px 12px; border-radius: 6px; font-weight: 700; cursor: pointer; border: 1px solid ${experimentalMouseStickMode.enabled ? "rgba(239, 68, 68, 0.6)" : "rgba(56, 189, 248, 0.6)"}; background: ${experimentalMouseStickMode.enabled ? "rgba(239, 68, 68, 0.2)" : "rgba(56, 189, 248, 0.2)"}; color: #ffffff;">
-                ${experimentalMouseStickMode.enabled ? "Turn OFF" : "Turn ON"}
-              </button>
-            </div>
-            ${this.renderBlocksHtml(schema)}
-          ` : this.activeTab === "gamepad" ? `
+          ${this.activeTab === "keyboardMouse" || this.activeTab === "gamepad" ? `
             ${this.renderBlocksHtml(schema)}
           ` : `
             <!-- Touch Locomotion Paradigm Section -->
@@ -4991,19 +4973,6 @@ export class ControlsInspector {
       this.activeTab = "touch";
       this.renderActiveView();
     });
-
-    root.querySelector("#btn-controls-toggle-mouse-stick")?.addEventListener("click", () => {
-      experimentalMouseStickMode.setEnabled(!experimentalMouseStickMode.enabled);
-      this.renderActiveView();
-    });
-
-    if (!this.mouseStickUnsubscribe) {
-      this.mouseStickUnsubscribe = experimentalMouseStickMode.onChange(() => {
-        if (this.activeTab === "keyboardMouse" && (this.isWindowOpen() || this.modalOverlay)) {
-          this.renderActiveView();
-        }
-      });
-    }
 
     // Modular Control Blocks Event Listeners
     if (this.activeTab === "keyboardMouse" || this.activeTab === "gamepad") {

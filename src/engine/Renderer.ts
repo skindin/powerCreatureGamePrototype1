@@ -36,16 +36,6 @@ export interface ActiveAimCursor {
     threshold: number;
     isBoosted: boolean;
   } | null;
-  mouseStickVisual?: {
-    ringRadiusWorld: number;
-    moveX: number;
-    moveY: number;
-    aimX: number;
-    aimY: number;
-    isAimMode: boolean;
-    isWalkHeld: boolean;
-    isPointerLocked: boolean;
-  } | null;
 }
 
 export interface SplitScreenPlayerView {
@@ -1329,39 +1319,7 @@ export class Renderer {
             (cChar.activeTrajectory as any)?.isPowerThrow &&
             cursorAimMode === "cursor"
           );
-          if (cursor.mouseStickVisual) {
-            const effPos = this.getEffectiveObjectPosition(cChar, arena, visibleCharacters);
-            const useBigger = this.viewSettings.verticalVisuals === "bigger" || this.viewSettings.verticalVisuals === "both";
-            const hoverScale = useHover ? this.viewSettings.visualAltitudeScale : 0;
-            const vx = cChar.visualOffset ? cChar.visualOffset.x : 0;
-            const vy = cChar.visualOffset ? cChar.visualOffset.y : 0;
-            const circleCenterX = (effPos.x - vx) * ppu;
-            const circleCenterY = (effPos.y - vy - effPos.z * hoverScale) * ppu;
-            const altitudeScale = useBigger ? Renderer.getAltitudeScale(effPos.z, arena.wallHeight) : 1.0;
-            const effectiveSpriteRadius =
-              cChar.energyGrowthModule && cChar.energyGrowthModule.enabled
-                ? cChar.energyGrowthModule.scaleSprite
-                  ? (cChar.visualSpriteRadius ?? cChar.colliderRadius)
-                  : (cChar.energyGrowthModule.baseValues["colliderRadius"] ?? cChar.colliderRadius)
-                : cChar.colliderRadius;
-            const spriteRadiusPx = (effectiveSpriteRadius || 0.44) * ppu * altitudeScale;
-            const ringRadiusPx = Math.max(
-              spriteRadiusPx + 16,
-              cursor.mouseStickVisual.ringRadiusWorld * ppu * altitudeScale
-            );
-            const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
-            const aimColor = isCancelZone ? "#ef4444" : "#f59e0b";
-            const moveColor = cursor.mouseStickVisual.isWalkHeld ? "#34d399" : "#38bdf8";
-
-            this.trajectoryRenderer.drawMouseStickOverlay(
-              circleCenterX,
-              circleCenterY,
-              ringRadiusPx,
-              cursor.mouseStickVisual,
-              moveColor,
-              aimColor
-            );
-          } else if (!cChar.activeTrajectory || isDirectionalCursorPreview || (isCursorHoldingGun && !isCursorThrowOverride)) {
+          if (!cChar.activeTrajectory || isDirectionalCursorPreview || (isCursorHoldingGun && !isCursorThrowOverride)) {
             const isCancelZone = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
             const reticleColor = isCancelZone ? "#ef4444" : cursor.color;
             if (cursorAimMode === "rawVector") {
