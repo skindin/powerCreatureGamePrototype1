@@ -1056,6 +1056,12 @@ export class PlayerManager {
           packet.moveY = moveVec.y;
           input.movementVector.x = moveVec.x;
           input.movementVector.y = moveVec.y;
+          const isMovingNow = Math.hypot(moveVec.x, moveVec.y) >= 0.05;
+          const shouldSprint = Boolean(
+            isMovingNow && (input.isKeyPressed("ShiftLeft") || input.isKeyPressed("ShiftRight"))
+          );
+          packet.isSprinting = shouldSprint;
+          kChar.setSprinting(shouldSprint);
           const isShootingOrAimingAction = Boolean(
             (kChar as any).isFiringWeapon ||
             (kChar as any).isHoldingTkGunFire ||
