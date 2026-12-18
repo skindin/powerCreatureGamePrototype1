@@ -1,6 +1,6 @@
 {
-  "version": 277,
-  "lastSaved": "2026-12-18T12:23:11.018Z",
+  "version": 278,
+  "lastSaved": "2026-12-18T12:49:07.272Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -28849,7 +28849,7 @@
     {
       "id": "spawner_super_apple_default",
       "name": "Super Apple Spawner",
-      "enabled": true,
+      "enabled": false,
       "prefabId": "prefab_super_apple",
       "intervalMinutes": 1,
       "maxCount": 1,
