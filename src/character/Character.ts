@@ -576,6 +576,7 @@ export class Character extends GameObject {
     if (this.grappleModule && this.grappleModule.enabled) {
       this.grappledTarget = obj;
       (obj as any).grappledBy = this;
+      (this as any)._grappleAttachedAtMs = performance.now();
     }
   }
 
@@ -593,6 +594,7 @@ export class Character extends GameObject {
     GrappleCapability.releaseGrapple(this);
     this.heldObject = obj;
     if (this.heldObject !== obj) return;
+    (this as any)._heldAttachedAtMs = performance.now();
     obj.isHeld = true;
     obj.heldBy = this;
     obj.velocity.x = 0;

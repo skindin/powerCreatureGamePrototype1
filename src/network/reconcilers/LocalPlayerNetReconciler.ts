@@ -254,7 +254,14 @@ export class LocalPlayerNetReconciler {
       localChar,
       "disconnect"
     );
-    if (localChar.grappledTarget && c.grappledTargetId === null && grappleAttachGracePassed && !deferDisconnect) {
+    const serverStillHoldsGrappled = Boolean(
+      localChar.grappledTarget &&
+      c.heldObjectId &&
+      ((localChar.grappledTarget as any).id === c.heldObjectId ||
+        (localChar.grappledTarget as any).playerId === c.heldObjectId ||
+        (localChar.grappledTarget as any).serverCharId === c.heldObjectId)
+    );
+    if (localChar.grappledTarget && c.grappledTargetId === null && !serverStillHoldsGrappled && grappleAttachGracePassed && !deferDisconnect) {
       (localChar as any)._serverClearedGrappleThisTick = true;
       GrappleCapability.releaseGrapple(localChar);
     } else if (localChar.grappledTarget && c.grappledTargetId && grappleAttachGracePassed && !deferDisconnect) {
@@ -287,6 +294,26 @@ export class LocalPlayerNetReconciler {
       TelekinesisCapability.releaseTarget(localChar);
     }
 
+    if (localChar.heldObject && !c.heldObjectId) {
+      const held = localChar.heldObject;
+      const serverStillGrapplesHeld = Boolean(
+        c.grappledTargetId &&
+        (held.id === c.grappledTargetId ||
+          (held as any).playerId === c.grappledTargetId ||
+          (held as any).serverCharId === c.grappledTargetId)
+      );
+      const heldAttachGracePassed = nowMs - ((localChar as any)._heldAttachedAtMs ?? 0) > 650;
+      const isFreshLocalVomitGlob =
+        held.id.startsWith("vomit_glob_") &&
+        Date.now() - ((held as any)._localCreatedAtMs ?? 0) < 1200;
+      if (!serverStillGrapplesHeld && heldAttachGracePassed && !isFreshLocalVomitGlob) {
+        held.isHeld = false;
+        held.heldBy = null;
+        localChar.heldObject = null;
+        localChar.isUsingItem = false;
+      }
+    }
+
     // Recover missed grab_result attachment when late-spawned object appears after server confirmed heldObjectId
     if (c.heldObjectId && !localChar.heldObject && !localChar.grappledTarget && !localChar.telekineticTarget) {
       const targetObj =
@@ -303,6 +330,7 @@ export class LocalPlayerNetReconciler {
           (targetObj.heldBy as any).heldObject = null;
         }
         localChar.heldObject = targetObj;
+        (localChar as any)._heldAttachedAtMs = nowMs;
         targetObj.isHeld = true;
         targetObj.heldBy = localChar;
         localChar.hasDiedAwaitingNewPickup = false;

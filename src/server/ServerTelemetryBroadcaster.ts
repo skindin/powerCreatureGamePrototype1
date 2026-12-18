@@ -340,7 +340,7 @@ export class ServerTelemetryBroadcaster {
         dashDirX: c.flightModule ? Number(c.flightModule.lastVisualDashDir.x.toFixed(3)) : undefined,
         dashDirY: c.flightModule ? Number(c.flightModule.lastVisualDashDir.y.toFixed(3)) : undefined,
         dashSpeed: c.flightModule ? Number(c.flightModule.lastVisualDashSpeed.toFixed(2)) : undefined,
-        isTkLowPower: Boolean(c.telekinesisModule && c.telekinesisModule.enabled && c.telekinesisModule.isBelowMinEnergy(c)),
+        isTkLowPower: Boolean(c.telekinesisModule && c.telekinesisModule.enabled && c.telekinesisModule.isMovementSuppressed(c)),
         isUnderKnockback: Boolean(c.isUnderKnockback),
         isLaserAiming: !isHiddenChoosing && Boolean(c.isLaserAiming),
         isLaserFiring: !isHiddenChoosing && Boolean(c.laserModule ? (c.laserModule.enabled && c.laserModule.isFiring) : c.isLaserFiring),

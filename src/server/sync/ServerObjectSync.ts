@@ -51,6 +51,9 @@ export class ServerObjectSync {
         continue;
       }
       if (!sObj) {
+        if (cObj.id.startsWith("vomit_glob_")) {
+          continue;
+        }
         const pId = cObj.prefabId || (cObj.name === "Apple" || cObj.id.startsWith("apple-") ? "prefab_apple" : undefined);
         const prefab = pId ? sim.prefabManager.get(pId) : undefined;
         if (prefab) {
@@ -283,13 +286,26 @@ export class ServerObjectSync {
         // Never allow raw telemetry to unhold/drop an object if the holder has a pending throw
         // in the jitter buffer or just executed a throw within the last 250ms!
         if (holderChar) {
+          if (
+            cObj.grappledBy &&
+            matchesSenderChar(holderChar) &&
+            holderChar.heldObject === sObj &&
+            holderChar.grappleModule?.enabled
+          ) {
+            holderChar.transitionHeldToGrapple(sim.arena);
+            sim.syncGrappleTransitions();
+            continue;
+          }
           const hasPendingThrow =
             (((holderChar as any)._pendingThrowUntilMs ?? 0) > now) ||
             (now - ((holderChar as any)._lastServerThrowTime ?? 0) < 250);
           const timeSincePickup = now - ((holderChar as any)._lastServerPickupTime ?? 0);
           const awaitingClientHoldConfirm =
             !(holderChar as any)._serverPickupConfirmedByClient && timeSincePickup < 1500;
-          if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500) {
+          const isActivelyDepositingVomit = Boolean(
+            holderChar.isVomitDepositing && sObj.id.startsWith("vomit_glob_")
+          );
+          if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500 || isActivelyDepositingVomit) {
             continue;
           }
         }

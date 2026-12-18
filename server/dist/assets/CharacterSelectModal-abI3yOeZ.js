@@ -229,6 +229,7 @@ const _CharacterSelectModal = class _CharacterSelectModal {
       lastGamepadNavY: initNav.dy,
       nextNavRepeatAt: initNav.dx !== 0 || initNav.dy !== 0 ? openedAt + 360 : 0,
       lastRect: null,
+      lastRectSyncAt: openedAt,
       isGridLayout: false
     };
     this.activeModals.set(pid, modal);
@@ -337,7 +338,7 @@ const _CharacterSelectModal = class _CharacterSelectModal {
             return;
           }
           const choice = CREATURE_CHOICES[keyboardModal.selectedIndex] ?? "prefab_player";
-          this.confirmChoice(keyboardModal.options.playerId, choice);
+          this.confirmChoice(keyboardModal.options.playerId, choice, e.code);
         }
       };
       window.addEventListener("keydown", this.keyListener, { capture: true });
@@ -350,7 +351,10 @@ const _CharacterSelectModal = class _CharacterSelectModal {
         }
         const now = performance.now();
         for (const [pid, modal] of Array.from(this.activeModals.entries())) {
-          this.syncModalRect(modal);
+          if (now - modal.lastRectSyncAt >= 250) {
+            modal.lastRectSyncAt = now;
+            this.syncModalRect(modal);
+          }
           if (modal.targetGamepadIndex === null) continue;
           const gp = this.readGamepadForSlot(modal.targetGamepadIndex);
           const confirmPressed = this.isConfirmButtonPressed(gp);
@@ -411,21 +415,33 @@ const _CharacterSelectModal = class _CharacterSelectModal {
       this.pollRafId = null;
     }
   }
-  confirmChoice(playerId, prefabId) {
+  confirmChoice(playerId, prefabId, confirmKey = null) {
     const modal = this.activeModals.get(playerId);
     if (!modal) return;
+    const t0 = performance.now();
     const targetGamepadIndex = modal.targetGamepadIndex;
     const cb = modal.options.onSelect;
     this.close(playerId);
     if (typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent("character-select-confirmed", {
-          detail: { playerId, prefabId, targetGamepadIndex }
+          detail: { playerId, prefabId, targetGamepadIndex, confirmKey }
         })
       );
     }
+    let cbMs = 0;
     if (cb) {
+      const tCbStart = performance.now();
       cb(prefabId);
+      cbMs = performance.now() - tCbStart;
+    }
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        const paintMs = performance.now() - t0;
+        if (cbMs > 50 || paintMs > 80) {
+          console.warn(`[CharacterSelect] Slow close: cb=${cbMs.toFixed(1)}ms, nextPaint=${paintMs.toFixed(1)}ms`);
+        }
+      });
     }
   }
   close(playerId) {

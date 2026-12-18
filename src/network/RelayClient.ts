@@ -112,6 +112,7 @@ export interface GhostEntityState {
   telekineticTargetId?: string | null;
   telekinesedBy?: string | null;
   tkIsGroundedHold?: boolean;
+  tkIsMovementDisabled?: boolean;
   tkTargetHoldZ?: number | null;
   tkAimX?: number;
   tkAimY?: number;

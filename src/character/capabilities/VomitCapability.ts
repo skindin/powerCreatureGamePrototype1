@@ -321,6 +321,7 @@ export class VomitCapability {
       glob.verticalVelocity = 0;
       glob.wakeUp();
       char.heldObject = glob;
+      (char as any)._heldAttachedAtMs = performance.now();
       char.hasDiedAwaitingNewPickup = false;
       char.onBarfBallCreated?.(glob, initialEnergy, effectiveRate);
 
@@ -403,23 +404,21 @@ export class VomitCapability {
     const pool = char.energyPool;
     if (!mod || !pool) return null;
 
-    // Idempotent check: if this exact globId already exists on the server, return it
+    // Idempotent check: if this exact globId already exists on the server, attach if unheld and return it
     const existing = objects.find((o) => o.id === globId);
-    if (existing) return existing;
+    if (existing) {
+      if (!existing.isHeld && !(existing as any).grappledBy && !char.heldObject && !char.grappledTarget) {
+        existing.isHeld = true;
+        existing.heldBy = char;
+        char.heldObject = existing;
+        (char as any)._lastServerPickupTime = performance.now();
+        (char as any)._serverPickupConfirmedByClient = false;
+      }
+      return existing;
+    }
 
     // Must be empty-handed to create a NEW barf ball
     if (char.heldObject || char.grappledTarget) {
-      return null;
-    }
-
-    if (!pool.infiniteEnergy && pool.isExhausted) {
-      pool.notifyInsufficientEnergy({
-        abilityId: "vomit",
-        demandedAmount: 50,
-        isBurst: false,
-        unit: "W/s",
-        registry: char.properties,
-      });
       return null;
     }
 

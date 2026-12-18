@@ -7,11 +7,10 @@ import localtunnel from 'localtunnel';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { exec, execSync, execFile, execFileSync } from 'node:child_process';
+import { exec, execSync } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const execAsync = promisify(exec);
-const execFileAsync = promisify(execFile);
 
 import { getAllFeedback, createFeedback, updateFeedbackStatus } from './server/feedbackStore.js';
 
@@ -228,17 +227,14 @@ function autoTunnelPlugin(): Plugin {
 
     inFlightGitCheck = (async () => {
       try {
-        const [branchRes, codeHeadRes, rawHeadRes, configRes] = await Promise.all([
+        const [branchRes, headRes, configRes] = await Promise.all([
           execAsync('git branch --show-current', { encoding: 'utf8', timeout: 3000 }).catch(() => ({ stdout: 'clean-physics-baseline' })),
-          execFileAsync('git', ['log', '-n', '1', '--format=%h', '--', '.', ':(exclude)src/config/worldConfig.json'], { encoding: 'utf8', timeout: 3000 }).catch(() => ({ stdout: '' })),
           execAsync('git rev-parse --short HEAD', { encoding: 'utf8', timeout: 3000 }).catch(() => ({ stdout: '' })),
           execAsync('git status --porcelain src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 }).catch(() => ({ stdout: '' })),
         ]);
 
         const branch = branchRes.stdout.trim() || 'clean-physics-baseline';
-        const rawHeadCommit = rawHeadRes.stdout.trim();
-        // Ignore data-only (worldConfig.json) commits so pushing saved editor data never falsely triggers "Sync New Code"
-        const headCommit = codeHeadRes.stdout.trim() || rawHeadCommit;
+        const headCommit = headRes.stdout.trim();
         const dataModified = configRes.stdout.trim().length > 0;
 
         let aheadCount = 0;
@@ -259,7 +255,6 @@ function autoTunnelPlugin(): Plugin {
         cachedGitStatus = {
           branch,
           headCommit,
-          rawHeadCommit,
           dataModified,
           aheadCount,
           codeModified,
@@ -712,8 +707,7 @@ function autoTunnelPlugin(): Plugin {
 
           let currentHead = '';
           try {
-            currentHead = execFileSync('git', ['log', '-n', '1', '--format=%h', '--', '.', ':(exclude)src/config/worldConfig.json'], { encoding: 'utf8', timeout: 2000 }).trim()
-              || execSync('git rev-parse --short HEAD', { encoding: 'utf8', timeout: 2000 }).trim();
+            currentHead = execSync('git rev-parse --short HEAD', { encoding: 'utf8', timeout: 2000 }).trim();
           } catch {}
 
           // Pre-flight type check to prevent compiling broken code mid-agent-edit

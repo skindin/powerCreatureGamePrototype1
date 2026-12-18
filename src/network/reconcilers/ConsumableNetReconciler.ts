@@ -83,8 +83,8 @@ export class ConsumableNetReconciler {
           !isHeldByAnyLocalPlayer ||
           (!isLocalDepositing && !isLocalEating) ||
           (isLocalDepositing && sObj.remainingEnergyJoules > currentRemaining) ||
-          (isLocalEating && sObj.remainingEnergyJoules < currentRemaining) ||
-          Math.abs(sObj.remainingEnergyJoules - currentRemaining) > 350;
+          (isLocalDepositing && currentRemaining - sObj.remainingEnergyJoules > 450) ||
+          (isLocalEating && sObj.remainingEnergyJoules < currentRemaining);
 
         if (shouldAcceptServer && !localObj.isInFlight) {
           localObj.consumableModule.remainingEnergyJoulesProp.set(sObj.remainingEnergyJoules, localObj.properties);

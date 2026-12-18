@@ -1476,13 +1476,13 @@ export class EnergyHud {
               : "";
             const rowsHtml = layout === "fixed"
               ? p.stages
-                  .map((s) => renderRow(s.active ? "cur" : "item", "", s.label, s.icon, s.key))
-                  .join("")
+                .map((s) => renderRow(s.active ? "cur" : "item", "", s.label, s.icon, s.key))
+                .join("")
               : [
-                  renderRow("up", "▲", p.scrollUpLabel, p.scrollUpIcon, p.scrollUpKey),
-                  renderRow("cur", "", p.currentLabel, p.currentIcon, p.currentKey),
-                  renderRow("down", "▼", p.scrollDownLabel, p.scrollDownIcon, p.scrollDownKey),
-                ].join("");
+                renderRow("up", "▲", p.scrollUpLabel, p.scrollUpIcon, p.scrollUpKey),
+                renderRow("cur", "", p.currentLabel, p.currentIcon, p.currentKey),
+                renderRow("down", "▼", p.scrollDownLabel, p.scrollDownIcon, p.scrollDownKey),
+              ].join("");
             return `
               <div class="stage-wheel-stack">
                 ${groupTitle}

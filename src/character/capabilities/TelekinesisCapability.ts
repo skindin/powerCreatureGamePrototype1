@@ -148,9 +148,9 @@ export class TelekinesisCapability {
     mod.targetHoldZ = TelekinesisCapability.isMovementSuppressed(char)
       ? null
       : Math.max(
-          (target.supportingSurfaceHeight ?? 0) + mod.getHoldHoverHeight(char.properties),
-          target.position.z
-        );
+        (target.supportingSurfaceHeight ?? 0) + mod.getHoldHoverHeight(char.properties),
+        target.position.z
+      );
 
     char.telekineticTarget = target;
     (target as any).telekinesedBy = char;

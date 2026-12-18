@@ -263,10 +263,11 @@ export class ObjectBallisticsReconciler {
       } else if (isGrappledByAnyLocalPlayer) {
         // Grappled object controlled locally: detach if server broke the grapple after attach grace window
         const nowObjMs = performance.now();
+        const serverStillHoldsLocally = Boolean(sObj.isHeld && matchesLocalPlayerRef(sObj.heldBy));
         let stillGrappledLocally = false;
         for (const p of gameLoop.players.values()) {
           if (p.character.grappledTarget === localObj) {
-            const gracePassed = nowObjMs - ((p.character as any)._grappleAttachedAtMs ?? 0) > 320;
+            const gracePassed = nowObjMs - ((p.character as any)._grappleAttachedAtMs ?? 0) > 450;
             const deferDisc = shouldDeferSnapshotGrapple(
               gameLoop,
               p.character.serverCharId || p.character.playerId || p.id,
@@ -274,7 +275,7 @@ export class ObjectBallisticsReconciler {
               "disconnect",
               serverSeq
             );
-            if (!sObj.grappledBy && gracePassed && !deferDisc) {
+            if (!sObj.grappledBy && !serverStillHoldsLocally && gracePassed && !deferDisc) {
               (p.character as any)._serverClearedGrappleThisTick = true;
               GrappleCapability.releaseGrapple(p.character);
             } else {

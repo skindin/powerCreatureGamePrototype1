@@ -750,6 +750,7 @@ export class OnlineRoomClient {
         grappledTargetId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.grappledTarget) ? this.resolveNetTargetId(character.grappledTarget) : null,
         telekineticTargetId: (!character.hasDiedAwaitingNewPickup && !(character as any).isAwaitingRespawn && character.telekineticTarget) ? this.resolveNetTargetId(character.telekineticTarget) : null,
         tkIsGroundedHold: character.telekinesisModule ? Boolean(character.telekinesisModule.isGroundedHold) : undefined,
+        tkIsMovementDisabled: character.telekinesisModule ? Boolean(character.telekinesisModule.isMovementDisabled) : undefined,
         tkTargetHoldZ: character.telekinesisModule && character.telekinesisModule.targetHoldZ !== null && character.telekinesisModule.targetHoldZ !== undefined
           ? Number(character.telekinesisModule.targetHoldZ.toFixed(3))
           : null,

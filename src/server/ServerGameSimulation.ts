@@ -593,7 +593,14 @@ export class ServerGameSimulation {
         if (p.tkIsGroundedHold !== undefined) {
           char.telekinesisModule.isGroundedHold = Boolean(p.tkIsGroundedHold);
         }
-        if (p.tkTargetHoldZ !== undefined) {
+        if (p.tkIsMovementDisabled !== undefined) {
+          char.telekinesisModule.isMovementDisabled = Boolean(p.tkIsMovementDisabled);
+          if (char.telekinesisModule.isMovementDisabled) {
+            char.telekinesisModule.targetHoldZ = null;
+            char.isTelekineticElevationControl = false;
+          }
+        }
+        if (p.tkTargetHoldZ !== undefined && !char.telekinesisModule.isMovementDisabled) {
           char.telekinesisModule.targetHoldZ = p.tkTargetHoldZ;
         }
       }

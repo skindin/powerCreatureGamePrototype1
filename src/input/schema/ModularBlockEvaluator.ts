@@ -6919,6 +6919,7 @@ export class ModularBlockEvaluator {
       tkElevationMode: char.tkElevationMode,
       tkFloatHeight: char.tkFloatHeight,
       tkIsGroundedHold: char.telekinesisModule ? Boolean(char.telekinesisModule.isGroundedHold) : undefined,
+      tkIsMovementDisabled: char.telekinesisModule ? Boolean(char.telekinesisModule.isMovementDisabled) : undefined,
       tkTargetHoldZ: char.telekinesisModule ? char.telekinesisModule.targetHoldZ : undefined,
       isTelekineticObjectControl: Boolean(isTkObjectControlNow || wasTkObjectControlActive),
       isTelekineticElevationControl: Boolean(isTkElevationControlNow || wasTkElevationControlActive),

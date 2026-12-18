@@ -266,13 +266,13 @@ export class ThrowCapability {
 
           char.activeTrajectory = chargeProgress > 0.001
             ? BallisticTrajectorySolver.calculateTrajectoryFromParams(
-                { ...baseParams, hasUserSetArcRatio: true, savedArcRatio: chargedRatio },
-                aimTargetPos.x,
-                aimTargetPos.y,
-                arena,
-                arena.visualAltitudeScale,
-                lockedAimPos
-              )
+              { ...baseParams, hasUserSetArcRatio: true, savedArcRatio: chargedRatio },
+              aimTargetPos.x,
+              aimTargetPos.y,
+              arena,
+              arena.visualAltitudeScale,
+              lockedAimPos
+            )
             : clearRes.trajectory;
 
           if (char.activeTrajectory) {
@@ -495,16 +495,16 @@ export class ThrowCapability {
         // Step 4: Final trajectory calculation with the charged arc ratio
         char.activeTrajectory = (chargeProgress > 0.001)
           ? char.throwModule.calculateTrajectory(
-              char,
-              aimTargetPos.x,
-              aimTargetPos.y,
-              arena,
-              entities ?? arena.entities,
-              arena.visualAltitudeScale,
-              autoLock,
-              lockedAimPos,
-              aimLockDelta
-            )
+            char,
+            aimTargetPos.x,
+            aimTargetPos.y,
+            arena,
+            entities ?? arena.entities,
+            arena.visualAltitudeScale,
+            autoLock,
+            lockedAimPos,
+            aimLockDelta
+          )
           : clearTraj;
 
         if (char.activeTrajectory) {
@@ -566,16 +566,16 @@ export class ThrowCapability {
 
         char.activeTrajectory = (f > 0.001)
           ? char.throwModule.calculateTrajectory(
-              char,
-              aimTargetPos.x,
-              aimTargetPos.y,
-              arena,
-              entities ?? arena.entities,
-              arena.visualAltitudeScale,
-              autoLock,
-              lockedAimPos,
-              aimLockDelta
-            )
+            char,
+            aimTargetPos.x,
+            aimTargetPos.y,
+            arena,
+            entities ?? arena.entities,
+            arena.visualAltitudeScale,
+            autoLock,
+            lockedAimPos,
+            aimLockDelta
+          )
           : clearTraj;
 
         if (char.activeTrajectory) {

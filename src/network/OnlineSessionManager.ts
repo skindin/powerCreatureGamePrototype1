@@ -648,6 +648,7 @@ export class OnlineSessionManager {
         }
         char.pickupModule?.pickup(char, target);
         char.heldObject = target;
+        (char as any)._heldAttachedAtMs = performance.now();
         target.isHeld = true;
         target.heldBy = char;
         const relPos = char.calculateHeldObjectPosition(this.gameLoop!.arena);

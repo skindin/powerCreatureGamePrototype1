@@ -889,8 +889,8 @@ export class EntityPass {
         target && isFlying
           ? Math.max(1.0 - tkStability, 1.0 - flStability)
           : target
-          ? 1.0 - tkStability
-          : 1.0 - flStability
+            ? 1.0 - tkStability
+            : 1.0 - flStability
       );
 
       const isRemoteChar = char.controllerType === "remote" || Boolean((char as any).isRemotePlayer);
@@ -1135,9 +1135,9 @@ export class EntityPass {
           ageSec <= fadeStartSec
             ? 0
             : Math.max(
-                0,
-                Math.min(1, (ageSec - fadeStartSec) / Math.max(0.05, motion.totalDurationSec - fadeStartSec))
-              );
+              0,
+              Math.min(1, (ageSec - fadeStartSec) / Math.max(0.05, motion.totalDurationSec - fadeStartSec))
+            );
         const fadeOut = Math.pow(1 - fadeFrac, 2.2);
         const tailSoftFade = Math.pow(1 - fadeFrac, 2.8);
         const smoothFade = fadeIn * fadeOut;
@@ -1208,9 +1208,9 @@ export class EntityPass {
             const endTaper = Math.sin(frac * Math.PI);
             const ripple =
               Math.sin(frac * Math.PI * 5 + nowSec * 14.0 + wave.seed * 25 + phaseOffset) *
-                3.0 *
-                ampScale *
-                ampSoften +
+              3.0 *
+              ampScale *
+              ampSoften +
               Math.cos(frac * Math.PI * 9 - nowSec * 10.0 + phaseOffset) * 1.5 * ampScale * ampSoften;
             const r = Math.max(2, radiusPx + ripple * endTaper);
             const px = centerX + Math.cos(ang) * r;

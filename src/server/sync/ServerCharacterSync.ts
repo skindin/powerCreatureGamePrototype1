@@ -116,7 +116,14 @@ export class ServerCharacterSync {
       if (clientChar.tkIsGroundedHold !== undefined) {
         sChar.telekinesisModule.isGroundedHold = Boolean(clientChar.tkIsGroundedHold);
       }
-      if (clientChar.tkTargetHoldZ !== undefined && clientChar.tkTargetHoldZ !== null) {
+      if (clientChar.tkIsMovementDisabled !== undefined) {
+        sChar.telekinesisModule.isMovementDisabled = Boolean(clientChar.tkIsMovementDisabled);
+        if (sChar.telekinesisModule.isMovementDisabled) {
+          sChar.telekinesisModule.targetHoldZ = null;
+          sChar.isTelekineticElevationControl = false;
+        }
+      }
+      if (clientChar.tkTargetHoldZ !== undefined && clientChar.tkTargetHoldZ !== null && !sChar.telekinesisModule.isMovementDisabled) {
         sChar.telekinesisModule.targetHoldZ = clientChar.tkTargetHoldZ;
       }
     }
@@ -143,16 +150,23 @@ export class ServerCharacterSync {
     const isClientMoving = Math.hypot(clientChar.vx, clientChar.vy) > 0.1;
 
     // If telekinetically levitated by another character on the server, let caster's TK actuation + victim's live input solve in one shared tick
-    const serverTkCaster =
+    const rawServerTkCaster =
       ((sChar as any).telekinesedBy instanceof Character ? ((sChar as any).telekinesedBy as Character) : null) ||
       sim.allCharacters.find((other) => other !== sChar && other.telekineticTarget === sChar) ||
       null;
+    const serverTkCaster =
+      rawServerTkCaster && !rawServerTkCaster.telekinesisModule?.isMovementSuppressed(rawServerTkCaster)
+        ? rawServerTkCaster
+        : null;
     const serverGrappler =
       ((sChar as any).grappledBy instanceof Character ? ((sChar as any).grappledBy as Character) : null) ||
       sim.allCharacters.find((other) => other !== sChar && other.grappledTarget === sChar) ||
       null;
     const isGrapplingCharacter = Boolean(sChar.grappledTarget instanceof Character);
-    const isTelekinesingCharacter = Boolean(sChar.telekineticTarget instanceof Character);
+    const isTelekinesingCharacter = Boolean(
+      sChar.telekineticTarget instanceof Character &&
+      !sChar.telekinesisModule?.isMovementSuppressed(sChar)
+    );
 
     const syncCoupledMetadata = () => {
       if (clientChar.facingAngle !== undefined) {
@@ -427,6 +441,20 @@ export class ServerCharacterSync {
         }
       }
     } else if (sChar.heldObject && clientChar.isHolding === false) {
+      const heldObj = sChar.heldObject;
+      const clientGrappledId = clientChar.grappledTargetId;
+      if (
+        clientGrappledId &&
+        sChar.grappleModule?.enabled &&
+        (heldObj.id === clientGrappledId ||
+          (heldObj as any).playerId === clientGrappledId ||
+          (heldObj as any).serverCharId === clientGrappledId)
+      ) {
+        sChar.transitionHeldToGrapple(sim.arena);
+        sim.syncGrappleTransitions();
+        return;
+      }
+
       // Dual Authority Channel Guard:
       // 1) Never allow raw telemetry to unhold/drop an object if a throw packet is queued or just executed.
       // 2) Never allow in-flight pre-ACK telemetry (sent before the client received grab_result) to drop
