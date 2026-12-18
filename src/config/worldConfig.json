@@ -1,6 +1,6 @@
 {
-  "version": 272,
-  "lastSaved": "2026-12-17T11:12:06.383Z",
+  "version": 275,
+  "lastSaved": "2026-12-18T12:18:35.763Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -3595,7 +3595,7 @@
       "jumpImpulse": 21,
       "maxInitialSpeed": 10.5,
       "jumpPowerCapacity": 1100,
-      "jumpConsumesEnergy": true,
+      "jumpConsumesEnergy": false,
       "jumpAllowPartialPower": false,
       "jumpRequireNonPositiveVelocity": true
     },
@@ -3751,7 +3751,8 @@
     "hasVomit": false,
     "hasZeroEnergyDeath": false,
     "hasFlight": false,
-    "hasTelekinesis": false
+    "hasTelekinesis": false,
+    "hasSlam": false
   },
   "objects": [
     {
@@ -7201,7 +7202,7 @@
           "jumpImpulse": 21,
           "maxInitialSpeed": 10.5,
           "jumpPowerCapacity": 1100,
-          "jumpConsumesEnergy": true,
+          "jumpConsumesEnergy": false,
           "jumpAllowPartialPower": false,
           "jumpRequireNonPositiveVelocity": true
         },
@@ -12305,7 +12306,7 @@
           "jumpImpulse": 22,
           "maxInitialSpeed": 11,
           "jumpPowerCapacity": 1100,
-          "jumpConsumesEnergy": true,
+          "jumpConsumesEnergy": false,
           "jumpAllowPartialPower": false,
           "jumpRequireNonPositiveVelocity": true
         },
@@ -21035,7 +21036,7 @@
           "jumpImpulse": 22,
           "maxInitialSpeed": 9.8,
           "jumpPowerCapacity": 1200,
-          "jumpConsumesEnergy": true,
+          "jumpConsumesEnergy": false,
           "jumpAllowPartialPower": false,
           "jumpRequireNonPositiveVelocity": true
         },
@@ -23418,17 +23419,16 @@
               "additionalPickup": {
                 "code": null
               },
-              "pickupAndConsume": {
-                "code": "GamepadY",
-                "requireCleanPress": false
-              },
               "pickupAndConsumeWhenEmpty": true,
               "consumeMode": "toggle",
               "fireWeapon": {
                 "code": "GamepadRT"
               },
               "rawVectorPresetId": "raw_clamped_close",
-              "gunRawVectorPresetId": "raw_clamped_close"
+              "gunRawVectorPresetId": "raw_clamped_close",
+              "consumeHoldContinue": true,
+              "consumeHoldThresholdMs": 220,
+              "consumeChainPickupOnHold": true
             },
             {
               "type": "throw",
