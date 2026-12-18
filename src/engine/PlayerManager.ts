@@ -121,6 +121,7 @@ export class PlayerManager {
   private localJoinOrderByPlayerId: Map<string, number> = new Map();
   private nextLocalJoinOrder: number = 1;
   private pendingOnlineUsernames: Map<string, { name: string; isCustom: boolean }> = new Map();
+  private pendingSelectPlayerNumbers: Map<string, number> = new Map();
   private prevKeysPressed: Set<string> = new Set();
   private prevMouseButtons: Set<number> = new Set();
   private prevGamepadButtons: Map<number, Set<number>> = new Map();
@@ -449,10 +450,19 @@ export class PlayerManager {
 
   public static readonly MAX_LOCAL_PLAYERS = 4;
 
-  public getNextPlayerNumber(): number {
+  public getNextPlayerNumber(excludePlayerId?: string): number {
     const used = new Set<number>();
     for (const p of this.players.values()) {
       used.add(p.playerNumber);
+    }
+    const modal = CharacterSelectModal.getInstance();
+    for (const [pid, num] of this.pendingSelectPlayerNumbers.entries()) {
+      if (pid === excludePlayerId) continue;
+      if (!modal.isOpen(pid) && !this.players.has(pid)) {
+        this.pendingSelectPlayerNumbers.delete(pid);
+        continue;
+      }
+      used.add(num);
     }
     for (let num = 1; num <= PlayerManager.MAX_LOCAL_PLAYERS; num++) {
       if (!used.has(num)) return num;
@@ -525,11 +535,13 @@ export class PlayerManager {
       if (this.players.size >= PlayerManager.MAX_LOCAL_PLAYERS) return;
       if (modal.isOpen(playerId)) return;
 
-      const playerNum = this.getNextPlayerNumber();
+      const playerNum = this.getNextPlayerNumber(playerId);
+      this.pendingSelectPlayerNumbers.set(playerId, playerNum);
       modal.open({
         playerNumber: playerNum,
         playerId,
         onSelect: (prefabId) => {
+          this.pendingSelectPlayerNumbers.delete(playerId);
           this.spawnPlayerWithPrefab(playerId, prefabId, playerNum, slotIndex, deviceName);
         },
       });
@@ -560,9 +572,18 @@ export class PlayerManager {
     const existing = this.players.get(playerId);
     if (existing) return existing.character;
 
+    this.pendingSelectPlayerNumbers.delete(playerId);
+    const usedPlayerNums = new Set<number>();
+    for (const p of this.players.values()) {
+      usedPlayerNums.add(p.playerNumber);
+    }
+    const assignedPlayerNum = usedPlayerNums.has(playerNum)
+      ? this.getNextPlayerNumber(playerId)
+      : playerNum;
+
     const targetPrefab = prefabManager.get(prefabId);
-    const color = PLAYER_COLORS[(playerNum - 1) % PLAYER_COLORS.length];
-    const slotSpawn = HealthModule.getRandomSpawnPosition({ existingEntities: this.allCharacters, fallbackSlotIndex: playerNum - 1 });
+    const color = PLAYER_COLORS[(assignedPlayerNum - 1) % PLAYER_COLORS.length];
+    const slotSpawn = HealthModule.getRandomSpawnPosition({ existingEntities: this.allCharacters, fallbackSlotIndex: assignedPlayerNum - 1 });
 
     const localJoinOrder = this.getOrAssignLocalJoinOrder(playerId);
     const pendingOnline = this.isOnlineMode ? this.pendingOnlineUsernames.get(playerId) : undefined;
@@ -579,9 +600,9 @@ export class PlayerManager {
             const h = localStorage.getItem("pcg_player_handle");
             if (h && !isReservedOrArchetypeName(h, prefabManager)) return h.trim();
           } catch { }
-          return `Player ${playerNum}`;
+          return `Player ${assignedPlayerNum}`;
         })()
-        : `Player ${playerNum}`;
+        : `Player ${assignedPlayerNum}`;
 
     let char: Character;
     let preservedServerIdentity: {
@@ -595,7 +616,7 @@ export class PlayerManager {
 
     if (isBaseUnassigned) {
       char = this.baseCharacter;
-      if (this.isOnlineMode && char.serverCharId) {
+      if (this.isOnlineMode && char.serverCharId && !usedPlayerNums.has(char.playerNumber)) {
         preservedServerIdentity = {
           serverCharId: char.serverCharId,
           playerNumber: char.playerNumber,
@@ -606,7 +627,7 @@ export class PlayerManager {
         };
       }
       char.playerId = playerId;
-      char.playerNumber = preservedServerIdentity?.playerNumber ?? playerNum;
+      char.playerNumber = preservedServerIdentity?.playerNumber ?? assignedPlayerNum;
       char.playerColor = preservedServerIdentity?.color ?? color;
       char.color = preservedServerIdentity?.color ?? color;
       char.name = preservedServerIdentity?.hasCustomName ? preservedServerIdentity.name : defaultHandle;
@@ -619,13 +640,13 @@ export class PlayerManager {
         mass: 1.2,
         strength: 1.0,
         playerId,
-        playerNumber: playerNum,
+        playerNumber: assignedPlayerNum,
         name: defaultHandle,
         hasCustomName: false,
       });
     }
 
-    const resolvedNum = preservedServerIdentity?.playerNumber ?? playerNum;
+    const resolvedNum = preservedServerIdentity?.playerNumber ?? assignedPlayerNum;
     const preservedHasCustom = pendingOnline
       ? pendingOnline.isCustom
       : preservedServerIdentity

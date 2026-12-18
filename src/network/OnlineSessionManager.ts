@@ -977,55 +977,62 @@ export class OnlineSessionManager {
     const isCustom = Boolean(pickedCustom);
     const resolvedChosenName = resolvePlayerDisplayName(pickedCustom || info.name, info.playerNumber, prefabManager);
 
-    const hasKeyboardPlayer = Boolean(this.gameLoop?.playerManager?.players.has("keyboard"));
-    if (hero) {
-      if (hasKeyboardPlayer) {
-        hero.playerId = "keyboard";
+    const playersMap = this.gameLoop?.playerManager?.players;
+    const activePlayersCount = playersMap?.size ?? 0;
+    const keyboardPlayer = playersMap?.get("keyboard");
+    const firstActivePlayer = activePlayersCount > 0 ? Array.from(playersMap!.values())[0] : undefined;
+    const infoSlotTakenByOther = Array.from(playersMap?.values() ?? []).some(
+      (p) => p.id !== "keyboard" && p.playerNumber === info.playerNumber
+    );
+    if (activePlayersCount === 0) {
+      if (hero) {
+        hero.playerNumber = info.playerNumber;
+        hero.color = info.color;
+        hero.playerColor = info.color;
+        hero.name = resolvedChosenName;
+        hero.hasCustomName = isCustom;
       }
-      hero.playerNumber = info.playerNumber;
-      hero.color = info.color;
-      hero.playerColor = info.color;
-      hero.name = resolvedChosenName;
-      hero.hasCustomName = isCustom;
-    }
-    if (this.gameLoop?.playerManager?.baseCharacter) {
-      const base = this.gameLoop.playerManager.baseCharacter;
-      if (hasKeyboardPlayer) {
-        base.playerId = "keyboard";
+      if (this.gameLoop?.playerManager?.baseCharacter) {
+        const base = this.gameLoop.playerManager.baseCharacter;
+        base.playerNumber = info.playerNumber;
+        base.color = info.color;
+        base.playerColor = info.color;
+        base.name = resolvedChosenName;
+        base.hasCustomName = isCustom;
       }
-      base.playerNumber = info.playerNumber;
-      base.color = info.color;
-      base.playerColor = info.color;
-      base.name = resolvedChosenName;
-      base.hasCustomName = isCustom;
-    }
-    if (this.gameLoop?.playerManager) {
-      for (const p of this.gameLoop.playerManager.players.values()) {
-        if (p.character === hero || p.id === "keyboard") {
-          p.color = info.color;
-          p.playerNumber = info.playerNumber;
-          p.name = resolvedChosenName;
-        }
-      }
+    } else if (keyboardPlayer && !infoSlotTakenByOther) {
+      keyboardPlayer.color = info.color;
+      keyboardPlayer.playerNumber = info.playerNumber;
+      keyboardPlayer.name = resolvedChosenName;
+      keyboardPlayer.character.playerId = "keyboard";
+      keyboardPlayer.character.playerNumber = info.playerNumber;
+      keyboardPlayer.character.color = info.color;
+      keyboardPlayer.character.playerColor = info.color;
+      keyboardPlayer.character.name = resolvedChosenName;
+      keyboardPlayer.character.hasCustomName = isCustom;
     }
     if (isCustom && isReservedOrArchetypeName(info.name, prefabManager) && this.client.localPlayers.size > 0) {
       this.client.renamePlayer(resolvedChosenName, "keyboard");
     }
+    const hudPlayer = keyboardPlayer || firstActivePlayer;
+    const hudSlotNum = hudPlayer?.playerNumber ?? info.playerNumber;
+    const hudColor = hudPlayer?.color ?? info.color;
+    const hudName = hudPlayer?.name ?? resolvedChosenName;
     if (this.dom.mySlot) {
-      this.dom.mySlot.textContent = `P${info.playerNumber} ${info.playerNumber === 1 ? '(Host)' : ''}`;
-      this.dom.mySlot.style.color = info.color;
-      this.dom.mySlot.style.background = `${info.color}33`;
+      this.dom.mySlot.textContent = `P${hudSlotNum} ${hudSlotNum === 1 ? '(Host)' : ''}`;
+      this.dom.mySlot.style.color = hudColor;
+      this.dom.mySlot.style.background = `${hudColor}33`;
     }
     if (this.dom.playerBadge) {
-      this.dom.playerBadge.textContent = `P${info.playerNumber}`;
-      this.dom.playerBadge.style.color = info.color;
-      this.dom.playerBadge.style.background = `${info.color}33`;
+      this.dom.playerBadge.textContent = `P${hudSlotNum}`;
+      this.dom.playerBadge.style.color = hudColor;
+      this.dom.playerBadge.style.background = `${hudColor}33`;
     }
     if (this.dom.myName) {
-      this.dom.myName.textContent = resolvedChosenName;
+      this.dom.myName.textContent = hudName;
     }
     if (this.dom.nameDisplay) {
-      this.dom.nameDisplay.textContent = resolvedChosenName;
+      this.dom.nameDisplay.textContent = hudName;
     }
 
     this.promptOnlineUsernamesOnJoin(info);

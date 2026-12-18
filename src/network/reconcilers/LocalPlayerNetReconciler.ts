@@ -156,7 +156,9 @@ export class LocalPlayerNetReconciler {
   ): void {
     const localPlayerId = c.id.includes(":") ? c.id.split(":")[1] : "keyboard";
     const p = gameLoop.players.get(localPlayerId);
-    const localChar = p?.character || (localPlayerId === "keyboard" ? (gameLoop.players.get("keyboard")?.character || gameLoop.playerManager.baseCharacter) : null);
+    const base = gameLoop.playerManager.baseCharacter;
+    const canFallbackToBase = localPlayerId === "keyboard" && (gameLoop.players.size === 0 || base.serverCharId === c.id);
+    const localChar = p?.character || (canFallbackToBase ? base : null);
     if (!localChar) return;
     const justChoseRespawn = performance.now() - ((localChar as any)._respawnChosenAtMs ?? 0) < 600;
     if (c.isDying) {
