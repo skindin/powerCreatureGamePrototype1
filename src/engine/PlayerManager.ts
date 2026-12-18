@@ -31,6 +31,7 @@ export interface PlayerEntry {
   name: string;
   deviceInfo?: string;
   playerNumber: number; // 1, 2, 3, 4
+  localJoinOrder?: number;
   color: string;
   isKeyboard: boolean;
   slotIndex?: number;
@@ -110,6 +111,16 @@ export class PlayerManager {
   public onObjectDepleted?: (objectId: string) => void;
   public isOnlineMode: boolean = false;
   public onPriorityGrabRequested?: (localPlayerId: string, charId: string, targetObjectId: string) => void;
+  public onBeforePromptCharacterSelect?: (info: {
+    playerId: string;
+    localJoinOrder: number;
+    slotIndex?: number;
+    deviceName?: string;
+    proceed: () => void;
+  }) => boolean;
+  private localJoinOrderByPlayerId: Map<string, number> = new Map();
+  private nextLocalJoinOrder: number = 1;
+  private pendingOnlineUsernames: Map<string, { name: string; isCustom: boolean }> = new Map();
   private prevKeysPressed: Set<string> = new Set();
   private prevMouseButtons: Set<number> = new Set();
   private prevGamepadButtons: Map<number, Set<number>> = new Map();
@@ -481,6 +492,26 @@ export class PlayerManager {
     }
   }
 
+  public getOrAssignLocalJoinOrder(playerId: string): number {
+    const existing = this.localJoinOrderByPlayerId.get(playerId);
+    if (existing !== undefined) return existing;
+    const assigned = this.nextLocalJoinOrder++;
+    this.localJoinOrderByPlayerId.set(playerId, assigned);
+    return assigned;
+  }
+
+  public getLocalJoinOrder(playerId: string): number {
+    return this.localJoinOrderByPlayerId.get(playerId) ?? this.nextLocalJoinOrder;
+  }
+
+  public setPendingOnlineUsername(playerId: string, name: string, isCustom: boolean): void {
+    this.pendingOnlineUsernames.set(playerId, { name, isCustom });
+  }
+
+  public clearPendingOnlineUsernames(): void {
+    this.pendingOnlineUsernames.clear();
+  }
+
   public promptCharacterSelect(playerId: string, slotIndex?: number, deviceName?: string): void {
     if (this.players.has(playerId)) return;
     if (this.players.size >= PlayerManager.MAX_LOCAL_PLAYERS) return;
@@ -488,14 +519,34 @@ export class PlayerManager {
     const modal = CharacterSelectModal.getInstance();
     if (modal.isOpen(playerId)) return;
 
-    const playerNum = this.getNextPlayerNumber();
-    modal.open({
-      playerNumber: playerNum,
-      playerId,
-      onSelect: (prefabId) => {
-        this.spawnPlayerWithPrefab(playerId, prefabId, playerNum, slotIndex, deviceName);
-      },
-    });
+    const localJoinOrder = this.getOrAssignLocalJoinOrder(playerId);
+    const openModal = () => {
+      if (this.players.has(playerId)) return;
+      if (this.players.size >= PlayerManager.MAX_LOCAL_PLAYERS) return;
+      if (modal.isOpen(playerId)) return;
+
+      const playerNum = this.getNextPlayerNumber();
+      modal.open({
+        playerNumber: playerNum,
+        playerId,
+        onSelect: (prefabId) => {
+          this.spawnPlayerWithPrefab(playerId, prefabId, playerNum, slotIndex, deviceName);
+        },
+      });
+    };
+
+    if (this.isOnlineMode && this.onBeforePromptCharacterSelect) {
+      const intercepted = this.onBeforePromptCharacterSelect({
+        playerId,
+        localJoinOrder,
+        slotIndex,
+        deviceName,
+        proceed: openModal,
+      });
+      if (intercepted) return;
+    }
+
+    openModal();
   }
 
   public spawnPlayerWithPrefab(
@@ -513,16 +564,24 @@ export class PlayerManager {
     const color = PLAYER_COLORS[(playerNum - 1) % PLAYER_COLORS.length];
     const slotSpawn = HealthModule.getRandomSpawnPosition({ existingEntities: this.allCharacters, fallbackSlotIndex: playerNum - 1 });
 
+    const localJoinOrder = this.getOrAssignLocalJoinOrder(playerId);
+    const pendingOnline = this.isOnlineMode ? this.pendingOnlineUsernames.get(playerId) : undefined;
+    if (pendingOnline) {
+      this.pendingOnlineUsernames.delete(playerId);
+    }
+
     const isBaseUnassigned = !Array.from(this.players.values()).some((p) => p.character === this.baseCharacter);
-    const defaultHandle = (isKeyboard || isBaseUnassigned)
-      ? (() => {
-        try {
-          const h = localStorage.getItem("pcg_player_handle");
-          if (h && !isReservedOrArchetypeName(h, prefabManager)) return h.trim();
-        } catch { }
-        return `Player ${playerNum}`;
-      })()
-      : `Player ${playerNum}`;
+    const defaultHandle = pendingOnline
+      ? pendingOnline.name
+      : (isKeyboard || isBaseUnassigned)
+        ? (() => {
+          try {
+            const h = localStorage.getItem("pcg_player_handle");
+            if (h && !isReservedOrArchetypeName(h, prefabManager)) return h.trim();
+          } catch { }
+          return `Player ${playerNum}`;
+        })()
+        : `Player ${playerNum}`;
 
     let char: Character;
     let preservedServerIdentity: {
@@ -567,12 +626,16 @@ export class PlayerManager {
     }
 
     const resolvedNum = preservedServerIdentity?.playerNumber ?? playerNum;
-    const preservedHasCustom = preservedServerIdentity
-      ? (preservedServerIdentity.hasCustomName && !isReservedOrArchetypeName(preservedServerIdentity.name, prefabManager))
-      : !isReservedOrArchetypeName(defaultHandle, prefabManager);
-    const preservedName = preservedServerIdentity?.hasCustomName
-      ? resolvePlayerDisplayName(preservedServerIdentity.name, resolvedNum, prefabManager)
-      : resolvePlayerDisplayName(defaultHandle, resolvedNum, prefabManager);
+    const preservedHasCustom = pendingOnline
+      ? pendingOnline.isCustom
+      : preservedServerIdentity
+        ? (preservedServerIdentity.hasCustomName && !isReservedOrArchetypeName(preservedServerIdentity.name, prefabManager))
+        : !isReservedOrArchetypeName(defaultHandle, prefabManager);
+    const preservedName = pendingOnline
+      ? (pendingOnline.isCustom ? pendingOnline.name.trim() : `Player ${resolvedNum}`)
+      : preservedServerIdentity?.hasCustomName
+        ? resolvePlayerDisplayName(preservedServerIdentity.name, resolvedNum, prefabManager)
+        : resolvePlayerDisplayName(defaultHandle, resolvedNum, prefabManager);
 
     char.resetTransientControlState();
     if (targetPrefab && targetPrefab.archetype instanceof Character) {
@@ -624,6 +687,7 @@ export class PlayerManager {
       id: playerId,
       name: char.name,
       playerNumber: char.playerNumber,
+      localJoinOrder,
       color: char.playerColor,
       character: char,
       isKeyboard,

@@ -13,8 +13,10 @@ import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapa
 import { GrappleCapability } from "../character/capabilities/GrappleCapability.js";
 import { BulletManager } from "../engine/bullet/BulletManager.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "../engine/PlayerNamePolicy.js";
+import { PLAYER_COLORS } from "../engine/PlayerManager.js";
 import { prefabManager } from "../engine/prefab/PrefabManager.js";
 import { sceneSpawnerManager } from "../engine/spawner/SceneSpawnerManager.js";
+import type { OnlineUsernamePrompt, OnlineUsernamePromptRequest } from "../ui/OnlineUsernamePrompt.js";
 
 export interface OnlineSessionDOMElements {
   badgeStatus: HTMLElement | null;
@@ -65,6 +67,115 @@ export class OnlineSessionManager {
   /** Latest priority presence state per remote character (monotonic by spawnEpoch). */
   private remotePresence: Map<string, { epoch: number; state: "choosing" | "spawned" }> = new Map();
   private lastAppliedSnapshotSeq: number = 0;
+  private promptedOnlinePlayerIds: Set<string> = new Set();
+  private hasPromptedInitialOnlineSlot: boolean = false;
+  private pendingInitialSlotUsername: { name: string; isCustom: boolean } | null = null;
+  private deferredFirstJoinCallback: (() => void) | null = null;
+  private sessionPromptController: OnlineUsernamePrompt | null = null;
+
+  public setUsernamePrompt(prompt: OnlineUsernamePrompt): void {
+    this.sessionPromptController = prompt;
+  }
+
+  private resetUsernamePromptSessionState(): void {
+    this.promptedOnlinePlayerIds.clear();
+    this.hasPromptedInitialOnlineSlot = false;
+    this.pendingInitialSlotUsername = null;
+    this.deferredFirstJoinCallback = null;
+    this.gameLoop?.playerManager?.clearPendingOnlineUsernames();
+    this.sessionPromptController?.cancelAll();
+  }
+
+  private predictNextOnlineSlot(extraOffset: number = 0): { playerNumber: number; color: string } {
+    const used = new Set<number>();
+    const ghostChars = this.client.latestGhostSnapshot?.characters;
+    if (Array.isArray(ghostChars)) {
+      for (const ch of ghostChars) {
+        if (ch.isDummy || ch.role === "dummy" || ch.id === "dummy-1" || ch.controllerType === "none") continue;
+        if (typeof ch.playerNumber === "number" && ch.playerNumber > 0) {
+          used.add(ch.playerNumber);
+        }
+      }
+    }
+    for (const lp of this.client.localPlayers.values()) {
+      if (typeof lp.playerNumber === "number" && lp.playerNumber > 0) {
+        used.add(lp.playerNumber);
+      }
+    }
+    let nextNum = 1;
+    let remaining = extraOffset;
+    while (true) {
+      if (!used.has(nextNum)) {
+        if (remaining <= 0) break;
+        remaining--;
+      }
+      nextNum++;
+    }
+    const color = PLAYER_COLORS[(nextNum - 1) % PLAYER_COLORS.length];
+    return { playerNumber: nextNum, color };
+  }
+
+  public applyOnlineUsername(
+    localPlayerId: string,
+    rawName: string,
+    isCustom: boolean,
+    fallbackPlayerNumber?: number
+  ): string {
+    const reg = this.client.localPlayers.get(localPlayerId);
+    const p = this.gameLoop?.playerManager?.players.get(localPlayerId);
+    const pNum =
+      reg?.playerNumber ??
+      p?.playerNumber ??
+      fallbackPlayerNumber ??
+      this.client.playerNumber ??
+      1;
+    const resolved = isCustom ? rawName.trim() : `Player ${pNum}`;
+
+    if (p) {
+      p.name = resolved;
+      p.character.name = resolved;
+      p.character.hasCustomName = isCustom;
+    }
+
+    const firstLocal = this.gameLoop?.playerManager?.players.values().next().value;
+    const isPrimary =
+      localPlayerId === "keyboard" ||
+      !this.gameLoop?.playerManager?.players.size ||
+      firstLocal?.id === localPlayerId;
+
+    if (isPrimary) {
+      this.client.playerName = resolved;
+      this.client.hasCustomName = isCustom;
+      if (this.gameLoop?.playerManager?.baseCharacter) {
+        this.gameLoop.playerManager.baseCharacter.name = resolved;
+        this.gameLoop.playerManager.baseCharacter.hasCustomName = isCustom;
+      }
+      if (this.defaultCharacter) {
+        this.defaultCharacter.name = resolved;
+        this.defaultCharacter.hasCustomName = isCustom;
+      }
+      if (this.dom.nameDisplay) {
+        this.dom.nameDisplay.textContent = resolved;
+      }
+      if (this.dom.myName) {
+        this.dom.myName.textContent = resolved;
+      }
+      try {
+        if (isCustom) {
+          localStorage.setItem("pcg_player_handle", resolved);
+        } else {
+          localStorage.removeItem("pcg_player_handle");
+        }
+      } catch { }
+    }
+
+    if (this.client.status === "connected" && this.client.localPlayers.has(localPlayerId)) {
+      this.client.renamePlayer(resolved, localPlayerId);
+    }
+    this.gameLoop?.playerManager?.onPlayersChanged?.();
+    this.refreshHud();
+    return resolved;
+  }
 
   constructor(client: OnlineRoomClient, dom: OnlineSessionDOMElements) {
     this.client = client;
@@ -109,6 +220,7 @@ export class OnlineSessionManager {
    * Connects to the online universal room, pre-populating active local players.
    */
   public connect(): void {
+    this.resetUsernamePromptSessionState();
     this.spawnAlignedPlayerIds.clear();
     this.processedBulletIds.clear();
     this.processedGrappleEventIds.clear();
@@ -208,6 +320,7 @@ export class OnlineSessionManager {
   }
 
   public disconnect(): void {
+    this.resetUsernamePromptSessionState();
     this.spawnAlignedPlayerIds.clear();
     this.processedDeathRespawnEventIds.clear();
     this.processedBulletIds.clear();
@@ -356,6 +469,77 @@ export class OnlineSessionManager {
   private setupPlayerManagerHooks(): void {
     if (!this.gameLoop?.playerManager) return;
 
+    this.gameLoop.playerManager.onBeforePromptCharacterSelect = ({ playerId, localJoinOrder, slotIndex, proceed }) => {
+      if (this.gameLoop?.activeMode !== "online" || !this.sessionPromptController) {
+        return false;
+      }
+      if (this.promptedOnlinePlayerIds.has(playerId)) {
+        return false;
+      }
+
+      const pm = this.gameLoop.playerManager;
+      if (pm.players.size === 0) {
+        if (this.hasPromptedInitialOnlineSlot) {
+          const initialChoice = this.pendingInitialSlotUsername || {
+            name: `Player ${localJoinOrder}`,
+            isCustom: false,
+          };
+          this.pendingInitialSlotUsername = null;
+          this.promptedOnlinePlayerIds.add(playerId);
+          pm.setPendingOnlineUsername(playerId, initialChoice.name, initialChoice.isCustom);
+          return false;
+        }
+        if (this.sessionPromptController.isOpen() || this.client.status === "connecting") {
+          this.deferredFirstJoinCallback = () => {
+            const initialChoice = this.pendingInitialSlotUsername || {
+              name: `Player ${localJoinOrder}`,
+              isCustom: false,
+            };
+            this.pendingInitialSlotUsername = null;
+            this.promptedOnlinePlayerIds.add(playerId);
+            pm.setPendingOnlineUsername(playerId, initialChoice.name, initialChoice.isCustom);
+            proceed();
+          };
+          return true;
+        }
+      }
+
+      const gpMatch = /^gamepad-(\d+)$/.exec(playerId);
+      const targetGamepadIndex = gpMatch ? parseInt(gpMatch[1], 10) : (typeof slotIndex === "number" ? slotIndex : null);
+      const deviceLabel =
+        playerId === "keyboard"
+          ? "Keyboard & Mouse"
+          : targetGamepadIndex !== null
+            ? `Controller #${targetGamepadIndex + 1}`
+            : undefined;
+      const predicted = this.predictNextOnlineSlot();
+      const defaultUsername = `Player ${localJoinOrder}`;
+
+      this.sessionPromptController.enqueue({
+        key: playerId,
+        localPlayerId: playerId,
+        localJoinOrder,
+        onlineConnectionOrder: predicted.playerNumber,
+        assignedColor: predicted.color,
+        deviceLabel,
+        defaultUsername,
+        targetGamepadIndex,
+        onSubmit: (rawName, isCustom) => {
+          this.promptedOnlinePlayerIds.add(playerId);
+          pm.setPendingOnlineUsername(playerId, rawName, isCustom);
+          if (localJoinOrder === 1) {
+            const resolved = isCustom ? rawName.trim() : `Player ${predicted.playerNumber}`;
+            this.client.playerName = resolved;
+            this.client.hasCustomName = isCustom;
+            if (this.dom.nameDisplay) this.dom.nameDisplay.textContent = resolved;
+            if (this.dom.myName) this.dom.myName.textContent = resolved;
+          }
+          proceed();
+        },
+      });
+      return true;
+    };
+
     const prevOnJoined = this.gameLoop.playerManager.onPlayerJoined;
     this.gameLoop.playerManager.onPlayerJoined = (player) => {
       prevOnJoined?.(player);
@@ -451,6 +635,7 @@ export class OnlineSessionManager {
     };
 
     this.client.onKicked = () => {
+      this.resetUsernamePromptSessionState();
       this.spawnAlignedPlayerIds.clear();
       this.processedDeathRespawnEventIds.clear();
       this.processedGrappleEventIds.clear();
@@ -773,7 +958,9 @@ export class OnlineSessionManager {
       }
     }
     const hero = this.gameLoop?.players.get("keyboard")?.character || this.defaultCharacter;
+    const isPromptingThisSession = Boolean(this.sessionPromptController && this.gameLoop?.activeMode === "online");
     const savedHandle = (() => {
+      if (isPromptingThisSession) return "";
       try {
         return localStorage.getItem("pcg_player_handle") || "";
       } catch {
@@ -840,11 +1027,109 @@ export class OnlineSessionManager {
     if (this.dom.nameDisplay) {
       this.dom.nameDisplay.textContent = resolvedChosenName;
     }
+
+    this.promptOnlineUsernamesOnJoin(info);
+  }
+
+  private promptOnlineUsernamesOnJoin(info: {
+    playerNumber: number;
+    color: string;
+  }): void {
+    if (!this.sessionPromptController || this.gameLoop?.activeMode !== "online") return;
+
+    const pm = this.gameLoop.playerManager;
+    const activePlayers = Array.from(pm.players.values()).sort(
+      (a, b) => pm.getOrAssignLocalJoinOrder(a.id) - pm.getOrAssignLocalJoinOrder(b.id)
+    );
+
+    if (activePlayers.length > 0) {
+      const batch: OnlineUsernamePromptRequest[] = [];
+      for (const p of activePlayers) {
+        if (this.promptedOnlinePlayerIds.has(p.id)) continue;
+        const localJoinOrder = pm.getOrAssignLocalJoinOrder(p.id);
+        const reg = this.client.localPlayers.get(p.id);
+        const onlineConnectionOrder = reg?.playerNumber ?? p.playerNumber ?? info.playerNumber;
+        const assignedColor = reg?.color ?? p.color ?? info.color;
+        const targetGamepadIndex = p.isKeyboard ? null : (p.slotIndex ?? null);
+        const deviceLabel = p.isKeyboard
+          ? "Keyboard & Mouse"
+          : targetGamepadIndex !== null
+            ? `Controller #${targetGamepadIndex + 1}`
+            : undefined;
+        const defaultUsername = `Player ${localJoinOrder}`;
+
+        batch.push({
+          key: p.id,
+          localPlayerId: p.id,
+          localJoinOrder,
+          onlineConnectionOrder,
+          assignedColor,
+          deviceLabel,
+          defaultUsername,
+          targetGamepadIndex,
+          onSubmit: (rawName, isCustom) => {
+            this.promptedOnlinePlayerIds.add(p.id);
+            this.applyOnlineUsername(p.id, rawName, isCustom, onlineConnectionOrder);
+          },
+        });
+      }
+      if (batch.length > 0) {
+        this.sessionPromptController.enqueueBatch(batch);
+      }
+      return;
+    }
+
+    if (this.hasPromptedInitialOnlineSlot || this.sessionPromptController.hasPending("__initial__")) {
+      return;
+    }
+
+    this.sessionPromptController.enqueue({
+      key: "__initial__",
+      localPlayerId: null,
+      localJoinOrder: 1,
+      onlineConnectionOrder: info.playerNumber,
+      assignedColor: info.color,
+      defaultUsername: "Player 1",
+      targetGamepadIndex: null,
+      onSubmit: (rawName, isCustom) => {
+        this.hasPromptedInitialOnlineSlot = true;
+        const resolved = isCustom ? rawName.trim() : `Player ${info.playerNumber}`;
+        this.pendingInitialSlotUsername = { name: resolved, isCustom };
+        this.client.playerName = resolved;
+        this.client.hasCustomName = isCustom;
+
+        if (this.gameLoop?.playerManager?.baseCharacter) {
+          this.gameLoop.playerManager.baseCharacter.name = resolved;
+          this.gameLoop.playerManager.baseCharacter.hasCustomName = isCustom;
+        }
+        if (this.defaultCharacter) {
+          this.defaultCharacter.name = resolved;
+          this.defaultCharacter.hasCustomName = isCustom;
+        }
+        if (this.dom.myName) this.dom.myName.textContent = resolved;
+        if (this.dom.nameDisplay) this.dom.nameDisplay.textContent = resolved;
+        try {
+          if (isCustom) {
+            localStorage.setItem("pcg_player_handle", resolved);
+          } else {
+            localStorage.removeItem("pcg_player_handle");
+          }
+        } catch { }
+        this.refreshHud();
+
+        const deferred = this.deferredFirstJoinCallback;
+        this.deferredFirstJoinCallback = null;
+        deferred?.();
+      },
+    });
   }
 
   private resolveCustomPlayerName(localPlayerId: string, char?: Character | null): string | undefined {
     if (char?.hasCustomName && !isReservedOrArchetypeName(char.name, prefabManager)) {
       return char.name.trim();
+    }
+    if (this.promptedOnlinePlayerIds.has(localPlayerId)) {
+      return undefined;
     }
     if (localPlayerId === "keyboard" && this.client.hasCustomName && !isReservedOrArchetypeName(this.client.playerName, prefabManager)) {
       return this.client.playerName.trim();

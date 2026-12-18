@@ -11,6 +11,7 @@ import { GameLoop } from "./engine/GameLoop.js";
 import { RelayClient } from "./network/RelayClient.js";
 import { OnlineRoomClient } from "./network/OnlineRoomClient.js";
 import { OnlineSessionManager } from "./network/OnlineSessionManager.js";
+import { OnlineUsernamePrompt } from "./ui/OnlineUsernamePrompt.js";
 import { DeployNotifier } from "./ui/DeployNotifier.js";
 import { EnergyHud } from "./ui/EnergyHud.js";
 import QRCode from "qrcode";
@@ -719,6 +720,30 @@ async function bootstrap(): Promise<void> {
   const btnCloseNameModal = document.getElementById("btn-close-name-modal");
   const inputPlayerHandle = document.getElementById("input-player-handle") as HTMLInputElement | null;
   const btnSavePlayerHandle = document.getElementById("btn-save-player-handle");
+  const nameModalTitle = document.getElementById("name-modal-title");
+  const nameModalStepBadge = document.getElementById("name-modal-step-badge");
+  const nameModalMeta = document.getElementById("name-modal-player-meta");
+  const nameModalColorDot = document.getElementById("name-modal-color-dot");
+  const nameModalConnectionBadge = document.getElementById("name-modal-connection-badge");
+  const nameModalLocalDetail = document.getElementById("name-modal-local-detail");
+  const nameModalDesc = document.getElementById("name-modal-desc");
+  const nameModalHint = document.getElementById("name-modal-hint");
+
+  const onlineUsernamePrompt = new OnlineUsernamePrompt({
+    modal: playerNameModal,
+    closeBtn: btnCloseNameModal,
+    input: inputPlayerHandle,
+    submitBtn: btnSavePlayerHandle,
+    titleEl: nameModalTitle,
+    stepBadgeEl: nameModalStepBadge,
+    metaEl: nameModalMeta,
+    colorDotEl: nameModalColorDot,
+    connectionBadgeEl: nameModalConnectionBadge,
+    localDetailEl: nameModalLocalDetail,
+    descEl: nameModalDesc,
+    hintEl: nameModalHint,
+  });
+  onlineSession.setUsernamePrompt(onlineUsernamePrompt);
 
   const toggleRelayHudMinimize = (forceState?: boolean) => {
     if (!relayHudCard) return;
@@ -798,65 +823,87 @@ async function bootstrap(): Promise<void> {
     copyPublicLink(btnCopyOnlineUrl);
   });
 
-  // Name Modal Interactions
+  // Name Modal Interactions (manual Edit Name / Rename trigger)
   const openNameModal = () => {
-    if (!playerNameModal) return;
-    if (inputPlayerHandle) {
-      inputPlayerHandle.value = onlineClient.playerName;
+    const activePlayers = Array.from(gameLoop.playerManager.players.values()).sort(
+      (a, b) => gameLoop.playerManager.getOrAssignLocalJoinOrder(a.id) - gameLoop.playerManager.getOrAssignLocalJoinOrder(b.id)
+    );
+
+    if (activeGameMode === "online" && activePlayers.length > 0) {
+      onlineUsernamePrompt.enqueueBatch(
+        activePlayers.map((p) => {
+          const localJoinOrder = gameLoop.playerManager.getOrAssignLocalJoinOrder(p.id);
+          const reg = onlineClient.localPlayers.get(p.id);
+          const onlineConnectionOrder = reg?.playerNumber ?? p.playerNumber ?? onlineClient.playerNumber ?? 1;
+          const assignedColor = reg?.color ?? p.color ?? onlineClient.assignedColor;
+          const targetGamepadIndex = p.isKeyboard ? null : (p.slotIndex ?? null);
+          const deviceLabel = p.isKeyboard
+            ? "Keyboard & Mouse"
+            : targetGamepadIndex !== null
+              ? `Controller #${targetGamepadIndex + 1}`
+              : undefined;
+          return {
+            key: `rename:${p.id}`,
+            localPlayerId: p.id,
+            localJoinOrder,
+            onlineConnectionOrder,
+            assignedColor,
+            deviceLabel,
+            defaultUsername: p.name || `Player ${localJoinOrder}`,
+            targetGamepadIndex,
+            title: "Edit Username",
+            onSubmit: (rawName, isCustom) => {
+              onlineSession.applyOnlineUsername(p.id, rawName, isCustom, onlineConnectionOrder);
+            },
+          };
+        })
+      );
+      return;
     }
-    playerNameModal.classList.remove("hidden");
-    inputPlayerHandle?.focus();
-  };
 
-  const closeNameModal = () => {
-    playerNameModal?.classList.add("hidden");
-  };
+    const primary = activePlayers[0];
+    const localJoinOrder = primary ? gameLoop.playerManager.getOrAssignLocalJoinOrder(primary.id) : 1;
+    const onlineConnectionOrder = primary?.playerNumber ?? onlineClient.playerNumber ?? 1;
+    const assignedColor = primary?.color ?? onlineClient.assignedColor;
+    const currentHandle = primary?.name || onlineClient.playerName || `Player ${localJoinOrder}`;
 
-  const saveNameHandle = () => {
-    if (!inputPlayerHandle) return;
-    const trimmed = inputPlayerHandle.value.trim();
-    if (trimmed) {
-      const isCustom = !isReservedOrArchetypeName(trimmed, prefabManager);
-      const pNum = gameLoop?.playerManager?.primaryCharacter?.playerNumber || onlineClient.playerNumber || 1;
-      const resolved = resolvePlayerDisplayName(trimmed, pNum, prefabManager);
-      onlineClient.renamePlayer(resolved, "keyboard");
-      try { localStorage.setItem("pcg_player_handle", resolved); } catch (_) { }
-      if (gameLoop) {
-        gameLoop.playerManager.renamePlayer("keyboard", resolved);
-        for (const p of gameLoop.players.values()) {
-          if (p.isKeyboard || p.id === "keyboard") {
-            p.name = resolved;
-            p.character.name = resolved;
-            p.character.hasCustomName = isCustom;
-          }
+    onlineUsernamePrompt.enqueue({
+      key: "rename:primary",
+      localPlayerId: primary?.id ?? "keyboard",
+      localJoinOrder,
+      onlineConnectionOrder,
+      assignedColor,
+      defaultUsername: currentHandle,
+      targetGamepadIndex: primary && !primary.isKeyboard ? (primary.slotIndex ?? null) : null,
+      title: "Player Name",
+      onSubmit: (rawName, isCustom) => {
+        if (activeGameMode === "online") {
+          onlineSession.applyOnlineUsername(primary?.id ?? "keyboard", rawName, isCustom, onlineConnectionOrder);
+          return;
         }
-        if (gameLoop.playerManager.baseCharacter) {
+        const resolved = resolvePlayerDisplayName(rawName, onlineConnectionOrder, prefabManager);
+        onlineClient.renamePlayer(resolved, primary?.id ?? "keyboard");
+        try {
+          if (isCustom) localStorage.setItem("pcg_player_handle", resolved);
+          else localStorage.removeItem("pcg_player_handle");
+        } catch { }
+        if (primary) {
+          gameLoop.playerManager.renamePlayer(primary.id, resolved);
+          primary.name = resolved;
+          primary.character.name = resolved;
+          primary.character.hasCustomName = isCustom;
+        } else if (gameLoop.playerManager.baseCharacter) {
           gameLoop.playerManager.baseCharacter.name = resolved;
           gameLoop.playerManager.baseCharacter.hasCustomName = isCustom;
         }
-      }
-      if (character) {
-        character.name = resolved;
-        character.hasCustomName = isCustom;
-      }
-      if (onlineNameDisplay) {
-        onlineNameDisplay.textContent = resolved;
-      }
-      if (onlineMyName) {
-        onlineMyName.textContent = resolved;
-      }
-    }
-    closeNameModal();
+        if (onlineNameDisplay) onlineNameDisplay.textContent = resolved;
+        if (onlineMyName) onlineMyName.textContent = resolved;
+      },
+    });
   };
 
   btnPromptRename?.addEventListener("click", openNameModal);
   onlineBtnEditName?.addEventListener("click", openNameModal);
-  btnCloseNameModal?.addEventListener("click", closeNameModal);
-  btnSavePlayerHandle?.addEventListener("click", saveNameHandle);
-  inputPlayerHandle?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") saveNameHandle();
-    if (e.key === "Escape") closeNameModal();
-  });
 
   // Setup Inspector Sidebar & Dev Tools Accessibility Controls
   const toggleSidebarBtn = document.getElementById("toggle-sidebar-btn");
@@ -966,7 +1013,7 @@ async function bootstrap(): Promise<void> {
       relayHud?.classList.add("hidden");
       relayStatusPill?.classList.add("hidden");
 
-      onlineHud?.classList.remove("hidden");
+      onlineHud?.classList.add("hidden");
       onlineStatusPill?.classList.remove("hidden");
       gameLoop?.setPhysicsPaused(false);
 
@@ -1013,6 +1060,18 @@ async function bootstrap(): Promise<void> {
   // Immediately suppress held gamepad/keyboard/mouse inputs when confirming a character in CharacterSelectModal
   // so pressing A / Space or clicking to choose a character never causes an immediate jump or action.
   window.addEventListener("character-select-confirmed", (evt: Event) => {
+    const detail = (evt as CustomEvent<{ targetGamepadIndex?: number | null; confirmKey?: string | null }>).detail;
+    if (typeof detail?.targetGamepadIndex === "number") {
+      inputManager.suppressHeldGamepadButtons(detail.targetGamepadIndex);
+    } else {
+      inputManager.suppressHeldGamepadButtons();
+      inputManager.clearHeldInputs();
+      if (detail?.confirmKey) {
+        inputManager.suppressKeysUntilRelease([detail.confirmKey]);
+      }
+    }
+  });
+  window.addEventListener("online-username-confirmed", (evt: Event) => {
     const detail = (evt as CustomEvent<{ targetGamepadIndex?: number | null; confirmKey?: string | null }>).detail;
     if (typeof detail?.targetGamepadIndex === "number") {
       inputManager.suppressHeldGamepadButtons(detail.targetGamepadIndex);
@@ -2212,7 +2271,9 @@ async function bootstrap(): Promise<void> {
       setPhoneModalOpen(false);
       feedbackPanel.close();
       setControlsModalOpen(false);
-      closeNameModal();
+      if (onlineUsernamePrompt.isOpen()) {
+        onlineUsernamePrompt.confirmActive("Escape");
+      }
       if (relayHud && !relayHud.classList.contains("hidden")) {
         toggleRelayHudVisibility(false);
       }

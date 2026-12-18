@@ -17,7 +17,7 @@
     <meta name="description" content="A top-down 2D action arena and interactive physics sandbox where creatures fight, sprint, climb, and throw dynamic freebodies across an arena with physical wall heights." />
     <meta property="og:title" content="Power Creature Game" />
     <meta property="og:description" content="A top-down 2D action arena and interactive physics sandbox where creatures fight, sprint, climb, and throw dynamic freebodies across an arena with physical wall heights." />
-    <script type="module" crossorigin src="/assets/index-B0QcmXMG.js"></script>
+    <script type="module" crossorigin src="/assets/index-HNaMD5hA.js"></script>
     <link rel="stylesheet" crossorigin href="/assets/index-DNiir67S.css">
   </head>
   <body>
@@ -363,20 +363,29 @@
 
       <!-- Player Name Prompt Modal -->
       <div id="player-name-modal" class="view-settings-panel hidden">
-        <div class="view-settings-card phone-modal-card" style="max-width: 380px;">
+        <div class="view-settings-card phone-modal-card" style="max-width: 420px;">
           <div class="view-settings-header">
             <div class="view-settings-title">
               <span class="view-settings-icon">👤</span>
-              <span>Player Name</span>
+              <span id="name-modal-title">Online Username</span>
+              <span id="name-modal-step-badge" class="brand-badge hidden" style="margin-left: 6px;"></span>
             </div>
-            <button id="btn-close-name-modal" class="btn-close-panel" title="Close (Esc)">✕</button>
+            <button id="btn-close-name-modal" class="btn-close-panel" title="Done / Close (Esc)">✕</button>
           </div>
           <div class="phone-modal-body" style="padding: 16px 20px;">
-            <p class="phone-modal-desc" style="margin-bottom: 12px;">Choose how other players will see you in the online arena:</p>
-            <div style="display: flex; gap: 8px;">
-              <input id="input-player-handle" type="text" maxlength="20" placeholder="e.g. TealBeast" style="flex: 1; background: #0f172a; border: 1px solid rgba(56, 189, 248, 0.4); border-radius: 6px; padding: 8px 12px; color: #f8fafc; font-size: 0.95rem;" />
-              <button id="btn-save-player-handle" class="btn-preset" style="padding: 8px 16px; background: var(--accent-cyan); color: #090d16; font-weight: 700;">Save</button>
+            <div id="name-modal-player-meta" style="display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin-bottom: 12px; border-radius: 8px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.25);">
+              <span id="name-modal-color-dot" style="width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; background: #f59e0b; box-shadow: 0 0 8px #f59e0b;"></span>
+              <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0;">
+                <span id="name-modal-connection-badge" style="font-size: 0.85rem; font-weight: 700; color: #f59e0b;">Online #1 (P1 · Host)</span>
+                <span id="name-modal-local-detail" style="font-size: 0.76rem; color: #cbd5e1;">Local #1 (1st joined) · Amber Gold</span>
+              </div>
             </div>
+            <p id="name-modal-desc" class="phone-modal-desc" style="margin-bottom: 12px;">Choose a username or press Done to keep the generated name:</p>
+            <div style="display: flex; gap: 8px;">
+              <input id="input-player-handle" type="text" maxlength="20" placeholder="Player 1" style="flex: 1; background: #0f172a; border: 1px solid rgba(56, 189, 248, 0.4); border-radius: 6px; padding: 8px 12px; color: #f8fafc; font-size: 0.95rem;" />
+              <button id="btn-save-player-handle" type="button" class="btn-preset" style="padding: 8px 16px; background: var(--accent-cyan); color: #090d16; font-weight: 700; white-space: nowrap;">Done</button>
+            </div>
+            <div id="name-modal-hint" style="margin-top: 10px; font-size: 0.74rem; color: #94a3b8;">Press Enter or Done to continue</div>
           </div>
         </div>
       </div>
