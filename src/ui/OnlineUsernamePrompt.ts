@@ -73,6 +73,9 @@ export class OnlineUsernamePrompt {
   private pollRafId: number | null = null;
   private awaitingGamepadConfirmRelease: boolean = false;
   private prevGamepadConfirmPressed: boolean = false;
+  private focusedControl: "input" | "done" = "input";
+  private lastGamepadNavX: number = 0;
+  private lastGamepadNavY: number = 0;
 
   constructor(dom: OnlineUsernamePromptDOM) {
     this.dom = dom;
@@ -83,8 +86,32 @@ export class OnlineUsernamePrompt {
     this.dom.submitBtn?.addEventListener("click", () => {
       this.submitActive();
     });
+    this.dom.submitBtn?.addEventListener("focus", () => {
+      this.setFocusedControl("done", false);
+    });
+    this.dom.submitBtn?.addEventListener("mouseenter", () => {
+      this.setFocusedControl("done", false);
+    });
+    this.dom.submitBtn?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.submitActive(e.code);
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.setFocusedControl("input", true);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.submitActive("Escape");
+      }
+    });
     this.dom.closeBtn?.addEventListener("click", () => {
       this.submitActive();
+    });
+    this.dom.input?.addEventListener("focus", () => {
+      this.setFocusedControl("input", false);
     });
     this.dom.input?.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
@@ -95,8 +122,48 @@ export class OnlineUsernamePrompt {
         e.preventDefault();
         e.stopPropagation();
         this.submitActive("Escape");
+      } else if (
+        e.key === "ArrowRight" &&
+        this.dom.input &&
+        this.dom.input.selectionStart === this.dom.input.value.length &&
+        this.dom.input.selectionEnd === this.dom.input.value.length
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.setFocusedControl("done", true);
       }
     });
+  }
+
+  private setFocusedControl(control: "input" | "done", focusDom: boolean = true): void {
+    this.focusedControl = control;
+    if (this.dom.input) {
+      if (control === "input") {
+        this.dom.input.style.borderColor = "#38bdf8";
+        this.dom.input.style.boxShadow = "0 0 0 2px rgba(56, 189, 248, 0.45)";
+      } else {
+        this.dom.input.style.borderColor = "rgba(56, 189, 248, 0.4)";
+        this.dom.input.style.boxShadow = "none";
+      }
+    }
+    if (this.dom.submitBtn) {
+      if (control === "done") {
+        this.dom.submitBtn.style.boxShadow =
+          "0 0 0 2px rgba(255, 255, 255, 0.9), 0 0 12px rgba(56, 189, 248, 0.65)";
+        this.dom.submitBtn.style.filter = "brightness(1.12)";
+      } else {
+        this.dom.submitBtn.style.boxShadow = "none";
+        this.dom.submitBtn.style.filter = "none";
+      }
+    }
+    if (focusDom) {
+      if (control === "input") {
+        this.dom.input?.focus();
+      } else {
+        this.dom.input?.blur();
+        this.dom.submitBtn?.focus();
+      }
+    }
   }
 
   public isOpen(): boolean {
@@ -218,10 +285,11 @@ export class OnlineUsernamePrompt {
         req.description ||
         `Enter a username for this player, or press Done to use "${req.defaultUsername}":`;
     }
+    const hasGamepad = Boolean(this.readActiveGamepad(req.targetGamepadIndex));
     if (this.dom.hintEl) {
       this.dom.hintEl.textContent =
-        typeof req.targetGamepadIndex === "number"
-          ? "Press Enter, Done, or Controller (A) to continue"
+        hasGamepad || typeof req.targetGamepadIndex === "number"
+          ? "Left Stick / D-Pad: Switch field & Done · (A) / Enter: Select"
           : "Press Enter or Done to continue";
     }
 
@@ -233,22 +301,24 @@ export class OnlineUsernamePrompt {
     }
 
     this.dom.modal.classList.remove("hidden");
+    this.setFocusedControl("input", false);
 
     const focusTarget = this.dom.input;
     requestAnimationFrame(() => {
       if (this.activeRequest !== req || !focusTarget) return;
       focusTarget.focus();
       focusTarget.select();
+      this.setFocusedControl("input", false);
     });
 
     this.startGamepadPoll(req);
   }
 
-  public confirmActive(confirmKey?: string): void {
-    this.submitActive(confirmKey);
+  public confirmActive(confirmKey?: string, gamepadIndexOverride?: number | null): void {
+    this.submitActive(confirmKey, gamepadIndexOverride);
   }
 
-  private submitActive(confirmKey?: string): void {
+  private submitActive(confirmKey?: string, gamepadIndexOverride?: number | null): void {
     const req = this.activeRequest;
     if (!req) return;
 
@@ -259,11 +329,14 @@ export class OnlineUsernamePrompt {
     this.activeRequest = null;
     this.stopGamepadPoll();
 
+    const effectiveGamepadIndex =
+      gamepadIndexOverride !== undefined ? gamepadIndexOverride : (req.targetGamepadIndex ?? null);
+
     if (typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent("online-username-confirmed", {
           detail: {
-            targetGamepadIndex: req.targetGamepadIndex ?? null,
+            targetGamepadIndex: effectiveGamepadIndex,
             confirmKey: confirmKey ?? null,
           },
         })
@@ -277,38 +350,119 @@ export class OnlineUsernamePrompt {
     }
   }
 
-  private readGamepadConfirm(slotIndex: number): boolean {
+  private readActiveGamepad(targetSlot: number | null | undefined): Gamepad | null {
     if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") {
-      return false;
+      return null;
     }
-    const gp = navigator.getGamepads()[slotIndex];
-    return Boolean(gp && gp.connected && gp.buttons[0]?.pressed);
+    const pads = navigator.getGamepads();
+    if (typeof targetSlot === "number") {
+      const gp = pads[targetSlot];
+      return gp && gp.connected ? gp : null;
+    }
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i];
+      if (gp && gp.connected) return gp;
+    }
+    return null;
+  }
+
+  private readGamepadNavAxes(
+    gp: Gamepad | null,
+    prevX: number,
+    prevY: number
+  ): { dx: number; dy: number } {
+    if (!gp) return { dx: 0, dy: 0 };
+
+    const dpadLeft = Boolean(gp.buttons[14]?.pressed);
+    const dpadRight = Boolean(gp.buttons[15]?.pressed);
+    const dpadUp = Boolean(gp.buttons[12]?.pressed);
+    const dpadDown = Boolean(gp.buttons[13]?.pressed);
+    const stickX = gp.axes[0] ?? 0;
+    const stickY = gp.axes[1] ?? 0;
+
+    let dx = 0;
+    let xNeutral = true;
+    if (dpadLeft || stickX < -0.45) {
+      dx = -1;
+      xNeutral = false;
+    } else if (dpadRight || stickX > 0.45) {
+      dx = 1;
+      xNeutral = false;
+    } else if (Math.abs(stickX) >= 0.25) {
+      xNeutral = false;
+    }
+    const finalDx = dx !== 0 ? dx : xNeutral ? 0 : prevX;
+
+    let dy = 0;
+    let yNeutral = true;
+    if (dpadUp || stickY < -0.45) {
+      dy = -1;
+      yNeutral = false;
+    } else if (dpadDown || stickY > 0.45) {
+      dy = 1;
+      yNeutral = false;
+    } else if (Math.abs(stickY) >= 0.25) {
+      yNeutral = false;
+    }
+    const finalDy = dy !== 0 ? dy : yNeutral ? 0 : prevY;
+
+    return { dx: finalDx, dy: finalDy };
   }
 
   private startGamepadPoll(req: OnlineUsernamePromptRequest): void {
     this.stopGamepadPoll();
-    if (typeof req.targetGamepadIndex !== "number") return;
 
-    const slotIndex = req.targetGamepadIndex;
-    const initiallyDown = this.readGamepadConfirm(slotIndex);
+    const initialGp = this.readActiveGamepad(req.targetGamepadIndex);
+    const initiallyDown = Boolean(initialGp && initialGp.buttons[0]?.pressed);
+    const initNav = this.readGamepadNavAxes(initialGp, 0, 0);
     this.awaitingGamepadConfirmRelease = initiallyDown;
     this.prevGamepadConfirmPressed = initiallyDown;
+    this.lastGamepadNavX = initNav.dx;
+    this.lastGamepadNavY = initNav.dy;
 
     const tick = () => {
       if (this.activeRequest !== req) {
         this.pollRafId = null;
         return;
       }
-      const down = this.readGamepadConfirm(slotIndex);
-      if (this.awaitingGamepadConfirmRelease) {
-        if (!down) {
-          this.awaitingGamepadConfirmRelease = false;
+
+      const gp = this.readActiveGamepad(req.targetGamepadIndex);
+      if (gp) {
+        if (this.dom.hintEl && typeof req.targetGamepadIndex !== "number") {
+          this.dom.hintEl.textContent = "Left Stick / D-Pad: Switch field & Done · (A) / Enter: Select";
         }
-      } else if (down && !this.prevGamepadConfirmPressed) {
-        this.submitActive();
-        return;
+
+        const nav = this.readGamepadNavAxes(gp, this.lastGamepadNavX, this.lastGamepadNavY);
+        if (nav.dx !== 0 && nav.dx !== this.lastGamepadNavX) {
+          this.setFocusedControl(nav.dx > 0 ? "done" : "input", true);
+        } else if (nav.dy !== 0 && nav.dy !== this.lastGamepadNavY) {
+          this.setFocusedControl(this.focusedControl === "input" ? "done" : "input", true);
+        }
+        this.lastGamepadNavX = nav.dx;
+        this.lastGamepadNavY = nav.dy;
+
+        const down = Boolean(gp.buttons[0]?.pressed);
+        if (this.awaitingGamepadConfirmRelease) {
+          if (!down) {
+            this.awaitingGamepadConfirmRelease = false;
+          }
+        } else if (down && !this.prevGamepadConfirmPressed) {
+          if (this.focusedControl === "done") {
+            this.submitActive(undefined, gp.index);
+            return;
+          } else {
+            this.dom.input?.focus();
+            this.dom.input?.click();
+          }
+        }
+        this.prevGamepadConfirmPressed = down;
+      } else {
+        this.awaitingGamepadConfirmRelease = false;
+        this.prevGamepadConfirmPressed = false;
+        this.lastGamepadNavX = 0;
+        this.lastGamepadNavY = 0;
       }
-      this.prevGamepadConfirmPressed = down;
+
       this.pollRafId = requestAnimationFrame(tick);
     };
 
@@ -322,5 +476,7 @@ export class OnlineUsernamePrompt {
     }
     this.awaitingGamepadConfirmRelease = false;
     this.prevGamepadConfirmPressed = false;
+    this.lastGamepadNavX = 0;
+    this.lastGamepadNavY = 0;
   }
 }

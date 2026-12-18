@@ -14862,7 +14862,7 @@ class Character extends GameObject {
    * Primary entry point for dying and respawning.
    */
   dieAndRespawn(_arena, explicitPos, modalDelayMs = 1200) {
-    var _a;
+    var _a, _b, _c;
     if (this.isDying) return;
     this.releaseAllGrabs(_arena);
     this.resetTransientControlState();
@@ -14920,6 +14920,15 @@ class Character extends GameObject {
     }
     const isLocalControlled = !isDummyChar && this.controllerType === "local";
     if (isLocalControlled) {
+      if (!this._isInOnlineMode && typeof window !== "undefined") {
+        const killerId = ((_b = this.healthModule) == null ? void 0 : _b.lethalAttackerId) ?? null;
+        window.dispatchEvent(
+          new CustomEvent("local-character-death", {
+            detail: { victim: this, killerId }
+          })
+        );
+        (_c = this.healthModule) == null ? void 0 : _c.clearAttackerState();
+      }
       this.isDying = true;
       this.isAwaitingCharacterSelect = true;
       this.isAwaitingRespawn = true;
@@ -14944,7 +14953,7 @@ class Character extends GameObject {
             playerId: this.playerId,
             initialPrefabId: this.prefabId ?? void 0,
             onSelect: (chosenPrefabId) => {
-              var _a3, _b;
+              var _a3, _b2;
               this.resetTransientControlState();
               const prefab = prefabManager2.get(chosenPrefabId);
               if (prefab && prefab.archetype instanceof Character) {
@@ -14977,7 +14986,7 @@ class Character extends GameObject {
                 this.awaitingServerSpawnConfirm = false;
                 this._respawnChosenAtMs = performance.now();
                 this.performRespawn(_arena, explicitPos);
-                (_b = this.onRespawnPrefabSelected) == null ? void 0 : _b.call(this, chosenPrefabId, {
+                (_b2 = this.onRespawnPrefabSelected) == null ? void 0 : _b2.call(this, chosenPrefabId, {
                   x: this.position.x,
                   y: this.position.y,
                   z: this.position.z

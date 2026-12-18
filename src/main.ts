@@ -10,7 +10,9 @@ import { FeedbackPanel } from "./ui/FeedbackPanel.js";
 import { GameLoop } from "./engine/GameLoop.js";
 import { RelayClient } from "./network/RelayClient.js";
 import { OnlineRoomClient } from "./network/OnlineRoomClient.js";
-import { OnlineSessionManager } from "./network/OnlineSessionManager.js";
+import { OnlineSessionManager, type OnlineSessionDOMElements } from "./network/OnlineSessionManager.js";
+import { OnlineHudController } from "./network/OnlineHudController.js";
+import type { LeaderboardEntry } from "./network/RelayClient.js";
 import { OnlineUsernamePrompt } from "./ui/OnlineUsernamePrompt.js";
 import { DeployNotifier } from "./ui/DeployNotifier.js";
 import { EnergyHud } from "./ui/EnergyHud.js";
@@ -689,7 +691,7 @@ async function bootstrap(): Promise<void> {
   }
 
   // Encapsulated Online Session Manager
-  const onlineSession = new OnlineSessionManager(onlineClient, {
+  const onlineSessionDom: OnlineSessionDOMElements = {
     badgeStatus: onlineBadgeStatus,
     connectBtn: onlineConnectBtn,
     statusPill: onlineStatusPill,
@@ -712,8 +714,82 @@ async function bootstrap(): Promise<void> {
     mobileReconnectBtn,
     mobileReconnectBtnText,
     mobileMenuReconnectBtn,
-  });
+  };
+  const onlineSession = new OnlineSessionManager(onlineClient, onlineSessionDom);
   onlineSession.setGameLoop(gameLoop, character);
+
+  const localPlayerKills = new Map<string, number>();
+
+  const wipeLocalLeaderboard = () => {
+    localPlayerKills.clear();
+    OnlineHudController.clearLeaderboardUI(onlineSessionDom, false);
+  };
+
+  const refreshLocalLeaderboard = () => {
+    if (activeGameMode !== "local") return;
+    const activeIds = new Set<string>();
+    const rawEntries: Array<Omit<LeaderboardEntry, "rank">> = [];
+    for (const p of gameLoop.playerManager.players.values()) {
+      activeIds.add(p.id);
+      if (!localPlayerKills.has(p.id)) {
+        localPlayerKills.set(p.id, 0);
+      }
+      const pNum = p.playerNumber || 1;
+      const displayName = resolvePlayerDisplayName(p.name || p.character.name, pNum, prefabManager);
+      rawEntries.push({
+        id: p.id,
+        playerNumber: pNum,
+        name: displayName,
+        color: p.color || p.character.playerColor || p.character.color || "#38bdf8",
+        kills: localPlayerKills.get(p.id) ?? 0,
+      });
+    }
+    for (const key of Array.from(localPlayerKills.keys())) {
+      if (!activeIds.has(key)) {
+        localPlayerKills.delete(key);
+      }
+    }
+    rawEntries.sort(
+      (a, b) =>
+        b.kills - a.kills ||
+        a.playerNumber - b.playerNumber ||
+        a.id.localeCompare(b.id)
+    );
+    const entries: LeaderboardEntry[] = rawEntries.map((entry, idx) => ({
+      rank: idx + 1,
+      ...entry,
+    }));
+    OnlineHudController.updateLocalLeaderboardUI(onlineSessionDom, entries);
+  };
+
+  window.addEventListener("local-character-death", (evt: Event) => {
+    if (activeGameMode !== "local") return;
+    const detail = (evt as CustomEvent<{ victim?: Character; killerId?: string | null }>).detail;
+    const victim = detail?.victim;
+    const killerId = detail?.killerId;
+    if (!victim) return;
+
+    let victimEntryId: string | null = null;
+    let killerEntryId: string | null = null;
+    for (const p of gameLoop.playerManager.players.values()) {
+      if (p.character === victim || p.id === victim.playerId) {
+        victimEntryId = p.id;
+      } else if (
+        killerId &&
+        (p.id === killerId || p.character.id === killerId || p.character.playerId === killerId)
+      ) {
+        killerEntryId = p.id;
+      }
+    }
+
+    if (killerEntryId && killerEntryId !== victimEntryId) {
+      localPlayerKills.set(killerEntryId, (localPlayerKills.get(killerEntryId) ?? 0) + 1);
+    }
+    if (victimEntryId) {
+      localPlayerKills.set(victimEntryId, 0);
+    }
+    refreshLocalLeaderboard();
+  });
 
   // Player Name Prompt Modal
   const playerNameModal = document.getElementById("player-name-modal");
@@ -898,6 +974,7 @@ async function bootstrap(): Promise<void> {
         }
         if (onlineNameDisplay) onlineNameDisplay.textContent = resolved;
         if (onlineMyName) onlineMyName.textContent = resolved;
+        refreshLocalLeaderboard();
       },
     });
   };
@@ -981,7 +1058,6 @@ async function bootstrap(): Promise<void> {
 
     if (mode === "local") {
       persistentPingHud?.classList.add("hidden");
-      onlineLeaderboardHud?.classList.add("hidden");
       onlineSession.disconnect();
       onlineHud?.classList.add("hidden");
       onlineStatusPill?.classList.add("hidden");
@@ -995,9 +1071,12 @@ async function bootstrap(): Promise<void> {
         // In local mode, ensure all active local players retain their distinct slot numbers & colors
         gameLoop.playerManager.syncLocalPlayerSlots();
       }
+      wipeLocalLeaderboard();
+      refreshLocalLeaderboard();
     } else if (mode === "boomerang") {
       persistentPingHud?.classList.remove("hidden");
-      onlineLeaderboardHud?.classList.add("hidden");
+      localPlayerKills.clear();
+      OnlineHudController.clearLeaderboardUI(onlineSessionDom, true);
       onlineSession.disconnect();
       onlineHud?.classList.add("hidden");
       onlineStatusPill?.classList.add("hidden");
@@ -1009,6 +1088,8 @@ async function bootstrap(): Promise<void> {
       relayClient.connect();
     } else if (mode === "online") {
       persistentPingHud?.classList.remove("hidden");
+      localPlayerKills.clear();
+      OnlineHudController.clearLeaderboardUI(onlineSessionDom, true);
       relayClient.disconnect();
       relayHud?.classList.add("hidden");
       relayStatusPill?.classList.add("hidden");
@@ -2380,6 +2461,8 @@ async function bootstrap(): Promise<void> {
     // Synchronize authoritative server simulation with all players whenever players join or leave
     if (activeGameMode === "boomerang" && gameLoop) {
       relayClient.syncServerWorld(arena, gameLoop.allCharacters, gameLoop.objects);
+    } else if (activeGameMode === "local") {
+      refreshLocalLeaderboard();
     }
   };
 
@@ -2428,6 +2511,7 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  refreshLocalLeaderboard();
   gameLoop.start();
 
   // Start background Railway live deployment notifier (never forces a reload)

@@ -184,7 +184,7 @@ export class OnlineHudController {
     if (dom.leaderboardHud) {
       if (gameLoop?.activeMode === "online" && stats.status === "connected") {
         dom.leaderboardHud.classList.remove("hidden");
-      } else {
+      } else if (gameLoop?.activeMode !== "local") {
         dom.leaderboardHud.classList.add("hidden");
         if (dom.leaderboardBody) {
           dom.leaderboardBody.innerHTML = "";
@@ -296,6 +296,28 @@ export class OnlineHudController {
     }
   }
 
+  public static clearLeaderboardUI(
+    dom: OnlineSessionDOMElements,
+    hide: boolean = false
+  ): void {
+    if (hide && dom.leaderboardHud) {
+      dom.leaderboardHud.classList.add("hidden");
+    }
+    if (dom.leaderboardBody) {
+      dom.leaderboardBody.innerHTML = "";
+      (dom.leaderboardBody as any)._lastSig = "";
+    }
+  }
+
+  public static updateLocalLeaderboardUI(
+    dom: OnlineSessionDOMElements,
+    entries: LeaderboardEntry[]
+  ): void {
+    if (!dom.leaderboardHud || !dom.leaderboardBody) return;
+    dom.leaderboardHud.classList.remove("hidden");
+    OnlineHudController.renderLeaderboardEntries(dom, entries, () => false, "local");
+  }
+
   public static updateLeaderboardUI(
     dom: OnlineSessionDOMElements,
     client: OnlineRoomClient,
@@ -304,16 +326,32 @@ export class OnlineHudController {
   ): void {
     if (!dom.leaderboardHud || !dom.leaderboardBody) return;
     if (!gameLoop || gameLoop.activeMode !== "online" || client.status !== "connected") {
-      dom.leaderboardHud.classList.add("hidden");
+      if (gameLoop?.activeMode !== "local") {
+        dom.leaderboardHud.classList.add("hidden");
+      }
       return;
     }
 
     dom.leaderboardHud.classList.remove("hidden");
-    const top10 = (entries ?? []).slice(0, 10);
+    const isMe = (entry: LeaderboardEntry) =>
+      entry.id === client.clientId ||
+      (client.clientId !== null && entry.id.startsWith(`${client.clientId}:`));
+    OnlineHudController.renderLeaderboardEntries(dom, entries ?? [], isMe, client.clientId || "");
+  }
+
+  public static renderLeaderboardEntries(
+    dom: OnlineSessionDOMElements,
+    entries: LeaderboardEntry[],
+    isMeFn: (entry: LeaderboardEntry) => boolean,
+    sigSuffix: string = ""
+  ): void {
+    if (!dom.leaderboardBody) return;
+
+    const top10 = entries.slice(0, 10);
     const sig =
       top10.map((e) => `${e.rank}:${e.id}:${e.name}:${e.color}:${e.kills}`).join("|") +
       "|" +
-      (client.clientId || "");
+      sigSuffix;
     if ((dom.leaderboardBody as any)._lastSig === sig) {
       return;
     }
@@ -321,11 +359,8 @@ export class OnlineHudController {
     dom.leaderboardBody.innerHTML = "";
 
     for (const entry of top10) {
-      const isMe =
-        entry.id === client.clientId ||
-        (client.clientId !== null && entry.id.startsWith(`${client.clientId}:`));
       const tr = document.createElement("tr");
-      if (isMe) tr.classList.add("lb-row-me");
+      if (isMeFn(entry)) tr.classList.add("lb-row-me");
       if (entry.rank <= 3) tr.classList.add(`lb-rank-${entry.rank}`);
 
       const tdRank = document.createElement("td");

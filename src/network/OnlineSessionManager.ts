@@ -357,7 +357,7 @@ export class OnlineSessionManager {
       }
     }
     this.client.disconnect();
-    if (this.dom.leaderboardHud) {
+    if (this.dom.leaderboardHud && this.gameLoop?.activeMode !== "local") {
       this.dom.leaderboardHud.classList.add("hidden");
     }
     if (this.dom.leaderboardBody) {

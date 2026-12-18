@@ -1475,6 +1475,15 @@ export class Character extends GameObject {
     // Active local players stay hidden/disabled on death until they select their next character in the modal.
     const isLocalControlled = !isDummyChar && this.controllerType === "local";
     if (isLocalControlled) {
+      if (!(this as any)._isInOnlineMode && typeof window !== "undefined") {
+        const killerId = this.healthModule?.lethalAttackerId ?? null;
+        window.dispatchEvent(
+          new CustomEvent("local-character-death", {
+            detail: { victim: this, killerId },
+          })
+        );
+        this.healthModule?.clearAttackerState();
+      }
       this.isDying = true;
       (this as any).isAwaitingCharacterSelect = true;
       (this as any).isAwaitingRespawn = true;
