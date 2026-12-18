@@ -1,6 +1,6 @@
 {
-  "version": 275,
-  "lastSaved": "2026-12-18T12:18:35.763Z",
+  "version": 277,
+  "lastSaved": "2026-12-18T12:23:11.018Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -21323,15 +21323,6 @@
               "customExponent": 0.67
             },
             {
-              "propertyKey": "vomit.energyPerGlob",
-              "key": "vomit.energyPerGlob",
-              "enabled": true,
-              "curveMode": "cross_section",
-              "curve": "cross_section",
-              "rateMultiplier": 1,
-              "customExponent": 0.67
-            },
-            {
               "propertyKey": "consume.speedMult",
               "key": "consume.speedMult",
               "enabled": true,
@@ -21357,6 +21348,24 @@
               "curve": "cross_section",
               "rateMultiplier": 1,
               "customExponent": 0.67
+            },
+            {
+              "propertyKey": "grapple.grappleReach",
+              "key": "grapple.grappleReach",
+              "enabled": true,
+              "curveMode": "cbrt",
+              "curve": "cbrt",
+              "customExponent": 1,
+              "rateMultiplier": 1
+            },
+            {
+              "propertyKey": "grapple.maxPower",
+              "key": "grapple.maxPower",
+              "enabled": true,
+              "curveMode": "cross_section",
+              "curve": "cross_section",
+              "customExponent": 1,
+              "rateMultiplier": 1
             }
           ]
         },
