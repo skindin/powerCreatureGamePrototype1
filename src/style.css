@@ -6562,6 +6562,7 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
 }
 
 .char-select-viewport-overlay[data-density="split"] .cs-inner {
+  max-width: 560px;
   gap: 8px;
 }
 
@@ -6622,6 +6623,7 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
 }
 
 .char-select-viewport-overlay[data-density="compact"] .cs-inner {
+  max-width: 420px;
   gap: 5px;
 }
 
