@@ -87,10 +87,15 @@ async function bootstrap(): Promise<void> {
     arena.gravity = worldConfig.globalPhysics.gravity ?? 30.0;
     GameObject.globalWorldCollisionDamageScale = worldConfig.globalPhysics.collisionDamageScale ?? 0.1;
   }
-  canvas.width = 1000;
-  canvas.height = 700;
+  const baseCanvasW = 1000;
+  const baseCanvasH = 700;
+  canvas.width = baseCanvasW;
+  canvas.height = baseCanvasH;
 
-  // Size the canvas CSS dimensions to exactly fit the visible wrapper at 20:14 ratio.
+  let getSplitScreenLayoutMode: () => "single" | "split2" | "quad" = () => "single";
+
+  // Size the canvas CSS dimensions to fit the visible wrapper (widening dynamically in split-screen
+  // while Renderer keeps each split pane at a fixed world-unit width).
   // Syncs --app-vw / --app-vh from visualViewport so mobile browser toolbars and bottom
   // gesture bars never push the bottom of the arena or HUD off-screen.
   const fitCanvas = () => {
@@ -114,6 +119,23 @@ async function bootstrap(): Promise<void> {
     const maxVisibleH = visibleH > 0 ? Math.max(70, visibleH - Math.max(0, rect.top) - padY) : Infinity;
     const availW = Math.max(100, Math.min(wrapper.clientWidth - padX, maxVisibleW));
     const availH = Math.max(70, Math.min(wrapper.clientHeight - padY, maxVisibleH));
+
+    const splitMode = getSplitScreenLayoutMode();
+    let targetCanvasW = baseCanvasW;
+    if (splitMode !== "single") {
+      const maxSplitW = splitMode === "quad" ? 1600 : 2000;
+      const targetAspect = availW / Math.max(1, availH);
+      targetCanvasW = Math.round(Math.max(baseCanvasW, Math.min(maxSplitW, baseCanvasH * targetAspect)) / 2) * 2;
+    }
+    if (canvas.width !== targetCanvasW) {
+      canvas.width = targetCanvasW;
+    }
+    if (canvas.height !== baseCanvasH) {
+      canvas.height = baseCanvasH;
+    }
+    canvas.style.setProperty("--canvas-aspect-ratio", `${canvas.width} / ${canvas.height}`);
+    canvas.classList.toggle("split-screen-wide", splitMode !== "single");
+
     const scale = Math.max(0.1, Math.min(availW / canvas.width, availH / canvas.height));
     canvas.style.width = `${Math.floor(canvas.width * scale)}px`;
     canvas.style.height = `${Math.floor(canvas.height * scale)}px`;
@@ -491,6 +513,11 @@ async function bootstrap(): Promise<void> {
 
   // 6d. Initialize Energy & Power Bus Screen HUD (Phase 11.18)
   registerViewportLayoutGameLoop(gameLoop);
+  getSplitScreenLayoutMode = () => {
+    if (!gameLoop.isSplitScreen) return "single";
+    return gameLoop.playerManager.players.size >= 3 ? "quad" : "split2";
+  };
+  fitCanvas();
   const energyHud = new EnergyHud(gameLoop, devPanel);
   gameLoop.energyHud = energyHud;
   (window as any).energyHud = energyHud;
@@ -574,6 +601,7 @@ async function bootstrap(): Promise<void> {
   autoSelectMostRecentPlayerIfUnpinned();
   gameLoop.onPlayersChanged = () => {
     originalOnPlayersChanged?.();
+    fitCanvas();
     updateJoinBanner();
     const didSelectEntity = autoSelectMostRecentPlayerIfUnpinned();
     if (!didSelectEntity) {
@@ -1101,6 +1129,7 @@ async function bootstrap(): Promise<void> {
       onlineSession.connect();
     }
     onlineSession.refreshHud();
+    fitCanvas();
   };
 
   tabModeLocal?.addEventListener("click", () => setGameMode("local"));

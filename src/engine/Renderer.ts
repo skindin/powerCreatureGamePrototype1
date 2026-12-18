@@ -110,6 +110,16 @@ export class Renderer {
   } | null;
 
 
+  public static readonly SPLIT_2P_VIEW_UNITS_W = 15;
+  public static readonly SPLIT_QUAD_VIEW_UNITS_W = 18;
+
+  public static computeSplitScreenPpu(vpW: number, isQuadrant: boolean): number {
+    const targetUnitsW = isQuadrant
+      ? Renderer.SPLIT_QUAD_VIEW_UNITS_W
+      : Renderer.SPLIT_2P_VIEW_UNITS_W;
+    return Math.max(12, vpW / targetUnitsW);
+  }
+
   constructor(ctx: CanvasRenderingContext2D) {
     this.ctx = ctx;
     this.trajectoryRenderer = new TrajectoryRenderer(ctx);
@@ -494,7 +504,7 @@ export class Renderer {
       // --- 2 Players: Left and Right Halves ---
       const vpW = canvasW / 2;
       const vpH = canvasH;
-      const ppu = 44; // Pixels per unit for 2-player split
+      const ppu = Renderer.computeSplitScreenPpu(vpW, false);
 
       for (let i = 0; i < 2; i++) {
         const pv = playerViews[i];
@@ -575,7 +585,7 @@ export class Renderer {
       // --- 3–4 Players: 4 Quadrants (2x2 Grid) ---
       const vpW = canvasW / 2;
       const vpH = canvasH / 2;
-      const ppu = 38; // Pixels per unit for quadrant view
+      const ppu = Renderer.computeSplitScreenPpu(vpW, true);
 
       const quadOffsets = [
         { x: 0, y: 0 },         // Q0: Top-Left (P1)

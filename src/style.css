@@ -3146,7 +3146,7 @@ html.fullscreen-active #game-canvas,
 body.fullscreen-active #game-canvas {
   max-height: 100% !important;
   max-width: 100% !important;
-  aspect-ratio: 20 / 14 !important;
+  aspect-ratio: var(--canvas-aspect-ratio, 20 / 14) !important;
   object-fit: contain !important;
   border-radius: 0 !important;
   box-shadow: none !important;
@@ -3245,7 +3245,7 @@ body.fullscreen-active #game-canvas {
   #game-canvas {
     max-height: 100% !important;
     max-width: 100% !important;
-    aspect-ratio: 20 / 14 !important;
+    aspect-ratio: var(--canvas-aspect-ratio, 20 / 14) !important;
     object-fit: contain !important;
     border-radius: 0 !important;
     box-shadow: none !important;

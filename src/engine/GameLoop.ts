@@ -365,7 +365,7 @@ export class GameLoop {
       const isQuadrant = activeEntries.length >= 3;
       const vpW = this.inputManager.canvas.width / 2;
       const vpH = isQuadrant ? this.inputManager.canvas.height / 2 : this.inputManager.canvas.height;
-      const ppu = isQuadrant ? 38 : 44;
+      const ppu = Renderer.computeSplitScreenPpu(vpW, isQuadrant);
 
       const quadOffsets = [
         { x: 0, y: 0 },
