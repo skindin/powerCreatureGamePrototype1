@@ -248,8 +248,8 @@ export class GrappleCapability {
       shoveAngle,
       arena,
       {
-        entities: arena.entities as GameObject[] | undefined,
-        ignoreEntities: [character, target],
+        entities: arena.entities ? [...(arena.entities as GameObject[]), character] : [character],
+        ignoreEntities: [target],
         restitution: target.bounceModule?.enabled ? target.bounceModule.getBounceMod(target.properties) : 0.15,
         verticalBounce: target.bounceModule?.enabled ? target.bounceModule.verticalBounce : false,
         groundDecel: decel,

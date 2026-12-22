@@ -478,17 +478,20 @@ export class TrajectoryRenderer {
         const lx = traj.landPoint.x * ppu;
         const ly = (traj.landPoint.y - (traj.landPoint.z ?? 0) * hoverScale) * ppu;
         const hitType = (traj as any).powerThrowHitType as string | undefined;
+        const isSelfHit = Boolean(hitType === "entity" && character && traj.targetObject === character);
         const rPx = Math.max(5, (traj.colliderRadius ?? 0.25) * ppu * 0.85);
         ctx.save();
-        ctx.strokeStyle = hitType === "entity" ? "#facc15" : opPowerColor;
-        ctx.fillStyle = hitType === "entity" ? "rgba(250, 204, 21, 0.25)" : "rgba(249, 115, 22, 0.2)";
+        ctx.strokeStyle = isSelfHit ? "#ef4444" : (hitType === "entity" ? "#facc15" : opPowerColor);
+        ctx.fillStyle = isSelfHit
+          ? "rgba(239, 68, 68, 0.28)"
+          : (hitType === "entity" ? "rgba(250, 204, 21, 0.25)" : "rgba(249, 115, 22, 0.2)");
         ctx.lineWidth = 2.2;
         ctx.beginPath();
         ctx.arc(lx, ly, rPx, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
-        if (hitType === "wall" || hitType === "boundary") {
+        if (hitType === "wall" || hitType === "boundary" || isSelfHit) {
           const xr = Math.min(7, rPx * 0.55);
           ctx.beginPath();
           ctx.moveTo(lx - xr, ly - xr);

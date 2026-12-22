@@ -1188,12 +1188,15 @@ export class BallisticTrajectorySolver {
         const sumRSq = sumR * sumR;
         const ocX = prevX - ent.position.x;
         const ocY = prevY - ent.position.y;
+        const ocDistSq = ocX * ocX + ocY * ocY;
         let eFrac: number | null = null;
-        if (ocX * ocX + ocY * ocY <= sumRSq) {
-          eFrac = 0;
+        if (ocDistSq <= sumRSq) {
+          if (ocDistSq <= 1e-8 || ocX * segDx + ocY * segDy < -1e-6) {
+            eFrac = 0;
+          }
         } else if (segLenSq > 1e-10) {
           const bHalf = ocX * segDx + ocY * segDy;
-          const cVal = ocX * ocX + ocY * ocY - sumRSq;
+          const cVal = ocDistSq - sumRSq;
           const disc = bHalf * bHalf - segLenSq * cVal;
           if (disc >= 0) {
             const cand = (-bHalf - Math.sqrt(disc)) / segLenSq;
