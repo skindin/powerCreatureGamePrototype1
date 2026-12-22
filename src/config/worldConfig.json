@@ -21380,7 +21380,7 @@
           "maxBallRadius": 0.4,
           "maxLaunchEnergy": 2000,
           "launchConsumesEnergy": true,
-          "minRemainingEnergyFloor": 500,
+          "minRemainingEnergyFloor": 0,
           "launchSpeed": 11,
           "launchVerticalSpeed": 4.5,
           "cooldownSeconds": 0.35,

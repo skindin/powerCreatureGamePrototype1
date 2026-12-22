@@ -49,7 +49,7 @@ export class VomitModule {
   /** Whether launching the barf ball consumes metabolic burst energy from stamina/pool (default: true). */
   public launchConsumesEnergy: boolean;
 
-  /** Minimum remaining energy floor (Joules) below which the character cannot vomit (default: 500 J). */
+  /** Minimum remaining energy floor (Joules) below which the character cannot vomit (default: 0 J). */
   public minRemainingEnergyFloorProp: DynamicProperty;
 
   /** Fallback / baseline horizontal launch speed (u/s) when energy budget is unlimited (default: 11.0 u/s). */
@@ -90,7 +90,7 @@ export class VomitModule {
     this.maxBallRadiusProp = new DynamicProperty(config?.maxBallRadius ?? 0.55);
     this.maxLaunchEnergyProp = new DynamicProperty(config?.maxLaunchEnergy ?? 2000);
     this.launchConsumesEnergy = config?.launchConsumesEnergy ?? true;
-    this.minRemainingEnergyFloorProp = new DynamicProperty(config?.minRemainingEnergyFloor ?? 500);
+    this.minRemainingEnergyFloorProp = new DynamicProperty(config?.minRemainingEnergyFloor ?? 0);
     this.launchSpeedProp = new DynamicProperty(config?.launchSpeed ?? 11.0);
     this.launchVerticalSpeedProp = new DynamicProperty(config?.launchVerticalSpeed ?? 4.5);
     this.cooldownSecondsProp = new DynamicProperty(config?.cooldownSeconds ?? 0.35);

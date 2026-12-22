@@ -752,7 +752,7 @@ export class PrefabManager {
       vomitModule: {
         enabled: true,
         energyPerGlob: 2200,
-        minRemainingEnergyFloor: 500,
+        minRemainingEnergyFloor: 0,
         launchSpeed: 15,
         launchVerticalSpeed: 5.0,
         cooldownSeconds: 0.3,

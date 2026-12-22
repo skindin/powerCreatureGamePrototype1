@@ -239,10 +239,10 @@ export class VomitCapability {
 
     // Case 1: Empty-handed -> create a new barf ball directly in the character's mouth
     if (!char.heldObject && !char.grappledTarget) {
-      if (!pool.infiniteEnergy && availableEnergy < 50) {
+      if (!pool.infiniteEnergy && availableEnergy <= 0.01) {
         pool.notifyInsufficientEnergy({
           abilityId: "vomit",
-          demandedAmount: 50,
+          demandedAmount: 1,
           isBurst: false,
           unit: "W/s",
           registry: char.properties,
@@ -253,10 +253,11 @@ export class VomitCapability {
       const initialEnergy = pool.infiniteEnergy
         ? Math.min(maxBallCap, Math.max(80, stepJoules))
         : Math.min(maxBallCap, availableEnergy, Math.max(80, stepJoules));
-      if (initialEnergy <= 0.1) return null;
+      if (initialEnergy <= 0.001) return null;
 
       if (!pool.infiniteEnergy) {
-        pool.currentEnergyProp.set(Math.max(0, curEnergy - initialEnergy), char.properties);
+        const remainingAfter = Math.max(0, curEnergy - initialEnergy);
+        pool.currentEnergyProp.set(remainingAfter < 0.01 && minFloor <= 0 ? 0 : remainingAfter, char.properties);
       }
       pool.recordContinuousConsumption("vomit", initialEnergy / Math.max(dt, 1 / 120));
 
@@ -341,7 +342,7 @@ export class VomitCapability {
       return glob;
     }
 
-    if (!pool.infiniteEnergy && availableEnergy <= 0.01) {
+    if (!pool.infiniteEnergy && availableEnergy <= 0.0001) {
       pool.notifyInsufficientEnergy({
         abilityId: "vomit",
         demandedAmount: effectiveRate,
@@ -352,11 +353,15 @@ export class VomitCapability {
       return glob;
     }
 
-    const depositJ = Math.min(headroom, stepJoules, availableEnergy);
-    if (depositJ <= 0.001) return glob;
+    let depositJ = Math.min(headroom, stepJoules, availableEnergy);
+    if (!pool.infiniteEnergy && availableEnergy - depositJ < 0.01 && availableEnergy <= headroom) {
+      depositJ = availableEnergy;
+    }
+    if (depositJ <= 0.0001) return glob;
 
     if (!pool.infiniteEnergy) {
-      pool.currentEnergyProp.set(Math.max(0, curEnergy - depositJ), char.properties);
+      const remainingAfter = Math.max(0, curEnergy - depositJ);
+      pool.currentEnergyProp.set(remainingAfter < 0.001 ? 0 : remainingAfter, char.properties);
     }
     pool.recordContinuousConsumption("vomit", depositJ / Math.max(dt, 1 / 120));
 
@@ -427,10 +432,10 @@ export class VomitCapability {
     const availableEnergy = pool.infiniteEnergy ? Infinity : Math.max(0, curEnergy - minFloor);
     const maxBallCap = mod.getMaxBallEnergy(char.properties);
 
-    if (!pool.infiniteEnergy && availableEnergy < 50) {
+    if (!pool.infiniteEnergy && availableEnergy <= 0.01) {
       pool.notifyInsufficientEnergy({
         abilityId: "vomit",
-        demandedAmount: 50,
+        demandedAmount: 1,
         isBurst: false,
         unit: "W/s",
         registry: char.properties,
@@ -440,10 +445,11 @@ export class VomitCapability {
 
     const clampedInitial = Math.max(80, Math.min(maxBallCap, Number.isFinite(requestedInitialEnergy) ? requestedInitialEnergy : 80));
     const initialEnergy = pool.infiniteEnergy ? clampedInitial : Math.min(clampedInitial, availableEnergy);
-    if (initialEnergy <= 0.1) return null;
+    if (initialEnergy <= 0.001) return null;
 
     if (!pool.infiniteEnergy) {
-      pool.currentEnergyProp.set(Math.max(0, curEnergy - initialEnergy), char.properties);
+      const remainingAfter = Math.max(0, curEnergy - initialEnergy);
+      pool.currentEnergyProp.set(remainingAfter < 0.01 && minFloor <= 0 ? 0 : remainingAfter, char.properties);
     }
     pool.recordContinuousConsumption("vomit", initialEnergy / (1 / 60));
 
@@ -530,7 +536,7 @@ export class VomitCapability {
     const baseBallEnergy = mod.getEnergyPerGlob(char.properties);
     const maxBallCap = Math.max(baseBallEnergy, mod.getMaxBallEnergy(char.properties));
 
-    if (!pool.infiniteEnergy && availableEnergy < 50) {
+    if (!pool.infiniteEnergy && availableEnergy <= 0.01) {
       return {
         availableEnergy,
         reservedLaunchEnergy: 0,
@@ -542,7 +548,7 @@ export class VomitCapability {
     // Reserve launch/throw force energy FIRST (leaving at least minViableBallEnergy to form a glob)
     const maxLaunchCap = mod.getMaxLaunchEnergy(char.properties);
     const curStamina = pool.getCurrentStamina(char.properties);
-    const minViableBallEnergy = pool.infiniteEnergy ? 50 : Math.min(50, availableEnergy);
+    const minViableBallEnergy = pool.infiniteEnergy ? 50 : Math.min(1, availableEnergy);
     const maxPoolForLaunch = pool.infiniteEnergy ? maxLaunchCap : Math.max(0, availableEnergy - minViableBallEnergy);
     const reservedLaunchEnergy = !mod.launchConsumesEnergy
       ? maxLaunchCap
@@ -595,9 +601,9 @@ export class VomitCapability {
       : minBallEnergy;
 
     const expelledEnergy = pool.infiniteEnergy
-      ? Math.max(50, Math.min(requestedEnergy, maxBallEnergyBudget))
-      : (maxBallEnergyBudget >= 50
-        ? Math.max(50, Math.min(requestedEnergy, maxBallEnergyBudget))
+      ? Math.max(0.1, Math.min(requestedEnergy, maxBallEnergyBudget))
+      : (maxBallEnergyBudget > 0.01
+        ? Math.max(0.01, Math.min(requestedEnergy, maxBallEnergyBudget))
         : 0);
 
     const { globRadius, globMass } = this.computeGlobPhysicalSize(char, expelledEnergy);
@@ -626,7 +632,7 @@ export class VomitCapability {
       return null;
     }
     const stats = this.computeProspectiveGlobStats(char);
-    if (!stats || (!char.energyPool?.infiniteEnergy && stats.availableEnergy < 50)) return null;
+    if (!stats || (!char.energyPool?.infiniteEnergy && stats.availableEnergy <= 0.01)) return null;
 
     let launchMetabolicJ = 0;
     const lv = char.activeTrajectory.launchVel;
@@ -677,7 +683,7 @@ export class VomitCapability {
     }
 
     const stats = this.computeProspectiveGlobStats(char);
-    if (!stats || (!char.energyPool?.infiniteEnergy && (stats.availableEnergy < 50 || stats.expelledEnergy < 50))) {
+    if (!stats || (!char.energyPool?.infiniteEnergy && (stats.availableEnergy <= 0.01 || stats.expelledEnergy <= 0.01))) {
       char.activeTrajectory = null;
       (char as any).vomitPreviewGlobPos = null;
       (char as any).vomitPreviewGlobRadius = 0;
@@ -770,19 +776,19 @@ export class VomitCapability {
     const solveAutoWallClear = () =>
       useShortestFastestArc
         ? BallisticTrajectorySolver.findFlattestWallClearForParams(
-            { ...baseParams, hasUserSetArcRatio: false },
-            targetPos.x,
-            targetPos.y,
-            arena,
-            arena.visualAltitudeScale
-          )
+          { ...baseParams, hasUserSetArcRatio: false },
+          targetPos.x,
+          targetPos.y,
+          arena,
+          arena.visualAltitudeScale
+        )
         : BallisticTrajectorySolver.findLowestEnergyWallClearForParams(
-            { ...baseParams, hasUserSetArcRatio: false },
-            targetPos.x,
-            targetPos.y,
-            arena,
-            arena.visualAltitudeScale
-          );
+          { ...baseParams, hasUserSetArcRatio: false },
+          targetPos.x,
+          targetPos.y,
+          arena,
+          arena.visualAltitudeScale
+        );
 
     if (useShortestFastestArc) {
       // Shortest / hardest unobstructed arc affordable with current barf mass & remaining launch energy
@@ -813,12 +819,12 @@ export class VomitCapability {
 
       char.activeTrajectory = chargeProgress > 0.001
         ? BallisticTrajectorySolver.calculateTrajectoryFromParams(
-            { ...baseParams, hasUserSetArcRatio: true, savedArcRatio: chargedRatio },
-            aimTargetPos.x,
-            aimTargetPos.y,
-            arena,
-            arena.visualAltitudeScale
-          )
+          { ...baseParams, hasUserSetArcRatio: true, savedArcRatio: chargedRatio },
+          aimTargetPos.x,
+          aimTargetPos.y,
+          arena,
+          arena.visualAltitudeScale
+        )
         : clearRes.trajectory;
 
       if (char.activeTrajectory) {
@@ -848,12 +854,12 @@ export class VomitCapability {
 
       char.activeTrajectory = f > 0.001
         ? BallisticTrajectorySolver.calculateTrajectoryFromParams(
-            { ...baseParams, hasUserSetArcRatio: true, savedArcRatio: pulledRatio },
-            aimTargetPos.x,
-            aimTargetPos.y,
-            arena,
-            arena.visualAltitudeScale
-          )
+          { ...baseParams, hasUserSetArcRatio: true, savedArcRatio: pulledRatio },
+          aimTargetPos.x,
+          aimTargetPos.y,
+          arena,
+          arena.visualAltitudeScale
+        )
         : clearRes.trajectory;
 
       if (char.activeTrajectory) {
@@ -940,7 +946,7 @@ export class VomitCapability {
     const availableEnergy = curEnergy - minFloor;
     const requestedEnergy = mod.getEnergyPerGlob(char.properties);
 
-    if (!pool.infiniteEnergy && availableEnergy < 50) {
+    if (!pool.infiniteEnergy && availableEnergy <= 0.01) {
       clearVomitSizeChargeState();
       pool.notifyInsufficientEnergy({
         abilityId: "vomit",
@@ -962,7 +968,8 @@ export class VomitCapability {
     clearVomitSizeChargeState();
 
     // 1. Deduct stored food energy directly from EnergyPool
-    const newEnergy = Math.max(0, curEnergy - expelledEnergy);
+    const rawNewEnergy = Math.max(0, curEnergy - expelledEnergy);
+    const newEnergy = rawNewEnergy < 0.01 && minFloor <= 0 ? 0 : rawNewEnergy;
     pool.currentEnergyProp.set(newEnergy, char.properties);
 
     // Register visual burst modifier on EnergyPool HUD
@@ -1060,19 +1067,19 @@ export class VomitCapability {
       };
       const solved = useShortestFastest
         ? BallisticTrajectorySolver.findFlattestWallClearForParams(
-            solveParams,
-            char.aimTarget.x,
-            char.aimTarget.y,
-            arena,
-            arena.visualAltitudeScale
-          )
+          solveParams,
+          char.aimTarget.x,
+          char.aimTarget.y,
+          arena,
+          arena.visualAltitudeScale
+        )
         : BallisticTrajectorySolver.findLowestEnergyWallClearForParams(
-            solveParams,
-            char.aimTarget.x,
-            char.aimTarget.y,
-            arena,
-            arena.visualAltitudeScale
-          );
+          solveParams,
+          char.aimTarget.x,
+          char.aimTarget.y,
+          arena,
+          arena.visualAltitudeScale
+        );
       if (solved.trajectory?.launchVel) {
         vx = solved.trajectory.launchVel.vx;
         vy = solved.trajectory.launchVel.vy;
@@ -1113,7 +1120,7 @@ export class VomitCapability {
       vz,
       globMass,
       globRadius,
-      totalEnergyCap: expelledEnergy,
+      totalEnergyCap: Math.max(0.01, expelledEnergy),
       initialEnergy: expelledEnergy,
       maxRadiusAtCap: globRadius,
       maxMassAtCap: globMass,
