@@ -430,6 +430,11 @@ export interface RollMovementControlBlock extends ControlBlockBase {
   reverseKey?: string | null;
   strafeLeftKey?: string | null;
   strafeRightKey?: string | null;
+  enableAnalogTriggerHighAccel?: boolean; // In stickDirectionDriveButton mode: pull analog trigger past threshold for high accel (sprint)
+  triggerHighAccelThreshold?: number; // Threshold [0.15..0.95] above which analog trigger uses high accel (default 0.5)
+  accelerateInCurrentDirectionWhenStickIdle?: boolean; // In stickDirectionDriveButton mode: pulling trigger with neutral stick follows current velocity (including after wall bounces)
+  accelerateInMotionTrigger?: BlockInputSlot; // Key/button (default KeyR on keyboard) that accelerates in current movement direction
+  doubleTapAccelerateInMotionToSprint?: boolean; // Double-press & hold accelerateInMotionTrigger to use high acceleration in current direction
   cursorSteerTrigger?: BlockInputSlot;
   cursorSteerMode?: "whenHoldingButton" | "toggleButton" | "cursorWhenIdle" | "whenAiming" | "never";
   rawDirectionWhileWalking?: boolean;
@@ -877,6 +882,7 @@ export function collectActiveBlockSlots(block: ControlBlock): Array<{ slotName: 
   const rollSlots = [
     ...(isDriveMode ? ["forwardTrigger"] : []),
     ...(hasSteerButton ? ["cursorSteerTrigger"] : []),
+    "accelerateInMotionTrigger",
     "sprint",
     "brake",
   ];

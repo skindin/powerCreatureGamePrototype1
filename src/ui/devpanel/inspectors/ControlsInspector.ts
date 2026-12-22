@@ -282,6 +282,12 @@ export class ControlsInspector {
           if (!blk.sprint) {
             blk.sprint = { code: null, mode: "hold", requireCleanPress: false };
           }
+          if (blk.accelerateInMotionTrigger === undefined) {
+            blk.accelerateInMotionTrigger = { code: "KeyR", requireCleanPress: false };
+          }
+          if (blk.doubleTapAccelerateInMotionToSprint === undefined) {
+            blk.doubleTapAccelerateInMotionToSprint = true;
+          }
           if (!blk.brake) {
             blk.brake = { code: "Space", requireCleanPress: false };
           }
@@ -342,6 +348,15 @@ export class ControlsInspector {
           }
           if (blk.forwardTrigger === undefined) {
             blk.forwardTrigger = { code: "GamepadRT", requireCleanPress: false };
+          }
+          if (blk.enableAnalogTriggerHighAccel === undefined) {
+            blk.enableAnalogTriggerHighAccel = true;
+          }
+          if (blk.triggerHighAccelThreshold === undefined) {
+            blk.triggerHighAccelThreshold = 0.5;
+          }
+          if (blk.accelerateInCurrentDirectionWhenStickIdle === undefined) {
+            blk.accelerateInCurrentDirectionWhenStickIdle = true;
           }
           if (!blk.sprint) {
             blk.sprint = { code: "GamepadLS", mode: "hold", requireCleanPress: false };
@@ -2346,7 +2361,16 @@ export class ControlsInspector {
         b.moveKeys = b.moveKeys || (isGp
           ? { upKey: "GamepadDpadUp", downKey: "GamepadDpadDown", leftKey: "GamepadDpadLeft", rightKey: "GamepadDpadRight", requireCleanPress: false }
           : { upKey: "KeyW", downKey: "KeyS", leftKey: "KeyA", rightKey: "KeyD", requireCleanPress: false });
-        b.forwardTrigger = b.forwardTrigger || { code: isGp ? "GamepadRT" : "MouseRight", requireCleanPress: false };
+        b.forwardTrigger = b.forwardTrigger || { code: isGp ? "GamepadLT" : "MouseRight", requireCleanPress: false };
+        b.enableAnalogTriggerHighAccel = b.enableAnalogTriggerHighAccel !== false;
+        b.triggerHighAccelThreshold = Number.isFinite(b.triggerHighAccelThreshold)
+          ? Math.max(0.15, Math.min(0.95, Number(b.triggerHighAccelThreshold)))
+          : 0.5;
+        b.accelerateInCurrentDirectionWhenStickIdle = b.accelerateInCurrentDirectionWhenStickIdle !== false;
+        b.accelerateInMotionTrigger = b.accelerateInMotionTrigger !== undefined
+          ? b.accelerateInMotionTrigger
+          : { code: isGp ? null : "KeyR", requireCleanPress: false };
+        b.doubleTapAccelerateInMotionToSprint = b.doubleTapAccelerateInMotionToSprint !== false;
         b.reverseKey = b.reverseKey !== undefined ? b.reverseKey : "KeyS";
         b.strafeLeftKey = b.strafeLeftKey !== undefined ? b.strafeLeftKey : "KeyA";
         b.strafeRightKey = b.strafeRightKey !== undefined ? b.strafeRightKey : "KeyD";
@@ -2379,7 +2403,7 @@ export class ControlsInspector {
               <select class="block-loco-mode dev-select" data-block-id="${b.id}" style="font-size: 0.72rem; padding: 3px 8px; background: #0f172a; color: #fff; border: 1px solid rgba(56,189,248,0.4); border-radius: 4px;">
                 <option value="analogStick" ${b.mode === "analogStick" ? "selected" : ""}>🕹️ Left Stick Direct Analog Roll (Full 360° spin)</option>
                 <option value="wasd" ${b.mode === "wasd" || !b.mode ? "selected" : ""}>🎮 Directional Buttons / Keys (WASD / D-Pad Buttons)</option>
-                <option value="stickDirectionDriveButton" ${b.mode === "stickDirectionDriveButton" ? "selected" : ""}>🕹️ Stick Direction + Drive Button (Hold Button to Roll Forward)</option>
+                <option value="stickDirectionDriveButton" ${b.mode === "stickDirectionDriveButton" ? "selected" : ""}>🕹️ Stick Aims Direction + Trigger / Button Accelerates (Stick doesn't accelerate)</option>
                 <option value="walkToMouse" ${b.mode === "walkToMouse" ? "selected" : ""}>🖱️ Roll to Cursor (Forward Drive Toward Cursor)</option>
                 <option value="inheritLocomotion" ${b.mode === "inheritLocomotion" ? "selected" : ""}>🚶 Inherit Walk & Sprint Movement Block</option>
               </select>
@@ -2398,12 +2422,28 @@ export class ControlsInspector {
             ` : b.mode === "stickDirectionDriveButton" ? `
               <div>
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px;">
-                  <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">🕹️ Left Stick Roll Heading Direction</span>
+                  <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">🕹️ Left Stick Aims Roll Direction (Does Not Accelerate)</span>
                   ${this.renderLegendToggle(b.id, "stickDirection", isVarVisibleInLegend(b, "stickDirection", true), true)}
                 </div>
-                ${this.renderInputSlot(b.id, "forwardTrigger", b.forwardTrigger, "Forward Roll Button / Trigger")}
-                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px;">
-                  Point left stick in desired roll heading; hold this button down to apply rolling torque forward.
+                ${this.renderInputSlot(b.id, "forwardTrigger", b.forwardTrigger, "Accelerate Trigger / Button (e.g. Left Trigger)")}
+                <div style="margin-top: 6px; display: flex; flex-direction: column; gap: 4px;">
+                  <label style="display: flex; align-items: center; gap: 5px; font-size: 0.64rem; color: #cbd5e1; cursor: pointer;">
+                    <input type="checkbox" class="block-roll-trigger-high-accel" data-block-id="${b.id}" ${b.enableAnalogTriggerHighAccel !== false ? "checked" : ""} />
+                    <span>Pull past threshold for High Acceleration / Sprint (uses energy if enabled)</span>
+                  </label>
+                  ${b.enableAnalogTriggerHighAccel !== false ? `
+                    <label style="display: flex; align-items: center; gap: 6px; font-size: 0.62rem; color: #94a3b8; padding-left: 18px;">
+                      <span>High Accel Threshold (% pull):</span>
+                      <input type="number" class="block-roll-trigger-threshold" data-block-id="${b.id}" value="${Math.round((b.triggerHighAccelThreshold ?? 0.5) * 100)}" min="15" max="95" step="5" style="width: 58px; font-size: 0.66rem; padding: 1px 4px; background: #0f172a; color: #fff; border: 1px solid rgba(148,163,184,0.3); border-radius: 3px;" />
+                    </label>
+                  ` : ""}
+                  <label style="display: flex; align-items: center; gap: 5px; font-size: 0.64rem; color: #cbd5e1; cursor: pointer;">
+                    <input type="checkbox" class="block-roll-idle-motion-dir" data-block-id="${b.id}" ${b.accelerateInCurrentDirectionWhenStickIdle !== false ? "checked" : ""} />
+                    <span>When stick is neutral, accelerate in current movement direction (follows wall bounces)</span>
+                  </label>
+                </div>
+                <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px; line-height: 1.3;">
+                  Stick aims without accelerating. Pull trigger up to ${Math.round((b.triggerHighAccelThreshold ?? 0.5) * 100)}% for base acceleration, or further for high acceleration. With stick neutral, adapts to live velocity (even after bouncing off a wall).
                 </div>
               </div>
             ` : b.mode === "walkToMouse" ? `
@@ -2452,6 +2492,17 @@ export class ControlsInspector {
                 </div>
               </div>
             `}
+
+            <div style="padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
+              ${this.renderInputSlot(b.id, "accelerateInMotionTrigger", b.accelerateInMotionTrigger, "🚀 Accelerate in Current Direction (KeyR)")}
+              <label style="display: flex; align-items: center; gap: 5px; font-size: 0.64rem; color: #cbd5e1; cursor: pointer; margin-top: 4px;">
+                <input type="checkbox" class="block-roll-double-tap-motion-accel" data-block-id="${b.id}" ${b.doubleTapAccelerateInMotionToSprint !== false ? "checked" : ""} />
+                <span>Double-press &amp; hold for High Acceleration in current direction</span>
+              </label>
+              <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px; line-height: 1.3;">
+                Works in addition to direction keys. Holding without a direction key accelerates along your live movement vector (adapting after wall bounces); double-pressing uses high acceleration.
+              </div>
+            </div>
 
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: start; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
               <div>
@@ -4329,37 +4380,37 @@ export class ControlsInspector {
     icon: string;
     types: readonly string[];
   }> = [
-    {
-      id: "movement",
-      label: "Movement",
-      icon: "🏃",
-      types: ["walkSprint", "locomotion", "rollMovement", "locomotionStance", "jump", "flight"],
-    },
-    {
-      id: "attack",
-      label: "Attack & Combat",
-      icon: "⚔️",
-      types: ["melee", "laser", "telepunch", "slam", "vomit"],
-    },
-    {
-      id: "interaction",
-      label: "Object Interaction",
-      icon: "✋",
-      types: ["itemInteraction", "grapple", "throw", "telekinesis"],
-    },
-    {
-      id: "aiming",
-      label: "Aiming & Cursor",
-      icon: "🎯",
-      types: ["cursor", "facing"],
-    },
-    {
-      id: "misc",
-      label: "Stages & Misc",
-      icon: "🧩",
-      types: ["stageScroller", "stanceAbilityGate"],
-    },
-  ];
+      {
+        id: "movement",
+        label: "Movement",
+        icon: "🏃",
+        types: ["walkSprint", "locomotion", "rollMovement", "locomotionStance", "jump", "flight"],
+      },
+      {
+        id: "attack",
+        label: "Attack & Combat",
+        icon: "⚔️",
+        types: ["melee", "laser", "telepunch", "slam", "vomit"],
+      },
+      {
+        id: "interaction",
+        label: "Object Interaction",
+        icon: "✋",
+        types: ["itemInteraction", "grapple", "throw", "telekinesis"],
+      },
+      {
+        id: "aiming",
+        label: "Aiming & Cursor",
+        icon: "🎯",
+        types: ["cursor", "facing"],
+      },
+      {
+        id: "misc",
+        label: "Stages & Misc",
+        icon: "🧩",
+        types: ["stageScroller", "stanceAbilityGate"],
+      },
+    ];
 
   private static getControlBlockCategoryMeta(type: string): {
     catIndex: number;
@@ -5331,7 +5382,10 @@ export class ControlsInspector {
               enabled: true,
               mode: "analogStick",
               moveKeys: { upKey: "GamepadDpadUp", downKey: "GamepadDpadDown", leftKey: "GamepadDpadLeft", rightKey: "GamepadDpadRight", requireCleanPress: false },
-              forwardTrigger: { code: "GamepadRT", requireCleanPress: false },
+              forwardTrigger: { code: "GamepadLT", requireCleanPress: false },
+              enableAnalogTriggerHighAccel: true,
+              triggerHighAccelThreshold: 0.5,
+              accelerateInCurrentDirectionWhenStickIdle: true,
               sprint: { code: "GamepadLS", mode: "hold", requireCleanPress: false },
               brake: { code: "GamepadLT", requireCleanPress: false },
               faceRollDirection: true,
@@ -5349,6 +5403,8 @@ export class ControlsInspector {
               sprint: { code: null, mode: "hold", requireCleanPress: false },
               doubleTapDirectionToSprint: true,
               doubleTapSprintWindowMs: 280,
+              accelerateInMotionTrigger: { code: "KeyR", requireCleanPress: false },
+              doubleTapAccelerateInMotionToSprint: true,
               brake: { code: "Space", requireCleanPress: false },
               faceRollDirection: true,
             });
@@ -6191,6 +6247,20 @@ export class ControlsInspector {
               block.stickCursorInFront = false;
               block.rawDirectionWhileWalking = false;
             }
+            if (block.type === "rollMovement" && block.mode === "stickDirectionDriveButton") {
+              const rb = block as RollMovementControlBlock;
+              if (this.activeTab === "gamepad") {
+                if (!rb.forwardTrigger?.code || rb.forwardTrigger.code === "GamepadRT") {
+                  rb.forwardTrigger = { code: "GamepadLT", requireCleanPress: false };
+                }
+                if (rb.brake?.code === "GamepadLT") {
+                  rb.brake = { code: "GamepadLS", requireCleanPress: false };
+                }
+              }
+              rb.enableAnalogTriggerHighAccel = rb.enableAnalogTriggerHighAccel ?? true;
+              rb.triggerHighAccelThreshold = rb.triggerHighAccelThreshold ?? 0.5;
+              rb.accelerateInCurrentDirectionWhenStickIdle = rb.accelerateInCurrentDirectionWhenStickIdle ?? true;
+            }
             ControlsInspector.syncLiveWorkingSchema();
             this.renderActiveView();
           }
@@ -6273,6 +6343,63 @@ export class ControlsInspector {
             const clamped = Math.max(100, Math.min(800, Number.isFinite(raw) ? Math.round(raw) : 280));
             block.doubleTapSprintWindowMs = clamped;
             (e.target as HTMLInputElement).value = String(clamped);
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      // Roll movement: analog trigger high acceleration toggle
+      root.querySelectorAll(".block-roll-trigger-high-accel").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as RollMovementControlBlock;
+          if (block) {
+            block.enableAnalogTriggerHighAccel = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Roll movement: analog trigger high acceleration threshold (%)
+      root.querySelectorAll(".block-roll-trigger-threshold").forEach((inp) => {
+        inp.addEventListener("change", (e) => {
+          const bId = (inp as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as RollMovementControlBlock;
+          if (block) {
+            const rawPct = Number((e.target as HTMLInputElement).value);
+            const clampedPct = Math.max(15, Math.min(95, Number.isFinite(rawPct) ? Math.round(rawPct) : 50));
+            block.triggerHighAccelThreshold = clampedPct / 100;
+            (e.target as HTMLInputElement).value = String(clampedPct);
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Roll movement: accelerate in current movement direction when stick is neutral
+      root.querySelectorAll(".block-roll-idle-motion-dir").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as RollMovementControlBlock;
+          if (block) {
+            block.accelerateInCurrentDirectionWhenStickIdle = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      // Roll movement: double-press accelerateInMotionTrigger for high acceleration
+      root.querySelectorAll(".block-roll-double-tap-motion-accel").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as RollMovementControlBlock;
+          if (block) {
+            block.doubleTapAccelerateInMotionToSprint = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

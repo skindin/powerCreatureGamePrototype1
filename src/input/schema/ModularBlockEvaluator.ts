@@ -631,6 +631,7 @@ export class ModularBlockEvaluator {
         intent.includes("flight.forward") ||
         intent.includes("roll.brake") ||
         intent.includes("roll.forward") ||
+        intent.includes("roll.accelerateInMotion") ||
         (intent.includes("sprint") && !intent.includes("Toggle"));
       if (tokens.isConsumed(slot.code) && !isModifierIntent) {
         if (!tokens.isClaimedBy(slot.code, blockId) || requireClean) {
@@ -2838,14 +2839,18 @@ export class ModularBlockEvaluator {
         reverseKey?: string | null;
         strafeLeftKey?: string | null;
         strafeRightKey?: string | null;
+        enableAnalogTriggerHighAccel?: boolean;
+        triggerHighAccelThreshold?: number;
+        accelerateInCurrentDirectionWhenStickIdle?: boolean;
       },
       intentPrefix: "flight" | "roll",
       shouldFaceDirection: boolean
-    ): { vx: number; vy: number } => {
+    ): { vx: number; vy: number; triggerHighAccel: boolean } => {
       const effectiveMode = blk.mode || (execCtx.gamepadStates ? "analogStick" : "wasd");
       const gpLeftStick = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(0, "LeftStick");
       let vx = 0;
       let vy = 0;
+      let triggerHighAccel = false;
 
       if (effectiveMode === "analogStick") {
         if (gpLeftStick && Math.hypot(gpLeftStick.x, gpLeftStick.y) > 0.08) {
@@ -2856,7 +2861,18 @@ export class ModularBlockEvaluator {
           }
         }
       } else if (effectiveMode === "stickDirectionDriveButton") {
-        const fwdActive = isSlotActive(blk.forwardTrigger, "hold", false, blk.id, `${intentPrefix}.forwardDrive`);
+        const isAnalogTrigger = blk.forwardTrigger?.code === "GamepadLT" || blk.forwardTrigger?.code === "GamepadRT";
+        const gatesOk = !blk.forwardTrigger?.gateButtons?.length || blk.forwardTrigger.gateButtons.every((g) => tokens.isDown(g));
+        const analogVal =
+          isAnalogTrigger &&
+          isSlotStageSatisfied(blk.forwardTrigger) &&
+          !isSlotStageLocked(blk.forwardTrigger, false) &&
+          gatesOk
+            ? getSlotAnalogValue(blk.forwardTrigger)
+            : 0;
+        const fwdActive = isAnalogTrigger
+          ? analogVal > 0.08
+          : isSlotActive(blk.forwardTrigger, "hold", false, blk.id, `${intentPrefix}.forwardDrive`);
         const stickMag = gpLeftStick ? Math.hypot(gpLeftStick.x, gpLeftStick.y) : 0;
         if (stickMag > 0.08) {
           const stickAngle = Math.atan2(gpLeftStick.y, gpLeftStick.x);
@@ -2864,10 +2880,35 @@ export class ModularBlockEvaluator {
             char.facingAngle = stickAngle;
           }
           if (fwdActive) {
-            const driveSpeed = Math.min(1.0, stickMag);
-            vx = Math.cos(stickAngle) * driveSpeed;
-            vy = Math.sin(stickAngle) * driveSpeed;
+            if (intentPrefix === "roll") {
+              vx = Math.cos(stickAngle);
+              vy = Math.sin(stickAngle);
+            } else {
+              const driveSpeed = Math.min(1.0, stickMag);
+              vx = Math.cos(stickAngle) * driveSpeed;
+              vy = Math.sin(stickAngle) * driveSpeed;
+            }
             claimSlot(blk.forwardTrigger, blk.id, `${intentPrefix}.forwardDrive`, false);
+          }
+        } else if (fwdActive && intentPrefix === "roll" && blk.accelerateInCurrentDirectionWhenStickIdle !== false) {
+          const velSpeed = Math.hypot(char.velocity.x, char.velocity.y);
+          if (velSpeed > 0.05) {
+            vx = char.velocity.x / velSpeed;
+            vy = char.velocity.y / velSpeed;
+            if (shouldFaceDirection) {
+              char.facingAngle = Math.atan2(vy, vx);
+            }
+          } else {
+            const fallbackAngle = char.facingAngle ?? 0;
+            vx = Math.cos(fallbackAngle);
+            vy = Math.sin(fallbackAngle);
+          }
+          claimSlot(blk.forwardTrigger, blk.id, `${intentPrefix}.forwardDrive`, false);
+        }
+        if (fwdActive && intentPrefix === "roll" && isAnalogTrigger && blk.enableAnalogTriggerHighAccel !== false) {
+          const thresh = Math.max(0.15, Math.min(0.95, Number(blk.triggerHighAccelThreshold ?? 0.5) || 0.5));
+          if (analogVal > thresh) {
+            triggerHighAccel = true;
           }
         }
       } else if (effectiveMode === "walkToMouse") {
@@ -2939,7 +2980,7 @@ export class ModularBlockEvaluator {
           char.facingAngle = Math.atan2(vy, vx);
         }
       }
-      return { vx, vy };
+      return { vx, vy, triggerHighAccel };
     };
 
     const evalSprintSlot = (
@@ -3053,6 +3094,66 @@ export class ModularBlockEvaluator {
       }
     };
 
+    const evalRollAccelerateInMotion = (rollBlk: RollMovementControlBlock): void => {
+      const slot = rollBlk.accelerateInMotionTrigger;
+      if (!slot || !slot.code) return;
+      const dtEnabled = rollBlk.doubleTapAccelerateInMotionToSprint !== false;
+      const dtWindowMs = Math.max(100, Math.min(800, Number(rollBlk.doubleTapSprintWindowMs ?? 280) || 280));
+      const stateKey = `_rollAccelInMotionState_${rollBlk.id}`;
+      const state: {
+        prevDown: boolean;
+        lastPressTime: number;
+        releasedSincePress: boolean;
+        highAccelActive: boolean;
+      } = (char as any)[stateKey] || {
+        prevDown: false,
+        lastPressTime: 0,
+        releasedSincePress: true,
+        highAccelActive: false,
+      };
+      (char as any)[stateKey] = state;
+
+      const isDownNow = isSlotActive(slot, "hold", false, rollBlk.id, "roll.accelerateInMotion");
+      if (isDownNow && !state.prevDown) {
+        if (dtEnabled && state.releasedSincePress && now - state.lastPressTime <= dtWindowMs) {
+          state.highAccelActive = true;
+        } else {
+          state.highAccelActive = false;
+        }
+        state.lastPressTime = now;
+        state.releasedSincePress = false;
+      } else if (!isDownNow && state.prevDown) {
+        state.releasedSincePress = true;
+        state.highAccelActive = false;
+      }
+      if (!isDownNow || isBraking) {
+        state.highAccelActive = false;
+      }
+      state.prevDown = isDownNow;
+
+      if (isDownNow && !isBraking) {
+        claimSlot(slot, rollBlk.id, "roll.accelerateInMotion", false);
+        if (Math.hypot(moveX, moveY) <= 0.05) {
+          const velSpeed = Math.hypot(char.velocity.x, char.velocity.y);
+          if (velSpeed > 0.05) {
+            moveX += char.velocity.x / velSpeed;
+            moveY += char.velocity.y / velSpeed;
+          } else {
+            const ang = char.facingAngle ?? 0;
+            moveX += Math.cos(ang);
+            moveY += Math.sin(ang);
+          }
+          if (rollBlk.faceRollDirection !== false && Math.hypot(moveX, moveY) > 0.05) {
+            char.facingAngle = Math.atan2(moveY, moveX);
+          }
+        }
+        if (state.highAccelActive) {
+          isSprinting = true;
+          char.isSprinting = true;
+        }
+      }
+    };
+
     // Order blocks deterministically so stance switching, vomit, flight, roll, and airborne slam run before walk locomotion/combat, and facing runs after movement vectors are computed
     const orderedBlocks = [
       ...resolvedBlocks.filter((b) => b.type === "locomotionStance"),
@@ -3085,7 +3186,14 @@ export class ModularBlockEvaluator {
             break;
           }
           const b = block as RollMovementControlBlock;
-          if (!char.locomotionStanceModule?.isRollDisabledByWalkStance && b.brake && b.brake.code) {
+          const effectiveRollMode = b.mode || (execCtx.gamepadStates ? "analogStick" : "wasd");
+          const isBrakeSharedWithDrive = Boolean(
+            char.locomotionMode === "roll" &&
+            effectiveRollMode === "stickDirectionDriveButton" &&
+            b.forwardTrigger?.code &&
+            b.brake?.code === b.forwardTrigger.code
+          );
+          if (!isBrakeSharedWithDrive && !char.locomotionStanceModule?.isRollDisabledByWalkStance && b.brake && b.brake.code) {
             if (isSlotActive(b.brake, "hold", false, b.id, "roll.brake")) {
               isBraking = true;
               claimSlot(b.brake, b.id, "roll.brake", false);
@@ -3095,12 +3203,11 @@ export class ModularBlockEvaluator {
           if (char.locomotionMode !== "roll") {
             break;
           }
-          const effectiveRollMode = b.mode || (execCtx.gamepadStates ? "analogStick" : "wasd");
           if (effectiveRollMode === "inheritLocomotion") {
             break;
           }
           rollHandledHorizontal = true;
-          const { vx, vy } = evalHorizontalModeBlock(b, "roll", b.faceRollDirection !== false);
+          const { vx, vy, triggerHighAccel } = evalHorizontalModeBlock(b, "roll", b.faceRollDirection !== false);
           moveX += vx;
           moveY += vy;
           const rollDirCodes = [
@@ -3116,6 +3223,11 @@ export class ModularBlockEvaluator {
             dirCodes: rollDirCodes,
             moveMag: Math.hypot(moveX, moveY),
           });
+          if (triggerHighAccel) {
+            isSprinting = true;
+            char.isSprinting = true;
+          }
+          evalRollAccelerateInMotion(b);
           break;
         }
 
@@ -3386,6 +3498,9 @@ export class ModularBlockEvaluator {
             }
           }
           char.isBraking = isBraking;
+          if (rollInheritsWalk && rollControlBlock) {
+            evalRollAccelerateInMotion(rollControlBlock);
+          }
           break;
         }
 

@@ -265,7 +265,16 @@ export class RollMovementCapability {
       const dirX = movementInput.x / inputMag;
       const dirY = movementInput.y / inputMag;
 
-      const sprintingNow = isSprinting && !(mod.sprintConsumesEnergy && char.energyPool?.enabled && !char.energyPool.infiniteEnergy && char.energyPool.isExhausted);
+      const sprintingNow =
+        isSprinting &&
+        !(
+          mod.sprintConsumesEnergy &&
+          char.energyPool?.enabled &&
+          !char.energyPool.infiniteEnergy &&
+          (char.energyPool.isExhausted ||
+            char.energyPool.getCurrentStamina(char.properties) <= 0.0001 ||
+            char.energyPool.getCurrentEnergy(char.properties) <= 0.0001)
+        );
       const accel = sprintingNow
         ? mod.sprintAccelerationProp.get(char.properties)
         : mod.baseAccelerationProp.get(char.properties);

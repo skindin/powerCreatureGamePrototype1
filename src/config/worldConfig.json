@@ -11549,7 +11549,12 @@
                 },
                 "faceRollDirection": true,
                 "doubleTapDirectionToSprint": true,
-                "doubleTapSprintWindowMs": 280
+                "doubleTapSprintWindowMs": 280,
+                "accelerateInMotionTrigger": {
+                  "code": "KeyR",
+                  "requireCleanPress": false
+                },
+                "doubleTapAccelerateInMotionToSprint": true
               },
               {
                 "type": "locomotionStance",
@@ -11915,9 +11920,12 @@
                   "requireCleanPress": false
                 },
                 "forwardTrigger": {
-                  "code": "GamepadRT",
+                  "code": "GamepadLT",
                   "requireCleanPress": false
                 },
+                "enableAnalogTriggerHighAccel": true,
+                "triggerHighAccelThreshold": 0.5,
+                "accelerateInCurrentDirectionWhenStickIdle": true,
                 "sprint": {
                   "code": "GamepadLB",
                   "mode": "hold",
@@ -14085,7 +14093,12 @@
               },
               "faceRollDirection": true,
               "doubleTapDirectionToSprint": true,
-              "doubleTapSprintWindowMs": 280
+              "doubleTapSprintWindowMs": 280,
+              "accelerateInMotionTrigger": {
+                "code": "KeyR",
+                "requireCleanPress": false
+              },
+              "doubleTapAccelerateInMotionToSprint": true
             },
             {
               "type": "locomotionStance",
@@ -14451,9 +14464,12 @@
                 "requireCleanPress": false
               },
               "forwardTrigger": {
-                "code": "GamepadRT",
+                "code": "GamepadLT",
                 "requireCleanPress": false
               },
+              "enableAnalogTriggerHighAccel": true,
+              "triggerHighAccelThreshold": 0.5,
+              "accelerateInCurrentDirectionWhenStickIdle": true,
               "sprint": {
                 "code": "GamepadLB",
                 "mode": "hold",

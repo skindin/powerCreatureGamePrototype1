@@ -476,6 +476,7 @@ export function buildDynamicControlLegend(
         const b = block as RollMovementControlBlock;
         const rollMode = b.mode || (device === "gamepad" ? "analogStick" : "wasd");
         addMovementVars(b, rollMode, "Roll");
+        pushSlot(b, "accelerateInMotionTrigger", b.accelerateInMotionTrigger, "Accel (Current Dir)");
         pushSlot(b, "sprint", b.sprint, "Fast Roll");
         if (b.doubleTapDirectionToSprint && !isSlotSet(b.sprint) && isVarVisibleInLegend(b, "doubleTapSprint", true)) {
           pushItem(b, "doubleTapSprint", ["2× Move"], "Fast Roll");
