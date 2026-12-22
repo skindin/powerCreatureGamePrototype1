@@ -352,11 +352,7 @@ export class EntityPass {
       ctx.fillStyle = themeColor;
       ctx.font = "bold 11px sans-serif";
       ctx.textAlign = "center";
-      const badgeText =
-        allCharacters.length > 1 && primaryTargetChar.playerNumber
-          ? `P${primaryTargetChar.playerNumber} GRAB`
-          : "GRAB";
-      ctx.fillText(badgeText, x, y - grabRadius - 6);
+      ctx.fillText("GRAB", x, y - grabRadius - 6);
       ctx.restore();
     }
 
@@ -494,11 +490,7 @@ export class EntityPass {
       ctx.fillStyle = themeColor;
       ctx.font = "bold 11px sans-serif";
       ctx.textAlign = "center";
-      const badgeText =
-        allCharacters.length > 1 && primaryTargetChar.playerNumber
-          ? `P${primaryTargetChar.playerNumber} GRAB`
-          : "GRAB";
-      ctx.fillText(badgeText, x, y + r + 15);
+      ctx.fillText("GRAB", x, y + r + 15);
       ctx.restore();
     }
   }
