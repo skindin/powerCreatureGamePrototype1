@@ -2905,11 +2905,31 @@ export class ModularBlockEvaluator {
           }
           claimSlot(blk.forwardTrigger, blk.id, `${intentPrefix}.forwardDrive`, false);
         }
+        const thresh = Math.max(0.15, Math.min(0.95, Number(blk.triggerHighAccelThreshold ?? 0.5) || 0.5));
         if (fwdActive && intentPrefix === "roll" && isAnalogTrigger && blk.enableAnalogTriggerHighAccel !== false) {
-          const thresh = Math.max(0.15, Math.min(0.95, Number(blk.triggerHighAccelThreshold ?? 0.5) || 0.5));
           if (analogVal > thresh) {
             triggerHighAccel = true;
           }
+        }
+        if (intentPrefix === "roll" && Boolean(blk.forwardTrigger?.code)) {
+          const velSpeed = Math.hypot(char.velocity.x, char.velocity.y);
+          const gaugeAngle =
+            stickMag > 0.08
+              ? Math.atan2(gpLeftStick.y, gpLeftStick.x)
+              : velSpeed > 0.05
+                ? Math.atan2(char.velocity.y, char.velocity.x)
+                : (char.facingAngle ?? 0);
+          const pullValue = isAnalogTrigger ? Math.max(0, Math.min(1, analogVal)) : (fwdActive ? 1 : 0);
+          char.rollTriggerGauge = {
+            active: true,
+            angle: gaugeAngle,
+            pullValue,
+            deadzone: 0.08,
+            highAccelEnabled: isAnalogTrigger && blk.enableAnalogTriggerHighAccel !== false,
+            threshold: thresh,
+            isDriving: fwdActive && !isBraking,
+            isHighAccel: triggerHighAccel && !isBraking,
+          };
         }
       } else if (effectiveMode === "walkToMouse") {
         const aimDx = targetAimPos.x - char.position.x;
@@ -3166,6 +3186,7 @@ export class ModularBlockEvaluator {
     ];
 
     let activeDisabledByStance = disabledByStancePreEval;
+    char.rollTriggerGauge = null;
 
     // Process blocks in order
     for (const block of orderedBlocks) {

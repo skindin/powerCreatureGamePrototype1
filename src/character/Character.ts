@@ -61,6 +61,17 @@ export interface AnticipatedModifier {
   order?: number;
 }
 
+export interface RollTriggerGaugeState {
+  active: boolean;
+  angle: number;
+  pullValue: number;
+  deadzone: number;
+  highAccelEnabled: boolean;
+  threshold: number;
+  isDriving: boolean;
+  isHighAccel: boolean;
+}
+
 export class Character extends GameObject {
   public strengthProp: DynamicProperty;
 
@@ -307,6 +318,7 @@ export class Character extends GameObject {
 
   // Rolling creature drive capability & braking state
   public rollMovementModule: RollMovementModule | null = null;
+  public rollTriggerGauge: RollTriggerGaugeState | null = null;
   public isBraking: boolean = false;
   public isDying: boolean = false;
 
@@ -1464,6 +1476,7 @@ export class Character extends GameObject {
       this.flightModule.isDashBallistic = false;
     }
     this.activeDashPreview = null;
+    this.rollTriggerGauge = null;
     this.hasDiedAwaitingNewPickup = true;
     this.velocity = { x: 0, y: 0 };
     this.verticalVelocity = 0;
