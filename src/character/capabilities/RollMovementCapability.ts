@@ -26,6 +26,77 @@ export class RollMovementCapability {
     );
   }
 
+  public static hasRollEnergy(char: Character, dt: number = 1 / 60): boolean {
+    const mod = char.rollMovementModule;
+    const pool = char.energyPool;
+    if (!mod || !mod.rollConsumesEnergy || !pool || !pool.enabled || pool.infiniteEnergy) {
+      return true;
+    }
+    if (
+      pool.isExhausted ||
+      pool.getCurrentStamina(char.properties) <= 0.0001 ||
+      pool.getCurrentEnergy(char.properties) <= 0.0001
+    ) {
+      return false;
+    }
+    if (!mod.rollAllowPartialPower) {
+      const accel = mod.baseAccelerationProp.get(char.properties);
+      const maxSpeed = mod.maxRollSpeedProp.get(char.properties);
+      const enforceMax = mod.enforceMaxRollSpeed;
+      const totalMass = Math.max(0.2, char.mass);
+      const curSpeed = Math.hypot(char.velocity.x, char.velocity.y);
+      const effSpeed = enforceMax
+        ? Math.max(2.0, Math.min(maxSpeed, curSpeed + 2.0))
+        : Math.max(2.0, curSpeed + 2.0);
+      const rawWatts = (totalMass * accel * effSpeed) / 0.25;
+      const cap = mod.maxRollPowerProp.get(char.properties);
+      if (rawWatts > cap) {
+        return false;
+      }
+      return pool.canSatisfyFullPower(rawWatts, Math.max(dt, 1 / 60), char.properties, "roll");
+    }
+    return true;
+  }
+
+  public static checkAutoReenterRoll(char: Character, dt: number): void {
+    const stance = char.locomotionStanceModule;
+    if (!stance || !stance.enabled || !stance.autoWalkWhenOutOfRollEnergy) return;
+    if (!RollMovementCapability.hasRollEnergy(char, dt)) return;
+    stance.hasAutoWalkedThisDepletion = false;
+    if (
+      stance.autoEnteredWalkFromNoEnergy &&
+      stance.activeMode === "walk" &&
+      stance.supportedModes.includes("roll") &&
+      Boolean(char.rollMovementModule && char.rollMovementModule.enabled)
+    ) {
+      const wasAutoBraking = stance.isAutoBrakingFromRoll;
+      char.locomotionMode = "roll";
+      if (wasAutoBraking) {
+        char.isBraking = false;
+      }
+    }
+  }
+
+  public static updateAutoWalkStance(char: Character, movementInput: Vector2D, dt: number): void {
+    const stance = char.locomotionStanceModule;
+    if (!stance || !stance.enabled || !stance.autoWalkWhenOutOfRollEnergy) return;
+    if (RollMovementCapability.hasRollEnergy(char, dt)) {
+      RollMovementCapability.checkAutoReenterRoll(char, dt);
+      return;
+    }
+    if (
+      stance.activeMode === "roll" &&
+      !stance.hasAutoWalkedThisDepletion &&
+      stance.supportedModes.includes("walk") &&
+      Boolean(char.walkingModule && char.walkingModule.enabled) &&
+      Boolean(char.rollMovementModule && char.rollMovementModule.enabled) &&
+      !char.isBraking &&
+      Math.hypot(movementInput.x, movementInput.y) > 0.05
+    ) {
+      char.enterWalkModeFromNoRollEnergy();
+    }
+  }
+
   public static registerDemand(
     char: Character,
     movementInput: Vector2D,

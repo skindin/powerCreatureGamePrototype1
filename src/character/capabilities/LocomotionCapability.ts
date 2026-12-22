@@ -27,7 +27,11 @@ export class LocomotionCapability {
             }
           } else {
             // Fully stopped rolling and in walk mode: disable roll entirely until switching back out of walk mode
+            const wasAutoBraking = stance.isAutoBrakingFromRoll;
             stance.isAutoBrakingFromRoll = false;
+            if (wasAutoBraking) {
+              char.isBraking = false;
+            }
             stance.isRollDisabledByWalkStance = true;
             if (char.rollModule) {
               char.rollModule.enabled = false;

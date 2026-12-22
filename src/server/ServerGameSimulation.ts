@@ -553,7 +553,7 @@ export class ServerGameSimulation {
     const inputDrivenChars = new Set<Character>();
 
     const applyPacketCapabilities = (char: Character, p: any, isStarvedPkt: boolean = false) => {
-      if (p.locomotionMode !== undefined) {
+      if (p.locomotionMode !== undefined && p.locomotionMode !== char.locomotionMode) {
         char.locomotionMode = p.locomotionMode;
       }
       if (p.isBraking !== undefined) {

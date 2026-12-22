@@ -422,6 +422,7 @@ export interface SerializedCharacterConfig {
     activeMode?: LocomotionMode;
     supportedModes?: LocomotionMode[];
     canWalkWhileRolling?: boolean;
+    autoWalkWhenOutOfRollEnergy?: boolean;
   } | null;
 
   hasEnergyGrowth?: boolean;
@@ -938,6 +939,7 @@ function serializeCharacterCore(
       activeMode: char.locomotionStanceModule.activeMode,
       supportedModes: [...char.locomotionStanceModule.supportedModes],
       canWalkWhileRolling: char.locomotionStanceModule.canWalkWhileRolling,
+      autoWalkWhenOutOfRollEnergy: char.locomotionStanceModule.autoWalkWhenOutOfRollEnergy,
     };
   } else {
     result.hasLocomotionStance = false;
@@ -1737,6 +1739,7 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
           activeMode: (config.locomotionStanceModule?.activeMode as any) ?? "roll",
           supportedModes: (config.locomotionStanceModule?.supportedModes as any) ?? ["roll", "walk"],
           canWalkWhileRolling: config.locomotionStanceModule?.canWalkWhileRolling ?? false,
+          autoWalkWhenOutOfRollEnergy: config.locomotionStanceModule?.autoWalkWhenOutOfRollEnergy ?? true,
         });
       } else {
         char.locomotionStanceModule.enabled = config.locomotionStanceModule?.enabled ?? true;
@@ -1750,9 +1753,14 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
           if (config.locomotionStanceModule.canWalkWhileRolling !== undefined) {
             char.locomotionStanceModule.canWalkWhileRolling = config.locomotionStanceModule.canWalkWhileRolling;
           }
+          if (config.locomotionStanceModule.autoWalkWhenOutOfRollEnergy !== undefined) {
+            char.locomotionStanceModule.autoWalkWhenOutOfRollEnergy = config.locomotionStanceModule.autoWalkWhenOutOfRollEnergy;
+          }
         }
       }
       char.locomotionStanceModule.isRollDisabledByWalkStance = false;
+      char.locomotionStanceModule.autoEnteredWalkFromNoEnergy = false;
+      char.locomotionStanceModule.hasAutoWalkedThisDepletion = false;
       (char as any)._internalLocomotionMode = char.locomotionStanceModule.activeMode;
     }
 

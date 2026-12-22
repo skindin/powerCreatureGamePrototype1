@@ -474,6 +474,7 @@ export class EntityModuleCardsHtml {
             </div>
             <div style="margin-top: 8px; padding-top: 6px; border-top: 1px dashed rgba(148,163,184,0.2);">
               ${renderToggleRow("check-stance-walk-while-rolling", "Allow Walking While Rolling", Boolean(char.locomotionStanceModule.canWalkWhileRolling), "Allow character to engage walking locomotion while actively rolling")}
+              ${renderToggleRow("check-stance-auto-walk-no-energy", "Auto-Walk When Out of Roll Energy", Boolean(char.locomotionStanceModule.autoWalkWhenOutOfRollEnergy), "Automatically switch from roll to walk (with auto-brake) on horizontal move when out of energy, and return to roll once energy recovers")}
             </div>
             </div>
           </div>

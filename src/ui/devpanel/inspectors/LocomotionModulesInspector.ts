@@ -518,6 +518,18 @@ export class LocomotionModulesInspector {
       bindToggleSave("check-stance-walk-while-rolling", char, "locomotionStanceModule.canWalkWhileRolling", "Allow Walking While Rolling", (v) => {
         if (char.locomotionStanceModule) char.locomotionStanceModule.canWalkWhileRolling = v;
       });
+
+      const autoWalkNoEnergyChk = container.querySelector("#check-stance-auto-walk-no-energy") as HTMLInputElement | null;
+      if (autoWalkNoEnergyChk) {
+        autoWalkNoEnergyChk.addEventListener("change", () => {
+          if (char.locomotionStanceModule) {
+            char.locomotionStanceModule.autoWalkWhenOutOfRollEnergy = autoWalkNoEnergyChk.checked;
+          }
+        });
+      }
+      bindToggleSave("check-stance-auto-walk-no-energy", char, "locomotionStanceModule.autoWalkWhenOutOfRollEnergy", "Auto-Walk When Out of Roll Energy", (v) => {
+        if (char.locomotionStanceModule) char.locomotionStanceModule.autoWalkWhenOutOfRollEnergy = v;
+      });
     }
 
     // Flight & Hover Module

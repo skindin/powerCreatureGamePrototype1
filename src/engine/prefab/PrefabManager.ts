@@ -487,6 +487,7 @@ export class PrefabManager {
         activeMode: "roll",
         supportedModes: ["roll", "walk"],
         canWalkWhileRolling: false,
+        autoWalkWhenOutOfRollEnergy: true,
       },
       hasWalking: true,
       walkingModule: {

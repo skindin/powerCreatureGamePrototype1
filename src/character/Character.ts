@@ -402,9 +402,26 @@ export class Character extends GameObject {
         this.rollModule.enabled = true;
       }
       if (val === "roll" && this.rollMovementModule && !this.isBraking) {
+        if (this.rollModule) {
+          const freeResistance = this.rollMovementModule.freeRollResistanceProp.get(this.properties);
+          if (Math.abs(this.rollModule.rollResistanceProp.get(this.properties) - freeResistance) > 1e-6) {
+            this.rollModule.rollResistanceProp.set(freeResistance, this.properties);
+          }
+          this.properties?.set("rollResistance", freeResistance);
+        }
         RollMovementCapability.applyBounceMod(this, this.rollMovementModule.rollBounceProp.get(this.properties));
       }
     } else if (this.rollMovementModule) {
+      RollMovementCapability.applyBounceMod(this, this.rollMovementModule.brakeBounceProp.get(this.properties));
+    }
+  }
+
+  public enterWalkModeFromNoRollEnergy(): void {
+    this._internalLocomotionMode = "walk";
+    if (this.locomotionStanceModule) {
+      this.locomotionStanceModule.setMode("walk", { fromNoRollEnergy: true });
+    }
+    if (this.rollMovementModule) {
       RollMovementCapability.applyBounceMod(this, this.rollMovementModule.brakeBounceProp.get(this.properties));
     }
   }
@@ -423,6 +440,13 @@ export class Character extends GameObject {
           this.rollModule.enabled = true;
         }
         if (mode === "roll" && this.rollMovementModule && !this.isBraking) {
+          if (this.rollModule) {
+            const freeResistance = this.rollMovementModule.freeRollResistanceProp.get(this.properties);
+            if (Math.abs(this.rollModule.rollResistanceProp.get(this.properties) - freeResistance) > 1e-6) {
+              this.rollModule.rollResistanceProp.set(freeResistance, this.properties);
+            }
+            this.properties?.set("rollResistance", freeResistance);
+          }
           RollMovementCapability.applyBounceMod(this, this.rollMovementModule.rollBounceProp.get(this.properties));
         }
       } else if (this.rollMovementModule) {
@@ -926,6 +950,8 @@ export class Character extends GameObject {
     if (this.locomotionStanceModule) {
       this.locomotionStanceModule.isRollDisabledByWalkStance = false;
       this.locomotionStanceModule.isAutoBrakingFromRoll = false;
+      this.locomotionStanceModule.autoEnteredWalkFromNoEnergy = false;
+      this.locomotionStanceModule.hasAutoWalkedThisDepletion = false;
     }
   }
 
@@ -1065,6 +1091,7 @@ export class Character extends GameObject {
       if (this.energyPool && this.energyPool.enabled) {
         this.energyPool.update(dt, this.properties);
       }
+      RollMovementCapability.checkAutoReenterRoll(this, dt);
 
       ThrowCapability.syncHeldObjectTransform(this, arena);
 
@@ -1085,6 +1112,7 @@ export class Character extends GameObject {
     }
 
     // Phase 1: Pre-register active ability demands for proportional power rationing
+    RollMovementCapability.updateAutoWalkStance(this, movementInput, dt);
     const mode = this.locomotionMode;
     let canWalk = false;
     if (mode === "walk") {
@@ -1251,6 +1279,7 @@ export class Character extends GameObject {
     if (this.energyPool && this.energyPool.enabled) {
       this.energyPool.update(dt, this.properties);
     }
+    RollMovementCapability.checkAutoReenterRoll(this, dt);
 
     if (ZeroEnergyDeathCapability.tick(this, arena)) {
       return;
