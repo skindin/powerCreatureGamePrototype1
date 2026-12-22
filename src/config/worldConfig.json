@@ -1,6 +1,6 @@
 {
-  "version": 284,
-  "lastSaved": "2026-12-22T07:07:52.698Z",
+  "version": 287,
+  "lastSaved": "2026-12-22T09:41:18.335Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -21128,9 +21128,9 @@
           "staminaRegenRate": 1000,
           "regenStaminaWhileUsingEnergy": true,
           "recoveryThresholdRatio": 0.2,
-          "energyPoolCapacity": 42000,
+          "energyPoolCapacity": 60000,
           "currentStamina": 6151.335995474538,
-          "currentEnergy": 12133.333333333332,
+          "currentEnergy": 17272.727272727276,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
           "debugAutoRefillOnEmpty": false
@@ -21191,8 +21191,8 @@
         "hasEnergyGrowth": true,
         "energyGrowthModule": {
           "enabled": true,
-          "minScaleMultiplier": 0.5,
-          "maxScaleMultiplier": 2.75,
+          "minScaleMultiplier": 0.2,
+          "maxScaleMultiplier": 3.5,
           "startingScaleMultiplier": 1.15,
           "scaleMass": true,
           "scaleCollider": true,
