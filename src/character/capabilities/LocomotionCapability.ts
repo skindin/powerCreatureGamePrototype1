@@ -75,9 +75,24 @@ export class LocomotionCapability {
       }
     }
 
-    // While FlightModule is active or character is being levitated by telekinesis, suppress ground-walk braking
-    if (char.hasFlight || Boolean(char.telekinesedBy)) {
+    // While FlightModule is active, suppress ground-walk braking
+    if (char.hasFlight) {
       return false;
+    }
+
+    // While held by telekinesis, allow walking only when touching the ground and relying on ground friction
+    if (Boolean(char.telekinesedBy)) {
+      const isTouchingGround =
+        char.isRestingOnSurface &&
+        char.position.z <= (char.supportingSurfaceHeight ?? 0) + 0.05;
+      return Boolean(
+        isTouchingGround &&
+        char.walkingModule &&
+        char.walkingModule.enabled &&
+        char.hasFriction &&
+        char.frictionModule?.enabled &&
+        char.dynamicGroundFrictionMod > 0.001
+      );
     }
 
     return Boolean(

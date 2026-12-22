@@ -6142,7 +6142,7 @@ class MeleeModule {
 }
 class LocomotionCapability {
   static canWalk(char) {
-    var _a, _b;
+    var _a, _b, _c;
     const stance = char.locomotionStanceModule;
     if (stance && stance.enabled) {
       if (stance.activeMode === "walk") {
@@ -6205,8 +6205,14 @@ class LocomotionCapability {
         }
       }
     }
-    if (char.hasFlight || Boolean(char.telekinesedBy)) {
+    if (char.hasFlight) {
       return false;
+    }
+    if (Boolean(char.telekinesedBy)) {
+      const isTouchingGround = char.isRestingOnSurface && char.position.z <= (char.supportingSurfaceHeight ?? 0) + 0.05;
+      return Boolean(
+        isTouchingGround && char.walkingModule && char.walkingModule.enabled && char.hasFriction && ((_c = char.frictionModule) == null ? void 0 : _c.enabled) && char.dynamicGroundFrictionMod > 1e-3
+      );
     }
     return Boolean(
       char.walkingModule && char.walkingModule.enabled && (char.isRestingOnSurface ? char.hasFriction : char.walkingModule.walkInAir)
@@ -8377,6 +8383,15 @@ class RollMovementCapability {
       char.rollMovementModule && char.rollMovementModule.enabled && char.rollModule && char.rollModule.enabled
     );
   }
+  static isBlockedByTelekinesis(char) {
+    var _a;
+    if (!Boolean(char.telekinesedBy)) return false;
+    const isTouchingGround = char.isRestingOnSurface || char.position.z <= (char.supportingSurfaceHeight ?? 0) + 0.05;
+    const hasGroundFriction = Boolean(
+      char.hasFriction && ((_a = char.frictionModule) == null ? void 0 : _a.enabled) && char.dynamicGroundFrictionMod > 1e-3
+    );
+    return !isTouchingGround || !hasGroundFriction;
+  }
   static hasRollEnergy(char, dt = 1 / 60) {
     const mod = char.rollMovementModule;
     const pool = char.energyPool;
@@ -8428,6 +8443,7 @@ class RollMovementCapability {
   }
   static registerDemand(char, movementInput, isBraking, isSprinting) {
     if (!RollMovementCapability.canRoll(char) || !char.rollMovementModule) return false;
+    if (RollMovementCapability.isBlockedByTelekinesis(char)) return false;
     const mod = char.rollMovementModule;
     const inputMag = Math.hypot(movementInput.x, movementInput.y);
     const isMoving = inputMag > 0.05;
@@ -8466,7 +8482,7 @@ class RollMovementCapability {
     var _a, _b, _c, _d;
     if (!RollMovementCapability.canRoll(char) || !char.rollMovementModule || !char.rollModule) return;
     char.isActivelyWalking = false;
-    if (Boolean(char.telekinesedBy) && char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05) {
+    if (RollMovementCapability.isBlockedByTelekinesis(char)) {
       return;
     }
     const mod = char.rollMovementModule;

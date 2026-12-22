@@ -26,6 +26,19 @@ export class RollMovementCapability {
     );
   }
 
+  private static isBlockedByTelekinesis(char: Character): boolean {
+    if (!Boolean((char as any).telekinesedBy)) return false;
+    const isTouchingGround =
+      char.isRestingOnSurface ||
+      char.position.z <= (char.supportingSurfaceHeight ?? 0) + 0.05;
+    const hasGroundFriction = Boolean(
+      char.hasFriction &&
+      char.frictionModule?.enabled &&
+      char.dynamicGroundFrictionMod > 0.001
+    );
+    return !isTouchingGround || !hasGroundFriction;
+  }
+
   public static hasRollEnergy(char: Character, dt: number = 1 / 60): boolean {
     const mod = char.rollMovementModule;
     const pool = char.energyPool;
@@ -104,6 +117,7 @@ export class RollMovementCapability {
     isSprinting: boolean
   ): boolean {
     if (!RollMovementCapability.canRoll(char) || !char.rollMovementModule) return false;
+    if (RollMovementCapability.isBlockedByTelekinesis(char)) return false;
 
     const mod = char.rollMovementModule;
     const inputMag = Math.hypot(movementInput.x, movementInput.y);
@@ -176,7 +190,7 @@ export class RollMovementCapability {
     if (!RollMovementCapability.canRoll(char) || !char.rollMovementModule || !char.rollModule) return;
 
     char.isActivelyWalking = false;
-    if (Boolean((char as any).telekinesedBy) && char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.05) {
+    if (RollMovementCapability.isBlockedByTelekinesis(char)) {
       return;
     }
     const mod = char.rollMovementModule;
