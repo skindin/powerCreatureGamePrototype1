@@ -1,6 +1,6 @@
 {
-  "version": 280,
-  "lastSaved": "2026-12-22T07:01:09.332Z",
+  "version": 281,
+  "lastSaved": "2026-12-22T07:02:42.063Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -3154,7 +3154,8 @@
             "aimInputModeOverride": "inherit",
             "consumeHoldContinue": true,
             "consumeHoldThresholdMs": 220,
-            "consumeChainPickupOnHold": true
+            "consumeChainPickupOnHold": true,
+            "pickupAndConsumeSwapNonFood": true
           },
           {
             "type": "throw",
@@ -6762,7 +6763,8 @@
                 "aimInputModeOverride": "inherit",
                 "consumeHoldContinue": true,
                 "consumeHoldThresholdMs": 220,
-                "consumeChainPickupOnHold": true
+                "consumeChainPickupOnHold": true,
+                "pickupAndConsumeSwapNonFood": true
               },
               {
                 "type": "throw",
@@ -9531,7 +9533,8 @@
               "aimInputModeOverride": "inherit",
               "consumeHoldContinue": true,
               "consumeHoldThresholdMs": 220,
-              "consumeChainPickupOnHold": true
+              "consumeChainPickupOnHold": true,
+              "pickupAndConsumeSwapNonFood": true
             },
             {
               "type": "throw",
