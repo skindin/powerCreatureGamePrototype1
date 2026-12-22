@@ -11902,10 +11902,6 @@ class GrappleCapability {
   static updateGrapple(character, _dt, _arena) {
     const target = character.grappledTarget;
     if (!target) return;
-    target.isInFlight = false;
-    target.knockbackUntilTime = 0;
-    target.lastThrower = null;
-    target.originalThrower = null;
     if (target === character) {
       GrappleCapability.releaseGrapple(character);
       return;
@@ -15743,7 +15739,7 @@ class CollisionResolver {
     if (vn < 0) {
       const impactSpeed = Math.abs(vn);
       const absFrac = Math.max(0, 1 - Math.min(1, bRestitution * bRestitution));
-      const isThreat = Boolean((entity.isUnderKnockback || entity.isInFlight) && !entity.grappledBy && impactSpeed > 2.5);
+      const isThreat = Boolean((entity.isUnderKnockback || entity.isInFlight) && impactSpeed > 2.5);
       const wSelf = isThreat ? 1 : entity.damageSolverModule ? Math.max(0, Math.min(1, entity.damageSolverModule.getSelfImpactWeight(entity.properties))) : 0;
       const effectiveSpeed = impactSpeed * wSelf;
       const shock = effectiveSpeed * 60 * absFrac;
@@ -15925,12 +15921,6 @@ class CollisionResolver {
       deltaVa = 0;
       deltaVb = relSpeed;
     }
-    const isGrappledPair = Boolean(
-      a.grappledTarget === b || b.grappledTarget === a || a.grappledBy === b || b.grappledBy === a
-    );
-    if (isGrappledPair) {
-      return;
-    }
     const hardnessA = ((_a = a.consumableModule) == null ? void 0 : _a.tag) === "food" ? 0.2 : 1;
     const hardnessB = ((_b = b.consumableModule) == null ? void 0 : _b.tag) === "food" ? 0.2 : 1;
     const vSelfNormA = vAn0;
@@ -15965,8 +15955,8 @@ class CollisionResolver {
     const isRollingProjectileB = Boolean(
       !b.isCharacter && b.originalThrower && !b.isInFlight && ownSpeedB >= ROLLING_PROJECTILE_THREAT_MIN_SPEED
     );
-    const isThreatA = Boolean((a.isUnderKnockback || a.isInFlight || isRollingProjectileA) && !a.grappledBy && relSpeed > 2.5);
-    const isThreatB = Boolean((b.isUnderKnockback || b.isInFlight || isRollingProjectileB) && !b.grappledBy && relSpeed > 2.5);
+    const isThreatA = Boolean((a.isUnderKnockback || a.isInFlight || isRollingProjectileA) && relSpeed > 2.5);
+    const isThreatB = Boolean((b.isUnderKnockback || b.isInFlight || isRollingProjectileB) && relSpeed > 2.5);
     const selfWeightA = a.damageSolverModule ? Math.max(0, Math.min(1, a.damageSolverModule.getSelfImpactWeight(a.properties))) : 0;
     const selfWeightB = b.damageSolverModule ? Math.max(0, Math.min(1, b.damageSolverModule.getSelfImpactWeight(b.properties))) : 0;
     const threatRatioA = CollisionResolver.calculateEffectiveImpactRatio(

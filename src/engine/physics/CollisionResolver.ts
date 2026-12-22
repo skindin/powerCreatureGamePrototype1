@@ -427,7 +427,7 @@ export class CollisionResolver {
       const impactSpeed = Math.abs(vn);
       // Plasticity fraction: bouncier entity absorbs far less injury (elastic rebound vs plastic damage: 1 - e^2)
       const absFrac = Math.max(0, 1.0 - Math.min(1.0, bRestitution * bRestitution));
-      const isThreat = Boolean((entity.isUnderKnockback || entity.isInFlight) && !(entity as any).grappledBy && impactSpeed > 2.5);
+      const isThreat = Boolean((entity.isUnderKnockback || entity.isInFlight) && impactSpeed > 2.5);
       const wSelf = isThreat
         ? 1.0
         : (entity.damageSolverModule ? Math.max(0, Math.min(1.0, entity.damageSolverModule.getSelfImpactWeight(entity.properties))) : 0.0);
@@ -680,19 +680,6 @@ export class CollisionResolver {
       deltaVb = relSpeed;
     }
 
-    // Active grapple / drag pair immunity:
-    // An entity being actively dragged via grapple tether (or colliding with its own grappler)
-    // is under voluntary tether control and never inflicts or receives impact shock from its partner.
-    const isGrappledPair = Boolean(
-      (a as any).grappledTarget === b ||
-      (b as any).grappledTarget === a ||
-      (a as any).grappledBy === b ||
-      (b as any).grappledBy === a
-    );
-    if (isGrappledPair) {
-      return;
-    }
-
     // Material Hardness & Cushioning:
     // Soft food/consumables (e.g. apples) deform mushily and do not deliver blunt fracture trauma like stones/rocks.
     const hardnessA = a.consumableModule?.tag === "food" ? 0.20 : 1.0;
@@ -747,8 +734,8 @@ export class CollisionResolver {
       !b.isInFlight &&
       ownSpeedB >= ROLLING_PROJECTILE_THREAT_MIN_SPEED
     );
-    const isThreatA = Boolean((a.isUnderKnockback || a.isInFlight || isRollingProjectileA) && !(a as any).grappledBy && relSpeed > 2.5);
-    const isThreatB = Boolean((b.isUnderKnockback || b.isInFlight || isRollingProjectileB) && !(b as any).grappledBy && relSpeed > 2.5);
+    const isThreatA = Boolean((a.isUnderKnockback || a.isInFlight || isRollingProjectileA) && relSpeed > 2.5);
+    const isThreatB = Boolean((b.isUnderKnockback || b.isInFlight || isRollingProjectileB) && relSpeed > 2.5);
 
     const selfWeightA = a.damageSolverModule
       ? Math.max(0, Math.min(1.0, a.damageSolverModule.getSelfImpactWeight(a.properties)))
