@@ -49,6 +49,12 @@ export class LocomotionStanceModule {
    * during an out-of-energy episode, so manual toggles back to roll are respected until energy recovers.
    */
   public hasAutoWalkedThisDepletion: boolean = false;
+  /**
+   * Runtime flag: true when roll energy depleted while the player was already holding a move input.
+   * Keeps the character in "roll" mode (coasting freely at 0 energy) until move input is released,
+   * so auto-walk only triggers on a move attempt made after energy is already depleted.
+   */
+  public awaitMoveReleaseBeforeAutoWalk: boolean = false;
 
   constructor(options?: LocomotionStanceModuleOptions) {
     if (options?.enabled !== undefined) this.enabled = options.enabled;
@@ -73,7 +79,9 @@ export class LocomotionStanceModule {
       this.isRollDisabledByWalkStance = false;
       this.isAutoBrakingFromRoll = false;
       this.autoEnteredWalkFromNoEnergy = false;
+      this.awaitMoveReleaseBeforeAutoWalk = false;
     } else if (mode === "walk") {
+      this.awaitMoveReleaseBeforeAutoWalk = false;
       if (options?.fromNoRollEnergy) {
         this.autoEnteredWalkFromNoEnergy = true;
         this.hasAutoWalkedThisDepletion = true;
@@ -86,6 +94,7 @@ export class LocomotionStanceModule {
     } else {
       this.isRollDisabledByWalkStance = false;
       this.autoEnteredWalkFromNoEnergy = false;
+      this.awaitMoveReleaseBeforeAutoWalk = false;
       if (prevMode === "roll") {
         this.isAutoBrakingFromRoll = true;
       }

@@ -76,6 +76,9 @@ export class RollMovementCapability {
     if (!stance || !stance.enabled || !stance.autoWalkWhenOutOfRollEnergy) return;
     if (!RollMovementCapability.hasRollEnergy(char, dt)) return;
     stance.hasAutoWalkedThisDepletion = false;
+    if (char.isHeld) {
+      stance.awaitMoveReleaseBeforeAutoWalk = false;
+    }
     if (
       stance.autoEnteredWalkFromNoEnergy &&
       stance.activeMode === "walk" &&
@@ -93,8 +96,17 @@ export class RollMovementCapability {
   public static updateAutoWalkStance(char: Character, movementInput: Vector2D, dt: number): void {
     const stance = char.locomotionStanceModule;
     if (!stance || !stance.enabled || !stance.autoWalkWhenOutOfRollEnergy) return;
+    const isTryingToMove = Math.hypot(movementInput.x, movementInput.y) > 0.05;
     if (RollMovementCapability.hasRollEnergy(char, dt)) {
+      stance.awaitMoveReleaseBeforeAutoWalk = isTryingToMove;
       RollMovementCapability.checkAutoReenterRoll(char, dt);
+      return;
+    }
+    if (!isTryingToMove) {
+      stance.awaitMoveReleaseBeforeAutoWalk = false;
+      return;
+    }
+    if (stance.awaitMoveReleaseBeforeAutoWalk) {
       return;
     }
     if (
@@ -103,8 +115,7 @@ export class RollMovementCapability {
       stance.supportedModes.includes("walk") &&
       Boolean(char.walkingModule && char.walkingModule.enabled) &&
       Boolean(char.rollMovementModule && char.rollMovementModule.enabled) &&
-      !char.isBraking &&
-      Math.hypot(movementInput.x, movementInput.y) > 0.05
+      !char.isBraking
     ) {
       char.enterWalkModeFromNoRollEnergy();
     }
@@ -332,7 +343,7 @@ export class RollMovementCapability {
 
       // Anti-Drift: actively damp lateral velocity/torque perpendicular to intended movement direction (0 energy cost)
       const antiDrift = Math.max(0, mod.antiDriftResistanceProp.get(char.properties));
-      if (antiDrift > 0.0001 && char.isRestingOnSurface) {
+      if (antiDrift > 0.0001 && char.isRestingOnSurface && (!consumesEnergy || powerScale > 0.001)) {
         const perpX = -dirY;
         const perpY = dirX;
         const vPerp = char.velocity.x * perpX + char.velocity.y * perpY;

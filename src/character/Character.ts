@@ -960,10 +960,18 @@ export class Character extends GameObject {
       this.flightModule.appliedWaveOffsetZ = 0;
     }
     if (this.locomotionStanceModule) {
+      if (
+        this.locomotionStanceModule.autoEnteredWalkFromNoEnergy &&
+        this.locomotionStanceModule.supportedModes.includes("roll")
+      ) {
+        this.locomotionStanceModule.setMode("roll");
+        this._internalLocomotionMode = "roll";
+      }
       this.locomotionStanceModule.isRollDisabledByWalkStance = false;
       this.locomotionStanceModule.isAutoBrakingFromRoll = false;
       this.locomotionStanceModule.autoEnteredWalkFromNoEnergy = false;
       this.locomotionStanceModule.hasAutoWalkedThisDepletion = false;
+      this.locomotionStanceModule.awaitMoveReleaseBeforeAutoWalk = false;
     }
   }
 

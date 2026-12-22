@@ -1787,6 +1787,7 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
       char.locomotionStanceModule.isRollDisabledByWalkStance = false;
       char.locomotionStanceModule.autoEnteredWalkFromNoEnergy = false;
       char.locomotionStanceModule.hasAutoWalkedThisDepletion = false;
+      char.locomotionStanceModule.awaitMoveReleaseBeforeAutoWalk = false;
       (char as any)._internalLocomotionMode = char.locomotionStanceModule.activeMode;
     }
 
