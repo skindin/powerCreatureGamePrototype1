@@ -2143,7 +2143,11 @@ class WalkingModule {
     const r = character.colliderRadius;
     const skin = 0.06;
     const contactDist = r + skin;
-    const charZ = character.position.z ?? 0;
+    const charZ = Math.max(
+      character.position.z ?? 0,
+      character.supportingSurfaceHeight ?? 0,
+      character.standingWall ? character.standingWall.wallHeight : 0
+    );
     const charX = character.position.x;
     const charY = character.position.y;
     if (charX <= contactDist && vx < 0) {
@@ -2158,7 +2162,7 @@ class WalkingModule {
     }
     if (arena2.walls && arena2.walls.length > 0) {
       for (const wall of arena2.walls) {
-        if (charZ > wall.wallHeight) continue;
+        if (charZ >= wall.wallHeight - 0.05) continue;
         const cx = Math.max(wall.x, Math.min(charX, wall.x + wall.width));
         const cy = Math.max(wall.y, Math.min(charY, wall.y + wall.height));
         const dx = charX - cx;
