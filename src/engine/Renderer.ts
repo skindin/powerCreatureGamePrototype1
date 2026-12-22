@@ -2617,10 +2617,10 @@ export class Renderer {
   }
 
   /**
-   * Renders a large, stationary screen-space directional trigger-pull gauge centered
-   * in the player's viewport when using stickDirectionDriveButton ("Stick Aims Direction
-   * + Trigger Accelerates"): shows the base track, a tick at the high-accel threshold
-   * ratio, and a live tick at the current trigger pull value.
+   * Renders a sleek, fixed vertical trigger-pull throttle bar centered in the
+   * player's viewport when using stickDirectionDriveButton ("Stick Aims Direction
+   * + Trigger Accelerates"): fills upward from 0% to 100% with a clear threshold
+   * tick/label and a sliding horizontal pull marker.
    */
   public drawRollTriggerGauge(char: Character, vp: CanvasViewport): void {
     const g = char.rollTriggerGauge;
@@ -2630,22 +2630,19 @@ export class Renderer {
     const cx = vp.x + vp.width / 2;
     const cy = vp.y + vp.height / 2;
     const minDim = Math.min(vp.width, vp.height);
-    const startDist = 14;
-    const lineLen = Math.max(96, Math.min(180, minDim * 0.24));
+    const barH = Math.max(130, Math.min(220, minDim * 0.30));
+    const barW = 10;
+    const x = cx - barW / 2;
+    const yTop = cy - barH / 2;
+    const yBottom = cy + barH / 2;
+    const radius = barW / 2;
 
-    const dx = Math.cos(g.angle);
-    const dy = Math.sin(g.angle);
-    const px = -dy;
-    const py = dx;
-    const pt = (t: number) => ({
-      x: cx + dx * (startDist + t * lineLen),
-      y: cy + dy * (startDist + t * lineLen),
-    });
+    const yAt = (t: number) => yBottom - Math.max(0, Math.min(1, t)) * barH;
 
     const pullT = Math.max(0, Math.min(1, g.pullValue));
     const threshT = Math.max(0, Math.min(1, g.threshold));
-    const pStart = pt(0);
-    const pEnd = pt(1);
+    const isInHigh = g.highAccelEnabled && pullT > threshT;
+    const isInBase = pullT > g.deadzone && !isInHigh;
 
     const rollMod = char.rollMovementModule;
     const sprintDepleted = Boolean(
@@ -2657,142 +2654,140 @@ export class Renderer {
         char.energyPool.getCurrentEnergy(char.properties) <= 0.0001)
     );
 
+    const activeColor = isInHigh
+      ? (sprintDepleted ? "rgba(248, 113, 113, 0.92)" : "#fbbf24")
+      : isInBase
+        ? "#38bdf8"
+        : "rgba(226, 232, 240, 0.88)";
+
     ctx.save();
     ctx.beginPath();
     ctx.rect(vp.x, vp.y, vp.width, vp.height);
     ctx.clip();
 
-    ctx.globalAlpha = pullT > 0.01 ? 0.95 : 0.68;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
+    ctx.globalAlpha = pullT > g.deadzone ? 0.92 : 0.45;
 
-    // Center anchor ring + dot
+    // 1. Outer rounded pill housing
     ctx.beginPath();
-    ctx.arc(cx, cy, 7, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.7)";
-    ctx.lineWidth = 4.0;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, 7, 0, Math.PI * 2);
-    ctx.strokeStyle = g.isDriving ? "rgba(226, 232, 240, 0.85)" : "rgba(148, 163, 184, 0.65)";
-    ctx.lineWidth = 2.0;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, 2.4, 0, Math.PI * 2);
-    ctx.fillStyle = g.isDriving ? "rgba(226, 232, 240, 0.9)" : "rgba(148, 163, 184, 0.75)";
+    ctx.roundRect(x, yTop, barW, barH, radius);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.65)";
     ctx.fill();
 
-    // 1. Dark backing track + base track line + directional chevron at end
+    // Clipped interior zones + upward fill
+    ctx.save();
     ctx.beginPath();
-    ctx.moveTo(pStart.x, pStart.y);
-    ctx.lineTo(pEnd.x, pEnd.y);
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.68)";
-    ctx.lineWidth = 7.5;
+    ctx.roundRect(x, yTop, barW, barH, radius);
+    ctx.clip();
+
+    if (g.highAccelEnabled) {
+      const yTh = yAt(threshT);
+      ctx.fillStyle = "rgba(251, 191, 36, 0.12)";
+      ctx.fillRect(x, yTop, barW, yTh - yTop);
+    }
+
+    // Subtle deadzone floor line
+    const yDz = yAt(g.deadzone);
+    ctx.beginPath();
+    ctx.moveTo(x, yDz);
+    ctx.lineTo(x + barW, yDz);
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+    ctx.lineWidth = 1;
     ctx.stroke();
 
-    ctx.beginPath();
-    ctx.moveTo(pStart.x, pStart.y);
-    ctx.lineTo(pEnd.x, pEnd.y);
-    ctx.strokeStyle = g.isDriving ? "rgba(226, 232, 240, 0.65)" : "rgba(148, 163, 184, 0.48)";
-    ctx.lineWidth = 3.2;
-    ctx.stroke();
-
-    const chevLen = 9.0;
-    ctx.beginPath();
-    ctx.moveTo(pEnd.x - dx * chevLen + px * (chevLen * 0.7), pEnd.y - dy * chevLen + py * (chevLen * 0.7));
-    ctx.lineTo(pEnd.x, pEnd.y);
-    ctx.lineTo(pEnd.x - dx * chevLen - px * (chevLen * 0.7), pEnd.y - dy * chevLen - py * (chevLen * 0.7));
-    ctx.strokeStyle = g.isDriving ? "rgba(226, 232, 240, 0.78)" : "rgba(148, 163, 184, 0.55)";
-    ctx.lineWidth = 2.6;
-    ctx.stroke();
-
-    // 2. Active pull fill segment
-    if (pullT > 0.01) {
+    // Active upward fill
+    if (pullT > 0.005) {
       const baseEndT = g.highAccelEnabled ? Math.min(pullT, threshT) : pullT;
-      if (baseEndT > 0.001) {
-        const pBaseEnd = pt(baseEndT);
-        ctx.beginPath();
-        ctx.moveTo(pStart.x, pStart.y);
-        ctx.lineTo(pBaseEnd.x, pBaseEnd.y);
-        ctx.strokeStyle = "#38bdf8";
-        ctx.lineWidth = 5.0;
-        ctx.stroke();
+      if (baseEndT > 0.002) {
+        const yBaseTop = yAt(baseEndT);
+        const baseGrad = ctx.createLinearGradient(0, yBaseTop, 0, yBottom);
+        baseGrad.addColorStop(0, "#38bdf8");
+        baseGrad.addColorStop(1, "#0284c7");
+        ctx.fillStyle = baseGrad;
+        ctx.fillRect(x, yBaseTop, barW, yBottom - yBaseTop);
       }
       if (g.highAccelEnabled && pullT > threshT) {
-        const pThresh = pt(threshT);
-        const pPull = pt(pullT);
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(pThresh.x, pThresh.y);
-        ctx.lineTo(pPull.x, pPull.y);
+        const yTh = yAt(threshT);
+        const yPullTop = yAt(pullT);
         if (sprintDepleted) {
-          ctx.strokeStyle = "rgba(248, 113, 113, 0.8)";
+          ctx.fillStyle = "rgba(248, 113, 113, 0.85)";
         } else {
-          ctx.strokeStyle = "#fbbf24";
-          ctx.shadowColor = "rgba(251, 191, 36, 0.7)";
-          ctx.shadowBlur = 10;
+          const highGrad = ctx.createLinearGradient(0, yPullTop, 0, yTh);
+          highGrad.addColorStop(0, "#fde047");
+          highGrad.addColorStop(1, "#f59e0b");
+          ctx.fillStyle = highGrad;
         }
-        ctx.lineWidth = 6.0;
-        ctx.stroke();
-        ctx.restore();
+        ctx.fillRect(x, yPullTop, barW, yTh - yPullTop);
       }
     }
+    ctx.restore();
 
-    // 3. Threshold tick mark
+    // Stroke housing border colored by active zone
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, yTop, barW, barH, radius);
+    if (isInHigh && !sprintDepleted) {
+      ctx.strokeStyle = "rgba(251, 191, 36, 0.88)";
+      ctx.shadowColor = "rgba(251, 191, 36, 0.55)";
+      ctx.shadowBlur = 10;
+    } else if (isInBase) {
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.82)";
+    } else {
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
+    }
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. Threshold tick mark + percentage micro-label
     if (g.highAccelEnabled) {
-      const pTh = pt(threshT);
-      const halfTick = 12.0;
+      const yTh = yAt(threshT);
+      const tickHalfW = barW / 2 + 8;
+      ctx.lineCap = "round";
+
       ctx.beginPath();
-      ctx.moveTo(pTh.x - px * halfTick, pTh.y - py * halfTick);
-      ctx.lineTo(pTh.x + px * halfTick, pTh.y + py * halfTick);
-      ctx.strokeStyle = "rgba(15, 23, 42, 0.88)";
-      ctx.lineWidth = 5.5;
+      ctx.moveTo(cx - tickHalfW, yTh);
+      ctx.lineTo(cx + tickHalfW, yTh);
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.9)";
+      ctx.lineWidth = 4.2;
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.moveTo(pTh.x - px * halfTick, pTh.y - py * halfTick);
-      ctx.lineTo(pTh.x + px * halfTick, pTh.y + py * halfTick);
-      ctx.strokeStyle = pullT > threshT ? "#fde047" : "rgba(248, 250, 252, 0.95)";
-      ctx.lineWidth = 2.8;
+      ctx.moveTo(cx - tickHalfW, yTh);
+      ctx.lineTo(cx + tickHalfW, yTh);
+      ctx.strokeStyle = pullT > threshT ? "#fde047" : "rgba(248, 250, 252, 0.9)";
+      ctx.lineWidth = 2.0;
       ctx.stroke();
+
+      ctx.save();
+      ctx.font = "bold 9px monospace";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.shadowColor = "rgba(15, 23, 42, 0.95)";
+      ctx.shadowBlur = 4;
+      ctx.fillStyle = pullT > threshT ? "#fde047" : "rgba(226, 232, 240, 0.78)";
+      ctx.fillText(`${Math.round(threshT * 100)}%`, cx + barW / 2 + 12, yTh);
+      ctx.restore();
     }
 
-    // 4. Current trigger pull tick mark + center dot
-    const pPull = pt(pullT);
-    const pullHalfTick = 15.0;
-    const isInHigh = g.highAccelEnabled && pullT > threshT;
-    const isInBase = pullT > g.deadzone && !isInHigh;
-    const pullColor = isInHigh
-      ? (sprintDepleted ? "rgba(248, 113, 113, 0.92)" : "#fbbf24")
-      : isInBase
-        ? "#38bdf8"
-        : "rgba(203, 213, 225, 0.88)";
-
-    ctx.beginPath();
-    ctx.moveTo(pPull.x - px * pullHalfTick, pPull.y - py * pullHalfTick);
-    ctx.lineTo(pPull.x + px * pullHalfTick, pPull.y + py * pullHalfTick);
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.92)";
-    ctx.lineWidth = 6.2;
-    ctx.stroke();
+    // 3. Current trigger pull marker (horizontal pill bar)
+    const yPull = yAt(pullT);
+    const markerW = barW + 18;
+    const markerH = 4.5;
+    const markerX = cx - markerW / 2;
+    const markerY = yPull - markerH / 2;
 
     ctx.save();
     if (isInHigh && !sprintDepleted) {
-      ctx.shadowColor = "rgba(251, 191, 36, 0.85)";
-      ctx.shadowBlur = 10;
+      ctx.shadowColor = "rgba(251, 191, 36, 0.8)";
+      ctx.shadowBlur = 8;
     }
     ctx.beginPath();
-    ctx.moveTo(pPull.x - px * pullHalfTick, pPull.y - py * pullHalfTick);
-    ctx.lineTo(pPull.x + px * pullHalfTick, pPull.y + py * pullHalfTick);
-    ctx.strokeStyle = pullColor;
-    ctx.lineWidth = 3.4;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(pPull.x, pPull.y, 4.2, 0, Math.PI * 2);
-    ctx.fillStyle = pullColor;
+    ctx.roundRect(markerX, markerY, markerW, markerH, 2.25);
+    ctx.fillStyle = activeColor;
     ctx.fill();
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.92)";
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
     ctx.restore();
 
     ctx.restore();
