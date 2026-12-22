@@ -2763,16 +2763,6 @@ export class Renderer {
       ctx.strokeStyle = pullT > threshT ? "#fde047" : "rgba(248, 250, 252, 0.9)";
       ctx.lineWidth = 2.0;
       ctx.stroke();
-
-      ctx.save();
-      ctx.font = "bold 9px monospace";
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.shadowColor = "rgba(15, 23, 42, 0.95)";
-      ctx.shadowBlur = 4;
-      ctx.fillStyle = pullT > threshT ? "#fde047" : "rgba(226, 232, 240, 0.78)";
-      ctx.fillText(`${Math.round(threshT * 100)}%`, cx + barW / 2 + 12, yTh);
-      ctx.restore();
     }
 
     // 3. Current trigger pull marker (horizontal pill bar)
