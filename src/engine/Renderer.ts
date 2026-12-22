@@ -2626,7 +2626,7 @@ export class Renderer {
    */
   public drawRollTriggerGauge(char: Character, vp: CanvasViewport): void {
     const g = char.rollTriggerGauge;
-    if (!g || !g.active) return;
+    if (!g || !g.active || g.pullValue <= 0.01) return;
 
     const ctx = this.ctx;
     const cx = vp.x + vp.width / 2;
