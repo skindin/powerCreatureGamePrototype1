@@ -26,6 +26,7 @@ import { EntityModuleCardsHtml } from "./devpanel/EntityModuleCardsHtml.js";
 import { EntityModuleLifecycle } from "./devpanel/EntityModuleLifecycle.js";
 import { EntityModuleControlsBinder } from "./devpanel/EntityModuleControlsBinder.js";
 import { ControlsInspector } from "./devpanel/inspectors/ControlsInspector.js";
+import { EnergyGrowthAndVomitInspector } from "./devpanel/inspectors/EnergyGrowthAndVomitInspector.js";
 
 export interface CreatorPreset {
   name: string;
@@ -2682,6 +2683,7 @@ export class DevPanel {
 
     if (isChar && char) {
       ControlsInspector.updateLiveDiagnostics(char);
+      EnergyGrowthAndVomitInspector.updateLiveTelemetry(char);
     }
   }
 

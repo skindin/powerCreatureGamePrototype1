@@ -48,35 +48,41 @@ export class EnergyGrowthAndVomitInspector {
       return found ? `${found.moduleLabel || found.category} → ${found.label}` : key;
     };
 
+    const baseOutOfRange =
+      1.0 < eg.minScaleMultiplier - 0.0001 || 1.0 > eg.maxScaleMultiplier + 0.0001;
+
     root.innerHTML = `
       <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 6px;">
         <!-- Master Scale Multipliers (Min / Starting / Max) -->
         <div style="background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 5px; padding: 8px;">
           <div style="font-size: 0.72rem; font-weight: 700; color: #38bdf8; text-transform: uppercase; margin-bottom: 4px;">
-            Master Scale Multipliers (1.0x = Module Card Values)
+            Master Mass / Volume Multipliers (M — 1.0x = Base)
           </div>
           <div style="font-size: 0.68rem; color: #94a3b8; margin-bottom: 6px; line-height: 1.3;">
-            Module cards show live values scaled at <strong style="color:#e2e8f0;">${eg.currentMassScale.toFixed(2)}x</strong>; saving any property persists its <strong style="color:#22c55e;">1.0x base</strong> value to the prefab.
+            Stored energy scales Mass/Volume (M) linearly; Width/Size scales as M^(1/3). Live: <strong id="label-eg-subtitle-mult" style="color:#e2e8f0;">${eg.currentMassScale.toFixed(2)}x Mass (${eg.currentRadiusScale.toFixed(2)}x Width)</strong>; saving any property persists its <strong style="color:#22c55e;">1.0x base</strong>.
           </div>
           <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;">
             <div>
               <label style="font-size: 0.68rem; color: #94a3b8; display: block; margin-bottom: 2px;">Min (0 J)</label>
-              <input type="number" id="input-eg-min-mult" step="0.05" min="0.05" max="10" value="${eg.minScaleMultiplier}" style="width: 100%; padding: 3px 5px; font-size: 0.78rem; background: #0f172a; color: #f8fafc; border: 1px solid rgba(148,163,184,0.3); border-radius: 4px;" />
+              <input type="number" id="input-eg-min-mult" step="0.05" min="0.05" max="100" value="${eg.minScaleMultiplier}" style="width: 100%; padding: 3px 5px; font-size: 0.78rem; background: #0f172a; color: #f8fafc; border: 1px solid rgba(148,163,184,0.3); border-radius: 4px;" />
+              <div id="hint-eg-min-width" style="font-size: 0.64rem; color: #94a3b8; font-family: monospace; margin-top: 2px;">= ${Math.cbrt(Math.max(0.05, eg.minScaleMultiplier)).toFixed(2)}x width</div>
             </div>
             <div>
               <label style="font-size: 0.68rem; color: #22c55e; display: block; margin-bottom: 2px;">Starting</label>
-              <input type="number" id="input-eg-start-mult" step="0.05" min="0.05" max="10" value="${eg.startingScaleMultiplier}" style="width: 100%; padding: 3px 5px; font-size: 0.78rem; background: #0f172a; color: #22c55e; font-weight: 700; border: 1px solid rgba(34,197,94,0.4); border-radius: 4px;" />
+              <input type="number" id="input-eg-start-mult" step="0.05" min="0.05" max="100" value="${eg.startingScaleMultiplier}" style="width: 100%; padding: 3px 5px; font-size: 0.78rem; background: #0f172a; color: #22c55e; font-weight: 700; border: 1px solid rgba(34,197,94,0.4); border-radius: 4px;" />
+              <div id="hint-eg-start-width" style="font-size: 0.64rem; color: #86efac; font-family: monospace; margin-top: 2px;">= ${Math.cbrt(Math.max(0.05, eg.startingScaleMultiplier)).toFixed(2)}x width</div>
             </div>
             <div>
               <label style="font-size: 0.68rem; color: #eab308; display: block; margin-bottom: 2px;">Max (Full J)</label>
-              <input type="number" id="input-eg-max-mult" step="0.05" min="0.1" max="20" value="${eg.maxScaleMultiplier}" style="width: 100%; padding: 3px 5px; font-size: 0.78rem; background: #0f172a; color: #eab308; border: 1px solid rgba(234,179,8,0.4); border-radius: 4px;" />
+              <input type="number" id="input-eg-max-mult" step="0.05" min="0.1" max="100" value="${eg.maxScaleMultiplier}" style="width: 100%; padding: 3px 5px; font-size: 0.78rem; background: #0f172a; color: #eab308; border: 1px solid rgba(234,179,8,0.4); border-radius: 4px;" />
+              <div id="hint-eg-max-width" style="font-size: 0.64rem; color: #fde047; font-family: monospace; margin-top: 2px;">= ${Math.cbrt(Math.max(0.05, eg.maxScaleMultiplier)).toFixed(2)}x width</div>
             </div>
           </div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px;">
             <button type="button" id="btn-eg-apply-start" class="btn-secondary-action" style="padding: 4px 6px; font-size: 0.70rem; color: #22c55e; border-color: rgba(34, 197, 94, 0.35);">
               ↺ Set Starting (${eg.startingScaleMultiplier}x)
             </button>
-            <button type="button" id="btn-eg-preview-base" class="btn-secondary-action" style="padding: 4px 6px; font-size: 0.70rem; color: #38bdf8; border-color: rgba(56, 189, 248, 0.35);" title="Jump current energy so character is at exact 1.0x unscaled base stats">
+            <button type="button" id="btn-eg-preview-base" class="btn-secondary-action" ${baseOutOfRange ? "disabled" : ""} style="padding: 4px 6px; font-size: 0.70rem; color: #38bdf8; border-color: rgba(56, 189, 248, 0.35);" title="${baseOutOfRange ? "1.0x Base is outside current [Min, Max] range" : "Jump current energy so character is at exact 1.0x unscaled base stats"}">
               ⚖️ Preview 1.0x Base
             </button>
           </div>
@@ -189,6 +195,7 @@ export class EnergyGrowthAndVomitInspector {
 
     const applyLiveGrowth = () => {
       EnergyGrowthCapability.tick(char);
+      EnergyGrowthAndVomitInspector.updateLiveTelemetry(char);
       panel.markDirty("player", char);
     };
 
@@ -481,11 +488,36 @@ export class EnergyGrowthAndVomitInspector {
   }
 
   public static updateLiveTelemetry(char: Character): void {
-    if (!char.energyGrowthModule) return;
+    const eg = char.energyGrowthModule;
+    if (!eg) return;
     const label = document.getElementById("label-energy-growth-live");
     if (label) {
-      const eg = char.energyGrowthModule;
-      label.textContent = `${eg.currentMassScale.toFixed(2)}x Mass / ${eg.currentRadiusScale.toFixed(2)}x Size`;
+      label.textContent = `${eg.currentMassScale.toFixed(2)}x Mass / ${eg.currentRadiusScale.toFixed(2)}x Width`;
+    }
+    const subtitle = document.getElementById("label-eg-subtitle-mult");
+    if (subtitle) {
+      subtitle.textContent = `${eg.currentMassScale.toFixed(2)}x Mass (${eg.currentRadiusScale.toFixed(2)}x Width)`;
+    }
+    const hintMin = document.getElementById("hint-eg-min-width");
+    if (hintMin) {
+      hintMin.textContent = `= ${Math.cbrt(Math.max(0.05, eg.minScaleMultiplier)).toFixed(2)}x width`;
+    }
+    const hintStart = document.getElementById("hint-eg-start-width");
+    if (hintStart) {
+      hintStart.textContent = `= ${Math.cbrt(Math.max(0.05, eg.startingScaleMultiplier)).toFixed(2)}x width`;
+    }
+    const hintMax = document.getElementById("hint-eg-max-width");
+    if (hintMax) {
+      hintMax.textContent = `= ${Math.cbrt(Math.max(0.05, eg.maxScaleMultiplier)).toFixed(2)}x width`;
+    }
+    const btnPreviewBase = document.getElementById("btn-eg-preview-base") as HTMLButtonElement | null;
+    if (btnPreviewBase) {
+      const baseOutOfRange =
+        1.0 < eg.minScaleMultiplier - 0.0001 || 1.0 > eg.maxScaleMultiplier + 0.0001;
+      btnPreviewBase.disabled = baseOutOfRange;
+      btnPreviewBase.title = baseOutOfRange
+        ? "1.0x Base is outside current [Min, Max] range"
+        : "Jump current energy so character is at exact 1.0x unscaled base stats";
     }
   }
 }

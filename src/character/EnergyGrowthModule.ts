@@ -76,8 +76,8 @@ export class EnergyGrowthModule {
   public lastAppliedValues: Record<string, number> = {};
   public hasInitializedStartingEnergy: boolean = false;
   /**
-   * Deprecated load-gate fields kept for compatibility; scaling is now strictly relative to
-   * startingScaleMultiplier (relM = 1.0 at load), so loaded properties are never mutated on load.
+   * Deprecated load-gate fields kept for compatibility; scaling is anchored at 1.0x
+   * (unscaled module card base values), while startingScaleMultiplier controls spawn/reset energy.
    */
   public isAwaitingFirstEnergyChange: boolean = false;
   public loadedEnergyJoules: number | null = null;
@@ -219,8 +219,10 @@ export class EnergyGrowthModule {
   }
 
   /**
-   * Computes both the configured display volume multiplier in [minScaleMultiplier .. maxScaleMultiplier]
-   * and the relative scale multipliers anchored at startingScaleMultiplier (relVolumeMult === 1.0 at load).
+   * Computes the Mass/Volume scale multiplier in [minScaleMultiplier .. maxScaleMultiplier]
+   * anchored at 1.0x = unscaled module card base values (while startingScaleMultiplier controls
+   * spawn/reset energy). `relVolumeMult`, `relRadiusMult`, and `relCrossSectionMult` are all
+   * derived directly from `volumeMult` so 1.0x always matches the base stats.
    */
   public getScaleMultipliers(char: Character): {
     tEnergy: number;
@@ -237,15 +239,15 @@ export class EnergyGrowthModule {
     const minM = Math.max(0.05, this.minScaleMultiplier);
     const maxM = Math.max(minM + 0.01, this.maxScaleMultiplier);
     const startM = Math.max(minM, Math.min(maxM, this.startingScaleMultiplier));
-    const volumeMult = minM + tEnergy * (maxM - minM);
-    const relVolumeMult = Math.max(0.05, volumeMult / Math.max(0.05, startM));
+    const volumeMult = Math.max(0.05, minM + tEnergy * (maxM - minM));
+    const relVolumeMult = volumeMult;
     return {
       tEnergy,
       volumeMult,
       startM,
       relVolumeMult,
-      relRadiusMult: Math.cbrt(relVolumeMult),
-      relCrossSectionMult: Math.pow(relVolumeMult, 2 / 3),
+      relRadiusMult: Math.cbrt(volumeMult),
+      relCrossSectionMult: Math.pow(volumeMult, 2 / 3),
     };
   }
 
@@ -310,8 +312,8 @@ export class EnergyGrowthModule {
   }
 
   /**
-   * Computes the property multiplier for a given relative volume/mass scale relM.
-   * At relM = 1.0 (starting/loaded energy), this always returns 1.0!
+   * Computes the property multiplier for a given Mass/Volume scale M anchored at 1.0x base stats.
+   * At M = 1.0 (unscaled module card values), this always returns 1.0.
    */
   public evaluatePropertyMultiplier(
     volumeMultiplier: number,

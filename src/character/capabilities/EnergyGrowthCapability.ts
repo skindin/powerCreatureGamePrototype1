@@ -21,9 +21,9 @@ export class EnergyGrowthCapability {
       mod.applyStartingScaleToEnergyPool(char);
     }
 
-    // 1. Compute both configured display volumeMult and relative scale relVolumeMult.
-    // Scaling is anchored at startingScaleMultiplier (relVolumeMult === 1.0 at load/spawn),
-    // so saved/loaded properties are NEVER mutated on load and never pop on first energy spend.
+    // 1. Compute Mass/Volume multiplier M and derived radius/cross-section multipliers.
+    // Anchored at 1.0x = unscaled module card base values; startingScaleMultiplier controls
+    // the character's spawn/reset energy level.
     const { tEnergy, volumeMult, relVolumeMult, relRadiusMult, relCrossSectionMult } =
       mod.getScaleMultipliers(char);
 
@@ -33,7 +33,7 @@ export class EnergyGrowthCapability {
     mod.currentRadiusMultiplier = relRadiusMult;
     mod.currentCrossSectionMultiplier = relCrossSectionMult;
 
-    // Helper to resolve saved starting-scale base value without corrupting unscaled properties
+    // Helper to resolve 1.0x base value without corrupting unscaled properties
     const resolveBaseValue = (
       key: string,
       currentLiveVal: number,
@@ -41,19 +41,20 @@ export class EnergyGrowthCapability {
       currentMult = 1.0
     ): number => {
       if (mod.baseValues[key] === undefined || !Number.isFinite(mod.baseValues[key])) {
-        // First tick: capture the exact loaded/saved value at starting scale (relMult === 1.0 on spawn)
+        // First tick: capture the exact loaded/saved 1.0x base value
         mod.baseValues[key] = Math.max(minFallback, currentLiveVal);
       } else if (
         mod.lastAppliedValues[key] !== undefined &&
-        Math.abs(currentLiveVal - mod.lastAppliedValues[key]) > 0.05
+        Math.abs(currentLiveVal - mod.lastAppliedValues[key]) >
+          Math.max(0.004, Math.abs(mod.lastAppliedValues[key]) * 0.003)
       ) {
-        // User edited this property directly in the inspector: convert back to starting-scale base value
+        // User edited this property directly in the inspector: convert back to 1.0x base value
         mod.baseValues[key] = Math.max(minFallback, currentLiveVal / Math.max(0.05, currentMult));
       }
       return mod.baseValues[key];
     };
 
-    // 2. Apply Mass Scaling (linear with relative volume multiplier relVolumeMult)
+    // 2. Apply Mass Scaling (linear with Mass/Volume multiplier M = volumeMult)
     const baseMass = resolveBaseValue("mass", char.baseMass, 0.1, relVolumeMult);
     if (mod.scaleMass) {
       const targetMass = Math.max(0.1, baseMass * relVolumeMult);
@@ -63,7 +64,7 @@ export class EnergyGrowthCapability {
       mod.lastAppliedValues["mass"] = char.baseMass;
     }
 
-    // 3. Apply Collider & Sprite Scaling (cube-root of relative volume multiplier relVolumeMult)
+    // 3. Apply Collider & Sprite Scaling (cube-root of Mass/Volume multiplier M = volumeMult)
     const baseRadius = resolveBaseValue("colliderRadius", char.colliderRadius, 0.08, relRadiusMult);
     const scaledRadius = Math.max(0.08, baseRadius * relRadiusMult);
     mod.currentComputedSpriteRadius = scaledRadius;
@@ -131,7 +132,7 @@ export class EnergyGrowthCapability {
       delete char.visualSpriteRadius;
     }
 
-    // 4. Apply User-Configured Connected Module Properties (strictly relative to starting scale)
+    // 4. Apply User-Configured Connected Module Properties (anchored at 1.0x base stats)
     if (mod.scaledProperties.length > 0) {
       const available = EnergyGrowthModule.getAvailableProperties(char);
       const map = new Map(available.map((item) => [item.key, item]));

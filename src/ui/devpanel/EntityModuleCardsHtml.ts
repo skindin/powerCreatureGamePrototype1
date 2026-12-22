@@ -1140,7 +1140,7 @@ export class EntityModuleCardsHtml {
             </div>
             <div style="margin: 6px 0; padding: 6px 8px; background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(34, 197, 94, 0.3); border-radius: 4px; display: flex; justify-content: space-between; align-items: center;">
               <span style="font-size: 0.75rem; color: #94a3b8;">Current Scale Multiplier:</span>
-              <span id="label-energy-growth-live" style="font-size: 0.82rem; font-weight: 700; color: #22c55e;">${eg.currentMassScale.toFixed(2)}x Mass / ${eg.currentRadiusScale.toFixed(2)}x Size</span>
+              <span id="label-energy-growth-live" style="font-size: 0.82rem; font-weight: 700; color: #22c55e;">${eg.currentMassScale.toFixed(2)}x Mass / ${eg.currentRadiusScale.toFixed(2)}x Width</span>
             </div>
             <div id="energy-growth-inspector-root"></div>
           </div>
