@@ -2010,6 +2010,7 @@ async function bootstrap(): Promise<void> {
 
   const applyHudOpacityWithState = (opacity: number) => {
     currentHudOpacity = Math.max(0.1, Math.min(1.0, opacity));
+    renderer.viewSettings.hudOpacity = currentHudOpacity;
     applyHudOpacity(currentHudOpacity);
   };
 

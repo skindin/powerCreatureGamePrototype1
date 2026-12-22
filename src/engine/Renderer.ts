@@ -20,6 +20,7 @@ export interface ViewSettings {
   cameraLookAheadEnabled: boolean;
   cameraLookAheadStrength: number;
   cameraLookAheadLerpSpeed: number;
+  hudOpacity?: number;
 }
 
 export interface ActiveAimCursor {
@@ -92,6 +93,7 @@ export class Renderer {
     cameraLookAheadEnabled: true,
     cameraLookAheadStrength: 0.5,
     cameraLookAheadLerpSpeed: 0.14,
+    hudOpacity: 0.70,
   };
   public showCollisionDebug = false;
   public showGhostClones = true;
@@ -2665,7 +2667,11 @@ export class Renderer {
     ctx.rect(vp.x, vp.y, vp.width, vp.height);
     ctx.clip();
 
-    ctx.globalAlpha = pullT > g.deadzone ? 0.92 : 0.45;
+    const hudOpacity =
+      typeof this.viewSettings.hudOpacity === "number" && Number.isFinite(this.viewSettings.hudOpacity)
+        ? Math.max(0.1, Math.min(1.0, this.viewSettings.hudOpacity))
+        : 0.7;
+    ctx.globalAlpha = hudOpacity;
 
     // 1. Outer rounded pill housing
     ctx.beginPath();
