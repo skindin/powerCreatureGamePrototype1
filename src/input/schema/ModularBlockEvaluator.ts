@@ -5632,8 +5632,25 @@ export class ModularBlockEvaluator {
             }
           }
 
-          // Swap
-          if (!slotConflictsWithActiveLaser(b.swap) && !slotConflictsWithActiveVomit(b.swap) && isSlotActive(b.swap, "down", true, b.id, "pickup.swap")) {
+          // Swap (if bound to the same button as Eat and eat-swap for non-food is enabled on an edible target while holding non-food, defer to Eat below)
+          const activeConsumableTargetPre = char.heldObject || char.grappledTarget || char.telekineticTarget;
+          const isHoldingEdiblePre = Boolean(
+            activeConsumableTargetPre &&
+            (execCtx.heldItemIsEdible ||
+              (char.consumeModule && char.consumeModule.enabled && char.consumeModule.canConsume(activeConsumableTargetPre)) ||
+              (activeConsumableTargetPre.consumableModule &&
+                activeConsumableTargetPre.consumableModule.enabled &&
+                !activeConsumableTargetPre.consumableModule.isConsumed))
+          );
+          const swapDeferredToConsume = Boolean(
+            b.pickupAndConsumeSwapNonFood &&
+            isTargetEdibleForCharPre &&
+            activeConsumableTargetPre &&
+            !isHoldingEdiblePre &&
+            consumeCodePre &&
+            b.swap?.code === consumeCodePre
+          );
+          if (!swapDeferredToConsume && !slotConflictsWithActiveLaser(b.swap) && !slotConflictsWithActiveVomit(b.swap) && isSlotActive(b.swap, "down", true, b.id, "pickup.swap")) {
             if (b.swapRequiresHolding && !execCtx.isHoldingItem && !char.telekineticTarget) {
               // Denied: user configured swap to require holding an item
             } else if (execCtx.isHoldingItem || char.telekineticTarget) {
@@ -5712,24 +5729,21 @@ export class ModularBlockEvaluator {
             (char as any)._consumePendingGrabSentAt = 0;
           }
 
-          const canConsumeHeld = Boolean(
-            (execCtx.isHoldingItem || Boolean(char.grappledTarget) || Boolean(char.telekineticTarget)) &&
+          const isHoldingEdibleForEatGrab = Boolean(
+            activeConsumableTarget &&
             (execCtx.heldItemIsEdible ||
-              execCtx.heldItemHasPrimaryAbility ||
-              (activeConsumableTarget && char.hasPrimaryItemAbility?.()))
+              (char.consumeModule && char.consumeModule.enabled && char.consumeModule.canConsume(activeConsumableTarget)) ||
+              (activeConsumableTarget.consumableModule &&
+                activeConsumableTarget.consumableModule.enabled &&
+                !activeConsumableTarget.consumableModule.isConsumed))
           );
+          const canConsumeHeld = isHoldingEdibleForEatGrab;
           const isHandEmptyForEatGrab =
             !isGrabHeld &&
             !execCtx.isHoldingItem &&
             !char.heldObject &&
             !char.grappledTarget &&
             !char.telekineticTarget;
-          const isHoldingEdibleForEatGrab = Boolean(
-            activeConsumableTarget &&
-            (execCtx.heldItemIsEdible ||
-              (char.consumeModule && char.consumeModule.enabled && char.consumeModule.canConsume(activeConsumableTarget)) ||
-              (activeConsumableTarget.consumableModule && activeConsumableTarget.consumableModule.enabled))
-          );
           const canSwapNonFoodForEatGrab = Boolean(
             allowSwapNonFood &&
             !isHandEmptyForEatGrab &&

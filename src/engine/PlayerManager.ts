@@ -2076,7 +2076,7 @@ export class PlayerManager {
             char.isAimingWallClear = false;
             char.isHoldingThrowRelease = false;
             char.activeTrajectory = null;
-            if ((char as any)._pendingConsumeAfterGrab && activeHeldOrGrappled && char.hasPrimaryItemAbility()) {
+            if ((char as any)._pendingConsumeAfterGrab && activeHeldOrGrappled && char.canConsumeHeldObject()) {
               (char as any)._pendingConsumeAfterGrab = false;
               (char as any)._pendingConsumeTargetId = null;
               (char as any)._isConsumeToggledOn = true;
@@ -2441,7 +2441,7 @@ export class PlayerManager {
                 if ((char as any)._pendingConsumeAfterGrab) {
                   (char as any)._pendingConsumeAfterGrab = false;
                   (char as any)._pendingConsumeTargetId = null;
-                  if (char.hasPrimaryItemAbility()) {
+                  if (char.canConsumeHeldObject()) {
                     (char as any)._isConsumeToggledOn = true;
                     (char as any)._toggledConsumeItemId = itemToHold.id;
                     char.isUsingItem = true;
@@ -2481,7 +2481,7 @@ export class PlayerManager {
               if ((char as any)._pendingConsumeAfterGrab) {
                 (char as any)._pendingConsumeAfterGrab = false;
                 (char as any)._pendingConsumeTargetId = null;
-                if (char.hasPrimaryItemAbility()) {
+                if (char.canConsumeHeldObject()) {
                   (char as any)._isConsumeToggledOn = true;
                   (char as any)._toggledConsumeItemId = held.id;
                   char.isUsingItem = true;
@@ -2568,7 +2568,7 @@ export class PlayerManager {
                   if ((char as any)._pendingConsumeAfterGrab) {
                     (char as any)._pendingConsumeAfterGrab = false;
                     (char as any)._pendingConsumeTargetId = null;
-                    if (char.hasPrimaryItemAbility()) {
+                    if (char.canConsumeHeldObject()) {
                       (char as any)._isConsumeToggledOn = true;
                       (char as any)._toggledConsumeItemId = itemToHold.id;
                       char.isUsingItem = true;
@@ -2852,7 +2852,7 @@ export class PlayerManager {
           if ((char as any)._pendingConsumeAfterGrab) {
             (char as any)._pendingConsumeAfterGrab = false;
             (char as any)._pendingConsumeTargetId = null;
-            if (char.hasPrimaryItemAbility()) {
+            if (char.canConsumeHeldObject()) {
               (char as any)._isConsumeToggledOn = true;
               (char as any)._toggledConsumeItemId = itemToHold.id;
               char.isUsingItem = true;
