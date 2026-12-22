@@ -198,6 +198,32 @@ export class SlamModule {
     return (now - this.lastSlamTime) >= cooldownMs;
   }
 
+  public computeDemandedJoules(registry?: ObjectPropertiesRegistry): number {
+    const maxForce = this.getMaxForce(registry);
+    const maxPower = this.getMaxPower(registry);
+    const muscleEff = registry?.get("muscleEfficiency") ?? 0.25;
+    const referenceStroke = 1.4;
+    const mechanicalWorkJoules = maxForce * referenceStroke;
+    const rawDemandedJoules = mechanicalWorkJoules / Math.max(0.01, muscleEff);
+    return Math.min(rawDemandedJoules, Math.max(0, maxPower));
+  }
+
+  public canAffordEnergy(attacker: Character): boolean {
+    if (!this.consumesEnergy) return true;
+    const pool = attacker.energyPool;
+    if (!pool || !pool.enabled || pool.infiniteEnergy) return true;
+    const demandedJoules = this.computeDemandedJoules(attacker.properties);
+    if (demandedJoules <= 0.01) return true;
+    if (pool.isExhausted) return false;
+    const curEnergy = pool.getCurrentEnergy(attacker.properties);
+    const curStamina = pool.getCurrentStamina(attacker.properties);
+    if (curEnergy <= 0.01 || curStamina <= 0.01) return false;
+    if (!this.allowPartialPower && (curEnergy < demandedJoules - 0.001 || curStamina < demandedJoules - 0.001)) {
+      return false;
+    }
+    return true;
+  }
+
   /**
    * Executes a radial ground-slam shockwave at the attacker's landing point.
    */
@@ -224,12 +250,9 @@ export class SlamModule {
 
     // 2. Energy-backed ground punch contribution
     const maxForce = this.getMaxForce(registry);
-    const maxPower = this.getMaxPower(registry);
-    const muscleEff = registry?.get("muscleEfficiency") ?? 0.25;
     const referenceStroke = 1.4;
     const mechanicalWorkJoules = maxForce * referenceStroke;
-    const rawDemandedJoules = mechanicalWorkJoules / Math.max(0.01, muscleEff);
-    const demandedJoules = Math.min(rawDemandedJoules, Math.max(0, maxPower));
+    const demandedJoules = this.computeDemandedJoules(registry);
 
     const powerCapRatio = Math.min(1.0, demandedJoules / Math.max(1.0, mechanicalWorkJoules));
     let punchForce = demandedJoules > 0.01 ? maxForce * powerCapRatio : 0;
@@ -244,7 +267,7 @@ export class SlamModule {
           isBurst: true,
           registry,
         });
-        punchForce = 0;
+        return null;
       } else {
         const burstRes = pool.requestInstantBurst({
           abilityId: "slam",
@@ -253,7 +276,7 @@ export class SlamModule {
           registry,
         });
         if (!burstRes.granted || burstRes.fraction <= 0.001) {
-          punchForce = 0;
+          return null;
         } else {
           punchForce = maxForce * burstRes.fraction * powerCapRatio;
           energySpentJoules = burstRes.grantedJoules;

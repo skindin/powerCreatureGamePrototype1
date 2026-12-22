@@ -1362,6 +1362,22 @@ export class Character extends GameObject {
       this.energyGrowthModule.applyStartingScaleToEnergyPool(this);
       EnergyGrowthCapability.tick(this);
     }
+
+    if (this.slamModule) {
+      this.slamModule.lastVisualSlamTime = 0;
+      this.isSlamArmed = false;
+      this.slamPeakDownwardSpeed = 0;
+    }
+    if (this.telepunchModule) {
+      this.telepunchModule.lastVisualTime = -9999;
+      this.telepunchModule.activeWaves = [];
+    }
+    if (this.meleeModule) {
+      this.meleeModule.lastVisualPunchTime = 0;
+    }
+    if (this.flightModule) {
+      this.flightModule.lastVisualDashTime = 0;
+    }
   }
 
   /**

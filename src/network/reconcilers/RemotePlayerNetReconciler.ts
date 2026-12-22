@@ -31,6 +31,11 @@ function findEntity(gameLoop: GameLoop, id: string | null | undefined): GameObje
 }
 
 export class RemotePlayerNetReconciler {
+  private static lastSeenVisualSeqs = new Map<
+    string,
+    { punch: number; slam: number; dash: number; telepunch: number }
+  >();
+
   /**
    * Synchronize an inert physical combat dummy character from server state.
    */
@@ -259,7 +264,7 @@ export class RemotePlayerNetReconciler {
   /**
    * Synchronize a remote player character (HP, laser debounce, melee punch sequence, heldObject).
    */
-  public static syncRemoteCharacterState(gameLoop: GameLoop, c: GhostEntityState): void {
+  public static syncRemoteCharacterState(gameLoop: GameLoop, c: GhostEntityState, snapshotSentAt?: number): void {
     // Dead / choosing remote players must not exist on this client until they spawn again
     if (c.isDying || c.isAwaitingCharacterSelect) {
       RemotePlayerNetReconciler.removeHiddenRemoteCharacter(gameLoop, c.id);
@@ -270,6 +275,7 @@ export class RemotePlayerNetReconciler {
     gameLoop.playerManager.syncRemoteCharacter(c);
     const remChar = gameLoop.playerManager.remotePlayers.get(c.id);
     if (!remChar) return;
+    const isNewlyCreatedRemote = !prevRemChar || prevRemChar !== remChar;
 
     if (c.name) {
       const resolved = resolvePlayerDisplayName(c.name, c.playerNumber ?? remChar.playerNumber ?? 1, prefabManager);
@@ -425,10 +431,33 @@ export class RemotePlayerNetReconciler {
         remChar.laserPowerFraction = c.laserPowerFraction;
       }
     }
+    let seen = RemotePlayerNetReconciler.lastSeenVisualSeqs.get(c.id);
+    if (!seen) {
+      seen = { punch: 0, slam: 0, dash: 0, telepunch: 0 };
+      RemotePlayerNetReconciler.lastSeenVisualSeqs.set(c.id, seen);
+    }
+    const consumeVisualEvent = (
+      kind: "punch" | "slam" | "dash" | "telepunch",
+      eventTime: number | undefined
+    ): boolean => {
+      if (eventTime === undefined || !Number.isFinite(eventTime) || eventTime <= 0) return false;
+      if (snapshotSentAt !== undefined && seen![kind] > snapshotSentAt + 2000) {
+        seen![kind] = 0; // Server restart detected
+      }
+      if (eventTime <= seen![kind]) return false;
+      seen![kind] = eventTime;
+      if (snapshotSentAt !== undefined && snapshotSentAt - eventTime > 1500) {
+        return false; // Suppress stale historical effect
+      }
+      if (snapshotSentAt === undefined && (isNewlyCreatedRemote || wasDying || epochChanged)) {
+        return false; // Seed baseline on spawn/presence sync without replaying old effect
+      }
+      return true;
+    };
+
     // Sync Melee visual strike on remote character using local clock
     if (remChar.meleeModule && c.lastVisualPunchTime !== undefined) {
-      const prevPunchSeq = (remChar as any)._lastReceivedPunchSeq ?? 0;
-      if (c.lastVisualPunchTime !== prevPunchSeq && c.lastVisualPunchTime > 0) {
+      if (consumeVisualEvent("punch", c.lastVisualPunchTime)) {
         (remChar as any)._lastReceivedPunchSeq = c.lastVisualPunchTime;
         remChar.meleeModule.lastVisualPunchTime = performance.now();
         remChar.meleeModule.lastVisualPunchReach = remChar.meleeModule.getReach(remChar.properties);
@@ -441,8 +470,7 @@ export class RemotePlayerNetReconciler {
     // Sync Ground Slam visual shockwave ring & armed indicator on remote character using local clock
     remChar.isSlamArmed = Boolean(c.isSlamArmed);
     if (remChar.slamModule && c.lastSlamTime !== undefined) {
-      const prevSlamSeq = (remChar as any)._lastReceivedSlamSeq ?? 0;
-      if (c.lastSlamTime !== prevSlamSeq && c.lastSlamTime > 0) {
+      if (consumeVisualEvent("slam", c.lastSlamTime)) {
         (remChar as any)._lastReceivedSlamSeq = c.lastSlamTime;
         remChar.slamModule.lastVisualSlamTime = performance.now();
         remChar.slamModule.lastVisualSlamPos = {
@@ -455,8 +483,7 @@ export class RemotePlayerNetReconciler {
     }
     // Sync Self-Throw / Telekinetic Dash visual launch burst on remote character using local clock
     if (remChar.flightModule && c.lastDashTime !== undefined) {
-      const prevDashSeq = (remChar as any)._lastReceivedDashSeq ?? 0;
-      if (c.lastDashTime !== prevDashSeq && c.lastDashTime > 0) {
+      if (consumeVisualEvent("dash", c.lastDashTime)) {
         (remChar as any)._lastReceivedDashSeq = c.lastDashTime;
         remChar.flightModule.lastVisualDashTime = performance.now();
         remChar.flightModule.lastVisualDashPos = {
@@ -475,8 +502,7 @@ export class RemotePlayerNetReconciler {
     (remChar as any).isTkLowPowerRemote = Boolean(c.isTkLowPower);
     // Sync Telepunch visual wave & client bullet deflection on remote character using local clock
     if (remChar.telepunchModule && c.lastTelepunchTime !== undefined) {
-      const prevTpSeq = (remChar as any)._lastReceivedTelepunchSeq ?? 0;
-      if (c.lastTelepunchTime !== prevTpSeq && c.lastTelepunchTime > 0) {
+      if (consumeVisualEvent("telepunch", c.lastTelepunchTime)) {
         (remChar as any)._lastReceivedTelepunchSeq = c.lastTelepunchTime;
         const dirX = c.telepunchDirX ?? Math.cos(remChar.facingAngle ?? 0);
         const dirY = c.telepunchDirY ?? Math.sin(remChar.facingAngle ?? 0);
@@ -585,6 +611,11 @@ export class RemotePlayerNetReconciler {
    * Prune disconnected remote players that are no longer in the authoritative snapshot.
    */
   public static pruneDisconnectedRemotePlayers(gameLoop: GameLoop, activeCharIds: Set<string>): void {
+    for (const remId of RemotePlayerNetReconciler.lastSeenVisualSeqs.keys()) {
+      if (!activeCharIds.has(remId)) {
+        RemotePlayerNetReconciler.lastSeenVisualSeqs.delete(remId);
+      }
+    }
     for (const remId of gameLoop.playerManager.remotePlayers.keys()) {
       if (!activeCharIds.has(remId)) {
         gameLoop.playerManager.removeRemoteCharacter(remId);

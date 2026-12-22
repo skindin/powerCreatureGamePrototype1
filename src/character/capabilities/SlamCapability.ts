@@ -62,6 +62,13 @@ export class SlamCapability {
       return;
     }
 
+    // Do not arm or keep the airborne slam indicator active when out of energy or exhausted
+    if (!sm.canAffordEnergy(char)) {
+      char.isSlamArmed = false;
+      char.slamPeakDownwardSpeed = 0;
+      return;
+    }
+
     const groundedBefore = SlamCapability.isGroundedNow(char);
     if (groundedBefore) {
       // Holding the button while already standing on the ground never arms a slam

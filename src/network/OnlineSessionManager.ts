@@ -1516,7 +1516,7 @@ export class OnlineSessionManager {
           if (isStaleAlive) {
             RemotePlayerNetReconciler.removeHiddenRemoteCharacter(this.gameLoop, c.id);
           } else {
-            RemotePlayerNetReconciler.syncRemoteCharacterState(this.gameLoop, c);
+            RemotePlayerNetReconciler.syncRemoteCharacterState(this.gameLoop, c, snapshot.sentAt);
           }
         } else {
           LocalPlayerNetReconciler.reconcileLocalCharacterStats(this.gameLoop, this.client, c);
