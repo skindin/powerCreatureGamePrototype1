@@ -102,6 +102,16 @@ export class PlayerManager {
   public onPlayersChanged?: () => void;
   public onReliableActionDispatched?: (action: ReliableActionCommand) => void;
   private lastHeldObjectIds: Map<string, string | null> = new Map();
+  private activeSweptGrabSeekers: Array<{
+    playerId: string;
+    entry?: PlayerEntry;
+    char: Character;
+    aimTarget: { x: number; y: number } | null;
+    isKeyboardPlayer: boolean;
+    slotIndex?: number;
+    pktTick: number;
+    isReplay: boolean;
+  }> = [];
   private lastGrappledTargetIds: Map<string, string | null> = new Map();
   private grabSuppressedStates: Map<string, GrabSuppressionState> = new Map();
   public baseCharacter: Character;
@@ -1467,6 +1477,7 @@ export class PlayerManager {
   ): void {
     const input = this.inputManager;
     (this.arena as any).worldObjects = objects;
+    this.activeSweptGrabSeekers = [];
 
     for (const [playerId, pkt] of inputs) {
       const entry = this.players.get(playerId);
@@ -2649,6 +2660,28 @@ export class PlayerManager {
           }
         }
       }
+      if (
+        !isEditMode &&
+        isSeeking &&
+        !char.heldObject &&
+        !char.grappledTarget &&
+        !char.telekineticTarget &&
+        !char.isDying &&
+        !(char as any).isAwaitingRespawn &&
+        (char.pickupModule?.enabled || char.grappleModule?.enabled || char.telekinesisModule?.enabled) &&
+        !this.getGrabSuppressionState(char.id).grabSuppressed
+      ) {
+        this.activeSweptGrabSeekers.push({
+          playerId,
+          entry,
+          char,
+          aimTarget,
+          isKeyboardPlayer,
+          slotIndex: entry?.slotIndex,
+          pktTick: pkt.tick ?? 0,
+          isReplay,
+        });
+      }
     }
 
     // When no player device is connected and no keyboard packet was processed, settle baseCharacter naturally
@@ -2720,6 +2753,123 @@ export class PlayerManager {
   /**
    * Updates character physics and input integration for all active players
    */
+  public processContinuousSweptGrabs(objects: GameObject[], isEditMode: boolean): void {
+    if (isEditMode || this.activeSweptGrabSeekers.length === 0) {
+      this.activeSweptGrabSeekers = [];
+      return;
+    }
+    const seekers = this.activeSweptGrabSeekers;
+    this.activeSweptGrabSeekers = [];
+
+    for (const seeker of seekers) {
+      const char = seeker.char;
+      if (char.isDying || (char as any).isAwaitingRespawn) continue;
+      if (char.heldObject || char.grappledTarget || char.telekineticTarget) continue;
+      if (this.getGrabSuppressionState(char.id).grabSuppressed) continue;
+
+      const otherEntities = [...this.allCharacters.filter((c) => c !== char), ...objects];
+      let targetObj: GameObject | null = null;
+      if (!seeker.isKeyboardPlayer && seeker.slotIndex !== undefined) {
+        const slot = this.inputManager.gamepadSlots.get(seeker.slotIndex);
+        if (slot && slot.connected) {
+          targetObj = this.findGamepadGrabTarget(char, slot, seeker.slotIndex, otherEntities);
+        }
+      } else if (seeker.aimTarget) {
+        targetObj = GrabIntentArbiter.findTarget(
+          char,
+          seeker.aimTarget.x,
+          seeker.aimTarget.y,
+          otherEntities,
+          this.arena.wallHeight,
+          Infinity,
+          this.arena.visualAltitudeScale ?? 0.5
+        );
+      } else {
+        targetObj = GrabIntentArbiter.findTargetByDirection(
+          char,
+          Math.cos(char.facingAngle),
+          Math.sin(char.facingAngle),
+          false,
+          otherEntities,
+          this.arena.wallHeight
+        );
+      }
+      if (!targetObj) continue;
+
+      const netTargetId = PlayerManager.getNetworkEntityId(targetObj) || targetObj.id;
+      const actPlayerId = seeker.entry?.id || char.playerId || seeker.playerId || "keyboard";
+      if (this.isOnlineMode) {
+        const gState = this.getGrabSuppressionState(char.id);
+        gState.grabSuppressed = true;
+        if (seeker.isKeyboardPlayer) {
+          gState.mouseGrabSuppressed = true;
+          gState.keyEGrabSuppressed = true;
+        } else {
+          gState.rtGrabSuppressed = true;
+          gState.bGrabSuppressed = true;
+        }
+        const expectsGrapple = Boolean(
+          char.grappleModule?.enabled &&
+          (!char.pickupModule?.enabled || !GrabIntentArbiter.canLift(char, targetObj)) &&
+          !char.telekinesisModule?.enabled
+        );
+        this.onPriorityGrabRequested?.(seeker.playerId, char.id, netTargetId);
+        if (expectsGrapple) {
+          ClientActionDispatcher.dispatchGrappleConnect(
+            this.onReliableActionDispatched,
+            seeker.isReplay,
+            actPlayerId,
+            seeker.pktTick,
+            netTargetId
+          );
+        } else {
+          ClientActionDispatcher.dispatchPickup(
+            this.onReliableActionDispatched,
+            seeker.isReplay,
+            actPlayerId,
+            seeker.pktTick,
+            netTargetId
+          );
+        }
+      } else {
+        let itemToHold: GameObject = targetObj;
+        if (targetObj.spawnerModule && targetObj.spawnerModule.enabled) {
+          const clone = targetObj.spawnerModule.triggerClone(targetObj, this.arena, objects);
+          if (clone) itemToHold = clone;
+        }
+        const result = GrabIntentArbiter.executeGrab(char, itemToHold, this.arena.wallHeight);
+        if (!result.success) {
+          (char as any)._pendingConsumeAfterGrab = false;
+          (char as any)._pendingConsumeTargetId = null;
+          if (itemToHold !== targetObj) {
+            const idx = objects.indexOf(itemToHold);
+            if (idx !== -1) objects.splice(idx, 1);
+          }
+        } else {
+          this.lastHeldObjectIds.set(char.id, itemToHold.id);
+          char.isUsingItem = false;
+          char.eatRateWatts = 0;
+          if ((char as any)._pendingConsumeAfterGrab) {
+            (char as any)._pendingConsumeAfterGrab = false;
+            (char as any)._pendingConsumeTargetId = null;
+            if (char.hasPrimaryItemAbility()) {
+              (char as any)._isConsumeToggledOn = true;
+              (char as any)._toggledConsumeItemId = itemToHold.id;
+              char.isUsingItem = true;
+            }
+          }
+          ClientActionDispatcher.dispatchPickup(
+            this.onReliableActionDispatched,
+            seeker.isReplay,
+            actPlayerId,
+            seeker.pktTick,
+            PlayerManager.getNetworkEntityId(itemToHold) || itemToHold.id
+          );
+        }
+      }
+    }
+  }
+
   public updatePlayers(
     dt: number,
     objects: GameObject[],

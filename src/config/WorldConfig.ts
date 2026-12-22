@@ -254,6 +254,8 @@ export interface SerializedCharacterConfig {
     enabled?: boolean;
     pickupReach?: number;
     maxPower?: number;
+    maxGrabRelativeVelocity?: number;
+    enforceMaxGrabRelativeVelocity?: boolean;
     consumesEnergy?: boolean;
     allowPartialPower?: boolean;
   };
@@ -265,6 +267,8 @@ export interface SerializedCharacterConfig {
     shoveImpulse?: number;
     breakoutDistanceRatio?: number;
     maxPower?: number;
+    maxGrabRelativeVelocity?: number;
+    enforceMaxGrabRelativeVelocity?: boolean;
     consumesEnergy?: boolean;
     allowPartialPower?: boolean;
   };
@@ -660,6 +664,10 @@ function serializeCharacterCore(
       enabled: char.pickupModule.enabled,
       pickupReach: char.pickupModule.pickupReachProp ? char.pickupModule.pickupReachProp.get(char.properties) : 1.2,
       maxPower: char.pickupModule.maxPowerProp ? char.pickupModule.maxPowerProp.get(char.properties) : undefined,
+      maxGrabRelativeVelocity: char.pickupModule.maxGrabRelativeVelocityProp
+        ? char.pickupModule.maxGrabRelativeVelocityProp.get(char.properties)
+        : 25.0,
+      enforceMaxGrabRelativeVelocity: char.pickupModule.enforceMaxGrabRelativeVelocity,
       consumesEnergy: char.pickupModule.consumesEnergy,
       allowPartialPower: char.pickupModule.allowPartialPower,
     };
@@ -675,6 +683,10 @@ function serializeCharacterCore(
       shoveImpulse: char.grappleModule.shoveImpulseProp ? char.grappleModule.shoveImpulseProp.get(char.properties) : 16.0,
       breakoutDistanceRatio: char.grappleModule.breakoutDistanceRatioProp ? char.grappleModule.breakoutDistanceRatioProp.get(char.properties) : 1.4,
       maxPower: char.grappleModule.maxPowerProp ? char.grappleModule.maxPowerProp.get(char.properties) : 250.0,
+      maxGrabRelativeVelocity: char.grappleModule.maxGrabRelativeVelocityProp
+        ? char.grappleModule.maxGrabRelativeVelocityProp.get(char.properties)
+        : 25.0,
+      enforceMaxGrabRelativeVelocity: char.grappleModule.enforceMaxGrabRelativeVelocity,
       consumesEnergy: char.grappleModule.consumesEnergy,
       allowPartialPower: char.grappleModule.allowPartialPower,
     };
@@ -1179,6 +1191,13 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
             pm.maxPowerProp.set(pickupPower, char.properties);
             char.properties?.set("pickupPowerCapacity", pickupPower);
           }
+          if (config.pickupModule.maxGrabRelativeVelocity !== undefined && pm.maxGrabRelativeVelocityProp) {
+            pm.maxGrabRelativeVelocityProp.set(config.pickupModule.maxGrabRelativeVelocity, char.properties);
+            char.properties?.set("maxPickupRelativeVelocity", config.pickupModule.maxGrabRelativeVelocity);
+          }
+          if (config.pickupModule.enforceMaxGrabRelativeVelocity !== undefined) {
+            pm.enforceMaxGrabRelativeVelocity = config.pickupModule.enforceMaxGrabRelativeVelocity;
+          }
           if (config.pickupModule.consumesEnergy !== undefined) pm.consumesEnergy = config.pickupModule.consumesEnergy;
           if (config.pickupModule.allowPartialPower !== undefined) pm.allowPartialPower = config.pickupModule.allowPartialPower;
         }
@@ -1211,6 +1230,13 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
           if (grapplePower !== undefined && gm.maxPowerProp) {
             gm.maxPowerProp.set(grapplePower, char.properties);
             char.properties?.set("grappleMaxPower", grapplePower);
+          }
+          if (config.grappleModule.maxGrabRelativeVelocity !== undefined && gm.maxGrabRelativeVelocityProp) {
+            gm.maxGrabRelativeVelocityProp.set(config.grappleModule.maxGrabRelativeVelocity, char.properties);
+            char.properties?.set("maxGrappleRelativeVelocity", config.grappleModule.maxGrabRelativeVelocity);
+          }
+          if (config.grappleModule.enforceMaxGrabRelativeVelocity !== undefined) {
+            gm.enforceMaxGrabRelativeVelocity = config.grappleModule.enforceMaxGrabRelativeVelocity;
           }
           if (config.grappleModule.consumesEnergy !== undefined) gm.consumesEnergy = config.grappleModule.consumesEnergy;
           if (config.grappleModule.allowPartialPower !== undefined) gm.allowPartialPower = config.grappleModule.allowPartialPower;

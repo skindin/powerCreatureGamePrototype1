@@ -7,6 +7,8 @@ export interface GrappleModuleOptions {
   grappleReach?: number;
   shoveImpulse?: number;
   breakoutDistanceRatio?: number;
+  maxGrabRelativeVelocity?: number;
+  enforceMaxGrabRelativeVelocity?: boolean;
   consumesEnergy?: boolean;
   allowPartialPower?: boolean;
   maxPower?: number;
@@ -41,15 +43,43 @@ export class GrappleModule {
   /** Maximum wattage capacity for grapple operations */
   public maxPowerProp: DynamicProperty;
 
+  /** Maximum 3D relative speed (u/s) allowed to grapple/catch a target */
+  public maxGrabRelativeVelocityProp: DynamicProperty;
+  public enforceMaxGrabRelativeVelocity: boolean = true;
+
   constructor(options?: GrappleModuleOptions) {
     this.grappleReachProp = new DynamicProperty(options?.grappleReach ?? 1.3);
     this.shoveImpulseProp = new DynamicProperty(options?.shoveImpulse ?? 16.0);
     this.breakoutDistanceRatioProp = new DynamicProperty(options?.breakoutDistanceRatio ?? 1.4);
     this.maxPowerProp = new DynamicProperty(options?.maxPower ?? 1000.0);
+    this.maxGrabRelativeVelocityProp = new DynamicProperty(options?.maxGrabRelativeVelocity ?? 25.0);
+    if (options?.enforceMaxGrabRelativeVelocity !== undefined) {
+      this.enforceMaxGrabRelativeVelocity = options.enforceMaxGrabRelativeVelocity;
+    }
 
     this.consumesEnergy = options?.consumesEnergy ?? true;
     if (options?.allowPartialPower !== undefined) this.allowPartialPower = options.allowPartialPower;
     if (options?.enabled !== undefined) this.enabled = options.enabled;
+  }
+
+  public get maxGrabRelativeVelocity(): number {
+    return this.maxGrabRelativeVelocityProp.literalValue;
+  }
+  public set maxGrabRelativeVelocity(val: number) {
+    this.maxGrabRelativeVelocityProp.literalValue = val;
+  }
+  public getMaxGrabRelativeVelocity(registry?: ObjectPropertiesRegistry): number {
+    return this.maxGrabRelativeVelocityProp.get(registry);
+  }
+
+  public isWithinRelativeVelocity(character: Character, target: GameObject): boolean {
+    if (!this.enforceMaxGrabRelativeVelocity) return true;
+    const relSpeed = Math.hypot(
+      (target.velocity?.x ?? 0) - (character.velocity?.x ?? 0),
+      (target.velocity?.y ?? 0) - (character.velocity?.y ?? 0),
+      (target.verticalVelocity ?? 0) - (character.verticalVelocity ?? 0)
+    );
+    return relSpeed <= this.maxGrabRelativeVelocityProp.get(character.properties) + 1e-4;
   }
 
   public get grappleReach(): number {
@@ -102,6 +132,7 @@ export class GrappleModule {
   ): boolean {
     if (!this.enabled || target === character || target.isHeld) return false;
     if (target.lastThrower === character) return false;
+    if (!this.isWithinRelativeVelocity(character, target)) return false;
 
     const charZ = Math.max(
       character.position.z,
@@ -114,13 +145,30 @@ export class GrappleModule {
       target.standingWall ? wallHeight : 0
     );
 
-    const dx = target.position.x - character.position.x;
-    const dy = target.position.y - character.position.y;
-    const dz = targetZ - charZ;
-    const dist3D = Math.hypot(dx, dy, dz);
+    const c0x = character.hasPrevPosition ? character.prevPosition.x : character.position.x;
+    const c0y = character.hasPrevPosition ? character.prevPosition.y : character.position.y;
+    const c0z = character.hasPrevPosition ? character.prevPosition.z : charZ;
+    const o0x = target.hasPrevPosition ? target.prevPosition.x : target.position.x;
+    const o0y = target.hasPrevPosition ? target.prevPosition.y : target.position.y;
+    const o0z = target.hasPrevPosition ? target.prevPosition.z : targetZ;
+
+    const r0x = o0x - c0x;
+    const r0y = o0y - c0y;
+    const r0z = o0z - c0z;
+    const r1x = target.position.x - character.position.x;
+    const r1y = target.position.y - character.position.y;
+    const r1z = targetZ - charZ;
+    const drx = r1x - r0x;
+    const dry = r1y - r0y;
+    const drz = r1z - r0z;
+    const drSq = drx * drx + dry * dry + drz * drz;
+    const t = drSq > 1e-10
+      ? Math.max(0, Math.min(1, -(r0x * drx + r0y * dry + r0z * drz) / drSq))
+      : 1;
+    const minDist3D = Math.hypot(r0x + t * drx, r0y + t * dry, r0z + t * drz);
 
     const reach = this.grappleReachProp.get(character.properties);
-    return dist3D <= reach;
+    return minDist3D <= reach;
   }
 
   /**
@@ -159,6 +207,7 @@ export class GrappleModule {
   public grapple(character: Character, target: GameObject): boolean {
     if (!this.enabled) return false;
     if (character.heldObject || (character as any).grappledTarget) return false;
+    if (!this.isWithinRelativeVelocity(character, target)) return false;
 
     // Wake target up
     target.wakeUp();

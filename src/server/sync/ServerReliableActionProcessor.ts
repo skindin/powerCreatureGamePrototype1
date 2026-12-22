@@ -188,34 +188,43 @@ export class ServerReliableActionProcessor {
             const grabRes = GrabIntentArbiter.executeGrab(char, itemToHold, sim.arena.wallHeight);
             let mode = grabRes.mode;
             if (!grabRes.success) {
-              // Network latency reach tolerance (up to 1.4x reach)
-              const dx = itemToHold.position.x - char.position.x;
-              const dy = itemToHold.position.y - char.position.y;
-              const dz = (itemToHold.position.z ?? 0) - (char.position.z ?? 0);
-              const dist3D = Math.hypot(dx, dy, dz);
-              const maxToleranceReach = Math.max(
-                char.pickupModule?.enabled ? char.pickupModule.pickupReachProp.get(char.properties) : 0,
-                char.grappleModule?.enabled ? char.grappleModule.getGrappleReach(char.properties) : 0,
-                char.telekinesisModule?.enabled ? char.telekinesisModule.getTelekinesisReach(char.properties) : 0
-              ) * 1.45;
+              // Network latency reach tolerance (up to 1.45x reach, using continuous swept 3D closest approach)
+              const approach = GrabIntentArbiter.computeSweptGrabApproach(char, itemToHold, sim.arena.wallHeight);
+              const dist3D = approach.minDist3D;
+              const basePickupReach = char.pickupModule?.enabled
+                ? char.pickupModule.pickupReachProp.get(char.properties)
+                : 0;
+              const baseGrappleReach = char.grappleModule?.enabled
+                ? char.grappleModule.getGrappleReach(char.properties)
+                : 0;
+              const baseTkReach = char.telekinesisModule?.enabled
+                ? char.telekinesisModule.getTelekinesisReach(char.properties)
+                : 0;
+              const maxToleranceReach = Math.max(basePickupReach, baseGrappleReach, baseTkReach) * 1.45;
               if (dist3D <= maxToleranceReach && !itemToHold.isImmovable) {
-                const tkReach = char.telekinesisModule?.enabled
-                  ? char.telekinesisModule.getTelekinesisReach(char.properties) * 1.45
-                  : 0;
-                const pickupReach = char.pickupModule?.enabled
-                  ? char.pickupModule.pickupReachProp.get(char.properties) * 1.45
-                  : 0;
-                const grappleReach = char.grappleModule?.enabled
-                  ? char.grappleModule.getGrappleReach(char.properties) * 1.45
-                  : 0;
-                if (char.pickupModule?.enabled && GrabIntentArbiter.canLift(char, itemToHold) && dist3D <= pickupReach) {
+                const tkReach = baseTkReach * 1.45;
+                const pickupReach = basePickupReach * 1.45;
+                const grappleReach = baseGrappleReach * 1.45;
+                if (
+                  char.pickupModule?.enabled &&
+                  GrabIntentArbiter.canLift(char, itemToHold) &&
+                  char.pickupModule.isWithinRelativeVelocity(char, itemToHold) &&
+                  dist3D <= pickupReach
+                ) {
                   char.pickupModule.pickup(char, itemToHold);
                   if ((char.heldObject as GameObject | null) === itemToHold) {
                     itemToHold.isHeld = true;
                     itemToHold.heldBy = char;
                     mode = "pickup";
                   }
-                } else if (char.grappleModule?.enabled && dist3D <= grappleReach) {
+                } else if (
+                  char.grappleModule?.enabled &&
+                  char.grappleModule.isWithinRelativeVelocity(char, itemToHold) &&
+                  dist3D <= grappleReach
+                ) {
+                  if (approach.endDist3D > baseGrappleReach) {
+                    GrabIntentArbiter.snapTargetToSweptCatchPoint(char, itemToHold, approach, baseGrappleReach);
+                  }
                   char.grappledTarget = itemToHold;
                   (itemToHold as any).grappledBy = char;
                   char.hasDiedAwaitingNewPickup = false;

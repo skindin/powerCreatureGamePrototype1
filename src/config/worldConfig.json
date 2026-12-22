@@ -12327,6 +12327,8 @@
           "enabled": true,
           "pickupReach": 1.3,
           "maxPower": 250,
+          "maxGrabRelativeVelocity": 45,
+          "enforceMaxGrabRelativeVelocity": true,
           "consumesEnergy": false,
           "allowPartialPower": false
         },
@@ -12337,6 +12339,8 @@
           "shoveImpulse": 14,
           "breakoutDistanceRatio": 1.4,
           "maxPower": 650,
+          "maxGrabRelativeVelocity": 45,
+          "enforceMaxGrabRelativeVelocity": true,
           "consumesEnergy": true,
           "allowPartialPower": false
         },

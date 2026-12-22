@@ -737,6 +737,10 @@ export class GameLoop {
     this.arena.entities = [...this.allCharacters, ...this.objects];
     this.arena.visualAltitudeScale = this.renderer.getHoverScale();
 
+    // Snapshot start-of-tick 3D positions for continuous swept grab detection
+    for (const ch of this.allCharacters) ch.snapshotPrevPosition(this.arena.wallHeight);
+    for (const obj of this.objects) obj.snapshotPrevPosition(this.arena.wallHeight);
+
     // 1. Poll connected Gamepads (rising-edge A button to join, analog sticks, triggers)
     input.pollGamepadSlots(
       this.players,
@@ -948,6 +952,9 @@ export class GameLoop {
 
     // 3d. Update active ballistic bullets and gun overheat cooldown
     BulletManager.getInstance().update(dt, this.arena, this.allCharacters, this.objects);
+
+    // 3e. Continuous swept grab interception (catches fast objects passing through reach mid-tick before collision impact)
+    this.playerManager.processContinuousSweptGrabs(this.objects, this.devPanel.isEditMode);
 
     // 4. Resolve collisions across all characters and objects via CollisionResolver
     CollisionResolver.resolveEntityCollisions(

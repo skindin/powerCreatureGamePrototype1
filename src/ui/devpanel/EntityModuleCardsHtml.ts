@@ -490,6 +490,8 @@ export class EntityModuleCardsHtml {
             ${!pickupEnabled ? `<div class="module-dep-warning">⚠️ Inactive: Pickup Ability is disabled</div>` : ""}
             <div id="prop-socket-pickup-reach"></div>
             <div id="prop-socket-pickup-power-cap"></div>
+            <div id="prop-socket-pickup-max-rel-vel"></div>
+            ${renderToggleRow("check-pickup-enforce-max-rel-vel", "Enforce Max Grab Rel. Velocity", Boolean(char.pickupModule?.enforceMaxGrabRelativeVelocity), "Save Enforce Max Grab Relative Velocity to project")}
             ${renderToggleRow("check-pickup-energy", "Consumes Energy", Boolean(char.pickupModule?.consumesEnergy), "Save Pickup Consumes Energy to project")}
             <div id="field-pickup-partial-power" style="display: ${char.pickupModule?.consumesEnergy ? "block" : "none"}; padding-left: 8px;">
               ${renderToggleRow("check-pickup-partial-power", "Allow Partial Power", Boolean(char.pickupModule?.allowPartialPower), "Save Pickup Partial Power to project")}
@@ -513,6 +515,8 @@ export class EntityModuleCardsHtml {
             <div id="prop-socket-grapple-shove-impulse"></div>
             <div id="prop-socket-grapple-breakout-ratio"></div>
             <div id="prop-socket-grapple-power-cap"></div>
+            <div id="prop-socket-grapple-max-rel-vel"></div>
+            ${renderToggleRow("check-grapple-enforce-max-rel-vel", "Enforce Max Grab Rel. Velocity", Boolean(char.grappleModule?.enforceMaxGrabRelativeVelocity), "Save Enforce Max Grab Relative Velocity to project")}
             ${renderToggleRow("check-grapple-energy", "Consumes Energy", Boolean(char.grappleModule?.consumesEnergy), "Save Grapple Consumes Energy to project")}
             <div id="field-grapple-partial-power" style="display: ${char.grappleModule?.consumesEnergy ? "block" : "none"}; padding-left: 8px;">
               ${renderToggleRow("check-grapple-partial-power", "Allow Partial Power", Boolean(char.grappleModule?.allowPartialPower), "Save Grapple Partial Power to project")}

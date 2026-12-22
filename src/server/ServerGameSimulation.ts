@@ -543,13 +543,16 @@ export class ServerGameSimulation {
     this.arena.entities = [...this.allCharacters, ...this.objects];
     for (const c of this.allCharacters) {
       (c as any).isServerEntity = true;
+      c.snapshotPrevPosition(this.arena.wallHeight);
     }
     for (const o of this.objects) {
       (o as any).isServerEntity = true;
+      o.snapshotPrevPosition(this.arena.wallHeight);
     }
 
     // 2. Consume queued inputs per character
     const grabRequests: { char: Character; target: GameObject; pkt: PlayerInputPacket }[] = [];
+    const sweptGrabSeekers: { char: Character; pkt: PlayerInputPacket; aimTarget: { x: number; y: number } | null }[] = [];
     const inputDrivenChars = new Set<Character>();
 
     const applyPacketCapabilities = (char: Character, p: any, isStarvedPkt: boolean = false) => {
@@ -784,18 +787,16 @@ export class ServerGameSimulation {
               (!(explicitTarget as any).grappledBy || (explicitTarget as any).grappledBy === char) &&
               (!(explicitTarget as any).telekinesedBy || (explicitTarget as any).telekinesedBy === char)
             ) {
-              const pickupR = char.pickupModule?.enabled ? char.pickupModule.pickupReachProp.get(char.properties) : 0;
-              const grappleR = char.grappleModule?.enabled ? char.grappleModule.getGrappleReach(char.properties) : 0;
+              const basePickupR = char.pickupModule?.enabled && char.pickupModule.isWithinRelativeVelocity(char, explicitTarget)
+                ? char.pickupModule.pickupReachProp.get(char.properties)
+                : 0;
+              const baseGrappleR = char.grappleModule?.enabled && char.grappleModule.isWithinRelativeVelocity(char, explicitTarget)
+                ? char.grappleModule.getGrappleReach(char.properties)
+                : 0;
               const tkR = char.telekinesisModule?.enabled ? char.telekinesisModule.getTelekinesisReach(char.properties) : 0;
-              const maxReach = Math.max(pickupR, grappleR, tkR) * 1.4;
-              const charZ = Math.max(char.position.z, char.supportingSurfaceHeight ?? 0);
-              const targetZ = Math.max(explicitTarget.position.z, explicitTarget.supportingSurfaceHeight ?? 0);
-              const dist3D = Math.hypot(
-                explicitTarget.position.x - char.position.x,
-                explicitTarget.position.y - char.position.y,
-                targetZ - charZ
-              );
-              if (dist3D <= maxReach) {
+              const maxReach = Math.max(basePickupR, baseGrappleR, tkR) * 1.4;
+              const dist3D = GrabIntentArbiter.computeSweptGrabApproach(char, explicitTarget, this.arena.wallHeight).minDist3D;
+              if (maxReach > 0 && dist3D <= maxReach) {
                 return explicitTarget;
               }
             }
@@ -830,6 +831,8 @@ export class ServerGameSimulation {
             (!(target as any).telekinesedBy || (target as any).telekinesedBy === char)
           ) {
             grabRequests.push({ char, target, pkt });
+          } else if (!char.isDying) {
+            sweptGrabSeekers.push({ char, pkt, aimTarget });
           }
         }
 
@@ -1173,6 +1176,37 @@ export class ServerGameSimulation {
 
     // 4a. Step authoritative bullets (cooldown, ray-swept damage & knockback)
     this.bulletManager.update(dt, this.arena, activeCharacters, this.objects);
+
+    // 4a-bis. Pre-collision continuous swept grab interception for fast-moving objects
+    if (sweptGrabSeekers.length > 0) {
+      const sweptGrabRequests: { char: Character; target: GameObject; pkt: PlayerInputPacket }[] = [];
+      for (const seeker of sweptGrabSeekers) {
+        const c = seeker.char;
+        if (c.isDying || (c as any).isAwaitingCharacterSelect) continue;
+        if (c.heldObject || c.grappledTarget || c.telekineticTarget) continue;
+        const others = [...activeCharacters.filter((other) => other !== c), ...this.objects];
+        const grabAimX = seeker.aimTarget ? seeker.aimTarget.x : c.position.x + Math.cos(c.facingAngle);
+        const grabAimY = seeker.aimTarget ? seeker.aimTarget.y : c.position.y + Math.sin(c.facingAngle);
+        const target = GrabIntentArbiter.findTarget(
+          c,
+          grabAimX,
+          grabAimY,
+          others,
+          this.arena.wallHeight
+        );
+        if (
+          target &&
+          (!target.isHeld || target.heldBy === c) &&
+          (!(target as any).grappledBy || (target as any).grappledBy === c) &&
+          (!(target as any).telekinesedBy || (target as any).telekinesedBy === c)
+        ) {
+          sweptGrabRequests.push({ char: c, target, pkt: seeker.pkt });
+        }
+      }
+      if (sweptGrabRequests.length > 0) {
+        this.arbitrateContestedGrabs(sweptGrabRequests);
+      }
+    }
 
     // 4b. Consumption for non-player characters
     for (const char of activeCharacters) {

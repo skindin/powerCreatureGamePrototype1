@@ -35,6 +35,8 @@ export class GameObject {
   public id: string;
   public name: string;
   public position: Vector3D;
+  public prevPosition: Vector3D = { x: 0, y: 0, z: 0 };
+  public hasPrevPosition: boolean = false;
   public color: string;
   public isHeld: boolean;
   private _heldBy: GameObject | null = null;
@@ -222,6 +224,11 @@ export class GameObject {
       x: options.position?.x ?? 0,
       y: options.position?.y ?? 0,
       z: options.position?.z ?? 0,
+    };
+    this.prevPosition = {
+      x: this.position.x,
+      y: this.position.y,
+      z: this.position.z,
     };
     this.color = options.color ?? "#94a3b8";
     this.isHeld = false;
@@ -618,6 +625,18 @@ export class GameObject {
     );
     const safeWallH = Math.max(0.01, wallHeight);
     return Math.floor(effectiveH / safeWallH) + 1;
+  }
+
+  public snapshotPrevPosition(wallHeight: number = 1.0): void {
+    const effZ = Math.max(
+      this.position.z,
+      this.supportingSurfaceHeight ?? 0,
+      this.standingWall ? wallHeight : 0
+    );
+    this.prevPosition.x = this.position.x;
+    this.prevPosition.y = this.position.y;
+    this.prevPosition.z = effZ;
+    this.hasPrevPosition = true;
   }
 
   /** Update physics, gravity, friction, and ground/wall collision */

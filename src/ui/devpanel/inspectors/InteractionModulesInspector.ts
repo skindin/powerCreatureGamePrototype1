@@ -39,6 +39,19 @@ export class InteractionModulesInspector {
         });
         pickupPowerCapSocketEl.appendChild(ppCtrl.element);
       }
+      const pickupMaxRelVelEl = container.querySelector("#prop-socket-pickup-max-rel-vel");
+      if (pickupMaxRelVelEl && char.pickupModule) {
+        const pmrvCtrl = new PropertyControl({
+          property: char.pickupModule.maxGrabRelativeVelocityProp,
+          owner: char,
+          label: "Max Grab Rel. Velocity (u/s)",
+          step: 1.0,
+        });
+        pickupMaxRelVelEl.appendChild(pmrvCtrl.element);
+      }
+      bindToggleSave("check-pickup-enforce-max-rel-vel", char, "pickupModule.enforceMaxGrabRelativeVelocity", "Enforce Max Grab Rel. Velocity", (v) => {
+        if (char.pickupModule) char.pickupModule.enforceMaxGrabRelativeVelocity = v;
+      });
       const checkPickupEnergy = container.querySelector("#check-pickup-energy") as HTMLInputElement;
       const fieldPickupPartialPower = container.querySelector("#field-pickup-partial-power") as HTMLElement;
       const checkPickupPartialPower = container.querySelector("#check-pickup-partial-power") as HTMLInputElement;
@@ -101,6 +114,19 @@ export class InteractionModulesInspector {
         });
         grapplePowerCapSocketEl.appendChild(gpCtrl.element);
       }
+      const grappleMaxRelVelEl = container.querySelector("#prop-socket-grapple-max-rel-vel");
+      if (grappleMaxRelVelEl && char.grappleModule) {
+        const gmrvCtrl = new PropertyControl({
+          property: char.grappleModule.maxGrabRelativeVelocityProp,
+          owner: char,
+          label: "Max Grab Rel. Velocity (u/s)",
+          step: 1.0,
+        });
+        grappleMaxRelVelEl.appendChild(gmrvCtrl.element);
+      }
+      bindToggleSave("check-grapple-enforce-max-rel-vel", char, "grappleModule.enforceMaxGrabRelativeVelocity", "Enforce Max Grab Rel. Velocity", (v) => {
+        if (char.grappleModule) char.grappleModule.enforceMaxGrabRelativeVelocity = v;
+      });
       const checkGrappleEnergy = container.querySelector("#check-grapple-energy") as HTMLInputElement;
       const fieldGrapplePartialPower = container.querySelector("#field-grapple-partial-power") as HTMLElement;
       const checkGrapplePartialPower = container.querySelector("#check-grapple-partial-power") as HTMLInputElement;
