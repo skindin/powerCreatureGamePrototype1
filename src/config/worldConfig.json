@@ -1,6 +1,6 @@
 {
-  "version": 290,
-  "lastSaved": "2026-12-22T11:00:57.139Z",
+  "version": 291,
+  "lastSaved": "2026-12-22T11:25:54.553Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -11922,7 +11922,7 @@
                   "requireCleanPress": false
                 },
                 "enableAnalogTriggerHighAccel": true,
-                "triggerHighAccelThreshold": 0.5,
+                "triggerHighAccelThreshold": 0.8,
                 "accelerateInCurrentDirectionWhenStickIdle": true,
                 "sprint": {
                   "code": null,
@@ -14459,7 +14459,7 @@
                 "requireCleanPress": false
               },
               "enableAnalogTriggerHighAccel": true,
-              "triggerHighAccelThreshold": 0.5,
+              "triggerHighAccelThreshold": 0.8,
               "accelerateInCurrentDirectionWhenStickIdle": true,
               "sprint": {
                 "code": null,
