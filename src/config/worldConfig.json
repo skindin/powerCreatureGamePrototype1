@@ -1,6 +1,6 @@
 {
-  "version": 281,
-  "lastSaved": "2026-12-22T07:02:42.063Z",
+  "version": 284,
+  "lastSaved": "2026-12-22T07:07:52.698Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -20557,38 +20557,7 @@
                 "id": "block-items-gp",
                 "name": "Item Interaction",
                 "enabled": true,
-                "pickup": {
-                  "code": null,
-                  "requireCleanPress": true
-                },
-                "drop": {
-                  "code": "GamepadB",
-                  "requireCleanPress": true
-                },
-                "swap": {
-                  "code": "GamepadRB",
-                  "requireCleanPress": true
-                },
-                "consume": {
-                  "code": "GamepadY",
-                  "requireCleanPress": true
-                },
-                "swapRequiresHolding": false,
-                "triggerPickupWhenEmptyHanded": true,
-                "additionalPickup": {
-                  "code": null
-                },
-                "pickupAndConsume": {
-                  "code": "GamepadY",
-                  "requireCleanPress": false
-                },
-                "pickupAndConsumeWhenEmpty": true,
-                "consumeMode": "toggle",
-                "fireWeapon": {
-                  "code": "GamepadRT"
-                },
-                "rawVectorPresetId": "raw_clamped_close",
-                "gunRawVectorPresetId": "raw_clamped_close"
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "throw",
@@ -23442,37 +23411,7 @@
               "id": "block-items-gp",
               "name": "Item Interaction",
               "enabled": true,
-              "pickup": {
-                "code": null,
-                "requireCleanPress": true
-              },
-              "drop": {
-                "code": "GamepadB",
-                "requireCleanPress": true
-              },
-              "swap": {
-                "code": "GamepadRB",
-                "requireCleanPress": true
-              },
-              "consume": {
-                "code": "GamepadY",
-                "requireCleanPress": true
-              },
-              "swapRequiresHolding": false,
-              "triggerPickupWhenEmptyHanded": true,
-              "additionalPickup": {
-                "code": null
-              },
-              "pickupAndConsumeWhenEmpty": true,
-              "consumeMode": "toggle",
-              "fireWeapon": {
-                "code": "GamepadRT"
-              },
-              "rawVectorPresetId": "raw_clamped_close",
-              "gunRawVectorPresetId": "raw_clamped_close",
-              "consumeHoldContinue": true,
-              "consumeHoldThresholdMs": 220,
-              "consumeChainPickupOnHold": true
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "throw",
