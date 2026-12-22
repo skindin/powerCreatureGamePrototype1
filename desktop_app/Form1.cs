@@ -26,6 +26,7 @@ public partial class Form1 : Form
     private Button btnCopyLink = null!;
     private Button btnViewSettings = null!;
     private Button btnPushData = null!;
+    private Button btnDiscardData = null!;
     private Button btnRefreshClient = null!;
     private Button btnResetMatch = null!;
     private Button btnSyncNewCode = null!;
@@ -180,6 +181,10 @@ public partial class Form1 : Form
         btnPushData.ForeColor = Color.FromArgb(148, 163, 184);
         toolTip.SetToolTip(btnPushData, "Commit and push worldConfig.json data changes to GitHub");
 
+        btnDiscardData = CreateHeaderButton("🗑 Discard Data", async (s, e) => await HandleDiscardDataClickAsync());
+        btnDiscardData.ForeColor = Color.FromArgb(100, 116, 139);
+        toolTip.SetToolTip(btnDiscardData, "No saved unpushed data to discard.");
+
         btnRefreshClient = CreateHeaderButton("🔄 Refresh Client", (s, e) => HandleRefreshClientClick());
         btnRefreshClient.ForeColor = Color.FromArgb(203, 213, 225);
         toolTip.SetToolTip(btnRefreshClient, "Refreshes only the client UI/view (F5), exactly like browser refresh. Server keeps running.");
@@ -209,6 +214,7 @@ public partial class Form1 : Form
         buttonFlow.Controls.Add(btnCopyLink);
         buttonFlow.Controls.Add(btnViewSettings);
         buttonFlow.Controls.Add(btnPushData);
+        buttonFlow.Controls.Add(btnDiscardData);
         buttonFlow.Controls.Add(btnRefreshClient);
         buttonFlow.Controls.Add(btnResetMatch);
         buttonFlow.Controls.Add(btnSyncNewCode);
@@ -951,6 +957,21 @@ public partial class Form1 : Form
                         toolTip.SetToolTip(btnPushData, "All game data is synced with GitHub origin.");
                     }
 
+                    if (isDataModified || unpushedCommitsCount > 0)
+                    {
+                        btnDiscardData.ForeColor = Color.FromArgb(248, 113, 113);
+                        btnDiscardData.FlatAppearance.BorderColor = Color.FromArgb(239, 68, 68);
+                        btnDiscardData.BackColor = Color.FromArgb(45, 20, 24);
+                        toolTip.SetToolTip(btnDiscardData, "Discard all saved, unpushed changes in worldConfig.json and revert to last pushed data.");
+                    }
+                    else
+                    {
+                        btnDiscardData.ForeColor = Color.FromArgb(100, 116, 139);
+                        btnDiscardData.FlatAppearance.BorderColor = Color.FromArgb(51, 65, 85);
+                        btnDiscardData.BackColor = Color.FromArgb(30, 41, 59);
+                        toolTip.SetToolTip(btnDiscardData, "No saved unpushed data to discard.");
+                    }
+
                     if (!string.IsNullOrEmpty(bootCommit) && !string.IsNullOrEmpty(latestCommit) && bootCommit != latestCommit)
                     {
                         btnSyncNewCode.Text = "🚀 Sync New Code (Available!)";
@@ -1031,6 +1052,46 @@ public partial class Form1 : Form
         finally
         {
             btnPushData.Enabled = true;
+        }
+    }
+
+    private async Task HandleDiscardDataClickAsync()
+    {
+        var choice = MessageBox.Show(
+            "Discard all saved, unpushed changes in worldConfig.json and revert to the last pushed version?\n\nThis cannot be undone.",
+            "Confirm Discard Unpushed Data",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning
+        );
+
+        if (choice != DialogResult.Yes) return;
+
+        btnDiscardData.Enabled = false;
+        btnDiscardData.Text = "⏳ Discarding...";
+        try
+        {
+            var resp = await devClient.PostAsync($"http://127.0.0.1:{currentPort}/api/dev/git-discard-data", new StringContent("{}", System.Text.Encoding.UTF8, "application/json"));
+            var content = await resp.Content.ReadAsStringAsync();
+            if (resp.IsSuccessStatusCode)
+            {
+                statusLabel.Text = "🗑 Discarded saved unpushed data!";
+                statusLabel.ForeColor = Color.FromArgb(248, 113, 113);
+                webView?.Reload();
+                await CheckGitStatusAsync();
+            }
+            else
+            {
+                MessageBox.Show($"Failed to discard data:\n{content}", "Discard Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Error discarding data: {ex.Message}", "Network/Git Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            btnDiscardData.Text = "🗑 Discard Data";
+            btnDiscardData.Enabled = true;
         }
     }
 

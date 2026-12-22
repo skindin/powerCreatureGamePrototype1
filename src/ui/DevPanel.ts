@@ -559,7 +559,10 @@ export class DevPanel {
             <span id="dev-save-badge" class="badge-status-clean" style="font-size: 0.72rem; padding: 2px 6px; border-radius: 4px; font-weight: 600; background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.3);">
               ✓ In Sync (v1)
             </span>
-            <button id="btn-revert-from-project" class="btn-secondary-action" style="padding: 3px 8px; font-size: 0.70rem; color: #f87171; border-color: rgba(248, 113, 113, 0.3);" title="Reload arena, objects, and physics from project config">↺ Reload</button>
+            <div style="display: flex; gap: 4px; align-items: center;">
+              <button id="btn-revert-from-project" class="btn-secondary-action" style="padding: 3px 8px; font-size: 0.70rem; color: #94a3b8; border-color: rgba(148, 163, 184, 0.3);" title="Reload arena, objects, and physics from saved project config">↺ Reload</button>
+              <button id="btn-discard-saved-data" class="btn-secondary-action" style="padding: 3px 8px; font-size: 0.70rem; color: #f87171; border-color: rgba(248, 113, 113, 0.4);" title="Discard all saved, unpushed changes in worldConfig.json and revert to last pushed data">🗑️ Discard Unpushed</button>
+            </div>
           </div>
           <div style="display: flex; gap: 4px; align-items: center;">
             <button id="btn-save-scene-objects" class="btn-primary-action" style="flex: 1; padding: 4px 6px; font-size: 0.71rem; display: flex; align-items: center; justify-content: center; gap: 4px; background: #475569; color: white; border: none; border-radius: 4px; cursor: not-allowed; font-weight: 600; opacity: 0.45;" disabled title="Disabled once Play has started. Click Reset to return to a clean scene before saving scene objects.">
@@ -1600,6 +1603,10 @@ export class DevPanel {
 
     this.container.querySelector("#btn-revert-from-project")?.addEventListener("click", () => {
       this.reloadFromDisk();
+    });
+
+    this.container.querySelector("#btn-discard-saved-data")?.addEventListener("click", () => {
+      this.discardSavedData();
     });
 
 
@@ -2926,6 +2933,10 @@ export class DevPanel {
 
   public async pushDataToGit(): Promise<void> {
     return DevConfigPersistence.pushDataToGit(this);
+  }
+
+  public async discardSavedData(): Promise<void> {
+    return DevConfigPersistence.discardSavedData(this);
   }
 
   public async reloadFromDisk(): Promise<void> {

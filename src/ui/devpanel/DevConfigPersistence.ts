@@ -1208,6 +1208,43 @@ export class DevConfigPersistence {
     }
   }
 
+  public static async discardSavedData(panel: DevPanel): Promise<void> {
+    if ((panel as any).isOnlineLocked) {
+      panel.showSaveToast("🔒 Git operations disabled in online mode", true);
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "Discard all saved, unpushed data in worldConfig.json and revert to the last pushed version?\n\nThis cannot be undone."
+    );
+    if (!confirmed) return;
+
+    try {
+      panel.showSaveToast("⏳ Discarding saved unpushed data...");
+      const resp = await fetch("/api/dev/git-discard-data", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+
+      if (!resp.ok) {
+        const errText = await resp.text();
+        throw new Error(errText || `Server responded with status ${resp.status}`);
+      }
+
+      const res = await resp.json();
+      if (res.version !== undefined) {
+        (panel as any).currentConfigVersion = res.version;
+      }
+      await DevConfigPersistence.reloadFromDisk(panel);
+      panel.showSaveToast("🗑️ Discarded saved unpushed data & reloaded!");
+    } catch (err: any) {
+      console.error("Failed to discard saved data:", err);
+      panel.showSaveToast(`❌ Failed to discard: ${err.message || String(err)}`, true);
+      alert("Failed to discard saved unpushed data:\n" + (err.message || String(err)));
+    }
+  }
+
   public static async reloadFromDisk(panel: DevPanel): Promise<void> {
     const container = (panel as any).container as HTMLElement;
     const arena = (panel as any).arena;
