@@ -544,14 +544,18 @@ export class VomitCapability {
     const curStamina = pool.getCurrentStamina(char.properties);
     const minViableBallEnergy = pool.infiniteEnergy ? 50 : Math.min(50, availableEnergy);
     const maxPoolForLaunch = pool.infiniteEnergy ? maxLaunchCap : Math.max(0, availableEnergy - minViableBallEnergy);
-    const reservedLaunchEnergy = pool.infiniteEnergy
+    const reservedLaunchEnergy = !mod.launchConsumesEnergy
       ? maxLaunchCap
-      : (pool.isExhausted ? 0 : Math.max(0, Math.min(maxLaunchCap, curStamina, maxPoolForLaunch)));
+      : pool.infiniteEnergy
+        ? maxLaunchCap
+        : (pool.isExhausted ? 0 : Math.max(0, Math.min(maxLaunchCap, curStamina, maxPoolForLaunch)));
 
     // Ball size/mass receives strictly whatever pool energy remains after prioritizing throw force
     const remainingForBall = pool.infiniteEnergy
       ? maxBallCap
-      : Math.max(0, availableEnergy - reservedLaunchEnergy);
+      : mod.launchConsumesEnergy
+        ? Math.max(0, availableEnergy - reservedLaunchEnergy)
+        : availableEnergy;
     const maxBallEnergyBudget = Math.min(maxBallCap, remainingForBall);
     const minBallEnergy = Math.min(baseBallEnergy, maxBallEnergyBudget);
 
@@ -626,7 +630,7 @@ export class VomitCapability {
 
     let launchMetabolicJ = 0;
     const lv = char.activeTrajectory.launchVel;
-    if (lv && char.energyPool) {
+    if (lv && char.energyPool && char.vomitModule?.launchConsumesEnergy !== false) {
       const eff = Math.max(0.05, char.energyPool.getMuscleEfficiency(char.properties));
       const vSq = lv.vx * lv.vx + lv.vy * lv.vy + lv.vz * lv.vz;
       launchMetabolicJ = Math.min(stats.affordableLaunchEnergy, (0.5 * stats.globMass * vSq) / eff);
@@ -1078,7 +1082,7 @@ export class VomitCapability {
 
     // Deduct metabolic energy put into the barf ball's initial launch velocity (capped by maxLaunchEnergy & stamina)
     const launchSpeedSq = vx * vx + vy * vy + vz * vz;
-    if (launchSpeedSq > 0.01 && !pool.infiniteEnergy) {
+    if (mod.launchConsumesEnergy && launchSpeedSq > 0.01 && !pool.infiniteEnergy) {
       const eff = Math.max(0.05, pool.getMuscleEfficiency(char.properties));
       const desiredLaunchMetabolicJ = (0.5 * globMass * launchSpeedSq) / eff;
       const launchBudget = stats?.affordableLaunchEnergy ?? mod.getMaxLaunchEnergy(char.properties);

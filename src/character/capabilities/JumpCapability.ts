@@ -62,10 +62,12 @@ export class JumpCapability {
     const rawMetabolicJoules = Math.max(15, mechanicalJoules / efficiency);
     const jumpCap = char.jumpMaxPowerProp ? char.jumpMaxPowerProp.get(char.properties) : 1200;
     const metabolicJoules = Math.min(rawMetabolicJoules, Math.max(0, jumpCap));
+    if (metabolicJoules <= 0.001) return false;
 
-    let energyFraction = 1.0;
+    const powerCapFraction = rawMetabolicJoules > 0.001 ? Math.min(1.0, metabolicJoules / rawMetabolicJoules) : 1.0;
+    let energyFraction = powerCapFraction;
     if (char.jumpConsumesEnergy) {
-      if (pool) {
+      if (pool && pool.enabled) {
         if (pool.isExhausted) {
           pool.notifyInsufficientEnergy({
             abilityId: "jump",
@@ -93,7 +95,7 @@ export class JumpCapability {
         if (!burstRes.granted || burstRes.grantedJoules <= 0.001 || (!char.jumpAllowPartialPower && burstRes.fraction < 1.0)) {
           return false;
         }
-        energyFraction = burstRes.fraction * (metabolicJoules / rawMetabolicJoules);
+        energyFraction = burstRes.fraction * powerCapFraction;
       }
     }
 

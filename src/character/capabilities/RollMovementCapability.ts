@@ -180,7 +180,7 @@ export class RollMovementCapability {
       const dirX = movementInput.x / inputMag;
       const dirY = movementInput.y / inputMag;
 
-      const sprintingNow = isSprinting && !(char.energyPool?.isExhausted);
+      const sprintingNow = isSprinting && !(mod.sprintConsumesEnergy && char.energyPool?.enabled && !char.energyPool.infiniteEnergy && char.energyPool.isExhausted);
       const accel = sprintingNow
         ? mod.sprintAccelerationProp.get(char.properties)
         : mod.baseAccelerationProp.get(char.properties);
@@ -194,46 +194,46 @@ export class RollMovementCapability {
       const consumesEnergy = sprintingNow ? mod.sprintConsumesEnergy : mod.rollConsumesEnergy;
       let powerScale = 1.0;
 
-      if (consumesEnergy && char.energyPool) {
-        const totalMass = Math.max(0.2, char.mass);
-        const curSpeed = Math.hypot(char.velocity.x, char.velocity.y);
-        const effSpeed = enforceMax
-          ? Math.max(2.0, Math.min(maxSpeed, curSpeed + 2.0))
-          : Math.max(2.0, curSpeed + 2.0);
-        const rawWatts = (totalMass * accel * effSpeed) / 0.25;
-        const cap = sprintingNow
-          ? mod.maxSprintPowerProp.get(char.properties)
-          : mod.maxRollPowerProp.get(char.properties);
-        const allowPartial = sprintingNow ? mod.sprintAllowPartialPower : mod.rollAllowPartialPower;
+      const totalMass = Math.max(0.2, char.mass);
+      const curSpeed = Math.hypot(char.velocity.x, char.velocity.y);
+      const effSpeed = enforceMax
+        ? Math.max(2.0, Math.min(maxSpeed, curSpeed + 2.0))
+        : Math.max(2.0, curSpeed + 2.0);
+      const rawWatts = (totalMass * accel * effSpeed) / 0.25;
+      const cap = sprintingNow
+        ? mod.maxSprintPowerProp.get(char.properties)
+        : mod.maxRollPowerProp.get(char.properties);
+      const allowPartial = sprintingNow ? mod.sprintAllowPartialPower : mod.rollAllowPartialPower;
 
-        let requestedWatts = rawWatts;
-        if (requestedWatts > cap) {
-          requestedWatts = allowPartial ? cap : 0;
-        }
+      let requestedWatts = rawWatts;
+      if (requestedWatts > cap) {
+        requestedWatts = allowPartial ? cap : 0;
+      }
 
-        const abilityId = sprintingNow ? "sprint" : "roll";
-        if (requestedWatts <= 0.0001) {
-          powerScale = 0;
-          if (rawWatts > 0.01) {
-            char.energyPool.notifyInsufficientEnergy({
-              abilityId,
-              demandedAmount: rawWatts,
-              isBurst: false,
-              unit: "W/s",
-              registry: char.properties,
-            });
-          }
-        } else {
-          const grantedWatts = char.energyPool.requestPower(
-            requestedWatts,
-            dt,
-            char.properties,
-            false,
+      const abilityId = sprintingNow ? "sprint" : "roll";
+      if (requestedWatts <= 0.0001) {
+        powerScale = 0;
+        if (consumesEnergy && char.energyPool && rawWatts > 0.01) {
+          char.energyPool.notifyInsufficientEnergy({
             abilityId,
-            allowPartial
-          );
-          powerScale = requestedWatts > 0 ? Math.min(1.0, grantedWatts / requestedWatts) : 0;
+            demandedAmount: rawWatts,
+            isBurst: false,
+            unit: "W/s",
+            registry: char.properties,
+          });
         }
+      } else if (consumesEnergy && char.energyPool && char.energyPool.enabled) {
+        const grantedWatts = char.energyPool.requestPower(
+          requestedWatts,
+          dt,
+          char.properties,
+          false,
+          abilityId,
+          allowPartial
+        );
+        powerScale = requestedWatts > 0 ? Math.min(1.0, grantedWatts / requestedWatts) : 0;
+      } else {
+        powerScale = 1.0;
       }
 
       // Anti-Drift: actively damp lateral velocity/torque perpendicular to intended movement direction (0 energy cost)

@@ -60,6 +60,18 @@ export class LaserInspector {
       pwrEl.appendChild(ctrl.element);
     }
 
+    const checkEnergy = container.querySelector("#check-laser-consumes-energy") as HTMLInputElement | null;
+    const fieldPartial = container.querySelector("#field-laser-partial-power") as HTMLElement | null;
+    checkEnergy?.addEventListener("change", () => {
+      lm.consumesEnergy = checkEnergy.checked;
+      if (fieldPartial) fieldPartial.style.display = checkEnergy.checked ? "block" : "none";
+      panel.markDirty("player", char);
+    });
+    bindToggleSave("check-laser-consumes-energy", char, "laserModule.consumesEnergy", "Laser Consumes Energy", (v) => {
+      lm.consumesEnergy = v;
+      if (fieldPartial) fieldPartial.style.display = v ? "block" : "none";
+    });
+
     const checkPartial = container.querySelector("#check-laser-partial-power") as HTMLInputElement | null;
     checkPartial?.addEventListener("change", () => {
       lm.allowPartialPower = checkPartial.checked;

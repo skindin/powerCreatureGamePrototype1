@@ -307,6 +307,7 @@ export interface SerializedCharacterConfig {
     damageRate?: number;
     maxPower?: number;
     thickness?: number;
+    consumesEnergy?: boolean;
     allowPartialPower?: boolean;
   };
 
@@ -318,6 +319,7 @@ export interface SerializedCharacterConfig {
     punchFrequency?: number;
     reach?: number;
     width?: number;
+    consumesEnergy?: boolean;
     allowPartialPower?: boolean;
   };
 
@@ -730,6 +732,7 @@ function serializeCharacterCore(
       damageRate: char.laserModule.damageRateProp?.get(char.properties) ?? 25,
       thickness: char.laserModule.thicknessProp?.get(char.properties) ?? 0.1,
       maxPower: char.laserModule.maxPowerProp?.get(char.properties) ?? 2000,
+      consumesEnergy: char.laserModule.consumesEnergy,
       allowPartialPower: char.laserModule.allowPartialPower,
     };
   } else {
@@ -745,6 +748,7 @@ function serializeCharacterCore(
       punchFrequency: char.meleeModule.punchFrequencyProp?.get(char.properties) ?? 2.5,
       reach: char.meleeModule.reachProp?.get(char.properties) ?? 1.2,
       width: char.meleeModule.widthProp?.get(char.properties) ?? 0.8,
+      consumesEnergy: char.meleeModule.consumesEnergy,
       allowPartialPower: char.meleeModule.allowPartialPower,
     };
   } else {
@@ -1377,6 +1381,7 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
           char.laserModule.maxPowerProp.set(laserPower, char.properties);
           char.properties?.set("laserMaxPower", laserPower);
         }
+        if (config.laserModule.consumesEnergy !== undefined) char.laserModule.consumesEnergy = config.laserModule.consumesEnergy;
         if (config.laserModule.allowPartialPower !== undefined) char.laserModule.allowPartialPower = config.laserModule.allowPartialPower;
       }
     }
@@ -1407,6 +1412,7 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
           char.meleeModule.widthProp.set(config.meleeModule.width, char.properties);
           char.properties?.set("meleeWidth", config.meleeModule.width);
         }
+        if (config.meleeModule.consumesEnergy !== undefined) char.meleeModule.consumesEnergy = config.meleeModule.consumesEnergy;
         if (config.meleeModule.allowPartialPower !== undefined) char.meleeModule.allowPartialPower = config.meleeModule.allowPartialPower;
       }
     }
@@ -1433,6 +1439,7 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
         }
         if (cfg.requireEmptyHanded !== undefined) char.telepunchModule.requireEmptyHanded = Boolean(cfg.requireEmptyHanded);
         if (cfg.deflectBullets !== undefined) char.telepunchModule.deflectBullets = Boolean(cfg.deflectBullets);
+        if (cfg.consumesEnergy !== undefined) char.telepunchModule.consumesEnergy = Boolean(cfg.consumesEnergy);
         if (cfg.allowPartialPower !== undefined) char.telepunchModule.allowPartialPower = Boolean(cfg.allowPartialPower);
       }
       char.telepunchModule.registerProperties(char.properties);
@@ -1458,6 +1465,7 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
         if (cfg.minTriggerHeight !== undefined) char.slamModule.minTriggerHeightProp.set(cfg.minTriggerHeight, char.properties);
         if (cfg.groundHeightTolerance !== undefined) char.slamModule.groundHeightToleranceProp.set(cfg.groundHeightTolerance, char.properties);
         if (cfg.cooldownSec !== undefined) char.slamModule.cooldownSecProp.set(cfg.cooldownSec, char.properties);
+        if (cfg.consumesEnergy !== undefined) char.slamModule.consumesEnergy = Boolean(cfg.consumesEnergy);
         if (cfg.allowPartialPower !== undefined) char.slamModule.allowPartialPower = Boolean(cfg.allowPartialPower);
       }
       char.slamModule.registerProperties(char.properties);

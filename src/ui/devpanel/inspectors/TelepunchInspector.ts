@@ -65,6 +65,18 @@ export class TelepunchInspector {
     bindToggleSave("check-telepunch-deflect-bullets", char, "telepunchModule.deflectBullets", "Deflect Incoming Bullets", (v) => {
       tp.deflectBullets = v;
     });
+    const checkEnergy = container.querySelector("#check-telepunch-consumes-energy") as HTMLInputElement | null;
+    const fieldPartial = container.querySelector("#field-telepunch-partial-power") as HTMLElement | null;
+    checkEnergy?.addEventListener("change", () => {
+      tp.consumesEnergy = checkEnergy.checked;
+      if (fieldPartial) fieldPartial.style.display = checkEnergy.checked ? "block" : "none";
+      panel.markDirty("player", char);
+    });
+    bindToggleSave("check-telepunch-consumes-energy", char, "telepunchModule.consumesEnergy", "Telepunch Consumes Energy", (v) => {
+      tp.consumesEnergy = v;
+      if (fieldPartial) fieldPartial.style.display = v ? "block" : "none";
+    });
+
     bindToggleSave("check-telepunch-partial-power", char, "telepunchModule.allowPartialPower", "Telepunch Partial Power", (v) => {
       tp.allowPartialPower = v;
     });

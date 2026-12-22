@@ -405,6 +405,13 @@ export class EnergyGrowthAndVomitInspector {
         <div id="prop-socket-vomit-max-ball-energy"></div>
         <div id="prop-socket-vomit-max-ball-radius"></div>
         <div id="prop-socket-vomit-max-launch-energy"></div>
+        <div class="toggle-row" style="margin: 2px 0 4px 0; display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+          <label for="check-vomit-launch-energy" style="font-size: 0.76rem; color: #cbd5e1; cursor: pointer;">Launch Consumes Energy</label>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <input type="checkbox" id="check-vomit-launch-energy" ${vm.launchConsumesEnergy ? "checked" : ""} />
+            <button type="button" class="prop-save-btn" id="btn-save-vomit-launch-energy" title="Save Launch Consumes Energy to project">💾</button>
+          </div>
+        </div>
         <div id="prop-socket-vomit-floor"></div>
         <div id="prop-socket-vomit-cooldown"></div>
         <div id="prop-socket-vomit-recoil"></div>
@@ -441,6 +448,19 @@ export class EnergyGrowthAndVomitInspector {
     bindProp("#prop-socket-vomit-floor", vm.minRemainingEnergyFloorProp, "Min Remaining Energy Floor (J)", 100);
     bindProp("#prop-socket-vomit-cooldown", vm.cooldownSecondsProp, "Cooldown (s)", 0.05);
     bindProp("#prop-socket-vomit-recoil", vm.recoilMultiplierProp, "Recoil Multiplier (×)", 0.1);
+
+    const checkLaunchEnergy = root.querySelector("#check-vomit-launch-energy") as HTMLInputElement | null;
+    checkLaunchEnergy?.addEventListener("change", () => {
+      vm.launchConsumesEnergy = checkLaunchEnergy.checked;
+      panel.markDirty("player", char);
+    });
+    const btnSaveLaunchEnergy = root.querySelector("#btn-save-vomit-launch-energy") as HTMLButtonElement | null;
+    btnSaveLaunchEnergy?.addEventListener("click", (evt) => {
+      evt.stopPropagation();
+      const val = Boolean(checkLaunchEnergy?.checked);
+      vm.launchConsumesEnergy = val;
+      panel.saveIndividualToggle(char, "vomitModule.launchConsumesEnergy", val, "Vomit Launch Consumes Energy", btnSaveLaunchEnergy);
+    });
 
     const colorInput = root.querySelector("#input-vomit-color") as HTMLInputElement | null;
     colorInput?.addEventListener("change", () => {

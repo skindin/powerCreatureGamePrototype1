@@ -31,6 +31,8 @@ export interface SlamModuleOptions {
   groundHeightTolerance?: number;
   /** Cooldown between slams (seconds) */
   cooldownSec?: number;
+  /** Whether Ground Slam's punch component consumes energy from EnergyPool */
+  consumesEnergy?: boolean;
   /** Whether partial energy bursts are allowed when stamina/energy is below 100% of demanded punch work */
   allowPartialPower?: boolean;
 }
@@ -76,6 +78,7 @@ export class SlamModule {
   public groundHeightToleranceProp: DynamicProperty;
   public cooldownSecProp: DynamicProperty;
 
+  public consumesEnergy: boolean = true;
   public allowPartialPower: boolean = true;
 
   /** Timestamp of last slam execution (performance.now ms) */
@@ -89,6 +92,7 @@ export class SlamModule {
 
   constructor(options?: SlamModuleOptions) {
     if (options?.enabled !== undefined) this.enabled = options.enabled;
+    if (options?.consumesEnergy !== undefined) this.consumesEnergy = options.consumesEnergy;
     if (options?.allowPartialPower !== undefined) this.allowPartialPower = options.allowPartialPower;
 
     this.maxForceProp = new DynamicProperty(options?.maxForce ?? 125.0);
@@ -136,6 +140,7 @@ export class SlamModule {
       minTriggerHeight: this.minTriggerHeightProp.get(registry),
       groundHeightTolerance: this.groundHeightToleranceProp.get(registry),
       cooldownSec: this.cooldownSecProp.get(registry),
+      consumesEnergy: this.consumesEnergy,
       allowPartialPower: this.allowPartialPower,
     };
   }
@@ -226,11 +231,12 @@ export class SlamModule {
     const rawDemandedJoules = mechanicalWorkJoules / Math.max(0.01, muscleEff);
     const demandedJoules = Math.min(rawDemandedJoules, Math.max(0, maxPower));
 
-    let punchForce = maxForce;
+    const powerCapRatio = Math.min(1.0, demandedJoules / Math.max(1.0, mechanicalWorkJoules));
+    let punchForce = demandedJoules > 0.01 ? maxForce * powerCapRatio : 0;
     let energySpentJoules = 0;
 
     const pool = attacker.energyPool;
-    if (pool && pool.enabled && demandedJoules > 0.01) {
+    if (this.consumesEnergy && pool && pool.enabled && demandedJoules > 0.01) {
       if (pool.isExhausted) {
         pool.notifyInsufficientEnergy({
           abilityId: "slam",
@@ -249,7 +255,6 @@ export class SlamModule {
         if (!burstRes.granted || burstRes.fraction <= 0.001) {
           punchForce = 0;
         } else {
-          const powerCapRatio = Math.min(1.0, demandedJoules / Math.max(1.0, mechanicalWorkJoules));
           punchForce = maxForce * burstRes.fraction * powerCapRatio;
           energySpentJoules = burstRes.grantedJoules;
         }

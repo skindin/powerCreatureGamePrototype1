@@ -472,7 +472,7 @@ export class FlightCapability {
           budgetWatts = grantedWatts;
         }
       } else {
-        budgetWatts = cap > 0 ? Math.min(plan.rawDemandedWatts, cap) : plan.rawDemandedWatts;
+        budgetWatts = cap > 0 ? plan.requestedWatts : plan.rawDemandedWatts;
       }
 
       if (budgetWatts > 0.0001) {

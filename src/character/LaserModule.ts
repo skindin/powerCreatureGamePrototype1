@@ -12,6 +12,7 @@ export interface LaserModuleOptions {
   thickness?: number;
   maxPower?: number;
   energyBusId?: string;
+  consumesEnergy?: boolean;
   allowPartialPower?: boolean;
   enabled?: boolean;
 }
@@ -47,6 +48,9 @@ export class LaserModule {
   /** Maximum power rating (Watts) demanded when operating at max damage rate */
   public maxPowerProp: DynamicProperty;
 
+  /** Whether firing the laser consumes energy from EnergyPool */
+  public consumesEnergy: boolean = true;
+
   /** Whether to allow partial power firing when pool cannot satisfy 100% wattage */
   public allowPartialPower: boolean = true;
 
@@ -63,6 +67,7 @@ export class LaserModule {
 
   constructor(options?: LaserModuleOptions) {
     if (options?.enabled !== undefined) this.enabled = options.enabled;
+    if (options?.consumesEnergy !== undefined) this.consumesEnergy = options.consumesEnergy;
     if (options?.allowPartialPower !== undefined) this.allowPartialPower = options.allowPartialPower;
 
     const baseDamage = options?.damageRate ?? 50.0;
@@ -329,38 +334,42 @@ export class LaserModule {
       const demandedWatts = this.calculateDemandedPower(registry, throttle);
       let grantedWatts = 0;
 
-      if (demandedWatts > 0) {
-        const pool = character.energyPool;
-        if (pool && pool.enabled && !pool.isExhausted) {
-          grantedWatts = pool.requestPower(
-            demandedWatts,
-            dt,
-            registry,
-            false,
-            "laser_blast",
-            this.allowPartialPower
-          );
+      if (this.consumesEnergy) {
+        if (demandedWatts > 0) {
+          const pool = character.energyPool;
+          if (pool && pool.enabled && !pool.isExhausted) {
+            grantedWatts = pool.requestPower(
+              demandedWatts,
+              dt,
+              registry,
+              false,
+              "laser_blast",
+              this.allowPartialPower
+            );
+          }
         }
-      }
+        this.actualPowerWatts = grantedWatts;
 
-      this.actualPowerWatts = grantedWatts;
-
-      // If no power granted (or pool exhausted), laser cuts off and deals 0 damage
-      if (demandedWatts > 0 && grantedWatts <= 0.001) {
-        if (character.energyPool) {
-          character.energyPool.notifyInsufficientEnergy({
-            abilityId: "laser_blast",
-            demandedAmount: demandedWatts,
-            isBurst: false,
-            unit: "W/s",
-            registry,
-          });
+        // If no power granted (or pool exhausted), laser cuts off and deals 0 damage
+        if (demandedWatts > 0 && grantedWatts <= 0.001) {
+          if (character.energyPool) {
+            character.energyPool.notifyInsufficientEnergy({
+              abilityId: "laser_blast",
+              demandedAmount: demandedWatts,
+              isBurst: false,
+              unit: "W/s",
+              registry,
+            });
+          }
+          this.actualDamageRate = 0;
+          this.isFiring = false;
+          character.isLaserFiring = false;
+          this.hitEntities = [];
+          return;
         }
-        this.actualDamageRate = 0;
-        this.isFiring = false;
-        character.isLaserFiring = false;
-        this.hitEntities = [];
-        return;
+      } else {
+        grantedWatts = demandedWatts;
+        this.actualPowerWatts = 0;
       }
 
       const powerRatio = demandedWatts > 0 ? Math.min(1.0, grantedWatts / demandedWatts) : 1.0;

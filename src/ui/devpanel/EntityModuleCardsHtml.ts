@@ -755,7 +755,10 @@ export class EntityModuleCardsHtml {
           <div id="prop-socket-laser-thickness"></div>
           <div id="prop-socket-laser-max-power"></div>
 
-          ${renderToggleRow("check-laser-partial-power", "Allow Partial Power", Boolean(lm.allowPartialPower), "Save Laser Partial Power to project")}
+          ${renderToggleRow("check-laser-consumes-energy", "Consumes Energy", Boolean(lm.consumesEnergy), "Save Laser Consumes Energy to project")}
+          <div id="field-laser-partial-power" style="display: ${lm.consumesEnergy ? "block" : "none"}; padding-left: 8px;">
+            ${renderToggleRow("check-laser-partial-power", "Allow Partial Power", Boolean(lm.allowPartialPower), "Save Laser Partial Power to project")}
+          </div>
           </div>
         </div>
       `;
@@ -780,7 +783,10 @@ export class EntityModuleCardsHtml {
           <div id="prop-socket-melee-width"></div>
           <div id="prop-socket-melee-max-power"></div>
 
-          ${renderToggleRow("check-melee-partial-power", "Allow Partial Power", Boolean(mm.allowPartialPower), "Save Melee Partial Power to project")}
+          ${renderToggleRow("check-melee-consumes-energy", "Consumes Energy", Boolean(mm.consumesEnergy), "Save Melee Consumes Energy to project")}
+          <div id="field-melee-partial-power" style="display: ${mm.consumesEnergy ? "block" : "none"}; padding-left: 8px;">
+            ${renderToggleRow("check-melee-partial-power", "Allow Partial Power", Boolean(mm.allowPartialPower), "Save Melee Partial Power to project")}
+          </div>
           </div>
         </div>
       `;
@@ -823,7 +829,10 @@ export class EntityModuleCardsHtml {
 
           ${renderToggleRow("check-telepunch-require-empty-handed", "Require Empty-Handed", Boolean(tp.requireEmptyHanded), "Save Require Empty-Handed to project")}
           ${renderToggleRow("check-telepunch-deflect-bullets", "Deflect Incoming Bullets", Boolean(tp.deflectBullets), "Save Deflect Incoming Bullets to project")}
-          ${renderToggleRow("check-telepunch-partial-power", "Allow Partial Power", Boolean(tp.allowPartialPower), "Save Telepunch Partial Power to project")}
+          ${renderToggleRow("check-telepunch-consumes-energy", "Consumes Energy", Boolean(tp.consumesEnergy), "Save Telepunch Consumes Energy to project")}
+          <div id="field-telepunch-partial-power" style="display: ${tp.consumesEnergy ? "block" : "none"}; padding-left: 8px;">
+            ${renderToggleRow("check-telepunch-partial-power", "Allow Partial Power", Boolean(tp.allowPartialPower), "Save Telepunch Partial Power to project")}
+          </div>
           </div>
         </div>
       `;
@@ -855,7 +864,10 @@ export class EntityModuleCardsHtml {
           <div id="prop-socket-slam-ground-tol"></div>
           <div id="prop-socket-slam-cooldown"></div>
 
-          ${renderToggleRow("check-slam-partial-power", "Allow Partial Power", Boolean(sm.allowPartialPower), "Save Slam Partial Power to project")}
+          ${renderToggleRow("check-slam-consumes-energy", "Consumes Energy", Boolean(sm.consumesEnergy), "Save Slam Consumes Energy to project")}
+          <div id="field-slam-partial-power" style="display: ${sm.consumesEnergy ? "block" : "none"}; padding-left: 8px;">
+            ${renderToggleRow("check-slam-partial-power", "Allow Partial Power", Boolean(sm.allowPartialPower), "Save Slam Partial Power to project")}
+          </div>
           </div>
         </div>
       `;

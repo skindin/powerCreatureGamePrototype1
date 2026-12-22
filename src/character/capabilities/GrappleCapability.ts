@@ -133,6 +133,7 @@ export class GrappleCapability {
       !character.isChargingShove ||
       !character.grappledTarget ||
       character.isThrowCancelZone ||
+      (character.grappleModule && !character.grappleModule.consumesEnergy) ||
       !character.energyPool ||
       !character.energyPool.enabled
     ) {
@@ -260,7 +261,8 @@ export class GrappleCapability {
 
     // Mirror executeShove's exact energy / exhaustion check so the player sees immediately if the shove won't fire
     const pool = character.energyPool;
-    if (pool && pool.enabled) {
+    const grappleConsumesEnergy = character.grappleModule ? character.grappleModule.consumesEnergy : true;
+    if (grappleConsumesEnergy && pool && pool.enabled) {
       const allowPartial = character.grappleModule ? character.grappleModule.allowPartialPower : false;
       const curStamina = pool.getCurrentStamina(character.properties);
       const curPool = pool.infiniteEnergy ? Infinity : pool.getCurrentEnergy(character.properties);
@@ -303,7 +305,7 @@ export class GrappleCapability {
       GrappleCapability.calculateShoveKinematics(character, target, chargeProgress);
 
     const pool = character.energyPool;
-    const consumesEnergy = true; // Shove impulse always consumes explosive burst energy from EnergyPool
+    const consumesEnergy = character.grappleModule ? character.grappleModule.consumesEnergy : true;
     const allowPartial = character.grappleModule ? character.grappleModule.allowPartialPower : false;
 
     let energyFraction = 1.0;

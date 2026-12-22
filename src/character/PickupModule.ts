@@ -139,23 +139,25 @@ export class PickupModule {
     if (character.heldObject) return false;
     if (target === character || target.isHeld || character.wouldCreateHoldCycle(target)) return false;
 
+    // Always enforce pickup power capacity (maxPower) regardless of whether energy is consumed.
+    const targetMass = target.hasMass ? Math.max(0.2, target.mass) : 0.5;
+    const liftHeight = 0.45;
+    const rawMetabolicJoules = Math.max(5, (targetMass * 9.81 * liftHeight) / 0.25);
+    const maxPower = this.maxPowerProp.get(character.properties);
+    let metabolicJoules = rawMetabolicJoules;
+    if (metabolicJoules > maxPower) {
+      if (!this.allowPartialPower) {
+        return false;
+      }
+      metabolicJoules = maxPower;
+    }
+
     // Energy consumption: physical work of lifting the object to hand height.
     // W_mech = m * g * h, metabolic cost = W_mech / 0.25 (muscle efficiency).
     // Cost is charged for the intended lift regardless of whether the object is heavy/resisted.
     if (this.consumesEnergy) {
       const pool = character.energyPool;
-      if (pool) {
-        const targetMass = target.hasMass ? Math.max(0.2, target.mass) : 0.5;
-        const liftHeight = 0.45;
-        const rawMetabolicJoules = Math.max(5, (targetMass * 9.81 * liftHeight) / 0.25);
-        const maxPower = this.maxPowerProp.get(character.properties);
-        let metabolicJoules = rawMetabolicJoules;
-        if (metabolicJoules > maxPower) {
-          if (!this.allowPartialPower) {
-            return false;
-          }
-          metabolicJoules = maxPower;
-        }
+      if (pool && pool.enabled) {
         const fraction = pool.requestEnergy(metabolicJoules, 0.15, character.properties, this.allowPartialPower, "pickup");
         if (fraction <= 0 || (!this.allowPartialPower && fraction < 1.0)) {
           // Not enough energy to complete the lift

@@ -12,6 +12,8 @@ export interface VomitModuleConfig {
   maxBallRadius?: number;
   /** Maximum metabolic energy cap (Joules) put into the barf ball's initial launch velocity force */
   maxLaunchEnergy?: number;
+  /** Whether launching the barf ball consumes metabolic launch energy (caloric ball mass still comes from pool) */
+  launchConsumesEnergy?: boolean;
   minRemainingEnergyFloor?: number;
   launchSpeed?: number;
   launchVerticalSpeed?: number;
@@ -43,6 +45,9 @@ export class VomitModule {
 
   /** Maximum metabolic energy cap (Joules) put into barf ball initial launch velocity (default: 2000 J). */
   public maxLaunchEnergyProp: DynamicProperty;
+
+  /** Whether launching the barf ball consumes metabolic burst energy from stamina/pool (default: true). */
+  public launchConsumesEnergy: boolean;
 
   /** Minimum remaining energy floor (Joules) below which the character cannot vomit (default: 500 J). */
   public minRemainingEnergyFloorProp: DynamicProperty;
@@ -84,6 +89,7 @@ export class VomitModule {
     this.maxBallEnergyProp = new DynamicProperty(config?.maxBallEnergy ?? Math.max(4000, baseGlobEnergy));
     this.maxBallRadiusProp = new DynamicProperty(config?.maxBallRadius ?? 0.55);
     this.maxLaunchEnergyProp = new DynamicProperty(config?.maxLaunchEnergy ?? 2000);
+    this.launchConsumesEnergy = config?.launchConsumesEnergy ?? true;
     this.minRemainingEnergyFloorProp = new DynamicProperty(config?.minRemainingEnergyFloor ?? 500);
     this.launchSpeedProp = new DynamicProperty(config?.launchSpeed ?? 11.0);
     this.launchVerticalSpeedProp = new DynamicProperty(config?.launchVerticalSpeed ?? 4.5);
@@ -137,6 +143,7 @@ export class VomitModule {
     if (config.maxBallEnergy !== undefined) this.maxBallEnergyProp.set(config.maxBallEnergy, props);
     if (config.maxBallRadius !== undefined) this.maxBallRadiusProp.set(config.maxBallRadius, props);
     if (config.maxLaunchEnergy !== undefined) this.maxLaunchEnergyProp.set(config.maxLaunchEnergy, props);
+    if (config.launchConsumesEnergy !== undefined) this.launchConsumesEnergy = config.launchConsumesEnergy;
     if (config.minRemainingEnergyFloor !== undefined) {
       this.minRemainingEnergyFloorProp.set(config.minRemainingEnergyFloor, props);
     }
@@ -157,6 +164,7 @@ export class VomitModule {
       maxBallEnergy: this.getMaxBallEnergy(props),
       maxBallRadius: this.getMaxBallRadius(props),
       maxLaunchEnergy: this.getMaxLaunchEnergy(props),
+      launchConsumesEnergy: this.launchConsumesEnergy,
       minRemainingEnergyFloor: this.getMinRemainingEnergyFloor(props),
       launchSpeed: this.getLaunchSpeed(props),
       launchVerticalSpeed: this.getLaunchVerticalSpeed(props),

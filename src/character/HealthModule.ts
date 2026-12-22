@@ -389,30 +389,25 @@ export class HealthModule {
         const healRate = this.getMaxHealRate(registry);
         if (healRate > 0) {
           let effectiveHealRate = healRate;
-          if (this.consumesEnergy) {
-            const pool = character.energyPool;
-            if (pool) {
-              // Bio-regeneration power: Power = healRate * (Joules / HP)
-              const joulesPerHp = this.getJoulesPerHp(registry);
-              const rawPowerWatts = healRate * Math.max(0.0001, joulesPerHp);
-              const maxPower = this.maxPowerProp.get(registry);
-              let powerWatts = rawPowerWatts;
-              if (powerWatts > maxPower) {
-                if (!this.allowPartialPower) {
-                  effectiveHealRate = 0;
-                  powerWatts = 0;
-                } else {
-                  powerWatts = maxPower;
-                }
-              }
-              if (powerWatts > 0) {
-                const granted = pool.requestPower(powerWatts, dt, registry, false, "health_regen", this.allowPartialPower);
-                if (granted <= 0) {
-                  effectiveHealRate = 0;
-                } else {
-                  effectiveHealRate = healRate * Math.min(1.0, granted / rawPowerWatts);
-                }
-              }
+          // Bio-regeneration power limit: Power = healRate * (Joules / HP)
+          const joulesPerHp = this.getJoulesPerHp(registry);
+          const rawPowerWatts = healRate * Math.max(0.0001, joulesPerHp);
+          const maxPower = this.maxPowerProp.get(registry);
+          let powerWatts = rawPowerWatts;
+          if (powerWatts > maxPower) {
+            if (!this.allowPartialPower) {
+              effectiveHealRate = 0;
+              powerWatts = 0;
+            } else {
+              powerWatts = maxPower;
+            }
+          }
+          if (powerWatts > 0) {
+            if (this.consumesEnergy && character.energyPool && character.energyPool.enabled) {
+              const granted = character.energyPool.requestPower(powerWatts, dt, registry, false, "health_regen", this.allowPartialPower);
+              effectiveHealRate = granted <= 0 ? 0 : healRate * Math.min(1.0, granted / rawPowerWatts);
+            } else {
+              effectiveHealRate = healRate * Math.min(1.0, powerWatts / rawPowerWatts);
             }
           }
           if (effectiveHealRate > 0) {

@@ -3674,7 +3674,8 @@
       "punchFrequency": 2.2,
       "reach": 1.1,
       "width": 0.75,
-      "allowPartialPower": true
+      "allowPartialPower": true,
+      "consumesEnergy": false
     },
     "hasTelepunch": false,
     "hasEnergyPool": true,
@@ -7281,7 +7282,8 @@
           "punchFrequency": 2.2,
           "reach": 1.1,
           "width": 0.75,
-          "allowPartialPower": true
+          "allowPartialPower": true,
+          "consumesEnergy": false
         },
         "hasTelepunch": false,
         "hasSlam": false,
@@ -12368,7 +12370,8 @@
           "punchFrequency": 10,
           "reach": 1,
           "width": 1,
-          "allowPartialPower": true
+          "allowPartialPower": true,
+          "consumesEnergy": false
         },
         "hasTelepunch": false,
         "hasSlam": false,
@@ -15622,7 +15625,8 @@
           "punchFrequency": 4,
           "reach": 1.2,
           "width": 0.8,
-          "allowPartialPower": true
+          "allowPartialPower": true,
+          "consumesEnergy": false
         },
         "hasTelepunch": false,
         "hasSlam": false,
@@ -17465,7 +17469,8 @@
           "punchFrequency": 4,
           "reach": 1.2,
           "width": 0.8,
-          "allowPartialPower": true
+          "allowPartialPower": true,
+          "consumesEnergy": false
         },
         "hasTelepunch": false,
         "hasSlam": false,
@@ -21098,7 +21103,8 @@
           "punchFrequency": 2.4,
           "reach": 1.25,
           "width": 0.9,
-          "allowPartialPower": true
+          "allowPartialPower": true,
+          "consumesEnergy": false
         },
         "hasTelepunch": false,
         "hasSlam": true,
@@ -26292,7 +26298,8 @@
           "punchFrequency": 4,
           "reach": 1.2,
           "width": 0.8,
-          "allowPartialPower": true
+          "allowPartialPower": true,
+          "consumesEnergy": false
         },
         "hasTelepunch": true,
         "telepunchModule": {

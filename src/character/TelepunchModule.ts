@@ -18,6 +18,7 @@ export interface TelepunchModuleOptions {
   verticalLayerSpan?: number;
   requireEmptyHanded?: boolean;
   deflectBullets?: boolean;
+  consumesEnergy?: boolean;
   allowPartialPower?: boolean;
 }
 
@@ -105,6 +106,8 @@ export class TelepunchModule {
   public requireEmptyHanded: boolean = true;
   /** When enabled, active bullets intersected by the radiating wave are deflected outward */
   public deflectBullets: boolean = true;
+  /** Whether Telepunch consumes energy from EnergyPool */
+  public consumesEnergy: boolean = true;
   /** Allow firing at reduced force when energy/stamina is partially constrained */
   public allowPartialPower: boolean = true;
 
@@ -123,6 +126,7 @@ export class TelepunchModule {
     }
     if (options?.requireEmptyHanded !== undefined) this.requireEmptyHanded = options.requireEmptyHanded;
     if (options?.deflectBullets !== undefined) this.deflectBullets = options.deflectBullets;
+    if (options?.consumesEnergy !== undefined) this.consumesEnergy = options.consumesEnergy;
     if (options?.allowPartialPower !== undefined) this.allowPartialPower = options.allowPartialPower;
 
     this.startOffsetProp = new DynamicProperty(options?.startOffset ?? 0.75);
@@ -280,14 +284,15 @@ export class TelepunchModule {
     }
 
     // Burst metabolic energy check & payment
-    let effectiveForce = impactForce;
-    const pool = caster.energyPool;
-    if (!isVisualOnly && pool && pool.enabled) {
-      const muscleEff = Math.max(0.01, pool.getMuscleEfficiency(reg));
-      const burstMechanicalWork = Math.max(5.0, (0.5 * maxPower) / freq);
-      const rawDemandedJoules = burstMechanicalWork / muscleEff;
-      const demandedJoules = Math.min(rawDemandedJoules, Math.max(0, maxPower));
+    const muscleEff = Math.max(0.01, caster.energyPool ? caster.energyPool.getMuscleEfficiency(reg) : (reg?.get("muscleEfficiency") ?? 0.25));
+    const burstMechanicalWork = Math.max(5.0, (0.5 * maxPower) / freq);
+    const rawDemandedJoules = burstMechanicalWork / muscleEff;
+    const demandedJoules = Math.min(rawDemandedJoules, Math.max(0, maxPower));
+    const capRatio = demandedJoules > 0 ? Math.min(1.0, demandedJoules / Math.max(1.0, burstMechanicalWork)) : 1.0;
 
+    let effectiveForce = impactForce * Math.max(0.25, capRatio);
+    const pool = caster.energyPool;
+    if (!isVisualOnly && this.consumesEnergy && pool && pool.enabled) {
       if (pool.isExhausted) {
         pool.notifyInsufficientEnergy({
           abilityId: "telepunch",
@@ -307,7 +312,6 @@ export class TelepunchModule {
       if (!burstRes.granted || burstRes.fraction <= 0.001) {
         return null;
       }
-      const capRatio = demandedJoules > 0 ? Math.min(1.0, demandedJoules / Math.max(1.0, burstMechanicalWork)) : 1.0;
       effectiveForce = impactForce * burstRes.fraction * Math.max(0.25, capRatio);
     }
 
@@ -405,6 +409,7 @@ export class TelepunchModule {
       verticalLayerSpan: this.verticalLayerSpan,
       requireEmptyHanded: this.requireEmptyHanded,
       deflectBullets: this.deflectBullets,
+      consumesEnergy: this.consumesEnergy,
       allowPartialPower: this.allowPartialPower,
     };
   }

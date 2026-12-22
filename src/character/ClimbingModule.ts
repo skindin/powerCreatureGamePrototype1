@@ -218,26 +218,28 @@ export class ClimbingModule {
       (character as any).standingWall = null;
 
       let climbPowerScale = 1.0;
+      const g = arena.gravity || 9.81;
+      const isometricHoldingWatts = (totalMass * g * 0.35) / 0.25;
+      const maxAscentSpeed = this.maxClimbSpeedProp.get(character.properties);
+      const ascentWatts = isClimbHeld ? (totalMass * g * maxAscentSpeed) / 0.25 : 0;
+      const rawPowerReq = isometricHoldingWatts + ascentWatts;
+      const maxPower = this.maxPowerProp.get(character.properties);
+      let powerReq = rawPowerReq;
+      if (powerReq > maxPower) {
+        if (!this.allowPartialPower) {
+          character.isClimbing = false;
+          this.climbSuppressedUntilRelease = true;
+          if (this.consumesEnergy && character.energyPool) {
+            character.energyPool.registerDemand("climb", 0, this.allowPartialPower);
+          }
+          return false;
+        }
+        powerReq = maxPower;
+      }
+
       if (this.consumesEnergy) {
         const pool = character.energyPool;
-        if (pool) {
-          const g = arena.gravity || 9.81;
-          const isometricHoldingWatts = (totalMass * g * 0.35) / 0.25;
-          const maxAscentSpeed = this.maxClimbSpeedProp.get(character.properties);
-          const ascentWatts = isClimbHeld ? (totalMass * g * maxAscentSpeed) / 0.25 : 0;
-          const rawPowerReq = isometricHoldingWatts + ascentWatts;
-          const maxPower = this.maxPowerProp.get(character.properties);
-          let powerReq = rawPowerReq;
-          if (powerReq > maxPower) {
-            if (!this.allowPartialPower) {
-              character.isClimbing = false;
-              this.climbSuppressedUntilRelease = true;
-              pool.registerDemand("climb", 0, this.allowPartialPower);
-              return false;
-            }
-            powerReq = maxPower;
-          }
-
+        if (pool && pool.enabled) {
           const granted = pool.requestPower(powerReq, dt, character.properties, false, "climb", this.allowPartialPower);
           if (granted <= 0 || pool.isExhausted || (!this.allowPartialPower && granted < powerReq - 0.001)) {
             character.isClimbing = false;
@@ -303,18 +305,18 @@ export class ClimbingModule {
 
     const contactTolerance = 0.03;
     if (isClimbHeld && hasMoveInput && targetDot > 0.01 && shortestDist <= r + contactTolerance && character.position.z < targetWall.wallHeight) {
+      const g = arena.gravity || 9.81;
+      const isometricHoldingWatts = (totalMass * g * 0.35) / 0.25;
+      const maxAscentSpeed = this.maxClimbSpeedProp.get(character.properties);
+      const rawPowerReq = isometricHoldingWatts + (totalMass * g * maxAscentSpeed) / 0.25;
+      const maxPower = this.maxPowerProp.get(character.properties);
+      if (rawPowerReq > maxPower && !this.allowPartialPower) {
+        character.isClimbing = false;
+        return false;
+      }
       if (this.consumesEnergy) {
         const pool = character.energyPool;
-        if (pool) {
-          const g = arena.gravity || 9.81;
-          const isometricHoldingWatts = (totalMass * g * 0.35) / 0.25;
-          const maxAscentSpeed = this.maxClimbSpeedProp.get(character.properties);
-          const rawPowerReq = isometricHoldingWatts + (totalMass * g * maxAscentSpeed) / 0.25;
-          const maxPower = this.maxPowerProp.get(character.properties);
-          if (rawPowerReq > maxPower && !this.allowPartialPower) {
-            character.isClimbing = false;
-            return false;
-          }
+        if (pool && pool.enabled) {
           const powerReq = Math.min(maxPower, rawPowerReq);
           if (!this.allowPartialPower && !pool.canSatisfyFullPower(powerReq, dt, character.properties, "climb")) {
             character.isClimbing = false;

@@ -287,7 +287,8 @@ export class TelekinesisCapability {
     const maxBurstJoules = Math.max(400, capWatts * 0.75);
     const requestedJoules = Math.min(demandedJoules, maxBurstJoules);
 
-    let speedScale = 1.0;
+    const capSpeedScale = Math.sqrt(Math.max(0, requestedJoules / Math.max(1, demandedJoules)));
+    let speedScale = preserveExplicitVelScale && explicitLaunchVel ? 1.0 : capSpeedScale;
     if (mod.consumesEnergy && char.energyPool && char.energyPool.enabled) {
       if (preserveExplicitVelScale && explicitLaunchVel) {
         // Explicit velocity from authoritative client packet is already post-rationed:
@@ -514,7 +515,7 @@ export class TelekinesisCapability {
     let hoverScale = 0;
     let extraScale = 0;
     if (plan.rawDemandedWatts > 0.01) {
-      let budgetWatts = cap > 0 ? Math.min(plan.rawDemandedWatts, cap) : plan.rawDemandedWatts;
+      let budgetWatts = cap > 0 ? plan.requestedWatts : plan.rawDemandedWatts;
       if (mod.consumesEnergy && char.energyPool && char.energyPool.enabled) {
         if (plan.requestedWatts <= 0) {
           TelekinesisCapability.releaseTarget(char);

@@ -71,6 +71,18 @@ export class MeleeInspector {
       meleePowerCapEl.appendChild(mpCtrl.element);
     }
 
+    const checkEnergy = container.querySelector("#check-melee-consumes-energy") as HTMLInputElement | null;
+    const fieldPartial = container.querySelector("#field-melee-partial-power") as HTMLElement | null;
+    checkEnergy?.addEventListener("change", () => {
+      mm.consumesEnergy = checkEnergy.checked;
+      if (fieldPartial) fieldPartial.style.display = checkEnergy.checked ? "block" : "none";
+      panel.markDirty("player", char);
+    });
+    bindToggleSave("check-melee-consumes-energy", char, "meleeModule.consumesEnergy", "Melee Consumes Energy", (v) => {
+      mm.consumesEnergy = v;
+      if (fieldPartial) fieldPartial.style.display = v ? "block" : "none";
+    });
+
     const checkPartial = container.querySelector("#check-melee-partial-power") as HTMLInputElement | null;
     checkPartial?.addEventListener("change", () => {
       mm.allowPartialPower = checkPartial.checked;

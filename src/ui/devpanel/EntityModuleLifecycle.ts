@@ -955,6 +955,7 @@ export class EntityModuleLifecycle {
             if (srcChar.laserModule.maxPowerProp && destChar.laserModule.maxPowerProp) {
               destChar.laserModule.maxPowerProp.set(srcChar.laserModule.maxPowerProp.get(src.properties), dest.properties);
             }
+            destChar.laserModule.consumesEnergy = srcChar.laserModule.consumesEnergy;
             destChar.laserModule.allowPartialPower = srcChar.laserModule.allowPartialPower;
           } else {
             destChar.laserModule = null;
@@ -982,6 +983,7 @@ export class EntityModuleLifecycle {
             if (srcChar.meleeModule.widthProp && destChar.meleeModule.widthProp) {
               destChar.meleeModule.widthProp.set(srcChar.meleeModule.widthProp.get(src.properties), dest.properties);
             }
+            destChar.meleeModule.consumesEnergy = srcChar.meleeModule.consumesEnergy;
             destChar.meleeModule.allowPartialPower = srcChar.meleeModule.allowPartialPower;
           } else {
             destChar.meleeModule = null;
@@ -1006,6 +1008,7 @@ export class EntityModuleLifecycle {
             destChar.telepunchModule.verticalLayerSpan = srcChar.telepunchModule.verticalLayerSpan;
             destChar.telepunchModule.requireEmptyHanded = srcChar.telepunchModule.requireEmptyHanded;
             destChar.telepunchModule.deflectBullets = srcChar.telepunchModule.deflectBullets;
+            destChar.telepunchModule.consumesEnergy = srcChar.telepunchModule.consumesEnergy;
             destChar.telepunchModule.allowPartialPower = srcChar.telepunchModule.allowPartialPower;
             destChar.telepunchModule.registerProperties(destChar.properties);
           } else {
@@ -1031,6 +1034,7 @@ export class EntityModuleLifecycle {
             destChar.slamModule.minTriggerHeightProp.set(srcChar.slamModule.minTriggerHeightProp.get(src.properties), dest.properties);
             destChar.slamModule.groundHeightToleranceProp.set(srcChar.slamModule.groundHeightToleranceProp.get(src.properties), dest.properties);
             destChar.slamModule.cooldownSecProp.set(srcChar.slamModule.cooldownSecProp.get(src.properties), dest.properties);
+            destChar.slamModule.consumesEnergy = srcChar.slamModule.consumesEnergy;
             destChar.slamModule.allowPartialPower = srcChar.slamModule.allowPartialPower;
             destChar.slamModule.registerProperties(destChar.properties);
           } else {

@@ -127,8 +127,9 @@ export class ThrowCapability {
         const mObj = Math.max(0.2, tkObj.hasMass ? tkObj.mass : 1.0);
         const capWatts = char.telekinesisModule.getMaxPower(char.properties);
         const maxBurstJoules = Math.max(400, capWatts * 0.75);
+        const tkConsumesEnergy = Boolean(char.telekinesisModule.consumesEnergy);
         const eff = Math.max(0.01, char.energyPool ? char.energyPool.getMuscleEfficiency(char.properties) : 0.25);
-        const availJoules = char.energyPool && !char.energyPool.infiniteEnergy
+        const availJoules = tkConsumesEnergy && char.energyPool && char.energyPool.enabled && !char.energyPool.infiniteEnergy
           ? Math.min(maxBurstJoules, char.energyPool.getCurrentEnergy(char.properties), char.energyPool.getCurrentStamina(char.properties))
           : maxBurstJoules;
         const maxEnergySpeed = Math.sqrt(Math.max(1.0, (2.0 * availJoules * eff) / mObj));
@@ -191,7 +192,7 @@ export class ThrowCapability {
             }
           );
           const tkPool = char.energyPool;
-          if (tkPool && tkPool.enabled) {
+          if (tkConsumesEnergy && tkPool && tkPool.enabled) {
             const tkNeedJ = (0.5 * mObj * launchSpeed * launchSpeed) / eff;
             const tkStam = tkPool.getCurrentStamina(char.properties);
             const tkCur = tkPool.infiniteEnergy ? Infinity : tkPool.getCurrentEnergy(char.properties);

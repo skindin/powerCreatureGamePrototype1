@@ -374,7 +374,7 @@ export class ServerReliableActionProcessor {
           if (elapsedMs < cooldownMs * 0.5) continue;
           const bypassCooldown = elapsedMs >= Math.min(cooldownMs * 0.8, cooldownMs - 75);
 
-          if (char.energyPool && char.energyPool.enabled && !char.energyPool.infiniteEnergy) {
+          if (char.meleeModule.consumesEnergy && char.energyPool && char.energyPool.enabled && !char.energyPool.infiniteEnergy) {
             const pool = char.energyPool;
             const maxForce = char.meleeModule.getMaxForce(char.properties);
             const eff = Math.max(0.01, pool.getMuscleEfficiency(char.properties));

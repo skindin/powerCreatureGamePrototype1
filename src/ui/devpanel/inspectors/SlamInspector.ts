@@ -43,6 +43,18 @@ export class SlamInspector {
     bindProp("#prop-socket-slam-ground-tol", sm.groundHeightToleranceProp, "Shockwave Height Tolerance (Meters)", 0.1, 0.1);
     bindProp("#prop-socket-slam-cooldown", sm.cooldownSecProp, "Cooldown (Seconds)", 0.05, 0.05);
 
+    const checkEnergy = container.querySelector("#check-slam-consumes-energy") as HTMLInputElement | null;
+    const fieldPartial = container.querySelector("#field-slam-partial-power") as HTMLElement | null;
+    checkEnergy?.addEventListener("change", () => {
+      sm.consumesEnergy = checkEnergy.checked;
+      if (fieldPartial) fieldPartial.style.display = checkEnergy.checked ? "block" : "none";
+      panel.markDirty("player", char);
+    });
+    bindToggleSave("check-slam-consumes-energy", char, "slamModule.consumesEnergy", "Slam Consumes Energy", (v) => {
+      sm.consumesEnergy = v;
+      if (fieldPartial) fieldPartial.style.display = v ? "block" : "none";
+    });
+
     bindToggleSave("check-slam-partial-power", char, "slamModule.allowPartialPower", "Slam Partial Power", (v) => {
       sm.allowPartialPower = v;
     });
