@@ -6,6 +6,51 @@ import type { DevPanel } from "../DevPanel.js";
  * Isolated HTML renderer for Entity Behavior Cards and the "Add Behavior" catalog
  * in the DevPanel Inspector.
  */
+export interface BehaviorCategoryDef {
+  id: string;
+  label: string;
+  icon: string;
+  moduleIds: readonly string[];
+}
+
+export const BEHAVIOR_CATEGORIES: readonly BehaviorCategoryDef[] = [
+  {
+    id: "movement",
+    label: "Movement",
+    icon: "🏃",
+    moduleIds: ["walking", "rollMovement", "locomotionStance", "jump", "flight", "climbing", "wallEdgeAssist"],
+  },
+  {
+    id: "attack",
+    label: "Attack & Combat",
+    icon: "⚔️",
+    moduleIds: ["melee", "laser", "telepunch", "slam", "vomit", "gun", "damageAura"],
+  },
+  {
+    id: "interaction",
+    label: "Object Interaction",
+    icon: "✋",
+    moduleIds: ["pickup", "grapple", "throw", "telekinesis", "consume", "consumable"],
+  },
+  {
+    id: "energy",
+    label: "Energy & Vitality",
+    icon: "⚡",
+    moduleIds: ["energyPool", "energyGrowth", "health", "damageSolver", "zeroEnergyDeath"],
+  },
+  {
+    id: "physics",
+    label: "Core Physics",
+    icon: "⚙️",
+    moduleIds: ["rigidbody", "collider", "friction", "bounce", "roll", "verticalPosition", "gravity"],
+  },
+  {
+    id: "misc",
+    label: "Role & Misc",
+    icon: "🧩",
+    moduleIds: ["character", "spawner"],
+  },
+];
 export class EntityModuleCardsHtml {
   public static renderCardsAndCatalog(
     panel: DevPanel,
@@ -124,6 +169,7 @@ export class EntityModuleCardsHtml {
 
     let html = "";
     let attachedCount = 0;
+    const cardHtmlById = new Map<string, string>();
 
     const renderToggleBtn = (modId: string, isEnabled: boolean) => `
       <div style="display: flex; align-items: center; gap: 6px;">
@@ -154,7 +200,7 @@ export class EntityModuleCardsHtml {
     if (hasCharModule) {
       attachedCount++;
       const currentRole: CharacterRole = e.characterModule?.role ?? (char ? char.role : "local_player");
-      html += `
+      cardHtmlById.set("character", `
         <div class="module-card ${!charModuleEnabled ? "module-disabled" : ""}" data-module-id="character">
           ${panel.renderModuleHeader("character", "👤 Character Module", renderToggleBtn("character", charModuleEnabled))}
           <div id="collapse-body-mod-character" style="display: ${isCollapsed("mod-character") ? "none" : "block"};">
@@ -182,7 +228,7 @@ export class EntityModuleCardsHtml {
           </div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // 1. Rigidbody Module
@@ -192,7 +238,7 @@ export class EntityModuleCardsHtml {
         ? `<div class="module-dep-warning" style="margin-top: 4px;">⚠️ Requires Vertical Position behavior</div>`
         : (!vertPosEnabled ? `<div class="module-dep-warning" style="margin-top: 4px;">⚠️ Inactive: Vertical Position behavior is disabled</div>` : "");
 
-      html += `
+      cardHtmlById.set("rigidbody", `
         <div class="module-card ${!rbEnabled ? "module-disabled" : ""}" data-module-id="rigidbody">
           ${panel.renderModuleHeader("rigidbody", "⚙️ Rigidbody", renderToggleBtn("rigidbody", rbEnabled))}
           <div id="collapse-body-mod-rigidbody" style="display: ${isCollapsed("mod-rigidbody") ? "none" : "block"};">
@@ -233,13 +279,13 @@ export class EntityModuleCardsHtml {
           </div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // 2. Collider Module
     if (hasColliderModule) {
       attachedCount++;
-      html += `
+      cardHtmlById.set("collider", `
         <div class="module-card ${!colEnabled ? "module-disabled" : ""}" data-module-id="collider">
           ${panel.renderModuleHeader("collider", "🛡️ Collider", renderToggleBtn("collider", colEnabled))}
           <div id="collapse-body-mod-collider" style="display: ${isCollapsed("mod-collider") ? "none" : "block"};">
@@ -247,7 +293,7 @@ export class EntityModuleCardsHtml {
           <div id="prop-socket-collider-radius"></div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // 4. Friction Module
@@ -257,7 +303,7 @@ export class EntityModuleCardsHtml {
         ? `<div class="module-dep-warning">⚠️ Requires Rigidbody Mass (no normal force calculation)</div>`
         : (!massEnabled ? `<div class="module-dep-warning">⚠️ Inactive: Mass is zero or disabled</div>` : "");
 
-      html += `
+      cardHtmlById.set("friction", `
         <div class="module-card ${!fricEnabled ? "module-disabled" : ""}" data-module-id="friction">
           ${panel.renderModuleHeader("friction", "🛝 Friction", renderToggleBtn("friction", fricEnabled))}
           <div id="collapse-body-mod-friction" style="display: ${isCollapsed("mod-friction") ? "none" : "block"};">
@@ -267,7 +313,7 @@ export class EntityModuleCardsHtml {
           <div id="prop-socket-dynamic-fric"></div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // 5. Bounciness Module
@@ -281,7 +327,7 @@ export class EntityModuleCardsHtml {
         ? `<div class="module-dep-warning">⚠️ Vertical bounce inactive without Vertical Velocity / Vertical Position</div>`
         : "";
 
-      html += `
+      cardHtmlById.set("bounce", `
         <div class="module-card ${!bounceEnabled ? "module-disabled" : ""}" data-module-id="bounce">
           ${panel.renderModuleHeader("bounce", "🏀 Bounciness", renderToggleBtn("bounce", bounceEnabled))}
           <div id="collapse-body-mod-bounce" style="display: ${isCollapsed("mod-bounce") ? "none" : "block"};">
@@ -294,13 +340,13 @@ export class EntityModuleCardsHtml {
           ${bounceVertWarning}
           </div>
         </div>
-      `;
+      `);
     }
 
     // 6. Vertical Position Module
     if (hasVertPosModule) {
       attachedCount++;
-      html += `
+      cardHtmlById.set("verticalPosition", `
         <div class="module-card ${!vertPosEnabled ? "module-disabled" : ""}" data-module-id="verticalPosition">
           ${panel.renderModuleHeader("verticalPosition", "↕️ Vertical Position", renderToggleBtn("verticalPosition", vertPosEnabled))}
           <div id="collapse-body-mod-verticalPosition" style="display: ${isCollapsed("mod-verticalPosition") ? "none" : "block"};">
@@ -314,7 +360,7 @@ export class EntityModuleCardsHtml {
           </div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // 7. Gravity Module
@@ -324,7 +370,7 @@ export class EntityModuleCardsHtml {
         ? `<div class="module-dep-warning">⚠️ Requires Vertical Position behavior</div>`
         : (!vertPosEnabled ? `<div class="module-dep-warning">⚠️ Inactive: Vertical Position behavior is disabled</div>` : "");
 
-      html += `
+      cardHtmlById.set("gravity", `
         <div class="module-card ${!gravEnabled ? "module-disabled" : ""}" data-module-id="gravity">
           ${panel.renderModuleHeader("gravity", "🪐 Gravity", renderToggleBtn("gravity", gravEnabled))}
           <div id="collapse-body-mod-gravity" style="display: ${isCollapsed("mod-gravity") ? "none" : "block"};">
@@ -339,7 +385,7 @@ export class EntityModuleCardsHtml {
           </div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // 8. Roll Module
@@ -349,7 +395,7 @@ export class EntityModuleCardsHtml {
         ? `<div class="module-dep-warning">ℹ️ Spin not resisted without Friction behavior</div>`
         : (!fricEnabled ? `<div class="module-dep-warning">ℹ️ Spin not resisted: Friction behavior is disabled</div>` : "");
 
-      html += `
+      cardHtmlById.set("roll", `
         <div class="module-card ${!rollEnabled ? "module-disabled" : ""}" data-module-id="roll">
           ${panel.renderModuleHeader("roll", "🔄 Roll", renderToggleBtn("roll", rollEnabled))}
           <div id="collapse-body-mod-roll" style="display: ${isCollapsed("mod-roll") ? "none" : "block"};">
@@ -360,7 +406,7 @@ export class EntityModuleCardsHtml {
           <div id="prop-socket-roll-bumpiness" style="display: ${e.rollModule?.bumpyRollEnabled ? "block" : "none"};"></div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Character Abilities
@@ -371,7 +417,7 @@ export class EntityModuleCardsHtml {
           ? `<div class="module-dep-warning">⚠️ Requires Friction behavior (feet slip without ground traction)</div>`
           : (!fricEnabled ? `<div class="module-dep-warning">⚠️ Inactive: Friction behavior is disabled</div>` : "");
 
-        html += `
+        cardHtmlById.set("walking", `
           <div class="module-card ${!walkEnabled ? "module-disabled" : ""}" data-module-id="walking">
             ${panel.renderModuleHeader("walking", "🚶 Walking Ability", renderToggleBtn("walking", walkEnabled))}
             <div id="collapse-body-mod-walking" style="display: ${isCollapsed("mod-walking") ? "none" : "block"};">
@@ -395,13 +441,13 @@ export class EntityModuleCardsHtml {
             </div>
             </div>
           </div>
-        `;
+        `);
       }
 
 
       if (hasRollMovementModule && char.rollMovementModule) {
         attachedCount++;
-        html += `
+        cardHtmlById.set("rollMovement", `
           <div class="module-card ${!rollMovementEnabled ? "module-disabled" : ""}" data-module-id="rollMovement">
             ${panel.renderModuleHeader("rollMovement", "🌀 Roll Movement Ability", renderToggleBtn("rollMovement", rollMovementEnabled))}
             <div id="collapse-body-mod-rollMovement" style="display: ${isCollapsed("mod-rollMovement") ? "none" : "block"};">
@@ -433,13 +479,13 @@ export class EntityModuleCardsHtml {
             </div>
             </div>
           </div>
-        `;
+        `);
       }
 
       if (hasLocomotionStanceModule && char.locomotionStanceModule) {
         attachedCount++;
         const activeMode = char.locomotionMode;
-        html += `
+        cardHtmlById.set("locomotionStance", `
           <div class="module-card ${!stanceEnabled ? "module-disabled" : ""}" data-module-id="locomotionStance">
             ${panel.renderModuleHeader("locomotionStance", "🔄 Locomotion Stance Manager", renderToggleBtn("locomotionStance", stanceEnabled))}
             <div id="collapse-body-mod-locomotionStance" style="display: ${isCollapsed("mod-locomotionStance") ? "none" : "block"};">
@@ -478,12 +524,12 @@ export class EntityModuleCardsHtml {
             </div>
             </div>
           </div>
-        `;
+        `);
       }
 
       if (hasPickupModule) {
         attachedCount++;
-        html += `
+        cardHtmlById.set("pickup", `
           <div class="module-card ${!pickupEnabled ? "module-disabled" : ""}" data-module-id="pickup">
             ${panel.renderModuleHeader("pickup", "✋ Pickup Ability", renderToggleBtn("pickup", pickupEnabled))}
             <div id="collapse-body-mod-pickup" style="display: ${isCollapsed("mod-pickup") ? "none" : "block"};">
@@ -498,12 +544,12 @@ export class EntityModuleCardsHtml {
             </div>
             </div>
           </div>
-        `;
+        `);
       }
 
       if (hasGrappleModule) {
         attachedCount++;
-        html += `
+        cardHtmlById.set("grapple", `
           <div class="module-card ${!grappleEnabled ? "module-disabled" : ""}" data-module-id="grapple">
             ${panel.renderModuleHeader("grapple", "🪢 Grapple & Shove Ability", renderToggleBtn("grapple", grappleEnabled))}
             <div id="collapse-body-mod-grapple" style="display: ${isCollapsed("mod-grapple") ? "none" : "block"};">
@@ -523,13 +569,13 @@ export class EntityModuleCardsHtml {
             </div>
             </div>
           </div>
-        `;
+        `);
       }
 
       if (hasThrowModule) {
         attachedCount++;
 
-        html += `
+        cardHtmlById.set("throw", `
           <div class="module-card ${!throwEnabled ? "module-disabled" : ""}" data-module-id="throw">
             ${panel.renderModuleHeader("throw", "⚾ Throw Ability", renderToggleBtn("throw", throwEnabled))}
             <div id="collapse-body-mod-throw" style="display: ${isCollapsed("mod-throw") ? "none" : "block"};">
@@ -540,7 +586,7 @@ export class EntityModuleCardsHtml {
             ${renderToggleRow("check-throw-energy", "Consumes Energy", Boolean(char.throwModule?.consumesEnergy), "Save Throw Consumes Energy to project")}
             </div>
           </div>
-        `;
+        `);
       }
 
       if (hasJumpModule) {
@@ -549,7 +595,7 @@ export class EntityModuleCardsHtml {
           ? `<div class="module-dep-warning">⚠️ Requires Vertical Position (3D Z-axis)</div>`
           : (!vertPosEnabled ? `<div class="module-dep-warning">⚠️ Inactive: Vertical Position behavior is disabled</div>` : "");
 
-        html += `
+        cardHtmlById.set("jump", `
           <div class="module-card ${!jumpEnabled ? "module-disabled" : ""}" data-module-id="jump">
             ${panel.renderModuleHeader("jump", "🦘 Jump Ability", renderToggleBtn("jump", jumpEnabled))}
             <div id="collapse-body-mod-jump" style="display: ${isCollapsed("mod-jump") ? "none" : "block"};">
@@ -565,12 +611,12 @@ export class EntityModuleCardsHtml {
             </div>
             </div>
           </div>
-        `;
+        `);
       }
 
       if (hasEdgeAssistModule) {
         attachedCount++;
-        html += `
+        cardHtmlById.set("wallEdgeAssist", `
           <div class="module-card ${!edgeAssistEnabled ? "module-disabled" : ""}" data-module-id="wallEdgeAssist">
             ${panel.renderModuleHeader("wallEdgeAssist", "🛡️ Wall Edge Assist", renderToggleBtn("wallEdgeAssist", edgeAssistEnabled))}
             <div id="collapse-body-mod-wallEdgeAssist" style="display: ${isCollapsed("mod-wallEdgeAssist") ? "none" : "block"};">
@@ -584,7 +630,7 @@ export class EntityModuleCardsHtml {
             <div id="prop-socket-edge-hang"></div>
             </div>
           </div>
-        `;
+        `);
       }
 
       if (hasClimbingModule) {
@@ -593,7 +639,7 @@ export class EntityModuleCardsHtml {
           ? `<div class="module-dep-warning">⚠️ Requires Vertical Position (3D Z-axis)</div>`
           : (!vertPosEnabled ? `<div class="module-dep-warning">⚠️ Inactive: Vertical Position behavior is disabled</div>` : "");
 
-        html += `
+        cardHtmlById.set("climbing", `
           <div class="module-card ${!climbEnabled ? "module-disabled" : ""}" data-module-id="climbing">
             ${panel.renderModuleHeader("climbing", "🧗 Climbing Ability", renderToggleBtn("climbing", climbEnabled))}
             <div id="collapse-body-mod-climbing" style="display: ${isCollapsed("mod-climbing") ? "none" : "block"};">
@@ -614,7 +660,7 @@ export class EntityModuleCardsHtml {
             </div>
             </div>
           </div>
-        `;
+        `);
       }
     }
 
@@ -622,7 +668,7 @@ export class EntityModuleCardsHtml {
     if (hasHealthModule && e.healthModule) {
       attachedCount++;
       const hm = e.healthModule;
-      html += `
+      cardHtmlById.set("health", `
         <div class="module-card ${!healthEnabled ? "module-disabled" : ""}" data-module-id="health">
           ${panel.renderModuleHeader("health", "❤️ Health & Vitality", renderToggleBtn("health", healthEnabled))}
           <div id="collapse-body-mod-health" style="display: ${isCollapsed("mod-health") ? "none" : "block"};">
@@ -660,13 +706,13 @@ export class EntityModuleCardsHtml {
           </div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Damage Aura Module
     if (hasDamageAuraModule && e.damageAuraModule) {
       attachedCount++;
-      html += `
+      cardHtmlById.set("damageAura", `
         <div class="module-card ${!damageAuraEnabled ? "module-disabled" : ""}" data-module-id="damageAura">
           ${panel.renderModuleHeader("damageAura", "☣️ Damage Aura", renderToggleBtn("damageAura", damageAuraEnabled))}
           <div id="collapse-body-mod-damageAura" style="display: ${isCollapsed("mod-damageAura") ? "none" : "block"};">
@@ -678,7 +724,7 @@ export class EntityModuleCardsHtml {
           <div id="prop-socket-aura-rate"></div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Damage Solver & Armor Module
@@ -687,7 +733,7 @@ export class EntityModuleCardsHtml {
       const healthWarning = !hasHealthModule
         ? `<div class="module-dep-warning">⚠️ Inactive: Requires Health & Vitality behavior</div>`
         : "";
-      html += `
+      cardHtmlById.set("damageSolver", `
         <div class="module-card ${!damageSolverEnabled ? "module-disabled" : ""}" data-module-id="damageSolver">
           ${panel.renderModuleHeader("damageSolver", "🛡️ Damage Solver & Armor", renderToggleBtn("damageSolver", damageSolverEnabled))}
           <div id="collapse-body-mod-damageSolver" style="display: ${isCollapsed("mod-damageSolver") ? "none" : "block"};">
@@ -709,13 +755,13 @@ export class EntityModuleCardsHtml {
           </div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Consume Module
     if (hasConsumeModule && char && char.consumeModule) {
       attachedCount++;
-      html += `
+      cardHtmlById.set("consume", `
         <div class="module-card ${!consumeEnabled ? "module-disabled" : ""}" data-module-id="consume">
           ${panel.renderModuleHeader("consume", "🍴 Consume Ability", renderToggleBtn("consume", consumeEnabled))}
           <div id="collapse-body-mod-consume" style="display: ${isCollapsed("mod-consume") ? "none" : "block"};">
@@ -728,7 +774,7 @@ export class EntityModuleCardsHtml {
           <div id="prop-socket-consume-tags" style="margin-top: 6px;"></div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Laser Blast Module
@@ -741,7 +787,7 @@ export class EntityModuleCardsHtml {
       const stateStr = isFiring ? "🔥 FIRING" : (isAiming ? "🎯 AIMING" : "💤 IDLE");
       const stateColor = isFiring ? "#f43f5e" : (isAiming ? "#06b6d4" : "#94a3b8");
 
-      html += `
+      cardHtmlById.set("laser", `
         <div class="module-card ${!laserEnabled ? "module-disabled" : ""}" data-module-id="laser">
           ${panel.renderModuleHeader("laser", "☢️ Laser Blast", renderToggleBtn("laser", laserEnabled))}
           <div id="collapse-body-mod-laser" style="display: ${isCollapsed("mod-laser") ? "none" : "block"};">
@@ -766,14 +812,14 @@ export class EntityModuleCardsHtml {
           </div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Melee Module
     if (hasMeleeModule && char && char.meleeModule) {
       attachedCount++;
       const mm = char.meleeModule;
-      html += `
+      cardHtmlById.set("melee", `
         <div class="module-card ${!meleeEnabled ? "module-disabled" : ""}" data-module-id="melee">
           ${panel.renderModuleHeader("melee", "🥊 Melee Attack", renderToggleBtn("melee", meleeEnabled))}
           <div id="collapse-body-mod-melee" style="display: ${isCollapsed("mod-melee") ? "none" : "block"};">
@@ -794,14 +840,14 @@ export class EntityModuleCardsHtml {
           </div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Telepunch Module
     if (hasTelepunchModule && char && char.telepunchModule) {
       attachedCount++;
       const tp = char.telepunchModule;
-      html += `
+      cardHtmlById.set("telepunch", `
         <div class="module-card ${!telepunchEnabled ? "module-disabled" : ""}" data-module-id="telepunch">
           ${panel.renderModuleHeader("telepunch", "🔮 Telepunch (Psychokinetic Wave)", renderToggleBtn("telepunch", telepunchEnabled))}
           <div id="collapse-body-mod-telepunch" style="display: ${isCollapsed("mod-telepunch") ? "none" : "block"};">
@@ -840,14 +886,14 @@ export class EntityModuleCardsHtml {
           </div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Ground Slam Module
     if (hasSlamModule && char && char.slamModule) {
       attachedCount++;
       const sm = char.slamModule;
-      html += `
+      cardHtmlById.set("slam", `
         <div class="module-card ${!slamEnabled ? "module-disabled" : ""}" data-module-id="slam">
           ${panel.renderModuleHeader("slam", "💥 Ground Slam", renderToggleBtn("slam", slamEnabled))}
           <div id="collapse-body-mod-slam" style="display: ${isCollapsed("mod-slam") ? "none" : "block"};">
@@ -875,7 +921,7 @@ export class EntityModuleCardsHtml {
           </div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Consumable Module
@@ -886,7 +932,7 @@ export class EntityModuleCardsHtml {
       const maxEnergy = cm.getTotalEnergy(e.properties);
       const consumablePct = maxEnergy > 0 ? Math.min(100, Math.max(0, (curEnergy / maxEnergy) * 100)) : 0;
 
-      html += `
+      cardHtmlById.set("consumable", `
         <div class="module-card ${!consumableEnabled ? "module-disabled" : ""}" data-module-id="consumable">
           ${panel.renderModuleHeader("consumable", "🍎 Consumable", renderToggleBtn("consumable", consumableEnabled))}
           <div id="collapse-body-mod-consumable" style="display: ${isCollapsed("mod-consumable") ? "none" : "block"};">
@@ -920,7 +966,7 @@ export class EntityModuleCardsHtml {
           <div id="prop-socket-consumable-heal-rate"></div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Gun Module
@@ -929,7 +975,7 @@ export class EntityModuleCardsHtml {
       const gm = e.gunModule;
       const heatPct = Math.min(100, Math.max(0, gm.heat * 100));
 
-      html += `
+      cardHtmlById.set("gun", `
         <div class="module-card ${!gunEnabled ? "module-disabled" : ""}" data-module-id="gun">
           ${panel.renderModuleHeader("gun", "🔫 Gun Weapon", renderToggleBtn("gun", gunEnabled))}
           <div id="collapse-body-mod-gun" style="display: ${isCollapsed("mod-gun") ? "none" : "block"};">
@@ -966,7 +1012,7 @@ export class EntityModuleCardsHtml {
           <div id="prop-socket-gun-aim-tolerance"></div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Spawner Module
@@ -974,7 +1020,7 @@ export class EntityModuleCardsHtml {
       attachedCount++;
       const sm = e.spawnerModule;
 
-      html += `
+      cardHtmlById.set("spawner", `
         <div class="module-card ${!spawnerEnabled ? "module-disabled" : ""}" data-module-id="spawner">
           ${panel.renderModuleHeader("spawner", "📦 Spawner (Clone On Pickup)", renderToggleBtn("spawner", spawnerEnabled))}
           <div id="collapse-body-mod-spawner" style="display: ${isCollapsed("mod-spawner") ? "none" : "block"};">
@@ -988,7 +1034,7 @@ export class EntityModuleCardsHtml {
           </div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Energy Pool Module
@@ -1003,7 +1049,7 @@ export class EntityModuleCardsHtml {
       const staminaPct = maxStamina > 0 ? Math.min(100, Math.max(0, (curStamina / maxStamina) * 100)) : 0;
       const curWatts = ep.getCurrentWattage(char.properties);
 
-      html += `
+      cardHtmlById.set("energyPool", `
         <div class="module-card ${!energyPoolEnabled ? "module-disabled" : ""}" data-module-id="energyPool">
           ${panel.renderModuleHeader("energyPool", "⚡ Energy Pool & Stamina", renderToggleBtn("energyPool", energyPoolEnabled))}
           <div id="collapse-body-mod-energyPool" style="display: ${isCollapsed("mod-energyPool") ? "none" : "block"};">
@@ -1076,14 +1122,14 @@ export class EntityModuleCardsHtml {
           </div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Scale With Energy (Energy Growth) Module
     if (hasEnergyGrowthModule && char?.energyGrowthModule) {
       attachedCount++;
       const eg = char.energyGrowthModule;
-      html += `
+      cardHtmlById.set("energyGrowth", `
         <div class="module-card ${!energyGrowthEnabled ? "module-disabled" : ""}" data-module-id="energyGrowth">
           ${panel.renderModuleHeader("energyGrowth", "📈 Scale With Energy", renderToggleBtn("energyGrowth", energyGrowthEnabled))}
           <div id="collapse-body-mod-energyGrowth" style="display: ${isCollapsed("mod-energyGrowth") ? "none" : "block"};">
@@ -1099,13 +1145,13 @@ export class EntityModuleCardsHtml {
             <div id="energy-growth-inspector-root"></div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Projectile Vomit Module
     if (hasVomitModule && char?.vomitModule) {
       attachedCount++;
-      html += `
+      cardHtmlById.set("vomit", `
         <div class="module-card ${!vomitEnabled ? "module-disabled" : ""}" data-module-id="vomit">
           ${panel.renderModuleHeader("vomit", "🤮 Projectile Vomit", renderToggleBtn("vomit", vomitEnabled))}
           <div id="collapse-body-mod-vomit" style="display: ${isCollapsed("mod-vomit") ? "none" : "block"};">
@@ -1117,13 +1163,13 @@ export class EntityModuleCardsHtml {
             <div id="vomit-inspector-root"></div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Zero-Energy Death Module
     if (hasZeroEnergyDeathModule && char?.zeroEnergyDeathModule) {
       attachedCount++;
-      html += `
+      cardHtmlById.set("zeroEnergyDeath", `
         <div class="module-card ${!zeroEnergyDeathEnabled ? "module-disabled" : ""}" data-module-id="zeroEnergyDeath">
           ${panel.renderModuleHeader("zeroEnergyDeath", "💀 Zero-Energy Death", renderToggleBtn("zeroEnergyDeath", zeroEnergyDeathEnabled))}
           <div id="collapse-body-mod-zeroEnergyDeath" style="display: ${isCollapsed("mod-zeroEnergyDeath") ? "none" : "block"};">
@@ -1134,14 +1180,14 @@ export class EntityModuleCardsHtml {
             </div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Flight & Hover Module
     if (hasFlightModule && char?.flightModule) {
       attachedCount++;
       const fm = char.flightModule;
-      html += `
+      cardHtmlById.set("flight", `
         <div class="module-card ${!flightEnabled ? "module-disabled" : ""}" data-module-id="flight">
           ${panel.renderModuleHeader("flight", "🦅 Flight & Hover", renderToggleBtn("flight", flightEnabled))}
           <div id="collapse-body-mod-flight" style="display: ${isCollapsed("mod-flight") ? "none" : "block"};">
@@ -1174,14 +1220,14 @@ export class EntityModuleCardsHtml {
             </div>
           </div>
         </div>
-      `;
+      `);
     }
 
     // Telekinesis & Remote Grab Module
     if (hasTelekinesisModule && char?.telekinesisModule) {
       attachedCount++;
       const tm = char.telekinesisModule;
-      html += `
+      cardHtmlById.set("telekinesis", `
         <div class="module-card ${!telekinesisEnabled ? "module-disabled" : ""}" data-module-id="telekinesis">
           ${panel.renderModuleHeader("telekinesis", "🔮 Telekinesis & Remote Grab", renderToggleBtn("telekinesis", telekinesisEnabled))}
           <div id="collapse-body-mod-telekinesis" style="display: ${isCollapsed("mod-telekinesis") ? "none" : "block"};">
@@ -1200,16 +1246,56 @@ export class EntityModuleCardsHtml {
             ${renderToggleRow("check-tk-partial-power", "Allow Partial Power", tm.allowPartialPower, "Save Telekinesis Allow Partial Power to project")}
           </div>
         </div>
-      `;
+      `);
     }
 
-    if (attachedCount === 0) {
+    if (attachedCount === 0 || cardHtmlById.size === 0) {
       html = `
         <div class="empty-behaviors-msg">
           No physical behaviors attached to this object.<br>
           Click <strong>Add Behavior</strong> below to add one.
         </div>
       `;
+    } else {
+      const consumedIds = new Set<string>();
+      const sectionsHtml: string[] = [];
+      for (const cat of BEHAVIOR_CATEGORIES) {
+        const catCards: string[] = [];
+        for (const modId of cat.moduleIds) {
+          const card = cardHtmlById.get(modId);
+          if (card) {
+            catCards.push(card);
+            consumedIds.add(modId);
+          }
+        }
+        if (cat.id === "misc") {
+          for (const [modId, card] of cardHtmlById.entries()) {
+            if (!consumedIds.has(modId)) {
+              catCards.push(card);
+              consumedIds.add(modId);
+            }
+          }
+        }
+        if (catCards.length === 0) continue;
+        const collapseId = `behaviors-cat-${cat.id}`;
+        const catCollapsed = isCollapsed(collapseId);
+        const arrow = catCollapsed ? "▶" : "▼";
+        sectionsHtml.push(`
+          <div class="behavior-category-section" data-category-id="${cat.id}" style="margin-bottom: 8px; border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 6px; background: rgba(15, 23, 42, 0.45); padding: 4px 6px;">
+            <div class="collapsible-section-header behavior-category-header" data-collapse-id="${collapseId}" style="display: flex; align-items: center; justify-content: space-between; cursor: pointer; user-select: none; padding: 4px 4px;">
+              <div style="display: flex; align-items: center; gap: 6px;">
+                <span class="collapse-icon" style="font-size: 0.68rem; color: #94a3b8;">${arrow}</span>
+                <span style="font-size: 0.78rem; font-weight: 700; color: #e2e8f0; letter-spacing: 0.01em;">${cat.icon} ${cat.label}</span>
+              </div>
+              <span style="font-size: 0.64rem; font-weight: 700; color: #94a3b8; background: rgba(148, 163, 184, 0.14); border-radius: 999px; padding: 1px 7px;">${catCards.length}</span>
+            </div>
+            <div id="collapse-body-${collapseId}" data-display-type="flex" style="display: ${catCollapsed ? "none" : "flex"}; flex-direction: column; gap: 6px; padding-left: 6px; margin-top: 4px;">
+              ${catCards.join("")}
+            </div>
+          </div>
+        `);
+      }
+      html = sectionsHtml.join("");
     }
 
     container.innerHTML = html;
@@ -1274,9 +1360,10 @@ export class EntityModuleCardsHtml {
     } else {
       addBtn.innerHTML = `<span>➕</span> Add Behavior (${unattached.length} available)`;
       addBtn.disabled = false;
-      dropdown.innerHTML = unattached
-        .map(
-          (m) => `
+      const unattachedById = new Map(unattached.map((m) => [m.id, m]));
+      const consumedUnattached = new Set<string>();
+      const dropdownSections: string[] = [];
+      const renderItem = (m: ModuleInfo) => `
         <button class="add-behavior-item" data-module-id="${m.id}" type="button">
           <span class="add-behavior-item-icon">${m.icon}</span>
           <div style="display: flex; flex-direction: column; text-align: left;">
@@ -1284,9 +1371,31 @@ export class EntityModuleCardsHtml {
             <span class="add-behavior-item-desc">${m.description}</span>
           </div>
         </button>
-      `
-        )
-        .join("");
+      `;
+      for (const cat of BEHAVIOR_CATEGORIES) {
+        const catItems: ModuleInfo[] = [];
+        for (const modId of cat.moduleIds) {
+          const info = unattachedById.get(modId);
+          if (info) {
+            catItems.push(info);
+            consumedUnattached.add(modId);
+          }
+        }
+        if (cat.id === "misc") {
+          for (const [modId, info] of unattachedById.entries()) {
+            if (!consumedUnattached.has(modId)) {
+              catItems.push(info);
+              consumedUnattached.add(modId);
+            }
+          }
+        }
+        if (catItems.length === 0) continue;
+        dropdownSections.push(
+          `<div style="font-size: 0.65rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #94a3b8; padding: 6px 8px 2px 8px; border-top: 1px solid rgba(148,163,184,0.14);">${cat.icon} ${cat.label}</div>` +
+          catItems.map(renderItem).join("")
+        );
+      }
+      dropdown.innerHTML = dropdownSections.join("");
     }
   }
 }

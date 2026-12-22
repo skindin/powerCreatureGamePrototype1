@@ -37735,6 +37735,18 @@ const _ControlsInspector = class _ControlsInspector {
       </div>
     `;
   }
+  static getControlBlockCategoryMeta(type) {
+    for (let catIndex = 0; catIndex < this.CONTROL_BLOCK_CATEGORIES.length; catIndex++) {
+      const cat = this.CONTROL_BLOCK_CATEGORIES[catIndex];
+      const itemIndex = cat.types.indexOf(type);
+      if (itemIndex !== -1) {
+        return { catIndex, itemIndex, id: cat.id, label: cat.label, icon: cat.icon };
+      }
+    }
+    const miscIdx = this.CONTROL_BLOCK_CATEGORIES.length - 1;
+    const misc = this.CONTROL_BLOCK_CATEGORIES[miscIdx];
+    return { catIndex: miscIdx, itemIndex: Number.MAX_SAFE_INTEGER, id: misc.id, label: misc.label, icon: misc.icon };
+  }
   static renderBlocksHtml(schema) {
     const blocks = this.getActiveBlocks(schema);
     const isGamepad = this.activeTab === "gamepad";
@@ -37742,6 +37754,13 @@ const _ControlsInspector = class _ControlsInspector {
     const resolvedList = ControlBlockInheritance.resolveBlocks(blocks, channel, this.getTargetPrefabId(this.modalChar));
     this.activeResolvedBlocks = resolvedList;
     this.activeStageDefinitions = resolveStageDefinitions(resolvedList);
+    const sortedEntries = blocks.map((block, originalIndex) => ({
+      block,
+      originalIndex,
+      meta: this.getControlBlockCategoryMeta(block.type)
+    })).sort(
+      (a, b) => a.meta.catIndex - b.meta.catIndex || a.meta.itemIndex - b.meta.itemIndex || a.originalIndex - b.originalIndex
+    );
     return `
       <div style="display: flex; flex-direction: column; gap: 10px;">
         <!-- Header with Add Control Module dropdown -->
@@ -37753,24 +37772,34 @@ const _ControlsInspector = class _ControlsInspector {
           <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
             <select id="select-add-control-block" class="dev-select" style="font-size: 0.72rem; font-weight: 700; padding: 4px 8px; background: rgba(56,189,248,0.15); border: 1px solid #38bdf8; color: #38bdf8; border-radius: 4px;">
               <option value="" disabled selected>+ Add Control Module...</option>
-              <option value="walkSprint">+ Walk & Sprint (Movement & Speed)</option>
-              <option value="rollMovement">+ Roll Movement & Brake (Spin & Torque)</option>
-              <option value="locomotionStance">+ Locomotion Stance Switcher (Walk, Roll, Fly)</option>
-              <option value="stanceAbilityGate">+ Stance Ability Gate (Disable Modules in Mode)</option>
-              <option value="cursor">+ Game Cursor / Reticle (Mouse / Stick Cursor)</option>
-              <option value="jump">+ Jump (Vertical Leap)</option>
-              <option value="flight">+ Flight & Glide (Ascend, Descend, Toggle)</option>
-              <option value="telekinesis">+ Telekinesis (Object Control Mode, Grab, Fling)</option>
-              <option value="grapple">+ Grapple & Shove (Tether Grab, Release, Shove)</option>
-              <option value="itemInteraction">+ Item Interaction (Pickup, Drop, Swap, Eat)</option>
-              <option value="throw">+ Throwing & Ballistics</option>
-              <option value="melee">+ Melee Combat</option>
-              <option value="telepunch">+ Telepunch (Psychokinetic Wave)</option>
-              <option value="slam">+ Ground Slam (Airborne Falling Shockwave)</option>
-              <option value="vomit">+ Projectile Vomit</option>
-              <option value="laser">+ Laser Beam</option>
-              <option value="facing">+ Heading / Facing Angle</option>
-              <option value="stageScroller">+ Stages &amp; Scroller (Stage Keys, Toggle &amp; Wheel)</option>
+              <optgroup label="🏃 Movement">
+                <option value="walkSprint">+ Walk &amp; Sprint (Movement &amp; Speed)</option>
+                <option value="rollMovement">+ Roll Movement &amp; Brake (Spin &amp; Torque)</option>
+                <option value="locomotionStance">+ Locomotion Stance Switcher (Walk, Roll, Fly)</option>
+                <option value="jump">+ Jump (Vertical Leap)</option>
+                <option value="flight">+ Flight &amp; Glide (Ascend, Descend, Toggle)</option>
+              </optgroup>
+              <optgroup label="⚔️ Attack &amp; Combat">
+                <option value="melee">+ Melee Combat</option>
+                <option value="laser">+ Laser Beam</option>
+                <option value="telepunch">+ Telepunch (Psychokinetic Wave)</option>
+                <option value="slam">+ Ground Slam (Airborne Falling Shockwave)</option>
+                <option value="vomit">+ Projectile Vomit</option>
+              </optgroup>
+              <optgroup label="✋ Object Interaction">
+                <option value="itemInteraction">+ Item Interaction (Pickup, Drop, Swap, Eat)</option>
+                <option value="grapple">+ Grapple &amp; Shove (Tether Grab, Release, Shove)</option>
+                <option value="throw">+ Throwing &amp; Ballistics</option>
+                <option value="telekinesis">+ Telekinesis (Object Control Mode, Grab, Fling)</option>
+              </optgroup>
+              <optgroup label="🎯 Aiming &amp; Cursor">
+                <option value="cursor">+ Game Cursor / Reticle (Mouse / Stick Cursor)</option>
+                <option value="facing">+ Heading / Facing Angle</option>
+              </optgroup>
+              <optgroup label="🧩 Stages &amp; Misc">
+                <option value="stageScroller">+ Stages &amp; Scroller (Stage Keys, Toggle &amp; Wheel)</option>
+                <option value="stanceAbilityGate">+ Stance Ability Gate (Disable Modules in Mode)</option>
+              </optgroup>
             </select>
           </div>
         </div>
@@ -37781,11 +37810,11 @@ const _ControlsInspector = class _ControlsInspector {
       const deviceChannel = isGamepad ? "gamepad" : "keyboardMouse";
       const targetPrefabId = this.getTargetPrefabId(this.modalChar);
       const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      return blocks.length === 0 ? `
+      return sortedEntries.length === 0 ? `
             <div style="text-align: center; color: #64748b; font-size: 0.76rem; padding: 24px; background: rgba(0,0,0,0.2); border-radius: 6px; border: 1px dashed rgba(148,163,184,0.2);">
               No control blocks assigned. Select an option from "+ Add Control Module" to assign controls!
             </div>
-          ` : blocks.map((b) => {
+          ` : sortedEntries.map(({ block: b, meta }) => {
         const resolvedBlock = ControlBlockInheritance.resolveBlock(b, deviceChannel, targetPrefabId, true);
         const status = ControlBlockInheritance.getInheritanceStatus(b, deviceChannel, targetPrefabId);
         const candidates = ControlBlockInheritance.getInheritanceCandidates(b.type, deviceChannel, targetPrefabId);
@@ -37831,6 +37860,7 @@ const _ControlsInspector = class _ControlsInspector {
                     <span style="font-size: 0.90rem;">${icon}</span>
                     <span style="font-size: 0.78rem; font-weight: 700; color: #f8fafc;">${b.name || b.type.toUpperCase()}</span>
                     <span style="font-size: 0.60rem; padding: 1px 5px; background: rgba(56,189,248,0.15); color: #38bdf8; border-radius: 3px; font-weight: 700; text-transform: uppercase;">${b.type}</span>
+                    <span style="font-size: 0.58rem; padding: 1px 5px; background: rgba(148,163,184,0.12); border: 1px solid rgba(148,163,184,0.22); color: #cbd5e1; border-radius: 3px; font-weight: 600;">${meta.icon} ${meta.label}</span>
                     ${dependents.length > 0 ? `
                       <span style="font-size: 0.60rem; padding: 1px 6px; background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.35); color: #6ee7b7; border-radius: 4px; font-weight: 600;" title="Changes to this module live-update these schemas">
                         📡 Shared by: ${esc(dependents.map((d) => d.prefabName).join(", "))}
@@ -41956,6 +41986,38 @@ __publicField(_ControlsInspector, "listeningLocoKey", null);
 __publicField(_ControlsInspector, "recorderCleanup", null);
 __publicField(_ControlsInspector, "keydownListener", null);
 __publicField(_ControlsInspector, "modifiedPrefabIds", /* @__PURE__ */ new Set());
+__publicField(_ControlsInspector, "CONTROL_BLOCK_CATEGORIES", [
+  {
+    id: "movement",
+    label: "Movement",
+    icon: "🏃",
+    types: ["walkSprint", "locomotion", "rollMovement", "locomotionStance", "jump", "flight"]
+  },
+  {
+    id: "attack",
+    label: "Attack & Combat",
+    icon: "⚔️",
+    types: ["melee", "laser", "telepunch", "slam", "vomit"]
+  },
+  {
+    id: "interaction",
+    label: "Object Interaction",
+    icon: "✋",
+    types: ["itemInteraction", "grapple", "throw", "telekinesis"]
+  },
+  {
+    id: "aiming",
+    label: "Aiming & Cursor",
+    icon: "🎯",
+    types: ["cursor", "facing"]
+  },
+  {
+    id: "misc",
+    label: "Stages & Misc",
+    icon: "🧩",
+    types: ["stageScroller", "stanceAbilityGate"]
+  }
+]);
 let ControlsInspector = _ControlsInspector;
 if (typeof window !== "undefined") {
   window.ControlsInspector = ControlsInspector;
