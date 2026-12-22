@@ -462,6 +462,10 @@ export class Renderer {
 
     ctx.restore();
 
+    if (hero?.rollTriggerGauge?.active && !hero.isDying && !(hero as any).isAwaitingCharacterSelect) {
+      this.drawRollTriggerGauge(hero, vp);
+    }
+
     return vp;
   }
 
@@ -548,6 +552,9 @@ export class Renderer {
 
         // 2. Viewport Header Overlay
         this.drawViewportHeader(ctx, vp, pv, ghostSnapshot);
+        if (pv.character.rollTriggerGauge?.active && !pv.character.isDying && !(pv.character as any).isAwaitingCharacterSelect) {
+          this.drawRollTriggerGauge(pv.character, vp);
+        }
       }
 
       // Vertical Divider Line
@@ -638,6 +645,9 @@ export class Renderer {
 
           // 2. Viewport Header
           this.drawViewportHeader(ctx, vp, pv, ghostSnapshot);
+          if (pv.character.rollTriggerGauge?.active && !pv.character.isDying && !(pv.character as any).isAwaitingCharacterSelect) {
+            this.drawRollTriggerGauge(pv.character, vp);
+          }
 
         } else if (i === 3 && playerViews.length === 3) {
           // Q3: 3-Player mode - overview minimap & waiting banner
@@ -1262,9 +1272,6 @@ export class Renderer {
         }
         if (char.flightModule?.isAimingDash && char.activeDashPreview) {
           this.drawFlightDashAimPreview(char, ppu, arena);
-        }
-        if (char.rollTriggerGauge?.active && !char.isDying && !(char as any).isAwaitingCharacterSelect) {
-          this.drawRollTriggerGauge(char, ppu, arena);
         }
       }
 
@@ -2610,35 +2617,21 @@ export class Renderer {
   }
 
   /**
-   * Renders a directional trigger-pull gauge in front of a rolling character using
-   * stickDirectionDriveButton ("Stick Aims Direction + Trigger Accelerates"):
-   * shows the base track, a tick at the high-accel threshold ratio, and a live tick
-   * at the current trigger pull value.
+   * Renders a large, stationary screen-space directional trigger-pull gauge centered
+   * in the player's viewport when using stickDirectionDriveButton ("Stick Aims Direction
+   * + Trigger Accelerates"): shows the base track, a tick at the high-accel threshold
+   * ratio, and a live tick at the current trigger pull value.
    */
-  public drawRollTriggerGauge(char: Character, ppu: number, arena: Arena): void {
+  public drawRollTriggerGauge(char: Character, vp: CanvasViewport): void {
     const g = char.rollTriggerGauge;
     if (!g || !g.active) return;
 
     const ctx = this.ctx;
-    const useHover = this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both";
-    const hoverScale = useHover ? this.viewSettings.visualAltitudeScale : 0;
-    const useBigger = this.viewSettings.verticalVisuals === "bigger" || this.viewSettings.verticalVisuals === "both";
-
-    const vx = char.visualOffset ? char.visualOffset.x : 0;
-    const vy = char.visualOffset ? char.visualOffset.y : 0;
-    const altScale = useBigger ? Renderer.getAltitudeScale(char.position.z, arena.wallHeight) : 1.0;
-    const cx = (char.position.x - vx) * ppu;
-    const cy = (char.position.y - vy - char.position.z * hoverScale) * ppu;
-
-    const effectiveSpriteRadius =
-      char.energyGrowthModule && char.energyGrowthModule.enabled
-        ? char.energyGrowthModule.scaleSprite
-          ? (char.visualSpriteRadius ?? char.colliderRadius)
-          : (char.energyGrowthModule.baseValues["colliderRadius"] ?? char.colliderRadius)
-        : char.colliderRadius;
-
-    const startDist = (effectiveSpriteRadius || 0.4) * ppu * altScale + Math.max(6, 0.2 * ppu * altScale);
-    const lineLen = Math.max(46, 1.85 * ppu * altScale);
+    const cx = vp.x + vp.width / 2;
+    const cy = vp.y + vp.height / 2;
+    const minDim = Math.min(vp.width, vp.height);
+    const startDist = 14;
+    const lineLen = Math.max(96, Math.min(180, minDim * 0.24));
 
     const dx = Math.cos(g.angle);
     const dy = Math.sin(g.angle);
@@ -2665,31 +2658,54 @@ export class Renderer {
     );
 
     ctx.save();
+    ctx.beginPath();
+    ctx.rect(vp.x, vp.y, vp.width, vp.height);
+    ctx.clip();
+
+    ctx.globalAlpha = pullT > 0.01 ? 0.95 : 0.68;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
+
+    // Center anchor ring + dot
+    ctx.beginPath();
+    ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.7)";
+    ctx.lineWidth = 4.0;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+    ctx.strokeStyle = g.isDriving ? "rgba(226, 232, 240, 0.85)" : "rgba(148, 163, 184, 0.65)";
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, 2.4, 0, Math.PI * 2);
+    ctx.fillStyle = g.isDriving ? "rgba(226, 232, 240, 0.9)" : "rgba(148, 163, 184, 0.75)";
+    ctx.fill();
 
     // 1. Dark backing track + base track line + directional chevron at end
     ctx.beginPath();
     ctx.moveTo(pStart.x, pStart.y);
     ctx.lineTo(pEnd.x, pEnd.y);
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.6)";
-    ctx.lineWidth = 4.6;
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.68)";
+    ctx.lineWidth = 7.5;
     ctx.stroke();
 
     ctx.beginPath();
     ctx.moveTo(pStart.x, pStart.y);
     ctx.lineTo(pEnd.x, pEnd.y);
-    ctx.strokeStyle = g.isDriving ? "rgba(226, 232, 240, 0.6)" : "rgba(148, 163, 184, 0.45)";
-    ctx.lineWidth = 2.0;
+    ctx.strokeStyle = g.isDriving ? "rgba(226, 232, 240, 0.65)" : "rgba(148, 163, 184, 0.48)";
+    ctx.lineWidth = 3.2;
     ctx.stroke();
 
-    const chevLen = 5.5;
+    const chevLen = 9.0;
     ctx.beginPath();
     ctx.moveTo(pEnd.x - dx * chevLen + px * (chevLen * 0.7), pEnd.y - dy * chevLen + py * (chevLen * 0.7));
     ctx.lineTo(pEnd.x, pEnd.y);
     ctx.lineTo(pEnd.x - dx * chevLen - px * (chevLen * 0.7), pEnd.y - dy * chevLen - py * (chevLen * 0.7));
-    ctx.strokeStyle = g.isDriving ? "rgba(226, 232, 240, 0.7)" : "rgba(148, 163, 184, 0.5)";
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = g.isDriving ? "rgba(226, 232, 240, 0.78)" : "rgba(148, 163, 184, 0.55)";
+    ctx.lineWidth = 2.6;
     ctx.stroke();
 
     // 2. Active pull fill segment
@@ -2701,7 +2717,7 @@ export class Renderer {
         ctx.moveTo(pStart.x, pStart.y);
         ctx.lineTo(pBaseEnd.x, pBaseEnd.y);
         ctx.strokeStyle = "#38bdf8";
-        ctx.lineWidth = 3.2;
+        ctx.lineWidth = 5.0;
         ctx.stroke();
       }
       if (g.highAccelEnabled && pullT > threshT) {
@@ -2712,13 +2728,13 @@ export class Renderer {
         ctx.moveTo(pThresh.x, pThresh.y);
         ctx.lineTo(pPull.x, pPull.y);
         if (sprintDepleted) {
-          ctx.strokeStyle = "rgba(248, 113, 113, 0.75)";
+          ctx.strokeStyle = "rgba(248, 113, 113, 0.8)";
         } else {
           ctx.strokeStyle = "#fbbf24";
-          ctx.shadowColor = "rgba(251, 191, 36, 0.65)";
-          ctx.shadowBlur = 6;
+          ctx.shadowColor = "rgba(251, 191, 36, 0.7)";
+          ctx.shadowBlur = 10;
         }
-        ctx.lineWidth = 3.8;
+        ctx.lineWidth = 6.0;
         ctx.stroke();
         ctx.restore();
       }
@@ -2727,54 +2743,54 @@ export class Renderer {
     // 3. Threshold tick mark
     if (g.highAccelEnabled) {
       const pTh = pt(threshT);
-      const halfTick = 6.5;
+      const halfTick = 12.0;
       ctx.beginPath();
       ctx.moveTo(pTh.x - px * halfTick, pTh.y - py * halfTick);
       ctx.lineTo(pTh.x + px * halfTick, pTh.y + py * halfTick);
-      ctx.strokeStyle = "rgba(15, 23, 42, 0.85)";
-      ctx.lineWidth = 4.0;
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.88)";
+      ctx.lineWidth = 5.5;
       ctx.stroke();
 
       ctx.beginPath();
       ctx.moveTo(pTh.x - px * halfTick, pTh.y - py * halfTick);
       ctx.lineTo(pTh.x + px * halfTick, pTh.y + py * halfTick);
-      ctx.strokeStyle = pullT > threshT ? "#fde047" : "rgba(248, 250, 252, 0.92)";
-      ctx.lineWidth = 2.0;
+      ctx.strokeStyle = pullT > threshT ? "#fde047" : "rgba(248, 250, 252, 0.95)";
+      ctx.lineWidth = 2.8;
       ctx.stroke();
     }
 
     // 4. Current trigger pull tick mark + center dot
     const pPull = pt(pullT);
-    const pullHalfTick = 8.5;
+    const pullHalfTick = 15.0;
     const isInHigh = g.highAccelEnabled && pullT > threshT;
     const isInBase = pullT > g.deadzone && !isInHigh;
     const pullColor = isInHigh
-      ? (sprintDepleted ? "rgba(248, 113, 113, 0.9)" : "#fbbf24")
+      ? (sprintDepleted ? "rgba(248, 113, 113, 0.92)" : "#fbbf24")
       : isInBase
         ? "#38bdf8"
-        : "rgba(203, 213, 225, 0.85)";
+        : "rgba(203, 213, 225, 0.88)";
 
     ctx.beginPath();
     ctx.moveTo(pPull.x - px * pullHalfTick, pPull.y - py * pullHalfTick);
     ctx.lineTo(pPull.x + px * pullHalfTick, pPull.y + py * pullHalfTick);
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.9)";
-    ctx.lineWidth = 4.4;
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.92)";
+    ctx.lineWidth = 6.2;
     ctx.stroke();
 
     ctx.save();
     if (isInHigh && !sprintDepleted) {
-      ctx.shadowColor = "rgba(251, 191, 36, 0.8)";
-      ctx.shadowBlur = 6;
+      ctx.shadowColor = "rgba(251, 191, 36, 0.85)";
+      ctx.shadowBlur = 10;
     }
     ctx.beginPath();
     ctx.moveTo(pPull.x - px * pullHalfTick, pPull.y - py * pullHalfTick);
     ctx.lineTo(pPull.x + px * pullHalfTick, pPull.y + py * pullHalfTick);
     ctx.strokeStyle = pullColor;
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 3.4;
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.arc(pPull.x, pPull.y, 2.6, 0, Math.PI * 2);
+    ctx.arc(pPull.x, pPull.y, 4.2, 0, Math.PI * 2);
     ctx.fillStyle = pullColor;
     ctx.fill();
     ctx.restore();
