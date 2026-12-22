@@ -1,6 +1,6 @@
 {
-  "version": 278,
-  "lastSaved": "2026-12-18T12:49:07.272Z",
+  "version": 280,
+  "lastSaved": "2026-12-22T07:01:09.332Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2589,7 +2589,7 @@
             },
             "consumeMode": "toggle",
             "pickupAndConsumeWhenEmpty": true,
-            "pickupAndConsumeSwapNonFood": false,
+            "pickupAndConsumeSwapNonFood": true,
             "consumeHoldContinue": true,
             "consumeHoldThresholdMs": 220,
             "consumeChainPickupOnHold": true
@@ -6197,7 +6197,7 @@
                 },
                 "consumeMode": "toggle",
                 "pickupAndConsumeWhenEmpty": true,
-                "pickupAndConsumeSwapNonFood": false,
+                "pickupAndConsumeSwapNonFood": true,
                 "consumeHoldContinue": true,
                 "consumeHoldThresholdMs": 220,
                 "consumeChainPickupOnHold": true
@@ -7222,6 +7222,8 @@
           "enabled": true,
           "pickupReach": 1.3,
           "maxPower": 250,
+          "maxGrabRelativeVelocity": 25,
+          "enforceMaxGrabRelativeVelocity": true,
           "consumesEnergy": false,
           "allowPartialPower": false
         },
@@ -7232,6 +7234,8 @@
           "shoveImpulse": 14,
           "breakoutDistanceRatio": 1.4,
           "maxPower": 700,
+          "maxGrabRelativeVelocity": 25,
+          "enforceMaxGrabRelativeVelocity": true,
           "consumesEnergy": true,
           "allowPartialPower": false
         },
@@ -7272,6 +7276,7 @@
           "damageRate": 100,
           "thickness": 0.42,
           "maxPower": 1500,
+          "consumesEnergy": true,
           "allowPartialPower": true
         },
         "hasMelee": true,
@@ -7282,8 +7287,8 @@
           "punchFrequency": 2.2,
           "reach": 1.1,
           "width": 0.75,
-          "allowPartialPower": true,
-          "consumesEnergy": false
+          "consumesEnergy": false,
+          "allowPartialPower": true
         },
         "hasTelepunch": false,
         "hasSlam": false,
@@ -8961,7 +8966,7 @@
               },
               "consumeMode": "toggle",
               "pickupAndConsumeWhenEmpty": true,
-              "pickupAndConsumeSwapNonFood": false,
+              "pickupAndConsumeSwapNonFood": true,
               "consumeHoldContinue": true,
               "consumeHoldThresholdMs": 220,
               "consumeChainPickupOnHold": true
@@ -12374,8 +12379,8 @@
           "punchFrequency": 10,
           "reach": 1,
           "width": 1,
-          "allowPartialPower": true,
-          "consumesEnergy": false
+          "consumesEnergy": false,
+          "allowPartialPower": true
         },
         "hasTelepunch": false,
         "hasSlam": false,
@@ -15579,6 +15584,8 @@
           "enabled": true,
           "pickupReach": 1.3,
           "maxPower": 250,
+          "maxGrabRelativeVelocity": 25,
+          "enforceMaxGrabRelativeVelocity": true,
           "consumesEnergy": false,
           "allowPartialPower": false
         },
@@ -15589,6 +15596,8 @@
           "shoveImpulse": 16,
           "breakoutDistanceRatio": 1.4,
           "maxPower": 1000,
+          "maxGrabRelativeVelocity": 25,
+          "enforceMaxGrabRelativeVelocity": true,
           "consumesEnergy": true,
           "allowPartialPower": false
         },
@@ -15620,6 +15629,7 @@
           "damageRate": 50,
           "thickness": 0.35,
           "maxPower": 2000,
+          "consumesEnergy": true,
           "allowPartialPower": true
         },
         "hasMelee": true,
@@ -15630,8 +15640,8 @@
           "punchFrequency": 4,
           "reach": 1.2,
           "width": 0.8,
-          "allowPartialPower": true,
-          "consumesEnergy": false
+          "consumesEnergy": false,
+          "allowPartialPower": true
         },
         "hasTelepunch": false,
         "hasSlam": false,
@@ -17423,6 +17433,8 @@
           "enabled": true,
           "pickupReach": 1.3,
           "maxPower": 250,
+          "maxGrabRelativeVelocity": 25,
+          "enforceMaxGrabRelativeVelocity": true,
           "consumesEnergy": false,
           "allowPartialPower": false
         },
@@ -17433,6 +17445,8 @@
           "shoveImpulse": 16,
           "breakoutDistanceRatio": 1.4,
           "maxPower": 1000,
+          "maxGrabRelativeVelocity": 25,
+          "enforceMaxGrabRelativeVelocity": true,
           "consumesEnergy": true,
           "allowPartialPower": false
         },
@@ -17464,6 +17478,7 @@
           "damageRate": 50,
           "thickness": 0.35,
           "maxPower": 2000,
+          "consumesEnergy": true,
           "allowPartialPower": true
         },
         "hasMelee": true,
@@ -17474,8 +17489,8 @@
           "punchFrequency": 4,
           "reach": 1.2,
           "width": 0.8,
-          "allowPartialPower": true,
-          "consumesEnergy": false
+          "consumesEnergy": false,
+          "allowPartialPower": true
         },
         "hasTelepunch": false,
         "hasSlam": false,
@@ -21065,6 +21080,8 @@
           "enabled": true,
           "pickupReach": 1.35,
           "maxPower": 300,
+          "maxGrabRelativeVelocity": 25,
+          "enforceMaxGrabRelativeVelocity": true,
           "consumesEnergy": false,
           "allowPartialPower": false
         },
@@ -21075,6 +21092,8 @@
           "shoveImpulse": 20,
           "breakoutDistanceRatio": 1.45,
           "maxPower": 1100,
+          "maxGrabRelativeVelocity": 25,
+          "enforceMaxGrabRelativeVelocity": true,
           "consumesEnergy": true,
           "allowPartialPower": false
         },
@@ -21108,8 +21127,8 @@
           "punchFrequency": 2.4,
           "reach": 1.25,
           "width": 0.9,
-          "allowPartialPower": true,
-          "consumesEnergy": false
+          "consumesEnergy": false,
+          "allowPartialPower": true
         },
         "hasTelepunch": false,
         "hasSlam": true,
@@ -21127,6 +21146,7 @@
           "minTriggerHeight": 0.18,
           "groundHeightTolerance": 0.9,
           "cooldownSec": 0.45,
+          "consumesEnergy": true,
           "allowPartialPower": true
         },
         "hasEnergyPool": true,
@@ -21366,8 +21386,8 @@
               "enabled": true,
               "curveMode": "cbrt",
               "curve": "cbrt",
-              "customExponent": 1,
-              "rateMultiplier": 1
+              "rateMultiplier": 1,
+              "customExponent": 1
             },
             {
               "propertyKey": "grapple.maxPower",
@@ -21375,8 +21395,8 @@
               "enabled": true,
               "curveMode": "cross_section",
               "curve": "cross_section",
-              "customExponent": 1,
-              "rateMultiplier": 1
+              "rateMultiplier": 1,
+              "customExponent": 1
             }
           ]
         },
@@ -21387,6 +21407,7 @@
           "maxBallEnergy": 8000,
           "maxBallRadius": 0.4,
           "maxLaunchEnergy": 2000,
+          "launchConsumesEnergy": true,
           "minRemainingEnergyFloor": 500,
           "launchSpeed": 11,
           "launchVerticalSpeed": 4.5,
@@ -26303,8 +26324,8 @@
           "punchFrequency": 4,
           "reach": 1.2,
           "width": 0.8,
-          "allowPartialPower": true,
-          "consumesEnergy": false
+          "consumesEnergy": false,
+          "allowPartialPower": true
         },
         "hasTelepunch": true,
         "telepunchModule": {
@@ -26321,6 +26342,7 @@
           "verticalLayerSpan": 1,
           "requireEmptyHanded": true,
           "deflectBullets": true,
+          "consumesEnergy": true,
           "allowPartialPower": true
         },
         "hasSlam": false,
@@ -26414,7 +26436,7 @@
           "dashHorizontalSpeed": 15,
           "dashUpwardSpeed": 10,
           "dashMaxPower": 2500,
-          "dashCooldownSec": 0.45,
+          "dashCooldownSec": 1,
           "dashMinEnergy": 0,
           "dashConsumesEnergy": true,
           "dashAllowPartialPower": true,
