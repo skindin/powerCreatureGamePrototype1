@@ -1,6 +1,6 @@
 {
-  "version": 289,
-  "lastSaved": "2026-12-22T10:11:58.365Z",
+  "version": 290,
+  "lastSaved": "2026-12-22T11:00:57.139Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2671,7 +2671,8 @@
               "stageMode": "switch",
               "stageLabel": "Punch"
             },
-            "punchInMovementDirection": false
+            "punchInMovementDirection": false,
+            "holdToRepeat": true
           },
           {
             "type": "laser",
@@ -3216,7 +3217,8 @@
               "code": "GamepadX",
               "requireCleanPress": true
             },
-            "punchInMovementDirection": true
+            "punchInMovementDirection": true,
+            "holdToRepeat": true
           },
           {
             "type": "laser",
@@ -6280,7 +6282,8 @@
                   "stageMode": "switch",
                   "stageLabel": "Punch"
                 },
-                "punchInMovementDirection": false
+                "punchInMovementDirection": false,
+                "holdToRepeat": true
               },
               {
                 "type": "laser",
@@ -6825,7 +6828,8 @@
                   "code": "GamepadX",
                   "requireCleanPress": true
                 },
-                "punchInMovementDirection": true
+                "punchInMovementDirection": true,
+                "holdToRepeat": true
               },
               {
                 "type": "laser",
@@ -9050,7 +9054,8 @@
                 "stageMode": "switch",
                 "stageLabel": "Punch"
               },
-              "punchInMovementDirection": false
+              "punchInMovementDirection": false,
+              "holdToRepeat": true
             },
             {
               "type": "laser",
@@ -9595,7 +9600,8 @@
                 "code": "GamepadX",
                 "requireCleanPress": true
               },
-              "punchInMovementDirection": true
+              "punchInMovementDirection": true,
+              "holdToRepeat": true
             },
             {
               "type": "laser",
@@ -11505,11 +11511,7 @@
                 "id": "block-melee",
                 "name": "Melee Combat",
                 "enabled": true,
-                "inheritFromPrefabId": "prefab_player",
-                "overriddenFields": [
-                  "holdToRepeat"
-                ],
-                "holdToRepeat": true
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "facing",
@@ -11893,11 +11895,7 @@
                 "id": "block-melee-gp",
                 "name": "Melee Combat",
                 "enabled": true,
-                "inheritFromPrefabId": "prefab_player",
-                "overriddenFields": [
-                  "holdToRepeat"
-                ],
-                "holdToRepeat": true
+                "inheritFromPrefabId": "prefab_player"
               },
               {
                 "type": "facing",
@@ -11911,7 +11909,7 @@
                 "id": "block-rollMovement-mwrrzcth",
                 "name": "Roll Movement & Brake",
                 "enabled": true,
-                "mode": "analogStick",
+                "mode": "stickDirectionDriveButton",
                 "moveKeys": {
                   "upKey": "GamepadDpadUp",
                   "downKey": "GamepadDpadDown",
@@ -11927,12 +11925,13 @@
                 "triggerHighAccelThreshold": 0.5,
                 "accelerateInCurrentDirectionWhenStickIdle": true,
                 "sprint": {
-                  "code": "GamepadLB",
+                  "code": null,
                   "mode": "hold",
-                  "requireCleanPress": false
+                  "requireCleanPress": false,
+                  "showInLegend": false
                 },
                 "brake": {
-                  "code": "GamepadLT",
+                  "code": "GamepadLB",
                   "requireCleanPress": false
                 },
                 "faceRollDirection": true,
@@ -14049,11 +14048,7 @@
               "id": "block-melee",
               "name": "Melee Combat",
               "enabled": true,
-              "inheritFromPrefabId": "prefab_player",
-              "overriddenFields": [
-                "holdToRepeat"
-              ],
-              "holdToRepeat": true
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "facing",
@@ -14437,11 +14432,7 @@
               "id": "block-melee-gp",
               "name": "Melee Combat",
               "enabled": true,
-              "inheritFromPrefabId": "prefab_player",
-              "overriddenFields": [
-                "holdToRepeat"
-              ],
-              "holdToRepeat": true
+              "inheritFromPrefabId": "prefab_player"
             },
             {
               "type": "facing",
@@ -14455,7 +14446,7 @@
               "id": "block-rollMovement-mwrrzcth",
               "name": "Roll Movement & Brake",
               "enabled": true,
-              "mode": "analogStick",
+              "mode": "stickDirectionDriveButton",
               "moveKeys": {
                 "upKey": "GamepadDpadUp",
                 "downKey": "GamepadDpadDown",
@@ -14471,12 +14462,13 @@
               "triggerHighAccelThreshold": 0.5,
               "accelerateInCurrentDirectionWhenStickIdle": true,
               "sprint": {
-                "code": "GamepadLB",
+                "code": null,
                 "mode": "hold",
-                "requireCleanPress": false
+                "requireCleanPress": false,
+                "showInLegend": false
               },
               "brake": {
-                "code": "GamepadLT",
+                "code": "GamepadLB",
                 "requireCleanPress": false
               },
               "faceRollDirection": true,
