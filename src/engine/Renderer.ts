@@ -2664,11 +2664,10 @@ export class Renderer {
     const hoverScale = useHover ? this.viewSettings.visualAltitudeScale : 0;
     const altScale = useBigger ? Renderer.getAltitudeScale(preview.z, arena.wallHeight) : 1.0;
 
-    const isEntityHit = preview.hitType === "object" || preview.hitType === "character";
-    const mainColor = isEntityHit ? "rgba(251, 146, 60, 0.9)" : "rgba(56, 189, 248, 0.88)";
-    const fillColor = isEntityHit ? "rgba(251, 146, 60, 0.14)" : "rgba(56, 189, 248, 0.12)";
-    const shadowColor = isEntityHit ? "rgba(251, 146, 60, 0.22)" : "rgba(56, 189, 248, 0.20)";
-    const dotColor = isEntityHit ? "#fdba74" : "#bae6fd";
+    const mainColor = "rgba(255, 255, 255, 0.88)";
+    const fillColor = "rgba(255, 255, 255, 0.12)";
+    const shadowColor = "rgba(255, 255, 255, 0.20)";
+    const dotColor = "#ffffff";
 
     const lineStartX = preview.distance > preview.ballRadius
       ? preview.startX + preview.dirX * preview.ballRadius
