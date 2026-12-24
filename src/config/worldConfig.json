@@ -1,6 +1,6 @@
 {
-  "version": 299,
-  "lastSaved": "2026-12-24T04:28:29.799Z",
+  "version": 300,
+  "lastSaved": "2026-12-24T04:35:27.531Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2665,7 +2665,7 @@
             "enabled": true,
             "punch": {
               "code": "MouseRight",
-              "requireCleanPress": true,
+              "requireCleanPress": false,
               "inputMode": "direct",
               "stageCode": "Digit2",
               "stageMode": "switch",
@@ -3215,7 +3215,7 @@
             "enabled": true,
             "punch": {
               "code": "GamepadX",
-              "requireCleanPress": true
+              "requireCleanPress": false
             },
             "punchInMovementDirection": true,
             "holdToRepeat": true
@@ -6276,7 +6276,7 @@
                 "enabled": true,
                 "punch": {
                   "code": "MouseRight",
-                  "requireCleanPress": true,
+                  "requireCleanPress": false,
                   "inputMode": "direct",
                   "stageCode": "Digit2",
                   "stageMode": "switch",
@@ -6826,7 +6826,7 @@
                 "enabled": true,
                 "punch": {
                   "code": "GamepadX",
-                  "requireCleanPress": true
+                  "requireCleanPress": false
                 },
                 "punchInMovementDirection": true,
                 "holdToRepeat": true
@@ -9048,7 +9048,7 @@
               "enabled": true,
               "punch": {
                 "code": "MouseRight",
-                "requireCleanPress": true,
+                "requireCleanPress": false,
                 "inputMode": "direct",
                 "stageCode": "Digit2",
                 "stageMode": "switch",
@@ -9598,7 +9598,7 @@
               "enabled": true,
               "punch": {
                 "code": "GamepadX",
-                "requireCleanPress": true
+                "requireCleanPress": false
               },
               "punchInMovementDirection": true,
               "holdToRepeat": true
