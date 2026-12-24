@@ -31,6 +31,7 @@ export interface ConnectionHealthConfig {
   kickBackpressureBytes: number;
   kickGraceMs: number;
   snapshotBackpressureLimitBytes: number;
+  mobileSnapshotBackpressureLimitBytes: number;
 }
 
 export interface ClientCharacterEntry {
@@ -59,6 +60,12 @@ export interface ConnectedRoomClient {
   pendingServerPingId: number | null;
   pendingServerPingSentAt: number | null;
   snapshotSkipCount: number;
+  isMobile?: boolean;
+  snapshotTickCounter?: number;
+  lastLeaderboardSig?: string;
+  lastLeaderboardSentTick?: number;
+  pendingServerPings?: Map<number, number>;
+  lastProtocolPingSentAt?: number | null;
 }
 
 /**
@@ -76,14 +83,15 @@ export class UniversalRoomManager {
   public isRunning = false;
   public currentWorldConfig: WorldConfig | null = null;
   public connectionHealthConfig: ConnectionHealthConfig = {
-    warnPingMs: 250,
-    kickPingMs: 600,
-    warnSilenceMs: 1500,
-    kickSilenceMs: 4500,
+    warnPingMs: 350,
+    kickPingMs: 1500,
+    warnSilenceMs: 3500,
+    kickSilenceMs: 12000,
     warnBackpressureBytes: 256 * 1024,
     kickBackpressureBytes: 1024 * 1024,
-    kickGraceMs: 6000,
+    kickGraceMs: 12000,
     snapshotBackpressureLimitBytes: 512 * 1024,
+    mobileSnapshotBackpressureLimitBytes: 32 * 1024,
   };
   private needsMapReload: boolean = false;
   private serverPingSeq: number = 0;
@@ -249,7 +257,7 @@ export class UniversalRoomManager {
    */
   public static attach(httpServer: Server): UniversalRoomManager {
     const manager = UniversalRoomManager.getInstance();
-    const wss = new WebSocketServer({ noServer: true });
+    const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
 
     httpServer.on("upgrade", (req: IncomingMessage, socket, head) => {
       try {
@@ -326,7 +334,7 @@ export class UniversalRoomManager {
       const inFlightPingMs =
         client.pendingServerPingSentAt !== null ? Math.max(0, now - client.pendingServerPingSentAt) : 0;
       const measuredPingMs = client.smoothedPingMs || client.lastPingMs || 0;
-      const effectivePingMs = Math.max(measuredPingMs, inFlightPingMs > 300 ? inFlightPingMs : 0);
+      const effectivePingMs = Math.max(measuredPingMs, inFlightPingMs > Math.max(300, cfg.warnPingMs) ? inFlightPingMs : 0);
       const bufferedBytes = client.ws.bufferedAmount || 0;
 
       // 1. Absolute silence timeout (tab crashed / phone locked / WiFi dropped)
@@ -341,7 +349,7 @@ export class UniversalRoomManager {
       }
 
       // 2. Assess quality tier & critical kick grace countdown
-      const criticalSilenceThreshold = Math.min(Math.max(cfg.warnSilenceMs + 250, cfg.kickSilenceMs - 500), cfg.warnSilenceMs * 1.8);
+      const criticalSilenceThreshold = Math.min(Math.max(cfg.warnSilenceMs + 1000, cfg.kickSilenceMs - 1500), cfg.warnSilenceMs * 2.2);
       const isCritical =
         effectivePingMs >= cfg.kickPingMs ||
         bufferedBytes >= cfg.kickBackpressureBytes ||
@@ -422,6 +430,15 @@ export class UniversalRoomManager {
         (client.pendingServerPingId === null || inFlightPingMs > 2000)
       ) {
         const pingId = ++this.serverPingSeq;
+        if (!client.pendingServerPings) {
+          client.pendingServerPings = new Map();
+        }
+        client.pendingServerPings.set(pingId, now);
+        while (client.pendingServerPings.size > 5) {
+          const oldestId = client.pendingServerPings.keys().next().value;
+          if (oldestId !== undefined) client.pendingServerPings.delete(oldestId);
+          else break;
+        }
         client.pendingServerPingId = pingId;
         client.pendingServerPingSentAt = now;
         try {
@@ -433,6 +450,7 @@ export class UniversalRoomManager {
             })
           );
           if (typeof (client.ws as any).ping === "function") {
+            client.lastProtocolPingSentAt = now;
             (client.ws as any).ping();
           }
         } catch (_) {
@@ -523,7 +541,27 @@ export class UniversalRoomManager {
   private broadcastSnapshot(): void {
     if (this.clients.size === 0) return;
 
-    const worldSnapshot = this.simulation.getAuthoritativeWorldSnapshot();
+    const cfg = this.connectionHealthConfig;
+    const lastProcessedInputTick: { [playerId: string]: number } = {};
+    for (const [pId] of this.simulation.characters) {
+      const stats = this.simulation.jitterBuffer.getStats(pId);
+      if (stats && stats.lastConsumedTick !== null) {
+        lastProcessedInputTick[pId] = stats.lastConsumedTick;
+      }
+    }
+
+    const hasGlobalPriorityEvents =
+      this.simulation.getRecentAckedActionIds().length > 0 ||
+      this.simulation.getActiveContestedEvents().length > 0 ||
+      this.simulation.getActiveDeathRespawnEvents().length > 0 ||
+      this.simulation.getActiveObjectDeletionEvents().length > 0 ||
+      this.simulation.getActiveBulletShotEvents().length > 0;
+
+    const lbEntries = this.simulation.getLeaderboard(10);
+    const lbSig = lbEntries
+      .map((e) => `${e.rank}:${e.id}:${e.name}:${e.color}:${e.kills}`)
+      .join("|");
+    const curTick = this.simulation.currentTick;
 
     for (const [clientId, client] of Array.from(this.clients.entries())) {
       if (client.ws.readyState === WebSocket.CLOSING || client.ws.readyState === WebSocket.CLOSED) {
@@ -532,25 +570,59 @@ export class UniversalRoomManager {
       }
       if (client.ws.readyState === WebSocket.OPEN) {
         try {
-          if (client.ws.bufferedAmount > this.connectionHealthConfig.snapshotBackpressureLimitBytes) {
-            client.snapshotSkipCount += 1;
-            if (client.snapshotSkipCount % 2 !== 0) {
-              continue;
+          const bufferedBytes = client.ws.bufferedAmount || 0;
+          const hasPriorityEvents =
+            hasGlobalPriorityEvents || this.simulation.getActiveGrappleEvents(clientId).length > 0;
+
+          if (client.isMobile) {
+            const mobileLimit = cfg.mobileSnapshotBackpressureLimitBytes ?? (32 * 1024);
+            client.snapshotTickCounter = (client.snapshotTickCounter ?? 0) + 1;
+            if (!hasPriorityEvents) {
+              if (bufferedBytes > mobileLimit * 2) {
+                continue;
+              }
+              const stride = bufferedBytes > mobileLimit || (client.smoothedPingMs || 0) >= 250 ? 3 : 2;
+              if (client.snapshotTickCounter % stride !== 0) {
+                continue;
+              }
             }
           } else {
-            client.snapshotSkipCount = 0;
+            if (bufferedBytes > cfg.snapshotBackpressureLimitBytes) {
+              client.snapshotSkipCount += 1;
+              if (client.snapshotSkipCount % 2 !== 0) {
+                continue;
+              }
+            } else {
+              client.snapshotSkipCount = 0;
+            }
+            if (!hasPriorityEvents && (client.smoothedPingMs || 0) >= 260) {
+              client.snapshotTickCounter = (client.snapshotTickCounter ?? 0) + 1;
+              if (client.snapshotTickCounter % 2 !== 0) {
+                continue;
+              }
+            }
           }
+
           const snapshot = this.simulation.getGhostSnapshot(client.lastPingMs || 0, clientId);
-          (snapshot as any).lastProcessedInputTick = worldSnapshot.lastProcessedInputTick;
+          (snapshot as any).lastProcessedInputTick = lastProcessedInputTick;
           const clockSync = this.simulation.getLatestClockSync(clientId);
           if (clockSync) {
             snapshot.clockSync = clockSync;
           }
 
+          const shouldSendLeaderboard =
+            client.lastLeaderboardSig !== lbSig ||
+            curTick - (client.lastLeaderboardSentTick ?? -Infinity) >= 60;
+          if (shouldSendLeaderboard) {
+            client.lastLeaderboardSig = lbSig;
+            client.lastLeaderboardSentTick = curTick;
+          } else {
+            delete snapshot.leaderboard;
+          }
+
           const payload = JSON.stringify({
             type: "pc_server_snapshot",
             snapshot,
-            worldSnapshot,
             playerCount: this.simulation.characters.size,
           });
           client.ws.send(payload);
@@ -1107,7 +1179,14 @@ export class UniversalRoomManager {
     this.broadcastSnapshot();
   }
 
-  public handleConnection(ws: WebSocket, _req: IncomingMessage): void {
+  public handleConnection(ws: WebSocket, req: IncomingMessage): void {
+    // Tune underlying TCP socket for low-latency gaming frames
+    const rawSock = ((req as any)?.socket || (ws as any)?._socket) as any;
+    try {
+      rawSock?.setNoDelay?.(true);
+      rawSock?.setKeepAlive?.(true, 15000);
+    } catch (_) {}
+
     // If room was empty or needs reload, reload fresh map immediately
     if (this.needsMapReload || this.clients.size === 0) {
       this.reloadMap();
@@ -1127,8 +1206,31 @@ export class UniversalRoomManager {
       pendingServerPingId: null,
       pendingServerPingSentAt: null,
       snapshotSkipCount: 0,
+      isMobile: false,
+      snapshotTickCounter: 0,
+      lastLeaderboardSig: undefined,
+      lastLeaderboardSentTick: undefined,
+      pendingServerPings: new Map(),
+      lastProtocolPingSentAt: null,
     };
     this.clients.set(clientId, client);
+
+    ws.on("pong", () => {
+      if (!this.clients.has(clientId)) return;
+      const now = Date.now();
+      client.lastSeen = now;
+      if (client.lastProtocolPingSentAt !== null && client.lastProtocolPingSentAt !== undefined) {
+        const transportRtt = Math.max(1, Math.min(30000, Math.round(now - client.lastProtocolPingSentAt)));
+        client.lastProtocolPingSentAt = null;
+        if (client.smoothedPingMs === 0) {
+          client.lastPingMs = transportRtt;
+          client.smoothedPingMs = transportRtt;
+        } else if (transportRtt < client.smoothedPingMs * 0.7) {
+          client.smoothedPingMs = Math.round(client.smoothedPingMs * 0.65 + transportRtt * 0.35);
+          client.lastPingMs = Math.min(client.lastPingMs, client.smoothedPingMs);
+        }
+      }
+    });
 
     console.log(`🌐 [UniversalRoom] Client connected: ${clientId} (Total clients in room: ${this.clients.size})`);
 
@@ -1150,6 +1252,9 @@ export class UniversalRoomManager {
         }
 
         if (data.type === "join_room") {
+          if (data.clientProfile && typeof data.clientProfile === "object") {
+            client.isMobile = Boolean(data.clientProfile.isMobile);
+          }
           const newlySpawnedCharIds: string[] = [];
           // Only register local players that explicitly picked a creature (hasPickedCharacter === true + prefabId).
           // Any empty list OR legacy/cached client sending an unpicked placeholder ({ localPlayerId: "keyboard" }
@@ -1625,17 +1730,42 @@ export class UniversalRoomManager {
         }
 
         if (data.type === "server_pong") {
-          if (
+          const pingId = typeof data.pingId === "number" ? data.pingId : null;
+          let sentAt: number | undefined;
+          if (pingId !== null && client.pendingServerPings?.has(pingId)) {
+            sentAt = client.pendingServerPings.get(pingId);
+          } else if (
             typeof data.serverSentAt === "number" &&
             Number.isFinite(data.serverSentAt) &&
             (client.pendingServerPingId === null || data.pingId === client.pendingServerPingId)
           ) {
-            const rtt = Math.max(1, Math.min(30000, Math.round(Date.now() - data.serverSentAt)));
+            sentAt = data.serverSentAt;
+          }
+
+          if (sentAt !== undefined && Number.isFinite(sentAt)) {
+            const rtt = Math.max(1, Math.min(30000, Math.round(Date.now() - sentAt)));
             client.lastPingMs = rtt;
-            client.smoothedPingMs =
-              client.smoothedPingMs > 0 ? Math.round(client.smoothedPingMs * 0.6 + rtt * 0.4) : rtt;
-            client.pendingServerPingId = null;
-            client.pendingServerPingSentAt = null;
+            if (client.smoothedPingMs > 0) {
+              const alpha = rtt < client.smoothedPingMs ? 0.5 : 0.25;
+              client.smoothedPingMs = Math.round(client.smoothedPingMs * (1 - alpha) + rtt * alpha);
+            } else {
+              client.smoothedPingMs = rtt;
+            }
+            if (pingId !== null && client.pendingServerPings) {
+              for (const id of Array.from(client.pendingServerPings.keys())) {
+                if (id <= pingId) {
+                  client.pendingServerPings.delete(id);
+                }
+              }
+            }
+            if (
+              pingId === client.pendingServerPingId ||
+              !client.pendingServerPings ||
+              client.pendingServerPings.size === 0
+            ) {
+              client.pendingServerPingId = null;
+              client.pendingServerPingSentAt = null;
+            }
           }
           return;
         }

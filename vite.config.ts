@@ -394,13 +394,17 @@ function autoTunnelPlugin(): Plugin {
       }
 
       if (server.httpServer) {
-        const wss = new WebSocketServer({ noServer: true });
+        const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
 
         server.httpServer.on('upgrade', (req: IncomingMessage, socket, head) => {
           try {
             const rawUrl = (req.url || '/').split('?')[0].replace(/\/+$/, '');
             const isWsPath = rawUrl === '/ws' || rawUrl.endsWith('/ws');
             if (isWsPath) {
+              try {
+                (socket as any)?.setNoDelay?.(true);
+                (socket as any)?.setKeepAlive?.(true, 15000);
+              } catch { }
               wss.handleUpgrade(req, socket, head, (ws) => {
                 wss.emit('connection', ws, req);
               });
@@ -720,15 +724,15 @@ function autoTunnelPlugin(): Plugin {
                 const diffOut = execSync(`git diff --name-only origin/${branch}..HEAD`, { encoding: 'utf8', timeout: 3000 }).trim();
                 aheadFiles = diffOut ? diffOut.split('\n').map((s) => s.trim()).filter(Boolean) : [];
               }
-            } catch {}
+            } catch { }
 
             if (aheadCount > 0 && aheadFiles.length === 1 && aheadFiles[0] === 'src/config/worldConfig.json') {
               execSync(`git reset --soft origin/${branch}`, { encoding: 'utf8', timeout: 4000 });
-              try { execSync('git reset HEAD -- src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 }); } catch {}
+              try { execSync('git reset HEAD -- src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 }); } catch { }
               execSync('git checkout -- src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 });
               discardedCommits = aheadCount;
             } else {
-              try { execSync('git reset HEAD -- src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 }); } catch {}
+              try { execSync('git reset HEAD -- src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 }); } catch { }
               execSync('git checkout HEAD -- src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 });
             }
 
@@ -739,7 +743,7 @@ function autoTunnelPlugin(): Plugin {
             try {
               const mod = server.moduleGraph.getModuleById(configPath);
               if (mod) server.moduleGraph.invalidateModule(mod);
-            } catch {}
+            } catch { }
 
             try {
               const distConfigPath = path.resolve(__dirname, 'dist/config/worldConfig.json');
@@ -747,11 +751,11 @@ function autoTunnelPlugin(): Plugin {
                 fs.mkdirSync(path.dirname(distConfigPath), { recursive: true });
                 fs.writeFileSync(distConfigPath, restoredJson, 'utf8');
               }
-            } catch {}
+            } catch { }
 
             getRoomManager().then((UniversalRoomManager) => {
               UniversalRoomManager?.getInstance().reloadWorldConfig?.(restoredConfig);
-            }).catch(() => {});
+            }).catch(() => { });
 
             cachedGitStatus = null;
             lastGitStatusCheck = 0;

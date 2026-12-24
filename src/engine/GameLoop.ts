@@ -65,7 +65,11 @@ export class GameLoop {
   private clockResyncGraceUntilMs = 0;
   private clockListenersBound = false;
   private readonly handleWindowFocusOrVisible = () => {
-    if (typeof document !== "undefined" && document.hidden) return;
+    if (typeof document !== "undefined" && document.hidden) {
+      this.syncBackgroundDriver();
+      return;
+    }
+    this.syncBackgroundDriver();
     const now = performance.now();
     this.lastTime = now;
     this.accumulator = 0;
@@ -75,6 +79,18 @@ export class GameLoop {
       this.targetTimeDilation = 1.0;
     }
   };
+
+  private syncBackgroundDriver(): void {
+    const isHidden = typeof document !== "undefined" && document.hidden;
+    if (isHidden && this.isRunning) {
+      if (this.backgroundTimerId === null) {
+        this.backgroundTimerId = setInterval(() => this.stepIfBackgrounded(performance.now()), 16);
+      }
+    } else if (this.backgroundTimerId !== null) {
+      clearInterval(this.backgroundTimerId);
+      this.backgroundTimerId = null;
+    }
+  }
 
   public getGhostSnapshot?: (dt: number) => import("../network/RelayClient.js").GhostSnapshot | null;
   public getShowGhostClones?: () => boolean;
@@ -293,8 +309,8 @@ export class GameLoop {
       }
       this.clockListenersBound = true;
     }
-    this.backgroundTimerId = setInterval(() => this.stepIfBackgrounded(performance.now()), 16);
     this.isRunning = true;
+    this.syncBackgroundDriver();
     this.lastTime = performance.now();
     this.accumulator = 0;
     this.clockResyncGraceUntilMs = this.lastTime + 300;

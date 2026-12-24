@@ -45,7 +45,15 @@ export class OnlineRoomClient {
   public connectionWarningReason: string | null = null;
   public kickCountdownMs: number | null = null;
   public lastKickReason: string | null = null;
+  public isMobileClient: boolean = false;
+  public onUnexpectedClose?: (info: { code: number; reason: string }) => void;
   private _serverQualityOverrideUntilMs: number = 0;
+  private _intentionalDisconnect: boolean = false;
+  private _wasKicked: boolean = false;
+  private _lastPingLoopTickMs: number = 0;
+  private _wakeGraceUntilMs: number = 0;
+  private _lastSentInputSigByPlayer = new Map<string, string>();
+  private _inputSendCounterByPlayer = new Map<string, number>();
 
   public unacknowledgedActions = new Map<string, ReliableActionCommand>();
   public unacknowledgedContestedAcks = new Set<string>();
@@ -101,6 +109,11 @@ export class OnlineRoomClient {
     if (initialName) {
       this.playerName = initialName;
       this.hasCustomName = !/^Player(\s+\d+)?$/i.test(initialName.trim());
+    }
+    if (typeof window !== "undefined") {
+      const coarsePointer = Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+      const mobileUa = typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
+      this.isMobileClient = coarsePointer || mobileUa;
     }
   }
 
@@ -203,6 +216,12 @@ export class OnlineRoomClient {
     this.kickCountdownMs = null;
     this.lastKickReason = null;
     this._serverQualityOverrideUntilMs = 0;
+    this._intentionalDisconnect = false;
+    this._wasKicked = false;
+    this._lastPingLoopTickMs = 0;
+    this._wakeGraceUntilMs = 0;
+    this._lastSentInputSigByPlayer.clear();
+    this._inputSendCounterByPlayer.clear();
     this.status = "connecting";
     this.notifyStats();
 
@@ -235,6 +254,7 @@ export class OnlineRoomClient {
           type: "join_room",
           name: this.hasCustomName ? this.playerName : undefined,
           prefabId: activeLocalPlayers[0]?.prefabId,
+          clientProfile: { isMobile: this.isMobileClient },
           localPlayers: activeLocalPlayers.map(p => ({
             localPlayerId: p.localPlayerId,
             name: p.name,
@@ -251,6 +271,7 @@ export class OnlineRoomClient {
         try {
           const raw = typeof event.data === "string" ? event.data : event.data.toString();
           const msg = JSON.parse(raw);
+          this.lastServerMessageTime = Date.now();
 
           if (msg.type === "room_welcome") {
             this.clientId = msg.clientId;
@@ -406,6 +427,7 @@ export class OnlineRoomClient {
                 : "Disconnected due to poor connection.";
             const kickCode = typeof msg.code === "string" ? msg.code : "poor_connection";
             console.warn(`🚨 [OnlineRoomClient] Kicked by server (${kickCode}): ${kickReason}`);
+            this._wasKicked = true;
             this.lastKickReason = kickReason;
             this.connectionQuality = "critical";
             this.connectionWarningReason = kickReason;
@@ -456,6 +478,8 @@ export class OnlineRoomClient {
           }
 
           if (msg.type === "pc_server_snapshot") {
+            const prevPlayerCount = this.playerCount;
+            const prevUnacked = this.unacknowledgedActions.size;
             if (typeof msg.playerCount === "number") {
               this.playerCount = msg.playerCount;
             }
@@ -507,7 +531,9 @@ export class OnlineRoomClient {
               this.onWorldSnapshotReceived?.(msg.worldSnapshot);
             }
 
-            this.notifyStats();
+            if (this.playerCount !== prevPlayerCount || this.unacknowledgedActions.size !== prevUnacked) {
+              this.notifyStats();
+            }
             return;
           }
         } catch (err) {
@@ -521,6 +547,9 @@ export class OnlineRoomClient {
         this.stopPingLoop();
         this.stopReliableRetryLoop();
         this.notifyStats();
+        if (!this._intentionalDisconnect && !this._wasKicked) {
+          this.onUnexpectedClose?.({ code: event.code, reason: event.reason || "" });
+        }
       };
 
       this.ws.onerror = (err) => {
@@ -536,6 +565,7 @@ export class OnlineRoomClient {
   }
 
   public disconnect(): void {
+    this._intentionalDisconnect = true;
     this.stopPingLoop();
     this.stopReliableRetryLoop();
     if (this.ws) {
@@ -694,6 +724,52 @@ export class OnlineRoomClient {
       );
 
       const isLaserFiringNow = Boolean(character?.laserModule ? (character.laserModule.enabled && character.laserModule.isFiring) : character?.isLaserFiring);
+
+      const hasUrgentPayload =
+        (reliableActions !== undefined && reliableActions.length > 0) ||
+        this.unacknowledgedConsumedObjectIds.size > 0 ||
+        this.unacknowledgedContestedAcks.size > 0 ||
+        this.unacknowledgedObjectDeletionAcks.size > 0 ||
+        this.unacknowledgedDeathRespawnAcks.size > 0 ||
+        this.unacknowledgedGrappleAcks.size > 0;
+
+      const inputSig = [
+        Number((packet.moveX ?? 0).toFixed(2)),
+        Number((packet.moveY ?? 0).toFixed(2)),
+        packet.isSprinting ? 1 : 0,
+        packet.isJumpHeld ? 1 : 0,
+        packet.isGrabHeld ? 1 : 0,
+        packet.isAiming ? 1 : 0,
+        packet.isLockHeld ? 1 : 0,
+        (packet as any).isFlightAscendHeld ? 1 : 0,
+        (packet as any).isFlightDescendHeld ? 1 : 0,
+        (packet as any).isBraking ? 1 : 0,
+        (packet as any).locomotionMode ?? "",
+        isLaserFiringNow ? 1 : 0,
+      ].join("|");
+      const inputChanged = this._lastSentInputSigByPlayer.get(localPlayerId) !== inputSig;
+      const bufferedBytes = this.ws.bufferedAmount || 0;
+
+      // Outbound backpressure guard: never flood a backed-up socket with stale telemetry
+      // so ping/server_pong replies can clear promptly.
+      if (bufferedBytes > 16384 && !hasUrgentPayload) {
+        return;
+      }
+
+      // Mobile / congested steady-state uplink pacing: 30Hz when inputs are unchanged,
+      // instant 60Hz whenever inputs change or urgent actions/ACKs are pending.
+      if (
+        (this.isMobileClient || this.pingMs >= 180 || bufferedBytes > 4096) &&
+        !hasUrgentPayload &&
+        !inputChanged
+      ) {
+        const count = (this._inputSendCounterByPlayer.get(localPlayerId) ?? 0) + 1;
+        this._inputSendCounterByPlayer.set(localPlayerId, count);
+        if (count % 2 !== 0) {
+          return;
+        }
+      }
+      this._lastSentInputSigByPlayer.set(localPlayerId, inputSig);
 
       // Priority message on laser start/stop transitions so remote clients never miss a firing edge
       const prevLaserFiring = this.lastSentLaserFiringByPlayer.get(localPlayerId) ?? false;
@@ -904,15 +980,37 @@ export class OnlineRoomClient {
 
   private startPingLoop(): void {
     this.stopPingLoop();
+    this._lastPingLoopTickMs = Date.now();
     this.pingInterval = setInterval(() => {
       const nowMs = Date.now();
+      const prevLoopMs = this._lastPingLoopTickMs;
+      this._lastPingLoopTickMs = nowMs;
+
+      // If the browser throttled timers (e.g., mobile wake / background stall), grant a short
+      // wake grace window and send a fresh probe instead of disconnecting immediately.
+      if (prevLoopMs > 0 && nowMs - prevLoopMs > 2500) {
+        this._wakeGraceUntilMs = Math.max(this._wakeGraceUntilMs, nowMs + 3500);
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this.lastPingSentAt = performance.now();
+          try {
+            this.ws.send(JSON.stringify({
+              type: "ping",
+              clientTimestamp: this.lastPingSentAt,
+              reportedPingMs: this.pingMs,
+            }));
+          } catch (_) {}
+        }
+        return;
+      }
+
       const silenceMs = this.lastServerMessageTime > 0 ? nowMs - this.lastServerMessageTime : 0;
 
-      // Check for silent connection loss (4.5 seconds without any server message)
-      if (this.status === "connected" && this.lastServerMessageTime > 0 && silenceMs > 4500) {
+      // Check for silent connection loss (12 seconds without any server message, outside wake grace)
+      if (this.status === "connected" && this.lastServerMessageTime > 0 && silenceMs > 12000 && nowMs >= this._wakeGraceUntilMs) {
         console.warn("⚠️ [OnlineRoomClient] Server connection lost (heartbeat timeout). Evicting room session.");
         this.lastKickReason = "Connection lost (no response from server).";
         this.disconnect();
+        this.onUnexpectedClose?.({ code: 4002, reason: this.lastKickReason });
         return;
       }
 
@@ -920,14 +1018,14 @@ export class OnlineRoomClient {
       if (this.status === "connected" && nowMs > this._serverQualityOverrideUntilMs) {
         let localQ: OnlineConnectionQuality = "good";
         let localReason: string | null = null;
-        if (this.pingMs >= 600 || silenceMs >= 2500) {
+        if (this.pingMs >= 1500 || silenceMs >= 7500) {
           localQ = "critical";
-          localReason = silenceMs >= 2500
+          localReason = silenceMs >= 7500
             ? "Connection stalled — waiting for server"
             : `Critical ping (${this.pingMs} ms)`;
-        } else if (this.pingMs >= 250 || silenceMs >= 1500) {
+        } else if (this.pingMs >= 350 || silenceMs >= 3500) {
           localQ = "poor";
-          localReason = silenceMs >= 1500
+          localReason = silenceMs >= 3500
             ? "Unstable connection — packets delayed"
             : `Unstable connection (${this.pingMs} ms ping)`;
         }

@@ -72,6 +72,28 @@ export class OnlineSessionManager {
   private pendingInitialSlotUsername: { name: string; isCustom: boolean } | null = null;
   private deferredFirstJoinCallback: (() => void) | null = null;
   private sessionPromptController: OnlineUsernamePrompt | null = null;
+  private pendingCoalescedSnapshot: GhostSnapshot | null = null;
+  private pendingReconcileRafId: number | null = null;
+  private lastFullReconcileMs: number = 0;
+  private autoReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private autoReconnectAttempts: number = 0;
+  private wasConnectedBeforePageHide: boolean = false;
+
+  private clearCoalescedSnapshot(): void {
+    this.pendingCoalescedSnapshot = null;
+    if (this.pendingReconcileRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.pendingReconcileRafId);
+    }
+    this.pendingReconcileRafId = null;
+    this.lastFullReconcileMs = 0;
+  }
+
+  private clearAutoReconnect(): void {
+    if (this.autoReconnectTimer !== null) {
+      clearTimeout(this.autoReconnectTimer);
+      this.autoReconnectTimer = null;
+    }
+  }
 
   public setUsernamePrompt(prompt: OnlineUsernamePrompt): void {
     this.sessionPromptController = prompt;
@@ -201,9 +223,20 @@ export class OnlineSessionManager {
         this.disconnect();
       }
     });
-    window.addEventListener("pagehide", () => {
+    window.addEventListener("pagehide", (ev) => {
       if (this.client.status === "connected" || this.client.status === "connecting") {
+        if ((ev as PageTransitionEvent).persisted) {
+          this.wasConnectedBeforePageHide = true;
+        }
         this.disconnect();
+      }
+    });
+    window.addEventListener("pageshow", () => {
+      if (this.wasConnectedBeforePageHide && this.gameLoop?.activeMode === "online") {
+        this.wasConnectedBeforePageHide = false;
+        this.reconnect();
+      } else {
+        this.wasConnectedBeforePageHide = false;
       }
     });
   }
@@ -220,6 +253,8 @@ export class OnlineSessionManager {
    * Connects to the online universal room, pre-populating active local players.
    */
   public connect(): void {
+    this.clearCoalescedSnapshot();
+    this.clearAutoReconnect();
     this.resetUsernamePromptSessionState();
     this.spawnAlignedPlayerIds.clear();
     this.processedBulletIds.clear();
@@ -320,6 +355,9 @@ export class OnlineSessionManager {
   }
 
   public disconnect(): void {
+    this.clearCoalescedSnapshot();
+    this.clearAutoReconnect();
+    this.autoReconnectAttempts = 0;
     this.resetUsernamePromptSessionState();
     this.spawnAlignedPlayerIds.clear();
     this.processedDeathRespawnEventIds.clear();
@@ -375,6 +413,8 @@ export class OnlineSessionManager {
   }
 
   public reconnect(): void {
+    this.clearAutoReconnect();
+    this.autoReconnectAttempts = 0;
     if (this.client.status === "connected" || this.client.status === "connecting") {
       this.disconnect();
     }
@@ -635,6 +675,9 @@ export class OnlineSessionManager {
     };
 
     this.client.onKicked = () => {
+      this.clearCoalescedSnapshot();
+      this.clearAutoReconnect();
+      this.autoReconnectAttempts = 0;
       this.resetUsernamePromptSessionState();
       this.spawnAlignedPlayerIds.clear();
       this.processedDeathRespawnEventIds.clear();
@@ -664,7 +707,24 @@ export class OnlineSessionManager {
       }
     };
 
+    this.client.onUnexpectedClose = () => {
+      if (this.gameLoop?.activeMode !== "online") return;
+      if (this.autoReconnectAttempts >= 3 || this.autoReconnectTimer !== null) return;
+      const delays = [1000, 2000, 4000];
+      const delayMs = delays[Math.min(this.autoReconnectAttempts, delays.length - 1)];
+      this.autoReconnectAttempts += 1;
+      console.warn(`🔄 [OnlineSession] Unexpected close — auto-reconnecting in ${delayMs}ms (attempt ${this.autoReconnectAttempts}/3)`);
+      this.autoReconnectTimer = setTimeout(() => {
+        this.autoReconnectTimer = null;
+        if (this.gameLoop?.activeMode === "online" && this.client.status !== "connected" && this.client.status !== "connecting") {
+          this.connect();
+        }
+      }, delayMs);
+    };
+
     this.client.onJoined = (info) => {
+      this.clearAutoReconnect();
+      this.autoReconnectAttempts = 0;
       this.handleJoined(info);
     };
 
@@ -1491,13 +1551,77 @@ export class OnlineSessionManager {
     }
     (this.gameLoop as any)._currentSnapshotSeq = snapshot.seq;
 
-    // 0. Process authoritative server death & respawn events
+    // 1. Immediate discrete events & interpolator samples (always run synchronously for every packet)
     LocalPlayerNetReconciler.processDeathRespawnEvents(
       this.gameLoop,
       this.client,
       this.processedDeathRespawnEventIds,
       snapshot.deathRespawnEvents
     );
+
+    ConsumableNetReconciler.processObjectDeletionEvents(
+      this.gameLoop,
+      this.client,
+      snapshot.objectDeletionEvents
+    );
+
+    if (Array.isArray(snapshot.bulletShotEvents) && snapshot.bulletShotEvents.length > 0) {
+      const localPlayers = Array.from(this.gameLoop.players.values());
+      const bm = BulletManager.getInstance();
+      for (const ev of snapshot.bulletShotEvents) {
+        if (this.processedBulletIds.has(ev.bulletId)) continue;
+        this.processedBulletIds.add(ev.bulletId);
+        if (this.processedBulletIds.size > 600) {
+          const oldest = this.processedBulletIds.values().next().value;
+          if (oldest) this.processedBulletIds.delete(oldest);
+        }
+        const isLocalShooter =
+          (this.client.clientId !== null && (ev.shooterId === this.client.clientId || ev.shooterId.startsWith(`${this.client.clientId}:`))) ||
+          localPlayers.some((p) => p.id === ev.shooterId || p.character.id === ev.shooterId || p.character.playerId === ev.shooterId || p.character.serverCharId === ev.shooterId);
+        if (!isLocalShooter) {
+          bm.spawnReplicatedBullet(ev, true);
+        }
+      }
+    }
+
+    const ghostChars = (snapshot.characters && snapshot.characters.length > 0)
+      ? snapshot.characters
+      : (snapshot.character ? [snapshot.character] : []);
+    RemotePlayerNetReconciler.pushInterpolatorSamples(this.gameLoop, this.client, snapshot, ghostChars);
+
+    // 2. Coalesce heavy world/DOM reconciliation during TCP bursts on visible browsers
+    const canCoalesce =
+      typeof requestAnimationFrame === "function" &&
+      typeof document !== "undefined" &&
+      !document.hidden;
+    const nowMs = performance.now();
+    if (canCoalesce && this.lastFullReconcileMs > 0 && nowMs - this.lastFullReconcileMs < 10) {
+      this.pendingCoalescedSnapshot = snapshot;
+      if (this.pendingReconcileRafId === null) {
+        this.pendingReconcileRafId = requestAnimationFrame(() => {
+          this.pendingReconcileRafId = null;
+          const latest = this.pendingCoalescedSnapshot;
+          this.pendingCoalescedSnapshot = null;
+          if (latest && this.gameLoop && this.gameLoop.activeMode === "online") {
+            this.lastFullReconcileMs = performance.now();
+            this.applyFullSnapshotReconciliation(latest);
+          }
+        });
+      }
+      return;
+    }
+
+    this.pendingCoalescedSnapshot = null;
+    if (this.pendingReconcileRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.pendingReconcileRafId);
+      this.pendingReconcileRafId = null;
+    }
+    this.lastFullReconcileMs = nowMs;
+    this.applyFullSnapshotReconciliation(snapshot);
+  }
+
+  private applyFullSnapshotReconciliation(snapshot: GhostSnapshot): void {
+    if (!this.gameLoop) return;
 
     // 1. Sync characters in playerManager
     if (Array.isArray(snapshot.characters)) {
@@ -1530,26 +1654,19 @@ export class OnlineSessionManager {
       this.updateRosterUI(snapshot.characters);
     }
 
-    OnlineHudController.updateLeaderboardUI(this.dom, this.client, this.gameLoop, snapshot.leaderboard);
+    if (snapshot.leaderboard !== undefined) {
+      OnlineHudController.updateLeaderboardUI(this.dom, this.client, this.gameLoop, snapshot.leaderboard);
+    }
 
-    // 2. Push snapshot samples to RemoteEntityInterpolator
     const ghostChars = (snapshot.characters && snapshot.characters.length > 0)
       ? snapshot.characters
       : (snapshot.character ? [snapshot.character] : []);
-    RemotePlayerNetReconciler.pushInterpolatorSamples(this.gameLoop, this.client, snapshot, ghostChars);
 
-    // 2b. Synchronize external server pushes & impulses on local characters (chronological tick-matched)
+    // 2. Synchronize external server pushes & impulses on local characters (chronological tick-matched)
     const ackedClientTicks = (snapshot as any).lastProcessedInputTick as Record<string, number> | undefined;
     LocalPlayerNetReconciler.reconcileLocalCharacterPushes(this.gameLoop, this.client, ghostChars, ackedClientTicks);
 
-    // 3. Process Authoritative Object Deletion Events (e.g. food/apple depleted)
-    ConsumableNetReconciler.processObjectDeletionEvents(
-      this.gameLoop,
-      this.client,
-      snapshot.objectDeletionEvents
-    );
-
-    // 4. Sync authoritative freebody objects
+    // 3. Sync authoritative freebody objects
     if (Array.isArray(snapshot.objects)) {
       this.gameLoop.syncAuthoritativeObjects(
         snapshot.objects,
@@ -1560,27 +1677,7 @@ export class OnlineSessionManager {
       );
     }
 
-    // 4b. Spawn replicated ballistic bullets fired by remote players
-    if (Array.isArray(snapshot.bulletShotEvents) && snapshot.bulletShotEvents.length > 0) {
-      const localPlayers = Array.from(this.gameLoop.players.values());
-      const bm = BulletManager.getInstance();
-      for (const ev of snapshot.bulletShotEvents) {
-        if (this.processedBulletIds.has(ev.bulletId)) continue;
-        this.processedBulletIds.add(ev.bulletId);
-        if (this.processedBulletIds.size > 600) {
-          const oldest = this.processedBulletIds.values().next().value;
-          if (oldest) this.processedBulletIds.delete(oldest);
-        }
-        const isLocalShooter =
-          (this.client.clientId !== null && (ev.shooterId === this.client.clientId || ev.shooterId.startsWith(`${this.client.clientId}:`))) ||
-          localPlayers.some((p) => p.id === ev.shooterId || p.character.id === ev.shooterId || p.character.playerId === ev.shooterId || p.character.serverCharId === ev.shooterId);
-        if (!isLocalShooter) {
-          bm.spawnReplicatedBullet(ev, true);
-        }
-      }
-    }
-
-    // 5. Ensure physics & telemetry continue stepping at 60Hz via WebSocket I/O even if window is unfocused or minimized
+    // 4. Ensure physics & telemetry continue stepping at 60Hz via WebSocket I/O even if window is unfocused or minimized
     this.gameLoop.stepIfBackgrounded(performance.now());
   }
 
