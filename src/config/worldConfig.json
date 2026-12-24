@@ -1,6 +1,6 @@
 {
-  "version": 291,
-  "lastSaved": "2026-12-22T11:25:54.553Z",
+  "version": 297,
+  "lastSaved": "2026-12-24T04:13:12.010Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -977,7 +977,7 @@
     "verticalVisuals": "hover",
     "visualAltitudeScale": 0.5,
     "cameraLookAheadEnabled": true,
-    "cameraLookAheadStrength": 0.25,
+    "cameraLookAheadStrength": 0.5,
     "hudOpacity": 0.7,
     "cameraLookAheadLerpSpeed": 0.5
   },
@@ -11556,7 +11556,9 @@
                   "code": "KeyR",
                   "requireCleanPress": false
                 },
-                "doubleTapAccelerateInMotionToSprint": true
+                "doubleTapAccelerateInMotionToSprint": true,
+                "reenterRollOnAccelerateTrigger": true,
+                "reenterRollOnDoubleTapDirection": true
               },
               {
                 "type": "locomotionStance",
@@ -11940,7 +11942,9 @@
                   "code": null
                 },
                 "stickCursorInFront": false,
-                "rawDirectionWhileWalking": false
+                "rawDirectionWhileWalking": false,
+                "reenterRollOnAccelerateTrigger": true,
+                "reenterRollOnDoubleTapDirection": false
               },
               {
                 "type": "locomotionStance",
@@ -12424,11 +12428,11 @@
           "selfImpactWeight": 0
         },
         "hasBounce": true,
-        "bounceMod": 0.85,
+        "bounceMod": 0.5,
         "verticalBounce": true,
         "bounceModule": {
           "enabled": true,
-          "bounceMod": 0.85,
+          "bounceMod": 0.5,
           "verticalBounce": true
         },
         "hasRigidbody": true,
@@ -12475,10 +12479,10 @@
           "maxSprintSpeed": 28,
           "brakeDeceleration": 60,
           "freeRollResistance": 0.06,
-          "brakeRollResistance": 15,
-          "rollBounce": 0.85,
+          "brakeRollResistance": 50,
+          "rollBounce": 0.5,
           "brakeBounce": 0.2,
-          "antiDriftResistance": 30,
+          "antiDriftResistance": 50,
           "rollPowerCapacity": 700,
           "sprintPowerCapacity": 1700,
           "brakePowerCapacity": 400,
@@ -14093,7 +14097,9 @@
                 "code": "KeyR",
                 "requireCleanPress": false
               },
-              "doubleTapAccelerateInMotionToSprint": true
+              "doubleTapAccelerateInMotionToSprint": true,
+              "reenterRollOnAccelerateTrigger": true,
+              "reenterRollOnDoubleTapDirection": true
             },
             {
               "type": "locomotionStance",
@@ -14477,7 +14483,9 @@
                 "code": null
               },
               "stickCursorInFront": false,
-              "rawDirectionWhileWalking": false
+              "rawDirectionWhileWalking": false,
+              "reenterRollOnAccelerateTrigger": true,
+              "reenterRollOnDoubleTapDirection": false
             },
             {
               "type": "locomotionStance",

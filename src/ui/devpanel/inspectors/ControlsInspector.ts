@@ -288,6 +288,12 @@ export class ControlsInspector {
           if (blk.doubleTapAccelerateInMotionToSprint === undefined) {
             blk.doubleTapAccelerateInMotionToSprint = true;
           }
+          if (blk.reenterRollOnAccelerateTrigger === undefined) {
+            blk.reenterRollOnAccelerateTrigger = true;
+          }
+          if (blk.reenterRollOnDoubleTapDirection === undefined) {
+            blk.reenterRollOnDoubleTapDirection = true;
+          }
           if (!blk.brake) {
             blk.brake = { code: "Space", requireCleanPress: false };
           }
@@ -357,6 +363,12 @@ export class ControlsInspector {
           }
           if (blk.accelerateInCurrentDirectionWhenStickIdle === undefined) {
             blk.accelerateInCurrentDirectionWhenStickIdle = true;
+          }
+          if (blk.reenterRollOnAccelerateTrigger === undefined) {
+            blk.reenterRollOnAccelerateTrigger = true;
+          }
+          if (blk.reenterRollOnDoubleTapDirection === undefined) {
+            blk.reenterRollOnDoubleTapDirection = false;
           }
           if (!blk.sprint) {
             blk.sprint = { code: "GamepadLS", mode: "hold", requireCleanPress: false };
@@ -2371,6 +2383,8 @@ export class ControlsInspector {
           ? b.accelerateInMotionTrigger
           : { code: isGp ? null : "KeyR", requireCleanPress: false };
         b.doubleTapAccelerateInMotionToSprint = b.doubleTapAccelerateInMotionToSprint !== false;
+        b.reenterRollOnAccelerateTrigger = b.reenterRollOnAccelerateTrigger ?? true;
+        b.reenterRollOnDoubleTapDirection = b.reenterRollOnDoubleTapDirection ?? !isGp;
         b.reverseKey = b.reverseKey !== undefined ? b.reverseKey : "KeyS";
         b.strafeLeftKey = b.strafeLeftKey !== undefined ? b.strafeLeftKey : "KeyA";
         b.strafeRightKey = b.strafeRightKey !== undefined ? b.strafeRightKey : "KeyD";
@@ -2533,6 +2547,17 @@ export class ControlsInspector {
                   Applies strong braking deceleration. While released, the ball rolls freely with natural roll resistance.
                 </div>
               </div>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.2); font-size: 0.64rem; color: #cbd5e1;">
+              <span style="font-size: 0.64rem; font-weight: 700; color: #38bdf8;">🔄 Auto-Toggle Roll Mode Back On (From Walk)</span>
+              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
+                <input type="checkbox" class="block-roll-reenter-accel" data-block-id="${b.id}" ${b.reenterRollOnAccelerateTrigger ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                <span>Accelerate trigger / key toggles Roll mode back on (LT / Forward Drive / KeyR — requires roll energy)</span>
+              </label>
+              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
+                <input type="checkbox" class="block-roll-reenter-double-tap" data-block-id="${b.id}" ${b.reenterRollOnDoubleTapDirection ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                <span>Double-tapping directional move keys toggles Roll mode back on (WASD / D-Pad — requires roll energy)</span>
+              </label>
             </div>
             <div style="display: flex; flex-wrap: wrap; gap: 16px; padding-top: 8px; border-top: 1px dashed rgba(148, 163, 184, 0.2); font-size: 0.68rem; color: #cbd5e1;">
               <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
@@ -5386,6 +5411,8 @@ export class ControlsInspector {
               enableAnalogTriggerHighAccel: true,
               triggerHighAccelThreshold: 0.5,
               accelerateInCurrentDirectionWhenStickIdle: true,
+              reenterRollOnAccelerateTrigger: true,
+              reenterRollOnDoubleTapDirection: false,
               sprint: { code: "GamepadLS", mode: "hold", requireCleanPress: false },
               brake: { code: "GamepadLT", requireCleanPress: false },
               faceRollDirection: true,
@@ -5405,6 +5432,8 @@ export class ControlsInspector {
               doubleTapSprintWindowMs: 280,
               accelerateInMotionTrigger: { code: "KeyR", requireCleanPress: false },
               doubleTapAccelerateInMotionToSprint: true,
+              reenterRollOnAccelerateTrigger: true,
+              reenterRollOnDoubleTapDirection: true,
               brake: { code: "Space", requireCleanPress: false },
               faceRollDirection: true,
             });
@@ -6400,6 +6429,32 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as RollMovementControlBlock;
           if (block) {
             block.doubleTapAccelerateInMotionToSprint = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      // Roll movement: auto-reenter roll mode from walk on accelerate trigger
+      root.querySelectorAll(".block-roll-reenter-accel").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as RollMovementControlBlock;
+          if (block) {
+            block.reenterRollOnAccelerateTrigger = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      // Roll movement: auto-reenter roll mode from walk on double-tap direction keys
+      root.querySelectorAll(".block-roll-reenter-double-tap").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as RollMovementControlBlock;
+          if (block) {
+            block.reenterRollOnDoubleTapDirection = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

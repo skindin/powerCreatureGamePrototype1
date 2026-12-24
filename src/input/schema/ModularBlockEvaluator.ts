@@ -40,6 +40,7 @@ import { GrappleCapability } from "../../character/capabilities/GrappleCapabilit
 import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
 import { FlightCapability } from "../../character/capabilities/FlightCapability.js";
 import { SlamCapability } from "../../character/capabilities/SlamCapability.js";
+import { RollMovementCapability } from "../../character/capabilities/RollMovementCapability.js";
 import { ControlSchemaArbiter } from "./ControlSchemaArbiter.js";
 import { ControlBlockInheritance } from "./ControlBlockInheritance.js";
 import { isBlockRelevantToCharacter } from "./ControlLegendBuilder.js";
@@ -1104,7 +1105,7 @@ export class ModularBlockEvaluator {
       : (execCtx.reticleAimPos || execCtx.mouseAimPos || input.actualMousePos || { x: char.position.x + 1, y: char.position.y });
     const targetAimPos = { x: baseAim.x, y: baseAim.y };
 
-    const rollInheritsWalk = Boolean(char.locomotionMode === "roll" && rollControlBlock?.mode === "inheritLocomotion");
+    let rollInheritsWalk = Boolean(char.locomotionMode === "roll" && rollControlBlock?.mode === "inheritLocomotion");
     const walkBlockForPreEval = blocks.find((blk) => blk.enabled && (blk.type === "walkSprint" || blk.type === "locomotion")) as WalkSprintControlBlock | undefined;
 
     // Pre-evaluate locomotion cursor mode states (roll stance only reads walkSprint when rollMovement explicitly inherits it)
@@ -3228,6 +3229,147 @@ export class ModularBlockEvaluator {
             }
           }
           char.isBraking = isBraking;
+
+          // --- Auto-reenter Roll Mode from Walk stance (if enough roll energy) ---
+          {
+            const resolvedRollMode = effectiveRollMode === "inheritLocomotion"
+              ? (walkBlockForPreEval?.mode || (execCtx.gamepadStates ? "analogStick" : "wasd"))
+              : effectiveRollMode;
+            const resolvedForwardTrigger = effectiveRollMode === "inheritLocomotion"
+              ? walkBlockForPreEval?.forwardTrigger
+              : b.forwardTrigger;
+            const resolvedMoveKeys = effectiveRollMode === "inheritLocomotion"
+              ? walkBlockForPreEval?.moveKeys
+              : b.moveKeys;
+
+            let isFwdDownNow = false;
+            if (resolvedRollMode === "stickDirectionDriveButton" || resolvedRollMode === "walkToMouse") {
+              if (resolvedForwardTrigger?.code === "GamepadLT" || resolvedForwardTrigger?.code === "GamepadRT") {
+                const gatesOk =
+                  !resolvedForwardTrigger.gateButtons?.length ||
+                  resolvedForwardTrigger.gateButtons.every((g) => tokens.isDown(g));
+                if (
+                  isSlotStageSatisfied(resolvedForwardTrigger) &&
+                  !isSlotStageLocked(resolvedForwardTrigger, false) &&
+                  gatesOk
+                ) {
+                  isFwdDownNow = getSlotAnalogValue(resolvedForwardTrigger) > 0.08;
+                }
+              } else if (resolvedForwardTrigger?.code) {
+                const hasWalkToMouseConflict =
+                  resolvedRollMode === "walkToMouse" &&
+                  Boolean(
+                    isVomitAiming ||
+                    (char as any).isChargingVomit ||
+                    isVomitRequested ||
+                    isLaserAiming ||
+                    isLaserFiring ||
+                    isTkElevationControlNow
+                  );
+                if (!hasWalkToMouseConflict) {
+                  isFwdDownNow = isSlotActive(resolvedForwardTrigger, "hold", false, b.id, "roll.reenterForward");
+                }
+              }
+            }
+            const prevFwdKey = `_rollReenterPrevFwd_${b.id}`;
+            const wasFwdDown = Boolean((char as any)[prevFwdKey]);
+            (char as any)[prevFwdKey] = isFwdDownNow;
+            const fwdJustPressed = isFwdDownNow && !wasFwdDown;
+
+            const isMotionAccelDownNow = Boolean(
+              b.accelerateInMotionTrigger?.code &&
+              isSlotActive(b.accelerateInMotionTrigger, "hold", false, b.id, "roll.accelerateInMotion")
+            );
+            const prevMotionKey = `_rollReenterPrevMotion_${b.id}`;
+            const wasMotionAccelDown = Boolean((char as any)[prevMotionKey]);
+            (char as any)[prevMotionKey] = isMotionAccelDownNow;
+            const motionAccelJustPressed = isMotionAccelDownNow && !wasMotionAccelDown;
+
+            const dtStateKey = `_rollReenterDirDtState_${b.id}`;
+            const reenterDtState: {
+              prevDown: Record<string, boolean>;
+              lastPressTime: Record<string, number>;
+              releasedSincePress: Record<string, boolean>;
+            } = (char as any)[dtStateKey] || {
+              prevDown: {},
+              lastPressTime: {},
+              releasedSincePress: {},
+            };
+            (char as any)[dtStateKey] = reenterDtState;
+
+            let dirDoubleTapped = false;
+            if (char.locomotionMode === "roll") {
+              reenterDtState.prevDown = {};
+              reenterDtState.lastPressTime = {};
+              reenterDtState.releasedSincePress = {};
+            } else if (char.locomotionMode === "walk" && Boolean(b.reenterRollOnDoubleTapDirection)) {
+              const fallbackKeys = execCtx.gamepadStates
+                ? { upKey: "GamepadDpadUp", downKey: "GamepadDpadDown", leftKey: "GamepadDpadLeft", rightKey: "GamepadDpadRight" }
+                : { upKey: "KeyW", downKey: "KeyS", leftKey: "KeyA", rightKey: "KeyD" };
+              const activeKeys = resolvedMoveKeys || fallbackKeys;
+              const reenterDirCodes = [
+                activeKeys.upKey,
+                activeKeys.downKey,
+                activeKeys.leftKey,
+                activeKeys.rightKey,
+                ...(resolvedRollMode === "walkToMouse"
+                  ? [
+                      effectiveRollMode === "inheritLocomotion" ? walkBlockForPreEval?.reverseKey : b.reverseKey,
+                      effectiveRollMode === "inheritLocomotion" ? walkBlockForPreEval?.strafeLeftKey : b.strafeLeftKey,
+                      effectiveRollMode === "inheritLocomotion" ? walkBlockForPreEval?.strafeRightKey : b.strafeRightKey,
+                    ]
+                  : []),
+              ].filter((c): c is string => Boolean(c));
+              const dtWindowRaw = effectiveRollMode === "inheritLocomotion"
+                ? (b.doubleTapSprintWindowMs ?? walkBlockForPreEval?.doubleTapSprintWindowMs)
+                : b.doubleTapSprintWindowMs;
+              const dtWindowMs = Math.max(100, Math.min(800, Number(dtWindowRaw ?? 280) || 280));
+              for (const code of reenterDirCodes) {
+                const downNow = tokens.isDown(code);
+                const wasDown = Boolean(reenterDtState.prevDown[code]);
+                reenterDtState.prevDown[code] = downNow;
+                if (downNow && !wasDown) {
+                  const lastPress = reenterDtState.lastPressTime[code] ?? 0;
+                  const hadRelease = Boolean(reenterDtState.releasedSincePress[code]);
+                  if (hadRelease && now - lastPress <= dtWindowMs) {
+                    dirDoubleTapped = true;
+                  }
+                  reenterDtState.lastPressTime[code] = now;
+                  reenterDtState.releasedSincePress[code] = false;
+                } else if (!downNow && wasDown) {
+                  reenterDtState.releasedSincePress[code] = true;
+                }
+              }
+            }
+
+            if (char.locomotionMode === "walk" && !isBraking) {
+              const wantsAccelReenter = Boolean(b.reenterRollOnAccelerateTrigger) && (fwdJustPressed || motionAccelJustPressed);
+              const wantsDirDoubleTapReenter = Boolean(b.reenterRollOnDoubleTapDirection) && dirDoubleTapped;
+              if (wantsAccelReenter || wantsDirDoubleTapReenter) {
+                const canReenterRoll = Boolean(
+                  char.rollMovementModule &&
+                  char.rollMovementModule.enabled &&
+                  (!char.locomotionStanceModule ||
+                    !char.locomotionStanceModule.enabled ||
+                    char.locomotionStanceModule.supportedModes.includes("roll")) &&
+                  RollMovementCapability.hasRollEnergy(char, execCtx.dt)
+                );
+                if (canReenterRoll) {
+                  const wasAutoBraking = Boolean(char.locomotionStanceModule?.isAutoBrakingFromRoll);
+                  char.locomotionMode = "roll";
+                  if (wasAutoBraking && !isBraking) {
+                    char.isBraking = false;
+                  }
+                  activeDisabledByStance = getStanceDisabledBlockTypes(resolvedBlocks, char.locomotionMode);
+                  rollInheritsWalk = Boolean(char.locomotionMode === "roll" && rollControlBlock?.mode === "inheritLocomotion");
+                  reenterDtState.prevDown = {};
+                  reenterDtState.lastPressTime = {};
+                  reenterDtState.releasedSincePress = {};
+                }
+              }
+            }
+          }
+
           if (char.locomotionMode !== "roll") {
             break;
           }
@@ -6480,6 +6622,7 @@ export class ModularBlockEvaluator {
           }
           // Recompute stance-gated disabled control modules immediately so stance changes take effect this frame
           activeDisabledByStance = getStanceDisabledBlockTypes(resolvedBlocks, char.locomotionMode);
+          rollInheritsWalk = Boolean(char.locomotionMode === "roll" && rollControlBlock?.mode === "inheritLocomotion");
           break;
         }
       }
