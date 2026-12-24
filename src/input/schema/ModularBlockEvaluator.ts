@@ -3226,6 +3226,7 @@ export class ModularBlockEvaluator {
     let activeDisabledByStance = disabledByStancePreEval;
     char.rollTriggerGauge = null;
     char.rollSteerDirection = null;
+    char.rollStickDirection = null;
     char.showRollTrajectory = false;
 
     // Process blocks in order
@@ -3409,6 +3410,17 @@ export class ModularBlockEvaluator {
             char.rollTriggerGauge = null;
           }
           char.showRollTrajectory = Boolean(b.showRollTrajectory);
+          if (execCtx.gamepadStates) {
+            const gpLs =
+              (execCtx.gamepadStates as any)?.leftStick ??
+              execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick");
+            if (gpLs) {
+              const mag = Math.hypot(gpLs.x, gpLs.y);
+              if (mag > 0.08) {
+                char.rollStickDirection = { x: gpLs.x / mag, y: gpLs.y / mag };
+              }
+            }
+          }
           if (effectiveRollMode === "inheritLocomotion") {
             break;
           }

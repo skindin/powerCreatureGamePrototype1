@@ -321,6 +321,7 @@ export class Character extends GameObject {
   public rollMovementModule: RollMovementModule | null = null;
   public rollTriggerGauge: RollTriggerGaugeState | null = null;
   public rollSteerDirection: Vector2D | null = null;
+  public rollStickDirection: Vector2D | null = null;
   public showRollTrajectory: boolean = false;
   public isBraking: boolean = false;
   public isDying: boolean = false;
@@ -935,6 +936,7 @@ export class Character extends GameObject {
     this.isLaserAiming = false;
     this.isLaserFiring = false;
     this.laserAimDir = null;
+    this.rollStickDirection = null;
     this.showRollTrajectory = false;
     this.isTelepunchRequested = false;
     this.telepunchAimDir = null;
@@ -1494,6 +1496,7 @@ export class Character extends GameObject {
     this.isLaserAiming = false;
     this.isLaserFiring = false;
     this.laserAimDir = null;
+    this.rollStickDirection = null;
     this.showRollTrajectory = false;
     if (this.laserModule) {
       this.laserModule.isAiming = false;
@@ -1507,6 +1510,7 @@ export class Character extends GameObject {
     this.activeDashPreview = null;
     this.rollTriggerGauge = null;
     this.rollSteerDirection = null;
+    this.rollStickDirection = null;
     this.showRollTrajectory = false;
     this.hasDiedAwaitingNewPickup = true;
     this.velocity = { x: 0, y: 0 };

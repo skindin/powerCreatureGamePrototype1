@@ -466,20 +466,24 @@ export class RollMovementCapability {
     arena: Arena,
     entities: GameObject[]
   ): RollTrajectoryPreview | null {
-    const speed = Math.hypot(char.velocity.x, char.velocity.y);
     let dirX = 0;
     let dirY = 0;
-    if (speed > 0.15) {
+    const stickMag = char.rollStickDirection
+      ? Math.hypot(char.rollStickDirection.x, char.rollStickDirection.y)
+      : 0;
+    const steerMag = char.rollSteerDirection
+      ? Math.hypot(char.rollSteerDirection.x, char.rollSteerDirection.y)
+      : 0;
+    const speed = Math.hypot(char.velocity.x, char.velocity.y);
+    if (stickMag > 0.05 && char.rollStickDirection) {
+      dirX = char.rollStickDirection.x / stickMag;
+      dirY = char.rollStickDirection.y / stickMag;
+    } else if (steerMag > 0.05 && char.rollSteerDirection) {
+      dirX = char.rollSteerDirection.x / steerMag;
+      dirY = char.rollSteerDirection.y / steerMag;
+    } else if (speed > 0.15) {
       dirX = char.velocity.x / speed;
       dirY = char.velocity.y / speed;
-    } else if (char.rollSteerDirection) {
-      const steerMag = Math.hypot(char.rollSteerDirection.x, char.rollSteerDirection.y);
-      if (steerMag > 0.05) {
-        dirX = char.rollSteerDirection.x / steerMag;
-        dirY = char.rollSteerDirection.y / steerMag;
-      } else {
-        return null;
-      }
     } else {
       return null;
     }
