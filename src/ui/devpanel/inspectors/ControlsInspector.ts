@@ -2378,6 +2378,8 @@ export class ControlsInspector {
         b.triggerHighAccelThreshold = Number.isFinite(b.triggerHighAccelThreshold)
           ? Math.max(0.15, Math.min(0.95, Number(b.triggerHighAccelThreshold)))
           : 0.5;
+        b.showTriggerMeter = b.showTriggerMeter !== false;
+        b.showRollTrajectory = Boolean(b.showRollTrajectory);
         b.accelerateInCurrentDirectionWhenStickIdle = b.accelerateInCurrentDirectionWhenStickIdle !== false;
         b.accelerateInMotionTrigger = b.accelerateInMotionTrigger !== undefined
           ? b.accelerateInMotionTrigger
@@ -2454,6 +2456,10 @@ export class ControlsInspector {
                   <label style="display: flex; align-items: center; gap: 5px; font-size: 0.64rem; color: #cbd5e1; cursor: pointer;">
                     <input type="checkbox" class="block-roll-idle-motion-dir" data-block-id="${b.id}" ${b.accelerateInCurrentDirectionWhenStickIdle !== false ? "checked" : ""} />
                     <span>When stick is neutral, accelerate in current movement direction (follows wall bounces)</span>
+                  </label>
+                  <label style="display: flex; align-items: center; gap: 5px; font-size: 0.64rem; color: #cbd5e1; cursor: pointer;">
+                    <input type="checkbox" class="block-roll-show-trigger-meter" data-block-id="${b.id}" ${b.showTriggerMeter !== false ? "checked" : ""} />
+                    <span>Show Trigger Meter HUD while pulling trigger</span>
                   </label>
                 </div>
                 <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px; line-height: 1.3;">
@@ -2563,6 +2569,10 @@ export class ControlsInspector {
               <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
                 <input type="checkbox" class="block-roll-face-toggle" data-block-id="${b.id}" ${faceRoll ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
                 <span>Auto-Face Roll Direction (unless aiming or shooting)</span>
+              </label>
+              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
+                <input type="checkbox" class="block-roll-trajectory-toggle" data-block-id="${b.id}" ${b.showRollTrajectory ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                <span>Show Roll Trajectory Preview (stops at walls &amp; objects)</span>
               </label>
             </div>
           </div>
@@ -6392,6 +6402,19 @@ export class ControlsInspector {
         });
       });
 
+      // Roll movement: show/hide trigger meter HUD toggle
+      root.querySelectorAll(".block-roll-show-trigger-meter").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as RollMovementControlBlock;
+          if (block) {
+            block.showTriggerMeter = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
       // Roll movement: analog trigger high acceleration threshold (%)
       root.querySelectorAll(".block-roll-trigger-threshold").forEach((inp) => {
         inp.addEventListener("change", (e) => {
@@ -6612,6 +6635,19 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as RollMovementControlBlock;
           if (block) {
             block.faceRollDirection = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      // Roll trajectory preview toggle
+      root.querySelectorAll(".block-roll-trajectory-toggle").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as RollMovementControlBlock;
+          if (block) {
+            block.showRollTrajectory = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

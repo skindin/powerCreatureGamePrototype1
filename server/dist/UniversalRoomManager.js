@@ -8702,6 +8702,222 @@ class RollMovementCapability {
       }
     }
   }
+  /**
+   * Computes a straight swept-circle roll trajectory along the ball's live velocity
+   * (falling back to rollSteerDirection when nearly stationary), stopping at the first
+   * arena boundary, wall face/corner, object, or character.
+   */
+  static computeRollTrajectoryPreview(char, arena2, entities) {
+    var _a, _b;
+    const speed = Math.hypot(char.velocity.x, char.velocity.y);
+    let dirX = 0;
+    let dirY = 0;
+    if (speed > 0.15) {
+      dirX = char.velocity.x / speed;
+      dirY = char.velocity.y / speed;
+    } else if (char.rollSteerDirection) {
+      const steerMag = Math.hypot(char.rollSteerDirection.x, char.rollSteerDirection.y);
+      if (steerMag > 0.05) {
+        dirX = char.rollSteerDirection.x / steerMag;
+        dirY = char.rollSteerDirection.y / steerMag;
+      } else {
+        return null;
+      }
+    } else {
+      return null;
+    }
+    const R = char.hasCollider ? char.colliderRadius : ((_a = char.colliderModule) == null ? void 0 : _a.radius) ?? 0.44;
+    const ox = char.position.x;
+    const oy = char.position.y;
+    const oz = char.position.z ?? 0;
+    const eps = 1e-3;
+    let bestDist = Infinity;
+    let hitType = "none";
+    let contactX = ox;
+    let contactY = oy;
+    const minX = R;
+    const maxX = Math.max(R, arena2.width - R);
+    const minY = R;
+    const maxY = Math.max(R, arena2.height - R);
+    if (dirX > 1e-6) {
+      const t = (maxX - ox) / dirX;
+      if (t >= 0 && t < bestDist) {
+        bestDist = t;
+        hitType = "wall";
+        contactX = arena2.width;
+        contactY = oy + t * dirY;
+      }
+    } else if (dirX < -1e-6) {
+      const t = (minX - ox) / dirX;
+      if (t >= 0 && t < bestDist) {
+        bestDist = t;
+        hitType = "wall";
+        contactX = 0;
+        contactY = oy + t * dirY;
+      }
+    }
+    if (dirY > 1e-6) {
+      const t = (maxY - oy) / dirY;
+      if (t >= 0 && t < bestDist) {
+        bestDist = t;
+        hitType = "wall";
+        contactX = ox + t * dirX;
+        contactY = arena2.height;
+      }
+    } else if (dirY < -1e-6) {
+      const t = (minY - oy) / dirY;
+      if (t >= 0 && t < bestDist) {
+        bestDist = t;
+        hitType = "wall";
+        contactX = ox + t * dirX;
+        contactY = 0;
+      }
+    }
+    const rWall = Math.max(0, R - eps);
+    for (const wall of arena2.walls) {
+      if (oz >= wall.wallHeight - 0.02) continue;
+      const x0 = wall.x;
+      const x1 = wall.x + wall.width;
+      const y0 = wall.y;
+      const y1 = wall.y + wall.height;
+      const ex0 = x0 - rWall;
+      const ex1 = x1 + rWall;
+      const ey0 = y0 - rWall;
+      const ey1 = y1 + rWall;
+      let tNear = -Infinity;
+      let tFar = Infinity;
+      if (Math.abs(dirX) > 1e-6) {
+        let t1 = (ex0 - ox) / dirX;
+        let t2 = (ex1 - ox) / dirX;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+        }
+        tNear = Math.max(tNear, t1);
+        tFar = Math.min(tFar, t2);
+      } else if (ox < ex0 || ox > ex1) {
+        continue;
+      }
+      if (Math.abs(dirY) > 1e-6) {
+        let t1 = (ey0 - oy) / dirY;
+        let t2 = (ey1 - oy) / dirY;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+        }
+        tNear = Math.max(tNear, t1);
+        tFar = Math.min(tFar, t2);
+      } else if (oy < ey0 || oy > ey1) {
+        continue;
+      }
+      if (tNear > tFar || tFar < 0) continue;
+      let tHit = null;
+      let hitCx = ox;
+      let hitCy = oy;
+      if (tNear <= 0) {
+        const closestX = Math.max(x0, Math.min(x1, ox));
+        const closestY = Math.max(y0, Math.min(y1, oy));
+        const intoDot = (closestX - ox) * dirX + (closestY - oy) * dirY;
+        if (intoDot > 1e-3) {
+          tHit = 0;
+          hitCx = closestX;
+          hitCy = closestY;
+        }
+      } else {
+        const hx = ox + tNear * dirX;
+        const hy = oy + tNear * dirY;
+        const onHorizFace = hx >= x0 && hx <= x1;
+        const onVertFace = hy >= y0 && hy <= y1;
+        if (onHorizFace || onVertFace) {
+          tHit = tNear;
+          hitCx = Math.max(x0, Math.min(x1, hx));
+          hitCy = Math.max(y0, Math.min(y1, hy));
+        } else {
+          const cornerX = hx < x0 ? x0 : x1;
+          const cornerY = hy < y0 ? y0 : y1;
+          const fx = ox - cornerX;
+          const fy = oy - cornerY;
+          const b = fx * dirX + fy * dirY;
+          if (b < 0) {
+            const c = fx * fx + fy * fy - rWall * rWall;
+            const disc = b * b - c;
+            if (c <= 0) {
+              tHit = 0;
+              hitCx = cornerX;
+              hitCy = cornerY;
+            } else if (disc >= 0) {
+              const tCorner = -b - Math.sqrt(disc);
+              if (tCorner >= 0) {
+                tHit = tCorner;
+                hitCx = cornerX;
+                hitCy = cornerY;
+              }
+            }
+          }
+        }
+      }
+      if (tHit !== null && tHit < bestDist) {
+        bestDist = tHit;
+        hitType = "wall";
+        contactX = hitCx;
+        contactY = hitCy;
+      }
+    }
+    for (const ent of entities) {
+      if (ent === char || ent.isHeld || ent.isDying || ent.isAwaitingCharacterSelect) {
+        continue;
+      }
+      if (!ent.hasCollider && !ent.colliderModule) continue;
+      const entR = ent.hasCollider ? ent.colliderRadius : ((_b = ent.colliderModule) == null ? void 0 : _b.radius) ?? 0.35;
+      const entZ = ent.position.z ?? 0;
+      if (Math.abs(entZ - oz) > Math.max(0.85, (R + entR) * 1.2)) continue;
+      const sumR = R + entR;
+      const fx = ox - ent.position.x;
+      const fy = oy - ent.position.y;
+      const b = fx * dirX + fy * dirY;
+      if (b >= -1e-4) continue;
+      const c = fx * fx + fy * fy - sumR * sumR;
+      let tHit = null;
+      if (c <= 0) {
+        tHit = 0;
+      } else {
+        const disc = b * b - c;
+        if (disc >= 0) {
+          tHit = -b - Math.sqrt(disc);
+        }
+      }
+      if (tHit !== null && tHit >= 0 && tHit < bestDist) {
+        bestDist = tHit;
+        hitType = ent.isCharacter ? "character" : "object";
+        const endX2 = ox + tHit * dirX;
+        const endY2 = oy + tHit * dirY;
+        const ratio = sumR > 1e-6 ? R / sumR : 0.5;
+        contactX = endX2 + (ent.position.x - endX2) * ratio;
+        contactY = endY2 + (ent.position.y - endY2) * ratio;
+      }
+    }
+    if (!Number.isFinite(bestDist) || bestDist < 0.02 && hitType === "none") {
+      return null;
+    }
+    const endX = ox + bestDist * dirX;
+    const endY = oy + bestDist * dirY;
+    return {
+      startX: ox,
+      startY: oy,
+      z: oz,
+      endX,
+      endY,
+      contactX,
+      contactY,
+      dirX,
+      dirY,
+      distance: bestDist,
+      ballRadius: R,
+      hitType
+    };
+  }
 }
 class EnergyGrowthModule {
   constructor(options) {
@@ -14217,6 +14433,7 @@ class Character extends GameObject {
     __publicField(this, "rollMovementModule", null);
     __publicField(this, "rollTriggerGauge", null);
     __publicField(this, "rollSteerDirection", null);
+    __publicField(this, "showRollTrajectory", false);
     __publicField(this, "isBraking", false);
     __publicField(this, "isDying", false);
     // Scale With Energy & Projectile Vomit modules
@@ -14839,6 +15056,7 @@ class Character extends GameObject {
     this.isLaserAiming = false;
     this.isLaserFiring = false;
     this.laserAimDir = null;
+    this.showRollTrajectory = false;
     this.isTelepunchRequested = false;
     this.telepunchAimDir = null;
     if (this.telepunchModule) {
@@ -15290,6 +15508,7 @@ class Character extends GameObject {
     this.isLaserAiming = false;
     this.isLaserFiring = false;
     this.laserAimDir = null;
+    this.showRollTrajectory = false;
     if (this.laserModule) {
       this.laserModule.isAiming = false;
       this.laserModule.isFiring = false;
@@ -15302,6 +15521,7 @@ class Character extends GameObject {
     this.activeDashPreview = null;
     this.rollTriggerGauge = null;
     this.rollSteerDirection = null;
+    this.showRollTrajectory = false;
     this.hasDiedAwaitingNewPickup = true;
     this.velocity = { x: 0, y: 0 };
     this.verticalVelocity = 0;
@@ -36086,6 +36306,8 @@ const _ControlsInspector = class _ControlsInspector {
         b.forwardTrigger = b.forwardTrigger || { code: isGp ? "GamepadLT" : "MouseRight", requireCleanPress: false };
         b.enableAnalogTriggerHighAccel = b.enableAnalogTriggerHighAccel !== false;
         b.triggerHighAccelThreshold = Number.isFinite(b.triggerHighAccelThreshold) ? Math.max(0.15, Math.min(0.95, Number(b.triggerHighAccelThreshold))) : 0.5;
+        b.showTriggerMeter = b.showTriggerMeter !== false;
+        b.showRollTrajectory = Boolean(b.showRollTrajectory);
         b.accelerateInCurrentDirectionWhenStickIdle = b.accelerateInCurrentDirectionWhenStickIdle !== false;
         b.accelerateInMotionTrigger = b.accelerateInMotionTrigger !== void 0 ? b.accelerateInMotionTrigger : { code: isGp ? null : "KeyR", requireCleanPress: false };
         b.doubleTapAccelerateInMotionToSprint = b.doubleTapAccelerateInMotionToSprint !== false;
@@ -36157,6 +36379,10 @@ const _ControlsInspector = class _ControlsInspector {
                   <label style="display: flex; align-items: center; gap: 5px; font-size: 0.64rem; color: #cbd5e1; cursor: pointer;">
                     <input type="checkbox" class="block-roll-idle-motion-dir" data-block-id="${b.id}" ${b.accelerateInCurrentDirectionWhenStickIdle !== false ? "checked" : ""} />
                     <span>When stick is neutral, accelerate in current movement direction (follows wall bounces)</span>
+                  </label>
+                  <label style="display: flex; align-items: center; gap: 5px; font-size: 0.64rem; color: #cbd5e1; cursor: pointer;">
+                    <input type="checkbox" class="block-roll-show-trigger-meter" data-block-id="${b.id}" ${b.showTriggerMeter !== false ? "checked" : ""} />
+                    <span>Show Trigger Meter HUD while pulling trigger</span>
                   </label>
                 </div>
                 <div style="font-size: 0.60rem; color: #64748b; margin-top: 3px; line-height: 1.3;">
@@ -36266,6 +36492,10 @@ const _ControlsInspector = class _ControlsInspector {
               <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
                 <input type="checkbox" class="block-roll-face-toggle" data-block-id="${b.id}" ${faceRoll ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
                 <span>Auto-Face Roll Direction (unless aiming or shooting)</span>
+              </label>
+              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
+                <input type="checkbox" class="block-roll-trajectory-toggle" data-block-id="${b.id}" ${b.showRollTrajectory ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                <span>Show Roll Trajectory Preview (stops at walls &amp; objects)</span>
               </label>
             </div>
           </div>
@@ -39758,6 +39988,17 @@ const _ControlsInspector = class _ControlsInspector {
           }
         });
       });
+      root.querySelectorAll(".block-roll-show-trigger-meter").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = chk.dataset.blockId;
+          const block = blocks.find((b) => b.id === bId);
+          if (block) {
+            block.showTriggerMeter = e.target.checked;
+            _ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
       root.querySelectorAll(".block-roll-trigger-threshold").forEach((inp) => {
         inp.addEventListener("change", (e) => {
           const bId = inp.dataset.blockId;
@@ -39951,6 +40192,17 @@ const _ControlsInspector = class _ControlsInspector {
           const block = blocks.find((b) => b.id === bId);
           if (block) {
             block.faceRollDirection = e.target.checked;
+            _ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+      root.querySelectorAll(".block-roll-trajectory-toggle").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = chk.dataset.blockId;
+          const block = blocks.find((b) => b.id === bId);
+          if (block) {
+            block.showRollTrajectory = e.target.checked;
             _ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

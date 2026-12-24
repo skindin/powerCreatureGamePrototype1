@@ -432,6 +432,8 @@ export interface RollMovementControlBlock extends ControlBlockBase {
   strafeRightKey?: string | null;
   enableAnalogTriggerHighAccel?: boolean; // In stickDirectionDriveButton mode: pull analog trigger past threshold for high accel (sprint)
   triggerHighAccelThreshold?: number; // Threshold [0.15..0.95] above which analog trigger uses high accel (default 0.5)
+  showTriggerMeter?: boolean; // In stickDirectionDriveButton mode: show vertical trigger-pull throttle bar HUD (default true)
+  showRollTrajectory?: boolean; // Show forward trajectory preview for rolling ball stopping at walls & objects (default false)
   accelerateInCurrentDirectionWhenStickIdle?: boolean; // In stickDirectionDriveButton mode: pulling trigger with neutral stick follows current velocity (including after wall bounces)
   accelerateInMotionTrigger?: BlockInputSlot; // Key/button (default KeyR on keyboard) that accelerates in current movement direction
   doubleTapAccelerateInMotionToSprint?: boolean; // Double-press & hold accelerateInMotionTrigger to use high acceleration in current direction

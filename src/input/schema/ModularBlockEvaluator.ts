@@ -2946,7 +2946,7 @@ export class ModularBlockEvaluator {
             triggerHighAccel = true;
           }
         }
-        if (intentPrefix === "roll" && Boolean(blk.forwardTrigger?.code)) {
+        if (intentPrefix === "roll" && Boolean(blk.forwardTrigger?.code) && (blk as RollMovementControlBlock).showTriggerMeter !== false) {
           const velSpeed = Math.hypot(char.velocity.x, char.velocity.y);
           const gaugeAngle =
             stickMag > 0.08
@@ -3226,6 +3226,7 @@ export class ModularBlockEvaluator {
     let activeDisabledByStance = disabledByStancePreEval;
     char.rollTriggerGauge = null;
     char.rollSteerDirection = null;
+    char.showRollTrajectory = false;
 
     // Process blocks in order
     for (const block of orderedBlocks) {
@@ -3404,6 +3405,10 @@ export class ModularBlockEvaluator {
           if (char.locomotionMode !== "roll") {
             break;
           }
+          if (b.showTriggerMeter === false) {
+            char.rollTriggerGauge = null;
+          }
+          char.showRollTrajectory = Boolean(b.showRollTrajectory);
           if (effectiveRollMode === "inheritLocomotion") {
             break;
           }

@@ -10,6 +10,7 @@ import { EntityPass } from "./rendering/EntityPass.js";
 import { HudOverlayPass } from "./rendering/HudOverlayPass.js";
 import { prefabManager } from "./prefab/PrefabManager.js";
 import { BulletManager } from "./bullet/BulletManager.js";
+import { RollMovementCapability } from "../character/capabilities/RollMovementCapability.js";
 import type { CanvasViewport } from "../ui/InputManager.js";
 
 export type VerticalVisualMode = "bigger" | "hover" | "both";
@@ -1274,6 +1275,15 @@ export class Renderer {
         }
         if (char.flightModule?.isAimingDash && char.activeDashPreview) {
           this.drawFlightDashAimPreview(char, ppu, arena);
+        }
+        if (
+          char.showRollTrajectory &&
+          char.locomotionMode === "roll" &&
+          char.rollMovementModule &&
+          !char.isDying &&
+          !(char as any).isAwaitingCharacterSelect
+        ) {
+          this.drawRollTrajectory(char, ppu, arena, visibleCharacters, objects);
         }
       }
 
@@ -2627,6 +2637,94 @@ export class Renderer {
     ctx.strokeStyle = `rgba(216, 180, 254, ${(0.55 + pulse * 0.35).toFixed(2)})`;
     ctx.lineWidth = 2.0;
     ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
+   * Renders a zero-shadowBlur swept-circle roll trajectory preview for Speed Ball,
+   * stopping at the first wall, arena boundary, object, or character.
+   */
+  public drawRollTrajectory(
+    char: Character,
+    ppu: number,
+    arena: Arena,
+    characters: Character[],
+    objects: GameObject[]
+  ): void {
+    const preview = RollMovementCapability.computeRollTrajectoryPreview(char, arena, [
+      ...characters,
+      ...objects,
+    ]);
+    if (!preview) return;
+
+    const ctx = this.ctx;
+    const useHover = this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both";
+    const useBigger = this.viewSettings.verticalVisuals === "bigger" || this.viewSettings.verticalVisuals === "both";
+    const hoverScale = useHover ? this.viewSettings.visualAltitudeScale : 0;
+    const altScale = useBigger ? Renderer.getAltitudeScale(preview.z, arena.wallHeight) : 1.0;
+
+    const isEntityHit = preview.hitType === "object" || preview.hitType === "character";
+    const mainColor = isEntityHit ? "rgba(251, 146, 60, 0.9)" : "rgba(56, 189, 248, 0.88)";
+    const fillColor = isEntityHit ? "rgba(251, 146, 60, 0.14)" : "rgba(56, 189, 248, 0.12)";
+    const shadowColor = isEntityHit ? "rgba(251, 146, 60, 0.22)" : "rgba(56, 189, 248, 0.20)";
+    const dotColor = isEntityHit ? "#fdba74" : "#bae6fd";
+
+    const lineStartX = preview.distance > preview.ballRadius
+      ? preview.startX + preview.dirX * preview.ballRadius
+      : preview.startX;
+    const lineStartY = preview.distance > preview.ballRadius
+      ? preview.startY + preview.dirY * preview.ballRadius
+      : preview.startY;
+
+    ctx.save();
+
+    // 1. Subtle ground-plane dashed shadow when airborne
+    if (preview.z > 0.08 && hoverScale > 0.001) {
+      ctx.beginPath();
+      ctx.moveTo(lineStartX * ppu, lineStartY * ppu);
+      ctx.lineTo(preview.endX * ppu, preview.endY * ppu);
+      ctx.strokeStyle = shadowColor;
+      ctx.lineWidth = Math.max(1.2, 1.8 * (ppu / 32));
+      ctx.setLineDash([4, 6]);
+      ctx.stroke();
+    }
+
+    // 2. Main trajectory guide line
+    const sx0 = lineStartX * ppu;
+    const sy0 = (lineStartY - preview.z * hoverScale) * ppu;
+    const sx1 = preview.endX * ppu;
+    const sy1 = (preview.endY - preview.z * hoverScale) * ppu;
+
+    ctx.beginPath();
+    ctx.moveTo(sx0, sy0);
+    ctx.lineTo(sx1, sy1);
+    ctx.strokeStyle = mainColor;
+    ctx.lineWidth = Math.max(1.8, 2.4 * (ppu / 32));
+    ctx.lineCap = "round";
+    ctx.setLineDash([6, 6]);
+    ctx.stroke();
+
+    // 3. Ghost stop circle at predicted impact position
+    ctx.setLineDash([]);
+    const ghostR = Math.max(4, preview.ballRadius * ppu * altScale);
+    ctx.beginPath();
+    ctx.arc(sx1, sy1, ghostR, 0, Math.PI * 2);
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+    ctx.strokeStyle = mainColor;
+    ctx.lineWidth = Math.max(1.4, 2.0 * (ppu / 32));
+    ctx.stroke();
+
+    // 4. Small bright contact dot on the exact wall/entity contact point
+    if (preview.hitType !== "none") {
+      const cx = preview.contactX * ppu;
+      const cy = (preview.contactY - preview.z * hoverScale) * ppu;
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(2.5, 3.2 * (ppu / 32)), 0, Math.PI * 2);
+      ctx.fillStyle = dotColor;
+      ctx.fill();
+    }
 
     ctx.restore();
   }
