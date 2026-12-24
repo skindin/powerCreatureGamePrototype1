@@ -17,6 +17,25 @@ export class RollMovementCapability {
     char.properties?.set("bounceMod", clamped);
   }
 
+  private static applyAntiDrift(
+    char: Character,
+    dirX: number,
+    dirY: number,
+    antiDrift: number,
+    dt: number
+  ): boolean {
+    if (!(antiDrift > 0.0001 && char.isRestingOnSurface)) return false;
+    const perpX = -dirY;
+    const perpY = dirX;
+    const vPerp = char.velocity.x * perpX + char.velocity.y * perpY;
+    const decel = antiDrift * dt;
+    const newVPerp = Math.abs(vPerp) <= decel ? 0 : vPerp - Math.sign(vPerp) * decel;
+    const dvPerp = newVPerp - vPerp;
+    char.velocity.x += perpX * dvPerp;
+    char.velocity.y += perpY * dvPerp;
+    return true;
+  }
+
   public static canRoll(char: Character): boolean {
     return Boolean(
       char.rollMovementModule &&
@@ -343,16 +362,7 @@ export class RollMovementCapability {
 
       // Anti-Drift: actively damp lateral velocity/torque perpendicular to intended movement direction (0 energy cost)
       const antiDrift = Math.max(0, mod.antiDriftResistanceProp.get(char.properties));
-      if (antiDrift > 0.0001 && char.isRestingOnSurface && (!consumesEnergy || powerScale > 0.001)) {
-        const perpX = -dirY;
-        const perpY = dirX;
-        const vPerp = char.velocity.x * perpX + char.velocity.y * perpY;
-        const decel = antiDrift * dt;
-        const newVPerp = Math.abs(vPerp) <= decel ? 0 : vPerp - Math.sign(vPerp) * decel;
-        const dvPerp = newVPerp - vPerp;
-        char.velocity.x += perpX * dvPerp;
-        char.velocity.y += perpY * dvPerp;
-      }
+      RollMovementCapability.applyAntiDrift(char, dirX, dirY, antiDrift, dt);
 
       if (powerScale > 0.001) {
         const effectiveAccel = accel * powerScale;
@@ -403,12 +413,30 @@ export class RollMovementCapability {
       }
     } else {
       mod.isRolling = false;
-      // No input and not braking: creature continues rolling freely!
+      // No acceleration input and not braking: apply anti-drift if actively steering a roll direction
+      let appliedAntiDrift = false;
+      if (char.rollSteerDirection) {
+        const steerMag = Math.hypot(char.rollSteerDirection.x, char.rollSteerDirection.y);
+        if (steerMag > 0.05) {
+          const antiDrift = Math.max(0, mod.antiDriftResistanceProp.get(char.properties));
+          appliedAntiDrift = RollMovementCapability.applyAntiDrift(
+            char,
+            char.rollSteerDirection.x / steerMag,
+            char.rollSteerDirection.y / steerMag,
+            antiDrift,
+            dt
+          );
+        }
+      }
+      // Creature continues rolling freely!
       // Angular velocity matches linear velocity
       const curSpeed = Math.hypot(char.velocity.x, char.velocity.y);
       if (curSpeed > 0.01) {
         roll.angularVelocity.y = char.velocity.x / R;
         roll.angularVelocity.x = -char.velocity.y / R;
+      } else if (appliedAntiDrift) {
+        roll.angularVelocity.x = 0;
+        roll.angularVelocity.y = 0;
       }
     }
   }

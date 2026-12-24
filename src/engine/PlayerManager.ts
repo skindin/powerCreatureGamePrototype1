@@ -2012,6 +2012,12 @@ export class PlayerManager {
         };
       }
 
+      if ((pkt as any).rollSteerX !== undefined && (pkt as any).rollSteerY !== undefined) {
+        char.rollSteerDirection = { x: (pkt as any).rollSteerX, y: (pkt as any).rollSteerY };
+      } else if ((pkt as any).fromBlocks) {
+        char.rollSteerDirection = null;
+      }
+
       char.updateCharacter(
         dt,
         { x: pkt.moveX, y: pkt.moveY },

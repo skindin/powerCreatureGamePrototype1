@@ -562,6 +562,11 @@ export class ServerGameSimulation {
       if (p.isBraking !== undefined) {
         (char as any).isBraking = Boolean(p.isBraking);
       }
+      if (p.rollSteerX !== undefined && p.rollSteerY !== undefined) {
+        char.rollSteerDirection = { x: p.rollSteerX, y: p.rollSteerY };
+      } else {
+        char.rollSteerDirection = null;
+      }
       if (char.flightModule && p.flightEnabled !== undefined) {
         char.flightModule.enabled = Boolean(p.flightEnabled);
       }

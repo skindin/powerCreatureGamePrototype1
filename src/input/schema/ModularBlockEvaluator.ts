@@ -2876,6 +2876,9 @@ export class ModularBlockEvaluator {
         const stickMag = gpLeftStick ? Math.hypot(gpLeftStick.x, gpLeftStick.y) : 0;
         if (stickMag > 0.08) {
           const stickAngle = Math.atan2(gpLeftStick.y, gpLeftStick.x);
+          if (intentPrefix === "roll") {
+            char.rollSteerDirection = { x: Math.cos(stickAngle), y: Math.sin(stickAngle) };
+          }
           if (shouldFaceDirection) {
             char.facingAngle = stickAngle;
           }
@@ -2938,6 +2941,9 @@ export class ModularBlockEvaluator {
         const arrive = computeCursorArriveDrive(mouseDist, char.colliderRadius ?? 0.44);
         const aimAngle = mouseDist > 0.05 ? Math.atan2(aimDy, aimDx) : (char.facingAngle ?? 0);
 
+        if (intentPrefix === "roll" && arrive.shouldUpdateFacing && mouseDist > 0.05) {
+          char.rollSteerDirection = { x: Math.cos(aimAngle), y: Math.sin(aimAngle) };
+        }
         if (shouldFaceDirection && arrive.shouldUpdateFacing && mouseDist > 0.05) {
           char.facingAngle = aimAngle;
         }
@@ -3187,6 +3193,7 @@ export class ModularBlockEvaluator {
 
     let activeDisabledByStance = disabledByStancePreEval;
     char.rollTriggerGauge = null;
+    char.rollSteerDirection = null;
 
     // Process blocks in order
     for (const block of orderedBlocks) {
@@ -3332,6 +3339,9 @@ export class ModularBlockEvaluator {
             const stickMag = gpLeftStick ? Math.hypot(gpLeftStick.x, gpLeftStick.y) : 0;
             if (stickMag > 0.08) {
               char.facingAngle = Math.atan2(gpLeftStick.y, gpLeftStick.x);
+              if (char.locomotionMode === "roll") {
+                char.rollSteerDirection = { x: Math.cos(char.facingAngle), y: Math.sin(char.facingAngle) };
+              }
               if (fwdActive) {
                 const driveSpeed = Math.min(1.0, stickMag);
                 moveX += Math.cos(char.facingAngle) * driveSpeed;
@@ -3352,6 +3362,9 @@ export class ModularBlockEvaluator {
 
             if (arrive.shouldUpdateFacing && mouseDist > 0.05) {
               char.facingAngle = Math.atan2(aimDy, aimDx);
+              if (char.locomotionMode === "roll") {
+                char.rollSteerDirection = { x: Math.cos(char.facingAngle), y: Math.sin(char.facingAngle) };
+              }
             }
 
             if (arrive.isArrived) {
@@ -7060,6 +7073,9 @@ export class ModularBlockEvaluator {
       facingAngle: char.facingAngle ?? 0,
       locomotionMode: char.locomotionMode,
       isBraking: Boolean(char.isBraking),
+      ...(char.rollSteerDirection
+        ? { rollSteerX: char.rollSteerDirection.x, rollSteerY: char.rollSteerDirection.y }
+        : {}),
       flightEnabled: char.flightModule ? Boolean(char.flightModule.enabled) : undefined,
       isFlightAscendHeld: Boolean(char.isFlightAscendHeld),
       isFlightDescendHeld: Boolean(char.isFlightDescendHeld),
