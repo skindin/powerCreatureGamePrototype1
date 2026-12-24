@@ -1735,6 +1735,9 @@ export class PlayerManager {
         char.laserAimTarget = (pkt as any).laserAimX !== undefined
           ? { x: (pkt as any).laserAimX, y: (pkt as any).laserAimY }
           : null;
+        char.laserAimDir = (pkt as any).laserAimDirX !== undefined && (pkt as any).laserAimDirY !== undefined
+          ? { x: (pkt as any).laserAimDirX, y: (pkt as any).laserAimDirY }
+          : null;
         char.laserPowerFraction = typeof (pkt as any).laserPowerFraction === "number"
           ? (pkt as any).laserPowerFraction
           : 1.0;
@@ -2697,6 +2700,7 @@ export class PlayerManager {
           this.baseCharacter.isLaserAiming = false;
           this.baseCharacter.isLaserFiring = false;
           this.baseCharacter.laserAimTarget = null;
+          this.baseCharacter.laserAimDir = null;
           this.baseCharacter.laserCandidateEntities = [];
         }
         if (this.baseCharacter.meleeModule) {

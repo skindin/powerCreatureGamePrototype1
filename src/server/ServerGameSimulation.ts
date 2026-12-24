@@ -889,6 +889,9 @@ export class ServerGameSimulation {
           if ((pkt as any).laserAimX !== undefined && (pkt as any).laserAimY !== undefined) {
             char.laserAimTarget = { x: (pkt as any).laserAimX, y: (pkt as any).laserAimY };
           }
+          char.laserAimDir = (pkt as any).laserAimDirX !== undefined && (pkt as any).laserAimDirY !== undefined
+            ? { x: (pkt as any).laserAimDirX, y: (pkt as any).laserAimDirY }
+            : null;
           char.laserPowerFraction = typeof (pkt as any).laserPowerFraction === "number"
             ? (pkt as any).laserPowerFraction
             : 1.0;
@@ -1041,6 +1044,7 @@ export class ServerGameSimulation {
             char.isLaserAiming = false;
             char.isLaserFiring = false;
             char.laserAimTarget = null;
+            char.laserAimDir = null;
           }
         }
         if (char.meleeModule) {

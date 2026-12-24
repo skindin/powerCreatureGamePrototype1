@@ -5679,25 +5679,31 @@ class LaserModule {
    * Computes the horizontal laser ray on the character's current elevation plane,
    * projecting the cursor screen Y onto that plane and ignoring walls at or below startZ.
    */
-  calculateLaserRay(character, targetScreenX, targetScreenY, arena2, hoverScale) {
+  calculateLaserRay(character, targetScreenX, targetScreenY, arena2, hoverScale, explicitDir) {
     const startZ = character.position.z;
     const startX = character.position.x;
     const startY = character.position.y;
-    const scale = hoverScale !== void 0 ? hoverScale : arena2.visualAltitudeScale ?? 0.5;
-    const targetX = targetScreenX;
-    const targetY = targetScreenY + startZ * scale;
-    const dx = targetX - startX;
-    const dy = targetY - startY;
-    const dist2D = Math.hypot(dx, dy);
     let dirX = 1;
     let dirY = 0;
-    if (dist2D >= 0.05) {
-      dirX = dx / dist2D;
-      dirY = dy / dist2D;
+    if (explicitDir && Math.hypot(explicitDir.x, explicitDir.y) > 1e-6) {
+      const dirLen = Math.hypot(explicitDir.x, explicitDir.y);
+      dirX = explicitDir.x / dirLen;
+      dirY = explicitDir.y / dirLen;
     } else {
-      const angle = character.facingAngle ?? 0;
-      dirX = Math.cos(angle);
-      dirY = Math.sin(angle);
+      const scale = hoverScale !== void 0 ? hoverScale : arena2.visualAltitudeScale ?? 0.5;
+      const targetX = targetScreenX;
+      const targetY = targetScreenY + startZ * scale;
+      const dx = targetX - startX;
+      const dy = targetY - startY;
+      const dist2D = Math.hypot(dx, dy);
+      if (dist2D >= 0.05) {
+        dirX = dx / dist2D;
+        dirY = dy / dist2D;
+      } else {
+        const angle = character.facingAngle ?? 0;
+        dirX = Math.cos(angle);
+        dirY = Math.sin(angle);
+      }
     }
     const maxLaserRange = 150;
     let closestWallDist = maxLaserRange;
@@ -5783,12 +5789,26 @@ class LaserModule {
       this.hitEntities = [];
       return;
     }
-    const aimDx = targetScreenX - character.position.x;
-    const aimDy = targetScreenY + character.position.z * scale - character.position.y;
-    if (Math.hypot(aimDx, aimDy) > 0.05) {
-      character.facingAngle = Math.atan2(aimDy, aimDx);
+    const explicitDir = character.laserAimDir && Math.hypot(character.laserAimDir.x, character.laserAimDir.y) > 1e-6 ? character.laserAimDir : null;
+    let rayResult;
+    if (explicitDir) {
+      const dirLen = Math.hypot(explicitDir.x, explicitDir.y);
+      const dirX = explicitDir.x / dirLen;
+      const dirY = explicitDir.y / dirLen;
+      character.facingAngle = Math.atan2(dirY, dirX);
+      rayResult = this.calculateLaserRay(character, targetScreenX, targetScreenY, arena2, hoverScale, { x: dirX, y: dirY });
+      character.laserAimTarget = {
+        x: character.position.x + dirX * 5,
+        y: character.position.y - (character.position.z ?? 0) * scale + dirY * 5
+      };
+    } else {
+      const aimDx = targetScreenX - character.position.x;
+      const aimDy = targetScreenY + character.position.z * scale - character.position.y;
+      if (Math.hypot(aimDx, aimDy) > 0.05) {
+        character.facingAngle = Math.atan2(aimDy, aimDx);
+      }
+      rayResult = this.calculateLaserRay(character, targetScreenX, targetScreenY, arena2, hoverScale);
     }
-    const rayResult = this.calculateLaserRay(character, targetScreenX, targetScreenY, arena2, hoverScale);
     this.currentEndpoint = rayResult.endpoint;
     this.startPoint = {
       x: character.position.x,
@@ -14169,6 +14189,7 @@ class Character extends GameObject {
     __publicField(this, "isLaserAiming", false);
     __publicField(this, "isLaserFiring", false);
     __publicField(this, "laserAimTarget", null);
+    __publicField(this, "laserAimDir", null);
     __publicField(this, "laserCandidateEntities");
     __publicField(this, "laserPowerFraction", 1);
     // Gamepad cursor mode state
@@ -14817,6 +14838,7 @@ class Character extends GameObject {
     this.telekineticAimPos = null;
     this.isLaserAiming = false;
     this.isLaserFiring = false;
+    this.laserAimDir = null;
     this.isTelepunchRequested = false;
     this.telepunchAimDir = null;
     if (this.telepunchModule) {
@@ -14861,7 +14883,7 @@ class Character extends GameObject {
    * Faces in the direction the player is aiming. If not aiming (or no aim function),
    * faces in the direction the player INTENDS to move (movement input), not post-collision velocity.
    */
-  updateFacingDirection(isAimingInput, aimTargetPos, movementInput, hasAuthoredFacingAngle = false) {
+  updateFacingDirection(isAimingInput, aimTargetPos, movementInput, hasAuthoredFacingAngle = false, visualAltitudeScale = 0.5) {
     if (this.telekineticTarget) {
       const tkDx = this.telekineticTarget.position.x - this.position.x;
       const tkDy = this.telekineticTarget.position.y - this.position.y;
@@ -14882,12 +14904,18 @@ class Character extends GameObject {
       }
     }
     if (hasAuthoredFacingAngle || this.isSteeringCursor) return;
-    if ((this.isLaserAiming || this.isLaserFiring) && this.laserAimTarget) {
-      const dx = this.laserAimTarget.x - this.position.x;
-      const dy = this.laserAimTarget.y - this.position.y;
-      if (Math.hypot(dx, dy) > 0.05) {
-        this.facingAngle = Math.atan2(dy, dx);
+    if (this.isLaserAiming || this.isLaserFiring) {
+      if (this.laserAimDir && Math.hypot(this.laserAimDir.x, this.laserAimDir.y) > 0.05) {
+        this.facingAngle = Math.atan2(this.laserAimDir.y, this.laserAimDir.x);
         return;
+      }
+      if (this.laserAimTarget) {
+        const dx = this.laserAimTarget.x - this.position.x;
+        const dy = this.laserAimTarget.y + (this.position.z ?? 0) * visualAltitudeScale - this.position.y;
+        if (Math.hypot(dx, dy) > 0.05) {
+          this.facingAngle = Math.atan2(dy, dx);
+          return;
+        }
       }
     }
     const shouldFaceCursor = Boolean((this.heldObject || this.grappledTarget) && aimTargetPos && (isAimingInput || this.isAimingTrajectory || this.isChargingShove));
@@ -14919,6 +14947,7 @@ class Character extends GameObject {
       this.verticalVelocity = 0;
       this.isLaserAiming = false;
       this.isLaserFiring = false;
+      this.laserAimDir = null;
       if (this.laserModule) {
         this.laserModule.isAiming = false;
         this.laserModule.isFiring = false;
@@ -15120,7 +15149,13 @@ class Character extends GameObject {
     }
     const canAimThrow = Boolean(isAimingInput || this.isAimingTrajectory);
     const targetFacePos = canAimThrow && lockedAimPos ? lockedAimPos : aimTargetPos;
-    this.updateFacingDirection(isAimingInput || this.isVomitAiming, targetFacePos, movementInput, hasAuthoredFacingAngle);
+    this.updateFacingDirection(
+      isAimingInput || this.isVomitAiming,
+      targetFacePos,
+      movementInput,
+      hasAuthoredFacingAngle,
+      arena2.visualAltitudeScale ?? 0.5
+    );
     ThrowCapability.syncHeldObjectTransform(this, arena2);
     const isLaserModeActive = LaserCapability.isLaserModeActive(this);
     if (isVomitPreviewActive) {
@@ -15254,6 +15289,7 @@ class Character extends GameObject {
     this.resetTransientControlState();
     this.isLaserAiming = false;
     this.isLaserFiring = false;
+    this.laserAimDir = null;
     if (this.laserModule) {
       this.laserModule.isAiming = false;
       this.laserModule.isFiring = false;
@@ -30326,6 +30362,7 @@ class ServerGameSimulation {
           if (pkt.laserAimX !== void 0 && pkt.laserAimY !== void 0) {
             char.laserAimTarget = { x: pkt.laserAimX, y: pkt.laserAimY };
           }
+          char.laserAimDir = pkt.laserAimDirX !== void 0 && pkt.laserAimDirY !== void 0 ? { x: pkt.laserAimDirX, y: pkt.laserAimDirY } : null;
           char.laserPowerFraction = typeof pkt.laserPowerFraction === "number" ? pkt.laserPowerFraction : 1;
           char.laserCandidateEntities = [...this.allCharacters.filter((c) => c !== char), ...this.objects];
         }
@@ -30440,6 +30477,7 @@ class ServerGameSimulation {
             char.isLaserAiming = false;
             char.isLaserFiring = false;
             char.laserAimTarget = null;
+            char.laserAimDir = null;
           }
         }
         if (char.meleeModule) {

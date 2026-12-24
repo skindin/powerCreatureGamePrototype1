@@ -1308,6 +1308,8 @@ export class Renderer {
             (cChar.laserModule && (cChar.laserModule.isAiming || cChar.laserModule.isFiring))
           );
 
+          const cursorAimMode = cursor.aimMode ?? ((cChar as any).effectiveAimInputMode === "rawVector" && cursor.isGamepad ? "rawVector" : "cursor");
+
           // Draw gun ballistic bullet arc from hypothetical facing muzzle to predicted ground/wall/entity hit
           const canShootGunNow = (cChar as any).canShootInCurrentStage !== false;
           if (isCursorHoldingGun && !isCursorThrowOverride && !isCursorLaserMode && canShootGunNow) {
@@ -1318,10 +1320,19 @@ export class Renderer {
                 : null);
             const isCancelZoneNow = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
             if (activeGunObj?.gunModule && !(activeGunObj === cChar.telekineticTarget && isCancelZoneNow)) {
+              const gunEmitterZ = activeGunObj === cChar.telekineticTarget
+                ? (activeGunObj.position.z ?? 0)
+                : (cChar.position.z ?? 0);
+              const gunHoverScale = (this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both")
+                ? (arena.visualAltitudeScale ?? 0.5)
+                : 0;
+              const gunTrajAim = cursorAimMode === "rawVector"
+                ? { x: cursor.x, y: cursor.y - gunEmitterZ * gunHoverScale }
+                : { x: cursor.x, y: cursor.y };
               const gunTraj = BulletManager.getInstance().calculateBulletTrajectory(
                 cChar,
                 activeGunObj.gunModule,
-                { x: cursor.x, y: cursor.y },
+                gunTrajAim,
                 arena,
                 activeGunObj
               );
@@ -1336,7 +1347,6 @@ export class Renderer {
 
           // Draw precision aim reticle if character is not throwing an object (when holding gun, show clean reticle;
           // when using Cursor Mode with directional Power Throw / Shove, keep the cursor visible since the endpoint is far downrange)
-          const cursorAimMode = cursor.aimMode ?? ((cChar as any).effectiveAimInputMode === "rawVector" && cursor.isGamepad ? "rawVector" : "cursor");
           const isDirectionalCursorPreview = Boolean(
             (cChar.activeTrajectory as any)?.isPowerThrow &&
             cursorAimMode === "cursor"
@@ -1363,7 +1373,10 @@ export class Renderer {
               const originScreenX = originEnt.position.x * ppu;
               const originScreenY = (originEnt.position.y - (originEnt.position.z ?? 0) * hoverScale) * ppu;
               const originPad = Math.max(14, (originEnt.colliderRadius || 0.35) * ppu + 6);
-              this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "rawVector", originScreenX, originScreenY, originPad);
+              const reticleY = !cChar.activeTrajectory
+                ? (cursor.y - (originEnt.position.z ?? 0) * hoverScale) * ppu
+                : cursorY;
+              this.trajectoryRenderer.drawAimReticle(cursorX, reticleY, reticleColor, false, "rawVector", originScreenX, originScreenY, originPad);
             } else {
               this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "cursor");
             }

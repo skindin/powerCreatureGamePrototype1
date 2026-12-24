@@ -288,6 +288,7 @@ export class Character extends GameObject {
   public isLaserAiming: boolean = false;
   public isLaserFiring: boolean = false;
   public laserAimTarget: { x: number; y: number } | null = null;
+  public laserAimDir: { x: number; y: number } | null = null;
   public laserCandidateEntities?: GameObject[];
   public laserPowerFraction: number = 1.0;
 
@@ -932,6 +933,7 @@ export class Character extends GameObject {
 
     this.isLaserAiming = false;
     this.isLaserFiring = false;
+    this.laserAimDir = null;
     this.isTelepunchRequested = false;
     this.telepunchAimDir = null;
     if (this.telepunchModule) {
@@ -985,7 +987,8 @@ export class Character extends GameObject {
     isAimingInput: boolean,
     aimTargetPos: Vector2D | null,
     movementInput?: Vector2D,
-    hasAuthoredFacingAngle = false
+    hasAuthoredFacingAngle = false,
+    visualAltitudeScale = 0.5
   ): void {
     if (this.telekineticTarget) {
       const tkDx = this.telekineticTarget.position.x - this.position.x;
@@ -1009,12 +1012,18 @@ export class Character extends GameObject {
     }
 
     if (hasAuthoredFacingAngle || this.isSteeringCursor) return;
-    if ((this.isLaserAiming || this.isLaserFiring) && this.laserAimTarget) {
-      const dx = this.laserAimTarget.x - this.position.x;
-      const dy = this.laserAimTarget.y - this.position.y;
-      if (Math.hypot(dx, dy) > 0.05) {
-        this.facingAngle = Math.atan2(dy, dx);
+    if (this.isLaserAiming || this.isLaserFiring) {
+      if (this.laserAimDir && Math.hypot(this.laserAimDir.x, this.laserAimDir.y) > 0.05) {
+        this.facingAngle = Math.atan2(this.laserAimDir.y, this.laserAimDir.x);
         return;
+      }
+      if (this.laserAimTarget) {
+        const dx = this.laserAimTarget.x - this.position.x;
+        const dy = (this.laserAimTarget.y + (this.position.z ?? 0) * visualAltitudeScale) - this.position.y;
+        if (Math.hypot(dx, dy) > 0.05) {
+          this.facingAngle = Math.atan2(dy, dx);
+          return;
+        }
       }
     }
 
@@ -1061,6 +1070,7 @@ export class Character extends GameObject {
       this.verticalVelocity = 0;
       this.isLaserAiming = false;
       this.isLaserFiring = false;
+      this.laserAimDir = null;
       if (this.laserModule) {
         this.laserModule.isAiming = false;
         this.laserModule.isFiring = false;
@@ -1326,7 +1336,13 @@ export class Character extends GameObject {
     const canAimThrow = Boolean(isAimingInput || this.isAimingTrajectory);
     const targetFacePos = (canAimThrow && lockedAimPos) ? lockedAimPos : aimTargetPos;
 
-    this.updateFacingDirection(isAimingInput || this.isVomitAiming, targetFacePos, movementInput, hasAuthoredFacingAngle);
+    this.updateFacingDirection(
+      isAimingInput || this.isVomitAiming,
+      targetFacePos,
+      movementInput,
+      hasAuthoredFacingAngle,
+      arena.visualAltitudeScale ?? 0.5
+    );
     ThrowCapability.syncHeldObjectTransform(this, arena);
 
     // Trajectory preview update
@@ -1475,6 +1491,7 @@ export class Character extends GameObject {
     this.resetTransientControlState();
     this.isLaserAiming = false;
     this.isLaserFiring = false;
+    this.laserAimDir = null;
     if (this.laserModule) {
       this.laserModule.isAiming = false;
       this.laserModule.isFiring = false;

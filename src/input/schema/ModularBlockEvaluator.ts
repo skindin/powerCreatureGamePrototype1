@@ -2648,6 +2648,15 @@ export class ModularBlockEvaluator {
       return char.lastMovementInputAngle ?? char.facingAngle ?? 0;
     };
 
+    const isRawPhysicalAim = Boolean(
+      execCtx.gamepadStates &&
+      effectiveAimMode === "rawVector" &&
+      !isSteerCursorActive &&
+      !char.isSteeringCursor &&
+      !isRightStickCursorActive &&
+      !locoBlock?.stickCursorInFront
+    );
+
     // Helper to get effective aim position for abilities:
     // In Raw Vector Mode on Gamepad: warps circular stick deflection to the rectangular screen edges around `rawOrigin`
     // for positional throws/aims, and projects cleanly along the stick or character facing direction for directional abilities.
@@ -2888,9 +2897,9 @@ export class ModularBlockEvaluator {
         const gatesOk = !blk.forwardTrigger?.gateButtons?.length || blk.forwardTrigger.gateButtons.every((g) => tokens.isDown(g));
         const analogVal =
           isAnalogTrigger &&
-          isSlotStageSatisfied(blk.forwardTrigger) &&
-          !isSlotStageLocked(blk.forwardTrigger, false) &&
-          gatesOk
+            isSlotStageSatisfied(blk.forwardTrigger) &&
+            !isSlotStageLocked(blk.forwardTrigger, false) &&
+            gatesOk
             ? getSlotAnalogValue(blk.forwardTrigger)
             : 0;
         const fwdActive = isAnalogTrigger
@@ -3336,10 +3345,10 @@ export class ModularBlockEvaluator {
                 activeKeys.rightKey,
                 ...(resolvedRollMode === "walkToMouse"
                   ? [
-                      effectiveRollMode === "inheritLocomotion" ? walkBlockForPreEval?.reverseKey : b.reverseKey,
-                      effectiveRollMode === "inheritLocomotion" ? walkBlockForPreEval?.strafeLeftKey : b.strafeLeftKey,
-                      effectiveRollMode === "inheritLocomotion" ? walkBlockForPreEval?.strafeRightKey : b.strafeRightKey,
-                    ]
+                    effectiveRollMode === "inheritLocomotion" ? walkBlockForPreEval?.reverseKey : b.reverseKey,
+                    effectiveRollMode === "inheritLocomotion" ? walkBlockForPreEval?.strafeLeftKey : b.strafeLeftKey,
+                    effectiveRollMode === "inheritLocomotion" ? walkBlockForPreEval?.strafeRightKey : b.strafeRightKey,
+                  ]
                   : []),
               ].filter((c): c is string => Boolean(c));
               const dtWindowRaw = effectiveRollMode === "inheritLocomotion"
@@ -6350,7 +6359,9 @@ export class ModularBlockEvaluator {
           if ((char.isTelekineticObjectControl || isHoldingTkGunTrigger) && char.telekineticTarget?.gunModule?.enabled) {
             const tkGun = char.telekineticTarget;
             const effAimGun = getEffectiveAimPos();
-            const gunPlaneY = effAimGun.y + (tkGun.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
+            const gunPlaneY = isRawPhysicalAim
+              ? effAimGun.y
+              : effAimGun.y + (tkGun.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
             const gDx = effAimGun.x - tkGun.position.x;
             const gDy = gunPlaneY - tkGun.position.y;
             if (Math.hypot(gDx, gDy) > 0.05) {
@@ -6408,7 +6419,10 @@ export class ModularBlockEvaluator {
             const emitter = isRemoteGun ? activeGunObj : char;
             const originX = isRemoteGun ? activeGunObj.position.x : char.position.x;
             const originY = isRemoteGun ? activeGunObj.position.y : char.position.y;
-            const planeAimY = effAim.y + (emitter.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
+            const gunHoverScale = execCtx.arena?.visualAltitudeScale ?? 0.5;
+            const planeAimY = isRawPhysicalAim
+              ? effAim.y
+              : effAim.y + (emitter.position.z ?? 0) * gunHoverScale;
             const aimDx = effAim.x - originX;
             const aimDy = planeAimY - originY;
             const gunSpeed = gun.getBulletSpeed(activeGunObj.properties);
@@ -6439,14 +6453,17 @@ export class ModularBlockEvaluator {
 
             isUsingItem = true;
             (char as any).isFiringWeapon = true;
-            const shot = BulletManager.getInstance().fireBullet(char, gun, effAim, execCtx.arena, activeGunObj);
+            const gunScreenAim = isRawPhysicalAim
+              ? { x: effAim.x, y: effAim.y - (emitter.position.z ?? 0) * gunHoverScale }
+              : effAim;
+            const shot = BulletManager.getInstance().fireBullet(char, gun, gunScreenAim, execCtx.arena, activeGunObj);
             if (shot) {
               (char as any)._lastThrowRecoilTime = performance.now();
               firedBullet = {
                 bulletId: shot.id,
                 gunObjectId: activeGunObj.id,
-                aimX: effAim.x,
-                aimY: effAim.y,
+                aimX: gunScreenAim.x,
+                aimY: gunScreenAim.y,
                 x: shot.x,
                 y: shot.y,
                 z: shot.z,
@@ -6816,7 +6833,9 @@ export class ModularBlockEvaluator {
           char.facingAngle = gunAimFacingAngle;
         } else {
           const effAim = getEffectiveAimPos();
-          const planeAimY = effAim.y + (char.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
+          const planeAimY = isRawPhysicalAim
+            ? effAim.y
+            : effAim.y + (char.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
           const aimDx = effAim.x - char.position.x;
           const aimDy = planeAimY - char.position.y;
           if (Math.hypot(aimDx, aimDy) > 0.05 && char.heldObject?.gunModule) {
@@ -7204,12 +7223,16 @@ export class ModularBlockEvaluator {
     const laserHoverScale = execCtx.arena?.visualAltitudeScale ?? 0.5;
     let laserAimX = finalAimPos.x;
     let laserAimY = finalAimPos.y;
+    let laserAimDirX: number | undefined;
+    let laserAimDirY: number | undefined;
     if (isRawDirectionMode) {
       const lAngle = rawAimProj.deflected
         ? Math.atan2(rawAimProj.dirY, rawAimProj.dirX)
         : (char.facingAngle ?? 0);
-      laserAimX = char.position.x + Math.cos(lAngle) * 5.0;
-      laserAimY = (char.position.y - (char.position.z ?? 0) * laserHoverScale) + Math.sin(lAngle) * 5.0;
+      laserAimDirX = Math.cos(lAngle);
+      laserAimDirY = Math.sin(lAngle);
+      laserAimX = char.position.x + laserAimDirX * 5.0;
+      laserAimY = (char.position.y - (char.position.z ?? 0) * laserHoverScale) + laserAimDirY * 5.0;
     }
 
     return {
@@ -7230,6 +7253,8 @@ export class ModularBlockEvaluator {
       isLaserFiring,
       laserAimX,
       laserAimY,
+      laserAimDirX,
+      laserAimDirY,
       laserPowerFraction: char.laserPowerFraction ?? 1.0,
       isMeleeRequested,
       meleeAimDirX,
