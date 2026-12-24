@@ -1164,7 +1164,8 @@ export class GameObject {
       this.velocity.y *= scale;
     }
     if (this.rollModule && this.rollModule.enabled) {
-      const maxAngSpeed = 35.0;
+      const R = Math.max(0.05, this.colliderRadius);
+      const maxAngSpeed = Math.max(35.0, (maxLinearSpeed / R) * 1.25);
       const currentAngSpeed = this.rollModule.angularSpeed;
       if (currentAngSpeed > maxAngSpeed) {
         const scale = maxAngSpeed / currentAngSpeed;

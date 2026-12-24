@@ -6611,15 +6611,28 @@ export class ModularBlockEvaluator {
           }
 
           // 2. Direct Stance Triggers
-          if (isJustPressed(b.walkTrigger, "walk")) {
+          const walkPressed = isJustPressed(b.walkTrigger, "walk");
+          const isThrowCancelConflict = Boolean(
+            b.walkTrigger?.code &&
+            throwBlockForPreEval?.cancelTrigger?.code === b.walkTrigger.code &&
+            (char.isChargingThrow ||
+              char.isAimingTrajectory ||
+              char.isHoldingThrowRelease ||
+              char.isTriggerPullThrowing ||
+              char.isAimingWallClear ||
+              char.isChargingShove)
+          );
+          if (walkPressed && char.locomotionMode !== "walk" && !isThrowCancelConflict) {
             char.locomotionMode = "walk";
             if (b.walkTrigger?.code) tokens.consume(b.walkTrigger.code, b.id, "locomotion.stanceWalk");
           }
-          if (isJustPressed(b.rollTrigger, "roll")) {
+          const rollPressed = isJustPressed(b.rollTrigger, "roll");
+          if (rollPressed && char.locomotionMode !== "roll") {
             char.locomotionMode = "roll";
             if (b.rollTrigger?.code) tokens.consume(b.rollTrigger.code, b.id, "locomotion.stanceRoll");
           }
-          if (isJustPressed(b.flyTrigger, "fly")) {
+          const flyPressed = isJustPressed(b.flyTrigger, "fly");
+          if (flyPressed && char.locomotionMode !== "fly") {
             char.locomotionMode = "fly";
             if (b.flyTrigger?.code) tokens.consume(b.flyTrigger.code, b.id, "locomotion.stanceFly");
           }

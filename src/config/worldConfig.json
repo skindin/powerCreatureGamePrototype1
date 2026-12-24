@@ -1,6 +1,6 @@
 {
-  "version": 297,
-  "lastSaved": "2026-12-24T04:13:12.010Z",
+  "version": 299,
+  "lastSaved": "2026-12-24T04:28:29.799Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -11570,7 +11570,8 @@
                   "requireCleanPress": true
                 },
                 "walkTrigger": {
-                  "code": null
+                  "code": "MouseRight",
+                  "requireCleanPress": true
                 },
                 "rollTrigger": {
                   "code": null
@@ -11956,7 +11957,8 @@
                   "requireCleanPress": true
                 },
                 "walkTrigger": {
-                  "code": null
+                  "code": "GamepadX",
+                  "requireCleanPress": true
                 },
                 "rollTrigger": {
                   "code": null
@@ -14111,7 +14113,8 @@
                 "requireCleanPress": true
               },
               "walkTrigger": {
-                "code": null
+                "code": "MouseRight",
+                "requireCleanPress": true
               },
               "rollTrigger": {
                 "code": null
@@ -14497,7 +14500,8 @@
                 "requireCleanPress": true
               },
               "walkTrigger": {
-                "code": null
+                "code": "GamepadX",
+                "requireCleanPress": true
               },
               "rollTrigger": {
                 "code": null
@@ -25886,7 +25890,7 @@
                 "elevationMode": "fixedSurfaceOffset",
                 "floatHeight": 1.5,
                 "floatActivationMode": "hold",
-                "aimInputModeOverride": "cursor",
+                "aimInputModeOverride": "inherit",
                 "objectAimModeOverride": "inherit",
                 "cursorPresetId": "cursor_precision",
                 "frozenObjectAnchor": "player",
@@ -28407,7 +28411,7 @@
               "elevationMode": "fixedSurfaceOffset",
               "floatHeight": 1.5,
               "floatActivationMode": "hold",
-              "aimInputModeOverride": "cursor",
+              "aimInputModeOverride": "inherit",
               "objectAimModeOverride": "inherit",
               "cursorPresetId": "cursor_precision",
               "frozenObjectAnchor": "player",
