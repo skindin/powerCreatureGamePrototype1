@@ -2664,6 +2664,28 @@ export class ModularBlockEvaluator {
         if (locoBlock?.stickCursorInFront) {
           return targetAimPos;
         }
+        const isTkRawHold = Boolean(
+          char.telekineticTarget &&
+          !char.heldObject &&
+          !char.grappledTarget &&
+          !isTkObjectControlNow &&
+          !isTkGunControlPreEval &&
+          !isLaserAiming &&
+          !isLaserFiring &&
+          !isVomitAiming &&
+          !isAimingTrajectory &&
+          !isThrowSlotAimingNow &&
+          !char.isChargingThrow &&
+          !char.isHoldingThrowRelease &&
+          !char.isAimingWallClear &&
+          !char.isTriggerPullThrowing &&
+          !char.isChargingShove
+        );
+        if (isTkRawHold && purpose !== "directional") {
+          return rawAimProj.deflected
+            ? { x: rawAimProj.x, y: rawAimProj.y }
+            : { x: rawOrigin.x, y: rawOrigin.y };
+        }
         const isVomitHorizontalDir = Boolean(isVomitAiming && vomitBlock?.arcStrategy === "horizontalDirection");
         const isDraggingRaw = Boolean(char.grappledTarget && !char.heldObject && !isVomitAiming);
         const isPositional = purpose === "positional" || (
