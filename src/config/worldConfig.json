@@ -1,6 +1,6 @@
 {
-  "version": 300,
-  "lastSaved": "2026-12-24T04:35:27.531Z",
+  "version": 302,
+  "lastSaved": "2026-12-24T08:59:14.993Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -11558,7 +11558,8 @@
                 },
                 "doubleTapAccelerateInMotionToSprint": true,
                 "reenterRollOnAccelerateTrigger": true,
-                "reenterRollOnDoubleTapDirection": true
+                "reenterRollOnDoubleTapDirection": true,
+                "showRollTrajectory": true
               },
               {
                 "type": "locomotionStance",
@@ -11945,7 +11946,8 @@
                 "stickCursorInFront": false,
                 "rawDirectionWhileWalking": false,
                 "reenterRollOnAccelerateTrigger": true,
-                "reenterRollOnDoubleTapDirection": false
+                "reenterRollOnDoubleTapDirection": false,
+                "showRollTrajectory": true
               },
               {
                 "type": "locomotionStance",
@@ -14101,7 +14103,8 @@
               },
               "doubleTapAccelerateInMotionToSprint": true,
               "reenterRollOnAccelerateTrigger": true,
-              "reenterRollOnDoubleTapDirection": true
+              "reenterRollOnDoubleTapDirection": true,
+              "showRollTrajectory": true
             },
             {
               "type": "locomotionStance",
@@ -14488,7 +14491,8 @@
               "stickCursorInFront": false,
               "rawDirectionWhileWalking": false,
               "reenterRollOnAccelerateTrigger": true,
-              "reenterRollOnDoubleTapDirection": false
+              "reenterRollOnDoubleTapDirection": false,
+              "showRollTrajectory": true
             },
             {
               "type": "locomotionStance",
