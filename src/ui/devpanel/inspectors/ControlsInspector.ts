@@ -3453,6 +3453,7 @@ export class ControlsInspector {
         b.enableProximityCancel = Boolean(b.enableProximityCancel);
         b.cancelRadius = b.cancelRadius ?? 1.5;
         b.triggerMargin = b.triggerMargin ?? 0.15;
+        b.lockAimDirectionWhileAiming = b.lockAimDirectionWhileAiming !== false;
 
         let modeSpecificHtml = "";
         if (b.mode === "chargeAndRelease") {
@@ -3653,6 +3654,10 @@ export class ControlsInspector {
                 <div style="font-size: 0.58rem; color: #64748b; line-height: 1.3;">
                   Raw Vector mode only. In Aim Stick Release mode, holding the throw button stages aim, releasing the aim stick throws to where you aimed, and releasing the throw button first cancels.
                 </div>
+                <label style="display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 0.64rem; color: #cbd5e1; cursor: pointer; user-select: none;">
+                  <input type="checkbox" class="block-throw-lock-aim-dir" data-block-id="${b.id}" ${b.lockAimDirectionWhileAiming !== false ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                  <span>Keep last Right Stick throw aim direction once stick is pushed (stop following movement until Throw is released)</span>
+                </label>
               </div>
             ` : ""}
             ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Precise Throw Aim Mode")}
@@ -3679,6 +3684,7 @@ export class ControlsInspector {
         b.swapRequiresHolding = Boolean(b.swapRequiresHolding);
         b.triggerPickupWhenEmptyHanded = b.triggerPickupWhenEmptyHanded ?? true;
         b.pickupAndConsumeWhenEmpty = b.pickupAndConsumeWhenEmpty ?? true;
+        b.lockGunAimDirectionWhileFiring = b.lockGunAimDirectionWhileFiring !== false;
 
         const effectiveConsumeUiMode =
           b.consumeMode === "hold"
@@ -3779,6 +3785,14 @@ export class ControlsInspector {
                 b.rawVectorPresetId,
                 "Item Selection Input Mode"
               )}
+            ${isGp ? `
+              <div style="padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 0.64rem; color: #cbd5e1; cursor: pointer; user-select: none;">
+                  <input type="checkbox" class="block-gun-lock-aim-dir" data-block-id="${b.id}" ${b.lockGunAimDirectionWhileFiring !== false ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                  <span>Keep last Right Stick gun aim direction while firing once stick is pushed (stop following movement until Fire is released)</span>
+                </label>
+              </div>
+            ` : ""}
             ${this.renderControllerAimSettings(
                 b.id,
                 "gunAimInputModeOverride",
@@ -6979,6 +6993,32 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as LaserControlBlock;
           if (block) {
             block.lockAimDirectionWhileAiming = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      // Throw lock aim direction on controller Right Stick release
+      root.querySelectorAll(".block-throw-lock-aim-dir").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as ThrowControlBlock;
+          if (block) {
+            block.lockAimDirectionWhileAiming = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      // Gun lock aim direction while firing on controller Right Stick release
+      root.querySelectorAll(".block-gun-lock-aim-dir").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as ItemInteractionControlBlock;
+          if (block) {
+            block.lockGunAimDirectionWhileFiring = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

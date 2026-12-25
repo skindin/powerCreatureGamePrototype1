@@ -462,6 +462,8 @@ export class ModularBlockEvaluator {
       char.isLaserAiming = false;
       char.isLaserFiring = false;
       (char as any)._lockedLaserAimAngle = null;
+      (char as any)._lockedThrowAimAngle = null;
+      (char as any)._lockedGunAimAngle = null;
     };
 
     // Process Mouse Wheel stage cycling (automatically counts valid integer slots & loops)
@@ -2613,6 +2615,40 @@ export class ModularBlockEvaluator {
       return { x: best.x, y: best.y };
     };
 
+    const isRawVectorControllerMode = Boolean(
+      execCtx.gamepadStates &&
+      effectiveAimMode === "rawVector" &&
+      !isSteerCursorActive &&
+      !char.isSteeringCursor &&
+      !isRightStickCursorActive
+    );
+    const isRawThrowLockMode = Boolean(
+      isRawVectorControllerMode &&
+      throwBlockForPreEval &&
+      throwBlockForPreEval.lockAimDirectionWhileAiming !== false
+    );
+    const isThrowLockSessionPreEval = Boolean(
+      isThrowOrShoveActivePreEval ||
+      char.isChargingThrow ||
+      char.isHoldingThrowRelease ||
+      char.isAimingWallClear ||
+      char.isTriggerPullThrowing ||
+      char.isPowerThrowCharging ||
+      char.isChargingShove
+    );
+    if (isThrowLockSessionPreEval && isRawThrowLockMode) {
+      if (rawAimProj.deflected) {
+        (char as any)._lockedThrowAimAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
+      }
+    } else if (!isRawThrowLockMode) {
+      (char as any)._lockedThrowAimAngle = null;
+    }
+    const getLockedThrowAimAngle = (): number | null => (
+      isRawThrowLockMode && typeof (char as any)._lockedThrowAimAngle === "number"
+        ? (char as any)._lockedThrowAimAngle
+        : null
+    );
+
     const isUsingAimControlPreEval = Boolean(
       isLaserAiming ||
       isLaserFiring ||
@@ -2731,11 +2767,13 @@ export class ModularBlockEvaluator {
           if (hasProxCancel) {
             return { x: rawOrigin.x, y: rawOrigin.y };
           }
-          const projFwd = projectDirectionToViewport(rawOrigin, char.facingAngle ?? 0, 0.55, activeCursorVp, execCtx.arena, 10);
+          const lockedThrowAngle = !isVomitAiming ? getLockedThrowAimAngle() : null;
+          const fallbackAngle = lockedThrowAngle ?? (char.facingAngle ?? 0);
+          const projFwd = projectDirectionToViewport(rawOrigin, fallbackAngle, 0.55, activeCursorVp, execCtx.arena, 10);
           const fwdDist = Math.max(8.0, Math.hypot(projFwd.x - rawOrigin.x, projFwd.y - rawOrigin.y));
           return {
-            x: rawOrigin.x + Math.cos(char.facingAngle ?? 0) * fwdDist,
-            y: rawOrigin.y + Math.sin(char.facingAngle ?? 0) * fwdDist,
+            x: rawOrigin.x + Math.cos(fallbackAngle) * fwdDist,
+            y: rawOrigin.y + Math.sin(fallbackAngle) * fwdDist,
           };
         }
         if (rawAimProj.deflected) {
@@ -2753,7 +2791,9 @@ export class ModularBlockEvaluator {
         if (isTkObjectControlNow && char.telekineticTarget?.gunModule?.enabled) {
           return { x: rawOrigin.x, y: rawOrigin.y };
         }
-        const rawAngle = isDraggingRaw ? getDragWalkAngle() : (char.facingAngle ?? 0);
+        const rawAngle = isDraggingRaw
+          ? getDragWalkAngle()
+          : (((isAimingTrajectory || char.isChargingShove) ? getLockedThrowAimAngle() : null) ?? (char.facingAngle ?? 0));
         const projFwd = projectDirectionToViewport(rawOrigin, rawAngle, 0.55, activeCursorVp, execCtx.arena, 10);
         const dirDist = Math.max(8.0, Math.hypot(projFwd.x - rawOrigin.x, projFwd.y - rawOrigin.y));
         return {
@@ -4933,6 +4973,7 @@ export class ModularBlockEvaluator {
               char.activeTrajectory = null;
             }
             (char as any)._throwRequiresFreshPress = true;
+            (char as any)._lockedThrowAimAngle = null;
             clearRawThrowStickState();
             break;
           }
@@ -5369,6 +5410,7 @@ export class ModularBlockEvaluator {
               }
             }
             clearRawThrowStickState();
+            (char as any)._lockedThrowAimAngle = null;
             claimSlot(b.cancelTrigger, b.id, "throw.cancelButton", true);
             break;
           }
@@ -5384,10 +5426,21 @@ export class ModularBlockEvaluator {
               // Raw Vector mode: read right stick directly for instantaneous direction changes (zero cursor slew)
               const gpRs = (execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick");
               const rsMag = gpRs ? Math.hypot(gpRs.x, gpRs.y) : 0;
+              const lockedAngle = getLockedThrowAimAngle();
               if (rsMag > 0.12 && gpRs) {
-                char.powerThrowAimAngle = Math.atan2(gpRs.y, gpRs.x);
+                const ang = Math.atan2(gpRs.y, gpRs.x);
+                char.powerThrowAimAngle = ang;
+                if (isRawThrowLockMode) {
+                  (char as any)._lockedThrowAimAngle = ang;
+                }
               } else if (rawAimProj.deflected) {
-                char.powerThrowAimAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
+                const ang = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
+                char.powerThrowAimAngle = ang;
+                if (isRawThrowLockMode) {
+                  (char as any)._lockedThrowAimAngle = ang;
+                }
+              } else if (lockedAngle !== null) {
+                char.powerThrowAimAngle = lockedAngle;
               } else {
                 const gpLs = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick");
                 const lsMag = gpLs ? Math.hypot(gpLs.x, gpLs.y) : 0;
@@ -5488,6 +5541,7 @@ export class ModularBlockEvaluator {
             char.throwChargeProgress = 0;
             char.activeTrajectory = null;
             char.isThrowCancelZone = false;
+            (char as any)._lockedThrowAimAngle = null;
             clearRawThrowStickState();
           };
 
@@ -6525,8 +6579,42 @@ export class ModularBlockEvaluator {
           if (isHoldingGunItem && activeGunObj && (canFireDirectSlot || isTkGunHoldFiring) && execCtx.arena) {
             isGunAimFiring = true;
             const gun = activeGunObj.gunModule!;
-            const effAim = getEffectiveAimPos("directional");
             const isRemoteGun = activeGunObj !== char.heldObject;
+            const isRawHandGunMode = Boolean(isRawVectorControllerMode && !isRemoteGun);
+            const isRawGunLockEnabled = Boolean(isRawHandGunMode && b.lockGunAimDirectionWhileFiring !== false);
+            let effAim: { x: number; y: number };
+            if (isRawHandGunMode) {
+              if (rawAimProj.deflected) {
+                if (isRawGunLockEnabled) {
+                  (char as any)._lockedGunAimAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
+                }
+                effAim = getEffectiveAimPos("directional");
+              } else {
+                let resolvedGunAngle: number;
+                if (isRawGunLockEnabled && typeof (char as any)._lockedGunAimAngle === "number") {
+                  resolvedGunAngle = (char as any)._lockedGunAimAngle;
+                } else {
+                  const gpLs = execCtx.gamepadStates
+                    ? ((execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick"))
+                    : null;
+                  if (gpLs && Math.hypot(gpLs.x, gpLs.y) > 0.08) {
+                    resolvedGunAngle = Math.atan2(gpLs.y, gpLs.x);
+                  } else if (Math.hypot(moveX, moveY) > 0.05) {
+                    resolvedGunAngle = Math.atan2(moveY, moveX);
+                  } else {
+                    resolvedGunAngle = char.facingAngle ?? 0;
+                  }
+                }
+                const projFwd = projectDirectionToViewport(rawOrigin, resolvedGunAngle, 0.55, activeCursorVp, execCtx.arena, 10);
+                const dirDist = Math.max(8.0, Math.hypot(projFwd.x - rawOrigin.x, projFwd.y - rawOrigin.y));
+                effAim = {
+                  x: rawOrigin.x + Math.cos(resolvedGunAngle) * dirDist,
+                  y: rawOrigin.y + Math.sin(resolvedGunAngle) * dirDist,
+                };
+              }
+            } else {
+              effAim = getEffectiveAimPos("directional");
+            }
             const emitter = isRemoteGun ? activeGunObj : char;
             const originX = isRemoteGun ? activeGunObj.position.x : char.position.x;
             const originY = isRemoteGun ? activeGunObj.position.y : char.position.y;
@@ -6591,6 +6679,7 @@ export class ModularBlockEvaluator {
             }
           } else {
             (char as any).isFiringWeapon = false;
+            (char as any)._lockedGunAimAngle = null;
             if (isFireSlotHeldRaw && isHoldingGunItem && b.fireWeapon) {
               claimSlot(b.fireWeapon, b.id, "gun.fire", false);
             } else if (isHoldingTkGunTrigger && tkObjCtrlSlot) {
@@ -7003,6 +7092,11 @@ export class ModularBlockEvaluator {
         }
       } else if (lockedLaserAimAngle !== null) {
         char.facingAngle = lockedLaserAimAngle;
+      } else if ((isAimingTrajectory || char.isChargingShove) && getLockedThrowAimAngle() !== null) {
+        char.facingAngle = getLockedThrowAimAngle()!;
+        if (isAimingTrajectory) {
+          char.lastThrowAimAngle = char.facingAngle;
+        }
       } else if (!execCtx.gamepadStates) {
         const aimDx = targetAimPos.x - char.position.x;
         const aimDy = targetAimPos.y - char.position.y;
@@ -7265,6 +7359,17 @@ export class ModularBlockEvaluator {
     }
 
     const finalAimPos = getEffectiveAimPos();
+    if (
+      !isAimingTrajectory &&
+      !char.isChargingThrow &&
+      !char.isHoldingThrowRelease &&
+      !char.isAimingWallClear &&
+      !char.isTriggerPullThrowing &&
+      !char.isPowerThrowCharging &&
+      !char.isChargingShove
+    ) {
+      (char as any)._lockedThrowAimAngle = null;
+    }
     const isRawDirectionMode = Boolean(
       execCtx.gamepadStates &&
       effectiveAimMode === "rawVector" &&

@@ -591,6 +591,7 @@ export interface ThrowControlBlock extends ControlBlockBase {
   shoveCursorPresetId?: string;
   shoveRawVectorPresetId?: string;
   rawVectorReleaseTrigger?: "throwButton" | "stickRelease"; // Controller Raw Vector mode only: release throw button (default) vs throw button stages aim & stick release launches
+  lockAimDirectionWhileAiming?: boolean; // Controller Raw Vector mode: keep last Right Stick throw aim direction once stick is pushed until throw is released/canceled (default true)
 }
 
 export interface ItemInteractionControlBlock extends ControlBlockBase {
@@ -620,6 +621,7 @@ export interface ItemInteractionControlBlock extends ControlBlockBase {
   gunAimInputModeOverride?: ControllerAimModeOverride;
   gunCursorPresetId?: string;
   gunRawVectorPresetId?: string;
+  lockGunAimDirectionWhileFiring?: boolean; // Controller Raw Vector mode: while holding Fire, aim in movement direction until Right Stick is pushed, then keep most recent Right Stick direction until Fire is released (default true)
 }
 
 export interface FacingControlBlock extends ControlBlockBase {
