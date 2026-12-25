@@ -1400,7 +1400,8 @@ body.edit-mode #game-canvas {
 }
 
 .leaderboard-table .lb-col-rank {
-  width: 24px;
+  min-width: 24px;
+  white-space: nowrap;
   text-align: center;
   font-weight: 800;
   color: #94a3b8;
@@ -1444,6 +1445,21 @@ body.edit-mode #game-canvas {
 .leaderboard-table tbody tr.lb-row-me .leaderboard-player-name {
   font-weight: 800;
   color: #f8fafc;
+}
+
+.leaderboard-table tbody tr.lb-row-divider td {
+  padding: 1px 7px;
+  text-align: center;
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  color: #64748b;
+  border-top: 1px dashed rgba(148, 163, 184, 0.28);
+  border-bottom: 1px dashed rgba(148, 163, 184, 0.18);
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.leaderboard-table tbody tr.lb-row-overflow-me.lb-row-overflow-first td {
+  border-top: 1px dashed rgba(56, 189, 248, 0.45);
 }
 
 .leaderboard-table tbody tr.lb-rank-1 .lb-col-rank {

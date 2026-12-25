@@ -1570,6 +1570,10 @@ export class Character extends GameObject {
     // Active local players stay hidden/disabled on death until they select their next character in the modal.
     const isLocalControlled = !isDummyChar && this.controllerType === "local";
     if (isLocalControlled) {
+      this.isDying = true;
+      (this as any).isAwaitingCharacterSelect = true;
+      (this as any).isAwaitingRespawn = true;
+      (this as any).awaitingServerSpawnConfirm = true;
       if (!(this as any)._isInOnlineMode && typeof window !== "undefined") {
         const killerId = this.healthModule?.lethalAttackerId ?? null;
         window.dispatchEvent(
@@ -1579,10 +1583,6 @@ export class Character extends GameObject {
         );
         this.healthModule?.clearAttackerState();
       }
-      this.isDying = true;
-      (this as any).isAwaitingCharacterSelect = true;
-      (this as any).isAwaitingRespawn = true;
-      (this as any).awaitingServerSpawnConfirm = true;
       if (this.healthModule) {
         this.healthModule.currentHpProp.set(0, this.properties);
       }
@@ -1723,6 +1723,14 @@ export class Character extends GameObject {
 
     if (this.healthModule?.onDeathRespawn) {
       this.healthModule.onDeathRespawn(this, chosenSpawn);
+    }
+
+    if (!(this as any)._isInOnlineMode && this.controllerType === "local" && typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("local-character-respawn", {
+          detail: { character: this },
+        })
+      );
     }
   }
 }

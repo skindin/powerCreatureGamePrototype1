@@ -347,9 +347,15 @@ export class OnlineHudController {
   ): void {
     if (!dom.leaderboardBody) return;
 
-    const top10 = entries.slice(0, 10);
+    const VISIBLE_LIMIT = 10;
+    const visibleTop = entries.slice(0, VISIBLE_LIMIT);
+    const visibleIds = new Set(visibleTop.map((e) => e.id));
+    const outOfBoardSelf = entries.filter((e) => !visibleIds.has(e.id) && isMeFn(e));
+
     const sig =
-      top10.map((e) => `${e.rank}:${e.id}:${e.name}:${e.color}:${e.kills}`).join("|") +
+      visibleTop.map((e) => `${e.rank}:${e.id}:${e.name}:${e.color}:${e.kills}`).join("|") +
+      "||" +
+      outOfBoardSelf.map((e) => `${e.rank}:${e.id}:${e.name}:${e.color}:${e.kills}`).join("|") +
       "|" +
       sigSuffix;
     if ((dom.leaderboardBody as any)._lastSig === sig) {
@@ -358,10 +364,13 @@ export class OnlineHudController {
     (dom.leaderboardBody as any)._lastSig = sig;
     dom.leaderboardBody.innerHTML = "";
 
-    for (const entry of top10) {
+    const appendRow = (entry: LeaderboardEntry, extraClasses: string[] = []) => {
       const tr = document.createElement("tr");
       if (isMeFn(entry)) tr.classList.add("lb-row-me");
       if (entry.rank <= 3) tr.classList.add(`lb-rank-${entry.rank}`);
+      for (const cls of extraClasses) {
+        tr.classList.add(cls);
+      }
 
       const tdRank = document.createElement("td");
       tdRank.className = "lb-col-rank";
@@ -387,7 +396,27 @@ export class OnlineHudController {
       tr.appendChild(tdRank);
       tr.appendChild(tdName);
       tr.appendChild(tdKills);
-      dom.leaderboardBody.appendChild(tr);
+      dom.leaderboardBody!.appendChild(tr);
+    };
+
+    for (const entry of visibleTop) {
+      appendRow(entry);
+    }
+
+    if (outOfBoardSelf.length > 0) {
+      if (outOfBoardSelf[0].rank > VISIBLE_LIMIT + 1) {
+        const dividerTr = document.createElement("tr");
+        dividerTr.className = "lb-row-divider";
+        const dividerTd = document.createElement("td");
+        dividerTd.colSpan = 3;
+        dividerTd.textContent = "•••";
+        dividerTr.appendChild(dividerTd);
+        dom.leaderboardBody.appendChild(dividerTr);
+      }
+      outOfBoardSelf.forEach((entry, idx) => {
+        const classes = idx === 0 ? ["lb-row-overflow-me", "lb-row-overflow-first"] : ["lb-row-overflow-me"];
+        appendRow(entry, classes);
+      });
     }
   }
 }

@@ -439,10 +439,13 @@ export class ServerGameSimulation {
     victim.healthModule?.clearAttackerState();
   }
 
-  public getLeaderboard(limit: number = 10): LeaderboardEntry[] {
+  public getLeaderboard(limit: number = 10, forClientId?: string): LeaderboardEntry[] {
     const entries: Array<Omit<LeaderboardEntry, "rank">> = [];
     for (const [key, ch] of this.characters.entries()) {
       if (isDummyEntity(ch) || key === "player-1") continue;
+      if ((ch as any).isAwaitingCharacterSelect || (ch.isDying && (ch as any).isAwaitingRespawn)) {
+        continue;
+      }
       const pNum = ch.playerNumber || 1;
       const displayName = resolvePlayerDisplayName(ch.name, pNum, this.prefabManager);
       entries.push({
@@ -458,10 +461,18 @@ export class ServerGameSimulation {
       a.playerNumber - b.playerNumber ||
       a.id.localeCompare(b.id)
     ));
-    return entries.slice(0, Math.max(0, limit)).map((entry, idx) => ({
+    const ranked: LeaderboardEntry[] = entries.map((entry, idx) => ({
       rank: idx + 1,
       ...entry,
     }));
+    const topCount = Math.max(0, limit);
+    const top = ranked.slice(0, topCount);
+    const extraSelf = forClientId
+      ? ranked
+          .slice(topCount)
+          .filter((e) => e.id === forClientId || e.id.startsWith(`${forClientId}:`))
+      : [];
+    return [...top, ...extraSelf];
   }
 
   public ensureDeathRespawnHook(char: Character): void {
@@ -1302,7 +1313,7 @@ export class ServerGameSimulation {
       this.prefabManager,
       this.getActiveBulletShotEvents(),
       this.getActiveGrappleEvents(forPlayerId),
-      this.getLeaderboard(10)
+      this.getLeaderboard(10, forPlayerId)
     );
   }
 }

@@ -971,6 +971,12 @@ async function bootstrap(): Promise<void> {
       if (!localPlayerKills.has(p.id)) {
         localPlayerKills.set(p.id, 0);
       }
+      if (
+        (p.character as any).isAwaitingCharacterSelect ||
+        (p.character.isDying && (p.character as any).isAwaitingRespawn)
+      ) {
+        continue;
+      }
       const pNum = p.playerNumber || 1;
       const displayName = resolvePlayerDisplayName(p.name || p.character.name, pNum, prefabManager);
       rawEntries.push({
@@ -1025,6 +1031,11 @@ async function bootstrap(): Promise<void> {
     if (victimEntryId) {
       localPlayerKills.set(victimEntryId, 0);
     }
+    refreshLocalLeaderboard();
+  });
+
+  window.addEventListener("local-character-respawn", () => {
+    if (activeGameMode !== "local") return;
     refreshLocalLeaderboard();
   });
 
