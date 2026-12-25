@@ -285,6 +285,7 @@ export class OnlineSessionManager {
     if (this.gameLoop) {
       this.gameLoop.lastAppliedObjectSeq = -1;
       this.gameLoop.deletedConsumableIds?.clear();
+      this.gameLoop.historyBuffer.clear();
       (this.gameLoop as any)._authoritativeGrappleEvents?.clear?.();
       (this.gameLoop as any)._currentSnapshotSeq = 0;
     }
@@ -295,14 +296,33 @@ export class OnlineSessionManager {
         (ch as any)._isInOnlineMode = true;
         (ch as any).awaitingServerSpawnConfirm = true;
         (ch as any).confirmedSpawnEpoch = 0;
+        (ch as any)._lastReconciledAckedTick = 0;
+        ch.velocity.x = 0;
+        ch.velocity.y = 0;
+        if (ch.hasVerticalVelocity) ch.verticalVelocity = 0;
+        if (ch.rollModule) {
+          ch.rollModule.angularVelocity.x = 0;
+          ch.rollModule.angularVelocity.y = 0;
+          ch.rollModule.angularVelocity.z = 0;
+        }
         if (ch.healthModule && !(ch as any).isServerEntity) {
           ch.healthModule.isServerAuthoritativeOnly = true;
         }
       }
       if (this.gameLoop.playerManager.baseCharacter) {
-        (this.gameLoop.playerManager.baseCharacter as any)._isInOnlineMode = true;
-        (this.gameLoop.playerManager.baseCharacter as any).awaitingServerSpawnConfirm = true;
-        (this.gameLoop.playerManager.baseCharacter as any).confirmedSpawnEpoch = 0;
+        const base = this.gameLoop.playerManager.baseCharacter;
+        (base as any)._isInOnlineMode = true;
+        (base as any).awaitingServerSpawnConfirm = true;
+        (base as any).confirmedSpawnEpoch = 0;
+        (base as any)._lastReconciledAckedTick = 0;
+        base.velocity.x = 0;
+        base.velocity.y = 0;
+        if (base.hasVerticalVelocity) base.verticalVelocity = 0;
+        if (base.rollModule) {
+          base.rollModule.angularVelocity.x = 0;
+          base.rollModule.angularVelocity.y = 0;
+          base.rollModule.angularVelocity.z = 0;
+        }
       }
       for (const p of this.gameLoop.playerManager.players.values()) {
         const ch = p.character as any;
@@ -753,6 +773,10 @@ export class OnlineSessionManager {
         this.processedGrappleEventIds.clear();
         this.latestGrappleSeqByGrappler.clear();
         BulletManager.getInstance().clear();
+        this.gameLoop.historyBuffer.clear();
+        for (const ch of this.gameLoop.allCharacters) {
+          (ch as any)._lastReconciledAckedTick = 0;
+        }
         this.gameLoop.lastAppliedObjectSeq = -1;
         this.gameLoop.deletedConsumableIds?.clear();
         (this.gameLoop as any)._currentSnapshotSeq = 0;
@@ -1293,6 +1317,12 @@ export class OnlineSessionManager {
         if (targetChar.hasVerticalVelocity) {
           targetChar.verticalVelocity = 0;
         }
+        if (targetChar.rollModule) {
+          targetChar.rollModule.angularVelocity.x = 0;
+          targetChar.rollModule.angularVelocity.y = 0;
+          targetChar.rollModule.angularVelocity.z = 0;
+        }
+        (targetChar as any)._lastReconciledAckedTick = 0;
         targetChar.isActivelyWalking = false;
         targetChar.isSprinting = false;
         (targetChar as any).confirmedSpawnEpoch = info.spawnEpoch ?? 1;
@@ -1307,6 +1337,12 @@ export class OnlineSessionManager {
           this.gameLoop.primaryCharacter.position.z = info.spawnPos.z ?? 0;
           this.gameLoop.primaryCharacter.velocity.x = 0;
           this.gameLoop.primaryCharacter.velocity.y = 0;
+          if (this.gameLoop.primaryCharacter.rollModule) {
+            this.gameLoop.primaryCharacter.rollModule.angularVelocity.x = 0;
+            this.gameLoop.primaryCharacter.rollModule.angularVelocity.y = 0;
+            this.gameLoop.primaryCharacter.rollModule.angularVelocity.z = 0;
+          }
+          (this.gameLoop.primaryCharacter as any)._lastReconciledAckedTick = 0;
           (this.gameLoop.primaryCharacter as any).confirmedSpawnEpoch = info.spawnEpoch ?? 1;
           (this.gameLoop.primaryCharacter as any).awaitingServerSpawnConfirm = false;
         }
@@ -1356,6 +1392,12 @@ export class OnlineSessionManager {
     if (targetChar.hasVerticalVelocity) {
       targetChar.verticalVelocity = 0;
     }
+    if (targetChar.rollModule) {
+      targetChar.rollModule.angularVelocity.x = 0;
+      targetChar.rollModule.angularVelocity.y = 0;
+      targetChar.rollModule.angularVelocity.z = 0;
+    }
+    (targetChar as any)._lastReconciledAckedTick = 0;
     targetChar.isClimbing = false;
     targetChar.standingWall = null;
     targetChar.isInFlight = false;
@@ -1376,6 +1418,12 @@ export class OnlineSessionManager {
       prim.position.z = info.spawnPos.z ?? 0;
       prim.velocity.x = 0;
       prim.velocity.y = 0;
+      if (prim.rollModule) {
+        prim.rollModule.angularVelocity.x = 0;
+        prim.rollModule.angularVelocity.y = 0;
+        prim.rollModule.angularVelocity.z = 0;
+      }
+      (prim as any)._lastReconciledAckedTick = 0;
       prim.isDying = false;
       (prim as any).isAwaitingRespawn = false;
       (prim as any).awaitingServerSpawnConfirm = false;

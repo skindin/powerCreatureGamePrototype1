@@ -810,9 +810,15 @@ async function bootstrap(): Promise<void> {
       ch.velocity.x = 0;
       ch.velocity.y = 0;
       ch.verticalVelocity = 0;
+      if (ch.rollModule) {
+        ch.rollModule.angularVelocity.x = 0;
+        ch.rollModule.angularVelocity.y = 0;
+        ch.rollModule.angularVelocity.z = 0;
+      }
       ch.isClimbing = false;
       (ch as any).standingWall = null;
       ch.supportingSurfaceHeight = 0;
+      (ch as any)._lastReconciledAckedTick = 0;
       ch.resetTransientControlState();
     }
     BulletManager.getInstance().clear();
@@ -865,10 +871,39 @@ async function bootstrap(): Promise<void> {
         ch.position.x = loc.x;
         ch.position.y = loc.y;
         ch.position.z = loc.z ?? 0;
+        ch.supportingSurfaceHeight = loc.z ?? 0;
+        ch.velocity.x = 0;
+        ch.velocity.y = 0;
+        if (ch.hasVerticalVelocity) ch.verticalVelocity = 0;
+        if (ch.rollModule) {
+          ch.rollModule.angularVelocity.x = 0;
+          ch.rollModule.angularVelocity.y = 0;
+          ch.rollModule.angularVelocity.z = 0;
+        }
+        (ch as any)._lastReconciledAckedTick = 0;
         if (typeof loc.spawnEpoch === "number") {
           (ch as any).confirmedSpawnEpoch = loc.spawnEpoch;
         }
         (ch as any).awaitingServerSpawnConfirm = false;
+      }
+    } else if (options?.isOnlineAuthoritative) {
+      // Never overwrite server-authoritative spawn positions with local spawns[0] on online join!
+      for (const p of gameLoop.playerManager.players.values()) {
+        const reg = onlineClient.localPlayers.get(p.id);
+        if (!reg?.spawnPos) continue;
+        p.character.position.x = reg.spawnPos.x;
+        p.character.position.y = reg.spawnPos.y;
+        p.character.position.z = reg.spawnPos.z ?? 0;
+        p.character.supportingSurfaceHeight = reg.spawnPos.z ?? 0;
+        p.character.velocity.x = 0;
+        p.character.velocity.y = 0;
+        if (p.character.hasVerticalVelocity) p.character.verticalVelocity = 0;
+        if (p.character.rollModule) {
+          p.character.rollModule.angularVelocity.x = 0;
+          p.character.rollModule.angularVelocity.y = 0;
+          p.character.rollModule.angularVelocity.z = 0;
+        }
+        (p.character as any)._lastReconciledAckedTick = 0;
       }
     } else {
       let spawnIdx = 0;
@@ -887,6 +922,7 @@ async function bootstrap(): Promise<void> {
       }
     }
 
+    gameLoop.historyBuffer.clear();
     arena.syncEntitiesWithWalls([...gameLoop.allCharacters, ...objects]);
     arena.entities = [...gameLoop.allCharacters, ...objects];
     devPanel.updateSelectorOptions();
@@ -2482,7 +2518,7 @@ async function bootstrap(): Promise<void> {
     }
     try {
       localStorage.setItem("pcg_view_settings_world_sig", JSON.stringify(vs));
-    } catch {}
+    } catch { }
   });
 
   // Save View Settings into worldConfig.json so they can be pushed via DevPanel "Push Data"
@@ -2508,7 +2544,7 @@ async function bootstrap(): Promise<void> {
     if (result.ok) {
       try {
         localStorage.setItem("pcg_view_settings_world_sig", JSON.stringify(payload));
-      } catch {}
+      } catch { }
       if (viewSettingsSaveStatus) {
         viewSettingsSaveStatus.textContent = "✅ Saved! Ready to Push Data";
         viewSettingsSaveStatus.style.color = "#4ade80";

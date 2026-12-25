@@ -223,6 +223,11 @@ export class ServerWorldInitializer {
       dummy.velocity.x = 0;
       dummy.velocity.y = 0;
       dummy.verticalVelocity = 0;
+      if (dummy.rollModule) {
+        dummy.rollModule.angularVelocity.x = 0;
+        dummy.rollModule.angularVelocity.y = 0;
+        dummy.rollModule.angularVelocity.z = 0;
+      }
       dummy.isClimbing = false;
       (dummy as any).standingWall = null;
       dummy.supportingSurfaceHeight = 0;
@@ -242,6 +247,11 @@ export class ServerWorldInitializer {
         char.velocity.x = 0;
         char.velocity.y = 0;
         char.verticalVelocity = 0;
+        if (char.rollModule) {
+          char.rollModule.angularVelocity.x = 0;
+          char.rollModule.angularVelocity.y = 0;
+          char.rollModule.angularVelocity.z = 0;
+        }
         char.isClimbing = false;
         (char as any).standingWall = null;
         char.supportingSurfaceHeight = 0;
