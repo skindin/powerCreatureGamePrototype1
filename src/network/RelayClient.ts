@@ -158,6 +158,7 @@ export interface DeathRespawnEvent {
   respawnY: number;
   respawnZ: number;
   maxHp: number;
+  spawnEpoch?: number;
 }
 
 export interface GrappleStateEvent {

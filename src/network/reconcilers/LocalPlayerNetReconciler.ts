@@ -69,7 +69,19 @@ export class LocalPlayerNetReconciler {
       }
 
       if (targetChar) {
-        const justChoseRespawn = performance.now() - ((targetChar as any)._respawnChosenAtMs ?? 0) < 600;
+        const localEpoch = (targetChar as any).confirmedSpawnEpoch ?? 0;
+        if (
+          !targetChar.isDummy &&
+          ev.spawnEpoch !== undefined &&
+          localEpoch > 0 &&
+          ev.spawnEpoch < localEpoch
+        ) {
+          client.acknowledgeDeathRespawn(ev.eventId);
+          continue;
+        }
+        const justChoseRespawn =
+          ev.spawnEpoch === undefined &&
+          performance.now() - ((targetChar as any)._respawnChosenAtMs ?? 0) < 600;
         if (justChoseRespawn) {
           client.acknowledgeDeathRespawn(ev.eventId);
           continue;
@@ -100,10 +112,12 @@ export class LocalPlayerNetReconciler {
         console.log(`💀 [OnlineSession] Processing authoritative death for ${targetChar.id || targetChar.name} (awaiting selection -> (${ev.respawnX}, ${ev.respawnY}, ${ev.respawnZ}))`);
         const savedColor = targetChar.playerColor || targetChar.color;
         if (!targetChar.isDummy) {
+          const matchedPlayer = Array.from(gameLoop.players.values()).find((p) => p.character === targetChar);
           const resolvedLocalPid =
-            targetChar.playerId === "keyboard" || !targetChar.playerId?.includes(":")
-              ? "keyboard"
-              : targetChar.playerId.split(":")[1];
+            matchedPlayer?.id ||
+            (targetChar.playerId?.includes(":")
+              ? targetChar.playerId.split(":")[1]
+              : (targetChar.playerId || "keyboard"));
           (targetChar as any).isAwaitingRespawn = true;
           (targetChar as any).awaitingServerSpawnConfirm = true;
           client.markAwaitingSpawnConfirm(resolvedLocalPid);
@@ -160,9 +174,15 @@ export class LocalPlayerNetReconciler {
     const canFallbackToBase = localPlayerId === "keyboard" && (gameLoop.players.size === 0 || base.serverCharId === c.id);
     const localChar = p?.character || (canFallbackToBase ? base : null);
     if (!localChar) return;
-    const justChoseRespawn = performance.now() - ((localChar as any)._respawnChosenAtMs ?? 0) < 600;
+    const localEpoch = (localChar as any).confirmedSpawnEpoch ?? 0;
+    if (c.spawnEpoch !== undefined && localEpoch > 0 && c.spawnEpoch < localEpoch) {
+      return;
+    }
+    const justChoseRespawn =
+      c.spawnEpoch === undefined &&
+      performance.now() - ((localChar as any)._respawnChosenAtMs ?? 0) < 600;
     if (c.isDying) {
-      if (justChoseRespawn) {
+      if (justChoseRespawn || (localChar as any).awaitingServerSpawnConfirm) {
         return;
       }
       if (!localChar.isDummy) {
@@ -174,14 +194,10 @@ export class LocalPlayerNetReconciler {
         localChar.dieAndRespawn(gameLoop.arena);
       }
       return;
-    } else if (c.isDying === false && justChoseRespawn) {
+    } else if (c.isDying === false && (c.spawnEpoch === undefined || c.spawnEpoch >= localEpoch)) {
       (localChar as any)._respawnChosenAtMs = 0;
     }
     if (localChar.isDying || (localChar as any).awaitingServerSpawnConfirm) return;
-    const localEpoch = (localChar as any).confirmedSpawnEpoch ?? 0;
-    if (c.spawnEpoch !== undefined && localEpoch > 0 && c.spawnEpoch < localEpoch) {
-      return;
-    }
 
     // Sync carrier hold / release if another player picked up or threw this local character
     if (c.isHeld && c.heldBy) {

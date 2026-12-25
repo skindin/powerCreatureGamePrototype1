@@ -496,6 +496,7 @@ export class ServerGameSimulation {
           respawnY: respawnPos.y,
           respawnZ: respawnPos.z,
           maxHp: entity.healthModule ? entity.healthModule.getMaxHp(entity.properties) : 100,
+          spawnEpoch: (dyingChar as any).spawnEpoch ?? 0,
         };
         this.pendingDeathRespawnEvents.set(eventId, {
           event,

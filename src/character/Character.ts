@@ -1632,6 +1632,7 @@ export class Character extends GameObject {
                 (this as any).isAwaitingCharacterSelect = false;
                 (this as any).isAwaitingRespawn = true;
                 (this as any).awaitingServerSpawnConfirm = true;
+                (this as any)._respawnChosenAtMs = performance.now();
                 this.velocity.x = 0;
                 this.velocity.y = 0;
                 if (this.hasVerticalVelocity) this.verticalVelocity = 0;
@@ -1660,6 +1661,7 @@ export class Character extends GameObject {
             (this as any).isAwaitingCharacterSelect = false;
             (this as any).isAwaitingRespawn = true;
             (this as any).awaitingServerSpawnConfirm = true;
+            (this as any)._respawnChosenAtMs = performance.now();
             this.onRespawnPrefabSelected?.(this.prefabId || "prefab_player");
           } else {
             this.isDying = false;

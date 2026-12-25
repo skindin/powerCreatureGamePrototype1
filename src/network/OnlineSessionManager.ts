@@ -1382,6 +1382,7 @@ export class OnlineSessionManager {
     const targetChar = p?.character || (info.localPlayerId === "keyboard" ? this.gameLoop.playerManager.baseCharacter : null);
     if (!targetChar) return;
 
+    this.clearCoalescedSnapshot();
     this.wireCharacterOnlineHooks(targetChar, info.localPlayerId);
     targetChar.serverCharId = info.serverCharId;
     targetChar.playerNumber = info.playerNumber;
@@ -1414,9 +1415,16 @@ export class OnlineSessionManager {
     (targetChar as any).isAwaitingRespawn = false;
     (targetChar as any).awaitingServerSpawnConfirm = false;
     (targetChar as any).confirmedSpawnEpoch = info.spawnEpoch;
-    (targetChar as any)._respawnChosenAtMs = 0;
+    (targetChar as any)._respawnChosenAtMs = performance.now();
     targetChar.hasDiedAwaitingNewPickup = true;
     targetChar.resetDynamicValues();
+    targetChar.healthModule?.clearAttackerState();
+    (targetChar as any)._lastServerHpSnapMs = performance.now();
+    this.gameLoop.renderer.cameraSmoothedPositions.delete(targetChar.playerId || "single-cam");
+    this.gameLoop.renderer.cameraSmoothedPositions.delete("single-cam");
+    if (info.localPlayerId) {
+      this.gameLoop.renderer.cameraSmoothedPositions.delete(info.localPlayerId);
+    }
 
     if (info.localPlayerId === "keyboard" && this.gameLoop.primaryCharacter && this.gameLoop.primaryCharacter !== targetChar) {
       const prim = this.gameLoop.primaryCharacter;
