@@ -165,6 +165,8 @@ export class Arena {
 
   public tileGrid: number[][];
   public walls: Wall[] = [];
+  private wallByTile: (Wall | null)[][] = [];
+  private wallsById: Map<string, Wall> = new Map();
   public currentPresetId = "standard";
 
   /** All active game objects and characters in the arena */
@@ -193,22 +195,116 @@ export class Arena {
   }
 
   /**
-   * Reconstructs the physical wall array from the tile grid using standard wall height
+   * Reconstructs the physical wall array from the tile grid using greedy 2D rectangle merging
+   * and builds O(1) tile-grid & ID spatial lookups.
    */
   public rebuildWalls(): void {
     this.walls = [];
-    for (let r = 0; r < this.rows; r++) {
-      for (let c = 0; c < this.cols; c++) {
-        if (this.tileGrid[r][c] === 1) {
-          this.walls.push({
-            id: `wall-${c}-${r}`,
-            x: c * this.tileSize,
-            y: r * this.tileSize,
-            width: this.tileSize,
-            height: this.tileSize,
-            wallHeight: this.wallHeight, // All walls have this standard height
-          });
+    this.wallsById.clear();
+    const rows = this.rows;
+    const cols = this.cols;
+    const ts = this.tileSize;
+    this.wallByTile = Array.from({ length: rows }, () =>
+      Array.from({ length: cols }, () => null)
+    );
+    const visited = new Uint8Array(rows * cols);
+
+    for (let r = 0; r < rows; r++) {
+      const row = this.tileGrid[r];
+      if (!row) continue;
+      for (let c = 0; c < cols; c++) {
+        if (row[c] !== 1 || visited[r * cols + c]) continue;
+
+        // Extend rightward while unvisited wall tiles exist
+        let endC = c;
+        while (endC + 1 < cols && row[endC + 1] === 1 && !visited[r * cols + endC + 1]) {
+          endC++;
         }
+
+        // Extend downward while the entire span [c..endC] is unvisited wall tiles
+        let endR = r;
+        outer: while (endR + 1 < rows) {
+          const nextRow = this.tileGrid[endR + 1];
+          if (!nextRow) break;
+          for (let cc = c; cc <= endC; cc++) {
+            if (nextRow[cc] !== 1 || visited[(endR + 1) * cols + cc]) {
+              break outer;
+            }
+          }
+          endR++;
+        }
+
+        const wall: Wall = {
+          id: `wall-${c}-${r}`,
+          x: c * ts,
+          y: r * ts,
+          width: (endC - c + 1) * ts,
+          height: (endR - r + 1) * ts,
+          wallHeight: this.wallHeight,
+        };
+        this.walls.push(wall);
+        this.wallsById.set(wall.id, wall);
+
+        for (let rr = r; rr <= endR; rr++) {
+          const tileRow = this.wallByTile[rr];
+          const baseIdx = rr * cols;
+          for (let cc = c; cc <= endC; cc++) {
+            visited[baseIdx + cc] = 1;
+            tileRow[cc] = wall;
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * O(1) lookup of a wall by its ID.
+   */
+  public getWallById(id: string): Wall | undefined {
+    return this.wallsById.get(id);
+  }
+
+  /**
+   * Iterates unique merged walls overlapping the given world-space AABB.
+   * Stops early when `fn(wall)` returns `true`.
+   */
+  public forEachWallInBounds(
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+    fn: (wall: Wall) => boolean | void
+  ): void {
+    const ts = this.tileSize || 1;
+    if (this.wallByTile.length !== this.rows || this.rows === 0 || this.cols === 0) {
+      for (const wall of this.walls) {
+        if (wall.x + wall.width < minX || wall.x > maxX || wall.y + wall.height < minY || wall.y > maxY) continue;
+        if (fn(wall) === true) return;
+      }
+      return;
+    }
+
+    const minC = Math.max(0, Math.floor(minX / ts));
+    const maxC = Math.min(this.cols - 1, Math.floor(maxX / ts));
+    const minR = Math.max(0, Math.floor(minY / ts));
+    const maxR = Math.min(this.rows - 1, Math.floor(maxY / ts));
+
+    let lastWall: Wall | null = null;
+    let seen: Set<Wall> | null = null;
+    for (let r = minR; r <= maxR; r++) {
+      const tileRow = this.wallByTile[r];
+      if (!tileRow) continue;
+      for (let c = minC; c <= maxC; c++) {
+        const w = tileRow[c];
+        if (!w || w === lastWall) continue;
+        if (seen) {
+          if (seen.has(w)) continue;
+          seen.add(w);
+        } else if (lastWall !== null) {
+          seen = new Set<Wall>([lastWall, w]);
+        }
+        lastWall = w;
+        if (fn(w) === true) return;
       }
     }
   }
@@ -317,20 +413,24 @@ export class Arena {
   }
 
   /**
-   * Checks if a point (x, y) is located within the footprint of a wall
+   * Checks if a point (x, y) is located within the footprint of a wall (O(1) tile lookup).
    */
   public getWallAt(x: number, y: number): Wall | null {
-    for (const wall of this.walls) {
+    const eps = 1e-6;
+    let found: Wall | null = null;
+    this.forEachWallInBounds(x - eps, y - eps, x + eps, y + eps, (wall) => {
       if (
         x >= wall.x &&
         x <= wall.x + wall.width &&
         y >= wall.y &&
         y <= wall.y + wall.height
       ) {
-        return wall;
+        found = wall;
+        return true;
       }
-    }
-    return null;
+      return false;
+    });
+    return found;
   }
 
   /**
@@ -345,19 +445,23 @@ export class Arena {
   }
 
   /**
-   * Finds the wall supporting an entity at (x, y) with given collider radius.
+   * Finds the wall supporting an entity at (x, y) with given collider radius (O(1) tile lookup).
    * If the collider overlaps any wall, that wall supports the entity.
    */
   public getSupportingWall(x: number, y: number, radius = 0): Wall | null {
     if (radius <= 0) {
       return this.getWallAt(x, y);
     }
-    for (const wall of this.walls) {
+    const pad = radius + 1e-4;
+    let found: Wall | null = null;
+    this.forEachWallInBounds(x - pad, y - pad, x + pad, y + pad, (wall) => {
       if (this.testWallOverlap(x, y, radius, wall)) {
-        return wall;
+        found = wall;
+        return true;
       }
-    }
-    return null;
+      return false;
+    });
+    return found;
   }
 
   /**
