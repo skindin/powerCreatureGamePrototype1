@@ -333,7 +333,8 @@ function buildTrenchesMap(): GameMapDefinition {
  * 3. THE CORNUCOPIA — HUNGER GAMES (100 × 100)
  * - Open central clearing with 16 isolated 1×1 wall pillars in a circle (r = 16.5)
  * - Player spawns STRICTLY on top of those 16 1×1 pillars (z = 1.0)
- * - ALL loot (apples, super apple, guns, stones) spawns strictly in the middle (r <= 7.5, z = 0)
+ * - Center Cornucopia (r <= 7.5, z = 0) stays packed with apples, guns, and stones
+ * - Additional apples, guns, and stones are scattered across the outer wilderness & corner forts (z = 0)
  * - Rich outer wilderness of ruined wall arcs & corner cover forts
  * ========================================================================== */
 function computeCornucopiaPillars(): Array<[number, number]> {
@@ -422,6 +423,7 @@ function generateHungerGamesGrid(): number[][] {
 function buildHungerGamesMap(): GameMapDefinition {
   const cx = 50;
   const cy = 50;
+  const grid = generateHungerGamesGrid();
 
   const playerSpawns: MapSpawnPoint[] = CORNUCOPIA_PILLARS.map(([c, r]) => ({
     x: c + 0.5,
@@ -429,13 +431,41 @@ function buildHungerGamesMap(): GameMapDefinition {
     z: 1.0,
   }));
 
-  // Loot spawns strictly inside the middle circle (radius <= 7.5 around 50,50, ground z = 0)
+  const isClearGround = (pt: MapSpawnPoint): boolean =>
+    isAreaUniform(grid, Math.floor(pt.x), Math.floor(pt.y), 1, 0);
+
+  // Core Cornucopia loot spawns inside the middle circle (radius <= 7.5 around 50,50, ground z = 0)
   const appleSpawns: MapSpawnPoint[] = [];
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * Math.PI * 2;
     const rad = i % 2 === 0 ? 5.6 : 3.2;
     appleSpawns.push({ x: cx + Math.cos(a) * rad, y: cy + Math.sin(a) * rad, z: 0 });
   }
+
+  // Scattered outer wilderness & corner watch-fort apple spawns (validated 3×3 open floor)
+  const outerAppleCandidates: MapSpawnPoint[] = [
+    // 4 corner watch-fort courtyards
+    { x: 9.5, y: 9.5, z: 0 },
+    { x: 90.5, y: 9.5, z: 0 },
+    { x: 9.5, y: 90.5, z: 0 },
+    { x: 90.5, y: 90.5, z: 0 },
+    // 8 mid-wilderness clearing ring points (r = 35)
+    ...Array.from({ length: 8 }, (_, i) => {
+      const a = (i / 8) * Math.PI * 2;
+      return { x: cx + Math.cos(a) * 35, y: cy + Math.sin(a) * 35, z: 0 };
+    }),
+    // 4 far cardinal wilderness clearings
+    { x: 50, y: 5.5, z: 0 },
+    { x: 94.5, y: 50, z: 0 },
+    { x: 50, y: 94.5, z: 0 },
+    { x: 5.5, y: 50, z: 0 },
+    // 4 outer flank clearings between forts and cardinal edges
+    { x: 26, y: 8.5, z: 0 },
+    { x: 74, y: 8.5, z: 0 },
+    { x: 74, y: 91.5, z: 0 },
+    { x: 26, y: 91.5, z: 0 },
+  ];
+  appleSpawns.push(...outerAppleCandidates.filter(isClearGround));
 
   const gunSpawns: MapSpawnPoint[] = [];
   for (let i = 0; i < 8; i++) {
@@ -444,13 +474,40 @@ function buildHungerGamesMap(): GameMapDefinition {
     gunSpawns.push({ x: cx + Math.cos(a) * rad, y: cy + Math.sin(a) * rad, z: 0 });
   }
 
+  // Scattered outer wilderness & corner watch-fort gun spawns (validated 3×3 open floor)
+  const outerGunCandidates: MapSpawnPoint[] = [
+    // 4 corner watch-fort courtyards (offset from apple points)
+    { x: 10.5, y: 10.5, z: 0 },
+    { x: 89.5, y: 10.5, z: 0 },
+    { x: 10.5, y: 89.5, z: 0 },
+    { x: 89.5, y: 89.5, z: 0 },
+    // 4 cardinal mid-wilderness clearings (r = 35)
+    { x: 50, y: 15, z: 0 },
+    { x: 85, y: 50, z: 0 },
+    { x: 50, y: 85, z: 0 },
+    { x: 15, y: 50, z: 0 },
+  ];
+  gunSpawns.push(...outerGunCandidates.filter(isClearGround));
+
+  const outerStoneCandidates: MapSpawnPoint[] = [
+    { x: 9.5, y: 10.5, z: 0 },
+    { x: 90.5, y: 10.5, z: 0 },
+    { x: 9.5, y: 89.5, z: 0 },
+    { x: 90.5, y: 89.5, z: 0 },
+    ...Array.from({ length: 4 }, (_, i) => {
+      const a = (i * Math.PI) / 2 + Math.PI / 4;
+      return { x: cx + Math.cos(a) * 35, y: cy + Math.sin(a) * 35, z: 0 };
+    }),
+  ];
+  const validOuterStones = outerStoneCandidates.filter(isClearGround);
+
   return {
     id: "hunger_games",
     name: "🏹 The Cornucopia",
     shortTitle: "The Cornucopia",
     icon: "🏹",
     badge: "Hunger Games",
-    description: "100×100 arena. Players spawn on 16 isolated 1×1 pillars in a circle while all loot sits in the middle.",
+    description: "100×100 arena. Players spawn on 16 isolated 1×1 pillars around a packed central Cornucopia, with extra loot scattered across the outer wilderness and corner forts.",
     accent: "#f43f5e",
     width: 100,
     height: 100,
@@ -461,9 +518,9 @@ function buildHungerGamesMap(): GameMapDefinition {
     dummySpawn: { x: 50, y: 42, z: 0 },
     appleSpawns,
     gunSpawns,
-    maxApples: 12,
-    maxBlasters: 4,
-    maxPistols: 3,
+    maxApples: 20,
+    maxBlasters: 6,
+    maxPistols: 5,
     createInitialObjects: () => {
       const objs: GameObject[] = [];
       // 3 automatic Rapid Blasters + 3 Tactical Pistols ringed tight around the center Cornucopia
@@ -494,6 +551,21 @@ function buildHungerGamesMap(): GameMapDefinition {
           )
         );
       }
+      // Scattered wilderness throwing stones in corner forts & diagonal clearings
+      validOuterStones.forEach((pt, idx) => {
+        objs.push(
+          makeStone(
+            `hg-wild-stone-${idx + 1}`,
+            idx % 2 === 0 ? "Heavy Wilderness Stone" : "Wilderness Stone",
+            pt.x,
+            pt.y,
+            0,
+            idx % 2 === 0 ? 1.25 : 0.78,
+            idx % 2 === 0 ? 0.28 : 0.20,
+            idx % 2 === 0 ? "#57534e" : "#a8a29e"
+          )
+        );
+      });
       return objs;
     },
   };
@@ -912,12 +984,12 @@ export function renderMapPreviewSvg(mapDef: GameMapDefinition): string {
   }
 
   const lootDots = [
-    ...mapDef.appleSpawns.slice(0, 12).map((pt) => {
+    ...mapDef.appleSpawns.map((pt) => {
       const px = ((pt.x / mapDef.width) * 100).toFixed(1);
       const py = ((pt.y / mapDef.height) * 100).toFixed(1);
       return `<circle cx="${px}" cy="${py}" r="1.7" fill="#fbbf24"/>`;
     }),
-    ...mapDef.gunSpawns.slice(0, 4).map((pt) => {
+    ...mapDef.gunSpawns.map((pt) => {
       const px = ((pt.x / mapDef.width) * 100).toFixed(1);
       const py = ((pt.y / mapDef.height) * 100).toFixed(1);
       return `<circle cx="${px}" cy="${py}" r="2.2" fill="#38bdf8"/>`;
