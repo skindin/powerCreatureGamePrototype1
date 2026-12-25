@@ -1,6 +1,6 @@
 {
-  "version": 308,
-  "lastSaved": "2026-12-25T08:15:45.380Z",
+  "version": 309,
+  "lastSaved": "2026-12-25T09:06:12.514Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -3249,7 +3249,17 @@
             "mode": "fromMovement"
           }
         ],
-        "hasCursorBlockMigrated": true
+        "hasCursorBlockMigrated": true,
+        "stickLerp": {
+          "leftStick": {
+            "enabled": true,
+            "speed": 22
+          },
+          "rightStick": {
+            "enabled": true,
+            "speed": 22
+          }
+        }
       },
       "touch": {
         "widgets": [
@@ -6860,7 +6870,17 @@
                 "mode": "fromMovement"
               }
             ],
-            "hasCursorBlockMigrated": true
+            "hasCursorBlockMigrated": true,
+            "stickLerp": {
+              "leftStick": {
+                "enabled": true,
+                "speed": 22
+              },
+              "rightStick": {
+                "enabled": true,
+                "speed": 22
+              }
+            }
           },
           "touch": {
             "widgets": [
@@ -9632,7 +9652,17 @@
               "mode": "fromMovement"
             }
           ],
-          "hasCursorBlockMigrated": true
+          "hasCursorBlockMigrated": true,
+          "stickLerp": {
+            "leftStick": {
+              "enabled": true,
+              "speed": 22
+            },
+            "rightStick": {
+              "enabled": true,
+              "speed": 22
+            }
+          }
         },
         "touch": {
           "widgets": [
