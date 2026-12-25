@@ -1108,10 +1108,43 @@ export interface KeyboardMouseConfig {
   rules: ControlRule[];
 }
 
+export interface StickLerpConfig {
+  enabled?: boolean;
+  speed?: number; // Proportional (exponential) lerp speed in 1/s (default 22)
+}
+
+export interface GamepadStickLerpSettings {
+  leftStick?: StickLerpConfig;
+  rightStick?: StickLerpConfig;
+}
+
+/**
+ * Advances a 2D analog stick vector toward rawTarget using frame-rate-independent
+ * proportional (exponential) lerp. Steps scale with distance to target, absorbing
+ * brief mechanical snapback rebounds without introducing sluggish reversal lag.
+ */
+export function stepProportionalStickLerp(
+  current: Vector2D,
+  rawTarget: Vector2D,
+  speed: number,
+  dt: number = 1 / 60
+): Vector2D {
+  const safeSpeed = Number.isFinite(speed) ? Math.max(0.5, Math.min(200, speed)) : 22;
+  const safeDt = Number.isFinite(dt) ? Math.max(0, dt) : 1 / 60;
+  const alpha = 1 - Math.exp(-safeSpeed * safeDt);
+  const nx = current.x + (rawTarget.x - current.x) * alpha;
+  const ny = current.y + (rawTarget.y - current.y) * alpha;
+  if (Math.hypot(rawTarget.x, rawTarget.y) <= 0.001 && Math.hypot(nx, ny) < 0.04) {
+    return { x: 0, y: 0 };
+  }
+  return { x: nx, y: ny };
+}
+
 export interface GamepadConfig {
   tags?: InputTagBinding[];
   blocks?: ControlBlock[];
   hasCursorBlockMigrated?: boolean;
+  stickLerp?: GamepadStickLerpSettings;
   leftStick: {
     primaryMode: "directLocomotion" | "cursorSteer";
     dynamicOverride?: {

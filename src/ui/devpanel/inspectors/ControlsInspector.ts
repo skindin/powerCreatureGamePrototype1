@@ -4539,6 +4539,44 @@ export class ControlsInspector {
           </div>
         </div>
 
+        ${isGamepad ? (() => {
+        const lerpCfg = schema.gamepad?.stickLerp;
+        const leftLerp = lerpCfg?.leftStick;
+        const rightLerp = lerpCfg?.rightStick;
+        const renderStickPanel = (stickKey: "leftStick" | "rightStick", label: string, cfg?: { enabled?: boolean; speed?: number }) => {
+          const enabled = cfg?.enabled === true;
+          const speed = Number.isFinite(cfg?.speed) ? Math.max(1, Math.min(100, Number(cfg?.speed))) : 22;
+          return `
+            <div style="flex: 1 1 220px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 5px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.73rem; font-weight: 700; color: #e2e8f0; cursor: pointer;">
+                  <input type="checkbox" class="gp-stick-lerp-enabled" data-stick="${stickKey}" ${enabled ? "checked" : ""} style="cursor: pointer;" />
+                  <span>${label}</span>
+                </label>
+                <span style="font-size: 0.65rem; font-weight: 700; color: ${enabled ? "#38bdf8" : "#64748b"};">${enabled ? "ON" : "OFF"}</span>
+              </div>
+              <label style="display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.7rem; color: ${enabled ? "#cbd5e1" : "#64748b"};">
+                <span>Lerp Speed (1/s)</span>
+                <input type="number" class="dev-input gp-stick-lerp-speed" data-stick="${stickKey}" min="1" max="100" step="1" value="${speed}" ${enabled ? "" : "disabled"} style="width: 72px; font-size: 0.71rem; padding: 2px 6px; text-align: right;" />
+              </label>
+            </div>
+          `;
+        };
+        return `
+        <!-- Controller-wide Stick Smoothing (Proportional Lerp) -->
+        <div id="gamepad-stick-lerp-section" style="background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 6px; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px;">
+          <div style="display: flex; flex-direction: column; gap: 2px;">
+            <div style="font-size: 0.75rem; font-weight: 700; color: #38bdf8;">🎛️ Stick Smoothing (Proportional Lerp)</div>
+            <div style="font-size: 0.69rem; color: #94a3b8;">Moves each stick faster the farther it is from the target — absorbs brief snapback rebounds on quick release without feeling sluggish on full reversals. Applies to all controller modules.</div>
+          </div>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+            ${renderStickPanel("leftStick", "Left Stick", leftLerp)}
+            ${renderStickPanel("rightStick", "Right Stick", rightLerp)}
+          </div>
+        </div>
+        `;
+      })() : ""}
+
         <!-- Blocks Container -->
         <div id="control-blocks-container" style="display: flex; flex-direction: column; gap: 10px;">
           ${(() => {
@@ -5382,6 +5420,58 @@ export class ControlsInspector {
           this.renderActiveView();
         }
       };
+
+      // Controller-wide Stick Smoothing (Proportional Lerp) bindings
+      if (isGamepad) {
+        const ensureStickLerp = (stickKey: "leftStick" | "rightStick") => {
+          if (!schema.gamepad) return null;
+          if (!schema.gamepad.stickLerp) {
+            schema.gamepad.stickLerp = {};
+          }
+          if (!schema.gamepad.stickLerp[stickKey]) {
+            schema.gamepad.stickLerp[stickKey] = { enabled: false, speed: 22 };
+          }
+          return schema.gamepad.stickLerp[stickKey]!;
+        };
+
+        root.querySelectorAll(".gp-stick-lerp-enabled").forEach((el) => {
+          const cb = el as HTMLInputElement;
+          cb.addEventListener("change", () => {
+            const stickKey = cb.dataset.stick as "leftStick" | "rightStick";
+            if (stickKey !== "leftStick" && stickKey !== "rightStick") return;
+            const cfg = ensureStickLerp(stickKey);
+            if (!cfg) return;
+            cfg.enabled = cb.checked;
+            if (!Number.isFinite(cfg.speed)) {
+              cfg.speed = 22;
+            }
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          });
+        });
+
+        root.querySelectorAll(".gp-stick-lerp-speed").forEach((el) => {
+          const inp = el as HTMLInputElement;
+          const applySpeed = () => {
+            const stickKey = inp.dataset.stick as "leftStick" | "rightStick";
+            if (stickKey !== "leftStick" && stickKey !== "rightStick") return;
+            const parsed = Number(inp.value);
+            if (!Number.isFinite(parsed)) return;
+            const clamped = Math.max(1, Math.min(100, parsed));
+            const cfg = ensureStickLerp(stickKey);
+            if (!cfg) return;
+            cfg.speed = clamped;
+            ControlsInspector.syncLiveWorkingSchema();
+          };
+          inp.addEventListener("input", applySpeed);
+          inp.addEventListener("change", () => {
+            const parsed = Number(inp.value);
+            const clamped = Number.isFinite(parsed) ? Math.max(1, Math.min(100, parsed)) : 22;
+            inp.value = String(clamped);
+            applySpeed();
+          });
+        });
+      }
 
       // Add Control Block dropdown
       const selectAddBlock = root.querySelector("#select-add-control-block") as HTMLSelectElement;

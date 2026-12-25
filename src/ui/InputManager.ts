@@ -11,6 +11,8 @@ export interface GamepadSlotState {
   isActive: boolean;
   movementVector: Vector2D;
   aimStickVector?: Vector2D;
+  smoothedMovementVector?: Vector2D;
+  smoothedAimStickVector?: Vector2D;
   buttons?: boolean[];
   buttonValues?: number[];
   aimPos: Vector2D;
@@ -235,6 +237,8 @@ export class InputManager {
       slot.movementVector.x = 0;
       slot.movementVector.y = 0;
       slot.aimStickVector = { x: 0, y: 0 };
+      slot.smoothedMovementVector = { x: 0, y: 0 };
+      slot.smoothedAimStickVector = { x: 0, y: 0 };
       slot.isClimbHeld = false;
       slot.rtHeld = false;
       slot.bHeld = false;
@@ -1927,6 +1931,8 @@ export class InputManager {
         slot!.movementVector.x = 0;
         slot!.movementVector.y = 0;
         slot!.aimStickVector = { x: 0, y: 0 };
+        slot!.smoothedMovementVector = { x: 0, y: 0 };
+        slot!.smoothedAimStickVector = { x: 0, y: 0 };
         slot!.isClimbHeld = false;
         slot!.rtHeld = false;
         slot!.bHeld = false;

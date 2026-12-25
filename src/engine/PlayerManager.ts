@@ -17,7 +17,7 @@ import {
   DefaultGamepadControlBlocks,
   DEFAULT_RAW_VECTOR_PRESETS,
 } from "../input/schema/presets/DefaultControlSchemas.js";
-import type { ControlExecutionContext, ControlRule } from "../input/schema/ControlSchemaTypes.js";
+import { stepProportionalStickLerp, type ControlExecutionContext, type ControlRule } from "../input/schema/ControlSchemaTypes.js";
 import { prefabManager } from "./prefab/PrefabManager.js";
 import { applyCharacterConfig, serializeCharacter } from "../config/WorldConfig.js";
 import { CharacterSelectModal } from "../ui/CharacterSelectModal.js";
@@ -1390,14 +1390,32 @@ export class PlayerManager {
         this.prevGamepadButtons.set(slotIdx, prevGpSet);
       }
 
+      // Apply optional per-stick proportional (exponential) lerp smoothing
+      const stickLerpCfg = gpSchema.gamepad?.stickLerp;
+      const leftCfg = stickLerpCfg?.leftStick;
+      const rightCfg = stickLerpCfg?.rightStick;
+      const rawLeft = slot.movementVector;
+      const rawRight = slot.aimStickVector || { x: 0, y: 0 };
+      const leftStick = leftCfg?.enabled
+        ? stepProportionalStickLerp(slot.smoothedMovementVector ?? rawLeft, rawLeft, leftCfg.speed ?? 22, 1 / 60)
+        : { x: rawLeft.x, y: rawLeft.y };
+      const rightStick = rightCfg?.enabled
+        ? stepProportionalStickLerp(slot.smoothedAimStickVector ?? rawRight, rawRight, rightCfg.speed ?? 22, 1 / 60)
+        : { x: rawRight.x, y: rawRight.y };
+      slot.smoothedMovementVector = leftStick;
+      slot.smoothedAimStickVector = rightStick;
+      if (leftCfg?.enabled && Math.hypot(leftStick.x, leftStick.y) > 0.05) {
+        cChar.lastMovementInputAngle = Math.atan2(leftStick.y, leftStick.x);
+      }
+
       const gpStates = {
         slotIndex: slotIdx,
         isDown: (btn: number) => Boolean(slot.buttons && slot.buttons[btn]),
         justPressed: (btn: number) => Boolean(slot.buttons && slot.buttons[btn] && !prevGpSet.has(btn)),
         justReleased: (btn: number) => Boolean(slot.buttons && !slot.buttons[btn] && prevGpSet.has(btn)),
         getValue: (btn: number) => slot.buttonValues?.[btn] ?? (slot.buttons?.[btn] ? 1.0 : 0.0),
-        leftStick: slot.movementVector,
-        rightStick: slot.aimStickVector,
+        leftStick,
+        rightStick,
       };
 
       const gpExecCtx: ControlExecutionContext = {
@@ -1422,11 +1440,11 @@ export class PlayerManager {
         isGamepadButtonDown: (_sIdx: number, btn: number) => Boolean(slot.buttons && slot.buttons[btn]),
         getGamepadButtonValue: (_sIdx: number, btn: number) => slot.buttonValues?.[btn] ?? (slot.buttons?.[btn] ? 1.0 : 0.0),
         getGamepadAxis: (_sIdx: number, axis: "LeftStick" | "RightStick") =>
-          axis === "LeftStick" ? slot.movementVector : (slot.aimStickVector || { x: 0, y: 0 }),
+          axis === "LeftStick" ? leftStick : rightStick,
         gamepadStates: gpStates,
       };
 
-      gpStates.leftStick = slot.movementVector;
+      gpStates.leftStick = leftStick;
       gpExecCtx.mouseAimPos = { x: aimX, y: aimY };
       gpExecCtx.reticleAimPos = { x: aimX, y: aimY };
 
@@ -3126,7 +3144,9 @@ export class PlayerManager {
       );
     }
 
-    const aimStick = cursorBlock?.stick === "leftStick" ? slot.movementVector : slot.aimStickVector;
+    const aimStick = cursorBlock?.stick === "leftStick"
+      ? (slot.smoothedMovementVector ?? slot.movementVector)
+      : (slot.smoothedAimStickVector ?? slot.aimStickVector);
     if (aimStick && Math.hypot(aimStick.x, aimStick.y) > 0.02) {
       const rawPresetId = itemBlock?.rawVectorPresetId || facingBlock?.rawVectorPresetId;
       const rawPresetSource = itemBlock?.rawVectorPresetId ? itemBlock : facingBlock;
