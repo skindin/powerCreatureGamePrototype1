@@ -3426,6 +3426,12 @@ export class ModularBlockEvaluator {
           }
           rollHandledHorizontal = true;
           const { vx, vy, triggerHighAccel } = evalHorizontalModeBlock(b, "roll", b.faceRollDirection !== false);
+          if (!execCtx.gamepadStates || effectiveRollMode === "wasd") {
+            const inputMag = Math.hypot(vx, vy);
+            if (inputMag > 0.05) {
+              char.rollStickDirection = { x: vx / inputMag, y: vy / inputMag };
+            }
+          }
           moveX += vx;
           moveY += vy;
           const rollDirCodes = [
@@ -3458,6 +3464,8 @@ export class ModularBlockEvaluator {
             break;
           }
           const b = block as WalkSprintControlBlock;
+          const preWalkMoveX = moveX;
+          const preWalkMoveY = moveY;
           const gpLeftStick = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(0, "LeftStick");
           const fwdActive = isSlotActive(b.forwardTrigger, "hold", false, b.id, "locomotion.forwardDrive");
 
@@ -3640,6 +3648,14 @@ export class ModularBlockEvaluator {
           }
 
           // Stick cursor in front when outside/exiting cursor mode on gamepad
+          if (char.locomotionMode === "roll" && (!execCtx.gamepadStates || b.mode === "wasd")) {
+            const dx = moveX - preWalkMoveX;
+            const dy = moveY - preWalkMoveY;
+            const mag = Math.hypot(dx, dy);
+            if (mag > 0.05) {
+              char.rollStickDirection = { x: dx / mag, y: dy / mag };
+            }
+          }
           if (b.mode !== "analogStick" && !isSteerCursorActive && !isRightStickCursorActive && b.stickCursorInFront && execCtx.gamepadStates) {
             const stickMag = gpLeftStick ? Math.hypot(gpLeftStick.x, gpLeftStick.y) : 0;
             const maxDist = b.cursorMaxDistance ?? 6.0;
@@ -6639,9 +6655,7 @@ export class ModularBlockEvaluator {
           // 1. Cycle Trigger (e.g. KeyC or GamepadLB)
           if (isJustPressed(b.cycleTrigger, "cycle")) {
             char.cycleLocomotionMode();
-            if (b.cycleTrigger?.code) {
-              tokens.consume(b.cycleTrigger.code, b.id, "locomotion.cycleStance");
-            }
+            claimSlot(b.cycleTrigger, b.id, "locomotion.cycleStance", true);
           }
 
           // 2. Direct Stance Triggers
@@ -6658,17 +6672,17 @@ export class ModularBlockEvaluator {
           );
           if (walkPressed && char.locomotionMode !== "walk" && !isThrowCancelConflict) {
             char.locomotionMode = "walk";
-            if (b.walkTrigger?.code) tokens.consume(b.walkTrigger.code, b.id, "locomotion.stanceWalk");
+            claimSlot(b.walkTrigger, b.id, "locomotion.stanceWalk", true);
           }
           const rollPressed = isJustPressed(b.rollTrigger, "roll");
           if (rollPressed && char.locomotionMode !== "roll") {
             char.locomotionMode = "roll";
-            if (b.rollTrigger?.code) tokens.consume(b.rollTrigger.code, b.id, "locomotion.stanceRoll");
+            claimSlot(b.rollTrigger, b.id, "locomotion.stanceRoll", true);
           }
           const flyPressed = isJustPressed(b.flyTrigger, "fly");
           if (flyPressed && char.locomotionMode !== "fly") {
             char.locomotionMode = "fly";
-            if (b.flyTrigger?.code) tokens.consume(b.flyTrigger.code, b.id, "locomotion.stanceFly");
+            claimSlot(b.flyTrigger, b.id, "locomotion.stanceFly", true);
           }
 
           // 3. Hold-to-shift trigger
@@ -6755,10 +6769,10 @@ export class ModularBlockEvaluator {
     const wasGunAimFiring = Boolean((char as any)._wasGunAimFiring);
     (char as any)._wasGunAimFiring = isGunAimFiring;
 
-    const activeFacingBlock = blocks.find((blk) => blk.enabled && blk.type === "facing") as FacingControlBlock | undefined;
-    const activeMeleeBlock = blocks.find((blk) => blk.enabled && blk.type === "melee") as MeleeControlBlock | undefined;
+    const activeFacingBlock = resolvedBlocks.find((blk) => blk.enabled && !activeDisabledByStance.has(blk.type) && blk.type === "facing") as FacingControlBlock | undefined;
+    const activeMeleeBlock = resolvedBlocks.find((blk) => blk.enabled && !activeDisabledByStance.has(blk.type) && blk.type === "melee") as MeleeControlBlock | undefined;
     const meleePunchInMovementDir = Boolean(activeMeleeBlock?.punchInMovementDirection);
-    const activeTelepunchBlock = blocks.find((blk) => blk.enabled && blk.type === "telepunch") as TelepunchControlBlock | undefined;
+    const activeTelepunchBlock = resolvedBlocks.find((blk) => blk.enabled && !activeDisabledByStance.has(blk.type) && blk.type === "telepunch") as TelepunchControlBlock | undefined;
     const telepunchInMovementDir = Boolean(activeTelepunchBlock?.punchInMovementDirection);
     const canFaceAimPost = Boolean(
       !execCtx.gamepadStates ||
