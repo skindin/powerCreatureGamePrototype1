@@ -1,6 +1,6 @@
 {
-  "version": 309,
-  "lastSaved": "2026-12-25T09:06:12.514Z",
+  "version": 310,
+  "lastSaved": "2026-12-25T13:00:12.120Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -4519,6 +4519,83 @@
           "bumpyRollEnabled": true,
           "bumpiness": 0.28,
           "seed": 100
+        }
+      }
+    },
+    {
+      "id": "prefab_pistol",
+      "name": "Tactical Pistol",
+      "icon": "🔫",
+      "archetype": {
+        "id": "archetype_pistol",
+        "name": "Tactical Pistol",
+        "position": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "color": "#475569",
+        "visualShape": "box",
+        "isSleeping": false,
+        "hasRigidbody": true,
+        "hasCollider": true,
+        "hasFriction": true,
+        "hasBounce": true,
+        "hasVerticalPosition": true,
+        "hasGravity": true,
+        "hasRollModule": false,
+        "hasConsumableModule": false,
+        "hasGunModule": true,
+        "hasHealthModule": false,
+        "hasDamageAuraModule": false,
+        "hasDamageSolverModule": false,
+        "mass": 0.65,
+        "colliderRadius": 0.22,
+        "bounceMod": 0.15,
+        "verticalBounce": true,
+        "staticGroundFrictionMod": 1,
+        "dynamicGroundFrictionMod": 1,
+        "rigidbodyModule": {
+          "enabled": true,
+          "mass": 0.65,
+          "collisionMode": "dynamic",
+          "hasVerticalVelocity": true
+        },
+        "colliderModule": {
+          "enabled": true,
+          "radius": 0.22
+        },
+        "frictionModule": {
+          "enabled": true,
+          "staticFrictionMod": 1,
+          "dynamicFrictionMod": 1
+        },
+        "bounceModule": {
+          "enabled": true,
+          "bounceMod": 0.15,
+          "verticalBounce": true
+        },
+        "verticalPositionModule": {
+          "enabled": true,
+          "z": 0
+        },
+        "gravityModule": {
+          "enabled": true
+        },
+        "gunModule": {
+          "enabled": true,
+          "fireRate": 4,
+          "damagePerBullet": 25,
+          "bulletSpeed": 32,
+          "firingSeconds": 2,
+          "cooldownTime": 1.2,
+          "cooldownDelay": 0.5,
+          "bulletMass": 0.08,
+          "turnSpeed": 22,
+          "aimTolerance": 0.15,
+          "gunLength": 0.55,
+          "gunWidth": 0.22,
+          "bulletColor": "#f59e0b"
         }
       }
     },
@@ -21186,7 +21263,7 @@
           "recoveryThresholdRatio": 0.2,
           "energyPoolCapacity": 60000,
           "currentStamina": 6151.335995474538,
-          "currentEnergy": 17272.727272727276,
+          "currentEnergy": 24000,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
           "debugAutoRefillOnEmpty": false
@@ -21249,7 +21326,7 @@
           "enabled": true,
           "minScaleMultiplier": 0.2,
           "maxScaleMultiplier": 3.5,
-          "startingScaleMultiplier": 1.15,
+          "startingScaleMultiplier": 0.8600000000000001,
           "scaleMass": true,
           "scaleCollider": true,
           "scaleSprite": true,
