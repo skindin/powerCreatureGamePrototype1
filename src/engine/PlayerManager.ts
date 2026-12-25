@@ -127,7 +127,9 @@ export class PlayerManager {
     slotIndex?: number;
     deviceName?: string;
     proceed: () => void;
+    onCancel: () => void;
   }) => boolean;
+  public onCharacterSelectCancelled?: (playerId: string) => void;
   private localJoinOrderByPlayerId: Map<string, number> = new Map();
   private nextLocalJoinOrder: number = 1;
   private pendingOnlineUsernames: Map<string, { name: string; isCustom: boolean }> = new Map();
@@ -558,7 +560,19 @@ export class PlayerManager {
     const modal = CharacterSelectModal.getInstance();
     if (modal.isOpen(playerId)) return;
 
+    const hadJoinOrder = this.localJoinOrderByPlayerId.has(playerId);
     const localJoinOrder = this.getOrAssignLocalJoinOrder(playerId);
+    const cancelJoin = () => {
+      this.pendingSelectPlayerNumbers.delete(playerId);
+      this.pendingOnlineUsernames.delete(playerId);
+      if (!hadJoinOrder && !this.players.has(playerId)) {
+        this.localJoinOrderByPlayerId.delete(playerId);
+        if (this.players.size === 0 && this.localJoinOrderByPlayerId.size === 0) {
+          this.nextLocalJoinOrder = 1;
+        }
+      }
+      this.onCharacterSelectCancelled?.(playerId);
+    };
     const openModal = () => {
       if (this.players.has(playerId)) return;
       if (this.players.size >= PlayerManager.MAX_LOCAL_PLAYERS) return;
@@ -569,10 +583,12 @@ export class PlayerManager {
       modal.open({
         playerNumber: playerNum,
         playerId,
+        allowCancel: true,
         onSelect: (prefabId) => {
           this.pendingSelectPlayerNumbers.delete(playerId);
           this.spawnPlayerWithPrefab(playerId, prefabId, playerNum, slotIndex, deviceName);
         },
+        onCancel: cancelJoin,
       });
     };
 
@@ -583,6 +599,7 @@ export class PlayerManager {
         slotIndex,
         deviceName,
         proceed: openModal,
+        onCancel: cancelJoin,
       });
       if (intercepted) return;
     }

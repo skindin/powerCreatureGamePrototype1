@@ -12,7 +12,9 @@ export interface OnlineUsernamePromptRequest {
   targetGamepadIndex?: number | null;
   title?: string;
   description?: string;
+  allowCancel?: boolean;
   onSubmit: (submittedName: string, isCustom: boolean) => void;
+  onCancel?: () => void;
 }
 
 export interface OnlineUsernamePromptDOM {
@@ -65,14 +67,21 @@ export function getColorDisplayName(hex: string): string {
  * joining/connecting to an online room.
  */
 export class OnlineUsernamePrompt {
+  private static readonly CANCEL_SUPPRESS_MS = 240;
   private dom: OnlineUsernamePromptDOM;
   private queue: OnlineUsernamePromptRequest[] = [];
   private activeRequest: OnlineUsernamePromptRequest | null = null;
   private batchTotal: number = 0;
   private batchIndex: number = 0;
   private pollRafId: number | null = null;
+  private activeOpenedAt: number = 0;
   private awaitingGamepadConfirmRelease: boolean = false;
   private prevGamepadConfirmPressed: boolean = false;
+  private awaitingGamepadCancelRelease: boolean = false;
+  private prevGamepadCancelPressed: boolean = false;
+  private cancelClosedAtByGamepad: Map<number, number> = new Map();
+  private keyboardCancelClosedAt: number = 0;
+  private windowKeyListener: ((e: KeyboardEvent) => void) | null = null;
   private focusedControl: "input" | "done" = "input";
   private lastGamepadNavX: number = 0;
   private lastGamepadNavY: number = 0;
@@ -104,11 +113,22 @@ export class OnlineUsernamePrompt {
       } else if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        this.submitActive("Escape");
+        if (this.activeRequest?.allowCancel) {
+          e.stopImmediatePropagation();
+          if ((this.activeRequest.targetGamepadIndex ?? null) === null && !e.repeat) {
+            this.cancelActive("Escape");
+          }
+        } else {
+          this.submitActive("Escape");
+        }
       }
     });
     this.dom.closeBtn?.addEventListener("click", () => {
-      this.submitActive();
+      if (this.activeRequest?.allowCancel) {
+        this.cancelActive();
+      } else {
+        this.submitActive();
+      }
     });
     this.dom.input?.addEventListener("focus", () => {
       this.setFocusedControl("input", false);
@@ -121,7 +141,14 @@ export class OnlineUsernamePrompt {
       } else if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        this.submitActive("Escape");
+        if (this.activeRequest?.allowCancel) {
+          e.stopImmediatePropagation();
+          if ((this.activeRequest.targetGamepadIndex ?? null) === null && !e.repeat) {
+            this.cancelActive("Escape");
+          }
+        } else {
+          this.submitActive("Escape");
+        }
       } else if (
         e.key === "ArrowRight" &&
         this.dom.input &&
@@ -172,6 +199,29 @@ export class OnlineUsernamePrompt {
       this.dom.modal &&
       !this.dom.modal.classList.contains("hidden")
     );
+  }
+
+  public isOpenForKeyboard(): boolean {
+    return this.isOpen() && (this.activeRequest?.targetGamepadIndex ?? null) === null;
+  }
+
+  public isOpenForGamepad(slotIndex: number): boolean {
+    return this.isOpen() && this.activeRequest?.targetGamepadIndex === slotIndex;
+  }
+
+  public isSuppressingGameplayInputForKeyboard(): boolean {
+    if (this.isOpenForKeyboard()) return true;
+    return performance.now() - this.keyboardCancelClosedAt < OnlineUsernamePrompt.CANCEL_SUPPRESS_MS;
+  }
+
+  public isSuppressingGameplayInputForGamepad(slotIndex: number): boolean {
+    if (this.isOpenForGamepad(slotIndex)) return true;
+    const closedAt = this.cancelClosedAtByGamepad.get(slotIndex) ?? -Infinity;
+    return performance.now() - closedAt < OnlineUsernamePrompt.CANCEL_SUPPRESS_MS;
+  }
+
+  public isSuppressingCancelButton(slotIndex: number): boolean {
+    return this.isSuppressingGameplayInputForGamepad(slotIndex);
   }
 
   public hasPending(key?: string): boolean {
@@ -285,12 +335,18 @@ export class OnlineUsernamePrompt {
         req.description ||
         `Enter a username for this player, or press Done to use "${req.defaultUsername}":`;
     }
+    this.activeOpenedAt = performance.now();
     const hasGamepad = Boolean(this.readActiveGamepad(req.targetGamepadIndex));
     if (this.dom.hintEl) {
+      const cancelSuffix = req.allowCancel
+        ? typeof req.targetGamepadIndex === "number"
+          ? " · (B) Cancel"
+          : " · Esc Cancel"
+        : "";
       this.dom.hintEl.textContent =
         hasGamepad || typeof req.targetGamepadIndex === "number"
-          ? "Left Stick / D-Pad: Switch field & Done · (A) / Enter: Select"
-          : "Press Enter or Done to continue";
+          ? `Left Stick / D-Pad: Switch field & Done · (A) / Enter: Select${cancelSuffix}`
+          : `Press Enter or Done to continue${cancelSuffix}`;
     }
 
     this.refreshStepBadgeAndButton();
@@ -311,7 +367,66 @@ export class OnlineUsernamePrompt {
       this.setFocusedControl("input", false);
     });
 
+    this.startWindowKeyListener();
     this.startGamepadPoll(req);
+  }
+
+  private startWindowKeyListener(): void {
+    this.stopWindowKeyListener();
+    if (typeof window === "undefined") return;
+    this.windowKeyListener = (e: KeyboardEvent) => {
+      const req = this.activeRequest;
+      if (!req) return;
+      if (e.key !== "Escape" && e.code !== "Escape") return;
+      if (!req.allowCancel) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if ((req.targetGamepadIndex ?? null) === null && !e.repeat) {
+        this.cancelActive("Escape");
+      }
+    };
+    window.addEventListener("keydown", this.windowKeyListener, { capture: true });
+  }
+
+  private stopWindowKeyListener(): void {
+    if (this.windowKeyListener && typeof window !== "undefined") {
+      window.removeEventListener("keydown", this.windowKeyListener, { capture: true });
+    }
+    this.windowKeyListener = null;
+  }
+
+  private cancelActive(cancelKey?: string, gamepadIndexOverride?: number | null): void {
+    const req = this.activeRequest;
+    if (!req) return;
+
+    this.activeRequest = null;
+    this.stopGamepadPoll();
+
+    const effectiveGamepadIndex =
+      gamepadIndexOverride !== undefined ? gamepadIndexOverride : (req.targetGamepadIndex ?? null);
+    if (typeof effectiveGamepadIndex === "number") {
+      this.cancelClosedAtByGamepad.set(effectiveGamepadIndex, performance.now());
+    } else {
+      this.keyboardCancelClosedAt = performance.now();
+    }
+
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("online-username-cancelled", {
+          detail: {
+            targetGamepadIndex: effectiveGamepadIndex,
+            cancelKey: cancelKey ?? null,
+          },
+        })
+      );
+    }
+
+    try {
+      req.onCancel?.();
+    } finally {
+      this.showNext();
+    }
   }
 
   public confirmActive(confirmKey?: string, gamepadIndexOverride?: number | null): void {
@@ -409,14 +524,28 @@ export class OnlineUsernamePrompt {
     return { dx: finalDx, dy: finalDy };
   }
 
+  private readExactTargetGamepad(targetSlot: number | null | undefined): Gamepad | null {
+    if (typeof targetSlot !== "number") return null;
+    if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") {
+      return null;
+    }
+    const gp = navigator.getGamepads()[targetSlot];
+    return gp && gp.connected ? gp : null;
+  }
+
   private startGamepadPoll(req: OnlineUsernamePromptRequest): void {
     this.stopGamepadPoll();
+    this.startWindowKeyListener();
 
     const initialGp = this.readActiveGamepad(req.targetGamepadIndex);
     const initiallyDown = Boolean(initialGp && initialGp.buttons[0]?.pressed);
+    const initialCancelGp = this.readExactTargetGamepad(req.targetGamepadIndex);
+    const initiallyCancelDown = Boolean(initialCancelGp && initialCancelGp.buttons[1]?.pressed);
     const initNav = this.readGamepadNavAxes(initialGp, 0, 0);
     this.awaitingGamepadConfirmRelease = initiallyDown;
     this.prevGamepadConfirmPressed = initiallyDown;
+    this.awaitingGamepadCancelRelease = initiallyCancelDown;
+    this.prevGamepadCancelPressed = initiallyCancelDown;
     this.lastGamepadNavX = initNav.dx;
     this.lastGamepadNavY = initNav.dy;
 
@@ -426,10 +555,37 @@ export class OnlineUsernamePrompt {
         return;
       }
 
+      const cancelGp = this.readExactTargetGamepad(req.targetGamepadIndex);
+      if (cancelGp) {
+        const cancelDown = Boolean(cancelGp.buttons[1]?.pressed);
+        if (this.awaitingGamepadCancelRelease) {
+          if (!cancelDown) {
+            this.awaitingGamepadCancelRelease = false;
+          }
+          this.prevGamepadCancelPressed = cancelDown;
+        } else {
+          const cleanCancelEdge =
+            Boolean(req.allowCancel) &&
+            cancelDown &&
+            !this.prevGamepadCancelPressed &&
+            performance.now() - this.activeOpenedAt >= 150;
+          this.prevGamepadCancelPressed = cancelDown;
+          if (cleanCancelEdge) {
+            this.cancelActive(undefined, req.targetGamepadIndex ?? null);
+            return;
+          }
+        }
+      } else {
+        this.awaitingGamepadCancelRelease = false;
+        this.prevGamepadCancelPressed = false;
+      }
+
       const gp = this.readActiveGamepad(req.targetGamepadIndex);
       if (gp) {
         if (this.dom.hintEl && typeof req.targetGamepadIndex !== "number") {
-          this.dom.hintEl.textContent = "Left Stick / D-Pad: Switch field & Done · (A) / Enter: Select";
+          const cancelSuffix = req.allowCancel ? " · Esc Cancel" : "";
+          this.dom.hintEl.textContent =
+            `Left Stick / D-Pad: Switch field & Done · (A) / Enter: Select${cancelSuffix}`;
         }
 
         const nav = this.readGamepadNavAxes(gp, this.lastGamepadNavX, this.lastGamepadNavY);
@@ -470,12 +626,15 @@ export class OnlineUsernamePrompt {
   }
 
   private stopGamepadPoll(): void {
+    this.stopWindowKeyListener();
     if (this.pollRafId !== null) {
       cancelAnimationFrame(this.pollRafId);
       this.pollRafId = null;
     }
     this.awaitingGamepadConfirmRelease = false;
     this.prevGamepadConfirmPressed = false;
+    this.awaitingGamepadCancelRelease = false;
+    this.prevGamepadCancelPressed = false;
     this.lastGamepadNavX = 0;
     this.lastGamepadNavY = 0;
   }

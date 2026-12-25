@@ -89,6 +89,8 @@ const _CharacterSelectModal = class _CharacterSelectModal {
     __publicField(this, "activeModals", /* @__PURE__ */ new Map());
     __publicField(this, "keyListener", null);
     __publicField(this, "pollRafId", null);
+    __publicField(this, "cancelClosedAtByGamepad", /* @__PURE__ */ new Map());
+    __publicField(this, "keyboardCancelClosedAt", 0);
   }
   static getInstance() {
     if (!_CharacterSelectModal.instance) {
@@ -114,6 +116,18 @@ const _CharacterSelectModal = class _CharacterSelectModal {
     }
     return false;
   }
+  isSuppressingCancelButton(slotIndex) {
+    if (this.isOpenForGamepad(slotIndex)) return true;
+    const closedAt = this.cancelClosedAtByGamepad.get(slotIndex) ?? -Infinity;
+    return performance.now() - closedAt < _CharacterSelectModal.CANCEL_SUPPRESS_MS;
+  }
+  isSuppressingGameplayInputForGamepad(slotIndex) {
+    return this.isSuppressingCancelButton(slotIndex);
+  }
+  isSuppressingGameplayInputForKeyboard() {
+    if (this.isOpenForKeyboard()) return true;
+    return performance.now() - this.keyboardCancelClosedAt < _CharacterSelectModal.CANCEL_SUPPRESS_MS;
+  }
   readGamepadForSlot(slotIndex) {
     if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") {
       return null;
@@ -125,6 +139,10 @@ const _CharacterSelectModal = class _CharacterSelectModal {
   isConfirmButtonPressed(gp) {
     var _a;
     return Boolean(gp && ((_a = gp.buttons[0]) == null ? void 0 : _a.pressed));
+  }
+  isCancelButtonPressed(gp) {
+    var _a;
+    return Boolean(gp && ((_a = gp.buttons[1]) == null ? void 0 : _a.pressed));
   }
   readNavAxes(gp, prevX, prevY) {
     var _a, _b, _c, _d, _e, _f;
@@ -176,6 +194,7 @@ const _CharacterSelectModal = class _CharacterSelectModal {
     const acceptsKeyboard = targetGamepadIndex === null;
     const initialGp = targetGamepadIndex !== null ? this.readGamepadForSlot(targetGamepadIndex) : null;
     const initiallyHeldConfirm = this.isConfirmButtonPressed(initialGp);
+    const initiallyHeldCancel = this.isCancelButtonPressed(initialGp);
     const initNav = this.readNavAxes(initialGp, 0, 0);
     const wrapper = document.getElementById("canvas-wrapper") || document.querySelector(".canvas-wrapper") || document.body;
     const overlay = document.createElement("div");
@@ -199,7 +218,8 @@ const _CharacterSelectModal = class _CharacterSelectModal {
         </div>
       `;
     }).join("");
-    const navHint = targetGamepadIndex !== null ? `<span>🎮 <b>Stick / D-Pad / LB·RB</b></span><span>•</span><span>✅ <b>(A)</b> to Pick</span>` : `<span>⌨️ <b>WASD / Arrows</b></span><span>•</span><span>✅ <b>Enter / Space / Click</b></span>`;
+    const cancelHint = options.allowCancel ? targetGamepadIndex !== null ? `<span>•</span><span>↩️ <b>(B)</b> Cancel</span>` : `<span>•</span><span>↩️ <b>Esc</b> Cancel</span>` : "";
+    const navHint = targetGamepadIndex !== null ? `<span>🎮 <b>Stick / D-Pad / LB·RB</b></span><span>•</span><span>✅ <b>(A)</b> to Pick</span>${cancelHint}` : `<span>⌨️ <b>WASD / Arrows</b></span><span>•</span><span>✅ <b>Enter / Space / Click</b></span>${cancelHint}`;
     overlay.innerHTML = `
       <div class="cs-inner">
         <div class="cs-header">
@@ -225,6 +245,8 @@ const _CharacterSelectModal = class _CharacterSelectModal {
       acceptsKeyboard,
       awaitingConfirmRelease: initiallyHeldConfirm,
       prevConfirmPressed: initiallyHeldConfirm,
+      awaitingCancelRelease: initiallyHeldCancel,
+      prevCancelPressed: initiallyHeldCancel,
       lastGamepadNavX: initNav.dx,
       lastGamepadNavY: initNav.dy,
       nextNavRepeatAt: initNav.dx !== 0 || initNav.dy !== 0 ? openedAt + 360 : 0,
@@ -339,6 +361,14 @@ const _CharacterSelectModal = class _CharacterSelectModal {
           }
           const choice = CREATURE_CHOICES[keyboardModal.selectedIndex] ?? "prefab_player";
           this.confirmChoice(keyboardModal.options.playerId, choice, e.code);
+        } else if (e.code === "Escape" || e.key === "Escape") {
+          if (keyboardModal.options.allowCancel) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            if (e.repeat) return;
+            this.cancelChoice(keyboardModal.options.playerId, "Escape");
+          }
         }
       };
       window.addEventListener("keydown", this.keyListener, { capture: true });
@@ -358,12 +388,27 @@ const _CharacterSelectModal = class _CharacterSelectModal {
           if (modal.targetGamepadIndex === null) continue;
           const gp = this.readGamepadForSlot(modal.targetGamepadIndex);
           const confirmPressed = this.isConfirmButtonPressed(gp);
+          const cancelPressed = this.isCancelButtonPressed(gp);
           if (typeof document !== "undefined" && (document.hidden || !document.hasFocus())) {
             modal.prevConfirmPressed = confirmPressed;
+            modal.prevCancelPressed = cancelPressed;
             modal.lastGamepadNavX = 0;
             modal.lastGamepadNavY = 0;
             modal.nextNavRepeatAt = 0;
             continue;
+          }
+          if (modal.awaitingCancelRelease) {
+            if (!cancelPressed) {
+              modal.awaitingCancelRelease = false;
+            }
+            modal.prevCancelPressed = cancelPressed;
+          } else {
+            const cleanCancelEdge = Boolean(modal.options.allowCancel) && cancelPressed && !modal.prevCancelPressed && now - modal.openedAt >= 150;
+            modal.prevCancelPressed = cancelPressed;
+            if (cleanCancelEdge) {
+              this.cancelChoice(pid, null);
+              continue;
+            }
           }
           if (modal.awaitingConfirmRelease) {
             if (!confirmPressed) {
@@ -444,6 +489,27 @@ const _CharacterSelectModal = class _CharacterSelectModal {
       });
     }
   }
+  cancelChoice(playerId, cancelKey = null) {
+    const modal = this.activeModals.get(playerId);
+    if (!modal) return;
+    const targetGamepadIndex = modal.targetGamepadIndex;
+    const acceptsKeyboard = modal.acceptsKeyboard;
+    const cb = modal.options.onCancel;
+    if (targetGamepadIndex !== null) {
+      this.cancelClosedAtByGamepad.set(targetGamepadIndex, performance.now());
+    } else if (acceptsKeyboard) {
+      this.keyboardCancelClosedAt = performance.now();
+    }
+    this.close(playerId);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("character-select-cancelled", {
+          detail: { playerId, targetGamepadIndex, cancelKey }
+        })
+      );
+    }
+    cb == null ? void 0 : cb();
+  }
   close(playerId) {
     if (playerId !== void 0) {
       const modal = this.activeModals.get(playerId);
@@ -462,6 +528,7 @@ const _CharacterSelectModal = class _CharacterSelectModal {
     this.stopListeners();
   }
 };
+__publicField(_CharacterSelectModal, "CANCEL_SUPPRESS_MS", 240);
 __publicField(_CharacterSelectModal, "instance", null);
 let CharacterSelectModal = _CharacterSelectModal;
 export {

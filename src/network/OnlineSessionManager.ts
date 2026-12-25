@@ -546,7 +546,7 @@ export class OnlineSessionManager {
   private setupPlayerManagerHooks(): void {
     if (!this.gameLoop?.playerManager) return;
 
-    this.gameLoop.playerManager.onBeforePromptCharacterSelect = ({ playerId, localJoinOrder, slotIndex, proceed }) => {
+    this.gameLoop.playerManager.onBeforePromptCharacterSelect = ({ playerId, localJoinOrder, slotIndex, proceed, onCancel }) => {
       if (this.gameLoop?.activeMode !== "online" || !this.sessionPromptController) {
         return false;
       }
@@ -561,7 +561,6 @@ export class OnlineSessionManager {
             name: `Player ${localJoinOrder}`,
             isCustom: false,
           };
-          this.pendingInitialSlotUsername = null;
           this.promptedOnlinePlayerIds.add(playerId);
           pm.setPendingOnlineUsername(playerId, initialChoice.name, initialChoice.isCustom);
           return false;
@@ -572,7 +571,6 @@ export class OnlineSessionManager {
               name: `Player ${localJoinOrder}`,
               isCustom: false,
             };
-            this.pendingInitialSlotUsername = null;
             this.promptedOnlinePlayerIds.add(playerId);
             pm.setPendingOnlineUsername(playerId, initialChoice.name, initialChoice.isCustom);
             proceed();
@@ -601,6 +599,7 @@ export class OnlineSessionManager {
         deviceLabel,
         defaultUsername,
         targetGamepadIndex,
+        allowCancel: true,
         onSubmit: (rawName, isCustom) => {
           this.promptedOnlinePlayerIds.add(playerId);
           pm.setPendingOnlineUsername(playerId, rawName, isCustom);
@@ -613,12 +612,20 @@ export class OnlineSessionManager {
           }
           proceed();
         },
+        onCancel,
       });
       return true;
     };
 
+    this.gameLoop.playerManager.onCharacterSelectCancelled = (playerId: string) => {
+      if (!this.gameLoop?.playerManager.players.has(playerId)) {
+        this.promptedOnlinePlayerIds.delete(playerId);
+      }
+    };
+
     const prevOnJoined = this.gameLoop.playerManager.onPlayerJoined;
     this.gameLoop.playerManager.onPlayerJoined = (player) => {
+      this.pendingInitialSlotUsername = null;
       prevOnJoined?.(player);
       this.wireCharacterOnlineHooks(player.character, player.id);
       if (this.gameLoop?.activeMode === "online" && this.client.status === "connected") {

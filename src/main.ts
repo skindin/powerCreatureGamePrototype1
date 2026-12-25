@@ -1375,7 +1375,13 @@ async function bootstrap(): Promise<void> {
       gameLoop.playerManager.players.size <= 1 ||
       !gameLoop.playerManager.players.has(`gamepad-${slotIndex}`);
     if (typeof slotIndex === "number") {
-      if (charSelect.isOpenForGamepad(slotIndex) || (isSoloOrUnbound && charSelect.isOpen())) return true;
+      if (
+        charSelect.isSuppressingGameplayInputForGamepad(slotIndex) ||
+        onlineUsernamePrompt.isSuppressingGameplayInputForGamepad(slotIndex) ||
+        (isSoloOrUnbound && charSelect.isOpen())
+      ) {
+        return true;
+      }
       if (controlMap.isOpenForGamepad(slotIndex) || (isSoloOrUnbound && controlMap.isOpen())) return true;
     } else {
       if (charSelect.isOpen() || controlMap.isOpen()) return true;
@@ -1383,7 +1389,9 @@ async function bootstrap(): Promise<void> {
     return false;
   };
   inputManager.isKeyboardMenuBlockingInput = () =>
-    ControllerQuickMenu.getInstance().isSuppressingGameplayInputForKeyboard();
+    ControllerQuickMenu.getInstance().isSuppressingGameplayInputForKeyboard() ||
+    CharacterSelectModal.getInstance().isSuppressingGameplayInputForKeyboard() ||
+    onlineUsernamePrompt.isSuppressingGameplayInputForKeyboard();
   // Immediately suppress held gamepad/keyboard/mouse inputs when confirming a character in CharacterSelectModal
   // so pressing A / Space or clicking to choose a character never causes an immediate jump or action.
   window.addEventListener("character-select-confirmed", (evt: Event) => {
@@ -1410,8 +1418,23 @@ async function bootstrap(): Promise<void> {
       }
     }
   });
+  const handleJoinPromptCancelled = (evt: Event) => {
+    const detail = (evt as CustomEvent<{ targetGamepadIndex?: number | null; cancelKey?: string | null }>).detail;
+    if (typeof detail?.targetGamepadIndex === "number") {
+      inputManager.suppressHeldGamepadButtons(detail.targetGamepadIndex);
+    } else {
+      inputManager.clearHeldInputs();
+      if (detail?.cancelKey) {
+        inputManager.suppressKeysUntilRelease([detail.cancelKey]);
+      }
+    }
+  };
+  window.addEventListener("character-select-cancelled", handleJoinPromptCancelled);
+  window.addEventListener("online-username-cancelled", handleJoinPromptCancelled);
   inputManager.isGamepadCancelSuppressed = (slotIndex: number) =>
-    ControlMapOverlay.getInstance().isSuppressingCancelButton(slotIndex);
+    ControlMapOverlay.getInstance().isSuppressingCancelButton(slotIndex) ||
+    CharacterSelectModal.getInstance().isSuppressingCancelButton(slotIndex) ||
+    onlineUsernamePrompt.isSuppressingCancelButton(slotIndex);
   const removeLocalPlayerCleanly = (playerId: string): void => {
     ControlMapOverlay.getInstance().close(playerId);
     CharacterSelectModal.getInstance().close(playerId);

@@ -15923,7 +15923,7 @@ class Character extends GameObject {
       const openSelectModal = async () => {
         var _a2;
         try {
-          const { CharacterSelectModal } = await import("./assets/CharacterSelectModal-abI3yOeZ.js");
+          const { CharacterSelectModal } = await import("./assets/CharacterSelectModal-DM10WpQ6.js");
           const { prefabManager: prefabManager2 } = await Promise.resolve().then(() => PrefabManager$1);
           const { applyCharacterConfig: applyCharacterConfig2, serializeCharacter: serializeCharacter2 } = await Promise.resolve().then(() => WorldConfig);
           CharacterSelectModal.getInstance().open({
