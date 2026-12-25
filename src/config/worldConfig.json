@@ -28877,42 +28877,6 @@
       ]
     },
     {
-      "id": "spawner_super_apple_default",
-      "name": "Super Apple Spawner",
-      "enabled": false,
-      "prefabId": "prefab_super_apple",
-      "intervalMinutes": 1,
-      "maxCount": 1,
-      "prefillOnStart": false,
-      "designatedSpawnPoints": [
-        {
-          "x": 15,
-          "y": 15,
-          "z": 0
-        },
-        {
-          "x": 8.5,
-          "y": 8.5,
-          "z": 0
-        },
-        {
-          "x": 21.5,
-          "y": 8.5,
-          "z": 0
-        },
-        {
-          "x": 8.5,
-          "y": 21.5,
-          "z": 0
-        },
-        {
-          "x": 21.5,
-          "y": 21.5,
-          "z": 0
-        }
-      ]
-    },
-    {
       "id": "spawner_gun_default",
       "name": "Gun Weapon Spawner",
       "enabled": true,

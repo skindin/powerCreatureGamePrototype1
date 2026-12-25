@@ -211,6 +211,39 @@ export class PrefabManager {
 
     this.prefabs.set(stonePrefab.id, stonePrefab);
 
+    // 🔫 "Tactical Pistol" Gun prefab: punchy semi-auto sidearm
+    const pistolArchetype = new GameObject({
+      id: "archetype_pistol",
+      name: "Tactical Pistol",
+      position: { x: 0, y: 0, z: 0 },
+      color: "#475569",
+      visualShape: "box",
+      mass: 0.65,
+      colliderRadius: 0.22,
+      bounceMod: 0.15,
+      hasGravity: true,
+      hasVerticalPosition: true,
+      gunModule: new GunModule({
+        fireRate: 4.0,
+        damagePerBullet: 25.0,
+        bulletSpeed: 32.0,
+        firingSeconds: 2.0,
+        cooldownTime: 1.2,
+        bulletMass: 0.08,
+        gunLength: 0.55,
+        gunWidth: 0.22,
+        bulletColor: "#f59e0b",
+      }),
+    });
+
+    const pistolPrefab = new Prefab({
+      id: "prefab_pistol",
+      name: "Tactical Pistol",
+      icon: "🔫",
+      archetype: pistolArchetype,
+    });
+    this.prefabs.set(pistolPrefab.id, pistolPrefab);
+
     // ⚡ "Rapid Blaster" Gun prefab: high fire rate automatic blaster
     const blasterArchetype = new GameObject({
       id: "archetype_blaster",
@@ -226,11 +259,13 @@ export class PrefabManager {
       gunModule: new GunModule({
         fireRate: 10.0,
         damagePerBullet: 12.0,
-        bulletSpeed: 28.0,
+        bulletSpeed: 50.0,
         firingSeconds: 3.0,
         cooldownTime: 1.8,
         cooldownDelay: 0.4,
         bulletMass: 0.04,
+        turnSpeed: 22,
+        aimTolerance: 0.15,
         gunLength: 0.60,
         gunWidth: 0.24,
         bulletColor: "#38bdf8",

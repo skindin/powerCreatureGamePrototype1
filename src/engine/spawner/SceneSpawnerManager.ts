@@ -31,31 +31,12 @@ export class SceneSpawnerManager {
 
     this.spawners.set(appleSpawner.id, appleSpawner);
 
-    // Default Super Apple Spawner: ensures King of the Hill Super Apple is in the arena (cap 1)
-    const superAppleSpawner = new SceneSpawner({
-      id: "spawner_super_apple_default",
-      name: "Super Apple Spawner",
-      enabled: true,
-      prefabId: "prefab_super_apple",
-      intervalMinutes: 1.0,
-      maxCount: 1,
-      designatedSpawnPoints: [
-        { x: 15.0, y: 15.0, z: 0 },
-        { x: 8.5, y: 8.5, z: 0 },
-        { x: 21.5, y: 8.5, z: 0 },
-        { x: 8.5, y: 21.5, z: 0 },
-        { x: 21.5, y: 21.5, z: 0 },
-      ],
-    });
-
-    this.spawners.set(superAppleSpawner.id, superAppleSpawner);
-
-    // Default Gun Spawner: maintains firearms in the quarry arena (cap 2)
+    // Default Automatic Blaster Spawner: maintains rapid-fire automatic blasters in the arena
     const gunSpawner = new SceneSpawner({
       id: "spawner_gun_default",
-      name: "Gun Weapon Spawner",
+      name: "Automatic Blaster Spawner",
       enabled: true,
-      prefabId: "prefab_pistol",
+      prefabId: "prefab_blaster",
       intervalMinutes: 0.5,
       maxCount: 2,
       prefillOnStart: true,
@@ -63,9 +44,24 @@ export class SceneSpawnerManager {
     });
 
     this.spawners.set(gunSpawner.id, gunSpawner);
+
+    // Default Pistol Spawner: maintains tactical pistols in the arena
+    const pistolSpawner = new SceneSpawner({
+      id: "spawner_pistol_default",
+      name: "Tactical Pistol Spawner",
+      enabled: true,
+      prefabId: "prefab_pistol",
+      intervalMinutes: 0.5,
+      maxCount: 1,
+      prefillOnStart: true,
+      designatedSpawnPoints: QUARRY_GUN_SPAWN_POINTS,
+    });
+
+    this.spawners.set(pistolSpawner.id, pistolSpawner);
   }
 
   public configureForMap(mapDef: GameMapDefinition): void {
+    this.spawners.delete("spawner_super_apple_default");
     this.spawners.set(
       "spawner_apple_default",
       new SceneSpawner({
@@ -80,26 +76,27 @@ export class SceneSpawnerManager {
       })
     );
     this.spawners.set(
-      "spawner_super_apple_default",
-      new SceneSpawner({
-        id: "spawner_super_apple_default",
-        name: "Super Apple Spawner",
-        enabled: true,
-        prefabId: "prefab_super_apple",
-        intervalMinutes: 1.0,
-        maxCount: 1,
-        designatedSpawnPoints: mapDef.superAppleSpawns,
-      })
-    );
-    this.spawners.set(
       "spawner_gun_default",
       new SceneSpawner({
         id: "spawner_gun_default",
-        name: "Gun Weapon Spawner",
+        name: "Automatic Blaster Spawner",
+        enabled: true,
+        prefabId: "prefab_blaster",
+        intervalMinutes: 0.5,
+        maxCount: mapDef.maxBlasters,
+        prefillOnStart: true,
+        designatedSpawnPoints: mapDef.gunSpawns,
+      })
+    );
+    this.spawners.set(
+      "spawner_pistol_default",
+      new SceneSpawner({
+        id: "spawner_pistol_default",
+        name: "Tactical Pistol Spawner",
         enabled: true,
         prefabId: "prefab_pistol",
         intervalMinutes: 0.5,
-        maxCount: mapDef.maxGuns,
+        maxCount: mapDef.maxPistols,
         prefillOnStart: true,
         designatedSpawnPoints: mapDef.gunSpawns,
       })

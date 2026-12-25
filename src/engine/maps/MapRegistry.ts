@@ -1,7 +1,6 @@
 import { Arena } from "../Arena.js";
 import { GameObject } from "../GameObject.js";
 import { RollModule } from "../RollModule.js";
-import { ConsumableModule } from "../ConsumableModule.js";
 import { GunModule } from "../GunModule.js";
 import {
   quarryPreset,
@@ -33,10 +32,10 @@ export interface GameMapDefinition {
   playerSpawns: MapSpawnPoint[];
   dummySpawn: MapSpawnPoint;
   appleSpawns: MapSpawnPoint[];
-  superAppleSpawns: MapSpawnPoint[];
   gunSpawns: MapSpawnPoint[];
   maxApples: number;
-  maxGuns: number;
+  maxBlasters: number;
+  maxPistols: number;
   createInitialObjects: () => GameObject[];
 }
 
@@ -52,14 +51,6 @@ const QUARRY_RESPAWN_SPAWNS: MapSpawnPoint[] = [
   { x: 15.0, y: 23.0, z: 0 },
   { x: 7.0, y: 15.0, z: 0 },
   { x: 23.0, y: 15.0, z: 0 },
-];
-
-const QUARRY_SUPER_APPLE_SPAWNS: MapSpawnPoint[] = [
-  { x: 15.0, y: 15.0, z: 0 },
-  { x: 8.5, y: 8.5, z: 0 },
-  { x: 21.5, y: 8.5, z: 0 },
-  { x: 8.5, y: 21.5, z: 0 },
-  { x: 21.5, y: 21.5, z: 0 },
 ];
 
 function makeGrid(cols: number, rows: number, fill: 0 | 1): number[][] {
@@ -90,31 +81,6 @@ function isAreaUniform(grid: number[][], cx: number, cy: number, halfSpan: numbe
     }
   }
   return true;
-}
-
-function makeSuperApple(id: string, x: number, y: number, z: number): GameObject {
-  return new GameObject({
-    id,
-    name: "Super Apple",
-    prefabId: "prefab_super_apple",
-    position: { x, y, z },
-    mass: 0.45,
-    colliderRadius: 0.30,
-    color: "#ff1493",
-    bounceMod: 0.20,
-    hasGravity: true,
-    hasVerticalPosition: true,
-    consumableModule: new ConsumableModule({
-      tag: "food",
-      unlimited: true,
-      totalEnergyJoules: 10000,
-      remainingEnergyJoules: 10000,
-      consumeRateWatts: 2000,
-      healRate: 0,
-      minScaleFloor: 1.0,
-      minRadiusFloor: 0.30,
-    }),
-  });
 }
 
 function makeStone(
@@ -162,6 +128,40 @@ function makeStarterPistol(id: string, x: number, y: number, z: number): GameObj
       bulletSpeed: 32.0,
       firingSeconds: 2.0,
       cooldownTime: 1.2,
+      bulletMass: 0.08,
+      gunLength: 0.55,
+      gunWidth: 0.22,
+      bulletColor: "#f59e0b",
+    }),
+  });
+}
+
+function makeStarterBlaster(id: string, x: number, y: number, z: number): GameObject {
+  return new GameObject({
+    id,
+    name: "Rapid Blaster",
+    prefabId: "prefab_blaster",
+    position: { x, y, z },
+    color: "#0284c7",
+    visualShape: "box",
+    mass: 0.55,
+    colliderRadius: 0.22,
+    bounceMod: 0.15,
+    hasGravity: true,
+    hasVerticalPosition: true,
+    gunModule: new GunModule({
+      fireRate: 10.0,
+      damagePerBullet: 12.0,
+      bulletSpeed: 50.0,
+      firingSeconds: 3.0,
+      cooldownTime: 1.8,
+      cooldownDelay: 0.4,
+      bulletMass: 0.04,
+      turnSpeed: 22,
+      aimTolerance: 0.15,
+      gunLength: 0.60,
+      gunWidth: 0.24,
+      bulletColor: "#38bdf8",
     }),
   });
 }
@@ -185,10 +185,10 @@ const QUARRY_MAP: GameMapDefinition = {
   playerSpawns: QUARRY_RESPAWN_SPAWNS,
   dummySpawn: { x: QUARRY_DUMMY_SPAWN.x, y: QUARRY_DUMMY_SPAWN.y, z: 0 },
   appleSpawns: QUARRY_APPLE_SPAWN_POINTS.map((p) => ({ x: p.x, y: p.y, z: p.z ?? 0 })),
-  superAppleSpawns: QUARRY_SUPER_APPLE_SPAWNS,
   gunSpawns: QUARRY_GUN_SPAWN_POINTS.map((p) => ({ x: p.x, y: p.y, z: p.z ?? 0 })),
   maxApples: 5,
-  maxGuns: 2,
+  maxBlasters: 2,
+  maxPistols: 1,
   createInitialObjects: () => createQuarryStones(),
 };
 
@@ -279,8 +279,7 @@ function buildTrenchesMap(): GameMapDefinition {
     .filter(([cx, cy]) => isAreaUniform(grid, cx, cy, 1, 1))
     .map(([cx, cy]) => ({ x: cx + 0.5, y: cy + 0.5, z: 1.0 }));
 
-  const superAppleSpawns = validPlateauLoot.slice(0, 5);
-  const gunSpawns = validPlateauLoot.slice(5, 13);
+  const gunSpawns = validPlateauLoot.slice(0, 12);
   const appleSpawns = validPlateauLoot;
 
   return {
@@ -299,18 +298,14 @@ function buildTrenchesMap(): GameMapDefinition {
     playerSpawns,
     dummySpawn: { x: 49.5, y: 36.5, z: 0 },
     appleSpawns,
-    superAppleSpawns,
     gunSpawns,
     maxApples: 12,
-    maxGuns: 5,
+    maxBlasters: 3,
+    maxPistols: 2,
     createInitialObjects: () => {
       const objs: GameObject[] = [];
-      if (superAppleSpawns[0]) {
-        objs.push(makeSuperApple("trench-super-apple", superAppleSpawns[0].x, superAppleSpawns[0].y, 1.0));
-      }
       // Scatter stones strictly on large elevated plateaus
       validPlateauLoot.forEach((pt, idx) => {
-        if (idx === 0) return;
         objs.push(
           makeStone(
             `trench-stone-${idx}`,
@@ -324,10 +319,11 @@ function buildTrenchesMap(): GameMapDefinition {
           )
         );
       });
-      // Starter guns on No Man's Land ridge plateaus
-      gunSpawns.slice(0, 3).forEach((pt, idx) => {
-        objs.push(makeStarterPistol(`trench-pistol-${idx + 1}`, pt.x, pt.y, 1.0));
-      });
+      // Starter automatic Rapid Blasters & Tactical Pistols on No Man's Land ridge plateaus
+      if (gunSpawns[0]) objs.push(makeStarterBlaster("trench-blaster-1", gunSpawns[0].x, gunSpawns[0].y, 1.0));
+      if (gunSpawns[1]) objs.push(makeStarterBlaster("trench-blaster-2", gunSpawns[1].x, gunSpawns[1].y, 1.0));
+      if (gunSpawns[5]) objs.push(makeStarterPistol("trench-pistol-1", gunSpawns[5].x, gunSpawns[5].y, 1.0));
+      if (gunSpawns[6]) objs.push(makeStarterPistol("trench-pistol-2", gunSpawns[6].x, gunSpawns[6].y, 1.0));
       return objs;
     },
   };
@@ -448,14 +444,6 @@ function buildHungerGamesMap(): GameMapDefinition {
     gunSpawns.push({ x: cx + Math.cos(a) * rad, y: cy + Math.sin(a) * rad, z: 0 });
   }
 
-  const superAppleSpawns: MapSpawnPoint[] = [
-    { x: cx, y: cy, z: 0 },
-    { x: cx + 2.0, y: cy, z: 0 },
-    { x: cx - 2.0, y: cy, z: 0 },
-    { x: cx, y: cy + 2.0, z: 0 },
-    { x: cx, y: cy - 2.0, z: 0 },
-  ];
-
   return {
     id: "hunger_games",
     name: "🏹 The Cornucopia",
@@ -472,18 +460,22 @@ function buildHungerGamesMap(): GameMapDefinition {
     playerSpawns,
     dummySpawn: { x: 50, y: 42, z: 0 },
     appleSpawns,
-    superAppleSpawns,
     gunSpawns,
     maxApples: 12,
-    maxGuns: 6,
+    maxBlasters: 4,
+    maxPistols: 3,
     createInitialObjects: () => {
-      const objs: GameObject[] = [
-        makeSuperApple("hg-super-apple-center", cx, cy, 0),
-      ];
-      // 4 starter guns ringed tight around the center Cornucopia
-      for (let i = 0; i < 4; i++) {
-        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-        objs.push(makeStarterPistol(`hg-pistol-${i + 1}`, cx + Math.cos(a) * 2.8, cy + Math.sin(a) * 2.8, 0));
+      const objs: GameObject[] = [];
+      // 3 automatic Rapid Blasters + 3 Tactical Pistols ringed tight around the center Cornucopia
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const gx = cx + Math.cos(a) * 2.8;
+        const gy = cy + Math.sin(a) * 2.8;
+        if (i % 2 === 0) {
+          objs.push(makeStarterBlaster(`hg-blaster-${Math.floor(i / 2) + 1}`, gx, gy, 0));
+        } else {
+          objs.push(makeStarterPistol(`hg-pistol-${Math.floor(i / 2) + 1}`, gx, gy, 0));
+        }
       }
       // 12 throwing stones strictly in the center circle (r <= 7.0)
       for (let i = 0; i < 12; i++) {
@@ -582,14 +574,6 @@ function buildSkybridgeCitadelMap(): GameMapDefinition {
     { x: 88.0, y: 88.0, z: 1.0 },
   ];
 
-  const superAppleSpawns: MapSpawnPoint[] = [
-    { x: 50.0, y: 50.0, z: 1.0 },
-    { x: 46.5, y: 46.5, z: 1.0 },
-    { x: 53.5, y: 46.5, z: 1.0 },
-    { x: 46.5, y: 53.5, z: 1.0 },
-    { x: 53.5, y: 53.5, z: 1.0 },
-  ];
-
   const gunSpawns: MapSpawnPoint[] = [
     { x: 50.0, y: 30.0, z: 1.0 },
     { x: 50.0, y: 70.0, z: 1.0 },
@@ -633,17 +617,16 @@ function buildSkybridgeCitadelMap(): GameMapDefinition {
     playerSpawns,
     dummySpawn: { x: 50.0, y: 39.5, z: 0 },
     appleSpawns,
-    superAppleSpawns,
     gunSpawns,
     maxApples: 12,
-    maxGuns: 5,
+    maxBlasters: 3,
+    maxPistols: 2,
     createInitialObjects: () => {
       const objs: GameObject[] = [
-        makeSuperApple("citadel-super-apple", 50.0, 50.0, 1.0),
+        makeStarterBlaster("citadel-blaster-spire-w", 47.0, 50.0, 1.0),
+        makeStarterBlaster("citadel-blaster-spire-e", 53.0, 50.0, 1.0),
         makeStarterPistol("citadel-pistol-n", 50.0, 30.0, 1.0),
         makeStarterPistol("citadel-pistol-s", 50.0, 70.0, 1.0),
-        makeStarterPistol("citadel-pistol-w", 30.0, 50.0, 1.0),
-        makeStarterPistol("citadel-pistol-e", 70.0, 50.0, 1.0),
       ];
       appleSpawns.forEach((pt, idx) => {
         objs.push(
@@ -763,12 +746,6 @@ function buildSpiralColosseumMap(): GameMapDefinition {
     { x: cx, y: cy + 5.5, z: 0 },
   ];
 
-  const superAppleSpawns: MapSpawnPoint[] = [
-    { x: cx, y: cy, z: 0 },
-    { x: cx + 3.0, y: cy, z: 0 },
-    { x: cx - 3.0, y: cy, z: 0 },
-  ];
-
   return {
     id: "spiral_colosseum",
     name: "🌀 Spiral Colosseum",
@@ -785,13 +762,14 @@ function buildSpiralColosseumMap(): GameMapDefinition {
     playerSpawns,
     dummySpawn: { x: cx, y: cy - 7.5, z: 0 },
     appleSpawns,
-    superAppleSpawns,
     gunSpawns,
     maxApples: 10,
-    maxGuns: 4,
+    maxBlasters: 3,
+    maxPistols: 2,
     createInitialObjects: () => {
       const objs: GameObject[] = [
-        makeSuperApple("colo-super-apple", cx, cy, 0),
+        makeStarterBlaster("colo-blaster-n", cx, cy - 5.5, 0),
+        makeStarterBlaster("colo-blaster-s", cx, cy + 5.5, 0),
         makeStarterPistol("colo-pistol-w", cx - 5.5, cy, 0),
         makeStarterPistol("colo-pistol-e", cx + 5.5, cy, 0),
       ];
@@ -939,10 +917,10 @@ export function renderMapPreviewSvg(mapDef: GameMapDefinition): string {
       const py = ((pt.y / mapDef.height) * 100).toFixed(1);
       return `<circle cx="${px}" cy="${py}" r="1.7" fill="#fbbf24"/>`;
     }),
-    ...mapDef.superAppleSpawns.slice(0, 1).map((pt) => {
+    ...mapDef.gunSpawns.slice(0, 4).map((pt) => {
       const px = ((pt.x / mapDef.width) * 100).toFixed(1);
       const py = ((pt.y / mapDef.height) * 100).toFixed(1);
-      return `<circle cx="${px}" cy="${py}" r="2.7" fill="#f472b6"/>`;
+      return `<circle cx="${px}" cy="${py}" r="2.2" fill="#38bdf8"/>`;
     }),
   ].join("");
 
