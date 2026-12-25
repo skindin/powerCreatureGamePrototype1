@@ -3230,6 +3230,48 @@ export class ModularBlockEvaluator {
     char.rollStickDirection = null;
     char.showRollTrajectory = false;
 
+    const tryAutoWalkOnFullBrakeStop = (rollBlk: RollMovementControlBlock | null | undefined): boolean => {
+      if (!rollBlk || !rollBlk.enabled || rollBlk.autoWalkOnFullBrakeStop === false) return false;
+      if (char.locomotionMode !== "roll" || !char.isBraking) return false;
+      const canEnterWalk = Boolean(
+        char.walkingModule &&
+        char.walkingModule.enabled &&
+        (!char.locomotionStanceModule ||
+          !char.locomotionStanceModule.enabled ||
+          char.locomotionStanceModule.supportedModes.includes("walk"))
+      );
+      if (!canEnterWalk) return false;
+      const roll = char.rollModule;
+      const spinSpeed = roll
+        ? Math.hypot(roll.angularVelocity.x, roll.angularVelocity.y, roll.angularVelocity.z)
+        : 0;
+      const curSpeed = Math.hypot(char.velocity.x, char.velocity.y);
+      if (spinSpeed > 0.05 || (char.isRestingOnSurface && curSpeed > 0.05)) return false;
+
+      if (roll) {
+        roll.angularVelocity.x = 0;
+        roll.angularVelocity.y = 0;
+        roll.angularVelocity.z = 0;
+      }
+      if (curSpeed <= 0.05) {
+        char.velocity.x = 0;
+        char.velocity.y = 0;
+      }
+      char.locomotionMode = "walk";
+      if (char.locomotionStanceModule) {
+        char.locomotionStanceModule.isAutoBrakingFromRoll = false;
+        char.locomotionStanceModule.isRollDisabledByWalkStance = true;
+      }
+      if (char.rollModule) {
+        char.rollModule.enabled = false;
+      }
+      isBraking = false;
+      char.isBraking = false;
+      activeDisabledByStance = getStanceDisabledBlockTypes(resolvedBlocks, char.locomotionMode);
+      rollInheritsWalk = false;
+      return true;
+    };
+
     // Process blocks in order
     for (const block of orderedBlocks) {
       if (!block.enabled) continue;
@@ -3263,6 +3305,7 @@ export class ModularBlockEvaluator {
             }
           }
           char.isBraking = isBraking;
+          tryAutoWalkOnFullBrakeStop(b);
 
           // --- Auto-reenter Roll Mode from Walk stance (if enough roll energy) ---
           {
@@ -3739,6 +3782,7 @@ export class ModularBlockEvaluator {
             }
           }
           char.isBraking = isBraking;
+          tryAutoWalkOnFullBrakeStop(rollControlBlock);
           if (rollInheritsWalk && rollControlBlock) {
             evalRollAccelerateInMotion(rollControlBlock);
           }

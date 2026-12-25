@@ -12513,7 +12513,7 @@
           "maxSprintSpeed": 28,
           "brakeDeceleration": 60,
           "freeRollResistance": 0.06,
-          "brakeRollResistance": 50,
+          "brakeRollResistance": 30,
           "rollBounce": 0.5,
           "brakeBounce": 0.2,
           "antiDriftResistance": 50,

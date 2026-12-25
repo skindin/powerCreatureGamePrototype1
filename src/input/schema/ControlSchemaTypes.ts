@@ -450,6 +450,7 @@ export interface RollMovementControlBlock extends ControlBlockBase {
   doubleTapDirectionToSprint?: boolean; // When true, double-tapping any directional move key triggers fast roll / sprint until movement stops
   doubleTapSprintWindowMs?: number;     // Max time window (ms) between taps to trigger double-tap sprint (default 280)
   brake?: BlockInputSlot; // Dedicated brake key/button for rolling creatures (e.g. Space / Gamepad LT)
+  autoWalkOnFullBrakeStop?: boolean; // Default true: automatically enter Walk mode when braking stops spin completely
   faceRollDirection?: boolean; // Default true: automatically face roll movement direction
   reenterRollOnAccelerateTrigger?: boolean; // When in Walk stance with enough roll energy, pressing roll accelerate trigger (forwardTrigger / accelerateInMotionTrigger) toggles Roll mode back on
   reenterRollOnDoubleTapDirection?: boolean; // When in Walk stance with enough roll energy, double-tapping a directional movement key toggles Roll mode back on

@@ -2574,6 +2574,10 @@ export class ControlsInspector {
                 <input type="checkbox" class="block-roll-trajectory-toggle" data-block-id="${b.id}" ${b.showRollTrajectory ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
                 <span>Show Roll Trajectory Preview (stops at walls &amp; objects)</span>
               </label>
+              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
+                <input type="checkbox" class="block-roll-auto-walk-brake-stop" data-block-id="${b.id}" ${b.autoWalkOnFullBrakeStop !== false ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                <span>Auto-Enter Walk Mode when braking stops spin completely</span>
+              </label>
             </div>
           </div>
         `;
@@ -6747,6 +6751,19 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as RollMovementControlBlock;
           if (block) {
             block.showRollTrajectory = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      // Auto-enter Walk Mode when braking stops spin completely
+      root.querySelectorAll(".block-roll-auto-walk-brake-stop").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as RollMovementControlBlock;
+          if (block) {
+            block.autoWalkOnFullBrakeStop = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

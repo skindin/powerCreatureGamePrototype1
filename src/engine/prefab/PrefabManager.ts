@@ -502,7 +502,7 @@ export class PrefabManager {
         enforceMaxSprintSpeed: true,
         brakeDeceleration: 60,
         freeRollResistance: 0.06,
-        brakeRollResistance: 10,
+        brakeRollResistance: 30,
         rollBounce: 0.85,
         brakeBounce: 0.2,
         antiDriftResistance: 11,
