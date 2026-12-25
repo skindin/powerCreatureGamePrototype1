@@ -1,6 +1,6 @@
 {
-  "version": 303,
-  "lastSaved": "2026-12-25T07:36:18.861Z",
+  "version": 306,
+  "lastSaved": "2026-12-25T07:39:27.706Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -25894,7 +25894,7 @@
                 "elevationMode": "fixedSurfaceOffset",
                 "floatHeight": 1.5,
                 "floatActivationMode": "hold",
-                "aimInputModeOverride": "inherit",
+                "aimInputModeOverride": "cursor",
                 "objectAimModeOverride": "inherit",
                 "cursorPresetId": "cursor_precision",
                 "frozenObjectAnchor": "player",
@@ -28415,7 +28415,7 @@
               "elevationMode": "fixedSurfaceOffset",
               "floatHeight": 1.5,
               "floatActivationMode": "hold",
-              "aimInputModeOverride": "inherit",
+              "aimInputModeOverride": "cursor",
               "objectAimModeOverride": "inherit",
               "cursorPresetId": "cursor_precision",
               "frozenObjectAnchor": "player",
