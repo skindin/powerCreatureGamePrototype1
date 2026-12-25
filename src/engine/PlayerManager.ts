@@ -1037,7 +1037,7 @@ export class PlayerManager {
     const kEntry = this.players.get("keyboard");
     const isUnassignedKeyboard = !kEntry && this.players.size === 0 && input.isKeyboardActive && !input.isKeyboardSuspended;
     const kCharCheck = kEntry ? kEntry.character : this.baseCharacter;
-    if ((kEntry || isUnassignedKeyboard) && !input.isKeyboardSuspended && !kCharCheck.isDying && !(kCharCheck as any).isAwaitingRespawn) {
+    if ((kEntry || isUnassignedKeyboard) && !input.isKeyboardSuspended && !input.isKeyboardMenuBlockingInput?.() && !kCharCheck.isDying && !(kCharCheck as any).isAwaitingRespawn) {
       const kChar = kEntry ? kEntry.character : this.baseCharacter;
       const kSchema = ControlsInspector.getActiveSchema(kChar);
       const isHolding = kChar.heldObject !== null || Boolean(kChar.grappledTarget) || Boolean(kChar.telekineticTarget);

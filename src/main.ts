@@ -30,7 +30,7 @@ import {
   subscribeControlSchemaRevision,
 } from "./input/schema/ControlLegendBuilder.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "./engine/PlayerNamePolicy.js";
-import { ControllerQuickMenu } from "./ui/ControllerQuickMenu.js";
+import { ControllerQuickMenu, type QuickMenuLocalPlayer } from "./ui/ControllerQuickMenu.js";
 import { CharacterSelectModal } from "./ui/CharacterSelectModal.js";
 import { ControlMapOverlay } from "./ui/ControlMapOverlay.js";
 import { registerViewportLayoutGameLoop } from "./ui/ViewportLayout.js";
@@ -1151,7 +1151,20 @@ async function bootstrap(): Promise<void> {
     return false;
   };
   inputManager.isControllerMenuBlockingInput = (slotIndex?: number) => {
-    if (ControllerQuickMenu.getInstance().isSuppressingGameplayInput()) return true;
+    const quickMenu = ControllerQuickMenu.getInstance();
+    if (typeof slotIndex === "number") {
+      const isSoloOrUnbound =
+        gameLoop.playerManager.players.size <= 1 ||
+        !gameLoop.playerManager.players.has(`gamepad-${slotIndex}`);
+      if (
+        quickMenu.isSuppressingGameplayInputForGamepad(slotIndex) ||
+        (isSoloOrUnbound && quickMenu.isSuppressingGameplayInput())
+      ) {
+        return true;
+      }
+    } else {
+      if (quickMenu.isSuppressingGameplayInput()) return true;
+    }
     if (isAnyDomMenuOverlayOpen()) return true;
     const charSelect = CharacterSelectModal.getInstance();
     const controlMap = ControlMapOverlay.getInstance();
@@ -1167,6 +1180,8 @@ async function bootstrap(): Promise<void> {
     }
     return false;
   };
+  inputManager.isKeyboardMenuBlockingInput = () =>
+    ControllerQuickMenu.getInstance().isSuppressingGameplayInputForKeyboard();
   // Immediately suppress held gamepad/keyboard/mouse inputs when confirming a character in CharacterSelectModal
   // so pressing A / Space or clicking to choose a character never causes an immediate jump or action.
   window.addEventListener("character-select-confirmed", (evt: Event) => {
@@ -1195,21 +1210,79 @@ async function bootstrap(): Promise<void> {
   });
   inputManager.isGamepadCancelSuppressed = (slotIndex: number) =>
     ControlMapOverlay.getInstance().isSuppressingCancelButton(slotIndex);
-  inputManager.onGamepadMenuPressed = (slotIndex: number) => {
+  const removeLocalPlayerCleanly = (playerId: string): void => {
+    ControlMapOverlay.getInstance().close(playerId);
+    CharacterSelectModal.getInstance().close(playerId);
+    ControllerQuickMenu.getInstance().closeByPlayerId(playerId);
+    if (playerId === "keyboard") {
+      inputManager.clearHeldInputs();
+      inputManager.suppressKeysUntilRelease(["Enter", "NumpadEnter", "Space", "Escape"]);
+    } else if (playerId.startsWith("gamepad-")) {
+      const idx = parseInt(playerId.replace("gamepad-", ""), 10);
+      if (!isNaN(idx)) {
+        inputManager.suppressHeldGamepadButtons(idx);
+      }
+    }
+    gameLoop.removePlayer(playerId);
+  };
+
+  const buildLocalPlayersList = (selfPlayerId: string | null): QuickMenuLocalPlayer[] => {
+    return Array.from(gameLoop.playerManager.players.values())
+      .sort((a, b) => a.playerNumber - b.playerNumber)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        playerNumber: p.playerNumber,
+        color: p.color,
+        deviceLabel: p.isKeyboard
+          ? "Keyboard & Mouse"
+          : p.deviceInfo || `Controller #${(p.slotIndex ?? 0) + 1}`,
+        isSelf: selfPlayerId === p.id,
+      }));
+  };
+
+  const handleQuickMenuRespawn = (targetChar: Character | null, fallbackPlayerId: string): void => {
+    if (!targetChar || targetChar.isDying || (targetChar as any).isAwaitingRespawn) return;
+    if (activeGameMode === "online" && onlineClient.status === "connected") {
+      if (targetChar.onZeroEnergyDeath) {
+        targetChar.onZeroEnergyDeath();
+      } else {
+        ClientActionDispatcher.dispatchZeroEnergyDeath(
+          (act) => onlineClient.queueReliableAction(act),
+          false,
+          targetChar.playerId || fallbackPlayerId,
+          gameLoop.currentTick
+        );
+      }
+      targetChar.dieAndRespawn(arena, undefined, 0);
+    } else {
+      targetChar.dieAndRespawn(arena, undefined, 0);
+    }
+  };
+
+  const openQuickMenuForGamepad = (slotIndex: number): void => {
     const quickMenu = ControllerQuickMenu.getInstance();
     if (CharacterSelectModal.getInstance().isOpenForGamepad(slotIndex)) return;
-    if (!quickMenu.canOpenNow()) return;
+    if (!quickMenu.canOpenNowForGamepad(slotIndex)) return;
 
     const gpKey = `gamepad-${slotIndex}`;
     const gpEntry = gameLoop.playerManager.players.get(gpKey);
     const activePlayers = Array.from(gameLoop.playerManager.players.values());
     const targetEntry = gpEntry || (activePlayers.length === 1 ? activePlayers[0] : null);
     const targetChar = targetEntry?.character || null;
+    const scopeToViewportPlayerId = gpEntry
+      ? gpEntry.id
+      : activePlayers.length === 1
+        ? activePlayers[0].id
+        : null;
+    const selfPlayerId = gpEntry ? gpEntry.id : null;
+
     if (targetEntry) {
       ControlMapOverlay.getInstance().close(targetEntry.id);
     } else {
       ControlMapOverlay.getInstance().close(gpKey);
     }
+
     const canRespawn = Boolean(
       targetChar && !targetChar.isDying && !(targetChar as any).isAwaitingRespawn
     );
@@ -1218,32 +1291,109 @@ async function bootstrap(): Promise<void> {
       : `Controller #${slotIndex + 1}`;
 
     quickMenu.open({
+      playerId: gpKey,
+      scopeToViewportPlayerId,
+      playerNumber: targetEntry?.playerNumber,
+      inputSource: "gamepad",
       gamepadSlotIndex: slotIndex,
       currentMode: activeGameMode,
       canRespawn,
+      canRemoveSelf: Boolean(selfPlayerId),
+      selfPlayerId,
       playerLabel,
       onSwitchMode: (targetMode) => {
         setGameMode(targetMode);
       },
       onRespawn: () => {
-        if (!targetChar || targetChar.isDying || (targetChar as any).isAwaitingRespawn) return;
-        if (activeGameMode === "online" && onlineClient.status === "connected") {
-          if (targetChar.onZeroEnergyDeath) {
-            targetChar.onZeroEnergyDeath();
-          } else {
-            ClientActionDispatcher.dispatchZeroEnergyDeath(
-              (act) => onlineClient.queueReliableAction(act),
-              false,
-              targetEntry?.id || targetChar.playerId || gpKey,
-              gameLoop.currentTick
-            );
-          }
-          targetChar.dieAndRespawn(arena, undefined, 0);
-        } else {
-          targetChar.dieAndRespawn(arena, undefined, 0);
+        handleQuickMenuRespawn(targetChar, targetEntry?.id || gpKey);
+      },
+      onRemoveSelf: () => {
+        if (selfPlayerId) {
+          removeLocalPlayerCleanly(selfPlayerId);
         }
       },
+      getLocalPlayers: () => buildLocalPlayersList(selfPlayerId),
+      onRemovePlayer: (pid) => {
+        removeLocalPlayerCleanly(pid);
+      },
+      onClose: () => {
+        inputManager.suppressHeldGamepadButtons(slotIndex);
+      },
     });
+  };
+
+  const openQuickMenuForKeyboard = (): void => {
+    const quickMenu = ControllerQuickMenu.getInstance();
+    if (isAnyDomMenuOverlayOpen()) return;
+    const charSelect = CharacterSelectModal.getInstance();
+    if (
+      charSelect.isOpen("keyboard") ||
+      (gameLoop.playerManager.players.size <= 1 && charSelect.isOpen())
+    ) {
+      return;
+    }
+    if (!quickMenu.canOpenNowForKeyboard()) return;
+
+    const kbEntry = gameLoop.playerManager.players.get("keyboard");
+    const activePlayers = Array.from(gameLoop.playerManager.players.values());
+    const targetEntry = kbEntry || (activePlayers.length === 1 ? activePlayers[0] : null);
+    const targetChar = targetEntry?.character || null;
+    const scopeToViewportPlayerId = kbEntry
+      ? kbEntry.id
+      : activePlayers.length === 1
+        ? activePlayers[0].id
+        : null;
+    const selfPlayerId = kbEntry ? kbEntry.id : null;
+
+    if (targetEntry) {
+      ControlMapOverlay.getInstance().close(targetEntry.id);
+    } else {
+      ControlMapOverlay.getInstance().close("keyboard");
+    }
+
+    inputManager.clearHeldInputs();
+    inputManager.suppressKeysUntilRelease(["Enter", "NumpadEnter"]);
+
+    const canRespawn = Boolean(
+      targetChar && !targetChar.isDying && !(targetChar as any).isAwaitingRespawn
+    );
+    const playerLabel = kbEntry ? `${kbEntry.name} (Keyboard)` : "Keyboard";
+
+    quickMenu.open({
+      playerId: "keyboard",
+      scopeToViewportPlayerId,
+      playerNumber: targetEntry?.playerNumber,
+      inputSource: "keyboard",
+      gamepadSlotIndex: null,
+      currentMode: activeGameMode,
+      canRespawn,
+      canRemoveSelf: Boolean(selfPlayerId),
+      selfPlayerId,
+      playerLabel,
+      onSwitchMode: (targetMode) => {
+        setGameMode(targetMode);
+      },
+      onRespawn: () => {
+        handleQuickMenuRespawn(targetChar, targetEntry?.id || "keyboard");
+      },
+      onRemoveSelf: () => {
+        if (selfPlayerId) {
+          removeLocalPlayerCleanly(selfPlayerId);
+        }
+      },
+      getLocalPlayers: () => buildLocalPlayersList(selfPlayerId),
+      onRemovePlayer: (pid) => {
+        removeLocalPlayerCleanly(pid);
+      },
+      onClose: () => {
+        inputManager.clearHeldInputs();
+        inputManager.suppressKeysUntilRelease(["Enter", "NumpadEnter", "Space", "Escape"]);
+      },
+    });
+  };
+
+  inputManager.onGamepadMenuPressed = (slotIndex: number) => {
+    openQuickMenuForGamepad(slotIndex);
   };
 
   // Controller Left Center / View / Back button (button 8) toggles per-viewport Graphical Control Map
@@ -1342,6 +1492,37 @@ async function bootstrap(): Promise<void> {
       e.preventDefault();
       if (e.repeat) return;
       togglePrimaryControlMap();
+    },
+    { capture: true }
+  );
+
+  // Keyboard Enter / NumpadEnter opens the Quick Menu scoped to keyboard's split-screen viewport
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if ((e.code !== "Enter" && e.code !== "NumpadEnter") || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.tagName === "BUTTON" ||
+          target.tagName === "A" ||
+          target.isContentEditable ||
+          Boolean(target.closest("#dev-panel, .modal-overlay, .view-settings-panel")))
+      ) {
+        return;
+      }
+      if (ControllerQuickMenu.getInstance().isOpenForKeyboard()) return;
+      if (isAnyDomMenuOverlayOpen()) return;
+      const charSelect = CharacterSelectModal.getInstance();
+      if (charSelect.isOpen("keyboard") || (gameLoop.playerManager.players.size <= 1 && charSelect.isOpen())) return;
+      if (!ControllerQuickMenu.getInstance().canOpenNowForKeyboard()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      openQuickMenuForKeyboard();
     },
     { capture: true }
   );

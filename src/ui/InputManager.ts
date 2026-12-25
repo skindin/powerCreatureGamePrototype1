@@ -180,6 +180,7 @@ export class InputManager {
   public onGamepadMenuPressed?: (slotIndex: number) => void;
   public onGamepadControlMapPressed?: (slotIndex: number) => void;
   public isControllerMenuBlockingInput?: (slotIndex?: number) => boolean;
+  public isKeyboardMenuBlockingInput?: () => boolean;
   public isGamepadCancelSuppressed?: (slotIndex: number) => boolean;
   private prevMenuButtons: Map<number, boolean> = new Map();
   private prevSelectButtons: Map<number, boolean> = new Map();
@@ -875,6 +876,10 @@ export class InputManager {
       // Do not listen for first-player or keyboard gameplay input until the game is running
       const gameRunning = !this.isGameRunning || this.isGameRunning();
       if (!gameRunning) {
+        return;
+      }
+
+      if (this.isKeyboardMenuBlockingInput?.()) {
         return;
       }
 
