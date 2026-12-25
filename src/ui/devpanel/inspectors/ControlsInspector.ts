@@ -3619,6 +3619,7 @@ export class ControlsInspector {
         b.consumeHoldContinue = b.consumeHoldContinue ?? true;
         b.consumeHoldThresholdMs = Math.max(40, Math.min(1500, Number(b.consumeHoldThresholdMs ?? 220) || 220));
         b.consumeChainPickupOnHold = b.consumeChainPickupOnHold ?? true;
+        b.consumeToggleStopWhenFull = Boolean(b.consumeToggleStopWhenFull);
         b.swapRequiresHolding = Boolean(b.swapRequiresHolding);
         b.triggerPickupWhenEmptyHanded = b.triggerPickupWhenEmptyHanded ?? true;
         b.pickupAndConsumeWhenEmpty = b.pickupAndConsumeWhenEmpty ?? true;
@@ -3690,6 +3691,12 @@ export class ControlsInspector {
                   <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
                     <input type="checkbox" class="block-item-consume-chain-hold" data-block-id="${b.id}" ${b.consumeChainPickupOnHold ? "checked" : ""} />
                     <span>While holding Eat, pick up &amp; eat the next selected food automatically</span>
+                  </label>
+                ` : ""}
+                ${effectiveConsumeUiMode !== "hold" ? `
+                  <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
+                    <input type="checkbox" class="block-item-consume-stop-when-full" data-block-id="${b.id}" ${b.consumeToggleStopWhenFull ? "checked" : ""} />
+                    <span>Toggle-eat pauses when full &amp; resumes if energy drops (holding Eat still eats while full)</span>
                   </label>
                 ` : ""}
               </div>
@@ -7283,6 +7290,19 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as ItemInteractionControlBlock;
           if (block) {
             block.consumeChainPickupOnHold = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      // Toggle-eat pause when full checkbox
+      root.querySelectorAll(".block-item-consume-stop-when-full").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as ItemInteractionControlBlock;
+          if (block) {
+            block.consumeToggleStopWhenFull = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

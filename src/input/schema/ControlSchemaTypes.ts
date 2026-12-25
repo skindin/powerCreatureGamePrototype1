@@ -604,6 +604,7 @@ export interface ItemInteractionControlBlock extends ControlBlockBase {
   consumeHoldContinue?: boolean;             // Default true (in toggle mode): holding >= consumeHoldThresholdMs continues eating and stops on release; quick tap toggles on/off
   consumeHoldThresholdMs?: number;           // Default 220 (ms): press duration >= threshold counts as a hold; shorter counts as a quick tap
   consumeChainPickupOnHold?: boolean;        // Default true: while holding the eat button to eat, automatically pick up & eat the next selected food
+  consumeToggleStopWhenFull?: boolean;       // Default false: in toggle mode, pause eating once full and auto-resume if energy drops while toggled on; holding Eat still eats even when full
   fireWeapon?: BlockInputSlot;               // Button/Trigger to fire held weapon / gun
   swapRequiresHolding?: boolean;             // Default false
   triggerPickupWhenEmptyHanded?: boolean;    // Default false: if swap or secondary is pressed when empty-handed, triggers pickup

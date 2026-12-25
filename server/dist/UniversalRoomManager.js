@@ -8711,30 +8711,8 @@ class RollMovementCapability {
       }
     }
   }
-  /**
-   * Computes a straight swept-circle roll trajectory along the ball's live velocity
-   * (falling back to rollSteerDirection when nearly stationary), stopping at the first
-   * arena boundary, wall face/corner, object, or character.
-   */
-  static computeRollTrajectoryPreview(char, arena2, entities) {
-    var _a, _b;
-    let dirX = 0;
-    let dirY = 0;
-    const stickMag = char.rollStickDirection ? Math.hypot(char.rollStickDirection.x, char.rollStickDirection.y) : 0;
-    const speed = Math.hypot(char.velocity.x, char.velocity.y);
-    if (stickMag > 0.05 && char.rollStickDirection) {
-      dirX = char.rollStickDirection.x / stickMag;
-      dirY = char.rollStickDirection.y / stickMag;
-    } else if (speed > 0.15) {
-      dirX = char.velocity.x / speed;
-      dirY = char.velocity.y / speed;
-    } else {
-      return null;
-    }
-    const R = char.hasCollider ? char.colliderRadius : ((_a = char.colliderModule) == null ? void 0 : _a.radius) ?? 0.44;
-    const ox = char.position.x;
-    const oy = char.position.y;
-    const oz = char.position.z ?? 0;
+  static castFlatSweep(char, arena2, entities, ox, oy, oz, dirX, dirY, R) {
+    var _a;
     const eps = 1e-3;
     let bestDist = Infinity;
     let hitType = "none";
@@ -8875,7 +8853,7 @@ class RollMovementCapability {
         continue;
       }
       if (!ent.hasCollider && !ent.colliderModule) continue;
-      const entR = ent.hasCollider ? ent.colliderRadius : ((_b = ent.colliderModule) == null ? void 0 : _b.radius) ?? 0.35;
+      const entR = ent.hasCollider ? ent.colliderRadius : ((_a = ent.colliderModule) == null ? void 0 : _a.radius) ?? 0.35;
       const entZ = ent.position.z ?? 0;
       if (Math.abs(entZ - oz) > Math.max(0.85, (R + entR) * 1.2)) continue;
       const sumR = R + entR;
@@ -8896,31 +8874,272 @@ class RollMovementCapability {
       if (tHit !== null && tHit >= 0 && tHit < bestDist) {
         bestDist = tHit;
         hitType = ent.isCharacter ? "character" : "object";
-        const endX2 = ox + tHit * dirX;
-        const endY2 = oy + tHit * dirY;
+        const endX = ox + tHit * dirX;
+        const endY = oy + tHit * dirY;
         const ratio = sumR > 1e-6 ? R / sumR : 0.5;
-        contactX = endX2 + (ent.position.x - endX2) * ratio;
-        contactY = endY2 + (ent.position.y - endY2) * ratio;
+        contactX = endX + (ent.position.x - endX) * ratio;
+        contactY = endY + (ent.position.y - endY) * ratio;
       }
     }
-    if (!Number.isFinite(bestDist) || bestDist < 0.02 && hitType === "none") {
+    if (!Number.isFinite(bestDist)) {
+      return { dist: 0, endX: ox, endY: oy, contactX: ox, contactY: oy, hitType: "none" };
+    }
+    return {
+      dist: bestDist,
+      endX: ox + bestDist * dirX,
+      endY: oy + bestDist * dirY,
+      contactX,
+      contactY,
+      hitType
+    };
+  }
+  /**
+   * Computes a swept-circle roll trajectory along the ball's stick direction when pushed,
+   * otherwise its live velocity. When elevated or airborne, simulates a 3D parabolic drop
+   * under gravity when rolling off a wall ledge and continues along the ground until impact.
+   */
+  static computeRollTrajectoryPreview(char, arena2, entities) {
+    var _a;
+    let dirX = 0;
+    let dirY = 0;
+    const stickMag = char.rollStickDirection ? Math.hypot(char.rollStickDirection.x, char.rollStickDirection.y) : 0;
+    const speed = Math.hypot(char.velocity.x, char.velocity.y);
+    if (stickMag > 0.05 && char.rollStickDirection) {
+      dirX = char.rollStickDirection.x / stickMag;
+      dirY = char.rollStickDirection.y / stickMag;
+    } else if (speed > 0.15) {
+      dirX = char.velocity.x / speed;
+      dirY = char.velocity.y / speed;
+    } else {
       return null;
     }
-    const endX = ox + bestDist * dirX;
-    const endY = oy + bestDist * dirY;
+    const R = char.hasCollider ? char.colliderRadius : ((_a = char.colliderModule) == null ? void 0 : _a.radius) ?? 0.44;
+    const ox = char.position.x;
+    const oy = char.position.y;
+    const oz = char.position.z ?? 0;
+    const vz0 = char.isRestingOnSurface ? 0 : char.verticalVelocity ?? 0;
+    if (oz <= 0.05 && vz0 <= 0.05) {
+      const hit = RollMovementCapability.castFlatSweep(char, arena2, entities, ox, oy, 0, dirX, dirY, R);
+      if (hit.dist < 0.02 && hit.hitType === "none") return null;
+      return {
+        startX: ox,
+        startY: oy,
+        z: 0,
+        endX: hit.endX,
+        endY: hit.endY,
+        endZ: 0,
+        contactX: hit.contactX,
+        contactY: hit.contactY,
+        dirX,
+        dirY,
+        distance: hit.dist,
+        ballRadius: R,
+        hitType: hit.hitType,
+        points: [
+          { x: ox, y: oy, z: 0 },
+          { x: hit.endX, y: hit.endY, z: 0 }
+        ]
+      };
+    }
+    const horizSpeed = stickMag <= 0.05 ? Math.max(0.5, speed) : speed > 1.5 ? speed : Math.max(speed, 6);
+    const g = arena2.gravity || 30;
+    const wallH = arena2.wallHeight;
+    const supportR = Math.max(0.05, R - 1e-3);
+    const stepDt = Math.min(1 / 90, 0.14 / Math.max(1, horizSpeed));
+    const maxSteps = 260;
+    let x = ox;
+    let y = oy;
+    let z = oz;
+    let vz = vz0;
+    let totalDist = 0;
+    let lastSampleDist = 0;
+    const points = [{ x: ox, y: oy, z: oz }];
+    const checkEntityHit = (px, py, pz) => {
+      var _a2;
+      for (const ent of entities) {
+        if (ent === char || ent.isHeld || ent.isDying || ent.isAwaitingCharacterSelect) {
+          continue;
+        }
+        if (!ent.hasCollider && !ent.colliderModule) continue;
+        const entR = ent.hasCollider ? ent.colliderRadius : ((_a2 = ent.colliderModule) == null ? void 0 : _a2.radius) ?? 0.35;
+        const entZ = ent.position.z ?? 0;
+        if (Math.abs(entZ - pz) > Math.max(0.85, (R + entR) * 1.2)) continue;
+        const dx = ent.position.x - px;
+        const dy = ent.position.y - py;
+        const sumR = R + entR;
+        if (dx * dx + dy * dy <= sumR * sumR) {
+          const ratio = sumR > 1e-6 ? R / sumR : 0.5;
+          return {
+            hitType: ent.isCharacter ? "character" : "object",
+            contactX: px + dx * ratio,
+            contactY: py + dy * ratio
+          };
+        }
+      }
+      return null;
+    };
+    for (let step = 0; step < maxSteps; step++) {
+      const onWallTop = z >= wallH - 0.05 && z <= wallH + 0.05 && vz <= 0 && Boolean(arena2.getSupportingWall(x, y, supportR));
+      const stepDist = horizSpeed * stepDt;
+      const nextX = x + dirX * stepDist;
+      const nextY = y + dirY * stepDist;
+      let nextVz = vz;
+      let nextZ = z;
+      if (onWallTop) {
+        nextZ = wallH;
+        nextVz = 0;
+      } else {
+        nextVz = vz - g * stepDt;
+        nextZ = z + nextVz * stepDt;
+      }
+      if (nextX < R || nextX > arena2.width - R || nextY < R || nextY > arena2.height - R) {
+        const bHit = RollMovementCapability.castFlatSweep(char, arena2, [], x, y, Math.max(0, z), dirX, dirY, R);
+        const clampedDist = Math.min(stepDist, Math.max(0, bHit.dist));
+        const endX = x + dirX * clampedDist;
+        const endY = y + dirY * clampedDist;
+        const endZ = Math.max(0, z + (nextZ - z) * (stepDist > 1e-6 ? clampedDist / stepDist : 0));
+        points.push({ x: endX, y: endY, z: endZ });
+        return {
+          startX: ox,
+          startY: oy,
+          z: oz,
+          endX,
+          endY,
+          endZ,
+          contactX: bHit.contactX,
+          contactY: bHit.contactY,
+          dirX,
+          dirY,
+          distance: totalDist + clampedDist,
+          ballRadius: R,
+          hitType: "wall",
+          points
+        };
+      }
+      const entHit = checkEntityHit(nextX, nextY, Math.max(0, nextZ));
+      if (entHit) {
+        const endZ = Math.max(0, nextZ);
+        points.push({ x: nextX, y: nextY, z: endZ });
+        return {
+          startX: ox,
+          startY: oy,
+          z: oz,
+          endX: nextX,
+          endY: nextY,
+          endZ,
+          contactX: entHit.contactX,
+          contactY: entHit.contactY,
+          dirX,
+          dirY,
+          distance: totalDist + stepDist,
+          ballRadius: R,
+          hitType: entHit.hitType,
+          points
+        };
+      }
+      if (!onWallTop) {
+        const supporting = arena2.getSupportingWall(nextX, nextY, supportR);
+        if (supporting) {
+          if (z >= wallH - 0.05 && nextZ <= wallH && nextVz < 0) {
+            nextZ = wallH;
+            nextVz = 0;
+            points.push({ x: nextX, y: nextY, z: wallH });
+            lastSampleDist = totalDist + stepDist;
+          } else if (nextZ < wallH - 0.02) {
+            const wHit = RollMovementCapability.castFlatSweep(char, arena2, [], x, y, nextZ, dirX, dirY, R);
+            const clampedDist = Math.min(stepDist, Math.max(0, wHit.dist));
+            const endX = x + dirX * clampedDist;
+            const endY = y + dirY * clampedDist;
+            const endZ = Math.max(0, z + (nextZ - z) * (stepDist > 1e-6 ? clampedDist / stepDist : 0));
+            points.push({ x: endX, y: endY, z: endZ });
+            return {
+              startX: ox,
+              startY: oy,
+              z: oz,
+              endX,
+              endY,
+              endZ,
+              contactX: wHit.hitType === "wall" ? wHit.contactX : endX,
+              contactY: wHit.hitType === "wall" ? wHit.contactY : endY,
+              dirX,
+              dirY,
+              distance: totalDist + clampedDist,
+              ballRadius: R,
+              hitType: "wall",
+              points
+            };
+          }
+        }
+      }
+      if (nextZ <= 0) {
+        const frac = z > 0 ? Math.max(0, Math.min(1, z / (z - nextZ))) : 0;
+        const landX = x + dirX * stepDist * frac;
+        const landY = y + dirY * stepDist * frac;
+        totalDist += stepDist * frac;
+        points.push({ x: landX, y: landY, z: 0 });
+        const groundHit = RollMovementCapability.castFlatSweep(
+          char,
+          arena2,
+          entities,
+          landX,
+          landY,
+          0,
+          dirX,
+          dirY,
+          R
+        );
+        if (groundHit.dist > 0.01) {
+          points.push({ x: groundHit.endX, y: groundHit.endY, z: 0 });
+        }
+        return {
+          startX: ox,
+          startY: oy,
+          z: oz,
+          endX: groundHit.endX,
+          endY: groundHit.endY,
+          endZ: 0,
+          contactX: groundHit.contactX,
+          contactY: groundHit.contactY,
+          dirX,
+          dirY,
+          distance: totalDist + groundHit.dist,
+          ballRadius: R,
+          hitType: groundHit.hitType,
+          points
+        };
+      }
+      x = nextX;
+      y = nextY;
+      z = nextZ;
+      vz = nextVz;
+      totalDist += stepDist;
+      const sampleInterval = onWallTop ? 0.35 : 0.14;
+      if (totalDist - lastSampleDist >= sampleInterval) {
+        points.push({ x, y, z });
+        lastSampleDist = totalDist;
+      }
+    }
+    const finish = RollMovementCapability.castFlatSweep(char, arena2, entities, x, y, z, dirX, dirY, R);
+    if (finish.dist > 0.01) {
+      points.push({ x: finish.endX, y: finish.endY, z });
+    } else if (points[points.length - 1].x !== x || points[points.length - 1].y !== y) {
+      points.push({ x, y, z });
+    }
     return {
       startX: ox,
       startY: oy,
       z: oz,
-      endX,
-      endY,
-      contactX,
-      contactY,
+      endX: finish.endX,
+      endY: finish.endY,
+      endZ: z,
+      contactX: finish.contactX,
+      contactY: finish.contactY,
       dirX,
       dirY,
-      distance: bestDist,
+      distance: totalDist + finish.dist,
       ballRadius: R,
-      hitType
+      hitType: finish.hitType,
+      points
     };
   }
 }
@@ -37622,6 +37841,7 @@ const _ControlsInspector = class _ControlsInspector {
         b.consumeHoldContinue = b.consumeHoldContinue ?? true;
         b.consumeHoldThresholdMs = Math.max(40, Math.min(1500, Number(b.consumeHoldThresholdMs ?? 220) || 220));
         b.consumeChainPickupOnHold = b.consumeChainPickupOnHold ?? true;
+        b.consumeToggleStopWhenFull = Boolean(b.consumeToggleStopWhenFull);
         b.swapRequiresHolding = Boolean(b.swapRequiresHolding);
         b.triggerPickupWhenEmptyHanded = b.triggerPickupWhenEmptyHanded ?? true;
         b.pickupAndConsumeWhenEmpty = b.pickupAndConsumeWhenEmpty ?? true;
@@ -37684,6 +37904,12 @@ const _ControlsInspector = class _ControlsInspector {
                   <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
                     <input type="checkbox" class="block-item-consume-chain-hold" data-block-id="${b.id}" ${b.consumeChainPickupOnHold ? "checked" : ""} />
                     <span>While holding Eat, pick up &amp; eat the next selected food automatically</span>
+                  </label>
+                ` : ""}
+                ${effectiveConsumeUiMode !== "hold" ? `
+                  <label style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
+                    <input type="checkbox" class="block-item-consume-stop-when-full" data-block-id="${b.id}" ${b.consumeToggleStopWhenFull ? "checked" : ""} />
+                    <span>Toggle-eat pauses when full &amp; resumes if energy drops (holding Eat still eats while full)</span>
                   </label>
                 ` : ""}
               </div>
@@ -40892,6 +41118,17 @@ const _ControlsInspector = class _ControlsInspector {
           const block = blocks.find((b) => b.id === bId);
           if (block) {
             block.consumeChainPickupOnHold = e.target.checked;
+            _ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+      root.querySelectorAll(".block-item-consume-stop-when-full").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = chk.dataset.blockId;
+          const block = blocks.find((b) => b.id === bId);
+          if (block) {
+            block.consumeToggleStopWhenFull = e.target.checked;
             _ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

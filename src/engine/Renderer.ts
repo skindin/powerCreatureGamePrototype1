@@ -2662,49 +2662,96 @@ export class Renderer {
     const useHover = this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both";
     const useBigger = this.viewSettings.verticalVisuals === "bigger" || this.viewSettings.verticalVisuals === "both";
     const hoverScale = useHover ? this.viewSettings.visualAltitudeScale : 0;
-    const altScale = useBigger ? Renderer.getAltitudeScale(preview.z, arena.wallHeight) : 1.0;
+    const endZ = preview.endZ ?? preview.z;
+    const altScale = useBigger ? Renderer.getAltitudeScale(endZ, arena.wallHeight) : 1.0;
 
     const mainColor = "rgba(255, 255, 255, 0.35)";
     const fillColor = "rgba(255, 255, 255, 0.05)";
     const shadowColor = "rgba(255, 255, 255, 0.10)";
     const dotColor = "rgba(255, 255, 255, 0.45)";
 
-    const lineStartX = preview.distance > preview.ballRadius
-      ? preview.startX + preview.dirX * preview.ballRadius
-      : preview.startX;
-    const lineStartY = preview.distance > preview.ballRadius
-      ? preview.startY + preview.dirY * preview.ballRadius
-      : preview.startY;
+    // Build trimmed polyline starting at the ball's leading edge (trim ballRadius from start)
+    const rawPts = preview.points && preview.points.length >= 2
+      ? preview.points
+      : [
+        { x: preview.startX, y: preview.startY, z: preview.z },
+        { x: preview.endX, y: preview.endY, z: endZ },
+      ];
+    const pts: Array<{ x: number; y: number; z: number }> = [];
+    if (preview.distance > preview.ballRadius) {
+      let remaining = preview.ballRadius;
+      let started = false;
+      for (let i = 0; i < rawPts.length - 1; i++) {
+        const a = rawPts[i];
+        const b = rawPts[i + 1];
+        if (!started) {
+          const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+          if (segLen >= remaining && segLen > 1e-6) {
+            const t = remaining / segLen;
+            pts.push({
+              x: a.x + (b.x - a.x) * t,
+              y: a.y + (b.y - a.y) * t,
+              z: a.z + (b.z - a.z) * t,
+            });
+            pts.push(b);
+            started = true;
+          } else {
+            remaining -= segLen;
+          }
+        } else {
+          pts.push(b);
+        }
+      }
+      if (pts.length < 2) {
+        pts.length = 0;
+        pts.push(...rawPts);
+      }
+    } else {
+      pts.push(...rawPts);
+    }
 
     ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
 
-    // 1. Subtle ground-plane dashed shadow when airborne
-    if (preview.z > 0.08 && hoverScale > 0.001) {
+    // 1. Subtle ground-plane dashed shadow strictly under elevated / airborne segments
+    if (hoverScale > 0.001) {
+      let inElevatedRun = false;
       ctx.beginPath();
-      ctx.moveTo(lineStartX * ppu, lineStartY * ppu);
-      ctx.lineTo(preview.endX * ppu, preview.endY * ppu);
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        if (p.z > 0.08) {
+          if (!inElevatedRun) {
+            ctx.moveTo(p.x * ppu, p.y * ppu);
+            inElevatedRun = true;
+          } else {
+            ctx.lineTo(p.x * ppu, p.y * ppu);
+          }
+        } else if (inElevatedRun) {
+          ctx.lineTo(p.x * ppu, p.y * ppu);
+          inElevatedRun = false;
+        }
+      }
       ctx.strokeStyle = shadowColor;
       ctx.lineWidth = Math.max(1.2, 1.8 * (ppu / 32));
       ctx.setLineDash([4, 6]);
       ctx.stroke();
     }
 
-    // 2. Main trajectory guide line
-    const sx0 = lineStartX * ppu;
-    const sy0 = (lineStartY - preview.z * hoverScale) * ppu;
-    const sx1 = preview.endX * ppu;
-    const sy1 = (preview.endY - preview.z * hoverScale) * ppu;
-
+    // 2. Main 3D trajectory guide curve (follows wall top, parabolic drop, and ground roll)
     ctx.beginPath();
-    ctx.moveTo(sx0, sy0);
-    ctx.lineTo(sx1, sy1);
+    ctx.moveTo(pts[0].x * ppu, (pts[0].y - pts[0].z * hoverScale) * ppu);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i].x * ppu, (pts[i].y - pts[i].z * hoverScale) * ppu);
+    }
     ctx.strokeStyle = mainColor;
     ctx.lineWidth = Math.max(1.8, 2.4 * (ppu / 32));
-    ctx.lineCap = "round";
     ctx.setLineDash([6, 6]);
     ctx.stroke();
 
     // 3. Ghost stop circle at predicted impact position
+    const sx1 = preview.endX * ppu;
+    const sy1 = (preview.endY - endZ * hoverScale) * ppu;
     ctx.setLineDash([]);
     const ghostR = Math.max(4, preview.ballRadius * ppu * altScale);
     ctx.beginPath();
@@ -2718,7 +2765,7 @@ export class Renderer {
     // 4. Small bright contact dot on the exact wall/entity contact point
     if (preview.hitType !== "none") {
       const cx = preview.contactX * ppu;
-      const cy = (preview.contactY - preview.z * hoverScale) * ppu;
+      const cy = (preview.contactY - endZ * hoverScale) * ppu;
       ctx.beginPath();
       ctx.arc(cx, cy, Math.max(2.5, 3.2 * (ppu / 32)), 0, Math.PI * 2);
       ctx.fillStyle = dotColor;

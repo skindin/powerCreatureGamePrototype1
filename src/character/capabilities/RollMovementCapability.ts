@@ -8,6 +8,7 @@ export interface RollTrajectoryPreview {
   z: number;
   endX: number;
   endY: number;
+  endZ: number;
   contactX: number;
   contactY: number;
   dirX: number;
@@ -15,6 +16,7 @@ export interface RollTrajectoryPreview {
   distance: number;
   ballRadius: number;
   hitType: "wall" | "object" | "character" | "none";
+  points: Array<{ x: number; y: number; z: number }>;
 }
 
 /**
@@ -456,36 +458,24 @@ export class RollMovementCapability {
     }
   }
 
-  /**
-   * Computes a straight swept-circle roll trajectory along the ball's live velocity
-   * (falling back to rollSteerDirection when nearly stationary), stopping at the first
-   * arena boundary, wall face/corner, object, or character.
-   */
-  public static computeRollTrajectoryPreview(
+  private static castFlatSweep(
     char: Character,
     arena: Arena,
-    entities: GameObject[]
-  ): RollTrajectoryPreview | null {
-    let dirX = 0;
-    let dirY = 0;
-    const stickMag = char.rollStickDirection
-      ? Math.hypot(char.rollStickDirection.x, char.rollStickDirection.y)
-      : 0;
-    const speed = Math.hypot(char.velocity.x, char.velocity.y);
-    if (stickMag > 0.05 && char.rollStickDirection) {
-      dirX = char.rollStickDirection.x / stickMag;
-      dirY = char.rollStickDirection.y / stickMag;
-    } else if (speed > 0.15) {
-      dirX = char.velocity.x / speed;
-      dirY = char.velocity.y / speed;
-    } else {
-      return null;
-    }
-
-    const R = char.hasCollider ? char.colliderRadius : (char.colliderModule?.radius ?? 0.44);
-    const ox = char.position.x;
-    const oy = char.position.y;
-    const oz = char.position.z ?? 0;
+    entities: GameObject[],
+    ox: number,
+    oy: number,
+    oz: number,
+    dirX: number,
+    dirY: number,
+    R: number
+  ): {
+    dist: number;
+    endX: number;
+    endY: number;
+    contactX: number;
+    contactY: number;
+    hitType: RollTrajectoryPreview["hitType"];
+  } {
     const eps = 1e-3;
 
     let bestDist = Infinity;
@@ -584,7 +574,6 @@ export class RollMovementCapability {
       let hitCy = oy;
 
       if (tNear <= 0) {
-        // Already touching or slightly inside expanded AABB: only block if moving into the wall
         const closestX = Math.max(x0, Math.min(x1, ox));
         const closestY = Math.max(y0, Math.min(y1, oy));
         const intoDot = (closestX - ox) * dirX + (closestY - oy) * dirY;
@@ -603,7 +592,6 @@ export class RollMovementCapability {
           hitCx = Math.max(x0, Math.min(x1, hx));
           hitCy = Math.max(y0, Math.min(y1, hy));
         } else {
-          // Corner Voronoi region: swept circle vs corner circle of radius rWall
           const cornerX = hx < x0 ? x0 : x1;
           const cornerY = hy < y0 ? y0 : y1;
           const fx = ox - cornerX;
@@ -675,25 +663,305 @@ export class RollMovementCapability {
       }
     }
 
-    if (!Number.isFinite(bestDist) || (bestDist < 0.02 && hitType === "none")) {
+    if (!Number.isFinite(bestDist)) {
+      return { dist: 0, endX: ox, endY: oy, contactX: ox, contactY: oy, hitType: "none" };
+    }
+    return {
+      dist: bestDist,
+      endX: ox + bestDist * dirX,
+      endY: oy + bestDist * dirY,
+      contactX,
+      contactY,
+      hitType,
+    };
+  }
+
+  /**
+   * Computes a swept-circle roll trajectory along the ball's stick direction when pushed,
+   * otherwise its live velocity. When elevated or airborne, simulates a 3D parabolic drop
+   * under gravity when rolling off a wall ledge and continues along the ground until impact.
+   */
+  public static computeRollTrajectoryPreview(
+    char: Character,
+    arena: Arena,
+    entities: GameObject[]
+  ): RollTrajectoryPreview | null {
+    let dirX = 0;
+    let dirY = 0;
+    const stickMag = char.rollStickDirection
+      ? Math.hypot(char.rollStickDirection.x, char.rollStickDirection.y)
+      : 0;
+    const speed = Math.hypot(char.velocity.x, char.velocity.y);
+    if (stickMag > 0.05 && char.rollStickDirection) {
+      dirX = char.rollStickDirection.x / stickMag;
+      dirY = char.rollStickDirection.y / stickMag;
+    } else if (speed > 0.15) {
+      dirX = char.velocity.x / speed;
+      dirY = char.velocity.y / speed;
+    } else {
       return null;
     }
 
-    const endX = ox + bestDist * dirX;
-    const endY = oy + bestDist * dirY;
+    const R = char.hasCollider ? char.colliderRadius : (char.colliderModule?.radius ?? 0.44);
+    const ox = char.position.x;
+    const oy = char.position.y;
+    const oz = char.position.z ?? 0;
+    const vz0 = char.isRestingOnSurface ? 0 : (char.verticalVelocity ?? 0);
+
+    // Fast flat ground path
+    if (oz <= 0.05 && vz0 <= 0.05) {
+      const hit = RollMovementCapability.castFlatSweep(char, arena, entities, ox, oy, 0, dirX, dirY, R);
+      if (hit.dist < 0.02 && hit.hitType === "none") return null;
+      return {
+        startX: ox,
+        startY: oy,
+        z: 0,
+        endX: hit.endX,
+        endY: hit.endY,
+        endZ: 0,
+        contactX: hit.contactX,
+        contactY: hit.contactY,
+        dirX,
+        dirY,
+        distance: hit.dist,
+        ballRadius: R,
+        hitType: hit.hitType,
+        points: [
+          { x: ox, y: oy, z: 0 },
+          { x: hit.endX, y: hit.endY, z: 0 },
+        ],
+      };
+    }
+
+    // Elevated / airborne 3D parabolic path
+    const horizSpeed = stickMag <= 0.05
+      ? Math.max(0.5, speed)
+      : (speed > 1.5 ? speed : Math.max(speed, 6.0));
+    const g = arena.gravity || 30.0;
+    const wallH = arena.wallHeight;
+    const supportR = Math.max(0.05, R - 1e-3);
+    const stepDt = Math.min(1 / 90, 0.14 / Math.max(1, horizSpeed));
+    const maxSteps = 260;
+
+    let x = ox;
+    let y = oy;
+    let z = oz;
+    let vz = vz0;
+    let totalDist = 0;
+    let lastSampleDist = 0;
+    const points: Array<{ x: number; y: number; z: number }> = [{ x: ox, y: oy, z: oz }];
+
+    const checkEntityHit = (px: number, py: number, pz: number): {
+      hitType: "object" | "character";
+      contactX: number;
+      contactY: number;
+    } | null => {
+      for (const ent of entities) {
+        if (ent === char || ent.isHeld || (ent as any).isDying || (ent as any).isAwaitingCharacterSelect) {
+          continue;
+        }
+        if (!ent.hasCollider && !ent.colliderModule) continue;
+        const entR = ent.hasCollider ? ent.colliderRadius : (ent.colliderModule?.radius ?? 0.35);
+        const entZ = ent.position.z ?? 0;
+        if (Math.abs(entZ - pz) > Math.max(0.85, (R + entR) * 1.2)) continue;
+        const dx = ent.position.x - px;
+        const dy = ent.position.y - py;
+        const sumR = R + entR;
+        if (dx * dx + dy * dy <= sumR * sumR) {
+          const ratio = sumR > 1e-6 ? R / sumR : 0.5;
+          return {
+            hitType: ent.isCharacter ? "character" : "object",
+            contactX: px + dx * ratio,
+            contactY: py + dy * ratio,
+          };
+        }
+      }
+      return null;
+    };
+
+    for (let step = 0; step < maxSteps; step++) {
+      const onWallTop =
+        z >= wallH - 0.05 &&
+        z <= wallH + 0.05 &&
+        vz <= 0 &&
+        Boolean(arena.getSupportingWall(x, y, supportR));
+
+      const stepDist = horizSpeed * stepDt;
+      const nextX = x + dirX * stepDist;
+      const nextY = y + dirY * stepDist;
+      let nextVz = vz;
+      let nextZ = z;
+      if (onWallTop) {
+        nextZ = wallH;
+        nextVz = 0;
+      } else {
+        nextVz = vz - g * stepDt;
+        nextZ = z + nextVz * stepDt;
+      }
+
+      // 1. Arena outer boundary check
+      if (nextX < R || nextX > arena.width - R || nextY < R || nextY > arena.height - R) {
+        const bHit = RollMovementCapability.castFlatSweep(char, arena, [], x, y, Math.max(0, z), dirX, dirY, R);
+        const clampedDist = Math.min(stepDist, Math.max(0, bHit.dist));
+        const endX = x + dirX * clampedDist;
+        const endY = y + dirY * clampedDist;
+        const endZ = Math.max(0, z + (nextZ - z) * (stepDist > 1e-6 ? clampedDist / stepDist : 0));
+        points.push({ x: endX, y: endY, z: endZ });
+        return {
+          startX: ox,
+          startY: oy,
+          z: oz,
+          endX,
+          endY,
+          endZ,
+          contactX: bHit.contactX,
+          contactY: bHit.contactY,
+          dirX,
+          dirY,
+          distance: totalDist + clampedDist,
+          ballRadius: R,
+          hitType: "wall",
+          points,
+        };
+      }
+
+      // 2. Dynamic entity hit along step
+      const entHit = checkEntityHit(nextX, nextY, Math.max(0, nextZ));
+      if (entHit) {
+        const endZ = Math.max(0, nextZ);
+        points.push({ x: nextX, y: nextY, z: endZ });
+        return {
+          startX: ox,
+          startY: oy,
+          z: oz,
+          endX: nextX,
+          endY: nextY,
+          endZ,
+          contactX: entHit.contactX,
+          contactY: entHit.contactY,
+          dirX,
+          dirY,
+          distance: totalDist + stepDist,
+          ballRadius: R,
+          hitType: entHit.hitType,
+          points,
+        };
+      }
+
+      // 3. Wall landing or side collision while airborne
+      if (!onWallTop) {
+        const supporting = arena.getSupportingWall(nextX, nextY, supportR);
+        if (supporting) {
+          if (z >= wallH - 0.05 && nextZ <= wallH && nextVz < 0) {
+            // Landed cleanly onto another wall roof — continue rolling along the roof
+            nextZ = wallH;
+            nextVz = 0;
+            points.push({ x: nextX, y: nextY, z: wallH });
+            lastSampleDist = totalDist + stepDist;
+          } else if (nextZ < wallH - 0.02) {
+            // Hit the side face of a wall while descending below roof height
+            const wHit = RollMovementCapability.castFlatSweep(char, arena, [], x, y, nextZ, dirX, dirY, R);
+            const clampedDist = Math.min(stepDist, Math.max(0, wHit.dist));
+            const endX = x + dirX * clampedDist;
+            const endY = y + dirY * clampedDist;
+            const endZ = Math.max(0, z + (nextZ - z) * (stepDist > 1e-6 ? clampedDist / stepDist : 0));
+            points.push({ x: endX, y: endY, z: endZ });
+            return {
+              startX: ox,
+              startY: oy,
+              z: oz,
+              endX,
+              endY,
+              endZ,
+              contactX: wHit.hitType === "wall" ? wHit.contactX : endX,
+              contactY: wHit.hitType === "wall" ? wHit.contactY : endY,
+              dirX,
+              dirY,
+              distance: totalDist + clampedDist,
+              ballRadius: R,
+              hitType: "wall",
+              points,
+            };
+          }
+        }
+      }
+
+      // 4. Ground landing -> seamlessly continue straight swept roll on ground
+      if (nextZ <= 0) {
+        const frac = z > 0 ? Math.max(0, Math.min(1, z / (z - nextZ))) : 0;
+        const landX = x + dirX * stepDist * frac;
+        const landY = y + dirY * stepDist * frac;
+        totalDist += stepDist * frac;
+        points.push({ x: landX, y: landY, z: 0 });
+
+        const groundHit = RollMovementCapability.castFlatSweep(
+          char,
+          arena,
+          entities,
+          landX,
+          landY,
+          0,
+          dirX,
+          dirY,
+          R
+        );
+        if (groundHit.dist > 0.01) {
+          points.push({ x: groundHit.endX, y: groundHit.endY, z: 0 });
+        }
+        return {
+          startX: ox,
+          startY: oy,
+          z: oz,
+          endX: groundHit.endX,
+          endY: groundHit.endY,
+          endZ: 0,
+          contactX: groundHit.contactX,
+          contactY: groundHit.contactY,
+          dirX,
+          dirY,
+          distance: totalDist + groundHit.dist,
+          ballRadius: R,
+          hitType: groundHit.hitType,
+          points,
+        };
+      }
+
+      x = nextX;
+      y = nextY;
+      z = nextZ;
+      vz = nextVz;
+      totalDist += stepDist;
+
+      // Record dense samples while curving in air, sparser samples while rolling flat on a roof
+      const sampleInterval = onWallTop ? 0.35 : 0.14;
+      if (totalDist - lastSampleDist >= sampleInterval) {
+        points.push({ x, y, z });
+        lastSampleDist = totalDist;
+      }
+    }
+
+    // Fallback: still elevated after maxSteps (e.g. huge continuous wall roof)
+    const finish = RollMovementCapability.castFlatSweep(char, arena, entities, x, y, z, dirX, dirY, R);
+    if (finish.dist > 0.01) {
+      points.push({ x: finish.endX, y: finish.endY, z });
+    } else if (points[points.length - 1].x !== x || points[points.length - 1].y !== y) {
+      points.push({ x, y, z });
+    }
     return {
       startX: ox,
       startY: oy,
       z: oz,
-      endX,
-      endY,
-      contactX,
-      contactY,
+      endX: finish.endX,
+      endY: finish.endY,
+      endZ: z,
+      contactX: finish.contactX,
+      contactY: finish.contactY,
       dirX,
       dirY,
-      distance: bestDist,
+      distance: totalDist + finish.dist,
       ballRadius: R,
-      hitType,
+      hitType: finish.hitType,
+      points,
     };
   }
 }

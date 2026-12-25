@@ -6097,6 +6097,7 @@ export class ModularBlockEvaluator {
           const allowPickupWhenEmpty = allowPickupWhenEmptyPre;
           const allowSwapNonFood = Boolean(b.pickupAndConsumeSwapNonFood);
           const allowChainPickupOnHold = b.consumeChainPickupOnHold !== false;
+          const toggleStopWhenFull = Boolean(b.consumeToggleStopWhenFull);
 
           // Unify held (lifting/grabbing), grappled (dragging), and telekinetic targets for consume state
           const activeConsumableTarget = char.heldObject || char.grappledTarget || char.telekineticTarget;
@@ -6309,7 +6310,31 @@ export class ModularBlockEvaluator {
             // 4. Emit isUsingItem while eating is active for the current held item
             if ((char as any)._isConsumeToggledOn) {
               if (currentHeldItemId && currentHeldItemId === (char as any)._toggledConsumeItemId && canConsumeHeld && !isDrop && !isSwap && !isThrow) {
-                isUsingItem = true;
+                const isHoldingEatNow = Boolean(
+                  isConsumeActive && holdContinueEnabled && (char as any)._consumeHoldSessionActive
+                );
+                let isFullForToggle = false;
+                if (toggleStopWhenFull && !isHoldingEatNow) {
+                  const pool = char.energyPool;
+                  if (pool && pool.enabled && !pool.infiniteEnergy) {
+                    const curE = pool.getCurrentEnergy(char.properties);
+                    const maxE = pool.getMaxEnergy(char.properties);
+                    if (curE >= maxE - 0.5) {
+                      const healRate = activeConsumableTarget?.consumableModule?.getHealRate(activeConsumableTarget.properties) ?? 0;
+                      const hm = char.healthModule;
+                      const needsHeal = Boolean(
+                        healRate > 0 &&
+                        hm &&
+                        hm.enabled &&
+                        hm.currentHpProp.get(char.properties) < hm.maxHpProp.get(char.properties) - 0.1
+                      );
+                      isFullForToggle = !needsHeal;
+                    }
+                  }
+                }
+                if (!isFullForToggle) {
+                  isUsingItem = true;
+                }
               } else {
                 (char as any)._isConsumeToggledOn = false;
                 (char as any)._toggledConsumeItemId = null;
