@@ -49,6 +49,12 @@ import { ControlMapOverlay } from "./ui/ControlMapOverlay.js";
 import { registerViewportLayoutGameLoop } from "./ui/ViewportLayout.js";
 import { ClientActionDispatcher } from "./network/ClientActionDispatcher.js";
 import { BulletManager } from "./engine/bullet/BulletManager.js";
+import {
+  type GameModeType,
+  parseGameModeFromSearch,
+  buildUrlWithGameMode,
+  syncBrowserUrlGameMode,
+} from "./network/GameModeUrl.js";
 
 // Prevent Vite from triggering full browser reloads when worldConfig.json is updated on disk
 if ((import.meta as any).hot) {
@@ -192,10 +198,15 @@ async function bootstrap(): Promise<void> {
   // Mobile & Gamepad Browser Back Prevention:
   // Intercept history popstate and navigation keys (such as LB on mobile controllers or Android back gestures)
   // so pressing Left Bumper never leaves the game.
+  const initialUrlGameMode = parseGameModeFromSearch(window.location.search);
+  const bootGameMode: GameModeType = initialUrlGameMode ?? "local";
+  let currentAppUrl = initialUrlGameMode
+    ? syncBrowserUrlGameMode(bootGameMode)
+    : window.location.href;
   try {
-    history.pushState(null, "", window.location.href);
+    history.pushState(null, "", currentAppUrl);
     window.addEventListener("popstate", () => {
-      history.pushState(null, "", window.location.href);
+      history.pushState(null, "", currentAppUrl);
     });
   } catch { }
 
@@ -688,7 +699,6 @@ async function bootstrap(): Promise<void> {
     }
   } catch { }
 
-  type GameModeType = "local" | "boomerang" | "online";
   let activeGameMode: GameModeType = "local";
 
   const tabModeLocal = document.getElementById("tab-mode-local");
@@ -1123,7 +1133,7 @@ async function bootstrap(): Promise<void> {
   });
 
   btnCopyOnlineUrl?.addEventListener("click", () => {
-    copyPublicLink(btnCopyOnlineUrl);
+    copyPublicLink(btnCopyOnlineUrl, "online");
   });
 
   // Name Modal Interactions (manual Edit Name / Rename trigger)
@@ -1267,6 +1277,7 @@ async function bootstrap(): Promise<void> {
 
   const setGameMode = (mode: GameModeType) => {
     activeGameMode = mode;
+    currentAppUrl = syncBrowserUrlGameMode(mode);
     if (gameLoop) {
       gameLoop.activeMode = mode;
       gameLoop.isMultiplayerMode = (mode === "boomerang");
@@ -2127,7 +2138,7 @@ async function bootstrap(): Promise<void> {
   } catch {
     startSidebarOpen = !isMobileOrTouch && window.innerWidth >= 950;
   }
-  setSidebarOpen(startSidebarOpen);
+  setSidebarOpen(bootGameMode === "online" ? false : startSidebarOpen);
 
   toggleSidebarBtn?.addEventListener("click", () => {
     if (activeGameMode === "online") return;
@@ -2597,7 +2608,7 @@ async function bootstrap(): Promise<void> {
       setViewSettingsOpen(false);
 
       // Persistent worldwide URL requested by user - NEVER display any random link
-      const persistentUrl = "https://pcg-arena-teal.loca.lt";
+      const persistentUrl = buildUrlWithGameMode("https://pcg-arena-teal.loca.lt", activeGameMode);
 
       try {
         const res = await fetch("/tunnel.json?" + Date.now());
@@ -2710,9 +2721,10 @@ async function bootstrap(): Promise<void> {
   const publicStatusDot = document.getElementById("public-status-dot");
   const btnCopyRoomUrl = document.getElementById("btn-copy-room-url");
 
-  const copyPublicLink = async (triggerBtn?: HTMLElement | null) => {
+  const copyPublicLink = async (triggerBtn?: HTMLElement | null, explicitMode?: GameModeType) => {
     try {
-      await navigator.clipboard.writeText(persistentWorldwideUrl);
+      const shareUrl = buildUrlWithGameMode(persistentWorldwideUrl, explicitMode ?? activeGameMode);
+      await navigator.clipboard.writeText(shareUrl);
       if (btnPublicUrlDisplay) {
         const originalText = btnPublicUrlDisplay.textContent;
         btnPublicUrlDisplay.textContent = "✅ Copied!";
@@ -2743,7 +2755,7 @@ async function bootstrap(): Promise<void> {
 
   btnPublicUrlDisplay?.addEventListener("click", () => copyPublicLink());
   btnCopyPublicUrl?.addEventListener("click", () => copyPublicLink());
-  btnCopyRoomUrl?.addEventListener("click", () => copyPublicLink(btnCopyRoomUrl));
+  btnCopyRoomUrl?.addEventListener("click", () => copyPublicLink(btnCopyRoomUrl, "boomerang"));
 
   // Periodic Tunnel Status Checker
   const checkTunnelStatus = async () => {
@@ -3033,7 +3045,11 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  refreshLocalLeaderboard();
+  if (bootGameMode !== "local") {
+    setGameMode(bootGameMode);
+  } else {
+    refreshLocalLeaderboard();
+  }
   gameLoop.start();
 
   // Start background Railway live deployment notifier (never forces a reload)
