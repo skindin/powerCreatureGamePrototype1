@@ -1,6 +1,6 @@
 {
-  "version": 310,
-  "lastSaved": "2026-12-25T13:00:12.120Z",
+  "version": 312,
+  "lastSaved": "2026-12-25T13:01:36.795Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -21261,9 +21261,9 @@
           "staminaRegenRate": 1000,
           "regenStaminaWhileUsingEnergy": true,
           "recoveryThresholdRatio": 0.2,
-          "energyPoolCapacity": 60000,
+          "energyPoolCapacity": 120000,
           "currentStamina": 6151.335995474538,
-          "currentEnergy": 24000,
+          "currentEnergy": 24000.000000000007,
           "muscleEfficiency": 0.25,
           "infiniteEnergy": false,
           "debugAutoRefillOnEmpty": false
