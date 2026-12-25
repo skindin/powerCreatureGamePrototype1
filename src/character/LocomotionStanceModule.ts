@@ -29,7 +29,7 @@ export class LocomotionStanceModule {
    * automatically switches to walk mode (with auto-braking until stopped), and
    * automatically returns to roll mode once roll energy recovers.
    */
-  public autoWalkWhenOutOfRollEnergy: boolean = true;
+  public autoWalkWhenOutOfRollEnergy: boolean = false;
   /**
    * Runtime flag: true once the character has stopped rolling and engaged walk mode,
    * keeping RollModule disabled until switching back out of walk mode.
@@ -50,9 +50,8 @@ export class LocomotionStanceModule {
    */
   public hasAutoWalkedThisDepletion: boolean = false;
   /**
-   * Runtime flag: true when roll energy depleted while the player was already holding a move input.
-   * Keeps the character in "roll" mode (coasting freely at 0 energy) until move input is released,
-   * so auto-walk only triggers on a move attempt made after energy is already depleted.
+   * Runtime flag: set when re-entering roll mode at empty energy via a fresh accelerate press,
+   * so auto-walk does not immediately snap back to walk while that press is held.
    */
   public awaitMoveReleaseBeforeAutoWalk: boolean = false;
 

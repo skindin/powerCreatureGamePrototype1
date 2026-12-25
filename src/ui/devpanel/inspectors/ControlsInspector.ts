@@ -705,6 +705,41 @@ export class ControlsInspector {
     bumpControlSchemaRevision();
   }
 
+  private static getAutoWalkWhenOutOfRollEnergy(): boolean {
+    const targetPrefabId = this.getTargetPrefabId(this.modalChar);
+    const prefab = targetPrefabId ? prefabManager.get(targetPrefabId) : undefined;
+    if (prefab?.archetype instanceof Character && prefab.archetype.locomotionStanceModule) {
+      return Boolean(prefab.archetype.locomotionStanceModule.autoWalkWhenOutOfRollEnergy);
+    }
+    return Boolean(this.modalChar?.locomotionStanceModule?.autoWalkWhenOutOfRollEnergy);
+  }
+
+  private static setAutoWalkWhenOutOfRollEnergy(enabled: boolean): void {
+    const targetPrefabId = this.getTargetPrefabId(this.modalChar);
+    const liveCharPrefabId = this.getRawCharPrefabId(this.modalChar);
+    if (this.modalChar?.locomotionStanceModule && (!targetPrefabId || liveCharPrefabId === targetPrefabId)) {
+      this.modalChar.locomotionStanceModule.autoWalkWhenOutOfRollEnergy = enabled;
+    }
+    const prefab = targetPrefabId ? prefabManager.get(targetPrefabId) : undefined;
+    if (prefab?.archetype instanceof Character && prefab.archetype.locomotionStanceModule) {
+      prefab.archetype.locomotionStanceModule.autoWalkWhenOutOfRollEnergy = enabled;
+    }
+    if (this.modalPanel && targetPrefabId) {
+      for (const ent of this.modalPanel.getActiveCharacters()) {
+        if (ent.prefabId === targetPrefabId && ent.locomotionStanceModule) {
+          ent.locomotionStanceModule.autoWalkWhenOutOfRollEnergy = enabled;
+        }
+      }
+    }
+    if (typeof document !== "undefined") {
+      const stanceChk = document.getElementById("check-stance-auto-walk-no-energy") as HTMLInputElement | null;
+      if (stanceChk) {
+        stanceChk.checked = enabled;
+      }
+    }
+    this.syncLiveWorkingSchema();
+  }
+
   public static syncLiveWorkingSchema(): void {
     if (!this.modalChar || !this.workingSchema) return;
     const targetPrefabId = this.getTargetPrefabId(this.modalChar);
@@ -2594,6 +2629,10 @@ export class ControlsInspector {
               <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
                 <input type="checkbox" class="block-roll-auto-walk-brake-stop" data-block-id="${b.id}" ${b.autoWalkOnFullBrakeStop !== false ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
                 <span>Auto-Enter Walk Mode when braking stops spin completely</span>
+              </label>
+              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
+                <input type="checkbox" class="block-roll-auto-walk-no-energy" data-block-id="${b.id}" ${this.getAutoWalkWhenOutOfRollEnergy() ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                <span>Auto-Switch to Walk Mode when accelerating out of roll energy</span>
               </label>
             </div>
           </div>
@@ -6808,6 +6847,13 @@ export class ControlsInspector {
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }
+        });
+      });
+
+      // Auto-switch to Walk Mode when accelerating out of roll energy (synced with LocomotionStanceModule)
+      root.querySelectorAll(".block-roll-auto-walk-no-energy").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          ControlsInspector.setAutoWalkWhenOutOfRollEnergy((e.target as HTMLInputElement).checked);
         });
       });
 

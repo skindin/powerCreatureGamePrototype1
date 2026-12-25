@@ -134,7 +134,7 @@ export class RollMovementCapability {
     if (!stance || !stance.enabled || !stance.autoWalkWhenOutOfRollEnergy) return;
     const isTryingToMove = Math.hypot(movementInput.x, movementInput.y) > 0.05;
     if (RollMovementCapability.hasRollEnergy(char, dt)) {
-      stance.awaitMoveReleaseBeforeAutoWalk = isTryingToMove;
+      stance.awaitMoveReleaseBeforeAutoWalk = false;
       RollMovementCapability.checkAutoReenterRoll(char, dt);
       return;
     }

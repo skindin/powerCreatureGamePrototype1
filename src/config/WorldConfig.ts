@@ -1765,7 +1765,7 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
           activeMode: (config.locomotionStanceModule?.activeMode as any) ?? "roll",
           supportedModes: (config.locomotionStanceModule?.supportedModes as any) ?? ["roll", "walk"],
           canWalkWhileRolling: config.locomotionStanceModule?.canWalkWhileRolling ?? false,
-          autoWalkWhenOutOfRollEnergy: config.locomotionStanceModule?.autoWalkWhenOutOfRollEnergy ?? true,
+          autoWalkWhenOutOfRollEnergy: config.locomotionStanceModule?.autoWalkWhenOutOfRollEnergy ?? false,
         });
       } else {
         char.locomotionStanceModule.enabled = config.locomotionStanceModule?.enabled ?? true;

@@ -12540,7 +12540,7 @@
             "walk"
           ],
           "canWalkWhileRolling": false,
-          "autoWalkWhenOutOfRollEnergy": true
+          "autoWalkWhenOutOfRollEnergy": false
         },
         "hasEnergyGrowth": false,
         "hasVomit": false,
