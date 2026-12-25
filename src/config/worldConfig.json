@@ -1,6 +1,6 @@
 {
-  "version": 307,
-  "lastSaved": "2026-12-25T07:42:49.363Z",
+  "version": 308,
+  "lastSaved": "2026-12-25T08:15:45.380Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -11572,7 +11572,7 @@
                 },
                 "walkTrigger": {
                   "code": "MouseRight",
-                  "requireCleanPress": true
+                  "requireCleanPress": false
                 },
                 "rollTrigger": {
                   "code": null
@@ -14117,7 +14117,7 @@
               },
               "walkTrigger": {
                 "code": "MouseRight",
-                "requireCleanPress": true
+                "requireCleanPress": false
               },
               "rollTrigger": {
                 "code": null
