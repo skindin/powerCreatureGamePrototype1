@@ -1,6 +1,7 @@
 import type { PlayerInputPacket, ReliableActionCommand } from "../engine/physics/StateHistoryBuffer.js";
 import type { GhostSnapshot } from "./RelayClient.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "../engine/PlayerNamePolicy.js";
+import { DEFAULT_MAP_ID } from "../engine/maps/MapRegistry.js";
 
 export type OnlineConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 export type OnlineConnectionQuality = "good" | "poor" | "critical";
@@ -41,6 +42,10 @@ export class OnlineRoomClient {
   public playerName: string = "Player 1";
   public hasCustomName: boolean = false;
   public assignedColor: string = "#f59e0b";
+  public currentMapId: string = DEFAULT_MAP_ID;
+  public preferredMapId: string = DEFAULT_MAP_ID;
+  public hostClientId: string | null = null;
+  public hostName: string | null = null;
   public connectionQuality: OnlineConnectionQuality = "good";
   public connectionWarningReason: string | null = null;
   public kickCountdownMs: number | null = null;
@@ -72,7 +77,31 @@ export class OnlineRoomClient {
     playerNumber: number;
     name: string;
     color: string;
-    arena?: { width: number; height: number; wallHeight: number; tileGrid: number[][] };
+    mapId?: string;
+    hostClientId?: string | null;
+    hostName?: string | null;
+    arena?: { width: number; height: number; wallHeight: number; tileGrid: number[][]; mapId?: string };
+  }) => void;
+  public onMapChanged?: (info: {
+    mapId: string;
+    hostClientId?: string | null;
+    hostName?: string | null;
+    arena?: { width: number; height: number; wallHeight: number; tileGrid: number[][]; mapId?: string };
+    relocatedPlayers?: Array<{
+      serverCharId: string;
+      localPlayerId?: string;
+      clientId?: string;
+      x: number;
+      y: number;
+      z: number;
+      spawnEpoch?: number;
+    }>;
+    worldSnapshot?: any;
+  }) => void;
+  public onHostChanged?: (info: {
+    hostClientId: string | null;
+    hostName: string | null;
+    mapId?: string;
   }) => void;
   public onPlayerRegistered?: (info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number }; spawnEpoch?: number }) => void;
   public onSpawnConfirmed?: (info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos: { x: number; y: number; z?: number }; spawnEpoch: number }) => void;
@@ -254,6 +283,7 @@ export class OnlineRoomClient {
           type: "join_room",
           name: this.hasCustomName ? this.playerName : undefined,
           prefabId: activeLocalPlayers[0]?.prefabId,
+          preferredMapId: this.preferredMapId,
           clientProfile: { isMobile: this.isMobileClient },
           localPlayers: activeLocalPlayers.map(p => ({
             localPlayerId: p.localPlayerId,
@@ -283,6 +313,13 @@ export class OnlineRoomClient {
             this.clientId = msg.clientId;
             this.playerNumber = msg.playerNumber || 1;
             if (msg.color) this.assignedColor = msg.color;
+            if (typeof msg.mapId === "string" && msg.mapId.length > 0) {
+              this.currentMapId = msg.mapId;
+            } else if (typeof msg.arena?.mapId === "string" && msg.arena.mapId.length > 0) {
+              this.currentMapId = msg.arena.mapId;
+            }
+            if (msg.hostClientId !== undefined) this.hostClientId = msg.hostClientId;
+            if (msg.hostName !== undefined) this.hostName = msg.hostName;
             if (msg.name) {
               const serverIsCustom = !isReservedOrArchetypeName(msg.name);
               if (serverIsCustom) {
@@ -313,8 +350,59 @@ export class OnlineRoomClient {
               playerNumber: msg.playerNumber,
               name: msg.name,
               color: msg.color || this.assignedColor,
+              mapId: this.currentMapId,
+              hostClientId: this.hostClientId,
+              hostName: this.hostName,
               arena: msg.arena,
             });
+            return;
+          }
+
+          if (msg.type === "map_changed") {
+            if (typeof msg.mapId === "string" && msg.mapId.length > 0) {
+              this.currentMapId = msg.mapId;
+            }
+            if (msg.hostClientId !== undefined) this.hostClientId = msg.hostClientId;
+            if (msg.hostName !== undefined) this.hostName = msg.hostName;
+            this.latestGhostSnapshot = null;
+            if (Array.isArray(msg.relocatedPlayers)) {
+              for (const loc of msg.relocatedPlayers) {
+                if (loc.clientId && loc.clientId === this.clientId && loc.localPlayerId) {
+                  const prev = this.localPlayers.get(loc.localPlayerId);
+                  if (prev) {
+                    prev.spawnPos = { x: loc.x, y: loc.y, z: loc.z };
+                    if (typeof loc.spawnEpoch === "number") {
+                      prev.spawnEpoch = loc.spawnEpoch;
+                    }
+                    prev.awaitingSpawnConfirm = false;
+                  }
+                }
+              }
+            }
+            this.onMapChanged?.({
+              mapId: this.currentMapId,
+              hostClientId: this.hostClientId,
+              hostName: this.hostName,
+              arena: msg.arena,
+              relocatedPlayers: msg.relocatedPlayers,
+              worldSnapshot: msg.worldSnapshot,
+            });
+            this.notifyStats();
+            return;
+          }
+
+          if (msg.type === "room_host_changed") {
+            this.hostClientId = msg.hostClientId ?? null;
+            this.hostName = msg.hostName ?? null;
+            if (typeof msg.mapId === "string" && msg.mapId.length > 0) {
+              this.currentMapId = msg.mapId;
+            }
+            this.onHostChanged?.({
+              hostClientId: this.hostClientId,
+              hostName: this.hostName,
+              mapId: this.currentMapId,
+            });
+            this.notifyStats();
             return;
           }
 
@@ -653,6 +741,23 @@ export class OnlineRoomClient {
         respawnPos,
       }));
     } catch (_) {}
+  }
+
+  public isRoomHost(): boolean {
+    return Boolean(this.clientId && this.hostClientId && this.clientId === this.hostClientId);
+  }
+
+  public requestMapChange(mapId: string): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      this.ws.send(JSON.stringify({
+        type: "change_map",
+        mapId,
+      }));
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   public removePlayer(localPlayerId: string): void {

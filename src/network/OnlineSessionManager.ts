@@ -137,6 +137,22 @@ export class OnlineSessionManager {
     return { playerNumber: nextNum, color };
   }
 
+  public getPreferredLocalMapId?: () => string;
+  public onAuthoritativeMapSync?: (info: {
+    mapId: string;
+    arena?: { width: number; height: number; wallHeight: number; tileGrid: number[][]; mapId?: string };
+    relocatedPlayers?: Array<{
+      serverCharId: string;
+      localPlayerId?: string;
+      clientId?: string;
+      x: number;
+      y: number;
+      z: number;
+      spawnEpoch?: number;
+    }>;
+  }) => void;
+  public onRoomHostChanged?: () => void;
+
   public applyOnlineUsername(
     localPlayerId: string,
     rawName: string,
@@ -333,6 +349,7 @@ export class OnlineSessionManager {
       }
     }
 
+    this.client.preferredMapId = this.getPreferredLocalMapId?.() || "quarry";
     this.client.connect();
 
     // If socket was already open, notify server of local players
@@ -728,6 +745,30 @@ export class OnlineSessionManager {
       this.handleJoined(info);
     };
 
+    this.client.onMapChanged = (info) => {
+      if (this.gameLoop && this.gameLoop.activeMode === "online") {
+        this.clearCoalescedSnapshot();
+        this.lastAppliedSnapshotSeq = 0;
+        this.processedBulletIds.clear();
+        this.processedGrappleEventIds.clear();
+        this.latestGrappleSeqByGrappler.clear();
+        BulletManager.getInstance().clear();
+        this.gameLoop.lastAppliedObjectSeq = -1;
+        this.gameLoop.deletedConsumableIds?.clear();
+        (this.gameLoop as any)._currentSnapshotSeq = 0;
+        this.onAuthoritativeMapSync?.({
+          mapId: info.mapId,
+          arena: info.arena,
+          relocatedPlayers: info.relocatedPlayers,
+        });
+        this.onRoomHostChanged?.();
+      }
+    };
+
+    this.client.onHostChanged = () => {
+      this.onRoomHostChanged?.();
+    };
+
     this.client.onPlayerRegistered = (info) => {
       this.handlePlayerRegistered(info);
     };
@@ -989,10 +1030,16 @@ export class OnlineSessionManager {
     playerNumber: number;
     name: string;
     color: string;
-    arena?: { width: number; height: number; wallHeight: number; tileGrid: number[][] };
+    mapId?: string;
+    hostClientId?: string | null;
+    hostName?: string | null;
+    arena?: { width: number; height: number; wallHeight: number; tileGrid: number[][]; mapId?: string };
   }): void {
     console.log(`🌐 [OnlineSession] Joined universal room as ${info.name} (P${info.playerNumber}) with color ${info.color}`);
-    if (info.arena && this.gameLoop?.arena) {
+    const joinedMapId = info.mapId || info.arena?.mapId;
+    if (joinedMapId && this.onAuthoritativeMapSync) {
+      this.onAuthoritativeMapSync({ mapId: joinedMapId, arena: info.arena });
+    } else if (info.arena && this.gameLoop?.arena) {
       const arena = this.gameLoop.arena;
       if (typeof info.arena.width === "number" && info.arena.width > 0) arena.width = info.arena.width;
       if (typeof info.arena.height === "number" && info.arena.height > 0) arena.height = info.arena.height;

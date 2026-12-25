@@ -3,7 +3,8 @@
  * Menu / Burger / Start button (Standard Gamepad API button index 9) OR keyboard Enter.
  * Supports per-player multi-instance rendering scoped strictly to the opening player's
  * split-screen viewport pane (matching Renderer.renderSplitScreen / ViewportLayout).
- * Actions: Switch Mode (Online/Local), Respawn, Remove Self, Remove Players (sub-view), Resume.
+ * Actions: Switch Mode (Online/Local), Change Map (gallery), Respawn, Remove Self,
+ * Remove Players (sub-view), Resume.
  */
 
 import { CharacterSelectModal } from "./CharacterSelectModal.js";
@@ -18,6 +19,29 @@ export interface QuickMenuLocalPlayer {
   isSelf: boolean;
 }
 
+export interface QuickMenuMapItem {
+  id: string;
+  shortTitle: string;
+  icon: string;
+  sizeLabel: string;
+  badge: string;
+  description: string;
+  accent: string;
+  previewSvg: string;
+  isActive: boolean;
+}
+
+export interface QuickMenuLivePermissions {
+  currentMode: "local" | "boomerang" | "online";
+  currentMapTitle: string;
+  canChangeMap: boolean;
+  changeMapBlockedReason?: string;
+  canRemovePlayers: boolean;
+  removePlayersBlockedReason?: string;
+  canRemoveSelf: boolean;
+  canRespawn: boolean;
+}
+
 export interface ControllerQuickMenuOptions {
   /** Unique key for this menu instance (e.g. "keyboard", "gamepad-0"). */
   playerId: string;
@@ -29,6 +53,11 @@ export interface ControllerQuickMenuOptions {
   currentMode: "local" | "boomerang" | "online";
   canRespawn: boolean;
   canRemoveSelf: boolean;
+  canRemovePlayers: boolean;
+  removePlayersBlockedReason?: string;
+  canChangeMap: boolean;
+  changeMapBlockedReason?: string;
+  currentMapTitle: string;
   selfPlayerId?: string | null;
   playerLabel?: string;
   onSwitchMode: (targetMode: "local" | "online") => void;
@@ -36,11 +65,16 @@ export interface ControllerQuickMenuOptions {
   onRemoveSelf: () => void;
   getLocalPlayers: () => QuickMenuLocalPlayer[];
   onRemovePlayer: (playerId: string) => void;
+  getAvailableMaps: () => QuickMenuMapItem[];
+  onSelectMap: (mapId: string) => void;
+  resolveLivePermissions?: () => QuickMenuLivePermissions;
   onClose?: () => void;
 }
 
 type QuickMenuItemId =
   | "switch_mode"
+  | "change_map"
+  | "select_map_target"
   | "respawn"
   | "remove_self"
   | "remove_players"
@@ -58,7 +92,11 @@ interface QuickMenuItem {
   badgeColor?: string;
   badgeText?: string;
   trailingLabel?: string;
+  trailingTone?: "danger" | "active" | "locked";
+  previewSvg?: string;
+  sizeLabel?: string;
   targetPlayerId?: string;
+  targetMapId?: string;
 }
 
 interface ActiveQuickMenu {
@@ -66,7 +104,7 @@ interface ActiveQuickMenu {
   options: ControllerQuickMenuOptions;
   containerEl: HTMLElement;
   cardEl: HTMLElement | null;
-  view: "main" | "remove_players";
+  view: "main" | "remove_players" | "change_map";
   items: QuickMenuItem[];
   selectedIndex: number;
   lastRect: PlayerViewportRect | null;
@@ -204,6 +242,27 @@ export class ControllerQuickMenu {
     return closedAt === 0 || now - closedAt >= 240;
   }
 
+  public refreshOpenMenus(): void {
+    for (const menu of Array.from(this.activeMenus.values())) {
+      this.syncLivePermissions(menu);
+      this.syncMenuRect(menu);
+      this.renderMenuContent(menu);
+    }
+  }
+
+  private syncLivePermissions(menu: ActiveQuickMenu): void {
+    const live = menu.options.resolveLivePermissions?.();
+    if (!live) return;
+    menu.options.currentMode = live.currentMode;
+    menu.options.currentMapTitle = live.currentMapTitle;
+    menu.options.canChangeMap = live.canChangeMap;
+    menu.options.changeMapBlockedReason = live.changeMapBlockedReason;
+    menu.options.canRemovePlayers = live.canRemovePlayers;
+    menu.options.removePlayersBlockedReason = live.removePlayersBlockedReason;
+    menu.options.canRemoveSelf = live.canRemoveSelf;
+    menu.options.canRespawn = live.canRespawn;
+  }
+
   private readGamepadForMenu(menu: ActiveQuickMenu): Gamepad | null {
     if (menu.options.inputSource !== "gamepad") return null;
     if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") {
@@ -325,6 +384,7 @@ export class ControllerQuickMenu {
 
   private buildItems(menu: ActiveQuickMenu): QuickMenuItem[] {
     const opts = menu.options;
+
     if (menu.view === "remove_players") {
       const players = opts.getLocalPlayers();
       const playerItems: QuickMenuItem[] = players.map((p) => ({
@@ -335,7 +395,9 @@ export class ControllerQuickMenu {
         title: `${p.name}${p.isSelf ? " (You)" : ""}`,
         subtitle: p.deviceLabel,
         trailingLabel: "✕ Remove",
+        trailingTone: "danger",
         accent: p.color || "#f43f5e",
+        disabled: !opts.canRemovePlayers,
         targetPlayerId: p.id,
       }));
       playerItems.push({
@@ -348,9 +410,39 @@ export class ControllerQuickMenu {
       return playerItems;
     }
 
+    if (menu.view === "change_map") {
+      const maps = opts.getAvailableMaps();
+      const mapItems: QuickMenuItem[] = maps.map((m) => ({
+        id: "select_map_target",
+        icon: m.icon,
+        title: m.shortTitle,
+        subtitle: m.description,
+        accent: m.accent || "#38bdf8",
+        previewSvg: m.previewSvg,
+        sizeLabel: m.sizeLabel,
+        trailingLabel: m.isActive ? "ACTIVE" : !opts.canChangeMap ? "🔒" : undefined,
+        trailingTone: m.isActive ? "active" : !opts.canChangeMap ? "locked" : undefined,
+        disabled: !opts.canChangeMap,
+        targetMapId: m.id,
+      }));
+      mapItems.push({
+        id: "back",
+        icon: "←",
+        title: "Back",
+        subtitle: "Return to Quick Menu",
+        accent: "#94a3b8",
+      });
+      return mapItems;
+    }
+
     const isOnline = opts.currentMode === "online";
     const targetMode: "local" | "online" = isOnline ? "local" : "online";
     const localPlayerCount = opts.getLocalPlayers().length;
+    const removePlayersSubtitle = !opts.canRemovePlayers
+      ? opts.removePlayersBlockedReason || "Only the oldest local player can remove other players"
+      : localPlayerCount > 0
+        ? `Remove any local player (${localPlayerCount} active)`
+        : "No active local players to remove";
 
     return [
       {
@@ -362,6 +454,17 @@ export class ControllerQuickMenu {
             ? "Connect to the live multiplayer arena"
             : "Disconnect and return to offline sandbox",
         accent: targetMode === "online" ? "#22d3ee" : "#f59e0b",
+      },
+      {
+        id: "change_map",
+        icon: "🗺️",
+        title: "Change Map",
+        subtitle: opts.canChangeMap
+          ? `Current: ${opts.currentMapTitle}`
+          : `Current: ${opts.currentMapTitle} (View only)`,
+        trailingLabel: opts.canChangeMap ? undefined : "🔒 View",
+        trailingTone: opts.canChangeMap ? undefined : "locked",
+        accent: "#38bdf8",
       },
       {
         id: "respawn",
@@ -387,12 +490,11 @@ export class ControllerQuickMenu {
         id: "remove_players",
         icon: "👥",
         title: "Remove Players",
-        subtitle:
-          localPlayerCount > 0
-            ? `Remove any local player (${localPlayerCount} active)`
-            : "No active local players to remove",
+        subtitle: removePlayersSubtitle,
+        trailingLabel: opts.canRemovePlayers ? undefined : "🔒 Host",
+        trailingTone: opts.canRemovePlayers ? undefined : "locked",
         accent: "#fb923c",
-        disabled: localPlayerCount === 0,
+        disabled: !opts.canRemovePlayers || localPlayerCount === 0,
       },
       {
         id: "resume",
@@ -428,23 +530,38 @@ export class ControllerQuickMenu {
         ? "🪃 BOOMERANG"
         : "🏠 LOCAL";
 
-    const cardPadding = isCompact ? "10px 11px" : isSplit ? "14px" : "18px";
-    const cardGap = isCompact ? "6px" : isSplit ? "8px" : "11px";
-    const cardWidth = isCompact ? "min(330px, 100%)" : "min(370px, 100%)";
-    const itemPad = isCompact ? "7px 10px" : isSplit ? "9px 12px" : "10px 13px";
-    const itemTitleSize = isCompact ? "0.80rem" : isSplit ? "0.88rem" : "0.93rem";
-    const itemSubSize = isCompact ? "0.63rem" : "0.70rem";
-    const iconSize = isCompact ? "1.1rem" : "1.35rem";
-    const iconWidth = isCompact ? "24px" : "30px";
-    const headerTitleSize = isCompact ? "0.88rem" : "1.02rem";
-
     const isRemoveView = menu.view === "remove_players";
-    const headerTitle = isRemoveView ? "👥 Remove Players" : "☰ Quick Menu";
-    const headerSubtitle = isRemoveView
-      ? "Select a local player to remove their character & device"
-      : opts.playerLabel
-        ? opts.playerLabel
-        : "";
+    const isChangeMapView = menu.view === "change_map";
+
+    const cardPadding = isCompact ? "10px 11px" : isSplit ? "13px" : "16px 18px";
+    const cardGap = isCompact ? "6px" : isSplit ? "8px" : "10px";
+    const cardWidth = isChangeMapView
+      ? isCompact
+        ? "min(370px, 100%)"
+        : "min(450px, 100%)"
+      : isCompact
+        ? "min(330px, 100%)"
+        : "min(380px, 100%)";
+    const itemPad = isCompact ? "6px 9px" : isSplit ? "8px 11px" : "9px 12px";
+    const itemTitleSize = isCompact ? "0.78rem" : isSplit ? "0.86rem" : "0.91rem";
+    const itemSubSize = isCompact ? "0.61rem" : "0.68rem";
+    const iconSize = isCompact ? "1.05rem" : "1.28rem";
+    const iconWidth = isCompact ? "24px" : "28px";
+    const headerTitleSize = isCompact ? "0.86rem" : "1.0rem";
+    const previewSize = isCompact ? 42 : 52;
+
+    const headerTitle = isChangeMapView
+      ? "🗺️ Change Map"
+      : isRemoveView
+        ? "👥 Remove Players"
+        : "☰ Quick Menu";
+    const headerSubtitle = isChangeMapView
+      ? `Current: ${opts.currentMapTitle}`
+      : isRemoveView
+        ? "Select a local player to remove their character & device"
+        : opts.playerLabel
+          ? opts.playerLabel
+          : "";
 
     const localPlayerCount = isRemoveView ? menu.items.length - 1 : 0;
     const emptyPlayersHtml =
@@ -452,38 +569,105 @@ export class ControllerQuickMenu {
         ? `<div style="text-align: center; font-size: ${itemSubSize}; color: #64748b; padding: 10px 6px; border: 1px dashed rgba(148,163,184,0.22); border-radius: 8px;">No active local players remaining.</div>`
         : "";
 
+    const lockBannerHtml =
+      isChangeMapView && !opts.canChangeMap
+        ? `<div style="
+            font-size: ${itemSubSize};
+            color: #fcd34d;
+            background: rgba(245, 158, 11, 0.14);
+            border: 1px solid rgba(245, 158, 11, 0.45);
+            border-radius: 8px;
+            padding: ${isCompact ? "5px 8px" : "7px 10px"};
+            line-height: 1.25;
+          ">🔒 ${escapeHtml(opts.changeMapBlockedReason || "Only the oldest connected player can change the map.")}</div>`
+        : isRemoveView && !opts.canRemovePlayers
+          ? `<div style="
+              font-size: ${itemSubSize};
+              color: #fcd34d;
+              background: rgba(245, 158, 11, 0.14);
+              border: 1px solid rgba(245, 158, 11, 0.45);
+              border-radius: 8px;
+              padding: ${isCompact ? "5px 8px" : "7px 10px"};
+              line-height: 1.25;
+            ">🔒 ${escapeHtml(opts.removePlayersBlockedReason || "Only the oldest local player can remove other players.")}</div>`
+          : "";
+
     const itemsHtml = menu.items
       .map((item, idx) => {
-        const leadingHtml = item.badgeText
+        const leadingHtml = item.previewSvg
           ? `<span style="
-              display: inline-flex;
-              align-items: center;
-              justify-content: center;
-              min-width: ${isCompact ? "28px" : "34px"};
-              height: ${isCompact ? "22px" : "26px"};
-              padding: 0 5px;
-              border-radius: 6px;
-              background: ${escapeHtml(item.badgeColor || "#f43f5e")};
-              color: #0b1120;
-              font-size: ${isCompact ? "0.68rem" : "0.76rem"};
-              font-weight: 900;
+              display: block;
+              width: ${previewSize}px;
+              height: ${previewSize}px;
               flex-shrink: 0;
-              box-shadow: 0 0 8px ${escapeHtml(item.badgeColor || "#f43f5e")}66;
-            ">${escapeHtml(item.badgeText)}</span>`
-          : `<span style="font-size: ${iconSize}; width: ${iconWidth}; text-align: center; flex-shrink: 0;">${item.icon}</span>`;
+              border-radius: 7px;
+              border: 1.5px solid ${escapeHtml(item.accent)}88;
+              overflow: hidden;
+              background: #0f172a;
+              box-shadow: 0 2px 8px rgba(0,0,0,0.45);
+            ">${item.previewSvg}</span>`
+          : item.badgeText
+            ? `<span style="
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                min-width: ${isCompact ? "28px" : "34px"};
+                height: ${isCompact ? "22px" : "26px"};
+                padding: 0 5px;
+                border-radius: 6px;
+                background: ${escapeHtml(item.badgeColor || "#f43f5e")};
+                color: #0b1120;
+                font-size: ${isCompact ? "0.68rem" : "0.76rem"};
+                font-weight: 900;
+                flex-shrink: 0;
+                box-shadow: 0 0 8px ${escapeHtml(item.badgeColor || "#f43f5e")}66;
+              ">${escapeHtml(item.badgeText)}</span>`
+            : `<span style="font-size: ${iconSize}; width: ${iconWidth}; text-align: center; flex-shrink: 0;">${item.icon}</span>`;
+
+        const trailingBg =
+          item.trailingTone === "active"
+            ? "rgba(34, 211, 238, 0.18)"
+            : item.trailingTone === "locked"
+              ? "rgba(245, 158, 11, 0.14)"
+              : "rgba(244, 63, 94, 0.16)";
+        const trailingBorder =
+          item.trailingTone === "active"
+            ? "rgba(34, 211, 238, 0.55)"
+            : item.trailingTone === "locked"
+              ? "rgba(245, 158, 11, 0.45)"
+              : "rgba(244, 63, 94, 0.45)";
+        const trailingColor =
+          item.trailingTone === "active"
+            ? "#67e8f9"
+            : item.trailingTone === "locked"
+              ? "#fcd34d"
+              : "#fda4af";
 
         const trailingHtml = item.trailingLabel
           ? `<span style="
-              font-size: ${isCompact ? "0.62rem" : "0.69rem"};
-              font-weight: 700;
-              padding: ${isCompact ? "3px 6px" : "4px 8px"};
+              font-size: ${isCompact ? "0.58rem" : "0.65rem"};
+              font-weight: 800;
+              padding: ${isCompact ? "2px 6px" : "3px 7px"};
               border-radius: 6px;
-              background: rgba(244, 63, 94, 0.16);
-              border: 1px solid rgba(244, 63, 94, 0.45);
-              color: #fda4af;
+              background: ${trailingBg};
+              border: 1px solid ${trailingBorder};
+              color: ${trailingColor};
               flex-shrink: 0;
               white-space: nowrap;
             ">${escapeHtml(item.trailingLabel)}</span>`
+          : "";
+
+        const sizePillHtml = item.sizeLabel
+          ? `<span style="
+              font-size: ${isCompact ? "0.55rem" : "0.61rem"};
+              font-weight: 700;
+              padding: 1px 5px;
+              border-radius: 4px;
+              background: rgba(148, 163, 184, 0.16);
+              color: #cbd5e1;
+              margin-left: 6px;
+              flex-shrink: 0;
+            ">${escapeHtml(item.sizeLabel)}</span>`
           : "";
 
         return `
@@ -497,24 +681,27 @@ export class ControllerQuickMenu {
               width: 100%;
               display: flex;
               align-items: center;
-              gap: ${isCompact ? "8px" : "11px"};
+              gap: ${isCompact ? "8px" : "10px"};
               text-align: left;
               padding: ${itemPad};
               border-radius: 9px;
               border: 2px solid rgba(148, 163, 184, 0.22);
               background: rgba(15, 23, 42, 0.75);
-              color: ${item.disabled ? "#64748b" : "#f8fafc"};
+              color: ${item.disabled ? "#94a3b8" : "#f8fafc"};
               cursor: ${item.disabled ? "not-allowed" : "pointer"};
-              opacity: ${item.disabled ? "0.55" : "1"};
+              opacity: ${item.disabled ? (item.previewSvg ? "0.78" : "0.55") : "1"};
               transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
               font-family: inherit;
               box-sizing: border-box;
             "
           >
             ${leadingHtml}
-            <span style="display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0;">
-              <span style="font-size: ${itemTitleSize}; font-weight: 700; letter-spacing: 0.2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(item.title)}</span>
-              <span style="font-size: ${itemSubSize}; color: #94a3b8; line-height: 1.2; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(item.subtitle)}</span>
+            <span style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0;">
+              <span style="display: flex; align-items: center; min-width: 0;">
+                <span style="font-size: ${itemTitleSize}; font-weight: 700; letter-spacing: 0.2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(item.title)}</span>
+                ${sizePillHtml}
+              </span>
+              <span style="font-size: ${itemSubSize}; color: #94a3b8; line-height: 1.22; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(item.subtitle)}</span>
             </span>
             ${trailingHtml}
           </button>
@@ -522,14 +709,15 @@ export class ControllerQuickMenu {
       })
       .join("");
 
+    const isSubView = isRemoveView || isChangeMapView;
     const footerHtml =
       opts.inputSource === "keyboard"
         ? `<span><strong style="color: #cbd5e1;">↑↓ / WS</strong> Navigate</span>
            <span><strong style="color: #cbd5e1;">Enter / Space</strong> Select</span>
-           <span><strong style="color: #cbd5e1;">Esc</strong> ${isRemoveView ? "Back" : "Close"}</span>`
+           <span><strong style="color: #cbd5e1;">Esc</strong> ${isSubView ? "Back" : "Close"}</span>`
         : `<span><strong style="color: #cbd5e1;">↕</strong> Navigate</span>
            <span><strong style="color: #cbd5e1;">(A)</strong> Select</span>
-           <span><strong style="color: #cbd5e1;">(B)</strong> ${isRemoveView ? "Back" : "Close"}</span>
+           <span><strong style="color: #cbd5e1;">(B)</strong> ${isSubView ? "Back" : "Close"}</span>
            <span><strong style="color: #cbd5e1;">☰</strong> Close</span>`;
 
     menu.containerEl.innerHTML = `
@@ -552,10 +740,10 @@ export class ControllerQuickMenu {
             <div style="font-size: ${headerTitleSize}; font-weight: 800; color: #f8fafc; letter-spacing: 0.4px;">
               ${headerTitle}
             </div>
-            ${headerSubtitle ? `<div style="font-size: ${isCompact ? "0.62rem" : "0.68rem"}; color: #94a3b8; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(headerSubtitle)}</div>` : ""}
+            ${headerSubtitle ? `<div style="font-size: ${isCompact ? "0.61rem" : "0.67rem"}; color: #94a3b8; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(headerSubtitle)}</div>` : ""}
           </div>
           <span style="
-            font-size: ${isCompact ? "0.58rem" : "0.66rem"};
+            font-size: ${isCompact ? "0.57rem" : "0.65rem"};
             font-weight: 800;
             letter-spacing: 0.5px;
             padding: ${isCompact ? "2px 6px" : "3px 8px"};
@@ -567,12 +755,14 @@ export class ControllerQuickMenu {
           ">${modeBadgeText}</span>
         </div>
 
-        <div style="display: flex; flex-direction: column; gap: ${isCompact ? "5px" : "7px"};">
+        ${lockBannerHtml}
+
+        <div style="display: flex; flex-direction: column; gap: ${isCompact ? "5px" : "6px"};">
           ${emptyPlayersHtml}
           ${itemsHtml}
         </div>
 
-        <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: ${isCompact ? "6px 10px" : "6px 12px"}; padding-top: ${isCompact ? "4px" : "6px"}; border-top: 1px solid rgba(148, 163, 184, 0.14); font-size: ${isCompact ? "0.61rem" : "0.69rem"}; color: #94a3b8;">
+        <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: ${isCompact ? "6px 10px" : "6px 12px"}; padding-top: ${isCompact ? "4px" : "6px"}; border-top: 1px solid rgba(148, 163, 184, 0.14); font-size: ${isCompact ? "0.60rem" : "0.68rem"}; color: #94a3b8;">
           ${footerHtml}
         </div>
       </div>
@@ -661,9 +851,35 @@ export class ControllerQuickMenu {
   }
 
   private activateSelected(menu: ActiveQuickMenu): void {
+    this.syncLivePermissions(menu);
     const item = menu.items[menu.selectedIndex];
     const opts = menu.options;
-    if (!item || item.disabled) return;
+    if (!item) return;
+
+    if (item.id === "change_map") {
+      menu.view = "change_map";
+      menu.selectedIndex = 0;
+      this.renderMenuContent(menu);
+      return;
+    }
+
+    if (item.id === "back") {
+      menu.view = "main";
+      menu.selectedIndex = 0;
+      this.renderMenuContent(menu);
+      return;
+    }
+
+    if (item.id === "select_map_target") {
+      if (!opts.canChangeMap) return;
+      const targetMapId = item.targetMapId;
+      if (!targetMapId) return;
+      this.close(menu.key);
+      opts.onSelectMap(targetMapId);
+      return;
+    }
+
+    if (item.disabled) return;
 
     if (item.id === "switch_mode") {
       const targetMode: "local" | "online" = opts.currentMode === "online" ? "local" : "online";
@@ -676,10 +892,12 @@ export class ControllerQuickMenu {
       this.close(menu.key);
       opts.onRemoveSelf();
     } else if (item.id === "remove_players") {
+      if (!opts.canRemovePlayers) return;
       menu.view = "remove_players";
       menu.selectedIndex = 0;
       this.renderMenuContent(menu);
     } else if (item.id === "remove_player_target") {
+      if (!opts.canRemovePlayers) return;
       const targetId = item.targetPlayerId;
       if (!targetId) return;
       const removingSelf = Boolean(opts.selfPlayerId && targetId === opts.selfPlayerId);
@@ -688,16 +906,12 @@ export class ControllerQuickMenu {
         opts.onRemovePlayer(targetId);
       } else {
         opts.onRemovePlayer(targetId);
-        // If this menu is still open after removal, refresh list and viewport rect immediately
         if (this.activeMenus.get(menu.key) === menu) {
+          this.syncLivePermissions(menu);
           this.syncMenuRect(menu);
           this.renderMenuContent(menu);
         }
       }
-    } else if (item.id === "back") {
-      menu.view = "main";
-      menu.selectedIndex = 0;
-      this.renderMenuContent(menu);
     } else {
       this.close(menu.key);
     }
@@ -715,10 +929,12 @@ export class ControllerQuickMenu {
         }
         if (!kbMenu) return;
 
+        const isSubView = kbMenu.view === "remove_players" || kbMenu.view === "change_map";
+
         if (e.code === "Escape") {
           e.preventDefault();
           e.stopPropagation();
-          if (kbMenu.view === "remove_players") {
+          if (isSubView) {
             kbMenu.view = "main";
             kbMenu.selectedIndex = 0;
             this.renderMenuContent(kbMenu);
@@ -726,7 +942,7 @@ export class ControllerQuickMenu {
             this.close(kbMenu.key);
           }
         } else if (e.code === "Backspace") {
-          if (kbMenu.view === "remove_players") {
+          if (isSubView) {
             e.preventDefault();
             e.stopPropagation();
             kbMenu.view = "main";
@@ -772,10 +988,8 @@ export class ControllerQuickMenu {
         const charSelect = CharacterSelectModal.getInstance();
 
         for (const menu of Array.from(this.activeMenus.values())) {
-          // Verify still open in case a prior iteration closed it
           if (this.activeMenus.get(menu.key) !== menu) continue;
 
-          // Keep overlay aligned to its split-screen pane if players join/leave or canvas resizes
           this.syncMenuRect(menu);
 
           if (menu.options.inputSource === "gamepad") {
@@ -808,7 +1022,7 @@ export class ControllerQuickMenu {
               }
             }
 
-            // 2. B / Circle (button 1) goes back from Remove Players or closes menu on fresh press
+            // 2. B / Circle (button 1) returns from sub-view or closes menu on fresh press
             const cancelDown = this.isButtonDown(gp, 1);
             if (menu.awaitingCancelRelease) {
               if (!cancelDown) menu.awaitingCancelRelease = false;
@@ -817,7 +1031,7 @@ export class ControllerQuickMenu {
               const cleanCancelEdge = cancelDown && !menu.prevCancelPressed && now - menu.openedAt >= 120;
               menu.prevCancelPressed = cancelDown;
               if (cleanCancelEdge) {
-                if (menu.view === "remove_players") {
+                if (menu.view === "remove_players" || menu.view === "change_map") {
                   menu.view = "main";
                   menu.selectedIndex = 0;
                   this.renderMenuContent(menu);
@@ -857,7 +1071,6 @@ export class ControllerQuickMenu {
             }
             menu.lastNavDir = navDir;
           } else {
-            // Keyboard menu closes if CharacterSelectModal opens for keyboard
             if (charSelect.isOpen("keyboard")) {
               this.close(menu.key);
               continue;

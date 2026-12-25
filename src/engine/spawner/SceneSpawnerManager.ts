@@ -4,6 +4,7 @@ import { SceneSpawner, SceneSpawnerOptions } from "./SceneSpawner.js";
 import { prefabManager, PrefabManager } from "../prefab/PrefabManager.js";
 
 import { QUARRY_APPLE_SPAWN_POINTS, QUARRY_GUN_SPAWN_POINTS } from "../maps/QuarryMap.js";
+import type { GameMapDefinition } from "../maps/MapRegistry.js";
 
 export class SceneSpawnerManager {
   private spawners: Map<string, SceneSpawner> = new Map();
@@ -62,6 +63,49 @@ export class SceneSpawnerManager {
     });
 
     this.spawners.set(gunSpawner.id, gunSpawner);
+  }
+
+  public configureForMap(mapDef: GameMapDefinition): void {
+    this.spawners.set(
+      "spawner_apple_default",
+      new SceneSpawner({
+        id: "spawner_apple_default",
+        name: "Apple Spawner",
+        enabled: true,
+        prefabId: "prefab_apple",
+        intervalMinutes: 0.25,
+        maxCount: mapDef.maxApples,
+        prefillOnStart: true,
+        designatedSpawnPoints: mapDef.appleSpawns,
+      })
+    );
+    this.spawners.set(
+      "spawner_super_apple_default",
+      new SceneSpawner({
+        id: "spawner_super_apple_default",
+        name: "Super Apple Spawner",
+        enabled: true,
+        prefabId: "prefab_super_apple",
+        intervalMinutes: 1.0,
+        maxCount: 1,
+        designatedSpawnPoints: mapDef.superAppleSpawns,
+      })
+    );
+    this.spawners.set(
+      "spawner_gun_default",
+      new SceneSpawner({
+        id: "spawner_gun_default",
+        name: "Gun Weapon Spawner",
+        enabled: true,
+        prefabId: "prefab_pistol",
+        intervalMinutes: 0.5,
+        maxCount: mapDef.maxGuns,
+        prefillOnStart: true,
+        designatedSpawnPoints: mapDef.gunSpawns,
+      })
+    );
+    this.resetTimers();
+    this.notifyChanged();
   }
 
   public getAll(): SceneSpawner[] {

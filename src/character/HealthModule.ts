@@ -480,7 +480,7 @@ export class HealthModule {
    * Authoritative clearing spawn points (West, East, Southwest, Southeast).
    * Open clearings safely away from arena cover walls.
    */
-  public static readonly RESPAWN_SPAWNS: ReadonlyArray<{ x: number; y: number; z: number }> = [
+  public static readonly DEFAULT_QUARRY_RESPAWN_SPAWNS: ReadonlyArray<{ x: number; y: number; z: number }> = [
     { x: 7.5, y: 7.5, z: 0 },   // Slot 1 (Northwest quadrant)
     { x: 22.5, y: 7.5, z: 0 },  // Slot 2 (Northeast quadrant)
     { x: 7.5, y: 22.5, z: 0 },  // Slot 3 (Southwest quadrant)
@@ -490,6 +490,18 @@ export class HealthModule {
     { x: 7.0, y: 15.0, z: 0 },  // Slot 7 (West midfield clearing)
     { x: 23.0, y: 15.0, z: 0 }, // Slot 8 (East midfield clearing)
   ];
+
+  public static RESPAWN_SPAWNS: ReadonlyArray<{ x: number; y: number; z: number }> =
+    HealthModule.DEFAULT_QUARRY_RESPAWN_SPAWNS;
+
+  public static setActiveRespawnSpawns(spawns: ReadonlyArray<{ x: number; y: number; z?: number }>): void {
+    if (!Array.isArray(spawns) || spawns.length === 0) return;
+    HealthModule.RESPAWN_SPAWNS = spawns.map((sp) => ({
+      x: sp.x,
+      y: sp.y,
+      z: sp.z ?? 0,
+    }));
+  }
 
   /**
    * Deterministically or randomly selects an open clearing spawn location.

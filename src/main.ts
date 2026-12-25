@@ -18,6 +18,14 @@ import { DeployNotifier } from "./ui/DeployNotifier.js";
 import { EnergyHud } from "./ui/EnergyHud.js";
 import QRCode from "qrcode";
 import { quarryPreset, QUARRY_DUMMY_SPAWN, createQuarryStones } from "./engine/maps/QuarryMap.js";
+import {
+  MAP_DEFINITIONS,
+  DEFAULT_MAP_ID,
+  getCachedMapId,
+  getMapDefinition,
+  renderMapPreviewSvg,
+  setCachedMapId,
+} from "./engine/maps/MapRegistry.js";
 import { HealthModule } from "./character/HealthModule.js";
 import initialWorldConfig from "./config/worldConfig.json";
 import { deserializeGameObject, applyCharacterConfig, serializeCharacter } from "./config/WorldConfig.js";
@@ -30,11 +38,17 @@ import {
   subscribeControlSchemaRevision,
 } from "./input/schema/ControlLegendBuilder.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "./engine/PlayerNamePolicy.js";
-import { ControllerQuickMenu, type QuickMenuLocalPlayer } from "./ui/ControllerQuickMenu.js";
+import {
+  ControllerQuickMenu,
+  type QuickMenuLocalPlayer,
+  type QuickMenuMapItem,
+  type QuickMenuLivePermissions,
+} from "./ui/ControllerQuickMenu.js";
 import { CharacterSelectModal } from "./ui/CharacterSelectModal.js";
 import { ControlMapOverlay } from "./ui/ControlMapOverlay.js";
 import { registerViewportLayoutGameLoop } from "./ui/ViewportLayout.js";
 import { ClientActionDispatcher } from "./network/ClientActionDispatcher.js";
+import { BulletManager } from "./engine/bullet/BulletManager.js";
 
 // Prevent Vite from triggering full browser reloads when worldConfig.json is updated on disk
 if ((import.meta as any).hot) {
@@ -70,19 +84,31 @@ async function bootstrap(): Promise<void> {
     }
   } catch { }
 
-  // 1. Initialize Arena from worldConfig (or fallback to default Quarry map)
-  const arenaW = worldConfig.arena?.width ?? 20;
-  const arenaH = worldConfig.arena?.height ?? 14;
-  const arenaWallH = worldConfig.arena?.wallHeight ?? 1.0;
+  // 1. Initialize Arena from cached local map (defaults to Quarry / worldConfig)
+  let activeLocalMapId: string = getCachedMapId();
+  let activeMapId: string = activeLocalMapId;
+  const bootMapDef = getMapDefinition(activeLocalMapId);
+  const useWorldConfigArena = activeLocalMapId === DEFAULT_MAP_ID;
+  const arenaW = useWorldConfigArena ? (worldConfig.arena?.width ?? bootMapDef.width) : bootMapDef.width;
+  const arenaH = useWorldConfigArena ? (worldConfig.arena?.height ?? bootMapDef.height) : bootMapDef.height;
+  const arenaWallH = useWorldConfigArena ? (worldConfig.arena?.wallHeight ?? bootMapDef.wallHeight) : bootMapDef.wallHeight;
   const arena = new Arena(arenaW, arenaH, arenaWallH);
-  if (worldConfig.arena?.tileGrid && worldConfig.arena.tileGrid.length > 0) {
-    arena.tileGrid = worldConfig.arena.tileGrid.map((row: any) => [...row]);
-    arena.rebuildWalls();
-  } else if (worldConfig.arena?.presetId) {
-    arena.loadWallPreset(worldConfig.arena.presetId);
+  if (useWorldConfigArena) {
+    if (worldConfig.arena?.tileGrid && worldConfig.arena.tileGrid.length > 0) {
+      arena.tileGrid = worldConfig.arena.tileGrid.map((row: any) => [...row]);
+      arena.currentPresetId = worldConfig.arena?.presetId || quarryPreset.id;
+      arena.rebuildWalls();
+    } else if (worldConfig.arena?.presetId) {
+      arena.loadWallPreset(worldConfig.arena.presetId);
+    } else {
+      arena.loadWallPreset(quarryPreset.id);
+    }
   } else {
-    arena.loadWallPreset(quarryPreset.id);
+    arena.currentPresetId = bootMapDef.id;
+    arena.tileGrid = bootMapDef.generateGrid();
+    arena.rebuildWalls();
   }
+  HealthModule.setActiveRespawnSpawns(bootMapDef.playerSpawns);
   if (worldConfig.globalPhysics) {
     arena.gravity = worldConfig.globalPhysics.gravity ?? 30.0;
     GameObject.globalWorldCollisionDamageScale = worldConfig.globalPhysics.collisionDamageScale ?? 0.1;
@@ -310,9 +336,11 @@ async function bootstrap(): Promise<void> {
     prefabManager.loadFromConfig(worldConfig.prefabs);
   }
 
-  // 1c. Load Scene Spawners from worldConfig if present
-  if (worldConfig.spawners && Array.isArray(worldConfig.spawners)) {
+  // 1c. Load Scene Spawners from worldConfig (for Quarry) or configure for cached custom map
+  if (useWorldConfigArena && worldConfig.spawners && Array.isArray(worldConfig.spawners)) {
     sceneSpawnerManager.loadFromConfig(worldConfig.spawners);
+  } else {
+    sceneSpawnerManager.configureForMap(bootMapDef);
   }
 
   // 2. Initialize Base Character in unit coordinates (spawn at one of the indicated clearing spawn locations)
@@ -346,10 +374,11 @@ async function bootstrap(): Promise<void> {
   }
 
   // 2b. Initialize Sparring Dummy Character (inert, untied to player input, with HP & Damage Solver)
+  const bootDummySpawn = useWorldConfigArena ? QUARRY_DUMMY_SPAWN : bootMapDef.dummySpawn;
   const dummyCharacter = new Character({
     id: "dummy-1",
-    x: QUARRY_DUMMY_SPAWN.x,
-    y: QUARRY_DUMMY_SPAWN.y,
+    x: bootDummySpawn.x,
+    y: bootDummySpawn.y,
     color: "#64748b", // Neutral slate gray
     colliderRadius: 0.44,
     mass: 1.5,
@@ -358,15 +387,21 @@ async function bootstrap(): Promise<void> {
     controllerType: "none",
     role: "dummy",
   });
+  dummyCharacter.position.z = (bootDummySpawn as any).z ?? 0;
 
-  // 3. Initialize Initial Freebody Objects in unit coordinates (from worldConfig.json or createQuarryStones fallback)
-  const objects: GameObject[] = Array.isArray(worldConfig.objects)
-    ? worldConfig.objects.map((o: any) => {
-      const obj = deserializeGameObject(o);
-      obj.isRuntimeSpawned = false;
-      return obj;
-    })
-    : createQuarryStones();
+  // 3. Initialize Initial Freebody Objects in unit coordinates
+  const objects: GameObject[] = useWorldConfigArena
+    ? (Array.isArray(worldConfig.objects)
+      ? worldConfig.objects.map((o: any) => {
+        const obj = deserializeGameObject(o);
+        obj.isRuntimeSpawned = false;
+        return obj;
+      })
+      : createQuarryStones())
+    : bootMapDef.createInitialObjects();
+  if (!useWorldConfigArena) {
+    sceneSpawnerManager.prefillAll(arena, objects);
+  }
 
   // Synchronize initial entities with the arena walls so any entity placed on a wall starts at wall elevation (Layer 2)
   arena.syncEntitiesWithWalls([character, dummyCharacter, ...objects]);
@@ -607,6 +642,7 @@ async function bootstrap(): Promise<void> {
     if (!didSelectEntity) {
       devPanel.scheduleUiRefresh();
     }
+    ControllerQuickMenu.getInstance().refreshOpenMenus();
   };
 
   // Sprint interaction
@@ -744,6 +780,133 @@ async function bootstrap(): Promise<void> {
     mobileMenuReconnectBtn,
   };
   const onlineSession = new OnlineSessionManager(onlineClient, onlineSessionDom);
+  const applyMapToWorld = (
+    mapId: string,
+    options?: {
+      isOnlineAuthoritative?: boolean;
+      cachePreference?: boolean;
+      arenaOverride?: { width: number; height: number; wallHeight: number; tileGrid: number[][] };
+      relocatedPlayers?: Array<{
+        serverCharId: string;
+        localPlayerId?: string;
+        clientId?: string;
+        x: number;
+        y: number;
+        z: number;
+        spawnEpoch?: number;
+      }>;
+    }
+  ): void => {
+    const mapDef = getMapDefinition(mapId);
+    activeMapId = mapDef.id;
+    if (options?.cachePreference) {
+      activeLocalMapId = mapDef.id;
+      setCachedMapId(mapDef.id);
+    }
+
+    // Release held/grappled/telekinesed references before rebuilding arena & objects
+    for (const ch of gameLoop.allCharacters) {
+      ch.releaseAllGrabs(arena);
+      ch.velocity.x = 0;
+      ch.velocity.y = 0;
+      ch.verticalVelocity = 0;
+      ch.isClimbing = false;
+      (ch as any).standingWall = null;
+      ch.supportingSurfaceHeight = 0;
+      ch.resetTransientControlState();
+    }
+    BulletManager.getInstance().clear();
+
+    const targetW = options?.arenaOverride?.width ?? mapDef.width;
+    const targetH = options?.arenaOverride?.height ?? mapDef.height;
+    const targetWallH = options?.arenaOverride?.wallHeight ?? mapDef.wallHeight;
+    arena.width = targetW;
+    arena.height = targetH;
+    arena.tileSize = 1.0;
+    arena.cols = Math.floor(targetW / arena.tileSize);
+    arena.rows = Math.floor(targetH / arena.tileSize);
+    arena.wallHeight = targetWallH;
+    arena.currentPresetId = mapDef.id;
+    if (Array.isArray(options?.arenaOverride?.tileGrid) && options.arenaOverride.tileGrid.length > 0) {
+      arena.tileGrid = options.arenaOverride.tileGrid.map((row) => [...row]);
+      arena.rows = arena.tileGrid.length;
+      arena.cols = arena.tileGrid[0]?.length ?? Math.floor(targetW / arena.tileSize);
+    } else {
+      arena.tileGrid = mapDef.generateGrid();
+    }
+    arena.rebuildWalls();
+
+    HealthModule.setActiveRespawnSpawns(mapDef.playerSpawns);
+
+    if (!options?.isOnlineAuthoritative) {
+      const freshObjects = mapDef.createInitialObjects();
+      objects.splice(0, objects.length, ...freshObjects);
+      sceneSpawnerManager.configureForMap(mapDef);
+      sceneSpawnerManager.prefillAll(arena, objects);
+    } else {
+      sceneSpawnerManager.configureForMap(mapDef);
+      objects.splice(0, objects.length);
+    }
+
+    dummyCharacter.position.x = mapDef.dummySpawn.x;
+    dummyCharacter.position.y = mapDef.dummySpawn.y;
+    dummyCharacter.position.z = mapDef.dummySpawn.z ?? 0;
+
+    const spawns = mapDef.playerSpawns.length > 0
+      ? mapDef.playerSpawns
+      : [{ x: arena.width / 2, y: arena.height / 2, z: 0 }];
+
+    if (options?.relocatedPlayers && options.relocatedPlayers.length > 0) {
+      for (const loc of options.relocatedPlayers) {
+        if (loc.clientId && onlineClient.clientId && loc.clientId !== onlineClient.clientId) continue;
+        const entry = loc.localPlayerId ? gameLoop.playerManager.players.get(loc.localPlayerId) : undefined;
+        const ch = entry?.character;
+        if (!ch) continue;
+        ch.position.x = loc.x;
+        ch.position.y = loc.y;
+        ch.position.z = loc.z ?? 0;
+        if (typeof loc.spawnEpoch === "number") {
+          (ch as any).confirmedSpawnEpoch = loc.spawnEpoch;
+        }
+        (ch as any).awaitingServerSpawnConfirm = false;
+      }
+    } else {
+      let spawnIdx = 0;
+      for (const p of gameLoop.playerManager.players.values()) {
+        const sp = spawns[spawnIdx % spawns.length];
+        spawnIdx++;
+        p.character.position.x = sp.x;
+        p.character.position.y = sp.y;
+        p.character.position.z = sp.z ?? 0;
+      }
+      if (gameLoop.playerManager.players.size === 0 && character) {
+        const sp = spawns[0];
+        character.position.x = sp.x;
+        character.position.y = sp.y;
+        character.position.z = sp.z ?? 0;
+      }
+    }
+
+    arena.syncEntitiesWithWalls([...gameLoop.allCharacters, ...objects]);
+    arena.entities = [...gameLoop.allCharacters, ...objects];
+    devPanel.updateSelectorOptions();
+    devPanel.scheduleUiRefresh();
+    fitCanvas();
+    ControllerQuickMenu.getInstance().refreshOpenMenus();
+  };
+
+  onlineSession.getPreferredLocalMapId = () => activeLocalMapId;
+  onlineSession.onAuthoritativeMapSync = (info) => {
+    applyMapToWorld(info.mapId, {
+      isOnlineAuthoritative: true,
+      cachePreference: false,
+      arenaOverride: info.arena,
+      relocatedPlayers: info.relocatedPlayers,
+    });
+  };
+  onlineSession.onRoomHostChanged = () => {
+    ControllerQuickMenu.getInstance().refreshOpenMenus();
+  };
   onlineSession.setGameLoop(gameLoop, character);
 
   const localPlayerKills = new Map<string, number>();
@@ -1101,6 +1264,9 @@ async function bootstrap(): Promise<void> {
       }
       wipeLocalLeaderboard();
       refreshLocalLeaderboard();
+      if (activeMapId !== activeLocalMapId) {
+        applyMapToWorld(activeLocalMapId, { cachePreference: false });
+      }
     } else if (mode === "boomerang") {
       persistentPingHud?.classList.remove("hidden");
       localPlayerKills.clear();
@@ -1260,6 +1426,76 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  const buildQuickMenuMapItems = (): QuickMenuMapItem[] => {
+    return MAP_DEFINITIONS.map((m) => ({
+      id: m.id,
+      shortTitle: m.shortTitle,
+      icon: m.icon,
+      sizeLabel: m.sizeLabel,
+      badge: m.badge,
+      description: m.description,
+      accent: m.accent,
+      previewSvg: renderMapPreviewSvg(m),
+      isActive: m.id === activeMapId,
+    }));
+  };
+
+  const buildQuickMenuLivePermissions = (
+    selfPlayerId: string | null,
+    targetChar: Character | null
+  ): QuickMenuLivePermissions => {
+    const activePlayers = Array.from(gameLoop.playerManager.players.values());
+    const oldestLocal = gameLoop.playerManager.getOldestLocalPlayer();
+    const isOldestLocal =
+      !oldestLocal || (selfPlayerId !== null && oldestLocal.id === selfPlayerId);
+    const oldestLocalLabel = oldestLocal?.name || "Player 1";
+
+    const canRemovePlayers = activePlayers.length > 0 && isOldestLocal;
+    const removePlayersBlockedReason = canRemovePlayers
+      ? undefined
+      : `Only ${oldestLocalLabel} (oldest local player) can remove other players.`;
+
+    let canChangeMap = isOldestLocal;
+    let changeMapBlockedReason: string | undefined;
+    if (activeGameMode === "online" && onlineClient.status === "connected") {
+      const isOnlineHost = onlineClient.isRoomHost();
+      canChangeMap = isOnlineHost && isOldestLocal;
+      if (!isOnlineHost) {
+        const hostLabel = onlineClient.hostName || "the room host";
+        changeMapBlockedReason = `Only ${hostLabel} (oldest connected player) can change the map.`;
+      } else if (!isOldestLocal) {
+        changeMapBlockedReason = `Only ${oldestLocalLabel} (oldest local player) can change the map.`;
+      }
+    } else if (!isOldestLocal) {
+      changeMapBlockedReason = `Only ${oldestLocalLabel} (oldest local player) can change the map.`;
+    }
+
+    const canRespawn = Boolean(
+      targetChar && !targetChar.isDying && !(targetChar as any).isAwaitingRespawn
+    );
+
+    return {
+      currentMode: activeGameMode,
+      currentMapTitle: getMapDefinition(activeMapId).shortTitle,
+      canChangeMap,
+      changeMapBlockedReason,
+      canRemovePlayers,
+      removePlayersBlockedReason,
+      canRemoveSelf: Boolean(selfPlayerId && gameLoop.playerManager.players.has(selfPlayerId)),
+      canRespawn,
+    };
+  };
+
+  const handleQuickMenuSelectMap = (mapId: string): void => {
+    if (activeGameMode === "online" && onlineClient.status === "connected") {
+      setCachedMapId(mapId);
+      activeLocalMapId = mapId;
+      onlineClient.requestMapChange(mapId);
+    } else {
+      applyMapToWorld(mapId, { cachePreference: true });
+    }
+  };
+
   const openQuickMenuForGamepad = (slotIndex: number): void => {
     const quickMenu = ControllerQuickMenu.getInstance();
     if (CharacterSelectModal.getInstance().isOpenForGamepad(slotIndex)) return;
@@ -1283,9 +1519,7 @@ async function bootstrap(): Promise<void> {
       ControlMapOverlay.getInstance().close(gpKey);
     }
 
-    const canRespawn = Boolean(
-      targetChar && !targetChar.isDying && !(targetChar as any).isAwaitingRespawn
-    );
+    const perms = buildQuickMenuLivePermissions(selfPlayerId, targetChar);
     const playerLabel = targetEntry
       ? `${targetEntry.name} (Controller #${slotIndex + 1})`
       : `Controller #${slotIndex + 1}`;
@@ -1296,9 +1530,14 @@ async function bootstrap(): Promise<void> {
       playerNumber: targetEntry?.playerNumber,
       inputSource: "gamepad",
       gamepadSlotIndex: slotIndex,
-      currentMode: activeGameMode,
-      canRespawn,
-      canRemoveSelf: Boolean(selfPlayerId),
+      currentMode: perms.currentMode,
+      canRespawn: perms.canRespawn,
+      canRemoveSelf: perms.canRemoveSelf,
+      canRemovePlayers: perms.canRemovePlayers,
+      removePlayersBlockedReason: perms.removePlayersBlockedReason,
+      canChangeMap: perms.canChangeMap,
+      changeMapBlockedReason: perms.changeMapBlockedReason,
+      currentMapTitle: perms.currentMapTitle,
       selfPlayerId,
       playerLabel,
       onSwitchMode: (targetMode) => {
@@ -1316,6 +1555,11 @@ async function bootstrap(): Promise<void> {
       onRemovePlayer: (pid) => {
         removeLocalPlayerCleanly(pid);
       },
+      getAvailableMaps: () => buildQuickMenuMapItems(),
+      onSelectMap: (mapId) => {
+        handleQuickMenuSelectMap(mapId);
+      },
+      resolveLivePermissions: () => buildQuickMenuLivePermissions(selfPlayerId, targetChar),
       onClose: () => {
         inputManager.suppressHeldGamepadButtons(slotIndex);
       },
@@ -1354,9 +1598,7 @@ async function bootstrap(): Promise<void> {
     inputManager.clearHeldInputs();
     inputManager.suppressKeysUntilRelease(["Enter", "NumpadEnter"]);
 
-    const canRespawn = Boolean(
-      targetChar && !targetChar.isDying && !(targetChar as any).isAwaitingRespawn
-    );
+    const perms = buildQuickMenuLivePermissions(selfPlayerId, targetChar);
     const playerLabel = kbEntry ? `${kbEntry.name} (Keyboard)` : "Keyboard";
 
     quickMenu.open({
@@ -1365,9 +1607,14 @@ async function bootstrap(): Promise<void> {
       playerNumber: targetEntry?.playerNumber,
       inputSource: "keyboard",
       gamepadSlotIndex: null,
-      currentMode: activeGameMode,
-      canRespawn,
-      canRemoveSelf: Boolean(selfPlayerId),
+      currentMode: perms.currentMode,
+      canRespawn: perms.canRespawn,
+      canRemoveSelf: perms.canRemoveSelf,
+      canRemovePlayers: perms.canRemovePlayers,
+      removePlayersBlockedReason: perms.removePlayersBlockedReason,
+      canChangeMap: perms.canChangeMap,
+      changeMapBlockedReason: perms.changeMapBlockedReason,
+      currentMapTitle: perms.currentMapTitle,
       selfPlayerId,
       playerLabel,
       onSwitchMode: (targetMode) => {
@@ -1385,6 +1632,11 @@ async function bootstrap(): Promise<void> {
       onRemovePlayer: (pid) => {
         removeLocalPlayerCleanly(pid);
       },
+      getAvailableMaps: () => buildQuickMenuMapItems(),
+      onSelectMap: (mapId) => {
+        handleQuickMenuSelectMap(mapId);
+      },
+      resolveLivePermissions: () => buildQuickMenuLivePermissions(selfPlayerId, targetChar),
       onClose: () => {
         inputManager.clearHeldInputs();
         inputManager.suppressKeysUntilRelease(["Enter", "NumpadEnter", "Space", "Escape"]);

@@ -19,6 +19,8 @@ import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapa
 import { ServerTelemetryBroadcaster } from "./ServerTelemetryBroadcaster.js";
 import type { CharacterPresenceEvent, DeathRespawnEvent } from "../network/RelayClient.js";
 import initialWorldConfig from "../config/worldConfig.json";
+import { DEFAULT_MAP_ID, getMapDefinition, isValidMapId } from "../engine/maps/MapRegistry.js";
+import { ServerWorldInitializer } from "./sync/ServerWorldInitializer.js";
 
 export type ConnectionQuality = "good" | "poor" | "critical";
 
@@ -48,6 +50,7 @@ export interface ClientCharacterEntry {
 
 export interface ConnectedRoomClient {
   id: string;
+  connectedOrder: number;
   ws: WebSocket;
   characters: Map<string, ClientCharacterEntry>;
   lastPingMs: number;
@@ -94,6 +97,9 @@ export class UniversalRoomManager {
     mobileSnapshotBackpressureLimitBytes: 32 * 1024,
   };
   private needsMapReload: boolean = false;
+  private nextClientConnectedOrder: number = 1;
+  private currentMapId: string = DEFAULT_MAP_ID;
+  private roomMapInitializedForSession: boolean = false;
   private serverPingSeq: number = 0;
   private presenceSeq: number = 0;
   /** Priority character presence (choosing / spawned) events retransmitted until every connected client ACKs. */
@@ -987,7 +993,106 @@ export class UniversalRoomManager {
     this.simulation.arena.entities = [];
     this.accumulator = 0;
     this.needsMapReload = true;
+    this.roomMapInitializedForSession = false;
+    this.currentMapId = DEFAULT_MAP_ID;
     console.log("🌐 [UniversalRoom] Online map memory trashed cleanly.");
+  }
+
+  public getRoomHostClient(): ConnectedRoomClient | null {
+    let oldest: ConnectedRoomClient | null = null;
+    let oldestOrder = Infinity;
+    for (const c of this.clients.values()) {
+      if (c.connectedOrder < oldestOrder) {
+        oldestOrder = c.connectedOrder;
+        oldest = c;
+      }
+    }
+    return oldest;
+  }
+
+  public getRoomHostInfo(): { hostClientId: string | null; hostName: string | null } {
+    const host = this.getRoomHostClient();
+    if (!host) return { hostClientId: null, hostName: null };
+    const primary = host.characters.get("keyboard") || host.characters.values().next().value;
+    const hostName = primary?.name || `Player ${primary?.playerNumber ?? 1}`;
+    return { hostClientId: host.id, hostName };
+  }
+
+  public applyRoomMap(mapId: string, broadcast: boolean): boolean {
+    if (!isValidMapId(mapId)) return false;
+    const mapDef = getMapDefinition(mapId);
+    this.currentMapId = mapDef.id;
+    const relocated = ServerWorldInitializer.loadMap(this.simulation, mapDef, {
+      preservePlayers: true,
+    });
+
+    const relocatedPayload: Array<{
+      serverCharId: string;
+      localPlayerId?: string;
+      clientId?: string;
+      x: number;
+      y: number;
+      z: number;
+      spawnEpoch?: number;
+    }> = [];
+
+    for (const loc of relocated) {
+      let matchedLocalId: string | undefined;
+      let matchedClientId: string | undefined;
+      let matchedEpoch: number | undefined;
+      for (const c of this.clients.values()) {
+        for (const entry of c.characters.values()) {
+          if (entry.serverCharId === loc.serverCharId) {
+            entry.spawnPos = { x: loc.x, y: loc.y, z: loc.z };
+            entry.spawnEpoch = (entry.spawnEpoch ?? 1) + 1;
+            matchedLocalId = entry.localPlayerId;
+            matchedClientId = c.id;
+            matchedEpoch = entry.spawnEpoch;
+            break;
+          }
+        }
+        if (matchedClientId) break;
+      }
+      relocatedPayload.push({
+        serverCharId: loc.serverCharId,
+        localPlayerId: matchedLocalId,
+        clientId: matchedClientId,
+        x: loc.x,
+        y: loc.y,
+        z: loc.z,
+        spawnEpoch: matchedEpoch,
+      });
+    }
+
+    this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
+    console.log(`🗺️ [UniversalRoom] Loaded map "${mapDef.id}" (${mapDef.width}×${mapDef.height})`);
+
+    if (broadcast) {
+      const hostInfo = this.getRoomHostInfo();
+      const payload = JSON.stringify({
+        type: "map_changed",
+        mapId: this.currentMapId,
+        hostClientId: hostInfo.hostClientId,
+        hostName: hostInfo.hostName,
+        arena: {
+          width: this.simulation.arena.width,
+          height: this.simulation.arena.height,
+          wallHeight: this.simulation.arena.wallHeight,
+          tileGrid: this.simulation.arena.tileGrid,
+          mapId: this.currentMapId,
+        },
+        relocatedPlayers: relocatedPayload,
+        worldSnapshot: this.simulation.getAuthoritativeWorldSnapshot(),
+      });
+      for (const other of this.clients.values()) {
+        if (other.ws.readyState === WebSocket.OPEN) {
+          try {
+            other.ws.send(payload);
+          } catch (_) { }
+        }
+      }
+    }
+    return true;
   }
 
   /**
@@ -1195,6 +1300,7 @@ export class UniversalRoomManager {
     const clientId = `client_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const client: ConnectedRoomClient = {
       id: clientId,
+      connectedOrder: this.nextClientConnectedOrder++,
       ws,
       characters: new Map(),
       lastPingMs: 0,
@@ -1255,6 +1361,13 @@ export class UniversalRoomManager {
           if (data.clientProfile && typeof data.clientProfile === "object") {
             client.isMobile = Boolean(data.clientProfile.isMobile);
           }
+          // First player joining an empty/fresh online room sets the room map to their local map
+          if (!this.roomMapInitializedForSession) {
+            if (typeof data.preferredMapId === "string" && isValidMapId(data.preferredMapId)) {
+              this.applyRoomMap(data.preferredMapId, false);
+            }
+            this.roomMapInitializedForSession = true;
+          }
           const newlySpawnedCharIds: string[] = [];
           // Only register local players that explicitly picked a creature (hasPickedCharacter === true + prefabId).
           // Any empty list OR legacy/cached client sending an unpicked placeholder ({ localPlayerId: "keyboard" }
@@ -1303,24 +1416,47 @@ export class UniversalRoomManager {
               : `Player ${previewNumber}`);
           const color = primary ? primary.color : PLAYER_COLORS[(previewNumber - 1) % PLAYER_COLORS.length];
 
+          const hostInfo = this.getRoomHostInfo();
           ws.send(JSON.stringify({
             type: "room_joined",
             clientId,
             playerNumber,
             name,
             color,
+            mapId: this.currentMapId,
+            hostClientId: hostInfo.hostClientId,
+            hostName: hostInfo.hostName,
             registeredPlayers: Array.from(client.characters.values()),
             arena: {
               width: this.simulation.arena.width,
               height: this.simulation.arena.height,
               wallHeight: this.simulation.arena.wallHeight,
               tileGrid: this.simulation.arena.tileGrid,
+              mapId: this.currentMapId,
             },
             worldSnapshot: this.simulation.getAuthoritativeWorldSnapshot(),
           }));
           this.simulation.emitActiveGrapplesForClient(clientId);
           for (const charId of newlySpawnedCharIds) {
             this.broadcastCharacterPresence(charId, "spawned");
+          }
+          return;
+        }
+
+        if (data.type === "change_map") {
+          const host = this.getRoomHostClient();
+          if (!host || host.id !== clientId) {
+            const hostInfo = this.getRoomHostInfo();
+            ws.send(JSON.stringify({
+              type: "map_change_denied",
+              reason: "Only the oldest connected player (room host) can change the map.",
+              hostClientId: hostInfo.hostClientId,
+              hostName: hostInfo.hostName,
+            }));
+            return;
+          }
+          if (typeof data.mapId === "string" && isValidMapId(data.mapId)) {
+            this.applyRoomMap(data.mapId, true);
           }
           return;
         }
@@ -1794,6 +1930,7 @@ export class UniversalRoomManager {
     const client = this.clients.get(clientId);
     if (!client) return;
 
+    const prevHostId = this.getRoomHostClient()?.id ?? null;
     const removedCharIds: string[] = [];
 
     // Clean up all characters registered by this client (plus any matching clientId prefix in simulation.characters)
@@ -1857,6 +1994,24 @@ export class UniversalRoomManager {
       }
       // Broadcast an immediate snapshot reflecting the character deletion without waiting for next tick
       this.broadcastSnapshot();
+
+      // If the oldest connected player (room host) changed, notify remaining clients
+      const nextHostInfo = this.getRoomHostInfo();
+      if (prevHostId === clientId || nextHostInfo.hostClientId !== prevHostId) {
+        const hostPayload = JSON.stringify({
+          type: "room_host_changed",
+          hostClientId: nextHostInfo.hostClientId,
+          hostName: nextHostInfo.hostName,
+          mapId: this.currentMapId,
+        });
+        for (const other of this.clients.values()) {
+          if (other.ws.readyState === WebSocket.OPEN) {
+            try {
+              other.ws.send(hostPayload);
+            } catch (_) { }
+          }
+        }
+      }
     }
   }
 }

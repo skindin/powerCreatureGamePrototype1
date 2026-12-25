@@ -524,6 +524,25 @@ export class PlayerManager {
     return this.localJoinOrderByPlayerId.get(playerId) ?? this.nextLocalJoinOrder;
   }
 
+  public getOldestLocalPlayer(): PlayerEntry | null {
+    let oldest: PlayerEntry | null = null;
+    let oldestOrder = Infinity;
+    for (const p of this.players.values()) {
+      const order = p.localJoinOrder ?? this.getLocalJoinOrder(p.id);
+      if (order < oldestOrder) {
+        oldestOrder = order;
+        oldest = p;
+      }
+    }
+    return oldest;
+  }
+
+  public isOldestLocalPlayer(playerId: string | null): boolean {
+    if (this.players.size === 0) return true;
+    if (!playerId) return false;
+    return this.getOldestLocalPlayer()?.id === playerId;
+  }
+
   public setPendingOnlineUsername(playerId: string, name: string, isCustom: boolean): void {
     this.pendingOnlineUsernames.set(playerId, { name, isCustom });
   }
@@ -816,6 +835,7 @@ export class PlayerManager {
       id: "keyboard",
       name: char.name || "Keyboard & Mouse",
       playerNumber: char.playerNumber,
+      localJoinOrder: this.getOrAssignLocalJoinOrder("keyboard"),
       color: char.playerColor,
       isKeyboard: true,
       character: char,
@@ -859,6 +879,7 @@ export class PlayerManager {
     }
 
     this.players.delete("keyboard");
+    this.localJoinOrderByPlayerId.delete("keyboard");
     this.inputManager.isKeyboardActive = false;
     this.syncLocalPlayerSlots();
     this.onPlayersChanged?.();
@@ -954,6 +975,7 @@ export class PlayerManager {
       name: char.hasCustomName && char.name ? char.name : `Player ${char.playerNumber}`,
       deviceInfo: cleanName,
       playerNumber: char.playerNumber,
+      localJoinOrder: this.getOrAssignLocalJoinOrder(key),
       color: char.playerColor,
       isKeyboard: false,
       slotIndex,
@@ -1004,6 +1026,7 @@ export class PlayerManager {
     }
 
     this.players.delete(key);
+    this.localJoinOrderByPlayerId.delete(key);
 
     const slot = this.inputManager.gamepadSlots.get(slotIndex);
     if (slot) {

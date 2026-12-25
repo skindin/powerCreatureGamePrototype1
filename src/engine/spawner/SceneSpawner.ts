@@ -120,27 +120,31 @@ export class SceneSpawner {
 
     let pos: { x: number; y: number; z: number };
     if (this.designatedSpawnPoints.length > 0) {
-      // Find candidate designated points that are not obstructed by walls or occupied by another object
-      const openPoints = this.designatedSpawnPoints.filter((pt) => {
+      // Allow elevated designated spawn points (z >= wallHeight) on wall tiles; require open floor for ground points
+      const validPoints = this.designatedSpawnPoints.filter((pt) => {
         const isWall = arena.hasWall(Math.floor(pt.x), Math.floor(pt.y));
-        if (isWall) return false;
+        const isElevated = (pt.z ?? 0) >= arena.wallHeight - 0.05;
+        if (isElevated) {
+          return isWall;
+        }
+        return !isWall;
+      });
+      const candidatePool = validPoints.length > 0 ? validPoints : this.designatedSpawnPoints;
+      const openPoints = candidatePool.filter((pt) => {
         const occupied = objects.some((o) => Math.hypot(o.position.x - pt.x, o.position.y - pt.y) < 0.8);
         return !occupied;
       });
 
-      if (openPoints.length > 0) {
-        const choice = openPoints[Math.floor(Math.random() * openPoints.length)];
-        pos = { x: choice.x, y: choice.y, z: choice.z ?? 0 };
-      } else {
-        const choice = this.designatedSpawnPoints[Math.floor(Math.random() * this.designatedSpawnPoints.length)];
-        pos = { x: choice.x, y: choice.y, z: choice.z ?? 0 };
-      }
+      const finalPool = openPoints.length > 0 ? openPoints : candidatePool;
+      const choice = finalPool[Math.floor(Math.random() * finalPool.length)];
+      pos = { x: choice.x, y: choice.y, z: choice.z ?? 0 };
     } else {
       pos = this.findRandomGroundPosition(arena);
     }
 
     const instance = prefabManager.spawn(this.prefabId, pos, arena, objects);
     if (instance) {
+      arena.syncEntitiesWithWalls([instance]);
       SceneSpawner.spawnSeq += 1;
       instance.id = `spawner_${this.id}_${Date.now().toString(36)}_${SceneSpawner.spawnSeq.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       instance.isRuntimeSpawned = true;

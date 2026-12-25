@@ -12,13 +12,26 @@ export class ShadowPass {
     effectivePos: { x: number; y: number; z: number }
   ): boolean {
     const radius = obj.hasCollider ? obj.colliderRadius : (obj.colliderModule?.radius ?? 0.32);
-    for (const wall of arena.walls) {
-      const closestX = Math.max(wall.x, Math.min(effectivePos.x, wall.x + wall.width));
-      const closestY = Math.max(wall.y, Math.min(effectivePos.y, wall.y + wall.height));
-      const dx = effectivePos.x - closestX;
-      const dy = effectivePos.y - closestY;
-      if (dx * dx + dy * dy < radius * radius) {
-        return true;
+    const tileSize = arena.tileSize || 1;
+    const minC = Math.max(0, Math.floor((effectivePos.x - radius) / tileSize) - 1);
+    const maxC = Math.min(arena.cols - 1, Math.floor((effectivePos.x + radius) / tileSize) + 1);
+    const minR = Math.max(0, Math.floor((effectivePos.y - radius) / tileSize) - 1);
+    const maxR = Math.min(arena.rows - 1, Math.floor((effectivePos.y + radius) / tileSize) + 1);
+    const rSq = radius * radius;
+    for (let r = minR; r <= maxR; r++) {
+      const row = arena.tileGrid[r];
+      if (!row) continue;
+      const wy = r * tileSize;
+      for (let c = minC; c <= maxC; c++) {
+        if (row[c] !== 1) continue;
+        const wx = c * tileSize;
+        const closestX = Math.max(wx, Math.min(effectivePos.x, wx + tileSize));
+        const closestY = Math.max(wy, Math.min(effectivePos.y, wy + tileSize));
+        const dx = effectivePos.x - closestX;
+        const dy = effectivePos.y - closestY;
+        if (dx * dx + dy * dy < rSq) {
+          return true;
+        }
       }
     }
     return false;
@@ -106,15 +119,24 @@ export class ShadowPass {
       }
     };
 
-    // Wall top shadow fill (masked to the top of wall squares)
+    // Wall top shadow fill (masked only to nearby wall tiles around the entity)
     ctx.save();
     ctx.beginPath();
-    for (const wall of arena.walls) {
-      const baseX = wall.x * ppu;
-      const topY = (wall.y - arena.wallHeight * hoverScale) * ppu;
-      const wallW = wall.width * ppu;
-      const wallH = wall.height * ppu;
-      ctx.rect(baseX, topY, wallW, wallH);
+    const tileSize = arena.tileSize || 1;
+    const minC = Math.max(0, Math.floor((effectivePos.x - obj.colliderRadius) / tileSize) - 1);
+    const maxC = Math.min(arena.cols - 1, Math.floor((effectivePos.x + obj.colliderRadius) / tileSize) + 1);
+    const minR = Math.max(0, Math.floor((effectivePos.y - obj.colliderRadius) / tileSize) - 1);
+    const maxR = Math.min(arena.rows - 1, Math.floor((effectivePos.y + obj.colliderRadius) / tileSize) + 1);
+    const wallW = tileSize * ppu;
+    const wallH = tileSize * ppu;
+    for (let r = minR; r <= maxR; r++) {
+      const row = arena.tileGrid[r];
+      if (!row) continue;
+      const topY = (r * tileSize - arena.wallHeight * hoverScale) * ppu;
+      for (let c = minC; c <= maxC; c++) {
+        if (row[c] !== 1) continue;
+        ctx.rect(c * tileSize * ppu, topY, wallW, wallH);
+      }
     }
     ctx.clip();
 

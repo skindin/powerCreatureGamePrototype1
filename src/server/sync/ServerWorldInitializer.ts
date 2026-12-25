@@ -15,6 +15,7 @@ import { Character } from "../../character/Character.js";
 import { RollModule } from "../../engine/RollModule.js";
 import { ConsumableModule } from "../../engine/ConsumableModule.js";
 import { quarryPreset, QUARRY_DUMMY_SPAWN, createQuarryStones } from "../../engine/maps/QuarryMap.js";
+import type { GameMapDefinition } from "../../engine/maps/MapRegistry.js";
 import { HealthModule } from "../../character/HealthModule.js";
 import { WorldConfig, deserializeGameObject, applyCharacterConfig } from "../../config/WorldConfig.js";
 
@@ -165,6 +166,95 @@ export class ServerWorldInitializer {
 
     sim.arena.syncEntitiesWithWalls([...sim.allCharacters, ...sim.objects]);
     sim.jitterBuffer.clear();
+  }
+
+  /**
+   * Loads a GameMapDefinition onto the authoritative server simulation, updating arena dimensions,
+   * tile grid, spawners, initial loot, dummy spawn, and optionally relocating live players.
+   */
+  public static loadMap(
+    sim: ServerGameSimulation,
+    mapDef: GameMapDefinition,
+    options?: { preservePlayers?: boolean }
+  ): Array<{ serverCharId: string; x: number; y: number; z: number }> {
+    const preservePlayers = options?.preservePlayers !== false;
+
+    // Release all held/grappled/telekinesed references before wiping objects
+    for (const obj of sim.objects) {
+      obj.isHeld = false;
+      obj.heldBy = null;
+      (obj as any).grappledBy = null;
+      (obj as any).telekinesedBy = null;
+    }
+    for (const char of sim.characters.values()) {
+      char.releaseAllGrabs(sim.arena);
+    }
+
+    sim.bulletManager.clear();
+    sim.recentBulletShotEvents = [];
+    sim.pendingGrappleEvents.clear();
+    sim.lastSyncedGrappleByChar.clear();
+
+    // Update arena geometry & wall grid
+    sim.arena.width = mapDef.width;
+    sim.arena.height = mapDef.height;
+    sim.arena.tileSize = 1.0;
+    sim.arena.cols = Math.floor(mapDef.width / sim.arena.tileSize);
+    sim.arena.rows = Math.floor(mapDef.height / sim.arena.tileSize);
+    sim.arena.wallHeight = mapDef.wallHeight;
+    sim.arena.currentPresetId = mapDef.id;
+    sim.arena.tileGrid = mapDef.generateGrid();
+    sim.arena.rebuildWalls();
+
+    // Update active respawn pool for this map
+    HealthModule.setActiveRespawnSpawns(mapDef.playerSpawns);
+
+    // Replace objects and reconfigure/prefill spawners for this map
+    sim.objects = mapDef.createInitialObjects();
+    sim.sceneSpawnerManager.configureForMap(mapDef);
+    sim.sceneSpawnerManager.prefillAll(sim.arena, sim.objects);
+
+    // Move or reset sparring dummy
+    const dummy = sim.characters.get("dummy-1");
+    if (dummy) {
+      dummy.position.x = mapDef.dummySpawn.x;
+      dummy.position.y = mapDef.dummySpawn.y;
+      dummy.position.z = mapDef.dummySpawn.z ?? 0;
+      dummy.velocity.x = 0;
+      dummy.velocity.y = 0;
+      dummy.verticalVelocity = 0;
+      dummy.isClimbing = false;
+      (dummy as any).standingWall = null;
+      dummy.supportingSurfaceHeight = 0;
+    }
+
+    const relocatedPlayers: Array<{ serverCharId: string; x: number; y: number; z: number }> = [];
+    if (preservePlayers) {
+      const spawns = mapDef.playerSpawns.length > 0 ? mapDef.playerSpawns : [{ x: mapDef.width / 2, y: mapDef.height / 2, z: 0 }];
+      let spawnIdx = 0;
+      for (const [serverCharId, char] of sim.characters.entries()) {
+        if (char.role === "dummy" || serverCharId === "dummy-1") continue;
+        const sp = spawns[spawnIdx % spawns.length];
+        spawnIdx++;
+        char.position.x = sp.x;
+        char.position.y = sp.y;
+        char.position.z = sp.z ?? 0;
+        char.velocity.x = 0;
+        char.velocity.y = 0;
+        char.verticalVelocity = 0;
+        char.isClimbing = false;
+        (char as any).standingWall = null;
+        char.supportingSurfaceHeight = 0;
+        char.resetTransientControlState();
+        relocatedPlayers.push({ serverCharId, x: sp.x, y: sp.y, z: sp.z ?? 0 });
+      }
+    }
+
+    sim.arena.syncEntitiesWithWalls([...sim.allCharacters, ...sim.objects]);
+    sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+    sim.jitterBuffer.clear();
+
+    return relocatedPlayers;
   }
 
   /**

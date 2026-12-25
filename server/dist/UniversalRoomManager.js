@@ -4260,6 +4260,14 @@ const _HealthModule = class _HealthModule {
       }
     }
   }
+  static setActiveRespawnSpawns(spawns) {
+    if (!Array.isArray(spawns) || spawns.length === 0) return;
+    _HealthModule.RESPAWN_SPAWNS = spawns.map((sp) => ({
+      x: sp.x,
+      y: sp.y,
+      z: sp.z ?? 0
+    }));
+  }
   /**
    * Deterministically or randomly selects an open clearing spawn location.
    * Can exclude a near position (e.g. death location) and filter out locations currently occupied by other entities.
@@ -4308,7 +4316,7 @@ const _HealthModule = class _HealthModule {
  * Authoritative clearing spawn points (West, East, Southwest, Southeast).
  * Open clearings safely away from arena cover walls.
  */
-__publicField(_HealthModule, "RESPAWN_SPAWNS", [
+__publicField(_HealthModule, "DEFAULT_QUARRY_RESPAWN_SPAWNS", [
   { x: 7.5, y: 7.5, z: 0 },
   // Slot 1 (Northwest quadrant)
   { x: 22.5, y: 7.5, z: 0 },
@@ -4326,6 +4334,7 @@ __publicField(_HealthModule, "RESPAWN_SPAWNS", [
   { x: 23, y: 15, z: 0 }
   // Slot 8 (East midfield clearing)
 ]);
+__publicField(_HealthModule, "RESPAWN_SPAWNS", _HealthModule.DEFAULT_QUARRY_RESPAWN_SPAWNS);
 let HealthModule = _HealthModule;
 const HOSTILE_IMPULSE_WINDOW_MS = 4500;
 const RECENT_UNCONTESTED_HOSTILE_MS = 2500;
@@ -17902,24 +17911,28 @@ const _SceneSpawner = class _SceneSpawner {
     }
     let pos;
     if (this.designatedSpawnPoints.length > 0) {
-      const openPoints = this.designatedSpawnPoints.filter((pt) => {
+      const validPoints = this.designatedSpawnPoints.filter((pt) => {
         const isWall = arena2.hasWall(Math.floor(pt.x), Math.floor(pt.y));
-        if (isWall) return false;
+        const isElevated = (pt.z ?? 0) >= arena2.wallHeight - 0.05;
+        if (isElevated) {
+          return isWall;
+        }
+        return !isWall;
+      });
+      const candidatePool = validPoints.length > 0 ? validPoints : this.designatedSpawnPoints;
+      const openPoints = candidatePool.filter((pt) => {
         const occupied = objects2.some((o) => Math.hypot(o.position.x - pt.x, o.position.y - pt.y) < 0.8);
         return !occupied;
       });
-      if (openPoints.length > 0) {
-        const choice = openPoints[Math.floor(Math.random() * openPoints.length)];
-        pos = { x: choice.x, y: choice.y, z: choice.z ?? 0 };
-      } else {
-        const choice = this.designatedSpawnPoints[Math.floor(Math.random() * this.designatedSpawnPoints.length)];
-        pos = { x: choice.x, y: choice.y, z: choice.z ?? 0 };
-      }
+      const finalPool = openPoints.length > 0 ? openPoints : candidatePool;
+      const choice = finalPool[Math.floor(Math.random() * finalPool.length)];
+      pos = { x: choice.x, y: choice.y, z: choice.z ?? 0 };
     } else {
       pos = this.findRandomGroundPosition(arena2);
     }
     const instance = prefabManager2.spawn(this.prefabId, pos, arena2, objects2);
     if (instance) {
+      arena2.syncEntitiesWithWalls([instance]);
       _SceneSpawner.spawnSeq += 1;
       instance.id = `spawner_${this.id}_${Date.now().toString(36)}_${_SceneSpawner.spawnSeq.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       instance.isRuntimeSpawned = true;
@@ -26790,6 +26803,48 @@ class SceneSpawnerManager {
     });
     this.spawners.set(gunSpawner.id, gunSpawner);
   }
+  configureForMap(mapDef) {
+    this.spawners.set(
+      "spawner_apple_default",
+      new SceneSpawner({
+        id: "spawner_apple_default",
+        name: "Apple Spawner",
+        enabled: true,
+        prefabId: "prefab_apple",
+        intervalMinutes: 0.25,
+        maxCount: mapDef.maxApples,
+        prefillOnStart: true,
+        designatedSpawnPoints: mapDef.appleSpawns
+      })
+    );
+    this.spawners.set(
+      "spawner_super_apple_default",
+      new SceneSpawner({
+        id: "spawner_super_apple_default",
+        name: "Super Apple Spawner",
+        enabled: true,
+        prefabId: "prefab_super_apple",
+        intervalMinutes: 1,
+        maxCount: 1,
+        designatedSpawnPoints: mapDef.superAppleSpawns
+      })
+    );
+    this.spawners.set(
+      "spawner_gun_default",
+      new SceneSpawner({
+        id: "spawner_gun_default",
+        name: "Gun Weapon Spawner",
+        enabled: true,
+        prefabId: "prefab_pistol",
+        intervalMinutes: 0.5,
+        maxCount: mapDef.maxGuns,
+        prefillOnStart: true,
+        designatedSpawnPoints: mapDef.gunSpawns
+      })
+    );
+    this.resetTimers();
+    this.notifyChanged();
+  }
   getAll() {
     return Array.from(this.spawners.values());
   }
@@ -27679,6 +27734,76 @@ class ServerWorldInitializer {
     sim.sceneSpawnerManager.prefillAll(sim.arena, sim.objects);
     sim.arena.syncEntitiesWithWalls([...sim.allCharacters, ...sim.objects]);
     sim.jitterBuffer.clear();
+  }
+  /**
+   * Loads a GameMapDefinition onto the authoritative server simulation, updating arena dimensions,
+   * tile grid, spawners, initial loot, dummy spawn, and optionally relocating live players.
+   */
+  static loadMap(sim, mapDef, options) {
+    const preservePlayers = (options == null ? void 0 : options.preservePlayers) !== false;
+    for (const obj of sim.objects) {
+      obj.isHeld = false;
+      obj.heldBy = null;
+      obj.grappledBy = null;
+      obj.telekinesedBy = null;
+    }
+    for (const char of sim.characters.values()) {
+      char.releaseAllGrabs(sim.arena);
+    }
+    sim.bulletManager.clear();
+    sim.recentBulletShotEvents = [];
+    sim.pendingGrappleEvents.clear();
+    sim.lastSyncedGrappleByChar.clear();
+    sim.arena.width = mapDef.width;
+    sim.arena.height = mapDef.height;
+    sim.arena.tileSize = 1;
+    sim.arena.cols = Math.floor(mapDef.width / sim.arena.tileSize);
+    sim.arena.rows = Math.floor(mapDef.height / sim.arena.tileSize);
+    sim.arena.wallHeight = mapDef.wallHeight;
+    sim.arena.currentPresetId = mapDef.id;
+    sim.arena.tileGrid = mapDef.generateGrid();
+    sim.arena.rebuildWalls();
+    HealthModule.setActiveRespawnSpawns(mapDef.playerSpawns);
+    sim.objects = mapDef.createInitialObjects();
+    sim.sceneSpawnerManager.configureForMap(mapDef);
+    sim.sceneSpawnerManager.prefillAll(sim.arena, sim.objects);
+    const dummy = sim.characters.get("dummy-1");
+    if (dummy) {
+      dummy.position.x = mapDef.dummySpawn.x;
+      dummy.position.y = mapDef.dummySpawn.y;
+      dummy.position.z = mapDef.dummySpawn.z ?? 0;
+      dummy.velocity.x = 0;
+      dummy.velocity.y = 0;
+      dummy.verticalVelocity = 0;
+      dummy.isClimbing = false;
+      dummy.standingWall = null;
+      dummy.supportingSurfaceHeight = 0;
+    }
+    const relocatedPlayers = [];
+    if (preservePlayers) {
+      const spawns = mapDef.playerSpawns.length > 0 ? mapDef.playerSpawns : [{ x: mapDef.width / 2, y: mapDef.height / 2, z: 0 }];
+      let spawnIdx = 0;
+      for (const [serverCharId, char] of sim.characters.entries()) {
+        if (char.role === "dummy" || serverCharId === "dummy-1") continue;
+        const sp = spawns[spawnIdx % spawns.length];
+        spawnIdx++;
+        char.position.x = sp.x;
+        char.position.y = sp.y;
+        char.position.z = sp.z ?? 0;
+        char.velocity.x = 0;
+        char.velocity.y = 0;
+        char.verticalVelocity = 0;
+        char.isClimbing = false;
+        char.standingWall = null;
+        char.supportingSurfaceHeight = 0;
+        char.resetTransientControlState();
+        relocatedPlayers.push({ serverCharId, x: sp.x, y: sp.y, z: sp.z ?? 0 });
+      }
+    }
+    sim.arena.syncEntitiesWithWalls([...sim.allCharacters, ...sim.objects]);
+    sim.arena.entities = [...sim.allCharacters, ...sim.objects];
+    sim.jitterBuffer.clear();
+    return relocatedPlayers;
   }
   /**
    * Initializes or hot-reloads the authoritative server simulation world from a persistent WorldConfig.
@@ -42793,6 +42918,715 @@ const initialWorldConfig = {
   prefabs,
   spawners
 };
+const DEFAULT_MAP_ID = "quarry";
+const QUARRY_RESPAWN_SPAWNS = [
+  { x: 7.5, y: 7.5, z: 0 },
+  { x: 22.5, y: 7.5, z: 0 },
+  { x: 7.5, y: 22.5, z: 0 },
+  { x: 22.5, y: 22.5, z: 0 },
+  { x: 15, y: 7, z: 0 },
+  { x: 15, y: 23, z: 0 },
+  { x: 7, y: 15, z: 0 },
+  { x: 23, y: 15, z: 0 }
+];
+const QUARRY_SUPER_APPLE_SPAWNS = [
+  { x: 15, y: 15, z: 0 },
+  { x: 8.5, y: 8.5, z: 0 },
+  { x: 21.5, y: 8.5, z: 0 },
+  { x: 8.5, y: 21.5, z: 0 },
+  { x: 21.5, y: 21.5, z: 0 }
+];
+function makeGrid(cols, rows, fill) {
+  return Array.from({ length: rows }, () => Array.from({ length: cols }, () => fill));
+}
+function carveRect(grid, c0, r0, c1, r1, val) {
+  var _a;
+  const rows = grid.length;
+  const cols = ((_a = grid[0]) == null ? void 0 : _a.length) ?? 0;
+  const minR = Math.max(0, Math.min(r0, r1));
+  const maxR = Math.min(rows - 1, Math.max(r0, r1));
+  const minC = Math.max(0, Math.min(c0, c1));
+  const maxC = Math.min(cols - 1, Math.max(c0, c1));
+  for (let r = minR; r <= maxR; r++) {
+    for (let c = minC; c <= maxC; c++) {
+      grid[r][c] = val;
+    }
+  }
+}
+function isAreaUniform(grid, cx, cy, halfSpan, expected) {
+  var _a;
+  const rows = grid.length;
+  const cols = ((_a = grid[0]) == null ? void 0 : _a.length) ?? 0;
+  for (let r = cy - halfSpan; r <= cy + halfSpan; r++) {
+    for (let c = cx - halfSpan; c <= cx + halfSpan; c++) {
+      if (r < 0 || r >= rows || c < 0 || c >= cols) return false;
+      if (grid[r][c] !== expected) return false;
+    }
+  }
+  return true;
+}
+function makeSuperApple(id, x, y, z) {
+  return new GameObject({
+    id,
+    name: "Super Apple",
+    prefabId: "prefab_super_apple",
+    position: { x, y, z },
+    mass: 0.45,
+    colliderRadius: 0.3,
+    color: "#ff1493",
+    bounceMod: 0.2,
+    hasGravity: true,
+    hasVerticalPosition: true,
+    consumableModule: new ConsumableModule({
+      tag: "food",
+      unlimited: true,
+      totalEnergyJoules: 1e4,
+      remainingEnergyJoules: 1e4,
+      consumeRateWatts: 2e3,
+      healRate: 0,
+      minScaleFloor: 1,
+      minRadiusFloor: 0.3
+    })
+  });
+}
+function makeStone(id, name, x, y, z, mass, radius, color, bounceMod = 0.15) {
+  return new GameObject({
+    id,
+    name,
+    prefabId: "prefab_stone",
+    position: { x, y, z },
+    mass,
+    colliderRadius: radius,
+    color,
+    bounceMod,
+    hasGravity: true,
+    hasVerticalPosition: true,
+    rollModule: new RollModule({ rollResistance: mass >= 1.2 ? 0.5 : 0.45 })
+  });
+}
+function makeStarterPistol(id, x, y, z) {
+  return new GameObject({
+    id,
+    name: "Tactical Pistol",
+    prefabId: "prefab_pistol",
+    position: { x, y, z },
+    color: "#475569",
+    visualShape: "box",
+    mass: 0.65,
+    colliderRadius: 0.22,
+    bounceMod: 0.15,
+    hasGravity: true,
+    hasVerticalPosition: true,
+    gunModule: new GunModule({
+      fireRate: 4,
+      damagePerBullet: 25,
+      bulletSpeed: 32,
+      firingSeconds: 2,
+      cooldownTime: 1.2
+    })
+  });
+}
+const QUARRY_MAP = {
+  id: "quarry",
+  name: "🪨 The Stone Quarry",
+  shortTitle: "Stone Quarry",
+  icon: "🪨",
+  badge: "Classic",
+  description: "Elevated corner ramparts and central monoliths ideal for stone throwing and vertical climbing.",
+  accent: "#f59e0b",
+  width: 30,
+  height: 30,
+  wallHeight: 1,
+  sizeLabel: "30×30",
+  generateGrid: () => quarryPreset.generate(30, 30),
+  playerSpawns: QUARRY_RESPAWN_SPAWNS,
+  dummySpawn: { x: QUARRY_DUMMY_SPAWN.x, y: QUARRY_DUMMY_SPAWN.y, z: 0 },
+  appleSpawns: QUARRY_APPLE_SPAWN_POINTS.map((p) => ({ x: p.x, y: p.y, z: p.z ?? 0 })),
+  superAppleSpawns: QUARRY_SUPER_APPLE_SPAWNS,
+  gunSpawns: QUARRY_GUN_SPAWN_POINTS.map((p) => ({ x: p.x, y: p.y, z: p.z ?? 0 })),
+  maxApples: 5,
+  maxGuns: 2,
+  createInitialObjects: () => createQuarryStones()
+};
+const TRENCH_DUGOUT_CENTERS = [
+  [10, 12],
+  [32, 10],
+  [66, 10],
+  [89, 12],
+  [12, 34],
+  [36, 30],
+  [64, 30],
+  [88, 34],
+  [10, 64],
+  [34, 66],
+  [66, 66],
+  [90, 64],
+  [14, 88],
+  [38, 90],
+  [62, 90],
+  [86, 88]
+];
+const TRENCH_PLATEAU_LOOT_CANDIDATES = [
+  // Central No Man's Land mega-plateau
+  [50, 50],
+  [46, 46],
+  [54, 46],
+  [46, 54],
+  [54, 54],
+  // Mid-ring large plateaus
+  [24, 22],
+  [50, 22],
+  [76, 22],
+  [22, 50],
+  [78, 50],
+  [24, 78],
+  [50, 78],
+  [76, 78],
+  // Secondary interior wall shelves
+  [26, 38],
+  [74, 38],
+  [26, 62],
+  [74, 62],
+  [44, 24],
+  [56, 24],
+  [44, 76],
+  [56, 76],
+  [38, 44],
+  [62, 44],
+  [38, 56],
+  [62, 56]
+];
+function generateTrenchesGrid() {
+  const cols = 100;
+  const rows = 100;
+  const grid = makeGrid(cols, rows, 1);
+  carveRect(grid, 2, 2, 97, 3, 0);
+  carveRect(grid, 2, 96, 97, 97, 0);
+  carveRect(grid, 2, 2, 3, 97, 0);
+  carveRect(grid, 96, 2, 97, 97, 0);
+  carveRect(grid, 2, 10, 97, 11, 0);
+  carveRect(grid, 2, 30, 97, 31, 0);
+  carveRect(grid, 2, 68, 97, 69, 0);
+  carveRect(grid, 2, 88, 97, 89, 0);
+  carveRect(grid, 2, 49, 32, 50, 0);
+  carveRect(grid, 68, 49, 97, 50, 0);
+  carveRect(grid, 10, 2, 11, 97, 0);
+  carveRect(grid, 32, 2, 33, 97, 0);
+  carveRect(grid, 66, 2, 67, 97, 0);
+  carveRect(grid, 88, 2, 89, 97, 0);
+  carveRect(grid, 49, 2, 50, 11, 0);
+  carveRect(grid, 49, 88, 50, 97, 0);
+  carveRect(grid, 49, 30, 50, 38, 0);
+  carveRect(grid, 49, 61, 50, 69, 0);
+  carveRect(grid, 18, 11, 19, 17, 0);
+  carveRect(grid, 80, 11, 81, 17, 0);
+  carveRect(grid, 18, 82, 19, 88, 0);
+  carveRect(grid, 80, 82, 81, 88, 0);
+  for (const [cx, cy] of TRENCH_DUGOUT_CENTERS) {
+    carveRect(grid, cx - 1, cy - 1, cx + 1, cy + 1, 0);
+  }
+  carveRect(grid, 48, 35, 50, 37, 0);
+  return grid;
+}
+function buildTrenchesMap() {
+  const grid = generateTrenchesGrid();
+  const playerSpawns = TRENCH_DUGOUT_CENTERS.filter(([cx, cy]) => isAreaUniform(grid, cx, cy, 1, 0)).map(([cx, cy]) => ({ x: cx + 0.5, y: cy + 0.5, z: 0 }));
+  const validPlateauLoot = TRENCH_PLATEAU_LOOT_CANDIDATES.filter(([cx, cy]) => isAreaUniform(grid, cx, cy, 1, 1)).map(([cx, cy]) => ({ x: cx + 0.5, y: cy + 0.5, z: 1 }));
+  const superAppleSpawns = validPlateauLoot.slice(0, 5);
+  const gunSpawns = validPlateauLoot.slice(5, 13);
+  const appleSpawns = validPlateauLoot;
+  return {
+    id: "trenches",
+    name: "🪖 No Man's Land",
+    shortTitle: "No Man's Land",
+    icon: "🪖",
+    badge: "Trenches",
+    description: "100×100 trench network. Players spawn in 3×3 dugouts; all loot sits atop elevated No Man's Land plateaus.",
+    accent: "#84cc16",
+    width: 100,
+    height: 100,
+    wallHeight: 1,
+    sizeLabel: "100×100",
+    generateGrid: generateTrenchesGrid,
+    playerSpawns,
+    dummySpawn: { x: 49.5, y: 36.5, z: 0 },
+    appleSpawns,
+    superAppleSpawns,
+    gunSpawns,
+    maxApples: 12,
+    maxGuns: 5,
+    createInitialObjects: () => {
+      const objs = [];
+      if (superAppleSpawns[0]) {
+        objs.push(makeSuperApple("trench-super-apple", superAppleSpawns[0].x, superAppleSpawns[0].y, 1));
+      }
+      validPlateauLoot.forEach((pt, idx) => {
+        if (idx === 0) return;
+        objs.push(
+          makeStone(
+            `trench-stone-${idx}`,
+            idx % 3 === 0 ? "Heavy Trench Stone" : "Plateau Throwing Stone",
+            pt.x + (idx % 2 === 0 ? 0.6 : -0.6),
+            pt.y + (idx % 4 < 2 ? 0.5 : -0.5),
+            1,
+            idx % 3 === 0 ? 1.25 : 0.8,
+            idx % 3 === 0 ? 0.28 : 0.21,
+            idx % 3 === 0 ? "#57534e" : "#78716c"
+          )
+        );
+      });
+      gunSpawns.slice(0, 3).forEach((pt, idx) => {
+        objs.push(makeStarterPistol(`trench-pistol-${idx + 1}`, pt.x, pt.y, 1));
+      });
+      return objs;
+    }
+  };
+}
+function computeCornucopiaPillars() {
+  const cx = 50;
+  const cy = 50;
+  const radius = 16.5;
+  const count = 16;
+  const pillars = [];
+  for (let i = 0; i < count; i++) {
+    const angle = i / count * Math.PI * 2;
+    const col = Math.round(cx + Math.cos(angle) * radius - 0.5);
+    const row = Math.round(cy + Math.sin(angle) * radius - 0.5);
+    pillars.push([col, row]);
+  }
+  return pillars;
+}
+const CORNUCOPIA_PILLARS = computeCornucopiaPillars();
+function generateHungerGamesGrid() {
+  const cols = 100;
+  const rows = 100;
+  const cx = 50;
+  const cy = 50;
+  const grid = makeGrid(cols, rows, 0);
+  for (let r = 3; r <= rows - 4; r++) {
+    for (let c = 3; c <= cols - 4; c++) {
+      const dx = c + 0.5 - cx;
+      const dy = r + 0.5 - cy;
+      const dist = Math.hypot(dx, dy);
+      const angle = Math.atan2(dy, dx);
+      if (dist >= 29 && dist <= 31.2) {
+        const sector = Math.floor((angle + Math.PI) / (Math.PI * 2) * 8);
+        const within = (angle + Math.PI) / (Math.PI * 2) * 8 - sector;
+        if (within > 0.22 && within < 0.72) {
+          grid[r][c] = 1;
+        }
+      }
+      if (dist >= 38.5 && dist <= 41.5) {
+        const sector = Math.floor((angle + Math.PI + 0.28) / (Math.PI * 2) * 12);
+        const within = (angle + Math.PI + 0.28) / (Math.PI * 2) * 12 - sector;
+        if (within > 0.3 && within < 0.62) {
+          grid[r][c] = 1;
+        }
+      }
+    }
+  }
+  const fortOffsets = [
+    [6, 6],
+    [86, 6],
+    [6, 86],
+    [86, 86]
+  ];
+  for (const [fc, fr] of fortOffsets) {
+    carveRect(grid, fc, fr, fc + 7, fr + 7, 1);
+    carveRect(grid, fc + 2, fr + 2, fc + 5, fr + 5, 0);
+    carveRect(grid, fc + 3, fr, fc + 4, fr + 1, 0);
+    carveRect(grid, fc + 3, fr + 6, fc + 4, fr + 7, 0);
+  }
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const dist = Math.hypot(c + 0.5 - cx, r + 0.5 - cy);
+      if (dist <= 24.5) {
+        grid[r][c] = 0;
+      }
+    }
+  }
+  for (const [pc, pr] of CORNUCOPIA_PILLARS) {
+    carveRect(grid, pc - 1, pr - 1, pc + 1, pr + 1, 0);
+    grid[pr][pc] = 1;
+  }
+  return grid;
+}
+function buildHungerGamesMap() {
+  const cx = 50;
+  const cy = 50;
+  const playerSpawns = CORNUCOPIA_PILLARS.map(([c, r]) => ({
+    x: c + 0.5,
+    y: r + 0.5,
+    z: 1
+  }));
+  const appleSpawns = [];
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * Math.PI * 2;
+    const rad = i % 2 === 0 ? 5.6 : 3.2;
+    appleSpawns.push({ x: cx + Math.cos(a) * rad, y: cy + Math.sin(a) * rad, z: 0 });
+  }
+  const gunSpawns = [];
+  for (let i = 0; i < 8; i++) {
+    const a = i / 8 * Math.PI * 2 + Math.PI / 8;
+    const rad = 4.2;
+    gunSpawns.push({ x: cx + Math.cos(a) * rad, y: cy + Math.sin(a) * rad, z: 0 });
+  }
+  const superAppleSpawns = [
+    { x: cx, y: cy, z: 0 },
+    { x: cx + 2, y: cy, z: 0 },
+    { x: cx - 2, y: cy, z: 0 },
+    { x: cx, y: cy + 2, z: 0 },
+    { x: cx, y: cy - 2, z: 0 }
+  ];
+  return {
+    id: "hunger_games",
+    name: "🏹 The Cornucopia",
+    shortTitle: "The Cornucopia",
+    icon: "🏹",
+    badge: "Hunger Games",
+    description: "100×100 arena. Players spawn on 16 isolated 1×1 pillars in a circle while all loot sits in the middle.",
+    accent: "#f43f5e",
+    width: 100,
+    height: 100,
+    wallHeight: 1,
+    sizeLabel: "100×100",
+    generateGrid: generateHungerGamesGrid,
+    playerSpawns,
+    dummySpawn: { x: 50, y: 42, z: 0 },
+    appleSpawns,
+    superAppleSpawns,
+    gunSpawns,
+    maxApples: 12,
+    maxGuns: 6,
+    createInitialObjects: () => {
+      const objs = [
+        makeSuperApple("hg-super-apple-center", cx, cy, 0)
+      ];
+      for (let i = 0; i < 4; i++) {
+        const a = i / 4 * Math.PI * 2 + Math.PI / 4;
+        objs.push(makeStarterPistol(`hg-pistol-${i + 1}`, cx + Math.cos(a) * 2.8, cy + Math.sin(a) * 2.8, 0));
+      }
+      for (let i = 0; i < 12; i++) {
+        const a = i / 12 * Math.PI * 2;
+        const rad = i % 2 === 0 ? 6.4 : 4.8;
+        objs.push(
+          makeStone(
+            `hg-stone-${i + 1}`,
+            i % 3 === 0 ? "Heavy Cornucopia Stone" : "Cornucopia Stone",
+            cx + Math.cos(a) * rad,
+            cy + Math.sin(a) * rad,
+            0,
+            i % 3 === 0 ? 1.25 : 0.78,
+            i % 3 === 0 ? 0.28 : 0.2,
+            i % 3 === 0 ? "#57534e" : "#a8a29e"
+          )
+        );
+      }
+      return objs;
+    }
+  };
+}
+function generateSkybridgeCitadelGrid() {
+  const cols = 100;
+  const rows = 100;
+  const grid = makeGrid(cols, rows, 0);
+  const keeps = [
+    [10, 10],
+    [74, 10],
+    [10, 74],
+    [74, 74]
+  ];
+  for (const [kc, kr] of keeps) {
+    carveRect(grid, kc, kr, kc + 15, kr + 15, 1);
+    carveRect(grid, kc + 4, kr + 4, kc + 11, kr + 11, 0);
+  }
+  carveRect(grid, 43, 43, 56, 56, 1);
+  carveRect(grid, 26, 17, 73, 18, 1);
+  carveRect(grid, 26, 81, 73, 82, 1);
+  carveRect(grid, 17, 26, 18, 73, 1);
+  carveRect(grid, 81, 26, 82, 73, 1);
+  carveRect(grid, 49, 17, 50, 42, 1);
+  carveRect(grid, 49, 57, 50, 82, 1);
+  carveRect(grid, 17, 49, 42, 50, 1);
+  carveRect(grid, 57, 49, 82, 50, 1);
+  const bastions = [
+    [32, 32],
+    [63, 32],
+    [32, 63],
+    [63, 63]
+  ];
+  for (const [bc, br] of bastions) {
+    carveRect(grid, bc, br, bc + 4, br + 4, 1);
+  }
+  carveRect(grid, 48, 28, 51, 31, 1);
+  carveRect(grid, 48, 68, 51, 71, 1);
+  carveRect(grid, 28, 48, 31, 51, 1);
+  carveRect(grid, 68, 48, 71, 51, 1);
+  return grid;
+}
+function buildSkybridgeCitadelMap() {
+  const playerSpawns = [
+    // Inside the four keep courtyards (z = 0, surrounded by walls)
+    { x: 18, y: 18, z: 0 },
+    { x: 82, y: 18, z: 0 },
+    { x: 18, y: 82, z: 0 },
+    { x: 82, y: 82, z: 0 },
+    // Outer open ground flanking gateways (z = 0)
+    { x: 5.5, y: 18, z: 0 },
+    { x: 94.5, y: 18, z: 0 },
+    { x: 5.5, y: 82, z: 0 },
+    { x: 94.5, y: 82, z: 0 },
+    { x: 18, y: 5.5, z: 0 },
+    { x: 82, y: 5.5, z: 0 },
+    { x: 18, y: 94.5, z: 0 },
+    { x: 82, y: 94.5, z: 0 },
+    // Outer keep corner parapets (z = 1.0)
+    { x: 12, y: 12, z: 1 },
+    { x: 88, y: 12, z: 1 },
+    { x: 12, y: 88, z: 1 },
+    { x: 88, y: 88, z: 1 }
+  ];
+  const superAppleSpawns = [
+    { x: 50, y: 50, z: 1 },
+    { x: 46.5, y: 46.5, z: 1 },
+    { x: 53.5, y: 46.5, z: 1 },
+    { x: 46.5, y: 53.5, z: 1 },
+    { x: 53.5, y: 53.5, z: 1 }
+  ];
+  const gunSpawns = [
+    { x: 50, y: 30, z: 1 },
+    { x: 50, y: 70, z: 1 },
+    { x: 30, y: 50, z: 1 },
+    { x: 70, y: 50, z: 1 },
+    { x: 47, y: 50, z: 1 },
+    { x: 53, y: 50, z: 1 }
+  ];
+  const appleSpawns = [
+    // Diagonal elevated bastions
+    { x: 34.5, y: 34.5, z: 1 },
+    { x: 65.5, y: 34.5, z: 1 },
+    { x: 34.5, y: 65.5, z: 1 },
+    { x: 65.5, y: 65.5, z: 1 },
+    // Keep rooftops
+    { x: 24, y: 12, z: 1 },
+    { x: 76, y: 12, z: 1 },
+    { x: 24, y: 88, z: 1 },
+    { x: 76, y: 88, z: 1 },
+    // Sunken open courtyard supply drops
+    { x: 34.5, y: 24.5, z: 0 },
+    { x: 65.5, y: 24.5, z: 0 },
+    { x: 34.5, y: 75.5, z: 0 },
+    { x: 65.5, y: 75.5, z: 0 }
+  ];
+  return {
+    id: "skybridge_citadel",
+    name: "🏰 Skybridge Citadel",
+    shortTitle: "Skybridge Citadel",
+    icon: "🏰",
+    badge: "Vertical",
+    description: "100×100 elevated fortress linked by skybridges to a Central High Spire above sunken courtyards.",
+    accent: "#38bdf8",
+    width: 100,
+    height: 100,
+    wallHeight: 1,
+    sizeLabel: "100×100",
+    generateGrid: generateSkybridgeCitadelGrid,
+    playerSpawns,
+    dummySpawn: { x: 50, y: 39.5, z: 0 },
+    appleSpawns,
+    superAppleSpawns,
+    gunSpawns,
+    maxApples: 12,
+    maxGuns: 5,
+    createInitialObjects: () => {
+      const objs = [
+        makeSuperApple("citadel-super-apple", 50, 50, 1),
+        makeStarterPistol("citadel-pistol-n", 50, 30, 1),
+        makeStarterPistol("citadel-pistol-s", 50, 70, 1),
+        makeStarterPistol("citadel-pistol-w", 30, 50, 1),
+        makeStarterPistol("citadel-pistol-e", 70, 50, 1)
+      ];
+      appleSpawns.forEach((pt, idx) => {
+        objs.push(
+          makeStone(
+            `citadel-stone-${idx + 1}`,
+            pt.z >= 1 ? "Citadel Parapet Stone" : "Courtyard Boulder",
+            pt.x + 0.7,
+            pt.y,
+            pt.z,
+            pt.z >= 1 ? 0.85 : 1.35,
+            pt.z >= 1 ? 0.22 : 0.29,
+            pt.z >= 1 ? "#94a3b8" : "#57534e"
+          )
+        );
+      });
+      return objs;
+    }
+  };
+}
+function generateSpiralColosseumGrid() {
+  const cols = 76;
+  const rows = 76;
+  const cx = 38;
+  const cy = 38;
+  const grid = makeGrid(cols, rows, 0);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const dx = c + 0.5 - cx;
+      const dy = r + 0.5 - cy;
+      const dist = Math.hypot(dx, dy);
+      const angle = Math.atan2(dy, dx);
+      if (dist >= 32 && dist <= 34.5) {
+        const mod = (angle + Math.PI) / (Math.PI * 2) * 12;
+        const frac = mod - Math.floor(mod);
+        if (frac > 0.26 && frac < 0.74) {
+          grid[r][c] = 1;
+        }
+      }
+      if (dist >= 22 && dist <= 24.2) {
+        const mod = (angle + Math.PI) / (Math.PI * 2) * 4;
+        const frac = mod - Math.floor(mod);
+        if (frac > 0.14 && frac < 0.86) {
+          grid[r][c] = 1;
+        }
+      }
+      if (dist >= 12 && dist <= 14.2) {
+        const rotated = angle + Math.PI / 4;
+        const mod = (rotated + Math.PI * 2) / (Math.PI * 2) * 4;
+        const frac = mod - Math.floor(mod);
+        if (frac > 0.16 && frac < 0.84) {
+          grid[r][c] = 1;
+        }
+      }
+    }
+  }
+  return grid;
+}
+function buildSpiralColosseumMap() {
+  var _a, _b, _c;
+  const cx = 38;
+  const cy = 38;
+  const grid = generateSpiralColosseumGrid();
+  const playerSpawns = [];
+  for (let i = 0; i < 12; i++) {
+    const a = -Math.PI + i / 12 * Math.PI * 2;
+    const rad = 28.5;
+    const x = cx + Math.cos(a) * rad;
+    const y = cy + Math.sin(a) * rad;
+    const c = Math.floor(x);
+    const r = Math.floor(y);
+    if (((_a = grid[r]) == null ? void 0 : _a[c]) === 0) {
+      playerSpawns.push({ x, y, z: 0 });
+    }
+  }
+  const appleSpawns = [];
+  for (let i = 0; i < 8; i++) {
+    const a = i / 8 * Math.PI * 2;
+    const x = Math.floor(cx + Math.cos(a) * 13.1) + 0.5;
+    const y = Math.floor(cy + Math.sin(a) * 13.1) + 0.5;
+    if (((_b = grid[Math.floor(y)]) == null ? void 0 : _b[Math.floor(x)]) === 1) {
+      appleSpawns.push({ x, y, z: 1 });
+    }
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = i / 4 * Math.PI * 2 + Math.PI / 4;
+    const x = Math.floor(cx + Math.cos(a) * 23.1) + 0.5;
+    const y = Math.floor(cy + Math.sin(a) * 23.1) + 0.5;
+    if (((_c = grid[Math.floor(y)]) == null ? void 0 : _c[Math.floor(x)]) === 1) {
+      appleSpawns.push({ x, y, z: 1 });
+    }
+  }
+  const gunSpawns = [
+    { x: cx - 5.5, y: cy, z: 0 },
+    { x: cx + 5.5, y: cy, z: 0 },
+    { x: cx, y: cy - 5.5, z: 0 },
+    { x: cx, y: cy + 5.5, z: 0 }
+  ];
+  const superAppleSpawns = [
+    { x: cx, y: cy, z: 0 },
+    { x: cx + 3, y: cy, z: 0 },
+    { x: cx - 3, y: cy, z: 0 }
+  ];
+  return {
+    id: "spiral_colosseum",
+    name: "🌀 Spiral Colosseum",
+    shortTitle: "Spiral Colosseum",
+    icon: "🌀",
+    badge: "Rings",
+    description: "76×76 concentric arena rings. Spawn in outer gladiator alcoves and fight for the sunken central pit.",
+    accent: "#a855f7",
+    width: 76,
+    height: 76,
+    wallHeight: 1,
+    sizeLabel: "76×76",
+    generateGrid: generateSpiralColosseumGrid,
+    playerSpawns,
+    dummySpawn: { x: cx, y: cy - 7.5, z: 0 },
+    appleSpawns,
+    superAppleSpawns,
+    gunSpawns,
+    maxApples: 10,
+    maxGuns: 4,
+    createInitialObjects: () => {
+      const objs = [
+        makeSuperApple("colo-super-apple", cx, cy, 0),
+        makeStarterPistol("colo-pistol-w", cx - 5.5, cy, 0),
+        makeStarterPistol("colo-pistol-e", cx + 5.5, cy, 0)
+      ];
+      appleSpawns.forEach((pt, idx) => {
+        objs.push(
+          makeStone(
+            `colo-stone-${idx + 1}`,
+            "Battlement Stone",
+            pt.x,
+            pt.y,
+            pt.z,
+            idx % 2 === 0 ? 0.85 : 1.15,
+            idx % 2 === 0 ? 0.22 : 0.26,
+            idx % 2 === 0 ? "#78716c" : "#57534e"
+          )
+        );
+      });
+      return objs;
+    }
+  };
+}
+const MAP_DEFINITIONS = [
+  QUARRY_MAP,
+  buildTrenchesMap(),
+  buildHungerGamesMap(),
+  buildSkybridgeCitadelMap(),
+  buildSpiralColosseumMap()
+];
+const MAP_LOOKUP = new Map(
+  MAP_DEFINITIONS.map((m) => [m.id, m])
+);
+for (const def of MAP_DEFINITIONS) {
+  if (!Arena.WALL_PRESETS.some((p) => p.id === def.id)) {
+    Arena.WALL_PRESETS.push({
+      id: def.id,
+      name: def.name,
+      badge: def.badge,
+      description: def.description,
+      generate: (cols, rows) => {
+        if (cols === def.width && rows === def.height) {
+          return def.generateGrid();
+        }
+        return def.generateGrid();
+      }
+    });
+  }
+}
+function isValidMapId(mapId) {
+  return typeof mapId === "string" && MAP_LOOKUP.has(mapId);
+}
+function getMapDefinition(mapId) {
+  if (typeof mapId === "string") {
+    const found = MAP_LOOKUP.get(mapId);
+    if (found) return found;
+  }
+  return QUARRY_MAP;
+}
 if (typeof process !== "undefined" && process.env) {
   process.env.WS_NO_BUFFER_UTIL = "1";
   process.env.WS_NO_UTF_8_VALIDATE = "1";
@@ -42815,6 +43649,9 @@ const _UniversalRoomManager = class _UniversalRoomManager {
       mobileSnapshotBackpressureLimitBytes: 32 * 1024
     });
     __publicField(this, "needsMapReload", false);
+    __publicField(this, "nextClientConnectedOrder", 1);
+    __publicField(this, "currentMapId", DEFAULT_MAP_ID);
+    __publicField(this, "roomMapInitializedForSession", false);
     __publicField(this, "serverPingSeq", 0);
     __publicField(this, "presenceSeq", 0);
     /** Priority character presence (choosing / spawned) events retransmitted until every connected client ACKs. */
@@ -43569,7 +44406,92 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     this.simulation.arena.entities = [];
     this.accumulator = 0;
     this.needsMapReload = true;
+    this.roomMapInitializedForSession = false;
+    this.currentMapId = DEFAULT_MAP_ID;
     console.log("🌐 [UniversalRoom] Online map memory trashed cleanly.");
+  }
+  getRoomHostClient() {
+    let oldest = null;
+    let oldestOrder = Infinity;
+    for (const c of this.clients.values()) {
+      if (c.connectedOrder < oldestOrder) {
+        oldestOrder = c.connectedOrder;
+        oldest = c;
+      }
+    }
+    return oldest;
+  }
+  getRoomHostInfo() {
+    const host = this.getRoomHostClient();
+    if (!host) return { hostClientId: null, hostName: null };
+    const primary = host.characters.get("keyboard") || host.characters.values().next().value;
+    const hostName = (primary == null ? void 0 : primary.name) || `Player ${(primary == null ? void 0 : primary.playerNumber) ?? 1}`;
+    return { hostClientId: host.id, hostName };
+  }
+  applyRoomMap(mapId, broadcast) {
+    if (!isValidMapId(mapId)) return false;
+    const mapDef = getMapDefinition(mapId);
+    this.currentMapId = mapDef.id;
+    const relocated = ServerWorldInitializer.loadMap(this.simulation, mapDef, {
+      preservePlayers: true
+    });
+    const relocatedPayload = [];
+    for (const loc of relocated) {
+      let matchedLocalId;
+      let matchedClientId;
+      let matchedEpoch;
+      for (const c of this.clients.values()) {
+        for (const entry of c.characters.values()) {
+          if (entry.serverCharId === loc.serverCharId) {
+            entry.spawnPos = { x: loc.x, y: loc.y, z: loc.z };
+            entry.spawnEpoch = (entry.spawnEpoch ?? 1) + 1;
+            matchedLocalId = entry.localPlayerId;
+            matchedClientId = c.id;
+            matchedEpoch = entry.spawnEpoch;
+            break;
+          }
+        }
+        if (matchedClientId) break;
+      }
+      relocatedPayload.push({
+        serverCharId: loc.serverCharId,
+        localPlayerId: matchedLocalId,
+        clientId: matchedClientId,
+        x: loc.x,
+        y: loc.y,
+        z: loc.z,
+        spawnEpoch: matchedEpoch
+      });
+    }
+    this.simulation.arena.entities = [...this.simulation.allCharacters, ...this.simulation.objects];
+    console.log(`🗺️ [UniversalRoom] Loaded map "${mapDef.id}" (${mapDef.width}×${mapDef.height})`);
+    if (broadcast) {
+      const hostInfo = this.getRoomHostInfo();
+      const payload = JSON.stringify({
+        type: "map_changed",
+        mapId: this.currentMapId,
+        hostClientId: hostInfo.hostClientId,
+        hostName: hostInfo.hostName,
+        arena: {
+          width: this.simulation.arena.width,
+          height: this.simulation.arena.height,
+          wallHeight: this.simulation.arena.wallHeight,
+          tileGrid: this.simulation.arena.tileGrid,
+          mapId: this.currentMapId
+        },
+        relocatedPlayers: relocatedPayload,
+        worldSnapshot: this.simulation.getAuthoritativeWorldSnapshot()
+      });
+      for (const other of this.clients.values()) {
+        if (other.ws.readyState === WebSocket.OPEN) {
+          try {
+            other.ws.send(payload);
+          } catch (_) {
+          }
+        }
+      }
+    }
+    return true;
   }
   /**
    * Reloads the pristine default scenario when a player tries to connect to an empty room.
@@ -43746,6 +44668,7 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     const clientId = `client_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const client = {
       id: clientId,
+      connectedOrder: this.nextClientConnectedOrder++,
       ws,
       characters: /* @__PURE__ */ new Map(),
       lastPingMs: 0,
@@ -43801,6 +44724,12 @@ const _UniversalRoomManager = class _UniversalRoomManager {
           if (data.clientProfile && typeof data.clientProfile === "object") {
             client.isMobile = Boolean(data.clientProfile.isMobile);
           }
+          if (!this.roomMapInitializedForSession) {
+            if (typeof data.preferredMapId === "string" && isValidMapId(data.preferredMapId)) {
+              this.applyRoomMap(data.preferredMapId, false);
+            }
+            this.roomMapInitializedForSession = true;
+          }
           const newlySpawnedCharIds = [];
           const validLocalPlayers = Array.isArray(data.localPlayers) ? data.localPlayers.filter(
             (lp) => Boolean(
@@ -43831,24 +44760,46 @@ const _UniversalRoomManager = class _UniversalRoomManager {
           const playerNumber = previewNumber;
           const name = primary ? primary.name : typeof data.name === "string" && !this.isReservedOrArchetypeName(data.name) ? data.name.trim() : `Player ${previewNumber}`;
           const color = primary ? primary.color : PLAYER_COLORS[(previewNumber - 1) % PLAYER_COLORS.length];
+          const hostInfo = this.getRoomHostInfo();
           ws.send(JSON.stringify({
             type: "room_joined",
             clientId,
             playerNumber,
             name,
             color,
+            mapId: this.currentMapId,
+            hostClientId: hostInfo.hostClientId,
+            hostName: hostInfo.hostName,
             registeredPlayers: Array.from(client.characters.values()),
             arena: {
               width: this.simulation.arena.width,
               height: this.simulation.arena.height,
               wallHeight: this.simulation.arena.wallHeight,
-              tileGrid: this.simulation.arena.tileGrid
+              tileGrid: this.simulation.arena.tileGrid,
+              mapId: this.currentMapId
             },
             worldSnapshot: this.simulation.getAuthoritativeWorldSnapshot()
           }));
           this.simulation.emitActiveGrapplesForClient(clientId);
           for (const charId of newlySpawnedCharIds) {
             this.broadcastCharacterPresence(charId, "spawned");
+          }
+          return;
+        }
+        if (data.type === "change_map") {
+          const host = this.getRoomHostClient();
+          if (!host || host.id !== clientId) {
+            const hostInfo = this.getRoomHostInfo();
+            ws.send(JSON.stringify({
+              type: "map_change_denied",
+              reason: "Only the oldest connected player (room host) can change the map.",
+              hostClientId: hostInfo.hostClientId,
+              hostName: hostInfo.hostName
+            }));
+            return;
+          }
+          if (typeof data.mapId === "string" && isValidMapId(data.mapId)) {
+            this.applyRoomMap(data.mapId, true);
           }
           return;
         }
@@ -44233,8 +45184,10 @@ const _UniversalRoomManager = class _UniversalRoomManager {
     }));
   }
   handleDisconnection(clientId) {
+    var _a;
     const client = this.clients.get(clientId);
     if (!client) return;
+    const prevHostId = ((_a = this.getRoomHostClient()) == null ? void 0 : _a.id) ?? null;
     const removedCharIds = [];
     const charIdsToRemove = /* @__PURE__ */ new Set();
     for (const entry of client.characters.values()) {
@@ -44292,6 +45245,23 @@ const _UniversalRoomManager = class _UniversalRoomManager {
         }
       }
       this.broadcastSnapshot();
+      const nextHostInfo = this.getRoomHostInfo();
+      if (prevHostId === clientId || nextHostInfo.hostClientId !== prevHostId) {
+        const hostPayload = JSON.stringify({
+          type: "room_host_changed",
+          hostClientId: nextHostInfo.hostClientId,
+          hostName: nextHostInfo.hostName,
+          mapId: this.currentMapId
+        });
+        for (const other of this.clients.values()) {
+          if (other.ws.readyState === WebSocket.OPEN) {
+            try {
+              other.ws.send(hostPayload);
+            } catch (_) {
+            }
+          }
+        }
+      }
     }
   }
 };
