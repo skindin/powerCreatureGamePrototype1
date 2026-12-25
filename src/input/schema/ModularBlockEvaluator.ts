@@ -2791,9 +2791,12 @@ export class ModularBlockEvaluator {
         if (isTkObjectControlNow && char.telekineticTarget?.gunModule?.enabled) {
           return { x: rawOrigin.x, y: rawOrigin.y };
         }
+        const lockedThrowOrShove = (isAimingTrajectory || char.isChargingShove || isThrowOrShoveActivePreEval)
+          ? getLockedThrowAimAngle()
+          : null;
         const rawAngle = isDraggingRaw
-          ? getDragWalkAngle()
-          : (((isAimingTrajectory || char.isChargingShove) ? getLockedThrowAimAngle() : null) ?? (char.facingAngle ?? 0));
+          ? (lockedThrowOrShove ?? getDragWalkAngle())
+          : (lockedThrowOrShove ?? (char.facingAngle ?? 0));
         const projFwd = projectDirectionToViewport(rawOrigin, rawAngle, 0.55, activeCursorVp, execCtx.arena, 10);
         const dirDist = Math.max(8.0, Math.hypot(projFwd.x - rawOrigin.x, projFwd.y - rawOrigin.y));
         return {
@@ -5067,6 +5070,7 @@ export class ModularBlockEvaluator {
                 char.shoveChargeProgress = 0;
                 char.isThrowCancelZone = false;
                 (char as any)._throwRequiresFreshPress = true;
+                (char as any)._lockedThrowAimAngle = null;
                 clearRawThrowStickState();
                 claimSlot(b.cancelTrigger, b.id, "throw.cancelButton", true);
               } else if (!isStillHoldingInitialPickup && !(char as any)._throwRequiresFreshPress && shoveTrigger) {
@@ -5075,6 +5079,11 @@ export class ModularBlockEvaluator {
                 const aimDy = effAim.y - char.position.y;
                 const distToAim = Math.hypot(aimDx, aimDy);
                 const cancelDistance = b.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + 0.65);
+
+                const isHoldingShove =
+                  isSlotActive(shoveTrigger, "hold", false, b.id, "throw.shoveCharge") ||
+                  isSlotActive(shoveTrigger, "down", false, b.id, "throw.shoveCharge") ||
+                  getSlotAnalogValue(shoveTrigger) > 0.15;
 
                 const target = char.grappledTarget;
                 const targetDx = effAim.x - target.position.x;
@@ -5091,20 +5100,24 @@ export class ModularBlockEvaluator {
                 );
                 if (isRawVectorShoveNow) {
                   const gpRsShove = (execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates!.slotIndex, "RightStick");
+                  const lockedShoveAngle = getLockedThrowAimAngle();
                   if (gpRsShove && Math.hypot(gpRsShove.x, gpRsShove.y) > 0.12) {
                     shoveAngle = Math.atan2(gpRsShove.y, gpRsShove.x);
+                    if (isRawThrowLockMode && (isHoldingShove || char.isChargingShove)) {
+                      (char as any)._lockedThrowAimAngle = shoveAngle;
+                    }
                   } else if (rawAimProj.deflected) {
                     shoveAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
+                    if (isRawThrowLockMode && (isHoldingShove || char.isChargingShove)) {
+                      (char as any)._lockedThrowAimAngle = shoveAngle;
+                    }
+                  } else if (lockedShoveAngle !== null) {
+                    shoveAngle = lockedShoveAngle;
                   } else {
                     shoveAngle = getDragWalkAngle();
                   }
                 }
                 const allowShoveProxCancel = Boolean(b.enableProximityCancel && !isRawVectorShoveNow);
-
-                const isHoldingShove =
-                  isSlotActive(shoveTrigger, "hold", false, b.id, "throw.shoveCharge") ||
-                  isSlotActive(shoveTrigger, "down", false, b.id, "throw.shoveCharge") ||
-                  getSlotAnalogValue(shoveTrigger) > 0.15;
 
                 if (isStickReleaseMode) {
                   if (isHoldingShove) {
@@ -5140,6 +5153,7 @@ export class ModularBlockEvaluator {
                           char.shoveAimAngle = undefined;
                           char.isThrowCancelZone = false;
                           char.activeTrajectory = null;
+                          (char as any)._lockedThrowAimAngle = null;
                         } else {
                           const finalCharge = char.shoveChargeStartTime
                             ? Math.min(1.0, Math.max(0.0, (now - char.shoveChargeStartTime) / 700))
@@ -5157,6 +5171,7 @@ export class ModularBlockEvaluator {
                           char.shoveAimAngle = undefined;
                           char.isThrowCancelZone = false;
                           char.activeTrajectory = null;
+                          (char as any)._lockedThrowAimAngle = null;
                           (char as any)._throwRequiresFreshPress = true;
                           (char as any)._isConsumeToggledOn = false;
                           (char as any)._toggledConsumeItemId = null;
@@ -5174,6 +5189,7 @@ export class ModularBlockEvaluator {
                     char.shoveChargeProgress = 0;
                     char.shoveAimAngle = undefined;
                     char.isThrowCancelZone = false;
+                    (char as any)._lockedThrowAimAngle = null;
                     clearRawThrowStickState();
                   }
                 } else if (isHoldingShove) {
@@ -5188,7 +5204,9 @@ export class ModularBlockEvaluator {
                     Math.max(0.0, (now - char.shoveChargeStartTime) / chargeDurationMs)
                   );
                   char.isThrowCancelZone = Boolean(allowShoveProxCancel && distToAim < cancelDistance);
-                  if (distToAim > 0.05) {
+                  if (isRawVectorShoveNow) {
+                    char.facingAngle = shoveAngle;
+                  } else if (distToAim > 0.05) {
                     char.facingAngle = Math.atan2(aimDy, aimDx);
                   }
                   claimSlot(shoveTrigger, b.id, "throw.shoveCharge", false);
@@ -5200,6 +5218,7 @@ export class ModularBlockEvaluator {
                     char.shoveAimAngle = undefined;
                     char.isThrowCancelZone = false;
                     char.activeTrajectory = null;
+                    (char as any)._lockedThrowAimAngle = null;
                     claimSlot(shoveTrigger, b.id, "throw.shoveCancel", false);
                   } else {
                     const finalCharge = char.shoveChargeStartTime
@@ -5215,6 +5234,7 @@ export class ModularBlockEvaluator {
                     char.shoveAimAngle = undefined;
                     char.isThrowCancelZone = false;
                     char.activeTrajectory = null;
+                    (char as any)._lockedThrowAimAngle = null;
                     claimSlot(shoveTrigger, b.id, "throw.shove", true);
                     (char as any)._isConsumeToggledOn = false;
                     (char as any)._toggledConsumeItemId = null;
@@ -5224,6 +5244,7 @@ export class ModularBlockEvaluator {
                   char.shoveChargeStartTime = null;
                   char.shoveChargeProgress = 0;
                   char.shoveAimAngle = undefined;
+                  (char as any)._lockedThrowAimAngle = null;
                 }
               }
             } else {
@@ -5231,6 +5252,7 @@ export class ModularBlockEvaluator {
               char.shoveChargeStartTime = null;
               char.shoveChargeProgress = 0;
               char.shoveAimAngle = undefined;
+              (char as any)._lockedThrowAimAngle = null;
               clearRawThrowStickState();
             }
             char.isChargingThrow = false;

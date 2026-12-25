@@ -3656,7 +3656,7 @@ export class ControlsInspector {
                 </div>
                 <label style="display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 0.64rem; color: #cbd5e1; cursor: pointer; user-select: none;">
                   <input type="checkbox" class="block-throw-lock-aim-dir" data-block-id="${b.id}" ${b.lockAimDirectionWhileAiming !== false ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
-                  <span>Keep last Right Stick throw aim direction once stick is pushed (stop following movement until Throw is released)</span>
+                  <span>Keep last Right Stick throw / shove aim direction once stick is pushed (stop following movement until released)</span>
                 </label>
               </div>
             ` : ""}
