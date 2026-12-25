@@ -461,6 +461,7 @@ export class ModularBlockEvaluator {
       (char as any).isAimingVomitWallClear = false;
       char.isLaserAiming = false;
       char.isLaserFiring = false;
+      (char as any)._lockedLaserAimAngle = null;
     };
 
     // Process Mouse Wheel stage cycling (automatically counts valid integer slots & loops)
@@ -6846,6 +6847,27 @@ export class ModularBlockEvaluator {
       char.facingAngle = latestMovePunchAngle;
     }
 
+    const isRawLaserLockMode = Boolean(
+      execCtx.gamepadStates &&
+      effectiveAimMode === "rawVector" &&
+      !isSteerCursorActive &&
+      !char.isSteeringCursor &&
+      !isRightStickCursorActive &&
+      laserBlock &&
+      laserBlock.lockAimDirectionWhileAiming !== false
+    );
+    if ((isLaserAiming || isLaserFiring) && isRawLaserLockMode) {
+      if (rawAimProj.deflected) {
+        (char as any)._lockedLaserAimAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
+      }
+    } else {
+      (char as any)._lockedLaserAimAngle = null;
+    }
+    const lockedLaserAimAngle: number | null =
+      (isLaserAiming || isLaserFiring) && isRawLaserLockMode && typeof (char as any)._lockedLaserAimAngle === "number"
+        ? (char as any)._lockedLaserAimAngle
+        : null;
+
     // Face toward aim target if aiming trajectory, laser, vomit, melee, telepunch, gun, or charging shove:
     // In Cursor Mode (or Mouse/Keyboard): character faces towards cursor.
     // In Raw Direction Mode on Gamepad: character strictly maintains stick-directed facing angle.
@@ -6902,6 +6924,8 @@ export class ModularBlockEvaluator {
         if (isAimingTrajectory) {
           char.lastThrowAimAngle = char.facingAngle;
         }
+      } else if (lockedLaserAimAngle !== null) {
+        char.facingAngle = lockedLaserAimAngle;
       } else if (!execCtx.gamepadStates) {
         const aimDx = targetAimPos.x - char.position.x;
         const aimDy = targetAimPos.y - char.position.y;
@@ -7259,7 +7283,7 @@ export class ModularBlockEvaluator {
     if (isRawDirectionMode) {
       const lAngle = rawAimProj.deflected
         ? Math.atan2(rawAimProj.dirY, rawAimProj.dirX)
-        : (char.facingAngle ?? 0);
+        : (lockedLaserAimAngle ?? char.facingAngle ?? 0);
       laserAimDirX = Math.cos(lAngle);
       laserAimDirY = Math.sin(lAngle);
       laserAimX = char.position.x + laserAimDirX * 5.0;

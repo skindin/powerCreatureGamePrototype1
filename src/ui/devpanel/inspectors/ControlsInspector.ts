@@ -3316,6 +3316,7 @@ export class ControlsInspector {
         b.aimTrigger = b.aimTrigger || { code: "MouseRight", gateButtons: ["AltLeft"] };
         b.fireTrigger = b.fireTrigger || { code: "MouseLeft" };
         b.powerLevel = b.powerLevel || { source: "mouseWheel", sensitivity: 1.0 };
+        b.lockAimDirectionWhileAiming = b.lockAimDirectionWhileAiming !== false;
         const isMouseLaserAim = this.activeTab !== "gamepad" && b.aimMode !== "rawDirection";
         const isPowerSet = (b.powerLevel?.source || "none") !== "none";
         return `
@@ -3361,6 +3362,14 @@ export class ControlsInspector {
                 </div>
               </div>
             </div>
+            ${this.activeTab === "gamepad" ? `
+              <div style="padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.2);">
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 0.64rem; color: #cbd5e1; cursor: pointer; user-select: none;">
+                  <input type="checkbox" class="block-laser-lock-aim-dir" data-block-id="${b.id}" ${b.lockAimDirectionWhileAiming !== false ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                  <span>Keep last Right Stick laser aim direction when stick is released (until Aim button is released)</span>
+                </label>
+              </div>
+            ` : ""}
             ${this.renderControllerAimSettings(b.id, "aimInputModeOverride", b.aimInputModeOverride, "cursorPresetId", b.cursorPresetId, "rawVectorPresetId", b.rawVectorPresetId, "Controller Laser Aim Mode")}
           </div>
         `;
@@ -6763,6 +6772,19 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as LaserControlBlock;
           if (block && block.fireTrigger) {
             block.fireTrigger.autoFireWhenAiming = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      // Laser lock aim direction on controller Right Stick release
+      root.querySelectorAll(".block-laser-lock-aim-dir").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as LaserControlBlock;
+          if (block) {
+            block.lockAimDirectionWhileAiming = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

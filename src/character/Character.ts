@@ -936,6 +936,7 @@ export class Character extends GameObject {
     this.isLaserAiming = false;
     this.isLaserFiring = false;
     this.laserAimDir = null;
+    (this as any)._lockedLaserAimAngle = null;
     this.rollStickDirection = null;
     this.showRollTrajectory = false;
     this.isTelepunchRequested = false;
@@ -1496,6 +1497,7 @@ export class Character extends GameObject {
     this.isLaserAiming = false;
     this.isLaserFiring = false;
     this.laserAimDir = null;
+    (this as any)._lockedLaserAimAngle = null;
     this.rollStickDirection = null;
     this.showRollTrajectory = false;
     if (this.laserModule) {

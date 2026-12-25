@@ -539,6 +539,7 @@ export interface LaserControlBlock extends ControlBlockBase {
     sensitivity?: number;
   };
   aimInputModeOverride?: ControllerAimModeOverride;
+  lockAimDirectionWhileAiming?: boolean; // Controller Raw Vector mode: keep last Right Stick aim direction when stick is released until Aim button is released (default true)
   cursorPresetId?: string;
   rawVectorPresetId?: string;
 }
