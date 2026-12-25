@@ -294,6 +294,9 @@ export class ControlsInspector {
           if (blk.reenterRollOnAccelerateTrigger === undefined) {
             blk.reenterRollOnAccelerateTrigger = true;
           }
+          if (blk.reenterRollOnAccelerateTriggerAtEmptyEnergy === undefined) {
+            blk.reenterRollOnAccelerateTriggerAtEmptyEnergy = true;
+          }
           if (blk.reenterRollOnDoubleTapDirection === undefined) {
             blk.reenterRollOnDoubleTapDirection = true;
           }
@@ -372,6 +375,9 @@ export class ControlsInspector {
           }
           if (blk.reenterRollOnAccelerateTrigger === undefined) {
             blk.reenterRollOnAccelerateTrigger = true;
+          }
+          if (blk.reenterRollOnAccelerateTriggerAtEmptyEnergy === undefined) {
+            blk.reenterRollOnAccelerateTriggerAtEmptyEnergy = true;
           }
           if (blk.reenterRollOnDoubleTapDirection === undefined) {
             blk.reenterRollOnDoubleTapDirection = false;
@@ -2392,6 +2398,7 @@ export class ControlsInspector {
           : { code: isGp ? null : "KeyR", requireCleanPress: false };
         b.doubleTapAccelerateInMotionToSprint = b.doubleTapAccelerateInMotionToSprint !== false;
         b.reenterRollOnAccelerateTrigger = b.reenterRollOnAccelerateTrigger ?? true;
+        b.reenterRollOnAccelerateTriggerAtEmptyEnergy = b.reenterRollOnAccelerateTriggerAtEmptyEnergy !== false;
         b.reenterRollOnDoubleTapDirection = b.reenterRollOnDoubleTapDirection ?? !isGp;
         b.reverseKey = b.reverseKey !== undefined ? b.reverseKey : "KeyS";
         b.strafeLeftKey = b.strafeLeftKey !== undefined ? b.strafeLeftKey : "KeyA";
@@ -2564,7 +2571,11 @@ export class ControlsInspector {
               <span style="font-size: 0.64rem; font-weight: 700; color: #38bdf8;">🔄 Auto-Toggle Roll Mode Back On (From Walk)</span>
               <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
                 <input type="checkbox" class="block-roll-reenter-accel" data-block-id="${b.id}" ${b.reenterRollOnAccelerateTrigger ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
-                <span>Accelerate trigger / key toggles Roll mode back on (LT / Forward Drive / KeyR — requires roll energy)</span>
+                <span>Accelerate trigger / key toggles Roll mode back on (LT / Forward Drive / KeyR)</span>
+              </label>
+              <label style="display: flex; align-items: center; gap: 6px; margin-left: 18px; cursor: pointer; user-select: none; ${b.reenterRollOnAccelerateTrigger ? "" : "opacity: 0.55;"}">
+                <input type="checkbox" class="block-roll-reenter-accel-empty-energy" data-block-id="${b.id}" ${b.reenterRollOnAccelerateTriggerAtEmptyEnergy !== false ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                <span>Allow fresh accelerate press to re-enter Roll mode at empty energy</span>
               </label>
               <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
                 <input type="checkbox" class="block-roll-reenter-double-tap" data-block-id="${b.id}" ${b.reenterRollOnDoubleTapDirection ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
@@ -5538,6 +5549,7 @@ export class ControlsInspector {
               triggerHighAccelThreshold: 0.5,
               accelerateInCurrentDirectionWhenStickIdle: true,
               reenterRollOnAccelerateTrigger: true,
+              reenterRollOnAccelerateTriggerAtEmptyEnergy: true,
               reenterRollOnDoubleTapDirection: false,
               sprint: { code: "GamepadLS", mode: "hold", requireCleanPress: false },
               brake: { code: "GamepadLT", requireCleanPress: false },
@@ -5559,6 +5571,7 @@ export class ControlsInspector {
               accelerateInMotionTrigger: { code: "KeyR", requireCleanPress: false },
               doubleTapAccelerateInMotionToSprint: true,
               reenterRollOnAccelerateTrigger: true,
+              reenterRollOnAccelerateTriggerAtEmptyEnergy: true,
               reenterRollOnDoubleTapDirection: true,
               brake: { code: "Space", requireCleanPress: false },
               faceRollDirection: true,
@@ -6583,6 +6596,19 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as RollMovementControlBlock;
           if (block) {
             block.reenterRollOnAccelerateTrigger = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+
+      // Roll movement: allow fresh accelerate trigger press to re-enter roll mode at empty energy
+      root.querySelectorAll(".block-roll-reenter-accel-empty-energy").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as RollMovementControlBlock;
+          if (block) {
+            block.reenterRollOnAccelerateTriggerAtEmptyEnergy = (e.target as HTMLInputElement).checked;
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

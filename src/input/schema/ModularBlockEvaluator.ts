@@ -3423,19 +3423,27 @@ export class ModularBlockEvaluator {
               const wantsAccelReenter = Boolean(b.reenterRollOnAccelerateTrigger) && (fwdJustPressed || motionAccelJustPressed);
               const wantsDirDoubleTapReenter = Boolean(b.reenterRollOnDoubleTapDirection) && dirDoubleTapped;
               if (wantsAccelReenter || wantsDirDoubleTapReenter) {
+                const hasRollEnergyNow = RollMovementCapability.hasRollEnergy(char, execCtx.dt);
+                const allowAccelReenterAtEmpty = b.reenterRollOnAccelerateTriggerAtEmptyEnergy !== false;
+                const canReenterFromAccel = wantsAccelReenter && (hasRollEnergyNow || allowAccelReenterAtEmpty);
+                const canReenterFromDoubleTap = wantsDirDoubleTapReenter && hasRollEnergyNow;
                 const canReenterRoll = Boolean(
+                  (canReenterFromAccel || canReenterFromDoubleTap) &&
                   char.rollMovementModule &&
                   char.rollMovementModule.enabled &&
                   (!char.locomotionStanceModule ||
                     !char.locomotionStanceModule.enabled ||
-                    char.locomotionStanceModule.supportedModes.includes("roll")) &&
-                  RollMovementCapability.hasRollEnergy(char, execCtx.dt)
+                    char.locomotionStanceModule.supportedModes.includes("roll"))
                 );
                 if (canReenterRoll) {
                   const wasAutoBraking = Boolean(char.locomotionStanceModule?.isAutoBrakingFromRoll);
                   char.locomotionMode = "roll";
                   if (wasAutoBraking && !isBraking) {
                     char.isBraking = false;
+                  }
+                  if (!hasRollEnergyNow && char.locomotionStanceModule) {
+                    char.locomotionStanceModule.hasAutoWalkedThisDepletion = true;
+                    char.locomotionStanceModule.awaitMoveReleaseBeforeAutoWalk = true;
                   }
                   activeDisabledByStance = getStanceDisabledBlockTypes(resolvedBlocks, char.locomotionMode);
                   rollInheritsWalk = Boolean(char.locomotionMode === "roll" && rollControlBlock?.mode === "inheritLocomotion");

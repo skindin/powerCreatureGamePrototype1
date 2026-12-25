@@ -25124,6 +25124,7 @@ const SpeedBallControlBlocks = [
     accelerateInMotionTrigger: { code: "KeyR", requireCleanPress: false },
     doubleTapAccelerateInMotionToSprint: true,
     reenterRollOnAccelerateTrigger: true,
+    reenterRollOnAccelerateTriggerAtEmptyEnergy: true,
     reenterRollOnDoubleTapDirection: true,
     brake: { code: "Space", requireCleanPress: false },
     faceRollDirection: true
@@ -25310,6 +25311,7 @@ const SpeedBallGamepadControlBlocks = [
     triggerHighAccelThreshold: 0.5,
     accelerateInCurrentDirectionWhenStickIdle: true,
     reenterRollOnAccelerateTrigger: true,
+    reenterRollOnAccelerateTriggerAtEmptyEnergy: true,
     reenterRollOnDoubleTapDirection: false,
     sprint: { code: "GamepadLS", mode: "hold", requireCleanPress: false },
     brake: { code: "GamepadLT", requireCleanPress: false },
@@ -34876,6 +34878,9 @@ const _ControlsInspector = class _ControlsInspector {
           if (blk.reenterRollOnAccelerateTrigger === void 0) {
             blk.reenterRollOnAccelerateTrigger = true;
           }
+          if (blk.reenterRollOnAccelerateTriggerAtEmptyEnergy === void 0) {
+            blk.reenterRollOnAccelerateTriggerAtEmptyEnergy = true;
+          }
           if (blk.reenterRollOnDoubleTapDirection === void 0) {
             blk.reenterRollOnDoubleTapDirection = true;
           }
@@ -34954,6 +34959,9 @@ const _ControlsInspector = class _ControlsInspector {
           }
           if (blk.reenterRollOnAccelerateTrigger === void 0) {
             blk.reenterRollOnAccelerateTrigger = true;
+          }
+          if (blk.reenterRollOnAccelerateTriggerAtEmptyEnergy === void 0) {
+            blk.reenterRollOnAccelerateTriggerAtEmptyEnergy = true;
           }
           if (blk.reenterRollOnDoubleTapDirection === void 0) {
             blk.reenterRollOnDoubleTapDirection = false;
@@ -36790,6 +36798,7 @@ const _ControlsInspector = class _ControlsInspector {
         b.accelerateInMotionTrigger = b.accelerateInMotionTrigger !== void 0 ? b.accelerateInMotionTrigger : { code: isGp ? null : "KeyR", requireCleanPress: false };
         b.doubleTapAccelerateInMotionToSprint = b.doubleTapAccelerateInMotionToSprint !== false;
         b.reenterRollOnAccelerateTrigger = b.reenterRollOnAccelerateTrigger ?? true;
+        b.reenterRollOnAccelerateTriggerAtEmptyEnergy = b.reenterRollOnAccelerateTriggerAtEmptyEnergy !== false;
         b.reenterRollOnDoubleTapDirection = b.reenterRollOnDoubleTapDirection ?? !isGp;
         b.reverseKey = b.reverseKey !== void 0 ? b.reverseKey : "KeyS";
         b.strafeLeftKey = b.strafeLeftKey !== void 0 ? b.strafeLeftKey : "KeyA";
@@ -36959,7 +36968,11 @@ const _ControlsInspector = class _ControlsInspector {
               <span style="font-size: 0.64rem; font-weight: 700; color: #38bdf8;">🔄 Auto-Toggle Roll Mode Back On (From Walk)</span>
               <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
                 <input type="checkbox" class="block-roll-reenter-accel" data-block-id="${b.id}" ${b.reenterRollOnAccelerateTrigger ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
-                <span>Accelerate trigger / key toggles Roll mode back on (LT / Forward Drive / KeyR — requires roll energy)</span>
+                <span>Accelerate trigger / key toggles Roll mode back on (LT / Forward Drive / KeyR)</span>
+              </label>
+              <label style="display: flex; align-items: center; gap: 6px; margin-left: 18px; cursor: pointer; user-select: none; ${b.reenterRollOnAccelerateTrigger ? "" : "opacity: 0.55;"}">
+                <input type="checkbox" class="block-roll-reenter-accel-empty-energy" data-block-id="${b.id}" ${b.reenterRollOnAccelerateTriggerAtEmptyEnergy !== false ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                <span>Allow fresh accelerate press to re-enter Roll mode at empty energy</span>
               </label>
               <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none;">
                 <input type="checkbox" class="block-roll-reenter-double-tap" data-block-id="${b.id}" ${b.reenterRollOnDoubleTapDirection ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
@@ -39662,6 +39675,7 @@ const _ControlsInspector = class _ControlsInspector {
               triggerHighAccelThreshold: 0.5,
               accelerateInCurrentDirectionWhenStickIdle: true,
               reenterRollOnAccelerateTrigger: true,
+              reenterRollOnAccelerateTriggerAtEmptyEnergy: true,
               reenterRollOnDoubleTapDirection: false,
               sprint: { code: "GamepadLS", mode: "hold", requireCleanPress: false },
               brake: { code: "GamepadLT", requireCleanPress: false },
@@ -39683,6 +39697,7 @@ const _ControlsInspector = class _ControlsInspector {
               accelerateInMotionTrigger: { code: "KeyR", requireCleanPress: false },
               doubleTapAccelerateInMotionToSprint: true,
               reenterRollOnAccelerateTrigger: true,
+              reenterRollOnAccelerateTriggerAtEmptyEnergy: true,
               reenterRollOnDoubleTapDirection: true,
               brake: { code: "Space", requireCleanPress: false },
               faceRollDirection: true
@@ -40629,6 +40644,17 @@ const _ControlsInspector = class _ControlsInspector {
           const block = blocks.find((b) => b.id === bId);
           if (block) {
             block.reenterRollOnAccelerateTrigger = e.target.checked;
+            _ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
+          }
+        });
+      });
+      root.querySelectorAll(".block-roll-reenter-accel-empty-energy").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = chk.dataset.blockId;
+          const block = blocks.find((b) => b.id === bId);
+          if (block) {
+            block.reenterRollOnAccelerateTriggerAtEmptyEnergy = e.target.checked;
             _ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }

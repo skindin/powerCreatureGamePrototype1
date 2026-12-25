@@ -453,6 +453,7 @@ export interface RollMovementControlBlock extends ControlBlockBase {
   autoWalkOnFullBrakeStop?: boolean; // Default true: automatically enter Walk mode when braking stops spin completely
   faceRollDirection?: boolean; // Default true: automatically face roll movement direction
   reenterRollOnAccelerateTrigger?: boolean; // When in Walk stance with enough roll energy, pressing roll accelerate trigger (forwardTrigger / accelerateInMotionTrigger) toggles Roll mode back on
+  reenterRollOnAccelerateTriggerAtEmptyEnergy?: boolean; // Default true: allow a fresh accelerate trigger press after switching to Walk mode to re-enter Roll mode even when roll energy is empty
   reenterRollOnDoubleTapDirection?: boolean; // When in Walk stance with enough roll energy, double-tapping a directional movement key toggles Roll mode back on
 }
 
