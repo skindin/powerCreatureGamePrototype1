@@ -2664,10 +2664,10 @@ export class Renderer {
     const hoverScale = useHover ? this.viewSettings.visualAltitudeScale : 0;
     const altScale = useBigger ? Renderer.getAltitudeScale(preview.z, arena.wallHeight) : 1.0;
 
-    const mainColor = "rgba(255, 255, 255, 0.88)";
-    const fillColor = "rgba(255, 255, 255, 0.12)";
-    const shadowColor = "rgba(255, 255, 255, 0.20)";
-    const dotColor = "#ffffff";
+    const mainColor = "rgba(255, 255, 255, 0.35)";
+    const fillColor = "rgba(255, 255, 255, 0.05)";
+    const shadowColor = "rgba(255, 255, 255, 0.10)";
+    const dotColor = "rgba(255, 255, 255, 0.45)";
 
     const lineStartX = preview.distance > preview.ballRadius
       ? preview.startX + preview.dirX * preview.ballRadius
