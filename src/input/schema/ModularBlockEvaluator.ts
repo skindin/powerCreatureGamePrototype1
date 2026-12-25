@@ -6097,7 +6097,7 @@ export class ModularBlockEvaluator {
           const allowPickupWhenEmpty = allowPickupWhenEmptyPre;
           const allowSwapNonFood = Boolean(b.pickupAndConsumeSwapNonFood);
           const allowChainPickupOnHold = b.consumeChainPickupOnHold !== false;
-          const toggleStopWhenFull = Boolean(b.consumeToggleStopWhenFull);
+          const toggleStopWhenFull = b.consumeToggleStopWhenFull !== false;
 
           // Unify held (lifting/grabbing), grappled (dragging), and telekinetic targets for consume state
           const activeConsumableTarget = char.heldObject || char.grappledTarget || char.telekineticTarget;

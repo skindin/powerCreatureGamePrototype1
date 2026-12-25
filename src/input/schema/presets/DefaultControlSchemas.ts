@@ -111,6 +111,7 @@ export const DefaultControlBlocks: ControlBlock[] = [
     consumeHoldContinue: true,
     consumeHoldThresholdMs: 220,
     consumeChainPickupOnHold: true,
+    consumeToggleStopWhenFull: true,
     fireWeapon: {
       code: "MouseLeft",
       requireCleanPress: false,
@@ -347,6 +348,7 @@ export const DefaultGamepadControlBlocks: ControlBlock[] = [
     consumeHoldContinue: true,
     consumeHoldThresholdMs: 220,
     consumeChainPickupOnHold: true,
+    consumeToggleStopWhenFull: true,
     fireWeapon: { code: "GamepadRT", requireCleanPress: false },
     swapRequiresHolding: false,
     triggerPickupWhenEmptyHanded: true,
@@ -1086,6 +1088,7 @@ export const SpeedBallControlBlocks: ControlBlock[] = [
     consumeHoldContinue: true,
     consumeHoldThresholdMs: 220,
     consumeChainPickupOnHold: true,
+    consumeToggleStopWhenFull: true,
     fireWeapon: {
       code: "MouseLeft",
       requireCleanPress: false,
@@ -1296,6 +1299,7 @@ export const SpeedBallGamepadControlBlocks: ControlBlock[] = [
     consumeHoldContinue: true,
     consumeHoldThresholdMs: 220,
     consumeChainPickupOnHold: true,
+    consumeToggleStopWhenFull: true,
     fireWeapon: { code: "GamepadRT", requireCleanPress: false },
     swapRequiresHolding: false,
     triggerPickupWhenEmptyHanded: true,
@@ -1528,6 +1532,7 @@ export const SkyKestrelControlBlocks: ControlBlock[] = [
     consumeHoldContinue: true,
     consumeHoldThresholdMs: 220,
     consumeChainPickupOnHold: true,
+    consumeToggleStopWhenFull: true,
     fireWeapon: {
       code: "MouseLeft",
       requireCleanPress: false,
@@ -1687,6 +1692,7 @@ export const SkyKestrelGamepadControlBlocks: ControlBlock[] = [
     consumeHoldContinue: true,
     consumeHoldThresholdMs: 220,
     consumeChainPickupOnHold: true,
+    consumeToggleStopWhenFull: true,
     fireWeapon: { code: "GamepadRT", requireCleanPress: false },
     swapRequiresHolding: false,
     triggerPickupWhenEmptyHanded: true,

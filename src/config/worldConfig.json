@@ -3156,7 +3156,8 @@
             "consumeHoldContinue": true,
             "consumeHoldThresholdMs": 220,
             "consumeChainPickupOnHold": true,
-            "pickupAndConsumeSwapNonFood": true
+            "pickupAndConsumeSwapNonFood": true,
+            "consumeToggleStopWhenFull": true
           },
           {
             "type": "throw",
@@ -9559,7 +9560,8 @@
               "consumeHoldContinue": true,
               "consumeHoldThresholdMs": 220,
               "consumeChainPickupOnHold": true,
-              "pickupAndConsumeSwapNonFood": true
+              "pickupAndConsumeSwapNonFood": true,
+              "consumeToggleStopWhenFull": true
             },
             {
               "type": "throw",

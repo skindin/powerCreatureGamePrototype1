@@ -263,6 +263,9 @@ export class ControlsInspector {
           if (blk.consumeChainPickupOnHold === undefined) {
             blk.consumeChainPickupOnHold = true;
           }
+          if (blk.consumeToggleStopWhenFull === undefined) {
+            blk.consumeToggleStopWhenFull = true;
+          }
         } else if (blk.type === "flight") {
           if (!blk.mode) blk.mode = "wasd";
           if (!blk.moveKeys) {
@@ -326,6 +329,9 @@ export class ControlsInspector {
           }
           if (blk.consumeChainPickupOnHold === undefined) {
             blk.consumeChainPickupOnHold = true;
+          }
+          if (blk.consumeToggleStopWhenFull === undefined) {
+            blk.consumeToggleStopWhenFull = true;
           }
         } else if (blk.type === "flight") {
           if (!blk.mode) blk.mode = "analogStick";
@@ -3619,7 +3625,7 @@ export class ControlsInspector {
         b.consumeHoldContinue = b.consumeHoldContinue ?? true;
         b.consumeHoldThresholdMs = Math.max(40, Math.min(1500, Number(b.consumeHoldThresholdMs ?? 220) || 220));
         b.consumeChainPickupOnHold = b.consumeChainPickupOnHold ?? true;
-        b.consumeToggleStopWhenFull = Boolean(b.consumeToggleStopWhenFull);
+        b.consumeToggleStopWhenFull = b.consumeToggleStopWhenFull ?? true;
         b.swapRequiresHolding = Boolean(b.swapRequiresHolding);
         b.triggerPickupWhenEmptyHanded = b.triggerPickupWhenEmptyHanded ?? true;
         b.pickupAndConsumeWhenEmpty = b.pickupAndConsumeWhenEmpty ?? true;
@@ -5587,6 +5593,7 @@ export class ControlsInspector {
               consumeHoldContinue: true,
               consumeHoldThresholdMs: 220,
               consumeChainPickupOnHold: true,
+              consumeToggleStopWhenFull: true,
               fireWeapon: { code: "GamepadRT", requireCleanPress: false },
               swapRequiresHolding: false,
               triggerPickupWhenEmptyHanded: true,
@@ -5604,6 +5611,7 @@ export class ControlsInspector {
               consumeHoldContinue: true,
               consumeHoldThresholdMs: 220,
               consumeChainPickupOnHold: true,
+              consumeToggleStopWhenFull: true,
               fireWeapon: { code: "MouseRight", requireCleanPress: false },
               swapRequiresHolding: false,
               triggerPickupWhenEmptyHanded: true,
