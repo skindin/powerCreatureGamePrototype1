@@ -779,21 +779,25 @@ export function buildStageScrollPreviews(
   const stageDefByIndex = new Map<number, StageDefinition>(stageDefs.map((d) => [Math.trunc(d.index), d]));
   const items = buildDynamicControlLegend(char, device);
   const byGroup = new Map<string, Map<number, ControlLegendItem[]>>();
+  const scrollNumsByGroup = new Map<string, Set<number>>();
 
   for (const it of items) {
     if (typeof it.stageIndex !== "number" || !Number.isFinite(it.stageIndex)) continue;
     const idx = Math.trunc(it.stageIndex);
     const def = stageDefByIndex.get(idx);
-    if (def && def.inScrollWheel === false) continue;
     const group = it.stageGroup && it.stageGroup.trim() ? it.stageGroup.trim() : "default";
     let groupMap = byGroup.get(group);
     if (!groupMap) {
       groupMap = new Map<number, ControlLegendItem[]>();
       byGroup.set(group, groupMap);
+      scrollNumsByGroup.set(group, new Set<number>());
     }
     const bucket = groupMap.get(idx) || [];
     bucket.push(it);
     groupMap.set(idx, bucket);
+    if (!(def && def.inScrollWheel === false)) {
+      scrollNumsByGroup.get(group)!.add(idx);
+    }
   }
 
   const resolveBucketIcon = (it: ControlLegendItem): string | null => {
@@ -855,28 +859,33 @@ export function buildStageScrollPreviews(
 
   const previews: StageScrollPreview[] = [];
   for (const [group, groupMap] of byGroup.entries()) {
-    const nums = Array.from(groupMap.keys()).sort((a, b) => a - b);
-    if (nums.length < 2) continue;
+    const allNums = Array.from(groupMap.keys()).sort((a, b) => a - b);
+    const scrollNums = Array.from(scrollNumsByGroup.get(group) ?? []).sort((a, b) => a - b);
+    if (scrollNums.length < 2) continue;
 
     const curStage = char.getStage(group);
-    let curPos = nums.findIndex((n) => `#${n}` === curStage);
-    if (curPos < 0) curPos = 0;
+    const matchedActive = allNums.find((n) => `#${n}` === curStage);
+    const curIdx = matchedActive !== undefined ? matchedActive : scrollNums[0];
+    const curPosInScroll = scrollNums.findIndex((n) => `#${n}` === curStage);
 
     // InputManager emits -1 on scroll up and +1 on scroll down; ModularBlockEvaluator flips sign when inverted.
     const upStep = scrollCycleMode === "inverted" ? 1 : -1;
     const downStep = scrollCycleMode === "inverted" ? -1 : 1;
-    const upPos = (((curPos + upStep) % nums.length) + nums.length) % nums.length;
-    const downPos = (((curPos + downStep) % nums.length) + nums.length) % nums.length;
+    const upPos = curPosInScroll >= 0
+      ? (((curPosInScroll + upStep) % scrollNums.length) + scrollNums.length) % scrollNums.length
+      : (scrollCycleMode === "inverted" ? 0 : scrollNums.length - 1);
+    const downPos = curPosInScroll >= 0
+      ? (((curPosInScroll + downStep) % scrollNums.length) + scrollNums.length) % scrollNums.length
+      : (scrollCycleMode === "inverted" ? scrollNums.length - 1 : 0);
 
-    const upIdx = nums[upPos];
-    const curIdx = nums[curPos];
-    const downIdx = nums[downPos];
+    const upIdx = scrollNums[upPos];
+    const downIdx = scrollNums[downPos];
 
     const upMeta = resolveBucketMeta(groupMap.get(upIdx) || []);
     const curMeta = resolveBucketMeta(groupMap.get(curIdx) || []);
     const downMeta = resolveBucketMeta(groupMap.get(downIdx) || []);
 
-    const orderedNums = scrollCycleMode === "inverted" ? [...nums].reverse() : nums;
+    const orderedNums = scrollCycleMode === "inverted" ? [...allNums].reverse() : allNums;
     const stages: StageScrollEntry[] = orderedNums.map((n) => {
       const meta = resolveBucketMeta(groupMap.get(n) || []);
       return {
@@ -902,7 +911,7 @@ export function buildStageScrollPreviews(
       ...(downMeta.icon ? { scrollDownIcon: downMeta.icon } : {}),
       scrollDownIndex: downIdx,
       ...(downMeta.key ? { scrollDownKey: downMeta.key } : {}),
-      totalStages: nums.length,
+      totalStages: scrollNums.length,
       stages,
     });
   }

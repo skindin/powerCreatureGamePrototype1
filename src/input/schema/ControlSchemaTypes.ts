@@ -357,6 +357,7 @@ export interface BlockInputSlot {
   stageDefault?: boolean;          // When true, starts active automatically on spawn or when active stage becomes unavailable
   stageLabel?: string;             // Optional friendly label for this staged mode
   stageIndex?: number | null;      // Optional integer slot number (e.g. 1, 2, 3) for mouse-wheel cycling across stages
+  stageInScrollWheel?: boolean;    // Whether mouse wheel cycling can visit this staged slot (defaults to true)
 }
 
 /**
@@ -986,10 +987,13 @@ export function resolveStageDefinitions(resolvedBlocks: ControlBlock[] | undefin
             activationCode: slot.stageCode && slot.stageCode.trim() ? slot.stageCode.trim() : null,
             mode: slot.stageMode || "switch",
             isDefault: isDef,
-            inScrollWheel: true,
+            inScrollWheel: slot.stageInScrollWheel !== false,
           };
           byIndex.set(idx, def);
         } else {
+          if (slot.stageInScrollWheel === false) {
+            def.inScrollWheel = false;
+          }
           if (!def.label && slot.stageLabel?.trim()) {
             def.label = slot.stageLabel.trim();
           }
@@ -1044,10 +1048,13 @@ export function resolveStageDefinitions(resolvedBlocks: ControlBlock[] | undefin
           activationCode: slot.stageCode && slot.stageCode.trim() ? slot.stageCode.trim() : null,
           mode: slot.stageMode || "switch",
           isDefault: Boolean(slot.stageDefault),
-          inScrollWheel: true,
+          inScrollWheel: slot.stageInScrollWheel !== false,
         };
         synthesized.set(idx, def);
       } else {
+        if (slot.stageInScrollWheel === false) {
+          def.inScrollWheel = false;
+        }
         if (!def.label && slot.stageLabel?.trim()) {
           def.label = slot.stageLabel.trim();
         }

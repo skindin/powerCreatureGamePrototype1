@@ -910,8 +910,9 @@ export class PrefabManager {
           inputMode: "staged",
           stageIndex: 4,
           stageCode: "KeyX",
-          stageMode: "switch",
+          stageMode: "toggle",
           stageLabel: "Auto Barf",
+          stageInScrollWheel: false,
         },
         chargeTrigger: {
           code: "MouseLeft",

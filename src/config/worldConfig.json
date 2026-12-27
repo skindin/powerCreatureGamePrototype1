@@ -23122,9 +23122,10 @@
                 "requireCleanPress": false,
                 "inputMode": "staged",
                 "stageCode": "KeyX",
-                "stageMode": "switch",
+                "stageMode": "toggle",
                 "stageLabel": "Auto Barf",
-                "stageIndex": 4
+                "stageIndex": 4,
+                "stageInScrollWheel": false
               }
             },
             {

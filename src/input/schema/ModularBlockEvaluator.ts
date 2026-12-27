@@ -272,6 +272,7 @@ export class ModularBlockEvaluator {
     }
     const stageRegistry = new Map<string, StageGroupRegistryEntry>();
     const indexedSetsByGroup = new Map<string, Set<number>>();
+    const excludedWheelSetsByGroup = new Map<string, Set<number>>();
     let allStageCodes = new Set<string>();
     const modePriority: Record<InputSlotStageMode, number> = { switch: 1, toggle: 2, oneShot: 3 };
 
@@ -288,6 +289,7 @@ export class ModularBlockEvaluator {
         };
         stageRegistry.set(group, entry);
         indexedSetsByGroup.set(group, new Set<number>());
+        excludedWheelSetsByGroup.set(group, new Set<number>());
       }
       return entry;
     };
@@ -314,6 +316,8 @@ export class ModularBlockEvaluator {
         defEntry.stageIds.add(stageId);
         if (def.inScrollWheel !== false) {
           defWheelSet.add(idx);
+        } else {
+          excludedWheelSetsByGroup.get("default")!.add(idx);
         }
         if (def.activationCode && def.activationCode.trim()) {
           addStageCodeMapping(defEntry, def.activationCode.trim(), stageId);
@@ -340,7 +344,12 @@ export class ModularBlockEvaluator {
       if (!isManagedByCentral) {
         entry.stageIds.add(stageId);
         if (typeof slot.stageIndex === "number" && Number.isFinite(slot.stageIndex)) {
-          indexedSetsByGroup.get(group)!.add(Math.max(1, Math.trunc(slot.stageIndex)));
+          const sIdx = Math.max(1, Math.trunc(slot.stageIndex));
+          if (slot.stageInScrollWheel === false) {
+            excludedWheelSetsByGroup.get(group)!.add(sIdx);
+          } else {
+            indexedSetsByGroup.get(group)!.add(sIdx);
+          }
         }
         if (slot.stageCode && slot.stageCode.trim()) {
           addStageCodeMapping(entry, slot.stageCode.trim(), stageId);
@@ -365,7 +374,10 @@ export class ModularBlockEvaluator {
     }
 
     for (const [group, entry] of stageRegistry.entries()) {
-      const nums = Array.from(indexedSetsByGroup.get(group) ?? []).sort((a, b) => a - b);
+      const excludedWheel = excludedWheelSetsByGroup.get(group);
+      const nums = Array.from(indexedSetsByGroup.get(group) ?? [])
+        .filter((n) => !excludedWheel?.has(n))
+        .sort((a, b) => a - b);
       entry.indexedStageNums = nums;
       const onlyStageId = entry.stageIds.size === 1 ? Array.from(entry.stageIds)[0] : null;
       const onlyStageTrigs = onlyStageId ? entry.triggerCodesById.get(onlyStageId) : undefined;
@@ -404,12 +416,14 @@ export class ModularBlockEvaluator {
     if (!(char as any)._prevStageKeyDown) (char as any)._prevStageKeyDown = {};
     if (!(char as any)._stageGroupInitialized) (char as any)._stageGroupInitialized = {};
     if (!(char as any)._stageExplicitlyDisarmed) (char as any)._stageExplicitlyDisarmed = {};
+    if (!(char as any)._stagePrevBeforeToggle) (char as any)._stagePrevBeforeToggle = {};
     if (!(char as any)._stageSwitchLockedCodes) (char as any)._stageSwitchLockedCodes = new Set<string>();
     if (!(char as any)._oneShotArmedExecutions) (char as any)._oneShotArmedExecutions = {};
 
     const prevStageKeyDown = (char as any)._prevStageKeyDown as Record<string, boolean>;
     const stageGroupInitialized = (char as any)._stageGroupInitialized as Record<string, boolean>;
     const stageExplicitlyDisarmed = (char as any)._stageExplicitlyDisarmed as Record<string, boolean>;
+    const stagePrevBeforeToggle = (char as any)._stagePrevBeforeToggle as Record<string, string>;
     const stageSwitchLockedCodes = (char as any)._stageSwitchLockedCodes as Set<string>;
     const oneShotArmedExecutions = (char as any)._oneShotArmedExecutions as Record<
       string,
@@ -525,6 +539,7 @@ export class ModularBlockEvaluator {
           if (nextStageId !== curStage) {
             char.setStage(group, nextStageId);
             stageExplicitlyDisarmed[group] = false;
+            delete stagePrevBeforeToggle[group];
             delete oneShotArmedExecutions[group];
             applyStageSwitchCleanup(nextStageId, entry);
           }
@@ -555,9 +570,13 @@ export class ModularBlockEvaluator {
             const mode = entry.stageModeById.get(targetStageId) ?? "switch";
             if (prevStage === targetStageId) {
               if (mode === "toggle") {
-                const fallback = entry.defaultStageId && entry.defaultStageId !== targetStageId
-                  ? entry.defaultStageId
-                  : "none";
+                const savedPrev = stagePrevBeforeToggle[group];
+                const fallback = (savedPrev && savedPrev !== targetStageId && entry.stageIds.has(savedPrev))
+                  ? savedPrev
+                  : (entry.defaultStageId && entry.defaultStageId !== targetStageId
+                    ? entry.defaultStageId
+                    : "none");
+                delete stagePrevBeforeToggle[group];
                 char.setStage(group, fallback);
                 stageExplicitlyDisarmed[group] = fallback === "none";
                 switchedAnyGroup = true;
@@ -565,6 +584,11 @@ export class ModularBlockEvaluator {
                 switchedEntry = entry;
               }
             } else {
+              if (mode === "toggle" && prevStage && prevStage !== "none" && entry.stageIds.has(prevStage)) {
+                stagePrevBeforeToggle[group] = prevStage;
+              } else {
+                delete stagePrevBeforeToggle[group];
+              }
               char.setStage(group, targetStageId);
               stageExplicitlyDisarmed[group] = false;
               delete oneShotArmedExecutions[group];
@@ -574,9 +598,13 @@ export class ModularBlockEvaluator {
             }
           } else {
             const pos = targets.indexOf(prevStage);
+            const savedPrev = stagePrevBeforeToggle[group];
             const nextId = pos >= 0
               ? targets[(pos + 1) % targets.length]
-              : (targets.find((id) => id !== prevStage) ?? targets[0]);
+              : (savedPrev && savedPrev !== prevStage && entry.stageIds.has(savedPrev)
+                ? savedPrev
+                : (targets.find((id) => id !== prevStage) ?? targets[0]));
+            delete stagePrevBeforeToggle[group];
             char.setStage(group, nextId);
             stageExplicitlyDisarmed[group] = false;
             delete oneShotArmedExecutions[group];
