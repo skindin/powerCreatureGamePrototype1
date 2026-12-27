@@ -500,6 +500,8 @@ export class ModularBlockEvaluator {
       (char as any)._lockedLaserAimAngle = null;
       (char as any)._lockedThrowAimAngle = null;
       (char as any)._lockedGunAimAngle = null;
+      (char as any)._activeGunAimAngle = null;
+      (char as any).isHoldingGunFire = false;
       (char as any)._isAutoBarfActive = false;
     };
 
@@ -7011,22 +7013,39 @@ export class ModularBlockEvaluator {
             tkGunDragDist >= tkGunShootDeadzone
           );
           const canFireDirectSlot = isFireSlotActive && !(isRemoteTkGun && isTkObjectControlNow);
+          const canHoldAimDirectSlot = isFireSlotHeldRaw && !(isRemoteTkGun && isTkObjectControlNow);
+          const isTkGunHoldAimIntent = Boolean(
+            isHoldingGunItem &&
+            isRemoteTkGun &&
+            isTkObjectControlNow &&
+            !isThrowOverrideActive &&
+            tkGunDragDist >= tkGunShootDeadzone
+          );
+          const isHoldingGunAimOrFire = Boolean(
+            isHoldingGunItem &&
+            activeGunObj &&
+            (canHoldAimDirectSlot || isTkGunHoldAimIntent) &&
+            execCtx.arena
+          );
+          const canActuallyFireNow = !isGunOverheated && (canFireDirectSlot || isTkGunHoldFiring);
 
-          if (isHoldingGunItem && activeGunObj && (canFireDirectSlot || isTkGunHoldFiring) && execCtx.arena) {
+          if (isHoldingGunAimOrFire && activeGunObj && execCtx.arena) {
             isGunAimFiring = true;
+            (char as any).isHoldingGunFire = true;
             const gun = activeGunObj.gunModule!;
             const isRemoteGun = activeGunObj !== char.heldObject;
             const isRawHandGunMode = Boolean(isRawVectorControllerMode && !isRemoteGun);
             const isRawGunLockEnabled = Boolean(isRawHandGunMode && b.lockGunAimDirectionWhileFiring !== false);
             let effAim: { x: number; y: number };
             if (isRawHandGunMode) {
+              let resolvedGunAngle: number;
               if (rawAimProj.deflected) {
+                resolvedGunAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
                 if (isRawGunLockEnabled) {
-                  (char as any)._lockedGunAimAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
+                  (char as any)._lockedGunAimAngle = resolvedGunAngle;
                 }
                 effAim = getEffectiveAimPos("directional");
               } else {
-                let resolvedGunAngle: number;
                 if (isRawGunLockEnabled && typeof (char as any)._lockedGunAimAngle === "number") {
                   resolvedGunAngle = (char as any)._lockedGunAimAngle;
                 } else {
@@ -7048,7 +7067,9 @@ export class ModularBlockEvaluator {
                   y: rawOrigin.y + Math.sin(resolvedGunAngle) * dirDist,
                 };
               }
+              (char as any)._activeGunAimAngle = resolvedGunAngle;
             } else {
+              (char as any)._activeGunAimAngle = null;
               effAim = getEffectiveAimPos("directional");
             }
             const emitter = isRemoteGun ? activeGunObj : char;
@@ -7086,36 +7107,44 @@ export class ModularBlockEvaluator {
               (activeGunObj as any).facingAngle = targetAimAngle;
             }
 
-            isUsingItem = true;
-            (char as any).isFiringWeapon = true;
-            const gunScreenAim = isRawPhysicalAim
-              ? { x: effAim.x, y: effAim.y - (emitter.position.z ?? 0) * gunHoverScale }
-              : effAim;
-            const shot = BulletManager.getInstance().fireBullet(char, gun, gunScreenAim, execCtx.arena, activeGunObj);
-            if (shot) {
-              (char as any)._lastThrowRecoilTime = performance.now();
-              firedBullet = {
-                bulletId: shot.id,
-                gunObjectId: activeGunObj.id,
-                aimX: gunScreenAim.x,
-                aimY: gunScreenAim.y,
-                x: shot.x,
-                y: shot.y,
-                z: shot.z,
-                vx: shot.vx,
-                vy: shot.vy,
-                vz: shot.vz,
-                gunFacingAngle: (activeGunObj as any).facingAngle ?? char.facingAngle,
-              };
+            let shot: ReturnType<BulletManager["fireBullet"]> = null;
+            if (canActuallyFireNow) {
+              isUsingItem = true;
+              (char as any).isFiringWeapon = true;
+              const gunScreenAim = isRawPhysicalAim
+                ? { x: effAim.x, y: effAim.y - (emitter.position.z ?? 0) * gunHoverScale }
+                : effAim;
+              shot = BulletManager.getInstance().fireBullet(char, gun, gunScreenAim, execCtx.arena, activeGunObj);
+              if (shot) {
+                (char as any)._lastThrowRecoilTime = performance.now();
+                firedBullet = {
+                  bulletId: shot.id,
+                  gunObjectId: activeGunObj.id,
+                  aimX: gunScreenAim.x,
+                  aimY: gunScreenAim.y,
+                  x: shot.x,
+                  y: shot.y,
+                  z: shot.z,
+                  vx: shot.vx,
+                  vy: shot.vy,
+                  vz: shot.vz,
+                  gunFacingAngle: (activeGunObj as any).facingAngle ?? char.facingAngle,
+                };
+              }
+            } else {
+              // Keep isFiringWeapon false while overheated so GunModule.update cools down normally
+              (char as any).isFiringWeapon = false;
             }
-            if (canFireDirectSlot && b.fireWeapon) {
+            if (canHoldAimDirectSlot && b.fireWeapon) {
               claimSlot(b.fireWeapon, b.id, "gun.fire", Boolean(shot));
             } else if (tkObjCtrlSlot) {
               claimSlot(tkObjCtrlSlot, tkControlBlock?.id || b.id, "gun.fire", Boolean(shot));
             }
           } else {
             (char as any).isFiringWeapon = false;
+            (char as any).isHoldingGunFire = false;
             (char as any)._lockedGunAimAngle = null;
+            (char as any)._activeGunAimAngle = null;
             if (isFireSlotHeldRaw && isHoldingGunItem && b.fireWeapon) {
               claimSlot(b.fireWeapon, b.id, "gun.fire", false);
             } else if (isHoldingTkGunTrigger && tkObjCtrlSlot) {

@@ -1273,6 +1273,73 @@ export class Renderer {
           const cursorTarget = cursor ? { x: cursor.x, y: cursor.y } : null;
           this.trajectoryRenderer.drawTrajectory(char.activeTrajectory, ppu, arena, this.viewSettings, cursorTarget, char);
         }
+        // Always draw gun ballistic trajectory when holding a gun and not aiming some other ability
+        if (!isEditMode && !char.isDying && !(char as any).isAwaitingCharacterSelect) {
+          const activeGunObj =
+            (char.heldObject?.gunModule && char.heldObject.gunModule.enabled ? char.heldObject : null) ||
+            (char.telekineticTarget?.gunModule &&
+            char.telekineticTarget.gunModule.enabled &&
+            (char.isTelekineticObjectControl || (char as any).isHoldingTkGunFire)
+              ? char.telekineticTarget
+              : null);
+          const isAimingOtherAbility = Boolean(
+            isLaserMode ||
+            isThrowOverride ||
+            char.flightModule?.isAimingDash ||
+            char.isChargingShove
+          );
+          const isCancelZoneNow = char.isThrowCancelZone || Boolean((char as any).isVomitCancelZone);
+          const canShootGunNow = (char as any).canShootInCurrentStage !== false;
+          if (
+            activeGunObj?.gunModule &&
+            !isAimingOtherAbility &&
+            canShootGunNow &&
+            !(activeGunObj === char.telekineticTarget && isCancelZoneNow)
+          ) {
+            const isRemoteGun = activeGunObj === char.telekineticTarget;
+            const gunEmitter = isRemoteGun ? activeGunObj : char;
+            const gunEmitterZ = gunEmitter.position.z ?? 0;
+            const gunHoverScale = (this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both")
+              ? (arena.visualAltitudeScale ?? 0.5)
+              : 0;
+            const cursor = Array.isArray(activeAimCursorsOrIsGamepad)
+              ? activeAimCursorsOrIsGamepad.find((c) => c.character === char)
+              : null;
+            let gunTrajAim: { x: number; y: number };
+            if (cursor) {
+              const cursorAimMode = cursor.aimMode ?? ((char as any).effectiveAimInputMode === "rawVector" && cursor.isGamepad ? "rawVector" : "cursor");
+              gunTrajAim = cursorAimMode === "rawVector"
+                ? { x: cursor.x, y: cursor.y - gunEmitterZ * gunHoverScale }
+                : { x: cursor.x, y: cursor.y };
+            } else {
+              const aimAngle = isRemoteGun
+                ? ((activeGunObj as any).facingAngle ?? char.facingAngle ?? 0)
+                : (typeof (char as any)._lockedGunAimAngle === "number"
+                  ? (char as any)._lockedGunAimAngle
+                  : (typeof (char as any)._activeGunAimAngle === "number"
+                    ? (char as any)._activeGunAimAngle
+                    : (char.facingAngle ?? 0)));
+              const projDist = Math.max(arena.width, arena.height, 25);
+              gunTrajAim = {
+                x: gunEmitter.position.x + Math.cos(aimAngle) * projDist,
+                y: gunEmitter.position.y + Math.sin(aimAngle) * projDist - gunEmitterZ * gunHoverScale,
+              };
+            }
+            const gunTraj = BulletManager.getInstance().calculateBulletTrajectory(
+              char,
+              activeGunObj.gunModule,
+              gunTrajAim,
+              arena,
+              activeGunObj
+            );
+            this.trajectoryRenderer.drawGunTrajectory(
+              gunTraj,
+              ppu,
+              this.viewSettings,
+              activeGunObj.gunModule.bulletColor || (cursor?.color ?? char.playerColor)
+            );
+          }
+        }
         if (char.flightModule?.isAimingDash && char.activeDashPreview) {
           this.drawFlightDashAimPreview(char, ppu, arena);
         }
@@ -1319,41 +1386,6 @@ export class Renderer {
           );
 
           const cursorAimMode = cursor.aimMode ?? ((cChar as any).effectiveAimInputMode === "rawVector" && cursor.isGamepad ? "rawVector" : "cursor");
-
-          // Draw gun ballistic bullet arc from hypothetical facing muzzle to predicted ground/wall/entity hit
-          const canShootGunNow = (cChar as any).canShootInCurrentStage !== false;
-          if (isCursorHoldingGun && !isCursorThrowOverride && !isCursorLaserMode && canShootGunNow) {
-            const activeGunObj =
-              (cChar.heldObject?.gunModule && cChar.heldObject.gunModule.enabled ? cChar.heldObject : null) ||
-              (cChar.telekineticTarget?.gunModule && cChar.telekineticTarget.gunModule.enabled && cChar.isTelekineticObjectControl
-                ? cChar.telekineticTarget
-                : null);
-            const isCancelZoneNow = cChar.isThrowCancelZone || Boolean((cChar as any).isVomitCancelZone);
-            if (activeGunObj?.gunModule && !(activeGunObj === cChar.telekineticTarget && isCancelZoneNow)) {
-              const gunEmitterZ = activeGunObj === cChar.telekineticTarget
-                ? (activeGunObj.position.z ?? 0)
-                : (cChar.position.z ?? 0);
-              const gunHoverScale = (this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both")
-                ? (arena.visualAltitudeScale ?? 0.5)
-                : 0;
-              const gunTrajAim = cursorAimMode === "rawVector"
-                ? { x: cursor.x, y: cursor.y - gunEmitterZ * gunHoverScale }
-                : { x: cursor.x, y: cursor.y };
-              const gunTraj = BulletManager.getInstance().calculateBulletTrajectory(
-                cChar,
-                activeGunObj.gunModule,
-                gunTrajAim,
-                arena,
-                activeGunObj
-              );
-              this.trajectoryRenderer.drawGunTrajectory(
-                gunTraj,
-                ppu,
-                this.viewSettings,
-                activeGunObj.gunModule.bulletColor || cursor.color
-              );
-            }
-          }
 
           // Draw precision aim reticle if character is not throwing an object (when holding gun, show clean reticle;
           // when using Cursor Mode with directional Power Throw / Shove, keep the cursor visible since the endpoint is far downrange)

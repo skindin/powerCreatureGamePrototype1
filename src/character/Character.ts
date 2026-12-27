@@ -941,6 +941,8 @@ export class Character extends GameObject {
     (this as any)._lockedLaserAimAngle = null;
     (this as any)._lockedThrowAimAngle = null;
     (this as any)._lockedGunAimAngle = null;
+    (this as any)._activeGunAimAngle = null;
+    (this as any).isHoldingGunFire = false;
     this.rollStickDirection = null;
     this.showRollTrajectory = false;
     this.isTelepunchRequested = false;
@@ -1010,7 +1012,7 @@ export class Character extends GameObject {
       }
     }
 
-    if (this.hasFlight && !this.isLaserAiming && !this.isLaserFiring && !(this as any).isFiringWeapon) {
+    if (this.hasFlight && !this.isLaserAiming && !this.isLaserFiring && !(this as any).isFiringWeapon && !(this as any).isHoldingGunFire) {
       if (movementInput && Math.hypot(movementInput.x, movementInput.y) > 0.05) {
         this.lastMovementInputAngle = Math.atan2(movementInput.y, movementInput.x);
         this.facingAngle = this.lastMovementInputAngle;
@@ -1511,6 +1513,8 @@ export class Character extends GameObject {
     (this as any)._lockedLaserAimAngle = null;
     (this as any)._lockedThrowAimAngle = null;
     (this as any)._lockedGunAimAngle = null;
+    (this as any)._activeGunAimAngle = null;
+    (this as any).isHoldingGunFire = false;
     this.autoBarfTargetEnergy = null;
     this.vomitDepositTargetCapEnergy = null;
     (this as any)._isAutoBarfActive = false;

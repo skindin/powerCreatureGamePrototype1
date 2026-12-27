@@ -10726,7 +10726,7 @@ class RollMovementCapability {
       roll.angularVelocity.y = char.velocity.x / R;
       roll.angularVelocity.x = -char.velocity.y / R;
       const isAimingOrFiring = Boolean(
-        char.isFiringWeapon || char.isLaserAiming || char.isLaserFiring || char.isAimingTrajectory || char.isChargingThrow || char.isHoldingThrowRelease || char.isTriggerPullThrowing || char.isVomitAiming || char.isChargingShove || char.isSteeringCursor || char.telekineticTarget
+        char.isFiringWeapon || char.isHoldingGunFire || char.isLaserAiming || char.isLaserFiring || char.isAimingTrajectory || char.isChargingThrow || char.isHoldingThrowRelease || char.isTriggerPullThrowing || char.isVomitAiming || char.isChargingShove || char.isSteeringCursor || char.telekineticTarget
       );
       if (!hasAuthoredFacingAngle && !isAimingOrFiring) {
         char.facingAngle = Math.atan2(dirY, dirX);
@@ -15927,6 +15927,8 @@ class Character extends GameObject {
     this._lockedLaserAimAngle = null;
     this._lockedThrowAimAngle = null;
     this._lockedGunAimAngle = null;
+    this._activeGunAimAngle = null;
+    this.isHoldingGunFire = false;
     this.rollStickDirection = null;
     this.showRollTrajectory = false;
     this.isTelepunchRequested = false;
@@ -15984,7 +15986,7 @@ class Character extends GameObject {
         return;
       }
     }
-    if (this.hasFlight && !this.isLaserAiming && !this.isLaserFiring && !this.isFiringWeapon) {
+    if (this.hasFlight && !this.isLaserAiming && !this.isLaserFiring && !this.isFiringWeapon && !this.isHoldingGunFire) {
       if (movementInput && Math.hypot(movementInput.x, movementInput.y) > 0.05) {
         this.lastMovementInputAngle = Math.atan2(movementInput.y, movementInput.x);
         this.facingAngle = this.lastMovementInputAngle;
@@ -16390,6 +16392,8 @@ class Character extends GameObject {
     this._lockedLaserAimAngle = null;
     this._lockedThrowAimAngle = null;
     this._lockedGunAimAngle = null;
+    this._activeGunAimAngle = null;
+    this.isHoldingGunFire = false;
     this.autoBarfTargetEnergy = null;
     this.vomitDepositTargetCapEnergy = null;
     this._isAutoBarfActive = false;

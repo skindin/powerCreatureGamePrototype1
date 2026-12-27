@@ -414,6 +414,7 @@ export class RollMovementCapability {
       // Update facing angle toward movement only when facing isn't authored by control schema or locked by aiming/firing
       const isAimingOrFiring = Boolean(
         (char as any).isFiringWeapon ||
+        (char as any).isHoldingGunFire ||
         char.isLaserAiming ||
         char.isLaserFiring ||
         char.isAimingTrajectory ||
