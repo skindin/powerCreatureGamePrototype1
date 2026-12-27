@@ -55,6 +55,7 @@ import {
   buildUrlWithGameMode,
   syncBrowserUrlGameMode,
 } from "./network/GameModeUrl.js";
+import { loadGlobalGamepadStickLerpFromWorldConfig } from "./input/GamepadStickLerpStore.js";
 
 // Prevent Vite from triggering full browser reloads when worldConfig.json is updated on disk
 if ((import.meta as any).hot) {
@@ -89,6 +90,7 @@ async function bootstrap(): Promise<void> {
       worldConfig = await resp.json();
     }
   } catch { }
+  loadGlobalGamepadStickLerpFromWorldConfig(worldConfig);
 
   // 1. Initialize Arena from cached local map (defaults to Quarry / worldConfig)
   let activeLocalMapId: string = getCachedMapId();

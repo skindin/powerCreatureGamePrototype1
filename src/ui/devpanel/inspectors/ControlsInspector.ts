@@ -1,5 +1,6 @@
 import { Character } from "../../../character/Character.js";
 import type { DevPanel } from "../../DevPanel.js";
+import { getGlobalGamepadStickLerp, setGlobalGamepadStickLerp } from "../../../input/GamepadStickLerpStore.js";
 import {
   collectActiveBlockSlots,
   resolveStageDefinitions,
@@ -4621,9 +4622,9 @@ export class ControlsInspector {
         </div>
 
         ${isGamepad ? (() => {
-        const lerpCfg = schema.gamepad?.stickLerp;
-        const leftLerp = lerpCfg?.leftStick;
-        const rightLerp = lerpCfg?.rightStick;
+        const lerpCfg = getGlobalGamepadStickLerp();
+        const leftLerp = lerpCfg.leftStick;
+        const rightLerp = lerpCfg.rightStick;
         const renderStickPanel = (stickKey: "leftStick" | "rightStick", label: string, cfg?: { enabled?: boolean; speed?: number }) => {
           const enabled = cfg?.enabled === true;
           const speed = Number.isFinite(cfg?.speed) ? Math.max(1, Math.min(100, Number(cfg?.speed))) : 22;
@@ -4644,11 +4645,11 @@ export class ControlsInspector {
           `;
         };
         return `
-        <!-- Controller-wide Stick Smoothing (Proportional Lerp) -->
+        <!-- Global Controller Stick Smoothing (Proportional Lerp) -->
         <div id="gamepad-stick-lerp-section" style="background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 6px; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px;">
           <div style="display: flex; flex-direction: column; gap: 2px;">
-            <div style="font-size: 0.75rem; font-weight: 700; color: #38bdf8;">🎛️ Stick Smoothing (Proportional Lerp)</div>
-            <div style="font-size: 0.69rem; color: #94a3b8;">Moves each stick faster the farther it is from the target — absorbs brief snapback rebounds on quick release without feeling sluggish on full reversals. Applies to all controller modules.</div>
+            <div style="font-size: 0.75rem; font-weight: 700; color: #38bdf8;">🎛️ Stick Smoothing (Proportional Lerp — Global)</div>
+            <div style="font-size: 0.69rem; color: #94a3b8;">Global — applies to all characters &amp; controllers (not saved per control schema). Moves each stick faster the farther it is from the target to absorb brief snapback rebounds on quick release.</div>
           </div>
           <div style="display: flex; gap: 10px; flex-wrap: wrap;">
             ${renderStickPanel("leftStick", "Left Stick", leftLerp)}
@@ -5502,17 +5503,23 @@ export class ControlsInspector {
         }
       };
 
-      // Controller-wide Stick Smoothing (Proportional Lerp) bindings
+      // Global Controller Stick Smoothing (Proportional Lerp) bindings — applies to all characters & controllers
       if (isGamepad) {
-        const ensureStickLerp = (stickKey: "leftStick" | "rightStick") => {
-          if (!schema.gamepad) return null;
-          if (!schema.gamepad.stickLerp) {
-            schema.gamepad.stickLerp = {};
+        let stickLerpPersistTimer: number | null = null;
+        const persistGlobalStickLerp = (immediate: boolean) => {
+          const snapshot = getGlobalGamepadStickLerp();
+          if (stickLerpPersistTimer !== null) {
+            window.clearTimeout(stickLerpPersistTimer);
+            stickLerpPersistTimer = null;
           }
-          if (!schema.gamepad.stickLerp[stickKey]) {
-            schema.gamepad.stickLerp[stickKey] = { enabled: false, speed: 22 };
+          if (immediate) {
+            void DevConfigPersistence.persistGamepadStickLerpDelta(this.modalPanel, snapshot);
+          } else {
+            stickLerpPersistTimer = window.setTimeout(() => {
+              stickLerpPersistTimer = null;
+              void DevConfigPersistence.persistGamepadStickLerpDelta(this.modalPanel, getGlobalGamepadStickLerp());
+            }, 250);
           }
-          return schema.gamepad.stickLerp[stickKey]!;
         };
 
         root.querySelectorAll(".gp-stick-lerp-enabled").forEach((el) => {
@@ -5520,36 +5527,36 @@ export class ControlsInspector {
           cb.addEventListener("change", () => {
             const stickKey = cb.dataset.stick as "leftStick" | "rightStick";
             if (stickKey !== "leftStick" && stickKey !== "rightStick") return;
-            const cfg = ensureStickLerp(stickKey);
-            if (!cfg) return;
-            cfg.enabled = cb.checked;
-            if (!Number.isFinite(cfg.speed)) {
-              cfg.speed = 22;
+            const next = getGlobalGamepadStickLerp();
+            next[stickKey].enabled = cb.checked;
+            if (!Number.isFinite(next[stickKey].speed)) {
+              next[stickKey].speed = 22;
             }
-            ControlsInspector.syncLiveWorkingSchema();
+            setGlobalGamepadStickLerp(next, { saveToLocalStorage: true });
+            persistGlobalStickLerp(true);
             this.renderActiveView();
           });
         });
 
         root.querySelectorAll(".gp-stick-lerp-speed").forEach((el) => {
           const inp = el as HTMLInputElement;
-          const applySpeed = () => {
+          const applySpeed = (immediate: boolean) => {
             const stickKey = inp.dataset.stick as "leftStick" | "rightStick";
             if (stickKey !== "leftStick" && stickKey !== "rightStick") return;
             const parsed = Number(inp.value);
             if (!Number.isFinite(parsed)) return;
             const clamped = Math.max(1, Math.min(100, parsed));
-            const cfg = ensureStickLerp(stickKey);
-            if (!cfg) return;
-            cfg.speed = clamped;
-            ControlsInspector.syncLiveWorkingSchema();
+            const next = getGlobalGamepadStickLerp();
+            next[stickKey].speed = clamped;
+            setGlobalGamepadStickLerp(next, { saveToLocalStorage: true });
+            persistGlobalStickLerp(immediate);
           };
-          inp.addEventListener("input", applySpeed);
+          inp.addEventListener("input", () => applySpeed(false));
           inp.addEventListener("change", () => {
             const parsed = Number(inp.value);
             const clamped = Number.isFinite(parsed) ? Math.max(1, Math.min(100, parsed)) : 22;
             inp.value = String(clamped);
-            applySpeed();
+            applySpeed(true);
           });
         });
       }

@@ -529,6 +529,9 @@ function autoTunnelPlugin(): Plugin {
               ...(currentConfig.viewSettings || delta.viewSettings
                 ? { viewSettings: { ...(currentConfig.viewSettings || {}), ...(delta.viewSettings || {}) } }
                 : {}),
+              ...(currentConfig.gamepadStickLerp || delta.gamepadStickLerp
+                ? { gamepadStickLerp: { ...(currentConfig.gamepadStickLerp || {}), ...(delta.gamepadStickLerp || {}) } }
+                : {}),
               player: delta.player ? deepMerge(currentConfig.player || {}, delta.player) : currentConfig.player,
               objects: [...(currentConfig.objects || [])],
               prefabs: delta.prefabs ? [...delta.prefabs] : (currentConfig.prefabs ? [...currentConfig.prefabs] : undefined),

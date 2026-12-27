@@ -18,6 +18,7 @@ import {
   DEFAULT_RAW_VECTOR_PRESETS,
 } from "../input/schema/presets/DefaultControlSchemas.js";
 import { stepProportionalStickLerp, type ControlExecutionContext, type ControlRule } from "../input/schema/ControlSchemaTypes.js";
+import { getGlobalGamepadStickLerp } from "../input/GamepadStickLerpStore.js";
 import { prefabManager } from "./prefab/PrefabManager.js";
 import { applyCharacterConfig, serializeCharacter } from "../config/WorldConfig.js";
 import { CharacterSelectModal } from "../ui/CharacterSelectModal.js";
@@ -1430,8 +1431,8 @@ export class PlayerManager {
         this.prevGamepadButtons.set(slotIdx, prevGpSet);
       }
 
-      // Apply optional per-stick proportional (exponential) lerp smoothing
-      const stickLerpCfg = gpSchema.gamepad?.stickLerp;
+      // Apply global per-stick proportional (exponential) lerp smoothing across all characters & controllers
+      const stickLerpCfg = getGlobalGamepadStickLerp();
       const leftCfg = stickLerpCfg?.leftStick;
       const rightCfg = stickLerpCfg?.rightStick;
       const rawLeft = slot.movementVector;

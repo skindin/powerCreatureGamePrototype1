@@ -33,7 +33,7 @@ import { TelepunchModule, type TelepunchModuleOptions } from "../character/Telep
 import { SlamModule, type SlamModuleOptions } from "../character/SlamModule.js";
 import { quarryPreset, createQuarryStones } from "../engine/maps/QuarryMap.js";
 import { Character } from "../character/Character.js";
-import type { ControlSchema } from "../input/schema/ControlSchemaTypes.js";
+import type { ControlSchema, GamepadStickLerpSettings } from "../input/schema/ControlSchemaTypes.js";
 
 export interface SerializedGameObjectConfig {
   id: string;
@@ -523,6 +523,7 @@ export interface WorldConfig {
     collisionMode?: "dynamic" | "discrete" | "continuous" | "naive";
   };
   viewSettings?: SerializedViewSettingsConfig;
+  gamepadStickLerp?: GamepadStickLerpSettings;
   player?: SerializedCharacterConfig;
   objects: SerializedGameObjectConfig[];
   prefabs?: SerializedPrefabConfig[];
@@ -531,10 +532,11 @@ export interface WorldConfig {
 
 export interface WorldConfigDelta {
   clientVersion: number;
-  sections: ("arena" | "globalPhysics" | "viewSettings" | "player" | "objects" | "prefabs" | "spawners")[];
+  sections: ("arena" | "globalPhysics" | "viewSettings" | "gamepadStickLerp" | "player" | "objects" | "prefabs" | "spawners")[];
   arena?: Partial<WorldConfig["arena"]>;
   globalPhysics?: Partial<WorldConfig["globalPhysics"]>;
   viewSettings?: Partial<SerializedViewSettingsConfig>;
+  gamepadStickLerp?: GamepadStickLerpSettings;
   player?: SerializedCharacterConfig;
   objectsDelta?: {
     upsert?: SerializedGameObjectConfig[];
@@ -552,6 +554,9 @@ export interface WorldConfigDelta {
 
 function stripInheritedControlSchemaBlocks(schema: ControlSchema): ControlSchema {
   const clone = JSON.parse(JSON.stringify(schema)) as ControlSchema;
+  if (clone.gamepad && "stickLerp" in clone.gamepad) {
+    delete (clone.gamepad as any).stickLerp;
+  }
   for (const ch of ["keyboardMouse", "gamepad"] as const) {
     const blocks = clone[ch]?.blocks;
     if (!Array.isArray(blocks)) continue;
@@ -2332,6 +2337,8 @@ export function mergeWorldConfigDelta(base: WorldConfig, delta: WorldConfigDelta
     lastSaved: new Date().toISOString(),
     arena: { ...base.arena },
     globalPhysics: { ...base.globalPhysics },
+    viewSettings: base.viewSettings ? { ...base.viewSettings } : undefined,
+    gamepadStickLerp: base.gamepadStickLerp ? JSON.parse(JSON.stringify(base.gamepadStickLerp)) : undefined,
     player: base.player ? { ...base.player } : undefined,
     objects: [...base.objects],
     prefabs: base.prefabs ? [...base.prefabs] : undefined,
@@ -2355,6 +2362,11 @@ export function mergeWorldConfigDelta(base: WorldConfig, delta: WorldConfigDelta
       updated.globalPhysics = {
         ...updated.globalPhysics,
         ...delta.globalPhysics,
+      };
+    } else if (section === "gamepadStickLerp" && delta.gamepadStickLerp) {
+      updated.gamepadStickLerp = {
+        ...(updated.gamepadStickLerp || {}),
+        ...delta.gamepadStickLerp,
       };
     } else if (section === "objects" && delta.objectsDelta) {
       if (delta.objectsDelta.replaceAll) {

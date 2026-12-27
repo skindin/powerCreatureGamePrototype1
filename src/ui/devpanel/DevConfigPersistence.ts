@@ -25,7 +25,8 @@ import {
 import { PlayerDeltaBuilder } from "./PlayerDeltaBuilder.js";
 import { EntityModuleLifecycle } from "./EntityModuleLifecycle.js";
 import type { DevPanel } from "../DevPanel.js";
-import type { ControlSchema } from "../../input/schema/ControlSchemaTypes.js";
+import type { ControlSchema, GamepadStickLerpSettings } from "../../input/schema/ControlSchemaTypes.js";
+import { GAMEPAD_STICK_LERP_WORLD_SIG_KEY, setGlobalGamepadStickLerp } from "../../input/GamepadStickLerpStore.js";
 import { ControlBlockInheritance } from "../../input/schema/ControlBlockInheritance.js";
 import { bumpControlSchemaRevision } from "../../input/schema/ControlLegendBuilder.js";
 
@@ -641,6 +642,9 @@ export class DevConfigPersistence {
 
     // 1. Flush any overrides onto inherited parent modules and strip child blocks to inheritance stubs
     const schemaToSave: ControlSchema = JSON.parse(JSON.stringify(schema));
+    if (schemaToSave.gamepad && "stickLerp" in schemaToSave.gamepad) {
+      delete (schemaToSave.gamepad as any).stickLerp;
+    }
     const targetPrefabId = explicitTargetPrefabId || char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
     const flushedParentIds = ControlBlockInheritance.flushAndStripInheritedBlocks(schemaToSave, targetPrefabId);
 
@@ -1180,6 +1184,52 @@ export class DevConfigPersistence {
     }
   }
 
+  public static async persistGamepadStickLerpDelta(
+    panel: DevPanel | null | undefined,
+    gamepadStickLerp: GamepadStickLerpSettings
+  ): Promise<{ ok: boolean; error?: string }> {
+    const normalized = setGlobalGamepadStickLerp(gamepadStickLerp, { saveToLocalStorage: true });
+    if ((panel as any)?.isOnlineLocked) {
+      return { ok: true };
+    }
+    const delta: WorldConfigDelta = {
+      clientVersion: panel ? ((panel as any).currentConfigVersion ?? 1) : 1,
+      sections: ["gamepadStickLerp"],
+      gamepadStickLerp: normalized,
+    };
+    try {
+      const resp = await fetch("/api/dev/save-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(delta),
+      });
+      if (!resp.ok) {
+        let msg = `Server returned ${resp.status}`;
+        try {
+          const errBody = await resp.json();
+          if (errBody?.error) msg = errBody.error;
+        } catch {}
+        return { ok: false, error: msg };
+      }
+      const res = await resp.json();
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem(GAMEPAD_STICK_LERP_WORLD_SIG_KEY, JSON.stringify(normalized));
+        }
+      } catch {}
+      if (panel) {
+        if (res.version) {
+          (panel as any).currentConfigVersion = res.version;
+        }
+        panel.showSaveToast?.("💾 Global Stick Smoothing saved to worldConfig.json");
+        (panel as any).pollGitStatus?.();
+      }
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  }
+
   public static async pushDataToGit(panel: DevPanel): Promise<void> {
     if ((panel as any).isOnlineLocked) {
       panel.showSaveToast("🔒 Git operations disabled in online mode", true);
@@ -1286,6 +1336,12 @@ export class DevConfigPersistence {
 
       if (config.viewSettings) {
         window.dispatchEvent(new CustomEvent("pcg-apply-view-settings", { detail: config.viewSettings }));
+      }
+      if (config.gamepadStickLerp) {
+        setGlobalGamepadStickLerp(config.gamepadStickLerp, {
+          saveToLocalStorage: true,
+          worldSig: JSON.stringify(config.gamepadStickLerp),
+        });
       }
 
       if (Array.isArray(config.objects)) {

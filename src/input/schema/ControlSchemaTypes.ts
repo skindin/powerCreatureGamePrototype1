@@ -1149,6 +1149,7 @@ export interface GamepadConfig {
   tags?: InputTagBinding[];
   blocks?: ControlBlock[];
   hasCursorBlockMigrated?: boolean;
+  /** @deprecated Moved to global `WorldConfig.gamepadStickLerp` / `GamepadStickLerpStore`. Kept optional for legacy JSON compatibility only. */
   stickLerp?: GamepadStickLerpSettings;
   leftStick: {
     primaryMode: "directLocomotion" | "cursorSteer";

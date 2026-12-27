@@ -981,6 +981,16 @@
     "hudOpacity": 0.7,
     "cameraLookAheadLerpSpeed": 0.5
   },
+  "gamepadStickLerp": {
+    "leftStick": {
+      "enabled": true,
+      "speed": 22
+    },
+    "rightStick": {
+      "enabled": true,
+      "speed": 22
+    }
+  },
   "player": {
     "id": "obj-a0git3s",
     "name": "Laser Goat",
@@ -3250,17 +3260,7 @@
             "mode": "fromMovement"
           }
         ],
-        "hasCursorBlockMigrated": true,
-        "stickLerp": {
-          "leftStick": {
-            "enabled": true,
-            "speed": 22
-          },
-          "rightStick": {
-            "enabled": true,
-            "speed": 22
-          }
-        }
+        "hasCursorBlockMigrated": true
       },
       "touch": {
         "widgets": [
@@ -6948,17 +6948,7 @@
                 "mode": "fromMovement"
               }
             ],
-            "hasCursorBlockMigrated": true,
-            "stickLerp": {
-              "leftStick": {
-                "enabled": true,
-                "speed": 22
-              },
-              "rightStick": {
-                "enabled": true,
-                "speed": 22
-              }
-            }
+            "hasCursorBlockMigrated": true
           },
           "touch": {
             "widgets": [
@@ -9731,17 +9721,7 @@
               "mode": "fromMovement"
             }
           ],
-          "hasCursorBlockMigrated": true,
-          "stickLerp": {
-            "leftStick": {
-              "enabled": true,
-              "speed": 22
-            },
-            "rightStick": {
-              "enabled": true,
-              "speed": 22
-            }
-          }
+          "hasCursorBlockMigrated": true
         },
         "touch": {
           "widgets": [
