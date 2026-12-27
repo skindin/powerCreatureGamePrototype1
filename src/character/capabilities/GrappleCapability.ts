@@ -13,6 +13,18 @@ export interface ShoveKinematics {
   mechanicalJoules: number;
 }
 
+export interface CompensatedShoveVelocity {
+  finalVx: number;
+  finalVy: number;
+  finalSpeed: number;
+  finalAngle: number;
+  impulseDirX: number;
+  impulseDirY: number;
+  dvX: number;
+  dvY: number;
+  fullyCompensated: boolean;
+}
+
 /**
  * Isolated capability slice for Grapple & Drag physics, two-way leash distance constraint,
  * tug-of-war mass distribution, breakout detection, and grounded shove impulse.
@@ -126,6 +138,97 @@ export class GrappleCapability {
   }
 
   /**
+   * Solves the velocity-compensated shove impulse for a delta-v budget `dvBudget` so the
+   * grappled target travels along `aimAngle` whenever physically reachable.
+   *
+   * Decomposes the target's current velocity relative to `u = (cos(aimAngle), sin(aimAngle))`:
+   * - If `|vPerp| <= dvBudget` and `vPar + sqrt(dvBudget^2 - |vPerp|^2) >= 0`, cancels all
+   *   perpendicular drift and puts the remaining budget along `aimAngle` (`fullyCompensated = true`).
+   * - Otherwise, spends the full `dvBudget` steering toward `u * dvBudget` (`fullyCompensated = false`),
+   *   returning the exact resulting velocity and angle so preview matches physics 1:1.
+   */
+  public static resolveCompensatedShoveVelocity(
+    v0x: number,
+    v0y: number,
+    aimAngle: number,
+    dvBudget: number
+  ): CompensatedShoveVelocity {
+    const ux = Math.cos(aimAngle);
+    const uy = Math.sin(aimAngle);
+    const dv = Math.max(0, Number.isFinite(dvBudget) ? dvBudget : 0);
+
+    if (dv <= 1e-6) {
+      const finalSpeed = Math.hypot(v0x, v0y);
+      return {
+        finalVx: v0x,
+        finalVy: v0y,
+        finalSpeed,
+        finalAngle: finalSpeed > 1e-5 ? Math.atan2(v0y, v0x) : aimAngle,
+        impulseDirX: ux,
+        impulseDirY: uy,
+        dvX: 0,
+        dvY: 0,
+        fullyCompensated: false,
+      };
+    }
+
+    const vPar = v0x * ux + v0y * uy;
+    const vPerpX = v0x - vPar * ux;
+    const vPerpY = v0y - vPar * uy;
+    const vPerpSq = vPerpX * vPerpX + vPerpY * vPerpY;
+    const dvSq = dv * dv;
+
+    if (vPerpSq <= dvSq) {
+      const dvPar = Math.sqrt(Math.max(0, dvSq - vPerpSq));
+      const s = vPar + dvPar;
+      if (s >= 0) {
+        const finalVx = ux * s;
+        const finalVy = uy * s;
+        const dvX = finalVx - v0x;
+        const dvY = finalVy - v0y;
+        const dvMag = Math.hypot(dvX, dvY);
+        const impulseDirX = dvMag > 1e-6 ? dvX / dvMag : ux;
+        const impulseDirY = dvMag > 1e-6 ? dvY / dvMag : uy;
+        return {
+          finalVx,
+          finalVy,
+          finalSpeed: s,
+          finalAngle: aimAngle,
+          impulseDirX,
+          impulseDirY,
+          dvX,
+          dvY,
+          fullyCompensated: true,
+        };
+      }
+    }
+
+    // Fallback: target's sideways or backward velocity exceeds our delta-v budget.
+    // Spend the entire budget steering toward `u * dv`.
+    const steerX = ux * dv - v0x;
+    const steerY = uy * dv - v0y;
+    const steerMag = Math.hypot(steerX, steerY);
+    const impulseDirX = steerMag > 1e-6 ? steerX / steerMag : ux;
+    const impulseDirY = steerMag > 1e-6 ? steerY / steerMag : uy;
+    const dvX = impulseDirX * dv;
+    const dvY = impulseDirY * dv;
+    const finalVx = v0x + dvX;
+    const finalVy = v0y + dvY;
+    const finalSpeed = Math.hypot(finalVx, finalVy);
+    return {
+      finalVx,
+      finalVy,
+      finalSpeed,
+      finalAngle: finalSpeed > 1e-5 ? Math.atan2(finalVy, finalVx) : aimAngle,
+      impulseDirX,
+      impulseDirY,
+      dvX,
+      dvY,
+      fullyCompensated: false,
+    };
+  }
+
+  /**
    * Computes any live anticipated energy modifier for the HUD while charging a shove.
    */
   public static getAnticipatedModifier(character: Character): AnticipatedModifier | null {
@@ -220,6 +323,20 @@ export class GrappleCapability {
 
     const curKin = GrappleCapability.calculateShoveKinematics(character, target, chargeProgress);
     const maxKin = GrappleCapability.calculateShoveKinematics(character, target, 1.0);
+    const targetVx = target.velocity?.x ?? 0;
+    const targetVy = target.velocity?.y ?? 0;
+    const curComp = GrappleCapability.resolveCompensatedShoveVelocity(
+      targetVx,
+      targetVy,
+      shoveAngle,
+      curKin.shoveSpeed
+    );
+    const maxComp = GrappleCapability.resolveCompensatedShoveVelocity(
+      targetVx,
+      targetVy,
+      shoveAngle,
+      maxKin.shoveSpeed
+    );
 
     const fric = (arena.frictionCoeff || 10.4) * Math.max(0.25, target.dynamicGroundFrictionMod || 1.0);
     const isRoller = Boolean(target.rollModule && target.rollModule.enabled && !target.isCharacter);
@@ -240,12 +357,12 @@ export class GrappleCapability {
         startY,
         startZ,
         colliderRadius: targetRadius,
-        maxSpeed: Math.max(0.5, curKin.shoveSpeed),
+        maxSpeed: Math.max(0.5, curComp.finalSpeed),
         hasGravity: Boolean(target.hasGravity),
         hasVerticalVelocity: Boolean(target.hasVerticalVelocity),
         visualShape: target.visualShape,
       },
-      shoveAngle,
+      curComp.finalAngle,
       arena,
       {
         entities: arena.entities ? [...(arena.entities as GameObject[]), character] : [character],
@@ -254,7 +371,7 @@ export class GrappleCapability {
         verticalBounce: target.bounceModule?.enabled ? target.bounceModule.verticalBounce : false,
         groundDecel: decel,
         powerChargeProgress: chargeProgress,
-        maxPossibleSpeed: Math.max(0.5, maxKin.shoveSpeed),
+        maxPossibleSpeed: Math.max(0.5, maxComp.finalSpeed),
       }
     );
     (traj as any).isGroundShove = true;
@@ -298,8 +415,6 @@ export class GrappleCapability {
     if (!target) return false;
 
     const angle = aimAngle !== undefined ? aimAngle : (character.shoveAimAngle ?? character.facingAngle ?? 0);
-    const dirX = Math.cos(angle);
-    const dirY = Math.sin(angle);
 
     const { shoveSpeed, recoilSpeed, demandedMetabolicJoules } =
       GrappleCapability.calculateShoveKinematics(character, target, chargeProgress);
@@ -372,18 +487,24 @@ export class GrappleCapability {
       }
     }
 
-    // Accelerate target forward
-    target.velocity.x += dirX * effShoveSpeed;
-    target.velocity.y += dirY * effShoveSpeed;
+    // Compensate for target's current velocity so the shove steers along the aimed direction
+    const comp = GrappleCapability.resolveCompensatedShoveVelocity(
+      target.velocity.x,
+      target.velocity.y,
+      angle,
+      effShoveSpeed
+    );
+    target.velocity.x = comp.finalVx;
+    target.velocity.y = comp.finalVy;
     target.lastThrower = character;
     target.originalThrower = character;
     recordHostileImpulse(target, getCanonicalEntityId(character));
     target.wakeUp();
     target.applyKnockbackWindow(800);
 
-    // Symmetrical recoil on character
-    character.velocity.x -= dirX * effRecoilSpeed;
-    character.velocity.y -= dirY * effRecoilSpeed;
+    // Symmetrical recoil on character strictly opposite the actual impulse applied
+    character.velocity.x -= comp.impulseDirX * effRecoilSpeed;
+    character.velocity.y -= comp.impulseDirY * effRecoilSpeed;
 
     return true;
   }
