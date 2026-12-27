@@ -1968,6 +1968,30 @@ export class ModularBlockEvaluator {
       (!autoBarfSlotPreEval.gateButtons?.length ||
         autoBarfSlotPreEval.gateButtons.every((g) => !g || isAutoBarfCodeDownPre(g)))
     );
+    const isBlockSlotHeldPre = (slot?: BlockInputSlot | null): boolean => Boolean(
+      slot?.code &&
+      isSlotStageSatisfied(slot) &&
+      !isSlotStageLocked(slot) &&
+      isAutoBarfCodeDownPre(slot.code) &&
+      (!slot.gateButtons?.length ||
+        slot.gateButtons.every((g) => !g || isAutoBarfCodeDownPre(g)))
+    );
+    const itemDropSlotPre = itemBlockForTk?.drop;
+    const isItemDropSlotHeldPre = isBlockSlotHeldPre(itemDropSlotPre);
+    const vomitDepositSlotPre = vomitBlock?.depositTrigger?.code
+      ? vomitBlock.depositTrigger
+      : (vomitBlock?.aimTrigger?.code ? vomitBlock.aimTrigger : vomitBlock?.chargeTrigger);
+    const isVomitAutoDropComboPre = Boolean(
+      vomitBlock?.enabled &&
+      (vomitBlock.mode || "depositInMouth") === "depositInMouth" &&
+      vomitBlock.autoDropAtFullSizeOnDropHold &&
+      isItemDropSlotHeldPre &&
+      !isAutoBarfPreEval &&
+      !isLaserAiming &&
+      !isLaserFiring &&
+      VomitCapability.canDepositIntoMouth(char) &&
+      isBlockSlotHeldPre(vomitDepositSlotPre)
+    );
     const isHoldingGunForAimPreEval = Boolean(
       char.heldObject?.gunModule &&
       char.heldObject.gunModule.enabled &&
@@ -4604,6 +4628,71 @@ export class ModularBlockEvaluator {
                 isButtonCodePhysicallyDown(depSlot.code))
             );
             if (isDepHeld && depSlot) {
+              if (b.autoDropAtFullSizeOnDropHold && isItemDropSlotHeldPre) {
+                const heldBarfObj = char.heldObject && VomitCapability.isVomitBall(char, char.heldObject)
+                  ? char.heldObject
+                  : null;
+                const grappledBarfObj = !heldBarfObj && char.grappledTarget && VomitCapability.isVomitBall(char, char.grappledTarget)
+                  ? char.grappledTarget
+                  : null;
+                const activeBarfObj = heldBarfObj || grappledBarfObj;
+                const lastAutoDropMs = Number((char as any)._lastVomitAutoDropMs ?? 0);
+                const autoDropReady = (now - lastAutoDropMs) >= 80;
+
+                if (activeBarfObj?.consumableModule) {
+                  const maxCap = char.vomitModule ? char.vomitModule.getMaxBallEnergy(char.properties) : 8000;
+                  const curBallEnergy = activeBarfObj.consumableModule.getRemainingEnergy(activeBarfObj.properties);
+                  if (curBallEnergy >= maxCap - 0.5 && autoDropReady) {
+                    isVomitDepositing = false;
+                    vomitDepositTargetCapEnergy = null;
+                    if (heldBarfObj) {
+                      isDrop = true;
+                    } else if (grappledBarfObj) {
+                      releasedGrappleTargetId = getNetEntityId(grappledBarfObj);
+                      GrappleCapability.releaseGrapple(char);
+                    }
+                    (char as any)._pickupPressCode = null;
+                    (char as any)._throwRequiresFreshPress = false;
+                    (char as any)._fireRequiresFreshPress = false;
+                    (char as any)._isConsumeToggledOn = false;
+                    (char as any)._toggledConsumeItemId = null;
+                    isUsingItem = false;
+                    char.isUsingItem = false;
+                    (char as any)._lastVomitAutoDropMs = now;
+                    if (itemDropSlotPre?.code) {
+                      (char as any)._suppressDropUntilReleaseCode = itemDropSlotPre.code;
+                    }
+                    claimSlot(depSlot, b.id, "vomit.deposit", false);
+                    break;
+                  }
+                  if (itemDropSlotPre?.code) {
+                    (char as any)._suppressDropUntilReleaseCode = itemDropSlotPre.code;
+                  }
+                  isVomitDepositing = true;
+                  vomitDepositRateWatts = typeof b.sizeChargeRate === "number" && b.sizeChargeRate > 0 ? b.sizeChargeRate : 3500;
+                  vomitDepositTargetCapEnergy = null;
+                  isUsingItem = false;
+                  char.isUsingItem = false;
+                  (char as any)._isConsumeToggledOn = false;
+                  (char as any)._toggledConsumeItemId = null;
+                  claimSlot(depSlot, b.id, "vomit.deposit", false);
+                  break;
+                }
+
+                // Empty-handed: wait briefly after auto-drop before forming the next barf ball
+                if (autoDropReady) {
+                  isVomitDepositing = true;
+                  vomitDepositRateWatts = typeof b.sizeChargeRate === "number" && b.sizeChargeRate > 0 ? b.sizeChargeRate : 3500;
+                  vomitDepositTargetCapEnergy = null;
+                }
+                isUsingItem = false;
+                char.isUsingItem = false;
+                (char as any)._isConsumeToggledOn = false;
+                (char as any)._toggledConsumeItemId = null;
+                claimSlot(depSlot, b.id, "vomit.deposit", false);
+                break;
+              }
+
               isVomitDepositing = true;
               vomitDepositRateWatts = typeof b.sizeChargeRate === "number" && b.sizeChargeRate > 0 ? b.sizeChargeRate : 3500;
               vomitDepositTargetCapEnergy = null;
@@ -6284,13 +6373,22 @@ export class ModularBlockEvaluator {
           );
 
           let shouldTriggerDropNow = false;
+          const isDropSuppressedByVomitAutoDrop = Boolean(
+            isVomitAutoDropComboPre &&
+            VomitCapability.isVomitBall(char, char.heldObject || char.grappledTarget)
+          );
+          if (isDropSuppressedByVomitAutoDrop && dropCode) {
+            (char as any)._suppressDropUntilReleaseCode = dropCode;
+            (char as any)._pendingReleaseDropCode = null;
+          }
           if (execCtx.isHoldingItem || char.grappledTarget || char.telekineticTarget) {
             const isDropSuppressedByCancel = Boolean(
-              dropCode && (
+              isDropSuppressedByVomitAutoDrop ||
+              (dropCode && (
                 (char as any)._suppressDropUntilReleaseCode === dropCode ||
                 (char as any)._suppressThrowCancelKeyUntilReleaseCode === dropCode ||
                 (wasThrowCanceledThisFrame && dropCode === activeDropThrowBlock?.throwOverrideTrigger?.code)
-              )
+              ))
             );
             if (shouldDeferDropToRelease && dropCode) {
               const isDropPhysDown = isButtonCodePhysicallyDown(dropCode);

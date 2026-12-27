@@ -23126,7 +23126,8 @@
                 "stageLabel": "Auto Barf",
                 "stageIndex": 4,
                 "stageInScrollWheel": false
-              }
+              },
+              "autoDropAtFullSizeOnDropHold": true
             },
             {
               "type": "slam",
@@ -23655,7 +23656,8 @@
                   "GamepadLT"
                 ],
                 "requireCleanPress": false
-              }
+              },
+              "autoDropAtFullSizeOnDropHold": true
             },
             {
               "type": "slam",

@@ -3202,6 +3202,13 @@ export class ControlsInspector {
                 <span style="font-size: 0.68rem; font-weight: 600; color: #a3e635;">Energy Deposit Rate (J/s):</span>
                 <input type="number" class="block-vomit-size-rate" data-block-id="${b.id}" min="100" max="50000" step="250" value="${Math.round(b.sizeChargeRate ?? 3500)}" style="width: 80px; font-size: 0.72rem; padding: 2px 6px; background: #0f172a; color: #fff; border: 1px solid rgba(132, 204, 22, 0.45); border-radius: 3px;" />
               </div>
+              <label style="display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(132, 204, 22, 0.2); border-radius: 5px; cursor: pointer;">
+                <input type="checkbox" class="block-vomit-auto-drop-full" data-block-id="${b.id}" ${b.autoDropAtFullSizeOnDropHold ? "checked" : ""} style="margin-top: 2px; cursor: pointer; accent-color: #84cc16;" />
+                <span style="display: flex; flex-direction: column; gap: 2px;">
+                  <span style="font-size: 0.68rem; font-weight: 600; color: #a3e635;">Auto-Drop When Full Size (Hold Drop + Throw Up)</span>
+                  <span style="font-size: 0.62rem; color: #64748b;">When holding the Drop button configured in Item Interaction together with Throw Up, waits until the barf ball reaches full size and automatically drops it.</span>
+                </span>
+              </label>
             </div>
           `;
         } else if (b.mode === "chargeAndRelease") {
@@ -7169,6 +7176,19 @@ export class ControlsInspector {
             const val = parseFloat((e.target as HTMLInputElement).value);
             block.sizeChargeRate = isNaN(val) ? 4500 : Math.max(100, Math.min(50000, val));
             ControlsInspector.syncLiveWorkingSchema();
+          }
+        });
+      });
+
+      // Vomit auto-drop when full size while holding Item Interaction's Drop + Throw Up
+      root.querySelectorAll(".block-vomit-auto-drop-full").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as VomitControlBlock | undefined;
+          if (block) {
+            block.autoDropAtFullSizeOnDropHold = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
           }
         });
       });

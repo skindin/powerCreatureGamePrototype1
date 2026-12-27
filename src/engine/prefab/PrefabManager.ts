@@ -914,6 +914,7 @@ export class PrefabManager {
           stageLabel: "Auto Barf",
           stageInScrollWheel: false,
         },
+        autoDropAtFullSizeOnDropHold: true,
         chargeTrigger: {
           code: "MouseLeft",
           requireCleanPress: true,
@@ -976,6 +977,7 @@ export class PrefabManager {
         name: "Throw Up / Vomit",
         enabled: true,
         mode: "holdAndRelease",
+        autoDropAtFullSizeOnDropHold: true,
         chargeTrigger: { code: "GamepadRT", gateButtons: ["GamepadLT"], requireCleanPress: true },
         aimTrigger: { code: "GamepadLT", requireCleanPress: false },
         fireTrigger: { code: "GamepadRT", requireCleanPress: true },

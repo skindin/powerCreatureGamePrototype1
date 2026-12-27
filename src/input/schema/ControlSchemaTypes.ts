@@ -501,6 +501,8 @@ export interface VomitControlBlock extends ControlBlockBase {
   depositTrigger?: BlockInputSlot;
   /** Button held to rapidly create barf balls up to the remembered size and throw them continuously using the active throwing aim mode */
   autoBarfTrigger?: BlockInputSlot;
+  /** When true, holding Item Interaction's Drop button together with Throw Up suppresses premature drop and automatically drops the barf ball once it reaches full size */
+  autoDropAtFullSizeOnDropHold?: boolean;
   /**
    * Arc / launch preference:
    * - "lowestEnergy": gentle optimal lob to 2D target coordinate
