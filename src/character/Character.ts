@@ -1481,6 +1481,7 @@ export class Character extends GameObject {
     (this as any)._consumePressPromotedToHold = false;
     (this as any)._consumeHoldSessionActive = false;
     (this as any)._consumePressTriggeredGrab = false;
+    (this as any)._consumePressHasEatenOrGrabbed = false;
     (this as any)._consumePendingGrabSentAt = 0;
   }
 

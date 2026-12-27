@@ -6209,6 +6209,7 @@ export class ModularBlockEvaluator {
             (char as any)._consumePressPromotedToHold = false;
             (char as any)._consumeHoldSessionActive = false;
             (char as any)._consumePressTriggeredGrab = false;
+            (char as any)._consumePressHasEatenOrGrabbed = false;
             (char as any)._pendingConsumeAfterGrab = false;
             (char as any)._pendingConsumeTargetId = null;
             (char as any)._consumePendingGrabSentAt = 0;
@@ -6311,6 +6312,7 @@ export class ModularBlockEvaluator {
               (char as any)._consumePressStartedWhileEating = alreadyEating;
               (char as any)._consumePressPromotedToHold = false;
               (char as any)._consumePressTriggeredGrab = false;
+              (char as any)._consumePressHasEatenOrGrabbed = false;
 
               if (alreadyEating) {
                 if (!holdContinueEnabled) {
@@ -6319,6 +6321,8 @@ export class ModularBlockEvaluator {
                   (char as any)._toggledConsumeItemId = null;
                   (char as any)._consumePressDownTime = null;
                   (char as any)._consumePressStartedWhileEating = false;
+                } else {
+                  (char as any)._consumePressHasEatenOrGrabbed = true;
                 }
                 // Hybrid Tap-Toggle + Hold Mode: starting a hold NEVER stops eating.
                 // Releasing before holdThresholdMs toggles OFF; holding >= holdThresholdMs continues eating and stops on release.
@@ -6329,38 +6333,64 @@ export class ModularBlockEvaluator {
                 // Holding an edible item and not eating yet: start eating immediately
                 (char as any)._isConsumeToggledOn = true;
                 (char as any)._toggledConsumeItemId = currentHeldItemId;
+                (char as any)._consumePressHasEatenOrGrabbed = true;
                 if (consumeCode) {
                   tokens.consume(consumeCode, b.id, "consume.toggle");
                 }
               } else {
                 // Empty-handed or holding non-food: attempt immediate grab & eat if enabled
-                triggerEatGrab(false);
+                if (triggerEatGrab(false)) {
+                  (char as any)._consumePressHasEatenOrGrabbed = true;
+                }
               }
             }
 
             // 2. While Button Held Down
-            if (isConsumeActive && typeof (char as any)._consumePressDownTime === "number") {
-              const heldDuration = now - ((char as any)._consumePressDownTime as number);
-              if (holdContinueEnabled && heldDuration >= holdThresholdMs) {
-                (char as any)._consumePressPromotedToHold = true;
-                (char as any)._consumeHoldSessionActive = true;
-                if (canConsumeHeld && currentHeldItemId && !(char as any)._isConsumeToggledOn && !isDrop && !isSwap && !isThrow) {
+            if (isConsumeActive && !isConsumeTokenBlockedByOther && typeof (char as any)._consumePressDownTime === "number") {
+              if (!(char as any)._consumePressHasEatenOrGrabbed) {
+                // Held Eat before food was in range: restart tap-vs-hold timer the moment food is picked up/acquired
+                // so a quick release right after auto-pickup toggles eating ON instead of immediately stopping.
+                if (canConsumeHeld && currentHeldItemId && !isDrop && !isSwap && !isThrow) {
+                  (char as any)._consumePressDownTime = now;
+                  (char as any)._consumePressStartedWhileEating = false;
+                  (char as any)._consumePressPromotedToHold = false;
+                  (char as any)._consumeHoldSessionActive = false;
+                  (char as any)._consumePressHasEatenOrGrabbed = true;
                   (char as any)._isConsumeToggledOn = true;
                   (char as any)._toggledConsumeItemId = currentHeldItemId;
+                  if (consumeCode) {
+                    tokens.consume(consumeCode, b.id, "consume.toggle");
+                  }
+                } else if (triggerEatGrab(false)) {
+                  (char as any)._consumePressDownTime = now;
+                  (char as any)._consumePressStartedWhileEating = false;
+                  (char as any)._consumePressPromotedToHold = false;
+                  (char as any)._consumeHoldSessionActive = false;
+                  (char as any)._consumePressHasEatenOrGrabbed = true;
                 }
-                if (consumeCode) {
-                  tokens.consume(consumeCode, b.id, "consume.hold");
+              } else {
+                const heldDuration = now - ((char as any)._consumePressDownTime as number);
+                if (holdContinueEnabled && heldDuration >= holdThresholdMs) {
+                  (char as any)._consumePressPromotedToHold = true;
+                  (char as any)._consumeHoldSessionActive = true;
+                  if (canConsumeHeld && currentHeldItemId && !(char as any)._isConsumeToggledOn && !isDrop && !isSwap && !isThrow) {
+                    (char as any)._isConsumeToggledOn = true;
+                    (char as any)._toggledConsumeItemId = currentHeldItemId;
+                  }
+                  if (consumeCode) {
+                    tokens.consume(consumeCode, b.id, "consume.hold");
+                  }
                 }
-              }
 
-              // Seamless chain pickup of the next selected food ONLY while actively holding to eat
-              if (
-                holdContinueEnabled &&
-                allowChainPickupOnHold &&
-                (char as any)._consumeHoldSessionActive &&
-                (isHandEmptyForEatGrab || canSwapNonFoodForEatGrab)
-              ) {
-                triggerEatGrab(true);
+                // Seamless chain pickup of the next selected food ONLY while actively holding to eat
+                if (
+                  holdContinueEnabled &&
+                  allowChainPickupOnHold &&
+                  (char as any)._consumeHoldSessionActive &&
+                  (isHandEmptyForEatGrab || canSwapNonFoodForEatGrab)
+                ) {
+                  triggerEatGrab(true);
+                }
               }
             }
 
@@ -6389,6 +6419,7 @@ export class ModularBlockEvaluator {
               (char as any)._consumePressPromotedToHold = false;
               (char as any)._consumeHoldSessionActive = false;
               (char as any)._consumePressTriggeredGrab = false;
+              (char as any)._consumePressHasEatenOrGrabbed = false;
             }
 
             // 4. Emit isUsingItem while eating is active for the current held item
@@ -6459,6 +6490,7 @@ export class ModularBlockEvaluator {
               (char as any)._consumePressPromotedToHold = false;
               (char as any)._consumeHoldSessionActive = false;
               (char as any)._consumePressTriggeredGrab = false;
+              (char as any)._consumePressHasEatenOrGrabbed = false;
             }
           }
 
