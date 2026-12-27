@@ -16372,6 +16372,8 @@ class Character extends GameObject {
     this._consumeHoldSessionActive = false;
     this._consumePressTriggeredGrab = false;
     this._consumePressStartedWithFoodInHand = false;
+    this._consumePressInitialItemId = null;
+    this._consumePressHadPreviousItem = false;
     this._consumePendingGrabSentAt = 0;
   }
   /**

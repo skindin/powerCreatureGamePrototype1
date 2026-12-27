@@ -6542,6 +6542,8 @@ export class ModularBlockEvaluator {
             (char as any)._consumeHoldSessionActive = false;
             (char as any)._consumePressTriggeredGrab = false;
             (char as any)._consumePressStartedWithFoodInHand = false;
+            (char as any)._consumePressInitialItemId = null;
+            (char as any)._consumePressHadPreviousItem = false;
             (char as any)._pendingConsumeAfterGrab = false;
             (char as any)._pendingConsumeTargetId = null;
             (char as any)._consumePendingGrabSentAt = 0;
@@ -6602,7 +6604,11 @@ export class ModularBlockEvaluator {
 
           const triggerEatGrab = (isHoldChain: boolean): boolean => {
             if (!grabTargetObjectId || !isTargetEdibleForChar || !targetInReach) return false;
-            const canEmptyGrab = isHandEmptyForEatGrab && (isHoldChain ? allowChainPickupOnHold : allowPickupWhenEmpty);
+            const canEmptyGrab =
+              isHandEmptyForEatGrab &&
+              (isHoldChain
+                ? (allowChainPickupOnHold || (!holdContinueEnabled && allowPickupWhenEmpty))
+                : allowPickupWhenEmpty);
             const canSwapGrab = canSwapNonFoodForEatGrab;
             if (!canEmptyGrab && !canSwapGrab) return false;
 
@@ -6623,6 +6629,13 @@ export class ModularBlockEvaluator {
             } else {
               isGrabHeld = true;
             }
+            // Clear original-food hold/cancel flags so releasing Eat never cancels eating
+            // the newly auto-picked-up food item (regardless of previous eating state or hold duration).
+            (char as any)._consumePressInitialItemId = null;
+            (char as any)._consumePressStartedWithFoodInHand = false;
+            (char as any)._consumePressStartedWhileEating = false;
+            (char as any)._consumePressPromotedToHold = false;
+            (char as any)._consumeHoldSessionActive = false;
             (char as any)._pendingConsumeAfterGrab = true;
             (char as any)._pendingConsumeTargetId = targetNetId;
             (char as any)._consumePendingGrabSentAt = now;
@@ -6640,11 +6653,14 @@ export class ModularBlockEvaluator {
             // 1. Leading edge (Button Pressed Down)
             if (isConsumeJustPressed) {
               const alreadyEating = Boolean((char as any)._isConsumeToggledOn && canConsumeHeld && currentHeldItemId);
+              const initialFoodId = canConsumeHeld && currentHeldItemId ? currentHeldItemId : null;
               (char as any)._consumePressDownTime = now;
               (char as any)._consumePressStartedWhileEating = alreadyEating;
               (char as any)._consumePressPromotedToHold = false;
               (char as any)._consumePressTriggeredGrab = false;
-              (char as any)._consumePressStartedWithFoodInHand = Boolean(canConsumeHeld && currentHeldItemId);
+              (char as any)._consumePressInitialItemId = initialFoodId;
+              (char as any)._consumePressStartedWithFoodInHand = Boolean(initialFoodId);
+              (char as any)._consumePressHadPreviousItem = false;
 
               if (alreadyEating) {
                 if (!holdContinueEnabled) {
@@ -6653,6 +6669,9 @@ export class ModularBlockEvaluator {
                   (char as any)._toggledConsumeItemId = null;
                   (char as any)._consumePressDownTime = null;
                   (char as any)._consumePressStartedWhileEating = false;
+                  (char as any)._consumePressInitialItemId = null;
+                  (char as any)._consumePressStartedWithFoodInHand = false;
+                  (char as any)._consumePressHadPreviousItem = false;
                 }
                 // Hybrid Tap-Toggle + Hold Mode: starting a hold NEVER stops eating.
                 // Releasing before holdThresholdMs toggles OFF; holding >= holdThresholdMs continues eating and stops on release.
@@ -6674,9 +6693,27 @@ export class ModularBlockEvaluator {
 
             // 2. While Button Held Down
             if (isConsumeActive && !isConsumeTokenBlockedByOther && typeof (char as any)._consumePressDownTime === "number") {
+              if ((char as any)._consumePressStartedWithFoodInHand) {
+                const initialId = (char as any)._consumePressInitialItemId as string | null;
+                const initialItemStillHeld = Boolean(initialId && currentHeldItemId === initialId && canConsumeHeld);
+                if (!initialItemStillHeld) {
+                  // The original food finished (or left hand) during this hold:
+                  // seamlessly transition into auto-pickup mode so picking up & eating the next food
+                  // will NEVER be canceled when the Eat button is released (regardless of whether the
+                  // previous food was being hold-eaten or toggle-eaten, or how long Eat was held).
+                  (char as any)._consumePressInitialItemId = null;
+                  (char as any)._consumePressStartedWithFoodInHand = false;
+                  (char as any)._consumePressStartedWhileEating = false;
+                  (char as any)._consumePressPromotedToHold = false;
+                  (char as any)._consumeHoldSessionActive = false;
+                  (char as any)._consumePressHadPreviousItem = true;
+                }
+              }
+
               if (!(char as any)._consumePressStartedWithFoodInHand) {
-                // Press started without food in hand (auto-pickup flow): never promote to hold-to-stop-on-release.
-                // Once food is picked up, keep auto-eat ON even if Eat is held past holdThresholdMs and later released.
+                // Press started without food in hand (or previous food finished during this hold):
+                // never promote to hold-to-stop-on-release. Once food is picked up, keep auto-eat ON
+                // even if Eat is held past holdThresholdMs and later released.
                 if (canConsumeHeld && currentHeldItemId && !isDrop && !isSwap && !isThrow) {
                   if (!(char as any)._isConsumeToggledOn) {
                     (char as any)._isConsumeToggledOn = true;
@@ -6686,7 +6723,7 @@ export class ModularBlockEvaluator {
                     }
                   }
                 } else {
-                  triggerEatGrab(Boolean((char as any)._consumePressTriggeredGrab));
+                  triggerEatGrab(Boolean((char as any)._consumePressTriggeredGrab || (char as any)._consumePressHadPreviousItem));
                 }
               } else {
                 const heldDuration = now - ((char as any)._consumePressDownTime as number);
@@ -6740,31 +6777,54 @@ export class ModularBlockEvaluator {
               (char as any)._consumeHoldSessionActive = false;
               (char as any)._consumePressTriggeredGrab = false;
               (char as any)._consumePressStartedWithFoodInHand = false;
+              (char as any)._consumePressInitialItemId = null;
+              (char as any)._consumePressHadPreviousItem = false;
             }
 
             // 4. Emit isUsingItem while eating is active for the current held item
             if ((char as any)._isConsumeToggledOn) {
               if (currentHeldItemId && currentHeldItemId === (char as any)._toggledConsumeItemId && canConsumeHeld && !isDrop && !isSwap && !isThrow) {
-                const isHoldingEatNow = Boolean(
-                  isConsumeActive && holdContinueEnabled && (char as any)._consumeHoldSessionActive
-                );
+                const isHoldingEatNow = Boolean(isConsumeActive && !isConsumeTokenBlockedByOther);
                 let isFullForToggle = false;
                 if (toggleStopWhenFull && !isHoldingEatNow) {
-                  const pool = char.energyPool;
-                  if (pool && pool.enabled && !pool.infiniteEnergy) {
-                    const curE = pool.getCurrentEnergy(char.properties);
-                    const maxE = pool.getMaxEnergy(char.properties);
-                    if (curE >= maxE - 0.5) {
-                      const healRate = activeConsumableTarget?.consumableModule?.getHealRate(activeConsumableTarget.properties) ?? 0;
-                      const hm = char.healthModule;
-                      const needsHeal = Boolean(
-                        healRate > 0 &&
-                        hm &&
-                        hm.enabled &&
-                        hm.currentHpProp.get(char.properties) < hm.maxHpProp.get(char.properties) - 0.1
-                      );
-                      isFullForToggle = !needsHeal;
+                  const cm = activeConsumableTarget?.consumableModule;
+                  const activeEffects = cm ? cm.getEnabledEffects() : [];
+                  if (cm && activeEffects.length > 0) {
+                    const pool = char.energyPool;
+                    const hm = char.healthModule;
+                    let needsAnyEffect = false;
+                    for (const ef of activeEffects) {
+                      if (!cm.unlimited && ef.getRemainingAmount(activeConsumableTarget.properties, false) <= 0.001) {
+                        continue;
+                      }
+                      if (ef.type === "energy") {
+                        if (
+                          !pool ||
+                          !pool.enabled ||
+                          pool.infiniteEnergy ||
+                          pool.getCurrentEnergy(char.properties) < pool.getMaxEnergy(char.properties) - 0.5
+                        ) {
+                          needsAnyEffect = true;
+                        }
+                      } else if (ef.type === "health") {
+                        if (
+                          hm &&
+                          hm.enabled &&
+                          hm.currentHpProp.get(char.properties) < hm.maxHpProp.get(char.properties) - 0.1
+                        ) {
+                          needsAnyEffect = true;
+                        }
+                      } else if (ef.type === "stamina") {
+                        if (
+                          pool &&
+                          pool.enabled &&
+                          pool.getCurrentStamina(char.properties) < pool.getMaxStamina(char.properties) - 0.5
+                        ) {
+                          needsAnyEffect = true;
+                        }
+                      }
                     }
+                    isFullForToggle = !needsAnyEffect;
                   }
                 }
                 if (!isFullForToggle) {
@@ -6811,6 +6871,8 @@ export class ModularBlockEvaluator {
               (char as any)._consumeHoldSessionActive = false;
               (char as any)._consumePressTriggeredGrab = false;
               (char as any)._consumePressStartedWithFoodInHand = false;
+              (char as any)._consumePressInitialItemId = null;
+              (char as any)._consumePressHadPreviousItem = false;
             }
           }
 

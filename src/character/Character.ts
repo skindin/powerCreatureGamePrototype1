@@ -1488,6 +1488,8 @@ export class Character extends GameObject {
     (this as any)._consumeHoldSessionActive = false;
     (this as any)._consumePressTriggeredGrab = false;
     (this as any)._consumePressStartedWithFoodInHand = false;
+    (this as any)._consumePressInitialItemId = null;
+    (this as any)._consumePressHadPreviousItem = false;
     (this as any)._consumePendingGrabSentAt = 0;
   }
 
