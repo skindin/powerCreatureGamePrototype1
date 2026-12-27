@@ -624,6 +624,7 @@ export function buildDynamicControlLegend(
             ? b.depositTrigger
             : (isSlotSet(b.aimTrigger) ? b.aimTrigger : b.chargeTrigger);
           pushSlot(b, "depositTrigger", depSlot, "Throw Up");
+          pushSlot(b, "autoBarfTrigger", b.autoBarfTrigger, "Auto Barf");
         } else if (mode === "chargeAndRelease" || mode === "holdAndRelease") {
           pushSlot(b, "chargeTrigger", b.chargeTrigger, "Throw Up");
         } else if (mode === "triggerPullForce") {
@@ -800,6 +801,7 @@ export function buildStageScrollPreviews(
     if (it.varKey === "fireWeapon" || /\bshoot\b/i.test(it.action)) return "🔫";
     if (it.varKey === "consume" || it.varKey === "pickupAndConsume" || /\beat\b/i.test(it.action)) return "🍎";
     if (it.blockType === "laser") return "☢️";
+    if (it.varKey === "autoBarfTrigger") return "🤮⚾";
     if (it.blockType === "vomit") return "🤮";
     if (it.blockType === "melee") return "🥊";
     if (it.blockType === "slam") return "💥";

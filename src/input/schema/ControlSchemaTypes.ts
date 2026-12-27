@@ -498,6 +498,8 @@ export interface VomitControlBlock extends ControlBlockBase {
   mode?: ThrowBlockMode | "depositInMouth"; // Defaults to "depositInMouth"
   /** Button held to form a throw-up ball in the character's mouth and continuously deposit energy & size into it */
   depositTrigger?: BlockInputSlot;
+  /** Button held to rapidly create barf balls up to the remembered size and throw them continuously using the active throwing aim mode */
+  autoBarfTrigger?: BlockInputSlot;
   /**
    * Arc / launch preference:
    * - "lowestEnergy": gentle optimal lob to 2D target coordinate
@@ -872,14 +874,14 @@ export function collectActiveBlockSlots(block: ControlBlock): Array<{ slotName: 
         : ["throwStyleToggleTrigger", "chargeTrigger", "cancelTrigger", "throwOverrideTrigger"];
   const vomitMode = block.type === "vomit" ? (b.mode || "depositInMouth") : undefined;
   const vomitSlots = vomitMode === "depositInMouth"
-    ? ["depositTrigger"]
+    ? ["depositTrigger", "autoBarfTrigger"]
     : vomitMode === "aimAndFire"
-      ? ["aimTrigger", "fireTrigger", "cancelTrigger"]
+      ? ["aimTrigger", "fireTrigger", "cancelTrigger", "autoBarfTrigger"]
       : vomitMode === "aimWallClear"
-        ? ["aimTrigger", "cancelTrigger"]
+        ? ["aimTrigger", "cancelTrigger", "autoBarfTrigger"]
         : (vomitMode === "quickOptimal" || vomitMode === "quickWallClear")
-          ? ["quickTrigger", "cancelTrigger"]
-          : ["chargeTrigger", "cancelTrigger"];
+          ? ["quickTrigger", "cancelTrigger", "autoBarfTrigger"]
+          : ["chargeTrigger", "cancelTrigger", "autoBarfTrigger"];
   const isDriveMode = b.mode === "walkToMouse" || b.mode === "stickDirectionDriveButton";
   const hasSteerButton = b.cursorSteerMode === "whenHoldingButton" || b.cursorSteerMode === "toggleButton";
   const walkSlots = [

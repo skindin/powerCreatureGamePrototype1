@@ -334,6 +334,8 @@ export class Character extends GameObject {
   public isVomitRequested: boolean = false;
   public isVomitDepositing: boolean = false;
   public vomitDepositRateWatts: number = 3500;
+  public vomitDepositTargetCapEnergy: number | null = null;
+  public autoBarfTargetEnergy: number | null = null;
   public throwStyleMode: "precise" | "power" | null = null;
   public isPowerThrowCharging: boolean = false;
   public powerThrowChargeStartTime: number | null = null;
@@ -949,6 +951,8 @@ export class Character extends GameObject {
     this.isVomitAiming = false;
     this.isVomitRequested = false;
     this.isVomitDepositing = false;
+    this.vomitDepositTargetCapEnergy = null;
+    (this as any)._isAutoBarfActive = false;
     this.isPowerThrowCharging = false;
     this.powerThrowChargeStartTime = null;
     this.powerThrowChargeProgress = 0;
@@ -1271,12 +1275,14 @@ export class Character extends GameObject {
       this.activeTrajectory = null;
     }
     if (this.isVomitDepositing && this.vomitModule && this.vomitModule.enabled) {
-      VomitCapability.depositIntoMouth(this, dt, this.vomitDepositRateWatts, entities, arena);
+      VomitCapability.depositIntoMouth(this, dt, this.vomitDepositRateWatts, entities, arena, this.vomitDepositTargetCapEnergy);
     }
     if (this.isVomitRequested && this.vomitModule && this.vomitModule.enabled) {
       this.vomit(entities, arena);
       this.isVomitRequested = false;
     this.isVomitDepositing = false;
+    this.vomitDepositTargetCapEnergy = null;
+    (this as any)._isAutoBarfActive = false;
     this.isPowerThrowCharging = false;
     this.powerThrowChargeStartTime = null;
     this.powerThrowChargeProgress = 0;
@@ -1503,6 +1509,9 @@ export class Character extends GameObject {
     (this as any)._lockedLaserAimAngle = null;
     (this as any)._lockedThrowAimAngle = null;
     (this as any)._lockedGunAimAngle = null;
+    this.autoBarfTargetEnergy = null;
+    this.vomitDepositTargetCapEnergy = null;
+    (this as any)._isAutoBarfActive = false;
     this.rollStickDirection = null;
     this.showRollTrajectory = false;
     if (this.laserModule) {

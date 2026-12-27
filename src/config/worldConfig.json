@@ -23116,6 +23116,15 @@
               "cancelTrigger": {
                 "code": "MouseRight",
                 "requireCleanPress": true
+              },
+              "autoBarfTrigger": {
+                "code": "MouseLeft",
+                "requireCleanPress": false,
+                "inputMode": "staged",
+                "stageCode": "KeyX",
+                "stageMode": "switch",
+                "stageLabel": "Auto Barf",
+                "stageIndex": 4
               }
             },
             {
@@ -23638,7 +23647,14 @@
               "arcStrategy": "horizontalDirection",
               "aimInputModeOverride": "inherit",
               "cursorPresetId": "cursor_precision",
-              "rawVectorPresetId": "raw_clamped_close"
+              "rawVectorPresetId": "raw_clamped_close",
+              "autoBarfTrigger": {
+                "code": "GamepadRT",
+                "gateButtons": [
+                  "GamepadLT"
+                ],
+                "requireCleanPress": false
+              }
             },
             {
               "type": "slam",

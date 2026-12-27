@@ -218,7 +218,8 @@ export class VomitCapability {
     dt: number,
     rateWatts: number,
     objects?: GameObject[],
-    arena?: Arena
+    arena?: Arena,
+    targetCapEnergy?: number | null
   ): GameObject | null {
     if (!this.canDepositIntoMouth(char) || dt <= 0) return null;
     const mod = char.vomitModule;
@@ -234,6 +235,9 @@ export class VomitCapability {
     const minFloor = mod.getMinRemainingEnergyFloor(char.properties);
     const availableEnergy = pool.infiniteEnergy ? Infinity : Math.max(0, curEnergy - minFloor);
     const maxBallCap = mod.getMaxBallEnergy(char.properties);
+    const effectiveMaxCap = (typeof targetCapEnergy === "number" && Number.isFinite(targetCapEnergy) && targetCapEnergy > 0)
+      ? Math.min(maxBallCap, Math.max(80, targetCapEnergy))
+      : maxBallCap;
     const effectiveRate = Math.max(100, Number.isFinite(rateWatts) && rateWatts > 0 ? rateWatts : 3500);
     const stepJoules = effectiveRate * dt;
 
@@ -251,8 +255,8 @@ export class VomitCapability {
       }
 
       const initialEnergy = pool.infiniteEnergy
-        ? Math.min(maxBallCap, Math.max(80, stepJoules))
-        : Math.min(maxBallCap, availableEnergy, Math.max(80, stepJoules));
+        ? Math.min(effectiveMaxCap, Math.max(80, stepJoules))
+        : Math.min(effectiveMaxCap, availableEnergy, Math.max(80, stepJoules));
       if (initialEnergy <= 0.001) return null;
 
       if (!pool.infiniteEnergy) {
@@ -324,12 +328,15 @@ export class VomitCapability {
       char.heldObject = glob;
       (char as any)._heldAttachedAtMs = performance.now();
       char.hasDiedAwaitingNewPickup = false;
+      if (!(char as any)._isAutoBarfActive) {
+        char.autoBarfTargetEnergy = initialEnergy;
+      }
       char.onBarfBallCreated?.(glob, initialEnergy, effectiveRate);
 
       return glob;
     }
 
-    // Case 2: Already holding OR dragging (grappling) a throw-up ball -> deposit more energy & grow size/mass up to maxBallCap
+    // Case 2: Already holding OR dragging (grappling) a throw-up ball -> deposit more energy & grow size/mass up to effectiveMaxCap
     const glob = char.heldObject || char.grappledTarget;
     const cons = glob?.consumableModule;
     if (!glob || !cons) return glob ?? null;
@@ -337,7 +344,7 @@ export class VomitCapability {
     const curBallEnergy = Math.max(0, cons.getRemainingEnergy(glob.properties));
     const effectiveCap = Math.max(maxBallCap, curBallEnergy);
     cons.totalEnergyJoulesProp.set(effectiveCap, glob.properties);
-    const headroom = Math.max(0, maxBallCap - curBallEnergy);
+    const headroom = Math.max(0, effectiveMaxCap - curBallEnergy);
     if (headroom <= 0.001) {
       return glob;
     }
@@ -366,11 +373,14 @@ export class VomitCapability {
     pool.recordContinuousConsumption("vomit", depositJ / Math.max(dt, 1 / 120));
 
     const rawNewBallEnergy = curBallEnergy + depositJ;
-    const newBallEnergy = maxBallCap - rawNewBallEnergy <= 0.05 ? maxBallCap : rawNewBallEnergy;
+    const newBallEnergy = effectiveMaxCap - rawNewBallEnergy <= 0.05 ? effectiveMaxCap : rawNewBallEnergy;
     const effectiveTotalEnergy = Math.max(maxBallCap, newBallEnergy);
     cons.totalEnergyJoulesProp.set(effectiveTotalEnergy, glob.properties);
     cons.remainingEnergyJoulesProp.set(newBallEnergy, glob.properties);
     cons.isConsumed = false;
+    if (!(char as any)._isAutoBarfActive) {
+      char.autoBarfTargetEnergy = newBallEnergy;
+    }
 
     const { globRadius, globMass } = this.computeGlobPhysicalSize(char, newBallEnergy);
     const { globRadius: maxRadiusAtCap, globMass: maxMassAtCap } = this.computeGlobPhysicalSize(char, effectiveTotalEnergy);

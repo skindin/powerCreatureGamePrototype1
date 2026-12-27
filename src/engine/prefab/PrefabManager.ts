@@ -904,6 +904,15 @@ export class PrefabManager {
           stageMode: "switch",
           stageLabel: "Throw Up",
         },
+        autoBarfTrigger: {
+          code: "MouseLeft",
+          requireCleanPress: false,
+          inputMode: "staged",
+          stageIndex: 4,
+          stageCode: "KeyX",
+          stageMode: "switch",
+          stageLabel: "Auto Barf",
+        },
         chargeTrigger: {
           code: "MouseLeft",
           requireCleanPress: true,

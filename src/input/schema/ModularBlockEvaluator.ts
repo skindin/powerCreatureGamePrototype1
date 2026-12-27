@@ -464,6 +464,7 @@ export class ModularBlockEvaluator {
       (char as any)._lockedLaserAimAngle = null;
       (char as any)._lockedThrowAimAngle = null;
       (char as any)._lockedGunAimAngle = null;
+      (char as any)._isAutoBarfActive = false;
     };
 
     // Process Mouse Wheel stage cycling (automatically counts valid integer slots & loops)
@@ -736,6 +737,9 @@ export class ModularBlockEvaluator {
     let isVomitRequested = false;
     let isVomitDepositing = false;
     let vomitDepositRateWatts = 3500;
+    let vomitDepositTargetCapEnergy: number | null = null;
+    let isAutoBarfActive = false;
+    let autoBarfAimAngle: number | null = null;
     let isAimingTrajectory = false;
     const stickReleaseThrowAimState: { pos: { x: number; y: number } | null } = { pos: null };
     let isGunAimFiring = false;
@@ -1893,12 +1897,34 @@ export class ModularBlockEvaluator {
       isSlotActive(telepunchBlockForMode.trigger ?? (execCtx.gamepadStates ? { code: "GamepadB" } : { code: "KeyF" }), "down", false, telepunchBlockForMode.id, "check")
     );
     const isTkHoldingObjNow = Boolean(char.telekineticTarget && !char.heldObject && !char.grappledTarget);
+    const isAutoBarfCodeDownPre = (code?: string | null): boolean => {
+      if (!code) return false;
+      if (isButtonCodePhysicallyDown(code) || tokens.isDown(code)) return true;
+      if (code === "GamepadLT" || code === "GamepadRT") {
+        return getSlotAnalogValue({ code }) > 0.15;
+      }
+      return false;
+    };
+    const autoBarfSlotPreEval = vomitBlock?.autoBarfTrigger;
+    const isAutoBarfPreEval = Boolean(
+      vomitBlock?.enabled &&
+      autoBarfSlotPreEval?.code &&
+      isSlotStageSatisfied(autoBarfSlotPreEval) &&
+      !isSlotStageLocked(autoBarfSlotPreEval) &&
+      !isLaserAiming &&
+      !isLaserFiring &&
+      VomitCapability.canDepositIntoMouth(char) &&
+      isAutoBarfCodeDownPre(autoBarfSlotPreEval.code) &&
+      (!autoBarfSlotPreEval.gateButtons?.length ||
+        autoBarfSlotPreEval.gateButtons.every((g) => !g || isAutoBarfCodeDownPre(g)))
+    );
     const isHoldingGunForAimPreEval = Boolean(
       char.heldObject?.gunModule &&
       char.heldObject.gunModule.enabled &&
       !isGunThrowOverrideHeldPreEval
     );
     const isThrowOrShoveActivePreEval = Boolean(
+      isAutoBarfPreEval ||
       isThrowSlotAimingNow ||
       char.isChargingThrow ||
       char.isHoldingThrowRelease ||
@@ -4359,6 +4385,180 @@ export class ModularBlockEvaluator {
             isVomitAiming = false;
             isVomitRequested = false;
             clearVomitSizeCharge();
+
+            const autoBarfSlot = b.autoBarfTrigger;
+            const autoBarfGatesOk =
+              !autoBarfSlot?.gateButtons?.length ||
+              autoBarfSlot.gateButtons.every((g) => !g || isVomitCodeHeld(g) || isButtonCodePhysicallyDown(g));
+            const isAutoBarfHeld = Boolean(
+              autoBarfSlot?.code &&
+              isSlotStageSatisfied(autoBarfSlot) &&
+              !isSlotStageLocked(autoBarfSlot) &&
+              autoBarfGatesOk &&
+              !isLaserAiming &&
+              !isLaserFiring &&
+              VomitCapability.canDepositIntoMouth(char) &&
+              (isVomitCodeHeld(autoBarfSlot.code) || isButtonCodePhysicallyDown(autoBarfSlot.code))
+            );
+            const wasAutoBarfActive = Boolean((char as any)._isAutoBarfActive);
+
+            if (isAutoBarfHeld && autoBarfSlot) {
+              isAutoBarfActive = true;
+              (char as any)._isAutoBarfActive = true;
+              if (!char.throwStyleMode) {
+                char.throwStyleMode = throwBlockForPreEval?.defaultThrowStyle || "power";
+              }
+              char.isChargingThrow = false;
+              char.isHoldingThrowRelease = false;
+              char.isAimingWallClear = false;
+              char.isTriggerPullThrowing = false;
+              char.isPowerThrowCharging = false;
+              char.powerThrowChargeStartTime = null;
+              char.isThrowCancelZone = false;
+
+              const maxCap = char.vomitModule ? char.vomitModule.getMaxBallEnergy(char.properties) : 8000;
+              const heldBarfObj = char.heldObject && VomitCapability.isVomitBall(char, char.heldObject)
+                ? char.heldObject
+                : null;
+              const grappledBarfObj = !heldBarfObj && char.grappledTarget && VomitCapability.isVomitBall(char, char.grappledTarget)
+                ? char.grappledTarget
+                : null;
+              const activeBarfObj = heldBarfObj || grappledBarfObj;
+
+              if (!wasAutoBarfActive) {
+                if (activeBarfObj?.consumableModule) {
+                  const heldRem = activeBarfObj.consumableModule.getRemainingEnergy(activeBarfObj.properties);
+                  char.autoBarfTargetEnergy = Math.max(80, Math.min(maxCap, heldRem));
+                } else if (char.autoBarfTargetEnergy === null || !Number.isFinite(char.autoBarfTargetEnergy)) {
+                  const defaultE = char.vomitModule ? char.vomitModule.energyPerGlobProp.get(char.properties) : 1200;
+                  char.autoBarfTargetEnergy = Math.max(80, Math.min(maxCap, defaultE || 1200));
+                }
+              }
+
+              const targetEnergy = Math.max(80, Math.min(maxCap, char.autoBarfTargetEnergy ?? 1200));
+              const depositRate = typeof b.sizeChargeRate === "number" && b.sizeChargeRate > 0 ? b.sizeChargeRate : 3500;
+              const effAimForBarf = getEffectiveAimPos();
+              const originObjForBarf = activeBarfObj || char;
+
+              if (execCtx.gamepadStates && effectiveAimMode === "rawVector" && !isSteerCursorActive && !char.isSteeringCursor) {
+                const gpRs = (execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick");
+                const rsMag = gpRs ? Math.hypot(gpRs.x, gpRs.y) : 0;
+                const lockedAngle = getLockedThrowAimAngle();
+                if (rsMag > 0.12 && gpRs) {
+                  autoBarfAimAngle = Math.atan2(gpRs.y, gpRs.x);
+                  if (isRawThrowLockMode) {
+                    (char as any)._lockedThrowAimAngle = autoBarfAimAngle;
+                  }
+                } else if (rawAimProj.deflected) {
+                  autoBarfAimAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
+                  if (isRawThrowLockMode) {
+                    (char as any)._lockedThrowAimAngle = autoBarfAimAngle;
+                  }
+                } else if (lockedAngle !== null) {
+                  autoBarfAimAngle = lockedAngle;
+                } else {
+                  const gpLs = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick");
+                  const lsMag = gpLs ? Math.hypot(gpLs.x, gpLs.y) : 0;
+                  if (lsMag > 0.2 && gpLs) {
+                    autoBarfAimAngle = Math.atan2(gpLs.y, gpLs.x);
+                  } else {
+                    autoBarfAimAngle = char.facingAngle ?? 0;
+                  }
+                }
+              } else {
+                const adx = effAimForBarf.x - originObjForBarf.position.x;
+                const ady = effAimForBarf.y - originObjForBarf.position.y;
+                autoBarfAimAngle = Math.hypot(adx, ady) > 0.05
+                  ? Math.atan2(ady, adx)
+                  : (char.facingAngle ?? 0);
+              }
+              char.facingAngle = autoBarfAimAngle;
+              if (char.throwStyleMode === "power") {
+                char.powerThrowAimAngle = autoBarfAimAngle;
+                char.powerThrowChargeProgress = 1.0;
+              }
+
+              const pool = char.energyPool;
+              const minFloor = char.vomitModule?.getMinRemainingEnergyFloor(char.properties) ?? 0;
+              const availEnergy = !pool || !pool.enabled || pool.infiniteEnergy
+                ? Infinity
+                : Math.max(0, pool.getCurrentEnergy(char.properties) - minFloor);
+              const lastThrowMs = Number((char as any)._lastAutoBarfThrowMs ?? 0);
+              const cooldownReady = (now - lastThrowMs) >= 80;
+              const canAffordThrow =
+                !pool ||
+                !pool.enabled ||
+                (!pool.isExhausted &&
+                  (char.throwModule && !char.throwModule.consumesEnergy
+                    ? true
+                    : Math.min(
+                        pool.getCurrentStamina(char.properties),
+                        pool.infiniteEnergy ? Infinity : pool.getCurrentEnergy(char.properties)
+                      ) >= 5));
+
+              if (heldBarfObj) {
+                const curBallEnergy = heldBarfObj.consumableModule
+                  ? heldBarfObj.consumableModule.getRemainingEnergy(heldBarfObj.properties)
+                  : targetEnergy;
+                if (curBallEnergy < targetEnergy - 0.5 && availEnergy > 0.05) {
+                  isVomitDepositing = true;
+                  vomitDepositRateWatts = depositRate;
+                  vomitDepositTargetCapEnergy = targetEnergy;
+                  isAimingTrajectory = true;
+                } else if (cooldownReady && canAffordThrow) {
+                  isVomitDepositing = false;
+                  vomitDepositTargetCapEnergy = null;
+                  isAimingTrajectory = false;
+                  char.isThrowCancelZone = false;
+                  if (execCtx.arena) {
+                    ThrowCapability.updateTrajectoryPreview(
+                      char,
+                      true,
+                      effAimForBarf,
+                      true,
+                      false,
+                      execCtx.arena,
+                      execCtx.arena.entities
+                    );
+                  }
+                  isThrow = true;
+                  (char as any)._lastAutoBarfThrowMs = now;
+                } else {
+                  isAimingTrajectory = true;
+                }
+              } else if (grappledBarfObj) {
+                const curBallEnergy = grappledBarfObj.consumableModule
+                  ? grappledBarfObj.consumableModule.getRemainingEnergy(grappledBarfObj.properties)
+                  : targetEnergy;
+                if (curBallEnergy < targetEnergy - 0.5 && availEnergy > 0.05) {
+                  isVomitDepositing = true;
+                  vomitDepositRateWatts = depositRate;
+                  vomitDepositTargetCapEnergy = targetEnergy;
+                } else if (cooldownReady && canAffordThrow && autoBarfAimAngle !== null) {
+                  if (GrappleCapability.executeShove(char, autoBarfAimAngle, 1.0)) {
+                    (char as any)._lastThrowRecoilTime = performance.now();
+                    shoveExecuted = { targetId: grappledBarfObj.id, angle: autoBarfAimAngle, charge: 1.0 };
+                  }
+                  (char as any)._lastAutoBarfThrowMs = now;
+                }
+              } else if (cooldownReady && availEnergy > 0.05 && (!pool || !pool.enabled || !pool.isExhausted)) {
+                isVomitDepositing = true;
+                vomitDepositRateWatts = depositRate;
+                vomitDepositTargetCapEnergy = targetEnergy;
+              }
+
+              isUsingItem = false;
+              char.isUsingItem = false;
+              (char as any)._isConsumeToggledOn = false;
+              (char as any)._toggledConsumeItemId = null;
+              claimSlot(autoBarfSlot, b.id, "vomit.autoBarf", false);
+              break;
+            } else if (wasAutoBarfActive) {
+              (char as any)._isAutoBarfActive = false;
+              (char as any)._throwRequiresFreshPress = true;
+              char.powerThrowAimAngle = null;
+            }
+
             const depSlot = b.depositTrigger?.code
               ? b.depositTrigger
               : (b.aimTrigger?.code ? b.aimTrigger : b.chargeTrigger);
@@ -4378,6 +4578,7 @@ export class ModularBlockEvaluator {
             if (isDepHeld && depSlot) {
               isVomitDepositing = true;
               vomitDepositRateWatts = typeof b.sizeChargeRate === "number" && b.sizeChargeRate > 0 ? b.sizeChargeRate : 3500;
+              vomitDepositTargetCapEnergy = null;
               isUsingItem = false;
               char.isUsingItem = false;
               (char as any)._isConsumeToggledOn = false;
@@ -4934,6 +5135,9 @@ export class ModularBlockEvaluator {
 
         case "throw": {
           const b = block as ThrowControlBlock;
+          if (isAutoBarfActive || isAutoBarfPreEval) {
+            break;
+          }
           if (!char.throwStyleMode) {
             char.throwStyleMode = b.defaultThrowStyle || "precise";
           }
@@ -6950,6 +7154,7 @@ export class ModularBlockEvaluator {
     char.isVomitRequested = isVomitRequested;
     char.isVomitDepositing = isVomitDepositing;
     char.vomitDepositRateWatts = vomitDepositRateWatts;
+    char.vomitDepositTargetCapEnergy = vomitDepositTargetCapEnergy;
     if (isVomitDepositing) {
       isUsingItem = false;
       char.isUsingItem = false;
@@ -6997,6 +7202,7 @@ export class ModularBlockEvaluator {
     const telepunchInMovementDir = Boolean(activeTelepunchBlock?.punchInMovementDirection);
     const canFaceAimPost = Boolean(
       !execCtx.gamepadStates ||
+      isAutoBarfActive ||
       isLaserAiming ||
       isLaserFiring ||
       isVomitAiming ||
@@ -7092,6 +7298,7 @@ export class ModularBlockEvaluator {
     // In Cursor Mode (or Mouse/Keyboard): character faces towards cursor.
     // In Raw Direction Mode on Gamepad: character strictly maintains stick-directed facing angle.
     if (
+      isAutoBarfActive ||
       isLaserAiming ||
       isLaserFiring ||
       isVomitAiming ||
@@ -7101,7 +7308,9 @@ export class ModularBlockEvaluator {
       isGunAimFiring ||
       char.isChargingShove
     ) {
-      if (isGunAimFiring && !char.telekineticTarget) {
+      if (isAutoBarfActive && autoBarfAimAngle !== null) {
+        char.facingAngle = autoBarfAimAngle;
+      } else if (isGunAimFiring && !char.telekineticTarget) {
         if (gunAimFacingAngle !== null) {
           char.facingAngle = gunAimFacingAngle;
         } else {
@@ -7558,6 +7767,7 @@ export class ModularBlockEvaluator {
       isSlamHeld,
       isVomitDepositing,
       vomitDepositRateWatts,
+      vomitDepositTargetCapEnergy,
       aimX: preExitThrowAimPos ? preExitThrowAimPos.x : finalAimPos.x,
       aimY: preExitThrowAimPos ? preExitThrowAimPos.y : finalAimPos.y,
       isAiming,

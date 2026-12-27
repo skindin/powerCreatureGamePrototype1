@@ -1891,6 +1891,9 @@ export class PlayerManager {
         if (typeof (pkt as any).vomitDepositRateWatts === "number") {
           char.vomitDepositRateWatts = (pkt as any).vomitDepositRateWatts;
         }
+        if ((pkt as any).vomitDepositTargetCapEnergy !== undefined) {
+          char.vomitDepositTargetCapEnergy = (pkt as any).vomitDepositTargetCapEnergy;
+        }
         char.onBarfBallCreated = (glob, initialEnergy, rateWatts) => {
           const actPlayerId = entry?.id || char.playerId || playerId || "keyboard";
           ClientActionDispatcher.dispatchVomitDeposit(
