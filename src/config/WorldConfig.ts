@@ -8,7 +8,7 @@ import { GravityModule } from "../engine/GravityModule.js";
 import { RollModule } from "../engine/RollModule.js";
 import { RollMovementModule } from "../character/RollMovementModule.js";
 import { LocomotionStanceModule, type LocomotionMode } from "../character/LocomotionStanceModule.js";
-import { ConsumableModule } from "../engine/ConsumableModule.js";
+import { ConsumableModule, type SerializedConsumableEffect } from "../engine/ConsumableModule.js";
 import { ConsumeModule } from "../character/ConsumeModule.js";
 import { GunModule } from "../engine/GunModule.js";
 import { HealthModule } from "../character/HealthModule.js";
@@ -104,10 +104,12 @@ export interface SerializedGameObjectConfig {
   consumableModule?: {
     enabled: boolean;
     tag: string;
-    totalEnergyJoules: number;
-    remainingEnergyJoules: number;
-    consumeRateWatts: number;
-    healRate: number;
+    effects?: SerializedConsumableEffect[];
+    // Optional legacy fields for backwards-compatible loading
+    totalEnergyJoules?: number;
+    remainingEnergyJoules?: number;
+    consumeRateWatts?: number;
+    healRate?: number;
     minScaleFloor?: number;
     minRadiusFloor?: number;
     unlimited?: boolean;
@@ -2048,10 +2050,7 @@ export function serializeGameObject(obj: GameObject): SerializedGameObjectConfig
     result.consumableModule = {
       enabled: obj.consumableModule.enabled,
       tag: obj.consumableModule.tag,
-      totalEnergyJoules: obj.consumableModule.getTotalEnergy(obj.properties),
-      remainingEnergyJoules: obj.consumableModule.getRemainingEnergy(obj.properties),
-      consumeRateWatts: obj.consumableModule.getConsumeRate(obj.properties),
-      healRate: obj.consumableModule.getHealRate(obj.properties),
+      effects: obj.consumableModule.serializeEffects(obj.properties),
       minScaleFloor: obj.consumableModule.minScaleFloor,
       minRadiusFloor: obj.consumableModule.minRadiusFloor,
       unlimited: obj.consumableModule.unlimited,
@@ -2222,6 +2221,7 @@ export function deserializeGameObject(config: SerializedGameObjectConfig): GameO
     options.consumableModule = new ConsumableModule({
       enabled: config.consumableModule.enabled,
       tag: config.consumableModule.tag,
+      effects: config.consumableModule.effects,
       totalEnergyJoules: config.consumableModule.totalEnergyJoules,
       remainingEnergyJoules: config.consumableModule.remainingEnergyJoules,
       consumeRateWatts: config.consumableModule.consumeRateWatts,

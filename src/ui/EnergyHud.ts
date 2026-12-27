@@ -864,21 +864,29 @@ export class SinglePlayerHud {
     if (_char.isUsingItem && _char.canConsumeHeldObject() && activeConsumable) {
       const cMod = activeConsumable.consumableModule || activeConsumable.foodModule;
       if (cMod) {
+        const energyEffect = cMod.getEffect("energy");
+        const hasRemainingEnergy = Boolean(
+          energyEffect &&
+          energyEffect.enabled &&
+          (cMod.unlimited || energyEffect.getRemainingAmount(activeConsumable.properties) > 0.001)
+        );
         const speedMult = _char.consumeModule ? _char.consumeModule.getConsumptionSpeedMultiplier(_char.properties) : 1.0;
-        const consumeWatts = cMod.getConsumeRate(activeConsumable.properties) * speedMult;
-        allocations.push({
-          key: "consumable_nutrition",
-          id: "consumable_nutrition",
-          name: "🍎",
-          color: "#22c55e",
-          grantedWatts: consumeWatts,
-          allowPartialPower: false,
-          isPositive: true,
-          isBurst: false,
-          order: 999,
-          isAnticipated: false,
-        });
-        activeAbilityKeys.add("consumable_nutrition");
+        const consumeWatts = energyEffect ? energyEffect.getRate(activeConsumable.properties) * speedMult : 0;
+        if (hasRemainingEnergy && consumeWatts > 0.001) {
+          allocations.push({
+            key: "consumable_nutrition",
+            id: "consumable_nutrition",
+            name: "🍎",
+            color: "#22c55e",
+            grantedWatts: consumeWatts,
+            allowPartialPower: false,
+            isPositive: true,
+            isBurst: false,
+            order: 999,
+            isAnticipated: false,
+          });
+          activeAbilityKeys.add("consumable_nutrition");
+        }
       }
     }
 

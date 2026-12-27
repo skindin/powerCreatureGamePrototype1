@@ -483,8 +483,7 @@ export class EntityModuleLifecycle {
       case "food":
         e.consumableModule = new ConsumableModule({
           tag: "food",
-          totalEnergyJoules: 4000,
-          consumeRateWatts: 800,
+          effects: [],
         });
         e.consumableModule.initialColliderRadius = e.colliderRadius;
         break;
@@ -1062,12 +1061,14 @@ export class EntityModuleLifecycle {
       case "consumable":
       case "food":
         if (src.consumableModule) {
-          if (!dest.consumableModule) dest.consumableModule = new ConsumableModule();
+          if (!dest.consumableModule) dest.consumableModule = new ConsumableModule({ effects: [] });
           dest.consumableModule.enabled = src.consumableModule.enabled;
           dest.consumableModule.tag = src.consumableModule.tag;
-          dest.consumableModule.totalEnergyJoulesProp.set(src.consumableModule.totalEnergyJoulesProp.get(src.properties), dest.properties);
-          dest.consumableModule.consumeRateWattsProp.set(src.consumableModule.consumeRateWattsProp.get(src.properties), dest.properties);
-          dest.consumableModule.healRateProp.set(src.consumableModule.healRateProp.get(src.properties), dest.properties);
+          dest.consumableModule.applySerializedEffects(
+            src.consumableModule.serializeEffects(src.properties),
+            dest.properties,
+            false
+          );
           dest.consumableModule.minScaleFloor = src.consumableModule.minScaleFloor;
           dest.consumableModule.minRadiusFloor = src.consumableModule.minRadiusFloor;
           dest.consumableModule.unlimited = src.consumableModule.unlimited;

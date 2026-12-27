@@ -1,6 +1,7 @@
 import { prefabManager } from "../../engine/prefab/PrefabManager.js";
 import { Prefab } from "../../engine/prefab/Prefab.js";
 import { Character } from "../../character/Character.js";
+import { CONSUMABLE_EFFECT_CATALOG, getConsumableEffectMeta, type ConsumableEffectType } from "../../engine/ConsumableModule.js";
 import { consumableTagRegistry } from "../../engine/properties/ConsumableTagRegistry.js";
 import type { DevPanel } from "../DevPanel.js";
 import { ControlsInspector } from "./inspectors/ControlsInspector.js";
@@ -67,19 +68,21 @@ export class PrefabsPanelSection {
               e.colliderRadius = prefab.archetype.colliderRadius;
               if (e.colliderModule) e.colliderModule.radius = prefab.archetype.colliderRadius;
               break;
+            case "consumable_effects":
             case "consumable_totalEnergy":
-              if (e.consumableModule && prefab.archetype.consumableModule) {
-                e.consumableModule.totalEnergyJoulesProp.literalValue = prefab.archetype.consumableModule.totalEnergyJoulesProp.literalValue;
-              }
-              break;
             case "consumable_consumeRate":
-              if (e.consumableModule && prefab.archetype.consumableModule) {
-                e.consumableModule.consumeRateWattsProp.literalValue = prefab.archetype.consumableModule.consumeRateWattsProp.literalValue;
-              }
-              break;
             case "consumable_healRate":
               if (e.consumableModule && prefab.archetype.consumableModule) {
-                e.consumableModule.healRateProp.literalValue = prefab.archetype.consumableModule.healRateProp.literalValue;
+                e.consumableModule.applySerializedEffects(
+                  prefab.archetype.consumableModule.serializeEffects(prefab.archetype.properties),
+                  e.properties,
+                  false
+                );
+              }
+              break;
+            case "consumable_unlimited":
+              if (e.consumableModule && prefab.archetype.consumableModule) {
+                e.consumableModule.unlimited = prefab.archetype.consumableModule.unlimited;
               }
               break;
             case "consumable_tag":
@@ -164,24 +167,64 @@ export class PrefabsPanelSection {
             <div id="scrub-container-prefab-mass-${prefab.id}"></div>
             <div id="scrub-container-prefab-radius-${prefab.id}"></div>
 
-            ${isConsumable ? `
-              <div style="margin-top: 4px; padding-top: 6px; border-top: 1px dashed rgba(168, 85, 247, 0.2);">
-                <div style="display: flex; gap: 6px; align-items: center; margin-bottom: 6px;">
-                  <label style="font-size: 0.74rem; color: #f472b6; flex: 0 0 45px;">Tag:</label>
-                  <select class="dev-select prefab-tag-select" data-prefab-id="${prefab.id}" style="flex: 1; padding: 2px 6px; font-size: 0.74rem;">
-                    ${tagOptionsHtml}
-                  </select>
-                  <button class="prop-save-btn btn-save-prefab-tag" data-prefab-id="${prefab.id}" title="Save Tag to project" style="padding: 2px 6px;">💾</button>
+            ${isConsumable && arc.consumableModule ? (() => {
+              const cm = arc.consumableModule;
+              const attachedTypes = new Set(cm.effects.map((ef) => ef.type));
+              const unattached = CONSUMABLE_EFFECT_CATALOG.filter((m) => !attachedTypes.has(m.type));
+              const effectsListHtml = cm.effects.length === 0
+                ? `<div style="font-size: 0.72rem; color: #94a3b8; text-align: center; padding: 6px; border: 1px dashed rgba(148,163,184,0.28); border-radius: 4px;">No consumable properties yet.</div>`
+                : cm.effects.map((ef) => {
+                    const meta = getConsumableEffectMeta(ef.type);
+                    return `
+                      <div style="margin-top: 5px; padding: 6px; border-radius: 4px; border: 1px solid ${meta.color}40; background: rgba(15, 23, 42, 0.45); opacity: ${ef.enabled ? "1" : "0.55"};">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                          <span style="font-size: 0.74rem; font-weight: 700; color: ${meta.color};">${meta.icon} ${meta.label}</span>
+                          <div style="display: flex; gap: 4px;">
+                            <button type="button" class="btn-secondary-action btn-toggle-prefab-effect" data-prefab-id="${prefab.id}" data-effect-type="${ef.type}" style="padding: 1px 5px; font-size: 0.66rem; color: ${ef.enabled ? "#4ade80" : "#94a3b8"};">
+                              ${ef.enabled ? "✓ On" : "✕ Off"}
+                            </button>
+                            <button type="button" class="btn-icon-subtle btn-remove-prefab-effect" data-prefab-id="${prefab.id}" data-effect-type="${ef.type}" style="padding: 1px 5px; font-size: 0.68rem; color: #f87171;" title="Remove ${meta.label} property">✕</button>
+                          </div>
+                        </div>
+                        <div id="scrub-container-prefab-effect-${ef.type}-total-${prefab.id}"></div>
+                        <div id="scrub-container-prefab-effect-${ef.type}-rate-${prefab.id}"></div>
+                      </div>
+                    `;
+                  }).join("");
+              const addPrefabEffectHtml = unattached.length === 0
+                ? ""
+                : `
+                  <div style="margin-top: 6px;">
+                    <button type="button" class="btn-secondary-action btn-add-prefab-effect-toggle" data-prefab-id="${prefab.id}" style="width: 100%; padding: 3px 6px; font-size: 0.70rem; color: #38bdf8; border-color: rgba(56,189,248,0.4);">
+                      ➕ Add Property (${unattached.length})
+                    </button>
+                    <div class="dropdown-add-prefab-effect" data-prefab-id="${prefab.id}" style="display: none; margin-top: 3px; background: rgba(15,23,42,0.95); border: 1px solid rgba(56,189,248,0.3); border-radius: 4px; overflow: hidden;">
+                      ${unattached.map((m) => `
+                        <button type="button" class="btn-add-prefab-effect-item" data-prefab-id="${prefab.id}" data-effect-type="${m.type}" style="width: 100%; text-align: left; padding: 4px 7px; font-size: 0.72rem; background: transparent; border: none; border-bottom: 1px solid rgba(148,163,184,0.12); color: ${m.color}; cursor: pointer;">
+                          ${m.icon} ${m.label}
+                        </button>
+                      `).join("")}
+                    </div>
+                  </div>
+                `;
+              return `
+                <div style="margin-top: 4px; padding-top: 6px; border-top: 1px dashed rgba(168, 85, 247, 0.2);">
+                  <div style="display: flex; gap: 6px; align-items: center; margin-bottom: 6px;">
+                    <label style="font-size: 0.74rem; color: #f472b6; flex: 0 0 45px;">Tag:</label>
+                    <select class="dev-select prefab-tag-select" data-prefab-id="${prefab.id}" style="flex: 1; padding: 2px 6px; font-size: 0.74rem;">
+                      ${tagOptionsHtml}
+                    </select>
+                    <button class="prop-save-btn btn-save-prefab-tag" data-prefab-id="${prefab.id}" title="Save Tag to project" style="padding: 2px 6px;">💾</button>
+                  </div>
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                    <label style="font-size: 0.74rem; color: #f472b6; cursor: pointer;">♾️ Unlimited:</label>
+                    <input type="checkbox" class="prefab-unlimited-chk" data-prefab-id="${prefab.id}" ${cm.unlimited ? "checked" : ""} style="cursor: pointer; accent-color: #ec4899; width: 15px; height: 15px;" />
+                  </div>
+                  ${effectsListHtml}
+                  ${addPrefabEffectHtml}
                 </div>
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                  <label style="font-size: 0.74rem; color: #f472b6; cursor: pointer;">♾️ Unlimited Energy:</label>
-                  <input type="checkbox" class="prefab-unlimited-chk" data-prefab-id="${prefab.id}" ${arc.consumableModule?.unlimited ? "checked" : ""} style="cursor: pointer; accent-color: #ec4899; width: 15px; height: 15px;" />
-                </div>
-                <div id="scrub-container-prefab-energy-${prefab.id}"></div>
-                <div id="scrub-container-prefab-rate-${prefab.id}"></div>
-                <div id="scrub-container-prefab-heal-${prefab.id}"></div>
-              </div>
-            ` : ""}
+              `;
+            })() : ""}
           </div>
         </div>
       `;
@@ -242,53 +285,44 @@ export class PrefabsPanelSection {
 
       if (arc.consumableModule) {
         const cm = arc.consumableModule;
-        (panel as any).setupScrubber(`scrub-container-prefab-energy-${prefab.id}`, {
-          label: "Energy Capacity (J)",
-          value: cm.totalEnergyJoulesProp.literalValue,
-          min: 10,
-          max: 100000,
-          step: 50,
-          decimals: 0,
-          onChange: (val: number) => {
-            prefab.setProperty("consumable_totalEnergy", val, objects);
-            if (panel.selectedEntity && panel.selectedEntity.prefabId === prefab.id && !panel.selectedEntity.overriddenProperties.has("consumable_totalEnergy")) {
-              panel.renderEntityModules();
-            }
-          },
-          onSave: (val: number) => panel.savePrefabProperty(prefab, "consumable_totalEnergy", val, "Energy Capacity"),
-        });
+        for (const ef of cm.effects) {
+          const meta = getConsumableEffectMeta(ef.type);
+          const totalKey = `consumable_effect_${ef.type}_total`;
+          const rateKey = `consumable_effect_${ef.type}_rate`;
+          const isHealth = ef.type === "health";
 
-        (panel as any).setupScrubber(`scrub-container-prefab-rate-${prefab.id}`, {
-          label: "Consume Rate (W)",
-          value: cm.consumeRateWattsProp.literalValue,
-          min: 10,
-          max: 2000,
-          step: 10,
-          decimals: 0,
-          onChange: (val: number) => {
-            prefab.setProperty("consumable_consumeRate", val, objects);
-            if (panel.selectedEntity && panel.selectedEntity.prefabId === prefab.id && !panel.selectedEntity.overriddenProperties.has("consumable_consumeRate")) {
-              panel.renderEntityModules();
-            }
-          },
-          onSave: (val: number) => panel.savePrefabProperty(prefab, "consumable_consumeRate", val, "Consume Rate"),
-        });
+          (panel as any).setupScrubber(`scrub-container-prefab-effect-${ef.type}-total-${prefab.id}`, {
+            label: `Total ${meta.label} (${meta.unit})`,
+            value: ef.getTotalAmount(arc.properties),
+            min: isHealth ? 1 : 10,
+            max: isHealth ? 1000 : 100000,
+            step: meta.amountStep,
+            decimals: 0,
+            onChange: (val: number) => {
+              prefab.setProperty(totalKey, val, objects);
+              if (panel.selectedEntity && panel.selectedEntity.prefabId === prefab.id && !panel.selectedEntity.overriddenProperties.has("consumable_effects")) {
+                panel.renderEntityModules();
+              }
+            },
+            onSave: () => panel.savePrefabProperty(prefab, "consumable_effects", cm.serializeEffects(arc.properties), `${meta.label} Total`),
+          });
 
-        (panel as any).setupScrubber(`scrub-container-prefab-heal-${prefab.id}`, {
-          label: "Heal Rate (HP/s)",
-          value: cm.healRateProp.literalValue,
-          min: 0,
-          max: 100,
-          step: 1,
-          decimals: 1,
-          onChange: (val: number) => {
-            prefab.setProperty("consumable_healRate", val, objects);
-            if (panel.selectedEntity && panel.selectedEntity.prefabId === prefab.id && !panel.selectedEntity.overriddenProperties.has("consumable_healRate")) {
-              panel.renderEntityModules();
-            }
-          },
-          onSave: (val: number) => panel.savePrefabProperty(prefab, "consumable_healRate", val, "Heal Rate"),
-        });
+          (panel as any).setupScrubber(`scrub-container-prefab-effect-${ef.type}-rate-${prefab.id}`, {
+            label: `${meta.label} Rate (${meta.rateUnit})`,
+            value: ef.getRate(arc.properties),
+            min: isHealth ? 0.5 : 10,
+            max: isHealth ? 200 : 20000,
+            step: meta.rateStep,
+            decimals: isHealth ? 1 : 0,
+            onChange: (val: number) => {
+              prefab.setProperty(rateKey, val, objects);
+              if (panel.selectedEntity && panel.selectedEntity.prefabId === prefab.id && !panel.selectedEntity.overriddenProperties.has("consumable_effects")) {
+                panel.renderEntityModules();
+              }
+            },
+            onSave: () => panel.savePrefabProperty(prefab, "consumable_effects", cm.serializeEffects(arc.properties), `${meta.label} Rate`),
+          });
+        }
 
         const unlimPrefabChk = listEl.querySelector(`.prefab-unlimited-chk[data-prefab-id="${prefab.id}"]`) as HTMLInputElement | null;
         if (unlimPrefabChk) {
@@ -390,6 +424,62 @@ export class PrefabsPanelSection {
         const p = prefabManager.get(pid);
         if (p && p.archetype.consumableModule) {
           await panel.savePrefabProperty(p, "consumable_tag", p.archetype.consumableModule.tag, "Consumable Tag");
+        }
+      });
+    });
+
+    listEl.querySelectorAll(".btn-toggle-prefab-effect").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const el = btn as HTMLElement;
+        const pid = el.dataset.prefabId!;
+        const type = el.dataset.effectType as ConsumableEffectType;
+        const p = prefabManager.get(pid);
+        if (p?.archetype.consumableModule) {
+          const ef = p.archetype.consumableModule.getEffect(type);
+          if (ef) {
+            ef.enabled = !ef.enabled;
+            p.setProperty("consumable_effects", p.archetype.consumableModule.serializeEffects(p.archetype.properties), objects);
+            panel.renderScenePrefabs();
+            if (panel.selectedEntity && panel.selectedEntity.prefabId === pid) panel.renderEntityModules();
+          }
+        }
+      });
+    });
+
+    listEl.querySelectorAll(".btn-remove-prefab-effect").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const el = btn as HTMLElement;
+        const pid = el.dataset.prefabId!;
+        const type = el.dataset.effectType as ConsumableEffectType;
+        const p = prefabManager.get(pid);
+        if (p?.archetype.consumableModule) {
+          p.archetype.consumableModule.removeEffect(type);
+          p.setProperty("consumable_effects", p.archetype.consumableModule.serializeEffects(p.archetype.properties), objects);
+          panel.renderScenePrefabs();
+          if (panel.selectedEntity && panel.selectedEntity.prefabId === pid) panel.renderEntityModules();
+        }
+      });
+    });
+
+    listEl.querySelectorAll(".btn-add-prefab-effect-toggle").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = (btn as HTMLElement).dataset.prefabId!;
+        const dd = listEl.querySelector(`.dropdown-add-prefab-effect[data-prefab-id="${pid}"]`) as HTMLElement | null;
+        if (dd) dd.style.display = dd.style.display === "none" ? "block" : "none";
+      });
+    });
+
+    listEl.querySelectorAll(".btn-add-prefab-effect-item").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const el = btn as HTMLElement;
+        const pid = el.dataset.prefabId!;
+        const type = el.dataset.effectType as ConsumableEffectType;
+        const p = prefabManager.get(pid);
+        if (p?.archetype.consumableModule) {
+          p.archetype.consumableModule.addEffect({ type });
+          p.setProperty("consumable_effects", p.archetype.consumableModule.serializeEffects(p.archetype.properties), objects);
+          panel.renderScenePrefabs();
+          if (panel.selectedEntity && panel.selectedEntity.prefabId === pid) panel.renderEntityModules();
         }
       });
     });

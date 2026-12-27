@@ -1,5 +1,6 @@
 import { Character, type CharacterRole } from "../../character/Character.js";
 import type { GameObject } from "../../engine/GameObject.js";
+import { CONSUMABLE_EFFECT_CATALOG, getConsumableEffectMeta } from "../../engine/ConsumableModule.js";
 import type { DevPanel } from "../DevPanel.js";
 
 /**
@@ -928,9 +929,86 @@ export class EntityModuleCardsHtml {
     if (hasConsumableModule && e.consumableModule) {
       attachedCount++;
       const cm = e.consumableModule;
-      const curEnergy = cm.getRemainingEnergy(e.properties);
-      const maxEnergy = cm.getTotalEnergy(e.properties);
-      const consumablePct = maxEnergy > 0 ? Math.min(100, Math.max(0, (curEnergy / maxEnergy) * 100)) : 0;
+      const overallRatio = cm.getRemainingRatio(e.properties);
+      const consumablePct = Math.min(100, Math.max(0, overallRatio * 100));
+      const overallStatusText = cm.unlimited
+        ? "♾️ Unlimited"
+        : (cm.getEnabledEffects().length === 0 ? "No active properties" : `${consumablePct.toFixed(0)}% remaining`);
+
+      const attachedEffectTypes = new Set(cm.effects.map((ef) => ef.type));
+      const unattachedEffects = CONSUMABLE_EFFECT_CATALOG.filter((m) => !attachedEffectTypes.has(m.type));
+
+      const effectsHtml = cm.effects.length === 0
+        ? `
+          <div style="font-size: 0.74rem; color: #94a3b8; padding: 8px; background: rgba(15, 23, 42, 0.55); border: 1px dashed rgba(148, 163, 184, 0.3); border-radius: 5px; text-align: center; margin: 6px 0;">
+            No consumable properties added yet.<br>
+            Click <strong>➕ Add Property</strong> below to add Energy, Health, or Stamina.
+          </div>
+        `
+        : cm.effects.map((ef) => {
+            const meta = getConsumableEffectMeta(ef.type);
+            const curAmt = ef.getRemainingAmount(e.properties, cm.unlimited);
+            const totalAmt = ef.getTotalAmount(e.properties);
+            const efPct = cm.unlimited ? 100 : (totalAmt > 0 ? Math.min(100, Math.max(0, (curAmt / totalAmt) * 100)) : 0);
+            const statusText = cm.unlimited
+              ? `♾️ Unlimited (${ef.getRate(e.properties).toFixed(0)} ${meta.rateUnit})`
+              : `${curAmt.toFixed(0)} / ${totalAmt.toFixed(0)} ${meta.unit} (${efPct.toFixed(0)}%)`;
+            return `
+              <div class="consumable-effect-subcard" data-effect-type="${ef.type}" style="margin-top: 6px; padding: 7px 8px; border-radius: 5px; border: 1px solid ${meta.color}44; background: rgba(15, 23, 42, 0.58); opacity: ${ef.enabled ? "1" : "0.55"};">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px;">
+                  <span style="font-size: 0.78rem; font-weight: 700; color: ${meta.color};">${meta.icon} ${meta.label}</span>
+                  <div style="display: flex; align-items: center; gap: 4px;">
+                    <button type="button" class="btn-toggle-module btn-toggle-consumable-effect ${ef.enabled ? "active" : "disabled"}" data-effect-type="${ef.type}" style="padding: 1px 6px; font-size: 0.68rem;">
+                      ${ef.enabled ? "✓ On" : "✕ Off"}
+                    </button>
+                    <button type="button" class="btn-remove-module btn-remove-consumable-effect" data-effect-type="${ef.type}" style="padding: 1px 6px; font-size: 0.68rem;" title="Remove ${meta.label} property">✕</button>
+                  </div>
+                </div>
+                <div style="display: flex; justify-content: space-between; font-size: 0.72rem; color: #cbd5e1; margin-bottom: 2px;">
+                  <span>${meta.description}</span>
+                </div>
+                <div style="margin: 4px 0 6px 0;">
+                  <div style="display: flex; justify-content: space-between; font-size: 0.72rem; font-weight: 600; color: #e2e8f0; margin-bottom: 2px;">
+                    <span>Remaining</span>
+                    <span id="label-consumable-effect-status-${ef.type}">${statusText}</span>
+                  </div>
+                  <div style="background: rgba(15, 23, 42, 0.85); border: 1px solid ${meta.color}40; border-radius: 4px; height: 7px; overflow: hidden;">
+                    <div id="bar-consumable-effect-fill-${ef.type}" style="background: ${meta.gradient}; height: 100%; width: ${efPct}%; transition: width 0.1s ease;"></div>
+                  </div>
+                </div>
+                <div id="prop-socket-consumable-effect-${ef.type}-total"></div>
+                <div id="prop-socket-consumable-effect-${ef.type}-remaining"></div>
+                <div id="prop-socket-consumable-effect-${ef.type}-rate"></div>
+              </div>
+            `;
+          }).join("");
+
+      const addEffectMenuHtml = unattachedEffects.length === 0
+        ? `
+          <div style="margin-top: 8px;">
+            <button type="button" id="btn-add-consumable-effect" class="btn-secondary-action" disabled style="width: 100%; padding: 5px 8px; font-size: 0.74rem; opacity: 0.6;">
+              ✓ All Properties Added
+            </button>
+          </div>
+        `
+        : `
+          <div style="margin-top: 8px; position: relative;">
+            <button type="button" id="btn-add-consumable-effect" class="btn-secondary-action" style="width: 100%; padding: 5px 8px; font-size: 0.74rem; color: #38bdf8; border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.08);">
+              ➕ Add Property (${unattachedEffects.length} available)
+            </button>
+            <div id="dropdown-add-consumable-effect" style="display: none; margin-top: 4px; background: rgba(15, 23, 42, 0.96); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 5px; overflow: hidden;">
+              ${unattachedEffects.map((m) => `
+                <button type="button" class="btn-add-consumable-effect-item" data-effect-type="${m.type}" style="width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: transparent; border: none; border-bottom: 1px solid rgba(148, 163, 184, 0.12); color: #e2e8f0; cursor: pointer; text-align: left;">
+                  <span style="font-size: 0.95rem;">${m.icon}</span>
+                  <div style="display: flex; flex-direction: column;">
+                    <span style="font-size: 0.76rem; font-weight: 700; color: ${m.color};">${m.label}</span>
+                    <span style="font-size: 0.68rem; color: #94a3b8;">${m.description}</span>
+                  </div>
+                </button>
+              `).join("")}
+            </div>
+          </div>
+        `;
 
       cardHtmlById.set("consumable", `
         <div class="module-card ${!consumableEnabled ? "module-disabled" : ""}" data-module-id="consumable">
@@ -938,32 +1016,35 @@ export class EntityModuleCardsHtml {
           <div id="collapse-body-mod-consumable" style="display: ${isCollapsed("mod-consumable") ? "none" : "block"};">
           ${!consumableEnabled ? `<div class="module-dep-warning">⚠️ Inactive: Consumable ingestion is disabled</div>` : ""}
           <div style="font-size: 0.76rem; color: #94a3b8; margin: 4px 0 6px 0;">
-            Consumable physical item. Characters with matching accepted tags can hold and consume this item to transfer energy and nutrients, shrinking until 100% consumed.
+            Consumable physical item. Attach modular properties (Energy, Health, Stamina) that transfer into characters with matching accepted tags when consumed.
           </div>
 
           <div id="prop-socket-consumable-tag" style="margin-bottom: 6px;"></div>
 
           <div style="margin: 6px 0; display: flex; align-items: center; justify-content: space-between;">
             <label for="chk-consumable-unlimited" style="font-size: 0.78rem; font-weight: 600; color: #e2e8f0; cursor: pointer;">
-              ♾️ Unlimited Energy (KotH)
+              ♾️ Unlimited (Never Depletes)
             </label>
             <input type="checkbox" id="chk-consumable-unlimited" ${cm.unlimited ? "checked" : ""} style="cursor: pointer; accent-color: #ec4899; width: 16px; height: 16px;" />
           </div>
 
           <div style="margin: 6px 0;">
             <div style="display: flex; justify-content: space-between; font-size: 0.78rem; font-weight: 600; color: #e2e8f0; margin-bottom: 2px;">
-              <span>Remaining Energy</span>
-              <span id="label-consumable-status">${curEnergy.toFixed(0)} / ${maxEnergy.toFixed(0)} J (${consumablePct.toFixed(0)}%)</span>
+              <span>Overall Remaining</span>
+              <span id="label-consumable-status">${overallStatusText}</span>
             </div>
-            <div style="background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(34, 197, 94, 0.3); border-radius: 4px; height: 10px; overflow: hidden;">
+            <div style="background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(34, 197, 94, 0.3); border-radius: 4px; height: 9px; overflow: hidden;">
               <div id="bar-consumable-fill" style="background: linear-gradient(90deg, #16a34a, #22c55e); height: 100%; width: ${consumablePct}%; transition: width 0.1s ease;"></div>
             </div>
           </div>
 
-          <div id="prop-socket-consumable-total-energy"></div>
-          <div id="prop-socket-consumable-remaining-energy"></div>
-          <div id="prop-socket-consumable-consume-rate"></div>
-          <div id="prop-socket-consumable-heal-rate"></div>
+          <div style="margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(148, 163, 184, 0.16);">
+            <div style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #94a3b8; margin-bottom: 2px;">
+              Consumable Properties (${cm.effects.length})
+            </div>
+            ${effectsHtml}
+            ${addEffectMenuHtml}
+          </div>
           </div>
         </div>
       `);

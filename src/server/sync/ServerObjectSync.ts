@@ -122,43 +122,15 @@ export class ServerObjectSync {
         const clientRemaining = cObj.remainingEnergyJoules;
         if (isActivelyControlledOnServer && senderOwnsController) {
           if (clientRemaining < curServerRemaining) {
-            const energyEaten = curServerRemaining - clientRemaining;
-            const holder = serverControllerChar;
-            if (holder && holder.energyPool && holder.energyPool.enabled) {
-              const curPool = holder.energyPool.getCurrentEnergy(holder.properties);
-              const maxPool = holder.energyPool.getMaxEnergy(holder.properties);
-              holder.energyPool.currentEnergyProp.set(Math.min(maxPool, curPool + energyEaten), holder.properties);
-            }
-            const healRate = sObj.consumableModule.getHealRate(sObj.properties);
-            const consumeRate = sObj.consumableModule.getConsumeRate(sObj.properties);
-            if (healRate > 0 && consumeRate > 0 && holder && holder.healthModule && holder.healthModule.enabled) {
-              const secondsEaten = energyEaten / consumeRate;
-              holder.healthModule.heal(healRate * secondsEaten, holder.properties, {
-                id: "consumable_nutrition",
-                name: "🍎",
-                type: "continuous",
-                rate: healRate,
-                color: "#22c55e",
-                isHeal: true,
-              });
-            }
-            sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
-            if (!sObj.consumableModule.initialColliderRadius || sObj.consumableModule.initialColliderRadius <= 0) {
-              sObj.consumableModule.initialColliderRadius = sObj.colliderRadius > 0 ? sObj.colliderRadius : 0.26;
-            }
-            if (!sObj.consumableModule.initialMass || sObj.consumableModule.initialMass <= 0) {
-              sObj.consumableModule.initialMass = sObj.mass > 0 ? sObj.mass : 1.0;
-            }
-            const currentScale = sObj.consumableModule.getScale(sObj.properties);
-            const initialRadius = sObj.consumableModule.initialColliderRadius;
-            sObj.colliderRadius = Math.max(sObj.consumableModule.minRadiusFloor, initialRadius * currentScale);
-            if (sObj.colliderModule) sObj.colliderModule.radius = sObj.colliderRadius;
-            const targetMass = Math.max(0.05, sObj.consumableModule.initialMass * (currentScale ** 3));
-            sObj.mass = targetMass;
-            if (sObj.rigidbodyModule) sObj.rigidbodyModule.mass = targetMass;
+            sObj.consumableModule.applyServerSyncDelta(
+              clientRemaining,
+              serverControllerChar,
+              sObj,
+              sObj.properties
+            );
           }
         } else if (!senderClientId) {
-          sObj.consumableModule.remainingEnergyJoulesProp.set(clientRemaining, sObj.properties);
+          sObj.consumableModule.setRemainingPayload(clientRemaining, sObj.properties);
         }
       }
 
@@ -357,29 +329,7 @@ export class ServerObjectSync {
     ));
     if (obj && holder && isHolder && obj.consumableModule) {
       if (obj.consumableModule.unlimited) return;
-      const cm = obj.consumableModule;
-      const remaining = cm.getRemainingEnergy(obj.properties);
-      if (remaining > 0.001) {
-        if (holder.energyPool && holder.energyPool.enabled) {
-          const pool = holder.energyPool;
-          const cur = pool.getCurrentEnergy(holder.properties);
-          const max = pool.getMaxEnergy(holder.properties);
-          pool.currentEnergyProp.set(Math.min(max, cur + remaining), holder.properties);
-        }
-        const healRate = cm.getHealRate(obj.properties);
-        if (healRate > 0 && holder.healthModule && holder.healthModule.enabled) {
-          const secondsLeft = remaining / cm.getConsumeRate(obj.properties);
-          holder.healthModule.heal(healRate * secondsLeft, holder.properties, {
-            id: "consumable_nutrition",
-            name: "🍎",
-            type: "continuous",
-            rate: healRate,
-            color: "#22c55e",
-            isHeal: true,
-          });
-        }
-        cm.remainingEnergyJoulesProp.set(0, obj.properties);
-      }
+      obj.consumableModule.settleRemainingEffects(holder, obj, obj.properties);
     }
     sim.triggerObjectDeletion(objectId);
   }

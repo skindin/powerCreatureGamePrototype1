@@ -181,10 +181,11 @@ export class PlayerDeltaBuilder {
       if (prop === owner.rollModule.bumpinessProp) return "bumpiness";
     }
     if (owner.consumableModule) {
-      if (prop === owner.consumableModule.totalEnergyJoulesProp) return "consumableModule.totalEnergyJoules";
-      if (prop === owner.consumableModule.remainingEnergyJoulesProp) return "consumableModule.remainingEnergyJoules";
-      if (prop === owner.consumableModule.consumeRateWattsProp) return "consumableModule.consumeRateWatts";
-      if (prop === owner.consumableModule.healRateProp) return "consumableModule.healRate";
+      for (const ef of owner.consumableModule.effects) {
+        if (prop === ef.totalAmountProp) return `consumableModule.effects.${ef.type}.totalAmount`;
+        if (prop === ef.remainingAmountProp) return `consumableModule.effects.${ef.type}.remainingAmount`;
+        if (prop === ef.rateProp) return `consumableModule.effects.${ef.type}.rate`;
+      }
     }
     if ((owner as any).consumeModule) {
       if (prop === (owner as any).consumeModule.consumptionSpeedMultiplierProp) return "consumeModule.consumptionSpeedMultiplier";

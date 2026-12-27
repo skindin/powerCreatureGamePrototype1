@@ -66,6 +66,7 @@ export class ConsumeModule {
     if (!this.enabled || !heldObj) return false;
     const mod = heldObj.consumableModule;
     if (!mod || !mod.enabled || mod.isConsumed) return false;
+    if (mod.getEnabledEffects().length === 0) return false;
 
     const itemTag = (mod.tag || "").trim().toLowerCase();
     if (!itemTag) return false;

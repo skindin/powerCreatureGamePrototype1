@@ -2677,13 +2677,30 @@ export class DevPanel {
 
     if (!this.isSectionCollapsed("behaviors") && e.consumableModule) {
       const cm = e.consumableModule;
-      const curE = cm.getRemainingEnergy(e.properties);
-      const maxE = cm.getTotalEnergy(e.properties);
-      const pct = maxE > 0 ? Math.min(100, Math.max(0, (curE / maxE) * 100)) : 0;
+      const overallPct = Math.min(100, Math.max(0, cm.getRemainingRatio(e.properties) * 100));
       const barFill = this.container.querySelector("#bar-consumable-fill") as HTMLElement | null;
-      if (barFill) barFill.style.width = `${pct}%`;
+      if (barFill) barFill.style.width = `${overallPct}%`;
       const labelStatus = this.container.querySelector("#label-consumable-status") as HTMLElement | null;
-      if (labelStatus) labelStatus.textContent = `${curE.toFixed(0)} / ${maxE.toFixed(0)} J (${pct.toFixed(0)}%)`;
+      if (labelStatus) {
+        labelStatus.textContent = cm.unlimited
+          ? "♾️ Unlimited"
+          : (cm.getEnabledEffects().length === 0 ? "No active properties" : `${overallPct.toFixed(0)}% remaining`);
+      }
+      for (const ef of cm.effects) {
+        const totalAmt = ef.getTotalAmount(e.properties);
+        const curAmt = ef.getRemainingAmount(e.properties, cm.unlimited);
+        const efPct = cm.unlimited ? 100 : (totalAmt > 0 ? Math.min(100, Math.max(0, (curAmt / totalAmt) * 100)) : 0);
+        const efBar = this.container.querySelector(`#bar-consumable-effect-fill-${ef.type}`) as HTMLElement | null;
+        if (efBar) efBar.style.width = `${efPct}%`;
+        const efLabel = this.container.querySelector(`#label-consumable-effect-status-${ef.type}`) as HTMLElement | null;
+        if (efLabel) {
+          const unit = ef.type === "health" ? "HP" : "J";
+          const rateUnit = ef.type === "health" ? "HP/s" : (ef.type === "energy" ? "W (J/s)" : "J/s");
+          efLabel.textContent = cm.unlimited
+            ? `♾️ Unlimited (${ef.getRate(e.properties).toFixed(0)} ${rateUnit})`
+            : `${curAmt.toFixed(0)} / ${totalAmt.toFixed(0)} ${unit} (${efPct.toFixed(0)}%)`;
+        }
+      }
     }
 
     this.updateSceneSpawnersTelemetry();

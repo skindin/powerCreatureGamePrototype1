@@ -4290,10 +4290,22 @@
         "consumableModule": {
           "enabled": true,
           "tag": "food",
-          "totalEnergyJoules": 20000,
-          "remainingEnergyJoules": 4000,
-          "consumeRateWatts": 5000,
-          "healRate": 0,
+          "effects": [
+            {
+              "type": "energy",
+              "enabled": true,
+              "totalAmount": 20000,
+              "remainingAmount": 20000,
+              "rate": 5000
+            },
+            {
+              "type": "stamina",
+              "enabled": true,
+              "totalAmount": 10000,
+              "remainingAmount": 10000,
+              "rate": 2500
+            }
+          ],
           "minScaleFloor": 0.35,
           "minRadiusFloor": 0.12,
           "unlimited": false
@@ -4363,10 +4375,22 @@
         "consumableModule": {
           "enabled": true,
           "tag": "food",
-          "totalEnergyJoules": 10000,
-          "remainingEnergyJoules": 10000,
-          "consumeRateWatts": 2000,
-          "healRate": 0,
+          "effects": [
+            {
+              "type": "energy",
+              "enabled": true,
+              "totalAmount": 10000,
+              "remainingAmount": 10000,
+              "rate": 2000
+            },
+            {
+              "type": "stamina",
+              "enabled": true,
+              "totalAmount": 10000,
+              "remainingAmount": 10000,
+              "rate": 2500
+            }
+          ],
           "minScaleFloor": 1,
           "minRadiusFloor": 0.3,
           "unlimited": true
@@ -4443,10 +4467,15 @@
         "consumableModule": {
           "enabled": true,
           "tag": "vomit",
-          "totalEnergyJoules": 4000,
-          "remainingEnergyJoules": 4000,
-          "consumeRateWatts": 8000,
-          "healRate": 0,
+          "effects": [
+            {
+              "type": "energy",
+              "enabled": true,
+              "totalAmount": 4000,
+              "remainingAmount": 4000,
+              "rate": 8000
+            }
+          ],
           "minScaleFloor": 0.25,
           "minRadiusFloor": 0.12,
           "unlimited": false

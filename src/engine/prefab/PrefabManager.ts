@@ -84,10 +84,10 @@ export class PrefabManager {
       hasVerticalPosition: true,
       consumableModule: new ConsumableModule({
         tag: "food",
-        totalEnergyJoules: 4000,
-        remainingEnergyJoules: 4000,
-        consumeRateWatts: 800,
-        healRate: 0,
+        effects: [
+          { type: "energy", totalAmount: 4000, remainingAmount: 4000, rate: 800 },
+          { type: "stamina", totalAmount: 5000, remainingAmount: 5000, rate: 1000 },
+        ],
         minScaleFloor: 0.35,
         minRadiusFloor: 0.12,
       }),
@@ -117,10 +117,10 @@ export class PrefabManager {
       consumableModule: new ConsumableModule({
         tag: "food",
         unlimited: true,
-        totalEnergyJoules: 10000,
-        remainingEnergyJoules: 10000,
-        consumeRateWatts: 2000,
-        healRate: 0,
+        effects: [
+          { type: "energy", totalAmount: 10000, remainingAmount: 10000, rate: 2000 },
+          { type: "stamina", totalAmount: 10000, remainingAmount: 10000, rate: 2500 },
+        ],
         minScaleFloor: 1.0,
         minRadiusFloor: 0.30,
       }),
@@ -158,10 +158,9 @@ export class PrefabManager {
       }),
       consumableModule: new ConsumableModule({
         tag: "vomit",
-        totalEnergyJoules: 4000,
-        remainingEnergyJoules: 4000,
-        consumeRateWatts: 900,
-        healRate: 0,
+        effects: [
+          { type: "energy", totalAmount: 4000, remainingAmount: 4000, rate: 900 },
+        ],
         minScaleFloor: 0.25,
         minRadiusFloor: 0.12,
         enabled: true,
@@ -1265,11 +1264,9 @@ export class PrefabManager {
     if (entity.consumableModule) {
       const src = entity.consumableModule;
       cloneConsumable = new ConsumableModule({
+        enabled: src.enabled,
         tag: src.tag,
-        totalEnergyJoules: src.totalEnergyJoulesProp.literalValue,
-        remainingEnergyJoules: src.totalEnergyJoulesProp.literalValue,
-        consumeRateWatts: src.consumeRateWattsProp.literalValue,
-        healRate: src.healRateProp.literalValue,
+        effects: src.cloneEffects(entity.properties, true),
         minScaleFloor: src.minScaleFloor,
         minRadiusFloor: src.minRadiusFloor,
         unlimited: src.unlimited,

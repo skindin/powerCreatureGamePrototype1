@@ -1595,9 +1595,7 @@ export class EntityPass {
       (holdingChar.heldObject === obj || holdingChar.grappledTarget === obj) &&
       (isVomitGlob || cMod.tag === (holdingChar.vomitModule?.consumableTag || "vomit"))
     );
-    const totalEnergy = cMod.getTotalEnergy(obj.properties);
-    const remainingEnergy = cMod.getRemainingEnergy(obj.properties);
-    const ratio = Math.max(0, Math.min(1, remainingEnergy / Math.max(1, totalEnergy)));
+    const ratio = cMod.getRemainingRatio(obj.properties);
 
     // For unlimited items, they have infinite energy and never deplete — do NOT show a draining pie bar!
     if (cMod.unlimited) return;

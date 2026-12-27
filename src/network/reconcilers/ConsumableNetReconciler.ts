@@ -32,7 +32,7 @@ export class ConsumableNetReconciler {
       !localObj.consumableModule.unlimited
     ) {
       if (sObj.totalEnergyJoules !== undefined && sObj.totalEnergyJoules > 0) {
-        localObj.consumableModule.totalEnergyJoulesProp.set(sObj.totalEnergyJoules, localObj.properties);
+        localObj.consumableModule.setTotalPayload(sObj.totalEnergyJoules, localObj.properties);
       }
       if (
         !localObj.consumableModule.initialColliderRadius ||
@@ -87,7 +87,7 @@ export class ConsumableNetReconciler {
           (isLocalEating && sObj.remainingEnergyJoules < currentRemaining);
 
         if (shouldAcceptServer && !localObj.isInFlight) {
-          localObj.consumableModule.remainingEnergyJoulesProp.set(sObj.remainingEnergyJoules, localObj.properties);
+          localObj.consumableModule.setRemainingPayload(sObj.remainingEnergyJoules, localObj.properties);
           localObj.consumableModule.isConsumed = false;
           if (typeof sObj.radius === "number" && sObj.radius > 0.05) {
             localObj.colliderRadius = sObj.radius;
@@ -184,7 +184,7 @@ export class ConsumableNetReconciler {
     ) {
       return;
     }
-    localObj.consumableModule.remainingEnergyJoulesProp.set(remainingJoules, localObj.properties);
+    localObj.consumableModule.setRemainingPayload(remainingJoules, localObj.properties);
     const currentScale = localObj.consumableModule.getScale(localObj.properties);
     const initialRadius =
       localObj.consumableModule.initialColliderRadius || localObj.colliderRadius;

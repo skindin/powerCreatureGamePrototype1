@@ -93,12 +93,19 @@ export class VomitCapability {
       if (glob.rollModule) {
         glob.rollModule.seed = bumpSeed;
       }
+      const barfRate = opts.overrideConsumeRateWatts || opts.fallbackConsumeRateWatts || 900;
       if (!glob.consumableModule) {
         glob.consumableModule = new ConsumableModule({
           tag: opts.fallbackTag || "vomit",
-          totalEnergyJoules: opts.totalEnergyCap,
-          remainingEnergyJoules: opts.initialEnergy,
-          consumeRateWatts: opts.fallbackConsumeRateWatts || 900,
+          effects: [
+            {
+              type: "energy",
+              enabled: true,
+              totalAmount: opts.totalEnergyCap,
+              remainingAmount: opts.initialEnergy,
+              rate: barfRate,
+            },
+          ],
           minScaleFloor: minScale,
           minRadiusFloor: 0.12,
           enabled: true,
@@ -106,8 +113,16 @@ export class VomitCapability {
       } else {
         glob.consumableModule.enabled = true;
         glob.consumableModule.isConsumed = false;
-        glob.consumableModule.totalEnergyJoulesProp.set(opts.totalEnergyCap, glob.properties);
-        glob.consumableModule.remainingEnergyJoulesProp.set(opts.initialEnergy, glob.properties);
+        glob.consumableModule.removeEffect("stamina");
+        glob.consumableModule.removeEffect("health");
+        glob.consumableModule.setEnergyEffect(
+          opts.totalEnergyCap,
+          opts.initialEnergy,
+          opts.overrideConsumeRateWatts !== undefined && opts.overrideConsumeRateWatts > 0
+            ? opts.overrideConsumeRateWatts
+            : undefined,
+          glob.properties
+        );
       }
       glob.consumableModule.initialColliderRadius = opts.maxRadiusAtCap;
       if (opts.maxMassAtCap !== undefined) {
@@ -115,9 +130,6 @@ export class VomitCapability {
       }
       if (opts.overrideTag) {
         glob.consumableModule.tag = opts.overrideTag;
-      }
-      if (opts.overrideConsumeRateWatts !== undefined && opts.overrideConsumeRateWatts > 0) {
-        glob.consumableModule.consumeRateWattsProp.set(opts.overrideConsumeRateWatts, glob.properties);
       }
       glob.overriddenProperties.add("name");
       glob.overriddenProperties.add("mass");
@@ -157,9 +169,15 @@ export class VomitCapability {
     }
     glob.consumableModule = new ConsumableModule({
       tag: opts.overrideTag || opts.fallbackTag || "vomit",
-      totalEnergyJoules: opts.totalEnergyCap,
-      remainingEnergyJoules: opts.initialEnergy,
-      consumeRateWatts: opts.overrideConsumeRateWatts || opts.fallbackConsumeRateWatts || 900,
+      effects: [
+        {
+          type: "energy",
+          enabled: true,
+          totalAmount: opts.totalEnergyCap,
+          remainingAmount: opts.initialEnergy,
+          rate: opts.overrideConsumeRateWatts || opts.fallbackConsumeRateWatts || 900,
+        },
+      ],
       minScaleFloor: minScale,
       minRadiusFloor: 0.12,
       enabled: true,
@@ -343,7 +361,7 @@ export class VomitCapability {
 
     const curBallEnergy = Math.max(0, cons.getRemainingEnergy(glob.properties));
     const effectiveCap = Math.max(maxBallCap, curBallEnergy);
-    cons.totalEnergyJoulesProp.set(effectiveCap, glob.properties);
+    cons.setEnergyEffect(effectiveCap, curBallEnergy, undefined, glob.properties);
     const headroom = Math.max(0, effectiveMaxCap - curBallEnergy);
     if (headroom <= 0.001) {
       return glob;
@@ -375,8 +393,7 @@ export class VomitCapability {
     const rawNewBallEnergy = curBallEnergy + depositJ;
     const newBallEnergy = effectiveMaxCap - rawNewBallEnergy <= 0.05 ? effectiveMaxCap : rawNewBallEnergy;
     const effectiveTotalEnergy = Math.max(maxBallCap, newBallEnergy);
-    cons.totalEnergyJoulesProp.set(effectiveTotalEnergy, glob.properties);
-    cons.remainingEnergyJoulesProp.set(newBallEnergy, glob.properties);
+    cons.setEnergyEffect(effectiveTotalEnergy, newBallEnergy, undefined, glob.properties);
     cons.isConsumed = false;
     if (!(char as any)._isAutoBarfActive) {
       char.autoBarfTargetEnergy = newBallEnergy;

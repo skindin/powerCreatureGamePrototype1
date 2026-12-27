@@ -1,5 +1,6 @@
 import { Character } from "../../../character/Character.js";
 import type { GameObject } from "../../../engine/GameObject.js";
+import { getConsumableEffectMeta, type ConsumableEffectType } from "../../../engine/ConsumableModule.js";
 import { PropertyControl } from "../../PropertyControl.js";
 import { TagSelectorControl } from "../../TagSelectorControl.js";
 import type { DevPanel } from "../../DevPanel.js";
@@ -255,81 +256,100 @@ export class InteractionModulesInspector {
         tagSocketEl.appendChild(tagCtrl.element);
       }
 
-      const totalEnergySocketEl = container.querySelector("#prop-socket-consumable-total-energy");
-      if (totalEnergySocketEl) {
-        const totalCtrl = new PropertyControl({
-          property: cm.totalEnergyJoulesProp,
-          owner: e,
-          label: "Total Energy (J)",
-          step: 100.0,
-          onUserChange: () => {
-            if (e.prefabId) {
-              e.overriddenProperties.add("consumable_totalEnergy");
-              panel.updatePrefabInfoBadge();
-            }
-            if (!(e instanceof Character)) {
-              panel.markDirty("objects", e);
-            }
-          },
-        });
-        totalEnergySocketEl.appendChild(totalCtrl.element);
+      const markConsumableEffectsDirty = () => {
+        if (e.prefabId) {
+          e.overriddenProperties.add("consumable_effects");
+          panel.updatePrefabInfoBadge();
+        }
+        if (!(e instanceof Character)) {
+          panel.markDirty("objects", e);
+        }
+      };
+
+      for (const ef of cm.effects) {
+        const meta = getConsumableEffectMeta(ef.type);
+
+        const totalSocketEl = container.querySelector(`#prop-socket-consumable-effect-${ef.type}-total`);
+        if (totalSocketEl) {
+          const totalCtrl = new PropertyControl({
+            property: ef.totalAmountProp,
+            owner: e,
+            label: `Total ${meta.label} (${meta.unit})`,
+            step: meta.amountStep,
+            onUserChange: markConsumableEffectsDirty,
+          });
+          totalSocketEl.appendChild(totalCtrl.element);
+        }
+
+        const remSocketEl = container.querySelector(`#prop-socket-consumable-effect-${ef.type}-remaining`);
+        if (remSocketEl) {
+          const remCtrl = new PropertyControl({
+            property: ef.remainingAmountProp,
+            owner: e,
+            label: `Remaining ${meta.label} (${meta.unit})`,
+            step: Math.max(1, meta.amountStep * 0.5),
+            onUserChange: () => {
+              if (!(e instanceof Character)) {
+                panel.markDirty("objects", e);
+              }
+            },
+          });
+          remSocketEl.appendChild(remCtrl.element);
+        }
+
+        const rateSocketEl = container.querySelector(`#prop-socket-consumable-effect-${ef.type}-rate`);
+        if (rateSocketEl) {
+          const rateCtrl = new PropertyControl({
+            property: ef.rateProp,
+            owner: e,
+            label: `${meta.label} Rate (${meta.rateUnit})`,
+            step: meta.rateStep,
+            onUserChange: markConsumableEffectsDirty,
+          });
+          rateSocketEl.appendChild(rateCtrl.element);
+        }
       }
 
-      const remEnergySocketEl = container.querySelector("#prop-socket-consumable-remaining-energy");
-      if (remEnergySocketEl) {
-        const remCtrl = new PropertyControl({
-          property: cm.remainingEnergyJoulesProp,
-          owner: e,
-          label: "Remaining Energy (J)",
-          step: 50.0,
-          onUserChange: () => {
-            if (!(e instanceof Character)) {
-              panel.markDirty("objects", e);
-            }
-          },
+      container.querySelectorAll(".btn-toggle-consumable-effect").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const type = (btn as HTMLElement).dataset.effectType as ConsumableEffectType | undefined;
+          if (!type) return;
+          const ef = cm.getEffect(type);
+          if (!ef) return;
+          ef.enabled = !ef.enabled;
+          markConsumableEffectsDirty();
+          panel.renderEntityModules();
         });
-        remEnergySocketEl.appendChild(remCtrl.element);
+      });
+
+      container.querySelectorAll(".btn-remove-consumable-effect").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const type = (btn as HTMLElement).dataset.effectType as ConsumableEffectType | undefined;
+          if (!type) return;
+          cm.removeEffect(type);
+          markConsumableEffectsDirty();
+          panel.renderEntityModules();
+        });
+      });
+
+      const addEffectBtn = container.querySelector("#btn-add-consumable-effect") as HTMLButtonElement | null;
+      const addEffectDropdown = container.querySelector("#dropdown-add-consumable-effect") as HTMLElement | null;
+      if (addEffectBtn && addEffectDropdown) {
+        addEffectBtn.addEventListener("click", () => {
+          const isOpen = addEffectDropdown.style.display !== "none";
+          addEffectDropdown.style.display = isOpen ? "none" : "block";
+        });
       }
 
-      const consumeRateSocketEl = container.querySelector("#prop-socket-consumable-consume-rate");
-      if (consumeRateSocketEl) {
-        const rateCtrl = new PropertyControl({
-          property: cm.consumeRateWattsProp,
-          owner: e,
-          label: "Consume Rate (Watts = J/s)",
-          step: 25.0,
-          onUserChange: () => {
-            if (e.prefabId) {
-              e.overriddenProperties.add("consumable_consumeRate");
-              panel.updatePrefabInfoBadge();
-            }
-            if (!(e instanceof Character)) {
-              panel.markDirty("objects", e);
-            }
-          },
+      container.querySelectorAll(".btn-add-consumable-effect-item").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const type = (btn as HTMLElement).dataset.effectType as ConsumableEffectType | undefined;
+          if (!type) return;
+          cm.addEffect({ type });
+          markConsumableEffectsDirty();
+          panel.renderEntityModules();
         });
-        consumeRateSocketEl.appendChild(rateCtrl.element);
-      }
-
-      const healRateSocketEl = container.querySelector("#prop-socket-consumable-heal-rate");
-      if (healRateSocketEl) {
-        const healCtrl = new PropertyControl({
-          property: cm.healRateProp,
-          owner: e,
-          label: "Nutritional Healing Rate (HP/s)",
-          step: 1.0,
-          onUserChange: () => {
-            if (e.prefabId) {
-              e.overriddenProperties.add("consumable_healRate");
-              panel.updatePrefabInfoBadge();
-            }
-            if (!(e instanceof Character)) {
-              panel.markDirty("objects", e);
-            }
-          },
-        });
-        healRateSocketEl.appendChild(healCtrl.element);
-      }
+      });
     }
 
     // Gun Module controls

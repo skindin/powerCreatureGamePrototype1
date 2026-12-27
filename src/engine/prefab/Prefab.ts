@@ -1,5 +1,5 @@
 import { GameObject, Vector3D } from "../GameObject.js";
-import { ConsumableModule } from "../ConsumableModule.js";
+import { ConsumableModule, type ConsumableEffectType } from "../ConsumableModule.js";
 import { RollModule } from "../RollModule.js";
 import { GunModule } from "../GunModule.js";
 import { Arena } from "../Arena.js";
@@ -49,13 +49,10 @@ export class Prefab {
     let cloneConsumable: ConsumableModule | null = null;
     if (this.archetype.consumableModule) {
       const src = this.archetype.consumableModule;
-      const totalJoules = src.totalEnergyJoulesProp.get(this.archetype.properties);
       cloneConsumable = new ConsumableModule({
+        enabled: src.enabled,
         tag: src.tag,
-        totalEnergyJoules: totalJoules,
-        remainingEnergyJoules: totalJoules,
-        consumeRateWatts: src.consumeRateWattsProp.get(this.archetype.properties),
-        healRate: src.healRateProp.get(this.archetype.properties),
+        effects: src.cloneEffects(this.archetype.properties, true),
         minScaleFloor: src.minScaleFloor,
         minRadiusFloor: src.minRadiusFloor,
         unlimited: src.unlimited,
@@ -230,30 +227,50 @@ export class Prefab {
           ent.rollModule.bumpinessProp.set(Number(value), ent.properties);
         }
         break;
+      case "consumable_effects":
+      case "consumableModule.effects":
+        if (ent.consumableModule && Array.isArray(value)) {
+          ent.consumableModule.applySerializedEffects(value, ent.properties, false);
+        }
+        break;
       case "consumable_totalEnergy":
       case "consumableModule.totalEnergyJoules":
         if (ent.consumableModule) {
-          ent.consumableModule.totalEnergyJoulesProp.literalValue = Number(value);
-          ent.consumableModule.totalEnergyJoulesProp.set(Number(value), ent.properties);
-          // If not partially eaten, keep remaining full
-          if (ent.consumableModule.remainingEnergyJoulesProp.literalValue > Number(value)) {
-            ent.consumableModule.remainingEnergyJoulesProp.literalValue = Number(value);
-            ent.consumableModule.remainingEnergyJoulesProp.set(Number(value), ent.properties);
+          const ef = ent.consumableModule.getEffect("energy");
+          if (ef) {
+            const nextTotal = Math.max(0.1, Number(value));
+            ef.totalAmountProp.literalValue = nextTotal;
+            ef.totalAmountProp.set(nextTotal, ent.properties);
+            if (ef.remainingAmountProp.literalValue > nextTotal) {
+              ef.remainingAmountProp.literalValue = nextTotal;
+              ef.remainingAmountProp.set(nextTotal, ent.properties);
+            }
           }
         }
         break;
       case "consumable_consumeRate":
       case "consumableModule.consumeRateWatts":
         if (ent.consumableModule) {
-          ent.consumableModule.consumeRateWattsProp.literalValue = Number(value);
-          ent.consumableModule.consumeRateWattsProp.set(Number(value), ent.properties);
+          const ef = ent.consumableModule.getEffect("energy");
+          if (ef) {
+            const nextRate = Math.max(0.01, Number(value));
+            ef.rateProp.literalValue = nextRate;
+            ef.rateProp.set(nextRate, ent.properties);
+          }
         }
         break;
       case "consumable_healRate":
       case "consumableModule.healRate":
         if (ent.consumableModule) {
-          ent.consumableModule.healRateProp.literalValue = Number(value);
-          ent.consumableModule.healRateProp.set(Number(value), ent.properties);
+          const nextRate = Number(value);
+          if (nextRate > 0) {
+            const ef = ent.consumableModule.addEffect({ type: "health", enabled: true, rate: nextRate });
+            ef.rateProp.literalValue = nextRate;
+            ef.rateProp.set(nextRate, ent.properties);
+          } else {
+            const ef = ent.consumableModule.getEffect("health");
+            if (ef) ef.enabled = false;
+          }
         }
         break;
       case "consumable_tag":
@@ -343,11 +360,40 @@ export class Prefab {
       case "gunModule.bulletColor":
         if (ent.gunModule) ent.gunModule.bulletColor = String(value);
         break;
-      default:
+      default: {
+        const effMatch = propKey.match(/^(?:consumableModule\.effects\.(energy|health|stamina)\.(totalAmount|remainingAmount|rate|enabled)|consumable_effect_(energy|health|stamina)_(total|remaining|rate|enabled))$/);
+        if (effMatch && ent.consumableModule) {
+          const effType = (effMatch[1] || effMatch[3]) as ConsumableEffectType;
+          const field = effMatch[2] || effMatch[4];
+          const ef = ent.consumableModule.getEffect(effType);
+          if (ef) {
+            if (field === "totalAmount" || field === "total") {
+              const nextTotal = Math.max(0.1, Number(value));
+              ef.totalAmountProp.literalValue = nextTotal;
+              ef.totalAmountProp.set(nextTotal, ent.properties);
+              if (ef.remainingAmountProp.literalValue > nextTotal) {
+                ef.remainingAmountProp.literalValue = nextTotal;
+                ef.remainingAmountProp.set(nextTotal, ent.properties);
+              }
+            } else if (field === "remainingAmount" || field === "remaining") {
+              const nextRem = Math.max(0, Math.min(ef.getTotalAmount(ent.properties), Number(value)));
+              ef.remainingAmountProp.literalValue = nextRem;
+              ef.remainingAmountProp.set(nextRem, ent.properties);
+            } else if (field === "rate") {
+              const nextRate = Math.max(0.01, Number(value));
+              ef.rateProp.literalValue = nextRate;
+              ef.rateProp.set(nextRate, ent.properties);
+            } else if (field === "enabled") {
+              ef.enabled = Boolean(value);
+            }
+          }
+          break;
+        }
         if (ent.properties && ent.properties.has(propKey)) {
           ent.properties.set(propKey, Number(value));
         }
         break;
+      }
     }
   }
 }
