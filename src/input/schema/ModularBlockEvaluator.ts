@@ -130,6 +130,28 @@ export class ModularBlockEvaluator {
       return execCtx.keyStates?.justReleased(c) ?? false;
     };
 
+    // Helper to query whether a raw input code (keyboard, mouse, gamepad) is physically held down
+    const isButtonCodePhysicallyDown = (code: string | undefined | null): boolean => {
+      if (!code) return false;
+      if (code.startsWith("Gamepad")) {
+        const btn = ControlSchemaArbiter.parseGamepadButtonCode(code);
+        if (btn >= 0) {
+          if (execCtx.gamepadStates?.getValue && execCtx.gamepadStates.getValue(btn) > 0.15) return true;
+          if (execCtx.getGamepadButtonValue && execCtx.getGamepadButtonValue(execCtx.gamepadStates?.slotIndex ?? 0, btn) > 0.15) return true;
+          if (execCtx.gamepadStates?.isDown && execCtx.gamepadStates.isDown(btn)) return true;
+        }
+      } else if (code.startsWith("Mouse")) {
+        const idx = code === "MouseLeft" ? 0 : code === "MouseMiddle" ? 1 : code === "MouseRight" ? 2 : -1;
+        if (idx >= 0) {
+          if (execCtx.isMouseButtonDown(idx)) return true;
+          if (execCtx.mouseStates?.isDown && execCtx.mouseStates.isDown(idx)) return true;
+        }
+      } else {
+        if (tokens.isDown(code) || (execCtx.keyStates?.isDown && execCtx.keyStates.isDown(code))) return true;
+      }
+      return false;
+    };
+
     const defaultCleanForIntent = (intent: string): boolean => {
       if (
         intent.includes("forward") ||
@@ -2883,28 +2905,6 @@ export class ModularBlockEvaluator {
       return ent.id ?? null;
     };
     const grabTargetObjectId = getNetEntityId(execCtx.targetInReach);
-
-    // Helper to query whether a raw input code (keyboard, mouse, gamepad) is physically held down
-    const isButtonCodePhysicallyDown = (code: string | undefined | null): boolean => {
-      if (!code) return false;
-      if (code.startsWith("Gamepad")) {
-        const btn = ControlSchemaArbiter.parseGamepadButtonCode(code);
-        if (btn >= 0) {
-          if (execCtx.gamepadStates?.getValue && execCtx.gamepadStates.getValue(btn) > 0.15) return true;
-          if (execCtx.getGamepadButtonValue && execCtx.getGamepadButtonValue(execCtx.gamepadStates?.slotIndex ?? 0, btn) > 0.15) return true;
-          if (execCtx.gamepadStates?.isDown && execCtx.gamepadStates.isDown(btn)) return true;
-        }
-      } else if (code.startsWith("Mouse")) {
-        const idx = code === "MouseLeft" ? 0 : code === "MouseMiddle" ? 1 : code === "MouseRight" ? 2 : -1;
-        if (idx >= 0) {
-          if (execCtx.isMouseButtonDown(idx)) return true;
-          if (execCtx.mouseStates?.isDown && execCtx.mouseStates.isDown(idx)) return true;
-        }
-      } else {
-        if (tokens.isDown(code) || (execCtx.keyStates?.isDown && execCtx.keyStates.isDown(code))) return true;
-      }
-      return false;
-    };
 
     // Shared directional key evaluator (WASD / D-Pad) for locomotion and flight blocks
     const evalDirectionalMoveKeys = (
