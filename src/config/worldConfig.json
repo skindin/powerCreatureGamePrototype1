@@ -1,6 +1,6 @@
 {
-  "version": 312,
-  "lastSaved": "2026-12-25T13:01:36.795Z",
+  "version": 313,
+  "lastSaved": "2026-12-28T05:56:03.374Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -2602,7 +2602,8 @@
             "pickupAndConsumeSwapNonFood": true,
             "consumeHoldContinue": true,
             "consumeHoldThresholdMs": 220,
-            "consumeChainPickupOnHold": true
+            "consumeChainPickupOnHold": true,
+            "consumeToggleStopWhenFull": true
           },
           {
             "type": "throw",
@@ -6320,7 +6321,8 @@
                 "pickupAndConsumeSwapNonFood": true,
                 "consumeHoldContinue": true,
                 "consumeHoldThresholdMs": 220,
-                "consumeChainPickupOnHold": true
+                "consumeChainPickupOnHold": true,
+                "consumeToggleStopWhenFull": true
               },
               {
                 "type": "throw",
@@ -6884,7 +6886,8 @@
                 "consumeHoldContinue": true,
                 "consumeHoldThresholdMs": 220,
                 "consumeChainPickupOnHold": true,
-                "pickupAndConsumeSwapNonFood": true
+                "pickupAndConsumeSwapNonFood": true,
+                "consumeToggleStopWhenFull": true
               },
               {
                 "type": "throw",
@@ -9092,7 +9095,8 @@
               "pickupAndConsumeSwapNonFood": true,
               "consumeHoldContinue": true,
               "consumeHoldThresholdMs": 220,
-              "consumeChainPickupOnHold": true
+              "consumeChainPickupOnHold": true,
+              "consumeToggleStopWhenFull": true
             },
             {
               "type": "throw",
@@ -25986,7 +25990,40 @@
                 "id": "block-items-gp",
                 "name": "Item Interaction",
                 "enabled": true,
-                "inheritFromPrefabId": "prefab_player"
+                "pickup": {
+                  "code": null,
+                  "requireCleanPress": true
+                },
+                "drop": {
+                  "code": "GamepadB",
+                  "requireCleanPress": true
+                },
+                "swap": {
+                  "code": "GamepadRB",
+                  "requireCleanPress": true
+                },
+                "consume": {
+                  "code": "GamepadY",
+                  "requireCleanPress": false
+                },
+                "swapRequiresHolding": false,
+                "triggerPickupWhenEmptyHanded": true,
+                "additionalPickup": {
+                  "code": null
+                },
+                "pickupAndConsumeWhenEmpty": true,
+                "consumeMode": "toggle",
+                "fireWeapon": {
+                  "code": "GamepadRT"
+                },
+                "rawVectorPresetId": "raw_full_view",
+                "gunRawVectorPresetId": "raw_clamped_close",
+                "aimInputModeOverride": "inherit",
+                "consumeHoldContinue": true,
+                "consumeHoldThresholdMs": 220,
+                "consumeChainPickupOnHold": true,
+                "pickupAndConsumeSwapNonFood": true,
+                "consumeToggleStopWhenFull": true
               },
               {
                 "type": "throw",
@@ -28507,7 +28544,40 @@
               "id": "block-items-gp",
               "name": "Item Interaction",
               "enabled": true,
-              "inheritFromPrefabId": "prefab_player"
+              "pickup": {
+                "code": null,
+                "requireCleanPress": true
+              },
+              "drop": {
+                "code": "GamepadB",
+                "requireCleanPress": true
+              },
+              "swap": {
+                "code": "GamepadRB",
+                "requireCleanPress": true
+              },
+              "consume": {
+                "code": "GamepadY",
+                "requireCleanPress": false
+              },
+              "swapRequiresHolding": false,
+              "triggerPickupWhenEmptyHanded": true,
+              "additionalPickup": {
+                "code": null
+              },
+              "pickupAndConsumeWhenEmpty": true,
+              "consumeMode": "toggle",
+              "fireWeapon": {
+                "code": "GamepadRT"
+              },
+              "rawVectorPresetId": "raw_full_view",
+              "gunRawVectorPresetId": "raw_clamped_close",
+              "aimInputModeOverride": "inherit",
+              "consumeHoldContinue": true,
+              "consumeHoldThresholdMs": 220,
+              "consumeChainPickupOnHold": true,
+              "pickupAndConsumeSwapNonFood": true,
+              "consumeToggleStopWhenFull": true
             },
             {
               "type": "throw",
