@@ -718,8 +718,9 @@ export class VomitCapability {
     }
 
     const preservedFacing = char.facingAngle;
+    const hoverScale = arena.visualAltitudeScale ?? 0.5;
     const aimDx = aimTargetPos ? (aimTargetPos.x - char.position.x) : Math.cos(char.facingAngle);
-    const aimDy = aimTargetPos ? (aimTargetPos.y - char.position.y) : Math.sin(char.facingAngle);
+    const aimDy = aimTargetPos ? (aimTargetPos.y - (char.position.y - (char.position.z ?? 0) * hoverScale)) : Math.sin(char.facingAngle);
     const distToAim = aimTargetPos ? Math.hypot(aimDx, aimDy) : 1.0;
 
     if (!useHorizontalDirection && vomitBlock?.enableProximityCancel) {

@@ -159,8 +159,9 @@ export class ThrowCapability {
 
           let dirAngle = char.powerThrowAimAngle ?? char.facingAngle ?? 0;
           if (char.powerThrowAimAngle === null && aimTargetPos) {
+            const hoverScale = arena.visualAltitudeScale ?? 0.5;
             const adx = aimTargetPos.x - tkObj.position.x;
-            const ady = aimTargetPos.y - tkObj.position.y;
+            const ady = aimTargetPos.y - (tkObj.position.y - (tkObj.position.z ?? 0) * hoverScale);
             if (Math.hypot(adx, ady) > 0.05) {
               dirAngle = Math.atan2(ady, adx);
             }
@@ -217,9 +218,10 @@ export class ThrowCapability {
           char.activeTrajectory = null;
           return;
         }
+        const hoverScale = arena.visualAltitudeScale ?? 0.5;
         const cancelRadius = Math.max(0.55, (tkObj.colliderRadius ?? 0.25) + 0.3);
         const aimDx = aimTargetPos.x - tkObj.position.x;
-        const aimDy = aimTargetPos.y - tkObj.position.y;
+        const aimDy = aimTargetPos.y - (tkObj.position.y - (tkObj.position.z ?? 0) * hoverScale);
         const distToAim = Math.hypot(aimDx, aimDy);
 
         if (distToAim < cancelRadius) {
@@ -307,8 +309,9 @@ export class ThrowCapability {
       } else {
         char.activeTrajectory = null;
         if (isTkGun && !isTkThrowOverride && isAimingInput && aimTargetPos) {
+          const hoverScale = arena.visualAltitudeScale ?? 0.5;
           const tkGunShootDeadzone = Math.max(1.0, (tkObj.colliderRadius ?? 0.25) + 0.95);
-          const distToAim = Math.hypot(aimTargetPos.x - tkObj.position.x, aimTargetPos.y - tkObj.position.y);
+          const distToAim = Math.hypot(aimTargetPos.x - tkObj.position.x, aimTargetPos.y - (tkObj.position.y - (tkObj.position.z ?? 0) * hoverScale));
           char.isThrowCancelZone = distToAim < tkGunShootDeadzone;
         } else {
           char.isThrowCancelZone = false;
@@ -364,8 +367,9 @@ export class ThrowCapability {
 
         let dirAngle = char.powerThrowAimAngle ?? char.facingAngle ?? 0;
         if (char.powerThrowAimAngle === null && aimTargetPos) {
+          const hoverScale = arena.visualAltitudeScale ?? 0.5;
           const adx = aimTargetPos.x - char.position.x;
-          const ady = aimTargetPos.y - char.position.y;
+          const ady = aimTargetPos.y - (char.position.y - (char.position.z ?? 0) * hoverScale);
           if (Math.hypot(adx, ady) > 0.05) {
             dirAngle = Math.atan2(ady, adx);
           }
@@ -441,9 +445,10 @@ export class ThrowCapability {
         return;
       }
 
+      const hoverScale = arena.visualAltitudeScale ?? 0.5;
       const cancelRadius = throwBlock?.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + (char.heldObject?.colliderRadius ?? 0.26) + 0.3);
       const aimDx = aimTargetPos.x - char.position.x;
-      const aimDy = aimTargetPos.y - char.position.y;
+      const aimDy = aimTargetPos.y - (char.position.y - (char.position.z ?? 0) * hoverScale);
       const distToAim = Math.hypot(aimDx, aimDy);
 
       // Proximity cancel / minimum throw distance: Do not render trajectory when aiming within character body clearance

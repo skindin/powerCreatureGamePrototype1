@@ -1278,8 +1278,8 @@ export class Renderer {
           const activeGunObj =
             (char.heldObject?.gunModule && char.heldObject.gunModule.enabled ? char.heldObject : null) ||
             (char.telekineticTarget?.gunModule &&
-            char.telekineticTarget.gunModule.enabled &&
-            (char.isTelekineticObjectControl || (char as any).isHoldingTkGunFire)
+              char.telekineticTarget.gunModule.enabled &&
+              (char.isTelekineticObjectControl || (char as any).isHoldingTkGunFire)
               ? char.telekineticTarget
               : null);
           const isAimingOtherAbility = Boolean(
@@ -1307,10 +1307,7 @@ export class Renderer {
               : null;
             let gunTrajAim: { x: number; y: number };
             if (cursor) {
-              const cursorAimMode = cursor.aimMode ?? ((char as any).effectiveAimInputMode === "rawVector" && cursor.isGamepad ? "rawVector" : "cursor");
-              gunTrajAim = cursorAimMode === "rawVector"
-                ? { x: cursor.x, y: cursor.y - gunEmitterZ * gunHoverScale }
-                : { x: cursor.x, y: cursor.y };
+              gunTrajAim = { x: cursor.x, y: cursor.y };
             } else {
               const aimAngle = isRemoteGun
                 ? ((activeGunObj as any).facingAngle ?? char.facingAngle ?? 0)
@@ -1415,10 +1412,7 @@ export class Renderer {
               const originScreenX = originEnt.position.x * ppu;
               const originScreenY = (originEnt.position.y - (originEnt.position.z ?? 0) * hoverScale) * ppu;
               const originPad = Math.max(14, (originEnt.colliderRadius || 0.35) * ppu + 6);
-              const reticleY = !cChar.activeTrajectory
-                ? (cursor.y - (originEnt.position.z ?? 0) * hoverScale) * ppu
-                : cursorY;
-              this.trajectoryRenderer.drawAimReticle(cursorX, reticleY, reticleColor, false, "rawVector", originScreenX, originScreenY, originPad);
+              this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "rawVector", originScreenX, originScreenY, originPad);
             } else {
               this.trajectoryRenderer.drawAimReticle(cursorX, cursorY, reticleColor, false, "cursor");
             }

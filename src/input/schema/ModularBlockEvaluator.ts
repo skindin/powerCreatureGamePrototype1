@@ -2635,29 +2635,40 @@ export class ModularBlockEvaluator {
     (char as any)._prevCursorCharPos = { x: char.position.x, y: char.position.y };
 
     // Warped circle-to-viewport raw vector aiming projection for controller Raw Vector Mode
-    const rawOrigin = (
+    const rawOriginIsGrapple = Boolean(
       execCtx.gamepadStates &&
       char.grappledTarget &&
       !char.heldObject &&
       !isLaserAiming &&
       !isLaserFiring &&
       !isVomitAiming
-    )
-      ? char.grappledTarget.position
-      : (
-        execCtx.gamepadStates &&
-        char.telekineticTarget &&
-        !char.heldObject &&
-        !char.grappledTarget &&
-        (isTkObjectControlNow || isTkGunControlPreEval || isThrowOrShoveActivePreEval)
-      )
-        ? (isTkEnergyCutoff ? char.telekineticTarget.position : (char.telekineticFrozenPos ?? char.telekineticTarget.position))
-        : char.position;
+    );
+    const rawOriginIsTk = Boolean(
+      !rawOriginIsGrapple &&
+      execCtx.gamepadStates &&
+      char.telekineticTarget &&
+      !char.heldObject &&
+      !char.grappledTarget &&
+      (isTkObjectControlNow || isTkGunControlPreEval || isThrowOrShoveActivePreEval)
+    );
+    const rawOrigin = rawOriginIsGrapple
+      ? char.grappledTarget!.position
+      : (rawOriginIsTk
+        ? (isTkEnergyCutoff ? char.telekineticTarget!.position : (char.telekineticFrozenPos ?? char.telekineticTarget!.position))
+        : char.position);
+    const rawOriginZ = rawOriginIsGrapple
+      ? (char.grappledTarget!.position.z ?? 0)
+      : (rawOriginIsTk ? (char.telekineticTarget!.position.z ?? 0) : (char.position.z ?? 0));
+    const rawHoverScale = execCtx.arena?.visualAltitudeScale ?? 0.5;
+    const rawVisualOrigin = {
+      x: rawOrigin.x,
+      y: rawOrigin.y - rawOriginZ * rawHoverScale,
+    };
     const rawStickSource = cursorControlBlock?.stick === "leftStick"
       ? ((execCtx.gamepadStates as any)?.leftStick ?? (execCtx.gamepadStates ? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick") : null))
       : ((execCtx.gamepadStates as any)?.rightStick ?? (execCtx.gamepadStates ? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick") : null));
     const rawAimProj: RawStickViewportProjection = (execCtx.gamepadStates && effectiveAimMode === "rawVector")
-      ? projectStickToViewportEdge(rawOrigin, rawStickSource, activeCursorVp, execCtx.arena, {
+      ? projectStickToViewportEdge(rawVisualOrigin, rawStickSource, activeCursorVp, execCtx.arena, {
         marginPx: 10,
         deadzone: 0.001,
         mappingMode: activeRawVectorPreset?.mappingMode ?? "warpedViewport",
@@ -2787,17 +2798,8 @@ export class ModularBlockEvaluator {
       return char.lastMovementInputAngle ?? char.facingAngle ?? 0;
     };
 
-    const isRawPhysicalAim = Boolean(
-      execCtx.gamepadStates &&
-      effectiveAimMode === "rawVector" &&
-      !isSteerCursorActive &&
-      !char.isSteeringCursor &&
-      !isRightStickCursorActive &&
-      !locoBlock?.stickCursorInFront
-    );
-
     // Helper to get effective aim position for abilities:
-    // In Raw Vector Mode on Gamepad: warps circular stick deflection to the rectangular screen edges around `rawOrigin`
+    // In Raw Vector Mode on Gamepad: warps circular stick deflection to the rectangular screen edges around `rawVisualOrigin`
     // for positional throws/aims, and projects cleanly along the stick or character facing direction for directional abilities.
     // In Cursor Mode (or Mouse/Keyboard): abilities aim at targetAimPos (the cursor).
     const getEffectiveAimPos = (purpose?: "positional" | "directional"): { x: number; y: number } => {
@@ -2867,31 +2869,31 @@ export class ModularBlockEvaluator {
               isStickReleaseThrowModeActive
             );
           if (hasProxCancel) {
-            return { x: rawOrigin.x, y: rawOrigin.y };
+            return { x: rawVisualOrigin.x, y: rawVisualOrigin.y };
           }
           const lockedThrowAngle = !isVomitAiming ? getLockedThrowAimAngle() : null;
           const fallbackAngle = lockedThrowAngle ?? (char.facingAngle ?? 0);
-          const projFwd = projectDirectionToViewport(rawOrigin, fallbackAngle, 0.55, activeCursorVp, execCtx.arena, 10);
-          const fwdDist = Math.max(8.0, Math.hypot(projFwd.x - rawOrigin.x, projFwd.y - rawOrigin.y));
+          const projFwd = projectDirectionToViewport(rawVisualOrigin, fallbackAngle, 0.55, activeCursorVp, execCtx.arena, 10);
+          const fwdDist = Math.max(8.0, Math.hypot(projFwd.x - rawVisualOrigin.x, projFwd.y - rawVisualOrigin.y));
           return {
-            x: rawOrigin.x + Math.cos(fallbackAngle) * fwdDist,
-            y: rawOrigin.y + Math.sin(fallbackAngle) * fwdDist,
+            x: rawVisualOrigin.x + Math.cos(fallbackAngle) * fwdDist,
+            y: rawVisualOrigin.y + Math.sin(fallbackAngle) * fwdDist,
           };
         }
         if (rawAimProj.deflected) {
           if (purpose === "directional") {
-            const projDist = Math.hypot(rawAimProj.x - rawOrigin.x, rawAimProj.y - rawOrigin.y);
+            const projDist = Math.hypot(rawAimProj.x - rawVisualOrigin.x, rawAimProj.y - rawVisualOrigin.y);
             if (projDist < 0.05) {
               return {
-                x: rawOrigin.x + rawAimProj.dirX * 0.5,
-                y: rawOrigin.y + rawAimProj.dirY * 0.5,
+                x: rawVisualOrigin.x + rawAimProj.dirX * 0.5,
+                y: rawVisualOrigin.y + rawAimProj.dirY * 0.5,
               };
             }
           }
           return { x: rawAimProj.x, y: rawAimProj.y };
         }
         if (isTkObjectControlNow && char.telekineticTarget?.gunModule?.enabled) {
-          return { x: rawOrigin.x, y: rawOrigin.y };
+          return { x: rawVisualOrigin.x, y: rawVisualOrigin.y };
         }
         const lockedThrowOrShove = (isAimingTrajectory || char.isChargingShove || isThrowOrShoveActivePreEval)
           ? getLockedThrowAimAngle()
@@ -2899,11 +2901,11 @@ export class ModularBlockEvaluator {
         const rawAngle = isDraggingRaw
           ? (lockedThrowOrShove ?? getDragWalkAngle())
           : (lockedThrowOrShove ?? (char.facingAngle ?? 0));
-        const projFwd = projectDirectionToViewport(rawOrigin, rawAngle, 0.55, activeCursorVp, execCtx.arena, 10);
-        const dirDist = Math.max(8.0, Math.hypot(projFwd.x - rawOrigin.x, projFwd.y - rawOrigin.y));
+        const projFwd = projectDirectionToViewport(rawVisualOrigin, rawAngle, 0.55, activeCursorVp, execCtx.arena, 10);
+        const dirDist = Math.max(8.0, Math.hypot(projFwd.x - rawVisualOrigin.x, projFwd.y - rawVisualOrigin.y));
         return {
-          x: rawOrigin.x + Math.cos(rawAngle) * dirDist,
-          y: rawOrigin.y + Math.sin(rawAngle) * dirDist,
+          x: rawVisualOrigin.x + Math.cos(rawAngle) * dirDist,
+          y: rawVisualOrigin.y + Math.sin(rawAngle) * dirDist,
         };
       }
       return targetAimPos;
@@ -6962,9 +6964,7 @@ export class ModularBlockEvaluator {
           if ((char.isTelekineticObjectControl || isHoldingTkGunTrigger) && char.telekineticTarget?.gunModule?.enabled) {
             const tkGun = char.telekineticTarget;
             const effAimGun = getEffectiveAimPos();
-            const gunPlaneY = isRawPhysicalAim
-              ? effAimGun.y
-              : effAimGun.y + (tkGun.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
+            const gunPlaneY = effAimGun.y + (tkGun.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
             const gDx = effAimGun.x - tkGun.position.x;
             const gDy = gunPlaneY - tkGun.position.y;
             if (Math.hypot(gDx, gDy) > 0.05) {
@@ -7060,11 +7060,11 @@ export class ModularBlockEvaluator {
                     resolvedGunAngle = char.facingAngle ?? 0;
                   }
                 }
-                const projFwd = projectDirectionToViewport(rawOrigin, resolvedGunAngle, 0.55, activeCursorVp, execCtx.arena, 10);
-                const dirDist = Math.max(8.0, Math.hypot(projFwd.x - rawOrigin.x, projFwd.y - rawOrigin.y));
+                const projFwd = projectDirectionToViewport(rawVisualOrigin, resolvedGunAngle, 0.55, activeCursorVp, execCtx.arena, 10);
+                const dirDist = Math.max(8.0, Math.hypot(projFwd.x - rawVisualOrigin.x, projFwd.y - rawVisualOrigin.y));
                 effAim = {
-                  x: rawOrigin.x + Math.cos(resolvedGunAngle) * dirDist,
-                  y: rawOrigin.y + Math.sin(resolvedGunAngle) * dirDist,
+                  x: rawVisualOrigin.x + Math.cos(resolvedGunAngle) * dirDist,
+                  y: rawVisualOrigin.y + Math.sin(resolvedGunAngle) * dirDist,
                 };
               }
               (char as any)._activeGunAimAngle = resolvedGunAngle;
@@ -7076,9 +7076,7 @@ export class ModularBlockEvaluator {
             const originX = isRemoteGun ? activeGunObj.position.x : char.position.x;
             const originY = isRemoteGun ? activeGunObj.position.y : char.position.y;
             const gunHoverScale = execCtx.arena?.visualAltitudeScale ?? 0.5;
-            const planeAimY = isRawPhysicalAim
-              ? effAim.y
-              : effAim.y + (emitter.position.z ?? 0) * gunHoverScale;
+            const planeAimY = effAim.y + (emitter.position.z ?? 0) * gunHoverScale;
             const aimDx = effAim.x - originX;
             const aimDy = planeAimY - originY;
             const gunSpeed = gun.getBulletSpeed(activeGunObj.properties);
@@ -7111,9 +7109,7 @@ export class ModularBlockEvaluator {
             if (canActuallyFireNow) {
               isUsingItem = true;
               (char as any).isFiringWeapon = true;
-              const gunScreenAim = isRawPhysicalAim
-                ? { x: effAim.x, y: effAim.y - (emitter.position.z ?? 0) * gunHoverScale }
-                : effAim;
+              const gunScreenAim = effAim;
               shot = BulletManager.getInstance().fireBullet(char, gun, gunScreenAim, execCtx.arena, activeGunObj);
               if (shot) {
                 (char as any)._lastThrowRecoilTime = performance.now();
@@ -7522,9 +7518,7 @@ export class ModularBlockEvaluator {
           char.facingAngle = gunAimFacingAngle;
         } else {
           const effAim = getEffectiveAimPos();
-          const planeAimY = isRawPhysicalAim
-            ? effAim.y
-            : effAim.y + (char.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
+          const planeAimY = effAim.y + (char.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
           const aimDx = effAim.x - char.position.x;
           const aimDy = planeAimY - char.position.y;
           if (Math.hypot(aimDx, aimDy) > 0.05 && char.heldObject?.gunModule) {

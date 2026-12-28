@@ -3210,7 +3210,11 @@ export class PlayerManager {
           ?? cursorBlockForPresets?.rawVectorPresets?.find((p: any) => p.id === rawPresetId))
         : undefined;
       const activeVp = this.inputManager.getGamepadViewport(slotIndex) || this.inputManager.keyboardViewport;
-      const rawProj = projectStickToViewportEdge(char.position, aimStick, activeVp, this.arena, {
+      const rawVisualOrigin = {
+        x: char.position.x,
+        y: char.position.y - (char.position.z ?? 0) * hoverScale,
+      };
+      const rawProj = projectStickToViewportEdge(rawVisualOrigin, aimStick, activeVp, this.arena, {
         marginPx: 10,
         deadzone: 0.001,
         mappingMode: activeRawPreset?.mappingMode ?? "warpedViewport",
