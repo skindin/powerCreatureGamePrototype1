@@ -2443,8 +2443,13 @@ export class ModularBlockEvaluator {
           !isTkObjectControlNow &&
           !isTkElevationControlNow
         );
-        const isStickMovingCursor = !skipStickCursorInput && Boolean(stickVec) && stickMag > 0.02;
         const slotForAnchor = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
+        const rawStickVec = stickChoice === "leftStick"
+          ? slotForAnchor?.movementVector
+          : slotForAnchor?.aimStickVector;
+        const rawStickMag = rawStickVec ? Math.hypot(rawStickVec.x, rawStickVec.y) : 0;
+        const isPhysicallyPushingStick = !skipStickCursorInput && rawStickMag > 0.02;
+        const prevCharPosForDrag = slotForAnchor?.lastPlayerAnchorPos ?? prevCursorCharPos ?? char.position;
         if (controlMode === "aroundCharacter") {
           (char as any)._worldCursorDragRadius = null;
           const maxDist = presetMaxDist > 0 ? presetMaxDist : 6.0;
@@ -2486,6 +2491,8 @@ export class ModularBlockEvaluator {
               targetAimPos.y += char.position.y - anchorPos.y;
             }
           }
+          const prevCursorX = targetAimPos.x;
+          const prevCursorY = targetAimPos.y;
           if (!skipStickCursorInput && stickVec && stickMag > 0.02) {
             targetAimPos.x += stickVec.x * effectiveSpeed * execCtx.dt;
             targetAimPos.y += stickVec.y * effectiveSpeed * execCtx.dt;
@@ -2509,32 +2516,30 @@ export class ModularBlockEvaluator {
               (char as any)._worldCursorDragTargetId = curDragTargetId;
               (char as any)._worldCursorDragRadius = null;
             }
-            if (!isStickMovingCursor) {
-              if (typeof (char as any)._worldCursorDragRadius !== "number") {
-                (char as any)._worldCursorDragRadius = Math.hypot(
-                  targetAimPos.x - char.position.x,
-                  targetAimPos.y - char.position.y
-                );
-              }
-              const storedLeash = (char as any)._worldCursorDragRadius as number;
-              const effectiveLeash = maxDist > 0 ? Math.min(storedLeash, maxDist) : storedLeash;
-              const dx = targetAimPos.x - char.position.x;
-              const dy = targetAimPos.y - char.position.y;
-              const dist = Math.hypot(dx, dy);
-              if (dist > effectiveLeash && dist > 0.001) {
-                targetAimPos.x = char.position.x + (dx / dist) * effectiveLeash;
-                targetAimPos.y = char.position.y + (dy / dist) * effectiveLeash;
-                clampedByMaxDist = true;
-              }
-            } else if (maxDist > 0) {
-              const dx = targetAimPos.x - char.position.x;
-              const dy = targetAimPos.y - char.position.y;
-              const dist = Math.hypot(dx, dy);
-              if (dist > maxDist && dist > 0.001) {
-                targetAimPos.x = char.position.x + (dx / dist) * maxDist;
-                targetAimPos.y = char.position.y + (dy / dist) * maxDist;
-                clampedByMaxDist = true;
-              }
+            if (typeof (char as any)._worldCursorDragRadius !== "number") {
+              const initDist = Math.hypot(
+                prevCursorX - prevCharPosForDrag.x,
+                prevCursorY - prevCharPosForDrag.y
+              );
+              (char as any)._worldCursorDragRadius = maxDist > 0 ? Math.min(initDist, maxDist) : initDist;
+            }
+            let dragRadius = (char as any)._worldCursorDragRadius as number;
+            if (isPhysicallyPushingStick) {
+              const stickDistFromPrevChar = Math.hypot(
+                targetAimPos.x - prevCharPosForDrag.x,
+                targetAimPos.y - prevCharPosForDrag.y
+              );
+              dragRadius = maxDist > 0 ? Math.min(stickDistFromPrevChar, maxDist) : stickDistFromPrevChar;
+              (char as any)._worldCursorDragRadius = dragRadius;
+            }
+            const effectiveLeash = maxDist > 0 ? Math.min(dragRadius, maxDist) : dragRadius;
+            const dx = targetAimPos.x - char.position.x;
+            const dy = targetAimPos.y - char.position.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > effectiveLeash && dist > 0.001) {
+              targetAimPos.x = char.position.x + (dx / dist) * effectiveLeash;
+              targetAimPos.y = char.position.y + (dy / dist) * effectiveLeash;
+              clampedByMaxDist = true;
             }
           } else {
             (char as any)._worldCursorDragRadius = null;
@@ -2552,14 +2557,14 @@ export class ModularBlockEvaluator {
         }
 
         input.clampWorldPosToView(targetAimPos, activeCursorVp, 10, execCtx.arena);
-        if (
-          isDynamicWorldDragActive &&
-          (isStickMovingCursor || typeof (char as any)._worldCursorDragRadius !== "number")
-        ) {
-          (char as any)._worldCursorDragRadius = Math.hypot(
-            targetAimPos.x - char.position.x,
-            targetAimPos.y - char.position.y
+        if (isDynamicWorldDragActive && isPhysicallyPushingStick) {
+          const postDist = Math.hypot(
+            targetAimPos.x - prevCharPosForDrag.x,
+            targetAimPos.y - prevCharPosForDrag.y
           );
+          if (postDist < (char as any)._worldCursorDragRadius) {
+            (char as any)._worldCursorDragRadius = postDist;
+          }
         }
 
         const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
