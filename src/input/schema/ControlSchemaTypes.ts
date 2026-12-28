@@ -315,7 +315,7 @@ export interface InputPipelineBinding {
 
 export type ControllerAimInputMode = "rawVector" | "cursor";
 export type ControllerAimModeOverride = "inherit" | "cursor" | "rawVector";
-export type StickCursorAnchorMode = "screen" | "player";
+export type StickCursorAnchorMode = "screen" | "player" | "world";
 
 export interface StickCursorPreset {
   id: string;
@@ -324,7 +324,7 @@ export interface StickCursorPreset {
   cursorSpeed?: number;          // Optional override in world units/sec (0 or undefined = inherit Cursor Control block base speed)
   maxDistance?: number;          // 0 = full viewport/arena; > 0 clamps radius from character
   lockDistanceToMax?: boolean;   // For aroundCharacter mode
-  anchorMode?: StickCursorAnchorMode; // "screen" (stick to screen) or "player" (stick to player relative offset)
+  anchorMode?: StickCursorAnchorMode; // "screen" (stick to screen), "player" (stick to player relative offset), or "world" (stick to global position when stick is idle)
   followCharacter?: boolean;     // Shift cursor with character movement in freeCursor mode
   speedBoostEnabled?: boolean;   // Whether a cursor speed multiplier applies (past speedBoostThreshold)
   speedBoostThreshold?: number;  // Minimum stick deflection (0.0 - 0.98) for multiplier (0.0 = always active)
@@ -650,7 +650,7 @@ export interface CursorControlBlock extends ControlBlockBase {
   mouseSensitivity?: number;   // Mouse movement multiplier on Keyboard & Mouse when virtual cursor is active (default 1.0)
   maxDistance?: number;        // Optional clamp radius around character (0 = full arena in freeCursor; default 6.0 in aroundCharacter)
   lockDistanceToMax?: boolean; // In aroundCharacter mode, lock cursor distance to maxDistance instead of scaling with stick deflection
-  anchorMode?: StickCursorAnchorMode; // "screen" (default, stick to screen) or "player" (stick to player relative offset)
+  anchorMode?: StickCursorAnchorMode; // "screen" (default, stick to screen), "player" (stick to player relative offset), or "world" (stick to global position when stick is idle)
   followCharacter?: boolean;   // In freeCursor mode, shift cursor with character displacement (default false; cursor stays fixed in world space)
   speedBoostEnabled?: boolean;   // Default true: multiply cursor speed when stick deflection exceeds speedBoostThreshold
   speedBoostThreshold?: number;  // Stick magnitude threshold (0.15-0.98, default 0.8) where cursor exits boost circle and speeds up
@@ -759,7 +759,7 @@ export interface TelekinesisControlBlock extends ControlBlockBase {
   releaseTrigger?: BlockInputSlot;       // Optional dedicated release trigger (falls back to Item Interaction drop when empty)
   flingTrigger?: BlockInputSlot;         // Optional dedicated quick fling trigger (falls back to Throwing block when empty)
   faceHeldObject?: boolean;              // Default true: automatically face the floating object while holding it
-  frozenObjectAnchor?: "inherit" | "player" | "screen"; // Anchor mode for frozen floating object when preparing throw, shooting gun, or locking elevation
+  frozenObjectAnchor?: "inherit" | "player" | "screen" | "world"; // Anchor mode for frozen floating object when preparing throw, shooting gun, or locking elevation
   elevationMode?: "manualDrag" | "fixedSurfaceOffset"; // Default "manualDrag": hold + vertical drag; "fixedSurfaceOffset": toggle/hold floating at fixed height above highest surface below
   floatHeight?: number;                                // Default 1.5 (world units): target height above highest surface below when floating in fixedSurfaceOffset mode
   floatActivationMode?: "toggle" | "hold";             // Default "toggle": press to toggle floating on/off; "hold": float only while button held

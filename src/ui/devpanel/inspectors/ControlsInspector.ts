@@ -43,6 +43,7 @@ import {
   type StanceGateMode,
   type StanceGateTargetBlockType,
   type VomitControlBlock,
+  type StickCursorAnchorMode,
   type StickCursorPreset,
   type RawVectorPreset,
 } from "../../../input/schema/ControlSchemaTypes.js";
@@ -3027,6 +3028,7 @@ export class ControlsInspector {
                   <option value="inherit" ${(b.frozenObjectAnchor ?? (isGp ? "inherit" : "player")) === "inherit" ? "selected" : ""}>🔄 Inherit Game Cursor Anchor</option>
                   <option value="player" ${(b.frozenObjectAnchor ?? (isGp ? "inherit" : "player")) === "player" ? "selected" : ""}>🧍 Stick to Player (Relative to Character)</option>
                   <option value="screen" ${(b.frozenObjectAnchor ?? (isGp ? "inherit" : "player")) === "screen" ? "selected" : ""}>🖥️ Stick to Screen (Fixed on Screen)</option>
+                  <option value="world" ${(b.frozenObjectAnchor ?? (isGp ? "inherit" : "player")) === "world" ? "selected" : ""}>🌍 Stick to Global Position (World Space)</option>
                 </select>
               </div>
             </div>
@@ -3860,7 +3862,7 @@ export class ControlsInspector {
         if (b.followCharacter === undefined) b.followCharacter = false;
         if (b.anchorMode === undefined) b.anchorMode = b.followCharacter ? "player" : "screen";
         if (b.mouseSensitivity === undefined) b.mouseSensitivity = 1.0;
-        const blockAnchor: "screen" | "player" = b.anchorMode ?? (b.followCharacter ? "player" : "screen");
+        const blockAnchor: StickCursorAnchorMode = b.anchorMode ?? (b.followCharacter ? "player" : "screen");
         b.speedBoostEnabled = b.speedBoostEnabled !== false;
         b.speedBoostThreshold = b.speedBoostThreshold ?? 0.8;
         b.speedBoostMultiplier = b.speedBoostMultiplier ?? 2.0;
@@ -3999,11 +4001,12 @@ export class ControlsInspector {
                     <input type="number" step="0.5" min="0" max="40" class="block-cursor-max-dist dev-input" data-block-id="${b.id}" value="${b.maxDistance ?? 0}" style="width: 60px; font-size: 0.68rem; padding: 2px 4px; background: #0f172a; color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px;" />
                     <span style="font-size: 0.58rem; color: #64748b;">(0 = full arena)</span>
                   </div>
-                  <div style="display: flex; align-items: center; gap: 8px;" title="Stick to Screen keeps the cursor pinned to its screen position like a mouse; Stick to Player moves the cursor with your character while still clamping to screen/map bounds.">
+                  <div style="display: flex; align-items: center; gap: 8px;" title="Stick to Screen keeps the cursor pinned to its screen position like a mouse; Stick to Player moves the cursor with your character; Stick to Global Position leaves the cursor at its world coordinates when the stick isn't pushed.">
                     <span style="font-size: 0.64rem; color: #94a3b8; font-weight: 600;">Cursor Anchor:</span>
                     <select class="block-cursor-anchor-mode dev-select" data-block-id="${b.id}" style="font-size: 0.68rem; padding: 2px 6px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(56,189,248,0.4); border-radius: 3px;">
                       <option value="screen" ${blockAnchor === "screen" ? "selected" : ""}>🖥️ Stick to Screen</option>
                       <option value="player" ${blockAnchor === "player" ? "selected" : ""}>🧍 Stick to Player</option>
+                      <option value="world" ${blockAnchor === "world" ? "selected" : ""}>🌍 Stick to Global Position</option>
                     </select>
                   </div>
                   <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; margin-top: 4px;">
@@ -4075,7 +4078,7 @@ export class ControlsInspector {
                 ${cursorPresets.map((p, idx) => {
           const pAround = p.controlMode === "aroundCharacter";
           const pBoost = Boolean(p.speedBoostEnabled);
-          const pAnchor: "screen" | "player" = p.anchorMode ?? (p.followCharacter ? "player" : "screen");
+          const pAnchor: StickCursorAnchorMode = p.anchorMode ?? (p.followCharacter ? "player" : "screen");
           return `
                     <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(56, 189, 248, 0.22); border-radius: 5px;">
                       <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
@@ -4106,11 +4109,12 @@ export class ControlsInspector {
                           <span style="font-size: 0.56rem; color: #64748b;">u</span>
                         </div>
                         ${!pAround ? `
-                          <div style="display: flex; align-items: center; gap: 5px;" title="Stick to Screen keeps cursor pinned on screen like a mouse; Stick to Player preserves the character-relative offset even near map edges (clamped to screen bounds).">
+                          <div style="display: flex; align-items: center; gap: 5px;" title="Stick to Screen keeps cursor pinned on screen like a mouse; Stick to Player preserves the character-relative offset; Stick to Global Position leaves the cursor at its world coordinates when the stick isn't pushed.">
                             <span style="font-size: 0.60rem; color: #94a3b8;">Anchor:</span>
                             <select class="cursor-preset-anchor-mode dev-select" data-block-id="${b.id}" data-preset-idx="${idx}" style="font-size: 0.65rem; padding: 2px 5px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(56,189,248,0.35); border-radius: 3px;">
                               <option value="screen" ${pAnchor === "screen" ? "selected" : ""}>🖥️ Stick to Screen</option>
                               <option value="player" ${pAnchor === "player" ? "selected" : ""}>🧍 Stick to Player</option>
+                              <option value="world" ${pAnchor === "world" ? "selected" : ""}>🌍 Stick to Global Position</option>
                             </select>
                           </div>
                         ` : `
@@ -6974,7 +6978,7 @@ export class ControlsInspector {
           const block = blocks.find((b) => b.id === bId) as TelekinesisControlBlock;
           if (block) {
             const val = (e.target as HTMLSelectElement).value;
-            block.frozenObjectAnchor = val === "player" || val === "screen" ? val : "inherit";
+            block.frozenObjectAnchor = val === "player" || val === "screen" || val === "world" ? val : "inherit";
             ControlsInspector.syncLiveWorkingSchema();
             refreshInheritanceUi(bId);
           }
@@ -7687,7 +7691,8 @@ export class ControlsInspector {
           const bId = (sel as HTMLElement).dataset.blockId;
           const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
           if (block) {
-            const val = ((e.target as HTMLSelectElement).value === "player" ? "player" : "screen") as "screen" | "player";
+            const raw = (e.target as HTMLSelectElement).value;
+            const val: StickCursorAnchorMode = raw === "player" || raw === "world" ? raw : "screen";
             block.anchorMode = val;
             block.followCharacter = val === "player";
             ControlsInspector.syncLiveWorkingSchema();
@@ -7989,7 +7994,8 @@ export class ControlsInspector {
         el.addEventListener("change", () => {
           const bId = el.dataset.blockId;
           const idx = parseInt(el.dataset.presetIdx || "-1", 10);
-          const val = (el.value === "player" ? "player" : "screen") as "screen" | "player";
+          const raw = el.value;
+          const val: StickCursorAnchorMode = raw === "player" || raw === "world" ? raw : "screen";
           mutateCursorPreset(bId, idx, (p) => {
             p.anchorMode = val;
             p.followCharacter = val === "player";

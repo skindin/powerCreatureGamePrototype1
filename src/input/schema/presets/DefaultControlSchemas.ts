@@ -35,6 +35,20 @@ export const DEFAULT_STICK_CURSOR_PRESETS: StickCursorPreset[] = [
     minCursorSpeed: 5,
     showBoostCircle: false,
   },
+  {
+    id: "cursor_global_drag",
+    name: "Global Position (Drag)",
+    controlMode: "freeCursor",
+    cursorSpeed: 25,
+    maxDistance: 0,
+    anchorMode: "world",
+    followCharacter: false,
+    speedBoostEnabled: false,
+    speedBoostThreshold: 0,
+    speedBoostMultiplier: 0.6,
+    minCursorSpeed: 10,
+    showBoostCircle: false,
+  },
 ];
 
 export const DEFAULT_RAW_VECTOR_PRESETS: RawVectorPreset[] = [
@@ -1672,6 +1686,8 @@ export const SkyKestrelGamepadControlBlocks: ControlBlock[] = [
     flingTrigger: { code: null, requireCleanPress: true },
     faceHeldObject: true,
     frozenObjectAnchor: "inherit",
+    aimInputModeOverride: "cursor",
+    cursorPresetId: "cursor_global_drag",
   },
   {
     type: "telepunch",

@@ -3085,6 +3085,20 @@
                 "minCursorSpeed": 10,
                 "showBoostCircle": false,
                 "anchorMode": "player"
+              },
+              {
+                "id": "cursor_global_drag",
+                "name": "Global Position (Drag)",
+                "controlMode": "freeCursor",
+                "cursorSpeed": 25,
+                "maxDistance": 0,
+                "anchorMode": "world",
+                "followCharacter": false,
+                "speedBoostEnabled": false,
+                "speedBoostThreshold": 0,
+                "speedBoostMultiplier": 0.6,
+                "minCursorSpeed": 10,
+                "showBoostCircle": false
               }
             ],
             "rawVectorPresets": [
@@ -6804,6 +6818,20 @@
                     "minCursorSpeed": 10,
                     "showBoostCircle": false,
                     "anchorMode": "player"
+                  },
+                  {
+                    "id": "cursor_global_drag",
+                    "name": "Global Position (Drag)",
+                    "controlMode": "freeCursor",
+                    "cursorSpeed": 25,
+                    "maxDistance": 0,
+                    "anchorMode": "world",
+                    "followCharacter": false,
+                    "speedBoostEnabled": false,
+                    "speedBoostThreshold": 0,
+                    "speedBoostMultiplier": 0.6,
+                    "minCursorSpeed": 10,
+                    "showBoostCircle": false
                   }
                 ],
                 "rawVectorPresets": [
@@ -9578,6 +9606,20 @@
                   "minCursorSpeed": 10,
                   "showBoostCircle": false,
                   "anchorMode": "player"
+                },
+                {
+                  "id": "cursor_global_drag",
+                  "name": "Global Position (Drag)",
+                  "controlMode": "freeCursor",
+                  "cursorSpeed": 25,
+                  "maxDistance": 0,
+                  "anchorMode": "world",
+                  "followCharacter": false,
+                  "speedBoostEnabled": false,
+                  "speedBoostThreshold": 0,
+                  "speedBoostMultiplier": 0.6,
+                  "minCursorSpeed": 10,
+                  "showBoostCircle": false
                 }
               ],
               "rawVectorPresets": [
@@ -20653,6 +20695,20 @@
                     "minCursorSpeed": 10,
                     "showBoostCircle": false,
                     "anchorMode": "player"
+                  },
+                  {
+                    "id": "cursor_global_drag",
+                    "name": "Global Position (Drag)",
+                    "controlMode": "freeCursor",
+                    "cursorSpeed": 25,
+                    "maxDistance": 0,
+                    "anchorMode": "world",
+                    "followCharacter": false,
+                    "speedBoostEnabled": false,
+                    "speedBoostThreshold": 0,
+                    "speedBoostMultiplier": 0.6,
+                    "minCursorSpeed": 10,
+                    "showBoostCircle": false
                   }
                 ],
                 "rawVectorPresets": [
@@ -23518,6 +23574,20 @@
                   "minCursorSpeed": 10,
                   "showBoostCircle": false,
                   "anchorMode": "player"
+                },
+                {
+                  "id": "cursor_global_drag",
+                  "name": "Global Position (Drag)",
+                  "controlMode": "freeCursor",
+                  "cursorSpeed": 25,
+                  "maxDistance": 0,
+                  "anchorMode": "world",
+                  "followCharacter": false,
+                  "speedBoostEnabled": false,
+                  "speedBoostThreshold": 0,
+                  "speedBoostMultiplier": 0.6,
+                  "minCursorSpeed": 10,
+                  "showBoostCircle": false
                 }
               ],
               "rawVectorPresets": [
@@ -26070,7 +26140,7 @@
                 "floatActivationMode": "hold",
                 "aimInputModeOverride": "cursor",
                 "objectAimModeOverride": "inherit",
-                "cursorPresetId": "cursor_precision",
+                "cursorPresetId": "cursor_global_drag",
                 "frozenObjectAnchor": "player",
                 "movementToggleTrigger": {
                   "code": "GamepadX",
@@ -28624,7 +28694,7 @@
               "floatActivationMode": "hold",
               "aimInputModeOverride": "cursor",
               "objectAimModeOverride": "inherit",
-              "cursorPresetId": "cursor_precision",
+              "cursorPresetId": "cursor_global_drag",
               "frozenObjectAnchor": "player",
               "movementToggleTrigger": {
                 "code": "GamepadX",
