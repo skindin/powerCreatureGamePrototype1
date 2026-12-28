@@ -779,6 +779,7 @@ export class ModularBlockEvaluator {
     let isThrow = false;
     let isSwap = false;
     let isUsingItem = false;
+    (char as any).isConsumeStandbyFull = false;
     let isLaserAiming = false;
     let isLaserFiring = false;
     let isMeleeRequested = false;
@@ -6864,6 +6865,9 @@ export class ModularBlockEvaluator {
                 }
                 if (!isFullForToggle) {
                   isUsingItem = true;
+                  (char as any).isConsumeStandbyFull = false;
+                } else {
+                  (char as any).isConsumeStandbyFull = true;
                 }
               } else {
                 (char as any)._isConsumeToggledOn = false;
@@ -7957,6 +7961,7 @@ export class ModularBlockEvaluator {
     if (isDrop || isThrow || isSwap || (!char.heldObject && !char.grappledTarget && !char.telekineticTarget)) {
       (char as any)._isConsumeToggledOn = false;
       (char as any)._toggledConsumeItemId = null;
+      (char as any).isConsumeStandbyFull = false;
       isUsingItem = false;
     }
 
