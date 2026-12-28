@@ -315,84 +315,6 @@ export class EntityPass {
       }
     }
 
-    // Active eat flash (whether holding or toggling, actively eating or toggled ON while full)
-    // plus expanding nutrient pulse ring when actively consuming
-    const consumingChar = allCharacters.find(
-      (c) => (c.heldObject === obj || c.grappledTarget === obj || c.telekineticTarget === obj) && c.isUsingItem && c.canConsumeHeldObject()
-    );
-    const standbyFullChar = allCharacters.find(
-      (c) => (c.heldObject === obj || c.grappledTarget === obj || c.telekineticTarget === obj) && Boolean((c as any).isConsumeStandbyFull)
-    );
-    const consumableForFlash = obj.consumableModule || obj.foodModule;
-    const auraColor = obj.color || (obj.consumableModule?.unlimited ? "#ff1493" : "#22c55e");
-    if (consumableForFlash && consumableForFlash.enabled && (consumingChar || standbyFullChar)) {
-      const flashPulse = (Math.sin(performance.now() * 0.011) + 1) * 0.5;
-      const auraOuterR = renderRadius + 10 + flashPulse * 12;
-      const auraRingR = renderRadius + 5 + flashPulse * 7;
-      let auraRgb: [number, number, number] | null = null;
-      const trimmedColor = auraColor.trim();
-      if (/^#[0-9a-fA-F]{6}$/.test(trimmedColor)) {
-        auraRgb = [
-          parseInt(trimmedColor.slice(1, 3), 16),
-          parseInt(trimmedColor.slice(3, 5), 16),
-          parseInt(trimmedColor.slice(5, 7), 16),
-        ];
-      } else if (/^#[0-9a-fA-F]{3}$/.test(trimmedColor)) {
-        auraRgb = [
-          parseInt(trimmedColor[1] + trimmedColor[1], 16),
-          parseInt(trimmedColor[2] + trimmedColor[2], 16),
-          parseInt(trimmedColor[3] + trimmedColor[3], 16),
-        ];
-      }
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(x, y, auraOuterR, 0, Math.PI * 2);
-      ctx.arc(x, y, renderRadius, 0, Math.PI * 2, true);
-      if (auraRgb) {
-        const [r, g, b] = auraRgb;
-        const grad = ctx.createRadialGradient(x, y, renderRadius, x, y, auraOuterR);
-        grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${0.10 + flashPulse * 0.34})`);
-        grad.addColorStop(0.5, `rgba(${r}, ${g}, ${b}, ${0.04 + flashPulse * 0.18})`);
-        grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
-        ctx.fillStyle = grad;
-        ctx.globalAlpha = 1;
-      } else {
-        ctx.fillStyle = auraColor;
-        ctx.globalAlpha = 0.10 + flashPulse * 0.28;
-      }
-      ctx.fill("evenodd");
-
-      ctx.beginPath();
-      ctx.arc(x, y, auraRingR, 0, Math.PI * 2);
-      ctx.strokeStyle = auraColor;
-      ctx.lineWidth = 3.5 + flashPulse * 2.0;
-      ctx.globalAlpha = 0.12 + flashPulse * 0.38;
-      ctx.shadowColor = auraColor;
-      ctx.shadowBlur = 8 + flashPulse * 8;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(x, y, auraRingR, 0, Math.PI * 2);
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 1.2;
-      ctx.globalAlpha = 0.04 + flashPulse * 0.20;
-      ctx.shadowBlur = 0;
-      ctx.stroke();
-      ctx.restore();
-    }
-    if (consumingChar) {
-      const pulseT = (performance.now() % 600) / 600;
-      ctx.save();
-      ctx.strokeStyle = auraColor;
-      ctx.globalAlpha = 0.48 * (1 - pulseT);
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(x, y, renderRadius + pulseT * 14, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
     this.drawRollIndicator(ctx, obj, x, y, renderRadius);
     ctx.restore();
 
@@ -1651,6 +1573,8 @@ export class EntityPass {
     if (!holdingChar) return;
 
     const isEating = Boolean(holdingChar.isUsingItem && holdingChar.canConsumeHeldObject());
+    const isEatStandbyFull = Boolean((holdingChar as any).isConsumeStandbyFull);
+    const isEatActive = isEating || isEatStandbyFull;
     const isVomitGlob =
       obj.id.startsWith("vomit_glob_") ||
       (cMod.tag || "").trim().toLowerCase() === "vomit" ||
@@ -1662,11 +1586,11 @@ export class EntityPass {
     );
     const ratio = cMod.getRemainingRatio(obj.properties);
 
-    // For unlimited items, they have infinite energy and never deplete — do NOT show a draining pie bar!
-    if (cMod.unlimited) return;
+    // For unlimited items, only show the status ring when actively eating or toggled on while full
+    if (cMod.unlimited && !isEatActive) return;
 
-    // Display if actively eating, actively depositing into a barf ball, or partially filled/eaten (remaining < total)
-    if (!isEating && !isDepositingVomit && ratio >= 0.999) return;
+    // Display if eat is active (eating or toggled ON while full), actively depositing into a barf ball, or partially filled/eaten (remaining < total)
+    if (!isEatActive && !isDepositingVomit && ratio >= 0.999) return;
 
     // Radius positioned cleanly outside the food sprite and stem/leaf (skip stem padding for barf balls / non-food)
     const hasFoodStem = !isVomitGlob && (cMod.tag ?? "food") === "food";
@@ -1675,31 +1599,56 @@ export class EntityPass {
 
     ctx.save();
 
-    // 1. Subtle, clean circular track ring
+    // 1. Steady dark circular track ring
     ctx.beginPath();
     ctx.arc(x, y, ringRadius, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.72)";
-    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = isEatActive ? "rgba(15, 23, 42, 0.75)" : "rgba(15, 23, 42, 0.55)";
+    ctx.lineWidth = isEatActive ? 3.6 : 2.5;
     ctx.stroke();
 
-    // 2. Active progress ring showing portion or infinite eating
+    // 2. Active progress ring showing portion or infinite eating (flashes directly when eat is active)
     const activeColor = cMod.unlimited
       ? "#ff1493"
       : isDepositingVomit
         ? "#84cc16"
-        : (isEating ? "#22c55e" : "rgba(34, 197, 94, 0.80)");
+        : (isEatActive ? "#22c55e" : "rgba(34, 197, 94, 0.72)");
     const ringRatio = cMod.unlimited ? 1.0 : ratio;
     if (ringRatio > 0.005) {
-      ctx.beginPath();
-      ctx.arc(x, y, ringRadius, -Math.PI / 2, -Math.PI / 2 + ringRatio * Math.PI * 2, false);
-      ctx.strokeStyle = activeColor;
-      ctx.lineWidth = 2.5;
-      ctx.lineCap = "round";
-      if (isEating || isDepositingVomit) {
+      const startAngle = -Math.PI / 2;
+      const endAngle = startAngle + ringRatio * Math.PI * 2;
+      if (isEatActive) {
+        const flashPulse = (Math.sin(performance.now() * 0.012) + 1) * 0.5;
+        ctx.beginPath();
+        ctx.arc(x, y, ringRadius, startAngle, endAngle, false);
+        ctx.strokeStyle = activeColor;
+        ctx.lineWidth = 2.5 + flashPulse * 1.4;
+        ctx.globalAlpha = 0.35 + flashPulse * 0.65;
+        ctx.lineCap = "round";
         ctx.shadowColor = activeColor;
-        ctx.shadowBlur = 4;
+        ctx.shadowBlur = 2 + flashPulse * 7;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(x, y, ringRadius, startAngle, endAngle, false);
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.4;
+        ctx.globalAlpha = flashPulse * 0.55;
+        ctx.lineCap = "round";
+        ctx.shadowBlur = 0;
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(x, y, ringRadius, startAngle, endAngle, false);
+        ctx.strokeStyle = activeColor;
+        ctx.lineWidth = 2.5;
+        ctx.globalAlpha = 1;
+        ctx.lineCap = "round";
+        if (isDepositingVomit) {
+          ctx.shadowColor = activeColor;
+          ctx.shadowBlur = 4;
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
     }
 
     ctx.restore();
