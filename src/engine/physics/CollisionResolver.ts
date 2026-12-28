@@ -369,10 +369,12 @@ export class CollisionResolver {
       b.position.y = pB0.y + b.velocity.y * tHit;
     }
 
-    // Combined restitution
+    // Combined restitution: Character-on-character contact is purely inelastic (restitution = 0)
+    // to match discrete TOI and prevent artificial elastic bouncing at high swept speeds.
+    const isCharCharContact = a.isCharacter && b.isCharacter;
     const bounceA = a.hasBounce && a.bounceMod !== null ? a.bounceMod : 0;
     const bounceB = b.hasBounce && b.bounceMod !== null ? b.bounceMod : 0;
-    const restitution = Math.max(bounceA, bounceB);
+    const restitution = isCharCharContact ? 0 : Math.max(bounceA, bounceB);
 
     // 3D vertical relative velocity (e.g. landing on top of each other or vertical collision)
     const vzA = (!a.isImmovable && a.hasVerticalVelocity) ? a.verticalVelocity : 0;

@@ -1097,7 +1097,6 @@ export class DevPanel {
             <p class="section-desc">Two-part bot testbed: tune Developer-side awareness &amp; input limits (noise, turn cap, latency) and hot-reload isolated runtime scripts.</p>
 
             <div style="display: flex; gap: 6px; margin-bottom: 6px;">
-              <select id="bot-spawn-prefab-select" class="dev-select" style="flex: 1; padding: 3px 6px; font-size: 0.72rem;" title="Character Prefab"></select>
               <select id="bot-spawn-script-select" class="dev-select" style="flex: 1; padding: 3px 6px; font-size: 0.72rem;" title="Initial Bot Script"></select>
             </div>
 

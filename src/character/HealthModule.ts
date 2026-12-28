@@ -367,7 +367,10 @@ export class HealthModule {
 
     const isOnline = (character as any)._isInOnlineMode === true;
     const isServerEntity = (character as any).isServerEntity === true;
-    if ((isOnline || (character as any).isRemotePlayer) && !isServerEntity) {
+    const isLocalAiBot = character.controllerType === "ai" && character.role === "local_ai";
+    if (isLocalAiBot) {
+      this.isServerAuthoritativeOnly = false;
+    } else if ((isOnline || (character as any).isRemotePlayer) && !isServerEntity) {
       this.isServerAuthoritativeOnly = true;
     } else if (!isOnline && !(character as any).isRemotePlayer) {
       this.isServerAuthoritativeOnly = false;

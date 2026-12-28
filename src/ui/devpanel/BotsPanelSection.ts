@@ -5,7 +5,6 @@ import {
   type BotController,
 } from "../../ai/index.js";
 import { Character } from "../../character/Character.js";
-import { prefabManager } from "../../engine/prefab/PrefabManager.js";
 import type { DevPanel } from "../DevPanel.js";
 
 const TOGGLE_ACTIONS: readonly BotActionKey[] = [
@@ -61,12 +60,10 @@ export class BotsPanelSection {
       const pm = BotsPanelSection.getPlayerManager(panel);
       if (!pm || typeof pm.spawnBot !== "function") return;
 
-      const prefabSel = container.querySelector("#bot-spawn-prefab-select") as HTMLSelectElement | null;
       const scriptSel = container.querySelector("#bot-spawn-script-select") as HTMLSelectElement | null;
-      const prefabId = prefabSel?.value || undefined;
       const scriptId = scriptSel?.value || "chaser";
 
-      const bot: Character = pm.spawnBot({ prefabId, scriptId });
+      const bot: Character = pm.spawnBot({ prefabId: "prefab_bot", scriptId });
       panel.updateSelectorOptions(false);
       BotsPanelSection.renderBots(panel);
 
@@ -97,21 +94,6 @@ export class BotsPanelSection {
 
     const badgeEl = container.querySelector("#badge-bots-count") as HTMLElement | null;
     if (badgeEl) badgeEl.textContent = String(bots.length);
-
-    // Populate spawn dropdowns
-    const prefabSel = container.querySelector("#bot-spawn-prefab-select") as HTMLSelectElement | null;
-    if (prefabSel) {
-      const prev = prefabSel.value;
-      const charPrefabs = prefabManager
-        .getAll()
-        .filter((p) => p.archetype instanceof Character);
-      let opts = `<option value="">Default Character</option>`;
-      for (const p of charPrefabs) {
-        const sel = p.id === prev ? "selected" : "";
-        opts += `<option value="${escapeHtml(p.id)}" ${sel}>${escapeHtml(p.icon)} ${escapeHtml(p.name)}</option>`;
-      }
-      prefabSel.innerHTML = opts;
-    }
 
     const scripts = botScriptRegistry.list();
     const scriptSel = container.querySelector("#bot-spawn-script-select") as HTMLSelectElement | null;

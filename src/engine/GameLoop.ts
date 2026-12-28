@@ -922,9 +922,12 @@ export class GameLoop {
       Boolean(this.playerManager?.isOnlineMode);
     for (const ch of this.allCharacters) {
       if (!(ch as any).isServerEntity) {
-        (ch as any)._isInOnlineMode = isOnlineModeActive;
+        const isLocalAiBot = ch.controllerType === "ai" && ch.role === "local_ai";
+        (ch as any)._isInOnlineMode = isLocalAiBot ? false : isOnlineModeActive;
         if (ch.healthModule) {
-          ch.healthModule.isServerAuthoritativeOnly = isOnlineModeActive || Boolean((ch as any).isRemotePlayer);
+          ch.healthModule.isServerAuthoritativeOnly = isLocalAiBot
+            ? false
+            : (isOnlineModeActive || Boolean((ch as any).isRemotePlayer));
         }
       }
     }

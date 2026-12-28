@@ -298,9 +298,10 @@ export class PlayerManager {
     });
     const x = options?.x ?? defaultSpawn.x;
     const y = options?.y ?? defaultSpawn.y;
-    const color = options?.color ?? "#10b981";
-    const name = options?.name ?? `Bot ${index}`;
+    const color = options?.color ?? "#38bdf8";
+    const name = options?.name ?? `🤖 Bot ${index}`;
     const botId = `bot_${Date.now()}_${index}`;
+    const resolvedPrefabId = options?.prefabId || "prefab_bot";
 
     const char = new Character({
       id: botId,
@@ -313,26 +314,32 @@ export class PlayerManager {
       playerId: botId,
       playerNumber: 0,
       name,
-      hasCustomName: Boolean(options?.name),
+      hasCustomName: true,
       controllerType: "ai",
       role: "local_ai",
     });
 
-    if (options?.prefabId) {
-      const pf = prefabManager.get(options.prefabId);
-      if (pf && pf.archetype instanceof Character) {
-        applyCharacterConfig(char, serializeCharacter(pf.archetype, { skipControlSchema: true }));
-      }
-      char.prefabId = options.prefabId;
-      char.id = botId;
-      char.playerId = botId;
-      char.name = name;
-      char.color = color;
-      char.playerColor = color;
-      char.position.x = x;
-      char.position.y = y;
-      char.position.z = defaultSpawn.z ?? 0;
+    const pf = prefabManager.get(resolvedPrefabId) ?? prefabManager.get("prefab_player");
+    const usedFallbackGoat = Boolean(pf && pf.id === "prefab_player" && resolvedPrefabId === "prefab_bot");
+    if (pf && pf.archetype instanceof Character) {
+      applyCharacterConfig(char, serializeCharacter(pf.archetype, { skipControlSchema: true }));
     }
+    if (usedFallbackGoat) {
+      char.laserModule = null;
+    }
+    if (char.rigidbodyModule) {
+      char.baseMass = char.rigidbodyModule.mass;
+    }
+    char.prefabId = resolvedPrefabId;
+    char.id = botId;
+    char.playerId = botId;
+    char.name = name;
+    char.hasCustomName = true;
+    char.color = color;
+    char.playerColor = color;
+    char.position.x = x;
+    char.position.y = y;
+    char.position.z = defaultSpawn.z ?? 0;
 
     const controller = new BotController({
       scriptId: options?.scriptId,
