@@ -94,6 +94,11 @@ function readHeldItem(item: GameObject | null): BotHeldItemSnapshot | null {
     id: item.id,
     name: item.name,
     kind: classifyEntity(item),
+    position: {
+      x: item.position.x,
+      y: item.position.y,
+      z: item.position.z ?? 0,
+    },
     ...(item.hasMass ? { mass: item.mass } : {}),
     edible,
   };
@@ -145,6 +150,7 @@ function buildSelfObservation(self: Character, profile: BotProfile): BotSelfObse
     health?: BotHealthSnapshot;
     energy?: BotEnergySnapshot;
     heldItem?: BotHeldItemSnapshot | null;
+    grappledItem?: BotHeldItemSnapshot | null;
     availableAbilities?: BotAbilityName[];
   } = {
     id: self.id,
@@ -181,6 +187,7 @@ function buildSelfObservation(self: Character, profile: BotProfile): BotSelfObse
 
   if (aw.seeSelfHeldItem) {
     out.heldItem = readHeldItem(self.heldObject);
+    out.grappledItem = readHeldItem(self.grappledTarget);
   }
 
   return out;

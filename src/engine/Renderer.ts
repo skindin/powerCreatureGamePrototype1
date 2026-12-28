@@ -1089,13 +1089,14 @@ export class Renderer {
       const activeAimTargets: { x: number; y: number; z?: number }[] = [];
       for (const char of visibleCharacters) {
         if (isRemoteForThisView(char)) continue;
+        const isAiBot = char.controllerType === "ai" || char.role === "local_ai" || char.role === "remote_ai";
 
         const isHoldingGun = Boolean(
           char.heldObject?.gunModule &&
           char.heldObject.gunModule.enabled &&
           !(char.isChargingThrow || char.isAimingWallClear || char.isHoldingThrowRelease || char.isTriggerPullThrowing)
         );
-        if (char.activeTrajectory?.landPoint && !isHoldingGun) {
+        if (!isAiBot && char.activeTrajectory?.landPoint && !isHoldingGun) {
           activeAimTargets.push({
             x: char.activeTrajectory.landPoint.x,
             y: char.activeTrajectory.landPoint.y,
@@ -1260,6 +1261,8 @@ export class Renderer {
       for (const char of visibleCharacters) {
         // Do NOT show throw trajectory and destination marker to a remote client / other screen
         if (isRemoteForThisView(char)) continue;
+        const isAiBot = char.controllerType === "ai" || char.role === "local_ai" || char.role === "remote_ai";
+        if (isAiBot) continue;
 
         const isLaserMode = Boolean(
           char.isLaserAiming ||
@@ -1471,7 +1474,8 @@ export class Renderer {
             (character as any).isChargingVomit ||
             (character as any).isHoldingVomitRelease
           );
-          if (character.activeTrajectory && !isCharLaserMode && (!isCharHoldingGun || isCharThrowOverride)) {
+          const isCharAiBot = character.controllerType === "ai" || character.role === "local_ai" || character.role === "remote_ai";
+          if (!isCharAiBot && character.activeTrajectory && !isCharLaserMode && (!isCharHoldingGun || isCharThrowOverride)) {
             this.trajectoryRenderer.drawTrajectory(character.activeTrajectory, ppu, arena, this.viewSettings, activeAimCursor, character);
           } else if (isUsingGamepad && activeAimCursor) {
             this.trajectoryRenderer.drawAimReticle(activeAimCursor.x * ppu, activeAimCursor.y * ppu, character.playerColor);

@@ -43,6 +43,7 @@ export interface BotHeldItemSnapshot {
   readonly id: string;
   readonly name: string;
   readonly kind: BotEntityKind;
+  readonly position?: BotVec3;
   readonly mass?: number;
   readonly edible?: boolean;
 }
@@ -59,6 +60,7 @@ export interface BotSelfObservation {
   readonly health?: BotHealthSnapshot;
   readonly energy?: BotEnergySnapshot;
   readonly heldItem?: BotHeldItemSnapshot | null;
+  readonly grappledItem?: BotHeldItemSnapshot | null;
   readonly availableAbilities?: readonly BotAbilityName[];
 }
 

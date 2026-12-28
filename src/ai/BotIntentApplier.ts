@@ -1,5 +1,6 @@
 import type { Character } from "../character/Character.js";
 import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
+import { GrappleCapability } from "../character/capabilities/GrappleCapability.js";
 import type { Arena } from "../engine/Arena.js";
 import type { GameObject } from "../engine/GameObject.js";
 import type { BotControlIntent } from "./BotControls.js";
@@ -124,8 +125,12 @@ export function applyBotControlIntent(ctx: BotIntentApplyContext): void {
     }
   }
 
-  // Throw
+  // Throw / Heavy-Object Shove
   if (character.heldObject && character.throwModule?.enabled) {
+    character.isChargingShove = false;
+    character.shoveChargeStartTime = null;
+    character.shoveChargeProgress = 0;
+
     if (intent.throwArcRatio !== null) {
       character.savedArcRatio = intent.throwArcRatio;
       character.hasUserSetArcRatio = true;
@@ -152,8 +157,55 @@ export function applyBotControlIntent(ctx: BotIntentApplyContext): void {
       );
       character.isAimingTrajectory = false;
     }
+  } else if (character.grappledTarget && character.grappleModule?.enabled) {
+    character.isAimingTrajectory = false;
+    const grappled = character.grappledTarget;
+    let shoveAngle = character.facingAngle;
+    if (aimTargetPos) {
+      const sDx = aimTargetPos.x - grappled.position.x;
+      const sDy = aimTargetPos.y - grappled.position.y;
+      if (Math.hypot(sDx, sDy) > 0.05) {
+        shoveAngle = Math.atan2(sDy, sDx);
+      } else if (aimDir) {
+        shoveAngle = Math.atan2(aimDir.y, aimDir.x);
+      }
+    } else if (aimDir) {
+      shoveAngle = Math.atan2(aimDir.y, aimDir.x);
+    }
+
+    if (intent.throwRelease) {
+      const now = performance.now();
+      const chargeProgress =
+        character.shoveChargeStartTime !== null
+          ? Math.min(1.0, Math.max(0.25, (now - character.shoveChargeStartTime) / 700))
+          : intent.throwArcRatio !== null
+            ? Math.max(0.25, intent.throwArcRatio)
+            : 0.85;
+      GrappleCapability.executeShove(character, shoveAngle, chargeProgress);
+      character.isChargingShove = false;
+      character.shoveChargeStartTime = null;
+      character.shoveChargeProgress = 0;
+    } else if (intent.throwHold) {
+      const now = performance.now();
+      character.isChargingShove = true;
+      if (character.shoveChargeStartTime === null) {
+        character.shoveChargeStartTime = now;
+      }
+      character.shoveChargeProgress = Math.min(
+        1.0,
+        Math.max(0.0, (now - character.shoveChargeStartTime) / 700)
+      );
+      character.shoveAimAngle = shoveAngle;
+    } else {
+      character.isChargingShove = false;
+      character.shoveChargeStartTime = null;
+      character.shoveChargeProgress = 0;
+    }
   } else {
     character.isAimingTrajectory = false;
+    character.isChargingShove = false;
+    character.shoveChargeStartTime = null;
+    character.shoveChargeProgress = 0;
   }
 
   // Consume / Use Held Item
