@@ -324,38 +324,46 @@ export class EntityPass {
       (c) => (c.heldObject === obj || c.grappledTarget === obj || c.telekineticTarget === obj) && Boolean((c as any).isConsumeStandbyFull)
     );
     const consumableForFlash = obj.consumableModule || obj.foodModule;
+    const auraColor = obj.color || (obj.consumableModule?.unlimited ? "#ff1493" : "#22c55e");
     if (consumableForFlash && consumableForFlash.enabled && (consumingChar || standbyFullChar)) {
-      const flashPulse = (Math.sin(performance.now() * 0.0065) + 1) * 0.5;
-      const isUnlimited = Boolean(obj.consumableModule?.unlimited);
-      const auraR = renderRadius + 3.5 + flashPulse * 2.5;
+      const flashPulse = (Math.sin(performance.now() * 0.01) + 1) * 0.5;
+      const auraR = renderRadius + 4.5 + flashPulse * 4.5;
       ctx.save();
       ctx.beginPath();
       ctx.arc(x, y, auraR, 0, Math.PI * 2);
-      ctx.strokeStyle = isUnlimited
-        ? `rgba(255, 20, 147, ${(0.08 + flashPulse * 0.24).toFixed(3)})`
-        : `rgba(74, 222, 128, ${(0.06 + flashPulse * 0.22).toFixed(3)})`;
-      ctx.lineWidth = 6.0;
+      ctx.strokeStyle = auraColor;
+      ctx.lineWidth = 10 + flashPulse * 4;
+      ctx.globalAlpha = 0.22 + flashPulse * 0.36;
+      ctx.shadowColor = auraColor;
+      ctx.shadowBlur = 10 + flashPulse * 10;
       ctx.stroke();
 
       ctx.beginPath();
       ctx.arc(x, y, auraR, 0, Math.PI * 2);
-      ctx.strokeStyle = isUnlimited
-        ? `rgba(255, 105, 180, ${(0.18 + flashPulse * 0.50).toFixed(3)})`
-        : `rgba(134, 239, 172, ${(0.14 + flashPulse * 0.48).toFixed(3)})`;
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = auraColor;
+      ctx.lineWidth = 3.0;
+      ctx.globalAlpha = 0.45 + flashPulse * 0.50;
+      ctx.shadowBlur = 0;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(x, y, auraR, 0, Math.PI * 2);
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.2;
+      ctx.globalAlpha = 0.15 + flashPulse * 0.45;
       ctx.stroke();
       ctx.restore();
     }
     if (consumingChar) {
       const pulseT = (performance.now() % 600) / 600;
-      const pulseColor = obj.consumableModule?.unlimited
-        ? `rgba(255, 20, 147, ${0.85 * (1 - pulseT)})`
-        : `rgba(34, 197, 94, ${0.75 * (1 - pulseT)})`;
-      ctx.strokeStyle = pulseColor;
-      ctx.lineWidth = 2.5;
+      ctx.save();
+      ctx.strokeStyle = auraColor;
+      ctx.globalAlpha = 0.9 * (1 - pulseT);
+      ctx.lineWidth = 3.0;
       ctx.beginPath();
       ctx.arc(x, y, renderRadius + pulseT * 12, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.restore();
     }
 
     this.drawRollIndicator(ctx, obj, x, y, renderRadius);
