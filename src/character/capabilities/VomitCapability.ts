@@ -733,7 +733,10 @@ export class VomitCapability {
     const energyDerivedSpeed = maxKineticJ > 0.01
       ? Math.sqrt((2 * maxKineticJ) / Math.max(0.1, globMass))
       : 0;
-    const launchSpeed = Math.max(2.0, energyDerivedSpeed);
+    const launchSpeed =
+      mod.launchConsumesEnergy && !pool.infiniteEnergy && (pool.isExhausted || affordableLaunchEnergy <= 0.01)
+        ? 0
+        : Math.max(2.0, energyDerivedSpeed);
 
     return {
       availableEnergy,
@@ -1065,6 +1068,22 @@ export class VomitCapability {
     const minFloor = mod.getMinRemainingEnergyFloor(char.properties);
     const availableEnergy = curEnergy - minFloor;
     const requestedEnergy = mod.getEnergyPerGlob(char.properties);
+
+    if (
+      mod.launchConsumesEnergy &&
+      !pool.infiniteEnergy &&
+      (pool.isExhausted || pool.getCurrentStamina(char.properties) <= 0.5)
+    ) {
+      clearVomitSizeChargeState();
+      pool.notifyInsufficientEnergy({
+        abilityId: "vomit_launch",
+        demandedAmount: mod.getMaxLaunchEnergy(char.properties),
+        isBurst: true,
+        unit: "J",
+        registry: char.properties,
+      });
+      return null;
+    }
 
     if (!pool.infiniteEnergy && availableEnergy <= 0.01) {
       clearVomitSizeChargeState();

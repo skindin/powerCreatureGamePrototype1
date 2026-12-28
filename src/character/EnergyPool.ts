@@ -240,6 +240,7 @@ export class EnergyPool {
     this.currentStaminaProp.set(clamped, registry);
     if (clamped <= 0.0001) {
       this.isExhausted = true;
+      (this as any)._lastExhaustedAtMs = typeof performance !== "undefined" ? performance.now() : Date.now();
     } else if (this.isExhausted && clamped >= max * this.recoveryThresholdRatio - 0.0001) {
       this.isExhausted = false;
       this.clearStaminaInsufficientAlert();
@@ -637,6 +638,7 @@ export class EnergyPool {
 
     if (targetWatts <= 0.0001) {
       this.isExhausted = true;
+      (this as any)._lastExhaustedAtMs = typeof performance !== "undefined" ? performance.now() : Date.now();
       if (effectiveAbilityId) {
         this._activeAllocations.delete(effectiveAbilityId);
         this.notifyInsufficientEnergy({ abilityId: effectiveAbilityId, demandedAmount: requestedPowerWatts, isBurst: false, unit: "W/s", registry });
@@ -682,6 +684,7 @@ export class EnergyPool {
 
       if (nextS <= 0.0001) {
         this.isExhausted = true;
+        (this as any)._lastExhaustedAtMs = typeof performance !== "undefined" ? performance.now() : Date.now();
       } else if (!this.isExhausted) {
         this.lastInsufficientAlert = null;
       }
@@ -778,6 +781,7 @@ export class EnergyPool {
 
     if (curStamina <= 0.0001) {
       this.isExhausted = true;
+      (this as any)._lastExhaustedAtMs = typeof performance !== "undefined" ? performance.now() : Date.now();
       this.notifyInsufficientEnergy({ abilityId, demandedAmount: demandedJoules, isBurst: true, registry });
       return { granted: false, grantedJoules: 0, fraction: 0, peakWatts: 0 };
     }
@@ -804,10 +808,13 @@ export class EnergyPool {
     this.consumePartial(grantedJoules, registry);
 
     // Deduct stamina directly in Joules
+    const nowBurstMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    (this as any)._lastBurstAtMs = nowBurstMs;
     const nextStamina = Math.max(0, curStamina - grantedJoules);
     this.currentStaminaProp.set(nextStamina, registry);
     if (nextStamina <= 0.0001) {
       this.isExhausted = true;
+      (this as any)._lastExhaustedAtMs = nowBurstMs;
     } else if (!this.isExhausted) {
       this.lastInsufficientAlert = null;
     }
@@ -996,12 +1003,16 @@ export class EnergyPool {
     const maxS = this.getMaxStamina(registry);
     this.currentStaminaProp.set(maxS, registry);
     this.isExhausted = false;
+    (this as any)._lastBurstAtMs = 0;
+    (this as any)._lastExhaustedAtMs = 0;
     this.lastInsufficientAlert = null;
   }
 
   public reset(registry?: ObjectPropertiesRegistry): void {
     this.refill(registry);
     this.lastInsufficientAlert = null;
+    (this as any)._lastBurstAtMs = 0;
+    (this as any)._lastExhaustedAtMs = 0;
     this.livePowerDraw = 0;
     this.currentWattageProp.set(0.0, registry);
     this.recentPeakWattage = 0;

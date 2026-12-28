@@ -532,6 +532,14 @@ export class LocalPlayerNetReconciler {
       localChar.energyPool.recoveryThresholdRatio = c.recoveryThresholdRatio;
     }
     const mainBus = localChar.getEnergyBus("bus_main") || localChar.energyBusses.values().next().value;
+    const lastExhaustedMs = Number((localChar.energyPool as any)?._lastExhaustedAtMs ?? 0);
+    const lastBurstMs = Number((localChar.energyPool as any)?._lastBurstAtMs ?? 0);
+    const exhaustionGraceMs = Math.max(450, rawRttMs * 2 + 150);
+    const burstGraceMs = Math.max(350, rawRttMs * 1.5 + 100);
+    const isRecentlyExhaustedLocally = Boolean(
+      localChar.energyPool?.isExhausted && nowMs - lastExhaustedMs < exhaustionGraceMs
+    );
+    const isRecentlyBurstLocally = Boolean(nowMs - lastBurstMs < burstGraceMs);
     if (mainBus && c.currentStaminaSeconds !== undefined) {
       const curStam = mainBus.getCurrentStamina(localChar.properties);
       const maxS = mainBus.getMaxStamina(localChar.properties);
@@ -546,6 +554,8 @@ export class LocalPlayerNetReconciler {
         } else {
           mainBus.currentStaminaProp.set(curStam + (projected - curStam) * 0.35, localChar.properties);
         }
+      } else if ((isRecentlyExhaustedLocally || isRecentlyBurstLocally) && c.currentStaminaSeconds > curStam) {
+        // Ignore trailing pre-burst/pre-exhaustion server stamina snapshots during RTT grace window
       } else {
         const staminaDeadzone = Math.max(150.0, activeDrainWatts * Math.max(0.2, rttSec));
         const stamErr = c.currentStaminaSeconds - curStam;
@@ -558,11 +568,18 @@ export class LocalPlayerNetReconciler {
     }
     if (c.isExhausted !== undefined && localChar.energyPool) {
       const wasExhausted = localChar.energyPool.isExhausted;
-      localChar.energyPool.isExhausted = c.isExhausted;
-      if (wasExhausted && !c.isExhausted) {
-        const alert = localChar.energyPool.lastInsufficientAlert;
-        if (alert && (alert.limitingResource === "stamina" || alert.limitingResource === "both")) {
-          localChar.energyPool.lastInsufficientAlert = null;
+      if (c.isExhausted) {
+        localChar.energyPool.isExhausted = true;
+        if (!wasExhausted) {
+          (localChar.energyPool as any)._lastExhaustedAtMs = nowMs;
+        }
+      } else if (!isRecentlyExhaustedLocally) {
+        localChar.energyPool.isExhausted = false;
+        if (wasExhausted) {
+          const alert = localChar.energyPool.lastInsufficientAlert;
+          if (alert && (alert.limitingResource === "stamina" || alert.limitingResource === "both")) {
+            localChar.energyPool.lastInsufficientAlert = null;
+          }
         }
       }
     }

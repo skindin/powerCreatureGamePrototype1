@@ -365,6 +365,12 @@ export class ServerReliableActionProcessor {
           } : undefined;
           const savedMaxPower = char.throwModule.maxPowerProp.literalValue;
           let bumpedMaxPower = false;
+          const throwConsumesEnergy = Boolean(char.throwModule.consumesEnergy && char.energyPool && char.energyPool.enabled && !char.energyPool.infiniteEnergy);
+          if (throwConsumesEnergy && char.energyPool) {
+            if (char.energyPool.isExhausted || char.energyPool.getCurrentStamina(char.properties) <= 0.5) {
+              continue;
+            }
+          }
           if (char.energyPool && launchVel) {
             const pool = char.energyPool;
             const heldMass = throwTarget.hasMass ? Math.max(0.1, throwTarget.mass) : 1.0;
@@ -372,19 +378,18 @@ export class ServerReliableActionProcessor {
             const poolEfficiency = Math.max(0.01, pool.getMuscleEfficiency(char.properties));
             const neededJoules = (0.5 * heldMass * launchSpeed * launchSpeed) / poolEfficiency + 10;
             const curStam = pool.getCurrentStamina(char.properties);
-            const curEnergy = pool.infiniteEnergy ? Infinity : pool.getCurrentEnergy(char.properties);
-            // Allow modest RTT stamina/energy tolerance without gifting huge free energy
-            if (pool.isExhausted && curStam >= neededJoules * 0.5 && curEnergy >= neededJoules * 0.5) {
-              pool.isExhausted = false;
-            }
-            if (curStam < neededJoules && (curStam >= neededJoules * 0.5 || neededJoules - curStam <= 150)) {
+            // Allow only a tiny RTT tolerance without clearing exhaustion or minting free stamina/energy
+            if (
+              !pool.isExhausted &&
+              !pool.infiniteEnergy &&
+              curStam < neededJoules &&
+              curStam >= neededJoules * 0.85 &&
+              neededJoules - curStam <= 60
+            ) {
               pool.currentStaminaProp.set(
                 Math.min(pool.getMaxStamina(char.properties), neededJoules),
                 char.properties
               );
-            }
-            if (!pool.infiniteEnergy && curEnergy < neededJoules && neededJoules - curEnergy <= 150) {
-              pool.currentEnergyProp.set(neededJoules, char.properties);
             }
             if (char.throwModule.maxPowerProp.get(char.properties) < neededJoules) {
               char.throwModule.maxPowerProp.set(neededJoules, char.properties);
@@ -693,12 +698,27 @@ export class ServerReliableActionProcessor {
           const shoveTarget = char.grappledTarget;
           const shoveAngle = (act as any).shoveAngle ?? act.aimX ?? char.facingAngle;
           const shoveCharge = (act as any).shoveCharge ?? (act as any).chargeProgress ?? 1.0;
-          if (char.energyPool) {
-            char.energyPool.isExhausted = false;
+          const shoveConsumesEnergy = Boolean(
+            char.grappleModule?.consumesEnergy !== false &&
+            char.energyPool &&
+            char.energyPool.enabled &&
+            !char.energyPool.infiniteEnergy
+          );
+          if (shoveConsumesEnergy && char.energyPool) {
+            if (char.energyPool.isExhausted || char.energyPool.getCurrentStamina(char.properties) <= 0.5) {
+              continue;
+            }
+            const kin = GrappleCapability.calculateShoveKinematics(char, shoveTarget, shoveCharge);
             const curStam = char.energyPool.getCurrentStamina(char.properties);
-            const maxStam = char.energyPool.getMaxStamina(char.properties);
-            if (curStam < maxStam * 0.25) {
-              char.energyPool.currentStaminaProp.set(maxStam, char.properties);
+            if (
+              curStam < kin.demandedMetabolicJoules &&
+              curStam >= kin.demandedMetabolicJoules * 0.9 &&
+              kin.demandedMetabolicJoules - curStam <= 60
+            ) {
+              char.energyPool.currentStaminaProp.set(
+                Math.min(char.energyPool.getMaxStamina(char.properties), kin.demandedMetabolicJoules),
+                char.properties
+              );
             }
           }
           const shoved = GrappleCapability.executeShove(char, shoveAngle, shoveCharge);

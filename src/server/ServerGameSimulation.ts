@@ -813,35 +813,53 @@ export class ServerGameSimulation {
             y: (pkt as any).launchStartY,
             z: (pkt as any).launchStartZ ?? 0
           } : undefined;
-          if (char.energyPool && launchVel) {
-            const pool = char.energyPool;
-            const heldMass = char.heldObject.hasMass ? Math.max(0.1, char.heldObject.mass) : 1.0;
-            const launchSpeed = Math.hypot(launchVel.vx, launchVel.vy, launchVel.vz);
-            const poolEfficiency = Math.max(0.01, pool.getMuscleEfficiency(char.properties));
-            const neededJoules = (0.5 * heldMass * launchSpeed * launchSpeed) / poolEfficiency + 100;
-            pool.isExhausted = false;
-            const curStam = pool.getCurrentStamina(char.properties);
-            if (curStam < neededJoules) {
-              pool.currentStaminaProp.set(neededJoules, char.properties);
+          const savedMaxPower = char.throwModule.maxPowerProp.literalValue;
+          let bumpedMaxPower = false;
+          const throwConsumesEnergy = Boolean(char.throwModule.consumesEnergy && char.energyPool && char.energyPool.enabled && !char.energyPool.infiniteEnergy);
+          let thrown: GameObject | null = null;
+          if (!throwConsumesEnergy || !(char.energyPool!.isExhausted || char.energyPool!.getCurrentStamina(char.properties) <= 0.5)) {
+            if (char.energyPool && launchVel) {
+              const pool = char.energyPool;
+              const heldMass = char.heldObject.hasMass ? Math.max(0.1, char.heldObject.mass) : 1.0;
+              const launchSpeed = Math.hypot(launchVel.vx, launchVel.vy, launchVel.vz);
+              const poolEfficiency = Math.max(0.01, pool.getMuscleEfficiency(char.properties));
+              const neededJoules = (0.5 * heldMass * launchSpeed * launchSpeed) / poolEfficiency + 10;
+              const curStam = pool.getCurrentStamina(char.properties);
+              if (
+                !pool.isExhausted &&
+                !pool.infiniteEnergy &&
+                curStam < neededJoules &&
+                curStam >= neededJoules * 0.85 &&
+                neededJoules - curStam <= 60
+              ) {
+                pool.currentStaminaProp.set(
+                  Math.min(pool.getMaxStamina(char.properties), neededJoules),
+                  char.properties
+                );
+              }
+              if (char.throwModule.maxPowerProp.get(char.properties) < neededJoules) {
+                char.throwModule.maxPowerProp.set(neededJoules, char.properties);
+                bumpedMaxPower = true;
+              }
             }
-            if (!pool.infiniteEnergy && pool.getCurrentEnergy(char.properties) < neededJoules) {
-              pool.currentEnergyProp.set(neededJoules, char.properties);
-            }
-            if (char.throwModule && char.throwModule.maxPowerProp.get(char.properties) < neededJoules) {
-              char.throwModule.maxPowerProp.set(neededJoules, char.properties);
+            try {
+              thrown = char.throwModule.throwHeldObject(
+                char,
+                aimX,
+                aimY,
+                this.arena,
+                undefined,
+                undefined,
+                pkt.isLockHeld,
+                launchVel,
+                launchPos
+              );
+            } finally {
+              if (bumpedMaxPower && char.throwModule) {
+                char.throwModule.maxPowerProp.literalValue = savedMaxPower;
+              }
             }
           }
-          const thrown = char.throwModule.throwHeldObject(
-            char,
-            aimX,
-            aimY,
-            this.arena,
-            undefined,
-            undefined,
-            pkt.isLockHeld,
-            launchVel,
-            launchPos
-          );
           if (thrown) {
             thrown.applyKnockbackWindow(2500);
             thrown.isInFlight = true;
