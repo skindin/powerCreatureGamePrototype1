@@ -3,3 +3,7 @@ export * from "./BotControls.js";
 export * from "./BotScriptTypes.js";
 export * from "./BotScriptSandbox.js";
 export * from "./BotScriptRegistry.js";
+export * from "./BotProfile.js";
+export * from "./BotObservationBuilder.js";
+export * from "./BotIntentApplier.js";
+export * from "./BotController.js";

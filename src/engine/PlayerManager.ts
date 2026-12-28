@@ -26,6 +26,13 @@ import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.j
 import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
 import { BulletManager } from "./bullet/BulletManager.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "./PlayerNamePolicy.js";
+import {
+  BotController,
+  attachBotController,
+  getBotController,
+  detachBotController,
+  type BotProfilePatch,
+} from "../ai/index.js";
 
 export interface PlayerEntry {
   id: string; // "keyboard" | "gamepad-0" | "gamepad-1" | ...
@@ -100,6 +107,8 @@ export class PlayerManager {
   public players: Map<string, PlayerEntry> = new Map();
   public remotePlayers: Map<string, Character> = new Map();
   public dummyCharacters: Character[] = [];
+  public botCharacters: Character[] = [];
+  private botTickCounter = 0;
   public onPlayersChanged?: () => void;
   public onReliableActionDispatched?: (action: ReliableActionCommand) => void;
   private lastHeldObjectIds: Map<string, string | null> = new Map();
@@ -254,7 +263,94 @@ export class PlayerManager {
     const activeChars = Array.from(this.players.values()).map((p) => p.character);
     const remotes = Array.from(this.remotePlayers.values()).map((r: any) => r.character || r);
     const dummies = this.dummyCharacters;
-    return [...activeChars, ...remotes, ...dummies];
+    return [...activeChars, ...remotes, ...dummies, ...this.botCharacters];
+  }
+
+  public addBotCharacter(char: Character, controller?: BotController): Character {
+    char.controllerType = "ai";
+    char.role = "local_ai";
+    if (controller) {
+      attachBotController(char, controller);
+    } else if (!getBotController(char)) {
+      attachBotController(char, new BotController());
+    }
+    if (!this.botCharacters.includes(char)) {
+      this.botCharacters.push(char);
+    }
+    this.arena.syncEntitiesWithWalls([char]);
+    this.onPlayersChanged?.();
+    return char;
+  }
+
+  public spawnBot(options?: {
+    name?: string;
+    prefabId?: string;
+    scriptId?: string;
+    profile?: BotProfilePatch;
+    x?: number;
+    y?: number;
+    color?: string;
+  }): Character {
+    const index = this.botCharacters.length + 1;
+    const defaultSpawn = HealthModule.getRandomSpawnPosition({
+      existingEntities: this.allCharacters,
+      fallbackSlotIndex: index,
+    });
+    const x = options?.x ?? defaultSpawn.x;
+    const y = options?.y ?? defaultSpawn.y;
+    const color = options?.color ?? "#10b981";
+    const name = options?.name ?? `Bot ${index}`;
+    const botId = `bot_${Date.now()}_${index}`;
+
+    const char = new Character({
+      id: botId,
+      x,
+      y,
+      color,
+      colliderRadius: 0.44,
+      mass: 1.2,
+      strength: 1.0,
+      playerId: botId,
+      playerNumber: 0,
+      name,
+      hasCustomName: Boolean(options?.name),
+      controllerType: "ai",
+      role: "local_ai",
+    });
+
+    if (options?.prefabId) {
+      const pf = prefabManager.get(options.prefabId);
+      if (pf && pf.archetype instanceof Character) {
+        applyCharacterConfig(char, serializeCharacter(pf.archetype, { skipControlSchema: true }));
+      }
+      char.prefabId = options.prefabId;
+      char.id = botId;
+      char.playerId = botId;
+      char.name = name;
+      char.color = color;
+      char.playerColor = color;
+      char.position.x = x;
+      char.position.y = y;
+      char.position.z = defaultSpawn.z ?? 0;
+    }
+
+    const controller = new BotController({
+      scriptId: options?.scriptId,
+      profile: options?.profile,
+    });
+    return this.addBotCharacter(char, controller);
+  }
+
+  public removeBotCharacter(charOrId: Character | string): boolean {
+    const idx = this.botCharacters.findIndex((b) =>
+      typeof charOrId === "string" ? b.id === charOrId || b.playerId === charOrId : b === charOrId
+    );
+    if (idx === -1) return false;
+    const [removed] = this.botCharacters.splice(idx, 1);
+    removed.cleanupBeforeRemoval();
+    detachBotController(removed);
+    this.onPlayersChanged?.();
+    return true;
   }
 
   public get primaryCharacter(): Character {
@@ -2806,18 +2902,65 @@ export class PlayerManager {
       }
     }
 
-    // Always update dummy characters physics, health and ground settling (controllerType === 'none')
+    if (!isReplay && !isEditMode) {
+      this.botTickCounter++;
+    }
+    const botNowMs = performance.now();
+    const botAllChars = this.allCharacters;
+
+    // Always update dummy characters physics, health and ground settling (or run attached bot controller)
     for (const dummy of this.dummyCharacters) {
       if (input.draggedEntity !== dummy) {
-        dummy.updateCharacter(
-          dt,
-          { x: 0, y: 0 },
-          false,
-          null,
-          this.arena,
-          false,
-          this.arena.entities
-        );
+        const ctrl = getBotController(dummy);
+        if (ctrl && ctrl.enabled && !isReplay && !isEditMode) {
+          ctrl.stepCharacter({
+            character: dummy,
+            arena: this.arena,
+            characters: botAllChars,
+            objects,
+            tick: this.botTickCounter,
+            dt,
+            nowMs: botNowMs,
+          });
+        } else {
+          dummy.updateCharacter(
+            dt,
+            { x: 0, y: 0 },
+            false,
+            null,
+            this.arena,
+            false,
+            this.arena.entities
+          );
+        }
+      }
+    }
+
+    // Update autonomous bot characters
+    for (const bot of this.botCharacters) {
+      if (input.draggedEntity !== bot) {
+        const ctrl = getBotController(bot);
+        if (ctrl && ctrl.enabled && !isReplay && !isEditMode) {
+          ctrl.stepCharacter({
+            character: bot,
+            arena: this.arena,
+            characters: botAllChars,
+            objects,
+            tick: this.botTickCounter,
+            dt,
+            nowMs: botNowMs,
+          });
+        } else {
+          bot.updateCharacter(
+            dt,
+            { x: 0, y: 0 },
+            false,
+            null,
+            this.arena,
+            false,
+            this.arena.entities
+          );
+        }
       }
     }
   }
