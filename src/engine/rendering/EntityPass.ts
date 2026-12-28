@@ -327,20 +327,22 @@ export class EntityPass {
     if (consumableForFlash && consumableForFlash.enabled && (consumingChar || standbyFullChar)) {
       const flashPulse = (Math.sin(performance.now() * 0.0065) + 1) * 0.5;
       const isUnlimited = Boolean(obj.consumableModule?.unlimited);
+      const auraR = renderRadius + 3.5 + flashPulse * 2.5;
       ctx.save();
       ctx.beginPath();
-      ctx.arc(x, y, renderRadius, 0, Math.PI * 2);
-      ctx.fillStyle = isUnlimited
-        ? `rgba(255, 210, 238, ${(0.10 + flashPulse * 0.34).toFixed(3)})`
-        : `rgba(220, 252, 231, ${(0.10 + flashPulse * 0.34).toFixed(3)})`;
-      ctx.fill();
+      ctx.arc(x, y, auraR, 0, Math.PI * 2);
+      ctx.strokeStyle = isUnlimited
+        ? `rgba(255, 20, 147, ${(0.08 + flashPulse * 0.24).toFixed(3)})`
+        : `rgba(74, 222, 128, ${(0.06 + flashPulse * 0.22).toFixed(3)})`;
+      ctx.lineWidth = 6.0;
+      ctx.stroke();
 
       ctx.beginPath();
-      ctx.arc(x, y, renderRadius + 0.6, 0, Math.PI * 2);
+      ctx.arc(x, y, auraR, 0, Math.PI * 2);
       ctx.strokeStyle = isUnlimited
-        ? `rgba(255, 20, 147, ${(0.25 + flashPulse * 0.55).toFixed(3)})`
-        : `rgba(74, 222, 128, ${(0.25 + flashPulse * 0.55).toFixed(3)})`;
-      ctx.lineWidth = 2.0;
+        ? `rgba(255, 105, 180, ${(0.18 + flashPulse * 0.50).toFixed(3)})`
+        : `rgba(134, 239, 172, ${(0.14 + flashPulse * 0.48).toFixed(3)})`;
+      ctx.lineWidth = 1.8;
       ctx.stroke();
       ctx.restore();
     }
