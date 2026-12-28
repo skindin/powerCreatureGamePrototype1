@@ -326,31 +326,58 @@ export class EntityPass {
     const consumableForFlash = obj.consumableModule || obj.foodModule;
     const auraColor = obj.color || (obj.consumableModule?.unlimited ? "#ff1493" : "#22c55e");
     if (consumableForFlash && consumableForFlash.enabled && (consumingChar || standbyFullChar)) {
-      const flashPulse = (Math.sin(performance.now() * 0.01) + 1) * 0.5;
-      const auraR = renderRadius + 4.5 + flashPulse * 4.5;
+      const flashPulse = (Math.sin(performance.now() * 0.011) + 1) * 0.5;
+      const auraOuterR = renderRadius + 12 + flashPulse * 14;
+      const auraRingR = renderRadius + 5 + flashPulse * 7;
+      let auraRgb: [number, number, number] | null = null;
+      const trimmedColor = auraColor.trim();
+      if (/^#[0-9a-fA-F]{6}$/.test(trimmedColor)) {
+        auraRgb = [
+          parseInt(trimmedColor.slice(1, 3), 16),
+          parseInt(trimmedColor.slice(3, 5), 16),
+          parseInt(trimmedColor.slice(5, 7), 16),
+        ];
+      } else if (/^#[0-9a-fA-F]{3}$/.test(trimmedColor)) {
+        auraRgb = [
+          parseInt(trimmedColor[1] + trimmedColor[1], 16),
+          parseInt(trimmedColor[2] + trimmedColor[2], 16),
+          parseInt(trimmedColor[3] + trimmedColor[3], 16),
+        ];
+      }
+
       ctx.save();
       ctx.beginPath();
-      ctx.arc(x, y, auraR, 0, Math.PI * 2);
+      ctx.arc(x, y, auraOuterR, 0, Math.PI * 2);
+      ctx.arc(x, y, renderRadius, 0, Math.PI * 2, true);
+      if (auraRgb) {
+        const [r, g, b] = auraRgb;
+        const grad = ctx.createRadialGradient(x, y, renderRadius, x, y, auraOuterR);
+        grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${0.18 + flashPulse * 0.74})`);
+        grad.addColorStop(0.45, `rgba(${r}, ${g}, ${b}, ${0.08 + flashPulse * 0.42})`);
+        grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+        ctx.fillStyle = grad;
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.fillStyle = auraColor;
+        ctx.globalAlpha = 0.18 + flashPulse * 0.50;
+      }
+      ctx.fill("evenodd");
+
+      ctx.beginPath();
+      ctx.arc(x, y, auraRingR, 0, Math.PI * 2);
       ctx.strokeStyle = auraColor;
-      ctx.lineWidth = 10 + flashPulse * 4;
-      ctx.globalAlpha = 0.22 + flashPulse * 0.36;
+      ctx.lineWidth = 4.5 + flashPulse * 2.5;
+      ctx.globalAlpha = 0.20 + flashPulse * 0.80;
       ctx.shadowColor = auraColor;
-      ctx.shadowBlur = 10 + flashPulse * 10;
+      ctx.shadowBlur = 14 + flashPulse * 16;
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.arc(x, y, auraR, 0, Math.PI * 2);
-      ctx.strokeStyle = auraColor;
-      ctx.lineWidth = 3.0;
-      ctx.globalAlpha = 0.45 + flashPulse * 0.50;
-      ctx.shadowBlur = 0;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(x, y, auraR, 0, Math.PI * 2);
+      ctx.arc(x, y, auraRingR, 0, Math.PI * 2);
       ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 1.2;
-      ctx.globalAlpha = 0.15 + flashPulse * 0.45;
+      ctx.lineWidth = 1.8;
+      ctx.globalAlpha = 0.08 + flashPulse * 0.72;
+      ctx.shadowBlur = 0;
       ctx.stroke();
       ctx.restore();
     }
@@ -359,9 +386,9 @@ export class EntityPass {
       ctx.save();
       ctx.strokeStyle = auraColor;
       ctx.globalAlpha = 0.9 * (1 - pulseT);
-      ctx.lineWidth = 3.0;
+      ctx.lineWidth = 3.5;
       ctx.beginPath();
-      ctx.arc(x, y, renderRadius + pulseT * 12, 0, Math.PI * 2);
+      ctx.arc(x, y, renderRadius + pulseT * 16, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
