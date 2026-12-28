@@ -4,6 +4,7 @@ import {
   type BotSandboxOptions,
 } from "./BotScriptSandbox.js";
 import type { BotScriptDescriptor, BotScriptTickFn } from "./BotScriptTypes.js";
+import { STARTER_BOT_SCRIPTS } from "./StarterBotScripts.js";
 
 export interface BotScriptRegistryEntry {
   readonly descriptor: BotScriptDescriptor;
@@ -139,6 +140,9 @@ export function createDefaultBotScriptRegistry(
 ): BotScriptRegistry {
   const registry = new BotScriptRegistry(sandboxOptions);
   registry.register(BUILT_IN_IDLE_SCRIPT);
+  for (const script of STARTER_BOT_SCRIPTS) {
+    registry.register(script);
+  }
   return registry;
 }
 

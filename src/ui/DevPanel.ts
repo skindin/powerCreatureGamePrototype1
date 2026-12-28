@@ -21,6 +21,7 @@ import { sceneSpawnerManager } from "../engine/spawner/SceneSpawnerManager.js";
 import { PlayerDeltaBuilder } from "./devpanel/PlayerDeltaBuilder.js";
 import { PrefabsPanelSection } from "./devpanel/PrefabsPanelSection.js";
 import { SpawnersPanelSection } from "./devpanel/SpawnersPanelSection.js";
+import { BotsPanelSection } from "./devpanel/BotsPanelSection.js";
 import { DevConfigPersistence } from "./devpanel/DevConfigPersistence.js";
 import { EntityModuleCardsHtml } from "./devpanel/EntityModuleCardsHtml.js";
 import { EntityModuleLifecycle } from "./devpanel/EntityModuleLifecycle.js";
@@ -392,6 +393,7 @@ export class DevPanel {
     this.updateSelectorOptions(true);
     this.renderScenePrefabs();
     this.renderSceneSpawners();
+    this.renderBotsSection();
   }
 
   public setSelectedEntity(entity: GameObject, isManual: boolean = true): void {
@@ -1088,6 +1090,31 @@ export class DevPanel {
           </div>
         </div>
 
+        <!-- 🤖 AI Bots (Sandbox) Section -->
+        <div class="dev-section" style="border: 1px solid rgba(56, 189, 248, 0.3); background: rgba(56, 189, 248, 0.04);">
+          ${this.renderCollapsibleHeader("ai-bots", "🤖 AI Bots (Sandbox)", `<span id="badge-bots-count" class="badge" style="background: rgba(56, 189, 248, 0.2); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.4);">0</span>`)}
+          <div id="collapse-body-ai-bots" style="display: ${this.isSectionCollapsed('ai-bots') ? 'none' : 'block'}; margin-top: 8px;">
+            <p class="section-desc">Two-part bot testbed: tune Developer-side awareness &amp; input limits (noise, turn cap, latency) and hot-reload isolated runtime scripts.</p>
+
+            <div style="display: flex; gap: 6px; margin-bottom: 6px;">
+              <select id="bot-spawn-prefab-select" class="dev-select" style="flex: 1; padding: 3px 6px; font-size: 0.72rem;" title="Character Prefab"></select>
+              <select id="bot-spawn-script-select" class="dev-select" style="flex: 1; padding: 3px 6px; font-size: 0.72rem;" title="Initial Bot Script"></select>
+            </div>
+
+            <div style="display: flex; gap: 6px; margin-bottom: 10px;">
+              <button id="btn-spawn-bot" class="btn-secondary-action" style="flex: 1; padding: 5px 10px; font-weight: 600; color: #38bdf8; border-color: rgba(56, 189, 248, 0.45);">
+                + Spawn Bot
+              </button>
+              <button id="btn-clear-bots" class="btn-secondary-action" style="padding: 5px 10px; font-size: 0.72rem; color: #f87171; border-color: rgba(248, 113, 113, 0.35);">
+                Clear
+              </button>
+            </div>
+
+            <div id="bots-list"></div>
+            <div id="bot-script-editor-container"></div>
+          </div>
+        </div>
+
         <!-- 🌍 World & Arena Physics -->
         <div class="dev-section">
           ${this.renderCollapsibleHeader("world-physics", "🌍 World Physics & Environment")}
@@ -1113,6 +1140,7 @@ export class DevPanel {
     this.bindEvents();
     this.renderScenePrefabs();
     this.renderSceneSpawners();
+    this.renderBotsSection();
   }
 
   public syncEntitySliders(): void {
@@ -1708,6 +1736,9 @@ export class DevPanel {
       this.updateDirtyBadge();
       this.renderSceneSpawners();
     });
+
+    // 3c-2. AI Bots Sandbox controls
+    BotsPanelSection.bindStaticControls(this);
 
     // 3d. Object Name & Color Listeners
     const entityNameInput = this.container.querySelector("#input-entity-name") as HTMLInputElement | null;
@@ -2704,6 +2735,7 @@ export class DevPanel {
     }
 
     this.updateSceneSpawnersTelemetry();
+    this.updateBotsTelemetry();
 
     if (isChar && char) {
       ControlsInspector.updateLiveDiagnostics(char);
@@ -2760,6 +2792,18 @@ export class DevPanel {
     SpawnersPanelSection.updateSceneSpawnersTelemetry(this);
   }
 
+  public renderBotsSection(): void {
+    if (this.isPanelCollapsed()) {
+      this.pendingUiRefresh = true;
+      return;
+    }
+    BotsPanelSection.renderBots(this);
+  }
+
+  public updateBotsTelemetry(): void {
+    BotsPanelSection.updateBotsTelemetry(this);
+  }
+
   public markDirty(category: "arena" | "globalPhysics" | "player" | "objects", targetEntity?: GameObject): void {
     if (this.isOnlineLocked) return;
 
@@ -2799,6 +2843,7 @@ export class DevPanel {
       btnSimPause.style.color = paused ? "#10b981" : "#f1f5f9";
     }
     this.updateSceneSpawnersTelemetry();
+    this.updateBotsTelemetry();
   }
 
   public updateSceneSaveButtonState(): void {
