@@ -315,11 +315,35 @@ export class EntityPass {
       }
     }
 
-    // Active eating nutrient pulse particles when being consumed, or subtle standby flash when auto-eat is toggled ON while full
+    // Active eat flash (whether holding or toggling, actively eating or toggled ON while full)
+    // plus expanding nutrient pulse ring when actively consuming
     const consumingChar = allCharacters.find(
       (c) => (c.heldObject === obj || c.grappledTarget === obj || c.telekineticTarget === obj) && c.isUsingItem && c.canConsumeHeldObject()
     );
+    const standbyFullChar = allCharacters.find(
+      (c) => (c.heldObject === obj || c.grappledTarget === obj || c.telekineticTarget === obj) && Boolean((c as any).isConsumeStandbyFull)
+    );
     const consumableForFlash = obj.consumableModule || obj.foodModule;
+    if (consumableForFlash && consumableForFlash.enabled && (consumingChar || standbyFullChar)) {
+      const flashPulse = (Math.sin(performance.now() * 0.0065) + 1) * 0.5;
+      const isUnlimited = Boolean(obj.consumableModule?.unlimited);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, renderRadius, 0, Math.PI * 2);
+      ctx.fillStyle = isUnlimited
+        ? `rgba(255, 210, 238, ${(0.10 + flashPulse * 0.34).toFixed(3)})`
+        : `rgba(220, 252, 231, ${(0.10 + flashPulse * 0.34).toFixed(3)})`;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(x, y, renderRadius + 0.6, 0, Math.PI * 2);
+      ctx.strokeStyle = isUnlimited
+        ? `rgba(255, 20, 147, ${(0.25 + flashPulse * 0.55).toFixed(3)})`
+        : `rgba(74, 222, 128, ${(0.25 + flashPulse * 0.55).toFixed(3)})`;
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+      ctx.restore();
+    }
     if (consumingChar) {
       const pulseT = (performance.now() % 600) / 600;
       const pulseColor = obj.consumableModule?.unlimited
@@ -330,31 +354,6 @@ export class EntityPass {
       ctx.beginPath();
       ctx.arc(x, y, renderRadius + pulseT * 12, 0, Math.PI * 2);
       ctx.stroke();
-    } else if (
-      consumableForFlash &&
-      consumableForFlash.enabled &&
-      allCharacters.some(
-        (c) => (c.heldObject === obj || c.grappledTarget === obj || c.telekineticTarget === obj) && !c.isUsingItem && Boolean((c as any).isConsumeStandbyFull)
-      )
-    ) {
-      const flashPulse = (Math.sin(performance.now() * 0.0055) + 1) * 0.5;
-      const isUnlimited = Boolean(obj.consumableModule?.unlimited);
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(x, y, renderRadius, 0, Math.PI * 2);
-      ctx.fillStyle = isUnlimited
-        ? `rgba(255, 182, 225, ${(0.08 + flashPulse * 0.24).toFixed(3)})`
-        : `rgba(187, 247, 208, ${(0.08 + flashPulse * 0.24).toFixed(3)})`;
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.arc(x, y, renderRadius + 0.5, 0, Math.PI * 2);
-      ctx.strokeStyle = isUnlimited
-        ? `rgba(255, 20, 147, ${(0.18 + flashPulse * 0.45).toFixed(3)})`
-        : `rgba(74, 222, 128, ${(0.18 + flashPulse * 0.45).toFixed(3)})`;
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-      ctx.restore();
     }
 
     this.drawRollIndicator(ctx, obj, x, y, renderRadius);

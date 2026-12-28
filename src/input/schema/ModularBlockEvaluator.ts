@@ -6820,7 +6820,9 @@ export class ModularBlockEvaluator {
             // 4. Emit isUsingItem while eating is active for the current held item
             if ((char as any)._isConsumeToggledOn) {
               if (currentHeldItemId && currentHeldItemId === (char as any)._toggledConsumeItemId && canConsumeHeld && !isDrop && !isSwap && !isThrow) {
-                const isHoldingEatNow = Boolean(isConsumeActive && !isConsumeTokenBlockedByOther);
+                const isHoldingEatNow = Boolean(
+                  isConsumeActive && !isConsumeTokenBlockedByOther && holdContinueEnabled && (char as any)._consumeHoldSessionActive
+                );
                 let isFullForToggle = false;
                 if (toggleStopWhenFull && !isHoldingEatNow) {
                   const cm = activeConsumableTarget?.consumableModule;
