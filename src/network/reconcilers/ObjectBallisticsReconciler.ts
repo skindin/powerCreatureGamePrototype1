@@ -159,15 +159,6 @@ export class ObjectBallisticsReconciler {
         }
       }
 
-      // Synchronize explicit overrides sent from server on existing object
-      if (sObj.name !== undefined && localObj.name !== sObj.name) localObj.name = sObj.name;
-      if (sObj.color !== undefined && localObj.color !== sObj.color) localObj.color = sObj.color;
-      if (sObj.shape !== undefined && localObj.visualShape !== sObj.shape) localObj.visualShape = sObj.shape;
-      if (sObj.mass !== undefined && Math.abs(localObj.mass - sObj.mass) > 0.001) localObj.mass = sObj.mass;
-      if (sObj.bounceMod !== undefined && Math.abs((localObj.bounceMod ?? 0) - sObj.bounceMod) > 0.001) {
-        localObj.bounceMod = sObj.bounceMod;
-      }
-
       // 1. Identify if held, grappled, or telekinetically controlled by any local player
       const matchesLocalPlayerRef = (ref: unknown): boolean => {
         if (!ref) return false;
@@ -205,6 +196,24 @@ export class ObjectBallisticsReconciler {
       );
       const isControlledByAnyLocalPlayer =
         isHeldByAnyLocalPlayer || isGrappledByAnyLocalPlayer || isTkByAnyLocalPlayer;
+
+      // Synchronize explicit overrides sent from server on existing object
+      // Defer consumable name/mass updates on locally controlled, in-flight, or barf-ball items to ConsumableNetReconciler
+      const deferConsumableVisuals = Boolean(
+        localObj.consumableModule &&
+        (isControlledByAnyLocalPlayer || localObj.isInFlight || localObj.id.startsWith("vomit_glob_"))
+      );
+      if (!deferConsumableVisuals && sObj.name !== undefined && localObj.name !== sObj.name) {
+        localObj.name = sObj.name;
+      }
+      if (sObj.color !== undefined && localObj.color !== sObj.color) localObj.color = sObj.color;
+      if (sObj.shape !== undefined && localObj.visualShape !== sObj.shape) localObj.visualShape = sObj.shape;
+      if (!deferConsumableVisuals && sObj.mass !== undefined && Math.abs(localObj.mass - sObj.mass) > 0.001) {
+        localObj.mass = sObj.mass;
+      }
+      if (sObj.bounceMod !== undefined && Math.abs((localObj.bounceMod ?? 0) - sObj.bounceMod) > 0.001) {
+        localObj.bounceMod = sObj.bounceMod;
+      }
 
       // Delegate consumable remaining Joules & volumetric scale reconciliation
       const wasDepleted = ConsumableNetReconciler.syncConsumableObject(
@@ -719,7 +728,7 @@ export class ObjectBallisticsReconciler {
         const isFreshLocalVomitGlob =
           !isExplicitlyDeleted &&
           obj.id.startsWith("vomit_glob_") &&
-          Date.now() - ((obj as any)._localCreatedAtMs ?? 0) < 1000;
+          Date.now() - ((obj as any)._localCreatedAtMs ?? 0) < 1500;
         if (isFreshLocalVomitGlob) {
           continue;
         }

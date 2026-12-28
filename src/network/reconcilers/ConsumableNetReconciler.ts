@@ -67,12 +67,12 @@ export class ConsumableNetReconciler {
         }
         const isLocalDepositing = Boolean(
           isHeldByAnyLocalPlayer &&
-          (controllerChar?.isVomitDepositing || nowMs - ((localObj as any)._lastLocalDepositMs ?? 0) < 450)
+          (controllerChar?.isVomitDepositing || nowMs - ((localObj as any)._lastLocalDepositMs ?? 0) < 550)
         );
         const isLocalEating = Boolean(
           isHeldByAnyLocalPlayer &&
           ((controllerChar && controllerChar.isUsingItem && controllerChar.canConsumeHeldObject()) ||
-            nowMs - ((localObj as any)._lastLocalConsumeMs ?? 0) < 1200)
+            nowMs - ((localObj as any)._lastLocalConsumeMs ?? 0) < 450)
         );
         if (controllerChar && controllerChar.isUsingItem && controllerChar.canConsumeHeldObject() && isHeldByAnyLocalPlayer) {
           (controllerChar as any)._lastEatTime = nowMs;
@@ -82,9 +82,8 @@ export class ConsumableNetReconciler {
         const shouldAcceptServer =
           !isHeldByAnyLocalPlayer ||
           (!isLocalDepositing && !isLocalEating) ||
-          (isLocalDepositing && sObj.remainingEnergyJoules > currentRemaining) ||
-          (isLocalDepositing && currentRemaining - sObj.remainingEnergyJoules > 450) ||
-          (isLocalEating && sObj.remainingEnergyJoules < currentRemaining);
+          (isLocalDepositing && sObj.remainingEnergyJoules > currentRemaining + 0.5) ||
+          (isLocalEating && sObj.remainingEnergyJoules < currentRemaining - 0.5);
 
         if (shouldAcceptServer && !localObj.isInFlight) {
           localObj.consumableModule.setRemainingPayload(sObj.remainingEnergyJoules, localObj.properties);
@@ -109,7 +108,8 @@ export class ConsumableNetReconciler {
       }
 
       if (isHeldByAnyLocalPlayer) {
-        // Local holder/grappler/telekineser prediction: enforce monotonic non-increasing depletion
+        // Local holder/grappler/telekineser prediction: enforce monotonic non-increasing depletion while eating,
+        // then reconcile cleanly with the authoritative server once eating stops and settles.
         const isHolderEating = Boolean(
           controllerChar && controllerChar.isUsingItem && controllerChar.canConsumeHeldObject()
         );
@@ -119,17 +119,13 @@ export class ConsumableNetReconciler {
         }
         const timeSinceEating = nowMs - ((controllerChar as any)?._lastEatTime || 0);
         const timeSinceObjConsumed = nowMs - ((localObj as any)._lastLocalConsumeMs || 0);
-        const isRecentlyEating = isHolderEating || timeSinceEating < 1500 || timeSinceObjConsumed < 1500;
-        const hasEverConsumedLocally = (localObj as any)._lastLocalConsumeMs !== undefined;
+        const isRecentlyEating = isHolderEating || timeSinceEating < 450 || timeSinceObjConsumed < 450;
 
-        // Always accept lower authoritative remaining energy; never roll back upwards while actively eating,
-        // during settling, or after local consumption has begun on this finite consumable.
         if (sObj.remainingEnergyJoules < currentRemaining) {
           this.applyEnergyAndScale(localObj, sObj.remainingEnergyJoules);
         } else if (
           !isRecentlyEating &&
-          !hasEverConsumedLocally &&
-          Math.abs(currentRemaining - sObj.remainingEnergyJoules) > 100
+          Math.abs(currentRemaining - sObj.remainingEnergyJoules) > 5
         ) {
           this.applyEnergyAndScale(localObj, sObj.remainingEnergyJoules);
         }

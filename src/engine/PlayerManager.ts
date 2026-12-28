@@ -1638,6 +1638,10 @@ export class PlayerManager {
     isReplay = false
   ): void {
     const input = this.inputManager;
+    const getBarfBallEnergy = (obj?: GameObject | null): number | undefined => {
+      if (!obj || !obj.id.startsWith("vomit_glob_") || !obj.consumableModule) return undefined;
+      return obj.consumableModule.getRemainingEnergy(obj.properties);
+    };
     (this.arena as any).worldObjects = objects;
     this.activeSweptGrabSeekers = [];
 
@@ -1718,7 +1722,8 @@ export class PlayerManager {
             vy: droppedObj.velocity.y,
             vz: droppedObj.hasVerticalVelocity ? droppedObj.verticalVelocity : 0,
           },
-          extractRollLaunchState(droppedObj)
+          extractRollLaunchState(droppedObj),
+          getBarfBallEnergy(droppedObj)
         );
         if (this.isOnlineMode) {
           pkt.isDrop = false;
@@ -1859,7 +1864,8 @@ export class PlayerManager {
             Boolean(pkt.isLockHeld),
             executedLaunchVel,
             executedLaunchPos,
-            extractRollLaunchState(thrown)
+            extractRollLaunchState(thrown),
+            getBarfBallEnergy(thrown)
           );
           if (this.isOnlineMode) {
             pkt.isThrow = false;
@@ -2008,6 +2014,7 @@ export class PlayerManager {
               globId: glob.id,
               rateWatts,
               initialEnergy,
+              targetCapEnergy: char.vomitDepositTargetCapEnergy ?? null,
             }
           );
         };
@@ -2101,7 +2108,8 @@ export class PlayerManager {
               vz: relObj.hasVerticalVelocity ? relObj.verticalVelocity : 0,
             }
             : undefined,
-          extractRollLaunchState(relObj)
+          extractRollLaunchState(relObj),
+          getBarfBallEnergy(relObj)
         );
       }
       if ((pkt as any).shoveExecuted) {
@@ -2129,7 +2137,8 @@ export class PlayerManager {
           shovedObj
             ? { x: shovedObj.position.x, y: shovedObj.position.y, z: shovedObj.position.z }
             : undefined,
-          extractRollLaunchState(shovedObj)
+          extractRollLaunchState(shovedObj),
+          getBarfBallEnergy(shovedObj)
         );
       }
       if ((pkt as any).firedBullet) {
@@ -2491,7 +2500,9 @@ export class PlayerManager {
                   vx: droppedObj.velocity.x,
                   vy: droppedObj.velocity.y,
                   vz: droppedObj.hasVerticalVelocity ? droppedObj.verticalVelocity : 0,
-                }
+                },
+                undefined,
+                getBarfBallEnergy(droppedObj)
               );
             } else {
               ClientActionDispatcher.dispatchDrop(
@@ -2505,7 +2516,9 @@ export class PlayerManager {
                   vx: droppedObj.velocity.x,
                   vy: droppedObj.velocity.y,
                   vz: droppedObj.hasVerticalVelocity ? droppedObj.verticalVelocity : 0,
-                }
+                },
+                undefined,
+                getBarfBallEnergy(droppedObj)
               );
             }
           }

@@ -33,7 +33,8 @@ export class ClientActionDispatcher {
     targetObjectId: string,
     dropPos?: { x: number; y: number; z: number },
     dropVel?: { vx: number; vy: number; vz: number },
-    rollState?: NetworkRollLaunchState
+    rollState?: NetworkRollLaunchState,
+    barfBallEnergy?: number
   ): void {
     if (isReplay || !onDispatch) return;
     const action: ReliableActionCommand = {
@@ -58,6 +59,9 @@ export class ClientActionDispatcher {
           }
         : {}),
       ...(rollState ? { ...rollState } : {}),
+      ...(typeof barfBallEnergy === "number" && Number.isFinite(barfBallEnergy) && barfBallEnergy > 0
+        ? { barfBallEnergy }
+        : {}),
     } as any;
     onDispatch(action);
   }
@@ -73,7 +77,8 @@ export class ClientActionDispatcher {
     isLockHeld: boolean,
     launchVel?: { vx: number; vy: number; vz: number },
     launchPos?: { x: number; y: number; z: number },
-    rollState?: NetworkRollLaunchState
+    rollState?: NetworkRollLaunchState,
+    barfBallEnergy?: number
   ): void {
     if (isReplay || !onDispatch) return;
     const action: ReliableActionCommand = {
@@ -101,6 +106,9 @@ export class ClientActionDispatcher {
           }
         : {}),
       ...(rollState ? { ...rollState } : {}),
+      ...(typeof barfBallEnergy === "number" && Number.isFinite(barfBallEnergy) && barfBallEnergy > 0
+        ? { barfBallEnergy }
+        : {}),
     } as any;
     onDispatch(action);
   }
@@ -252,7 +260,8 @@ export class ClientActionDispatcher {
     targetObjectId?: string | null,
     dropPos?: { x: number; y: number; z: number },
     dropVel?: { vx: number; vy: number; vz: number },
-    rollState?: NetworkRollLaunchState
+    rollState?: NetworkRollLaunchState,
+    barfBallEnergy?: number
   ): void {
     if (isReplay || !onDispatch) return;
     const action: ReliableActionCommand = {
@@ -277,6 +286,9 @@ export class ClientActionDispatcher {
           }
         : {}),
       ...(rollState ? { ...rollState } : {}),
+      ...(typeof barfBallEnergy === "number" && Number.isFinite(barfBallEnergy) && barfBallEnergy > 0
+        ? { barfBallEnergy }
+        : {}),
     } as any;
     onDispatch(action);
   }
@@ -291,7 +303,8 @@ export class ClientActionDispatcher {
     chargeProgress: number,
     launchVel?: { vx: number; vy: number; vz: number },
     launchPos?: { x: number; y: number; z: number },
-    rollState?: NetworkRollLaunchState
+    rollState?: NetworkRollLaunchState,
+    barfBallEnergy?: number
   ): void {
     if (isReplay || !onDispatch) return;
     const action: ReliableActionCommand = {
@@ -319,6 +332,9 @@ export class ClientActionDispatcher {
           }
         : {}),
       ...(rollState ? { ...rollState } : {}),
+      ...(typeof barfBallEnergy === "number" && Number.isFinite(barfBallEnergy) && barfBallEnergy > 0
+        ? { barfBallEnergy }
+        : {}),
     } as any;
     onDispatch(action);
   }
@@ -446,6 +462,7 @@ export class ClientActionDispatcher {
       globId: string;
       rateWatts: number;
       initialEnergy: number;
+      targetCapEnergy?: number | null;
     }
   ): void {
     if (isReplay || !onDispatch) return;

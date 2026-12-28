@@ -172,7 +172,11 @@ export class ServerCharacterSync {
       if (clientChar.facingAngle !== undefined) {
         sChar.facingAngle = clientChar.facingAngle;
       }
-      if (clientChar.isUsingItem !== undefined) {
+      if (
+        clientChar.isUsingItem !== undefined &&
+        !(sChar as any)._serverEatingActive &&
+        performance.now() - ((sChar as any)._lastPriorityEatMs ?? 0) > 200
+      ) {
         sChar.isUsingItem = Boolean(clientChar.isUsingItem);
       }
       if (clientChar.locomotionMode !== undefined) {
@@ -363,7 +367,11 @@ export class ServerCharacterSync {
     if (clientChar.facingAngle !== undefined) {
       sChar.facingAngle = clientChar.facingAngle;
     }
-    if (clientChar.isUsingItem !== undefined) {
+    if (
+      clientChar.isUsingItem !== undefined &&
+      !(sChar as any)._serverEatingActive &&
+      now - ((sChar as any)._lastPriorityEatMs ?? 0) > 200
+    ) {
       sChar.isUsingItem = Boolean(clientChar.isUsingItem);
     }
     if (clientChar.locomotionMode !== undefined) {
@@ -466,7 +474,7 @@ export class ServerCharacterSync {
       const awaitingClientHoldConfirm =
         !(sChar as any)._serverPickupConfirmedByClient && timeSincePickup < 1500;
       const isActivelyDepositingVomit = Boolean(
-        sChar.isVomitDepositing &&
+        (sChar.isVomitDepositing || (sChar as any)._serverVomitDepositActive) &&
         sChar.heldObject &&
         sChar.heldObject.id.startsWith("vomit_glob_")
       );

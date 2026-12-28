@@ -314,6 +314,7 @@ export class VomitCapability {
       });
       (glob as any)._localCreatedAtMs = Date.now();
       (glob as any)._lastLocalDepositMs = performance.now();
+      (char as any)._lastDepositTime = performance.now();
 
       // Register in scene object lists
       const worldObjects = (arena as any)?.worldObjects as GameObject[] | undefined;
@@ -414,6 +415,7 @@ export class VomitCapability {
     }
     glob.name = `Barf Ball (${Math.round(newBallEnergy)}J)`;
     (glob as any)._lastLocalDepositMs = performance.now();
+    (char as any)._lastDepositTime = performance.now();
     glob.wakeUp();
 
     return glob;
@@ -429,12 +431,29 @@ export class VomitCapability {
     globId: string,
     requestedInitialEnergy: number,
     objects: GameObject[],
-    arena: Arena
+    arena: Arena,
+    rateWatts?: number,
+    targetCapEnergy?: number | null
   ): GameObject | null {
     if (!globId || !this.canDepositIntoMouth(char)) return null;
     const mod = char.vomitModule;
     const pool = char.energyPool;
     if (!mod || !pool) return null;
+
+    const armDeposit = () => {
+      char.isVomitDepositing = true;
+      (char as any)._serverVomitDepositActive = true;
+      (char as any)._vomitDepositStarvedTicks = 0;
+      (char as any)._serverEatingActive = false;
+      char.isUsingItem = false;
+      if (typeof rateWatts === "number" && Number.isFinite(rateWatts) && rateWatts > 0) {
+        char.vomitDepositRateWatts = Math.max(100, Math.min(20000, rateWatts));
+      }
+      char.vomitDepositTargetCapEnergy =
+        typeof targetCapEnergy === "number" && Number.isFinite(targetCapEnergy) && targetCapEnergy > 0
+          ? targetCapEnergy
+          : null;
+    };
 
     // Idempotent check: if this exact globId already exists on the server, attach if unheld and return it
     const existing = objects.find((o) => o.id === globId);
@@ -445,6 +464,9 @@ export class VomitCapability {
         char.heldObject = existing;
         (char as any)._lastServerPickupTime = performance.now();
         (char as any)._serverPickupConfirmedByClient = false;
+      }
+      if (char.heldObject === existing || char.grappledTarget === existing) {
+        armDeposit();
       }
       return existing;
     }
@@ -529,8 +551,78 @@ export class VomitCapability {
     char.hasDiedAwaitingNewPickup = false;
     (char as any)._lastServerPickupTime = performance.now();
     (char as any)._serverPickupConfirmedByClient = false;
+    armDeposit();
 
     return glob;
+  }
+
+  /**
+   * Reconciles server-side barf ball energy, physical mass/radius, and player EnergyPool
+   * against a client-reported energy level (handling both undershoot on rapid throw/shove
+   * and bounded overshoot when the client stops depositing).
+   */
+  public static reconcileServerBarfBallEnergy(
+    char: Character,
+    glob: GameObject,
+    targetEnergyJoules: number,
+    _arena?: Arena
+  ): void {
+    const mod = char.vomitModule;
+    const pool = char.energyPool;
+    const cons = glob.consumableModule;
+    if (!mod || !pool || !cons || !Number.isFinite(targetEnergyJoules)) return;
+
+    const maxBallCap = mod.getMaxBallEnergy(char.properties);
+    const curBallEnergy = Math.max(0, cons.getRemainingEnergy(glob.properties));
+    const clampedTarget = Math.max(80, Math.min(maxBallCap, targetEnergyJoules));
+
+    const applyBallState = (newBallEnergy: number): void => {
+      const effectiveTotalEnergy = Math.max(maxBallCap, newBallEnergy);
+      cons.setEnergyEffect(effectiveTotalEnergy, newBallEnergy, undefined, glob.properties);
+      cons.isConsumed = false;
+      const { globRadius, globMass } = this.computeGlobPhysicalSize(char, newBallEnergy);
+      const { globRadius: maxRadiusAtCap, globMass: maxMassAtCap } = this.computeGlobPhysicalSize(char, effectiveTotalEnergy);
+      glob.colliderRadius = globRadius;
+      if (glob.colliderModule) {
+        glob.colliderModule.radiusProp.set(globRadius, glob.properties);
+      }
+      cons.initialColliderRadius = maxRadiusAtCap;
+      cons.initialMass = maxMassAtCap;
+      glob.mass = globMass;
+      if (glob.rigidbodyModule) {
+        glob.rigidbodyModule.massProp.set(globMass, glob.properties);
+      }
+      glob.name = `Barf Ball (${Math.round(newBallEnergy)}J)`;
+      glob.wakeUp();
+    };
+
+    if (clampedTarget > curBallEnergy + 0.05) {
+      // Undershoot: server is behind client deposit — deduct the missing energy and grow the ball
+      const curEnergy = pool.getCurrentEnergy(char.properties);
+      const minFloor = mod.getMinRemainingEnergyFloor(char.properties);
+      const avail = pool.infiniteEnergy ? Infinity : Math.max(0, curEnergy - minFloor);
+      const delta = Math.min(clampedTarget - curBallEnergy, avail);
+      if (delta <= 0.001) return;
+
+      if (!pool.infiniteEnergy) {
+        const remainingAfter = Math.max(0, curEnergy - delta);
+        pool.currentEnergyProp.set(remainingAfter < 0.001 ? 0 : remainingAfter, char.properties);
+      }
+      pool.recordContinuousConsumption("vomit", delta * 60);
+      applyBallState(curBallEnergy + delta);
+    } else if (curBallEnergy > clampedTarget + 0.05) {
+      // Overshoot: server deposited slightly past client stop — perform bounded rollback & refund
+      const maxRollback = Math.max(250, (char.vomitDepositRateWatts || 3500) * 1.2);
+      const overshoot = Math.min(curBallEnergy - clampedTarget, maxRollback);
+      if (overshoot <= 0.001) return;
+
+      if (!pool.infiniteEnergy) {
+        const curEnergy = pool.getCurrentEnergy(char.properties);
+        const maxEnergy = pool.getMaxEnergy(char.properties);
+        pool.currentEnergyProp.set(Math.min(maxEnergy, curEnergy + overshoot), char.properties);
+      }
+      applyBallState(Math.max(80, curBallEnergy - overshoot));
+    }
   }
 
   private static deterministicSeedFromId(id: string): number {
@@ -1244,10 +1336,27 @@ export class VomitCapability {
   ): GameObject {
     const mod = char.vomitModule;
     if (char.energyPool && char.energyPool.enabled) {
-      const curEnergy = char.energyPool.getCurrentEnergy(char.properties);
+      const pool = char.energyPool;
+      const curEnergy = pool.getCurrentEnergy(char.properties);
       const newEnergy = Math.max(0, curEnergy - params.expelledEnergy);
-      char.energyPool.currentEnergyProp.set(newEnergy, char.properties);
-      char.energyPool.recordInstantConsumption("vomit", params.expelledEnergy);
+      pool.currentEnergyProp.set(newEnergy, char.properties);
+      pool.recordInstantConsumption("vomit", params.expelledEnergy);
+
+      const launchSpeedSq = params.vx * params.vx + params.vy * params.vy + params.vz * params.vz;
+      if (mod?.launchConsumesEnergy !== false && launchSpeedSq > 0.01 && !pool.infiniteEnergy) {
+        const eff = Math.max(0.05, pool.getMuscleEfficiency(char.properties));
+        const desiredLaunchMetabolicJ = (0.5 * params.globMass * launchSpeedSq) / eff;
+        const launchBudget = mod ? mod.getMaxLaunchEnergy(char.properties) : desiredLaunchMetabolicJ;
+        const spentLaunchJ = Math.min(desiredLaunchMetabolicJ, launchBudget);
+        if (spentLaunchJ > 0.1) {
+          pool.requestInstantBurst({
+            abilityId: "vomit_launch",
+            demandedJoules: spentLaunchJ,
+            allowPartialPower: true,
+            registry: char.properties,
+          });
+        }
+      }
     }
 
     const glob = this.createBarfBallFromPrefab({

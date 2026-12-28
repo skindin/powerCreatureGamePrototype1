@@ -70,6 +70,8 @@ export class OnlineRoomClient {
   public localPlayers = new Map<string, { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos?: { x: number; y: number; z?: number }; spawnEpoch?: number; awaitingSpawnConfirm?: boolean }>();
   public lastServerMessageTime: number = 0;
   public lastSentLaserFiringByPlayer = new Map<string, boolean>();
+  public lastSentEatingByPlayer = new Map<string, { isEating: boolean; targetObjectId: string | null }>();
+  public lastSentVomitDepositByPlayer = new Map<string, { isDepositing: boolean; globId: string | null }>();
 
   public onStatsChange?: (stats: OnlineRoomStats) => void;
   public onJoined?: (info: {
@@ -251,6 +253,8 @@ export class OnlineRoomClient {
     this._wakeGraceUntilMs = 0;
     this._lastSentInputSigByPlayer.clear();
     this._inputSendCounterByPlayer.clear();
+    this.lastSentEatingByPlayer.clear();
+    this.lastSentVomitDepositByPlayer.clear();
     this.status = "connecting";
     this.notifyStats();
 
@@ -671,6 +675,8 @@ export class OnlineRoomClient {
     this.localPlayers.clear();
     this.unacknowledgedActions.clear();
     this.unacknowledgedGrappleAcks.clear();
+    this.lastSentEatingByPlayer.clear();
+    this.lastSentVomitDepositByPlayer.clear();
     this.clientId = null;
     this.status = "disconnected";
     this.notifyStats();
@@ -851,6 +857,8 @@ export class OnlineRoomClient {
         (packet as any).isBraking ? 1 : 0,
         (packet as any).locomotionMode ?? "",
         isLaserFiringNow ? 1 : 0,
+        (packet as any).isUsingItem ? 1 : 0,
+        (packet as any).isVomitDepositing ? 1 : 0,
       ].join("|");
       const inputChanged = this._lastSentInputSigByPlayer.get(localPlayerId) !== inputSig;
       const bufferedBytes = this.ws.bufferedAmount || 0;
@@ -890,6 +898,84 @@ export class OnlineRoomClient {
               laserAimX: character?.laserAimTarget ? Number(character.laserAimTarget.x.toFixed(3)) : undefined,
               laserAimY: character?.laserAimTarget ? Number(character.laserAimTarget.y.toFixed(3)) : undefined,
               laserPowerFraction: typeof character?.laserPowerFraction === "number" ? Number(character.laserPowerFraction.toFixed(2)) : undefined,
+              timestamp: Date.now(),
+            }));
+          } catch (_) {}
+        }
+      }
+
+      // Priority message on eating start/stop transitions (mirrors laser_fire_state)
+      const isEatingNow = Boolean(character?.isUsingItem && character?.canConsumeHeldObject?.());
+      const activeEatObj = character?.heldObject || character?.grappledTarget || character?.telekineticTarget || null;
+      const activeEatTargetId = activeEatObj ? this.resolveNetTargetId(activeEatObj) : null;
+      const prevEat = this.lastSentEatingByPlayer.get(localPlayerId) ?? { isEating: false, targetObjectId: null };
+      if (isEatingNow !== prevEat.isEating || (isEatingNow && activeEatTargetId !== prevEat.targetObjectId)) {
+        this.lastSentEatingByPlayer.set(localPlayerId, {
+          isEating: isEatingNow,
+          targetObjectId: isEatingNow ? activeEatTargetId : null,
+        });
+        const targetIdForMsg = isEatingNow ? activeEatTargetId : (activeEatTargetId || prevEat.targetObjectId);
+        const refObj =
+          activeEatObj && targetIdForMsg && this.resolveNetTargetId(activeEatObj) === targetIdForMsg
+            ? activeEatObj
+            : (targetIdForMsg && Array.isArray(actualObjects)
+              ? actualObjects.find((o) => o && o.id === targetIdForMsg) ?? null
+              : null);
+        const remainingEnergyJoules =
+          refObj?.consumableModule && !refObj.consumableModule.isConsumed
+            ? Number(refObj.consumableModule.getRemainingEnergy(refObj.properties).toFixed(1))
+            : undefined;
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          try {
+            this.ws.send(JSON.stringify({
+              type: "eat_state",
+              localPlayerId,
+              serverCharId,
+              isEating: isEatingNow,
+              targetObjectId: targetIdForMsg,
+              remainingEnergyJoules,
+              tick: packet.tick ?? 0,
+              timestamp: Date.now(),
+            }));
+          } catch (_) {}
+        }
+      }
+
+      // Priority message on barf-ball deposit start/stop transitions
+      const isDepNow = Boolean(character?.isVomitDepositing);
+      const activeBarfObj = character?.heldObject?.id?.startsWith("vomit_glob_")
+        ? character.heldObject
+        : (character?.grappledTarget?.id?.startsWith("vomit_glob_") ? character.grappledTarget : null);
+      const activeGlobId = activeBarfObj?.id ?? null;
+      const prevDep = this.lastSentVomitDepositByPlayer.get(localPlayerId) ?? { isDepositing: false, globId: null };
+      if (isDepNow !== prevDep.isDepositing || (isDepNow && activeGlobId !== prevDep.globId)) {
+        this.lastSentVomitDepositByPlayer.set(localPlayerId, {
+          isDepositing: isDepNow,
+          globId: isDepNow ? activeGlobId : null,
+        });
+        const globIdForMsg = isDepNow ? activeGlobId : (activeGlobId || prevDep.globId);
+        const refBall =
+          activeBarfObj && (!globIdForMsg || activeBarfObj.id === globIdForMsg)
+            ? activeBarfObj
+            : (globIdForMsg && Array.isArray(actualObjects)
+              ? actualObjects.find((o) => o && o.id === globIdForMsg) ?? null
+              : null);
+        const ballEnergyJoules =
+          refBall?.consumableModule && !refBall.consumableModule.isConsumed
+            ? Number(refBall.consumableModule.getRemainingEnergy(refBall.properties).toFixed(1))
+            : undefined;
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          try {
+            this.ws.send(JSON.stringify({
+              type: "vomit_deposit_state",
+              localPlayerId,
+              serverCharId,
+              isDepositing: isDepNow,
+              globId: globIdForMsg,
+              rateWatts: typeof character?.vomitDepositRateWatts === "number" ? character.vomitDepositRateWatts : undefined,
+              targetCapEnergy: character?.vomitDepositTargetCapEnergy ?? null,
+              ballEnergyJoules,
+              tick: packet.tick ?? 0,
               timestamp: Date.now(),
             }));
           } catch (_) {}

@@ -13,6 +13,7 @@ import type { Arena } from "../../engine/Arena.js";
 import { GameObject } from "../../engine/GameObject.js";
 import { Character } from "../../character/Character.js";
 import { ConsumableModule } from "../../engine/ConsumableModule.js";
+import { EnergyGrowthCapability } from "../../character/capabilities/EnergyGrowthCapability.js";
 
 export class ServerObjectSync {
   /**
@@ -117,7 +118,17 @@ export class ServerObjectSync {
         ((sObj as any).grappledBy instanceof Character ? ((sObj as any).grappledBy as Character) : null) ||
         ((sObj as any).telekinesedBy instanceof Character ? ((sObj as any).telekinesedBy as Character) : null);
       const senderOwnsController = !senderClientId || matchesSenderChar(serverControllerChar);
-      if (sObj.consumableModule && cObj.remainingEnergyJoules !== undefined && !sObj.consumableModule.unlimited) {
+      const isBarfBallObj = sObj.id.startsWith("vomit_glob_");
+      const isControllerDepositingVomit = Boolean(
+        serverControllerChar &&
+        (serverControllerChar.isVomitDepositing || (serverControllerChar as any)._serverVomitDepositActive)
+      );
+      if (
+        sObj.consumableModule &&
+        cObj.remainingEnergyJoules !== undefined &&
+        !sObj.consumableModule.unlimited &&
+        !(isBarfBallObj && isControllerDepositingVomit)
+      ) {
         const curServerRemaining = sObj.consumableModule.getRemainingEnergy(sObj.properties);
         const clientRemaining = cObj.remainingEnergyJoules;
         if (isActivelyControlledOnServer && senderOwnsController) {
@@ -128,6 +139,28 @@ export class ServerObjectSync {
               sObj,
               sObj.properties
             );
+            if (serverControllerChar) {
+              EnergyGrowthCapability.tick(serverControllerChar);
+            }
+          } else if (
+            clientRemaining > curServerRemaining + 0.05 &&
+            serverControllerChar &&
+            !serverControllerChar.isUsingItem &&
+            !(serverControllerChar as any)._serverEatingActive &&
+            Number((serverControllerChar as any)._serverEatSessionConsumedJ ?? 0) > 0
+          ) {
+            const maxRollback = Number((serverControllerChar as any)._serverEatSessionConsumedJ ?? 0);
+            const rolled = sObj.consumableModule.reconcileServerOvershoot(
+              clientRemaining,
+              serverControllerChar,
+              sObj,
+              sObj.properties,
+              maxRollback
+            );
+            if (rolled > 0) {
+              (serverControllerChar as any)._serverEatSessionConsumedJ = Math.max(0, maxRollback - rolled);
+              EnergyGrowthCapability.tick(serverControllerChar);
+            }
           }
         } else if (!senderClientId) {
           sObj.consumableModule.setRemainingPayload(clientRemaining, sObj.properties);
@@ -275,7 +308,7 @@ export class ServerObjectSync {
           const awaitingClientHoldConfirm =
             !(holderChar as any)._serverPickupConfirmedByClient && timeSincePickup < 1500;
           const isActivelyDepositingVomit = Boolean(
-            holderChar.isVomitDepositing && sObj.id.startsWith("vomit_glob_")
+            (holderChar.isVomitDepositing || (holderChar as any)._serverVomitDepositActive) && sObj.id.startsWith("vomit_glob_")
           );
           if (hasPendingThrow || awaitingClientHoldConfirm || timeSincePickup < 500 || isActivelyDepositingVomit) {
             continue;

@@ -672,6 +672,78 @@ export class ConsumableModule {
   }
 
   /**
+   * Authoritative server helper: rolls back bounded overshoot across all enabled submodules
+   * when a client reports stopping consumption with a higher remaining payload than the server.
+   */
+  public reconcileServerOvershoot(
+    clientRemaining: number,
+    consumer: Character | null | undefined,
+    consumableObj: GameObject,
+    registry?: ObjectPropertiesRegistry,
+    maxRollbackJoules?: number
+  ): number {
+    if (this.unlimited) return 0;
+    const curServerRemaining = this.getRemainingEnergy(registry);
+    const totalPayload = this.getTotalEnergy(registry);
+    const targetRemaining = Math.min(totalPayload, Math.max(0, clientRemaining));
+    if (targetRemaining <= curServerRemaining + 0.05) return 0;
+
+    const rawOvershoot = targetRemaining - curServerRemaining;
+    const overshoot =
+      maxRollbackJoules !== undefined
+        ? Math.min(rawOvershoot, Math.max(0, maxRollbackJoules))
+        : rawOvershoot;
+    if (overshoot <= 0.01) return 0;
+
+    const active = this.getEnabledEffects();
+    if (active.length === 0) return 0;
+
+    const energyEf = this.getEffect("energy");
+    const energyRate = energyEf && energyEf.enabled ? energyEf.getRate(registry) : 0;
+    const secondsOvershot = energyRate > 0.001 ? overshoot / energyRate : 0;
+
+    for (const ef of active) {
+      const efTotal = ef.getTotalAmount(registry);
+      const efPrev = ef.getRemainingAmount(registry, false);
+      let efNext = efPrev;
+      if (ef.type === "energy") {
+        efNext = Math.min(efTotal, efPrev + overshoot);
+      } else if (secondsOvershot > 0) {
+        efNext = Math.min(efTotal, efPrev + ef.getRate(registry) * secondsOvershot);
+      } else {
+        efNext = Math.min(efTotal, efTotal * (targetRemaining / Math.max(1, totalPayload)));
+      }
+      const refunded = Math.max(0, efNext - efPrev);
+      ef.remainingAmountProp.set(efNext, registry);
+
+      if (refunded > 0 && consumer) {
+        if (ef.type === "energy") {
+          if (consumer.energyPool && consumer.energyPool.enabled && !consumer.energyPool.infiniteEnergy) {
+            const cur = consumer.energyPool.getCurrentEnergy(consumer.properties);
+            consumer.energyPool.currentEnergyProp.set(Math.max(0, cur - refunded), consumer.properties);
+          }
+        } else if (ef.type === "stamina") {
+          if (consumer.energyPool && consumer.energyPool.enabled) {
+            const cur = consumer.energyPool.getCurrentStamina(consumer.properties);
+            consumer.energyPool.setCurrentStamina(Math.max(0, cur - refunded), consumer.properties);
+          }
+        } else if (ef.type === "health") {
+          if (consumer.healthModule && consumer.healthModule.enabled) {
+            const curHp = consumer.healthModule.getCurrentHp(consumer.properties);
+            if (curHp > 1) {
+              consumer.healthModule.currentHpProp.set(Math.max(1, curHp - refunded), consumer.properties);
+            }
+          }
+        }
+      }
+    }
+
+    this.isConsumed = false;
+    this.updateObjectScale(consumableObj, registry);
+    return overshoot;
+  }
+
+  /**
    * Authoritative server helper: applies all remaining resource amounts from every enabled
    * submodule to the consumer and zeroes remaining amounts.
    */

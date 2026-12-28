@@ -16,6 +16,8 @@ import type { PlayerInputPacket, ReliableActionCommand } from "../engine/physics
 import { WorldConfig, applyCharacterConfig, serializeCharacter } from "../config/WorldConfig.js";
 import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
 import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
+import { EnergyGrowthCapability } from "../character/capabilities/EnergyGrowthCapability.js";
+import { VomitCapability } from "../character/capabilities/VomitCapability.js";
 import { ServerTelemetryBroadcaster } from "./ServerTelemetryBroadcaster.js";
 import type { CharacterPresenceEvent, DeathRespawnEvent } from "../network/RelayClient.js";
 import initialWorldConfig from "../config/worldConfig.json";
@@ -1722,7 +1724,11 @@ export class UniversalRoomManager {
             if (sChar) {
               data.character.name = sChar.name;
               data.character.color = sChar.color;
-              if (data.character.isUsingItem !== undefined) {
+              if (
+                data.character.isUsingItem !== undefined &&
+                !(sChar as any)._serverEatingActive &&
+                performance.now() - ((sChar as any)._lastPriorityEatMs ?? 0) >= 250
+              ) {
                 sChar.isUsingItem = Boolean(data.character.isUsingItem);
               }
               if (data.character.lastVisualPunchTime !== undefined && sChar.meleeModule) {
@@ -1767,6 +1773,134 @@ export class UniversalRoomManager {
             }
             if (data.laserPowerFraction !== undefined) {
               sChar.laserPowerFraction = data.laserPowerFraction;
+            }
+          }
+          return;
+        }
+
+        if (data.type === "eat_state") {
+          const localPlayerId = data.localPlayerId || "keyboard";
+          const charEntry = client.characters.get(localPlayerId);
+          const serverCharId = charEntry ? charEntry.serverCharId : (data.serverCharId || clientId);
+          const sChar = this.simulation.characters.get(serverCharId);
+          if (sChar && !sChar.isDying) {
+            (sChar as any)._lastPriorityEatMs = performance.now();
+            if (Boolean(data.isEating)) {
+              sChar.isUsingItem = true;
+              (sChar as any)._serverEatingActive = true;
+              (sChar as any)._eatStarvedTicks = 0;
+              if ((sChar as any)._serverEatSessionObjId !== data.targetObjectId) {
+                (sChar as any)._serverEatSessionObjId = data.targetObjectId ?? null;
+                (sChar as any)._serverEatSessionConsumedJ = 0;
+              }
+            } else {
+              sChar.isUsingItem = false;
+              (sChar as any)._serverEatingActive = false;
+              (sChar as any)._eatStarvedTicks = 999;
+              const targetId = typeof data.targetObjectId === "string" ? data.targetObjectId : null;
+              const heldCandidate = sChar.heldObject || sChar.grappledTarget || sChar.telekineticTarget || null;
+              let targetObj: GameObject | null = null;
+              if (heldCandidate && (!targetId || heldCandidate.id === targetId)) {
+                targetObj = heldCandidate;
+              } else if (targetId) {
+                const found = this.simulation.objects.find((o) => o.id === targetId) || null;
+                if (
+                  found &&
+                  (found.heldBy === sChar ||
+                    (found as any).grappledBy === sChar ||
+                    (found as any).telekinesedBy === sChar ||
+                    (sChar as any)._serverEatSessionObjId === targetId)
+                ) {
+                  targetObj = found;
+                }
+              }
+              if (
+                targetObj?.consumableModule &&
+                !targetObj.consumableModule.unlimited &&
+                typeof data.remainingEnergyJoules === "number" &&
+                Number.isFinite(data.remainingEnergyJoules)
+              ) {
+                const serverRem = targetObj.consumableModule.getRemainingEnergy(targetObj.properties);
+                const clientRem = data.remainingEnergyJoules;
+                if (clientRem > serverRem + 0.05) {
+                  const sessionConsumed = Number((sChar as any)._serverEatSessionConsumedJ ?? 0);
+                  const maxRollback =
+                    sessionConsumed > 0
+                      ? sessionConsumed
+                      : Math.max(150, targetObj.consumableModule.getConsumeRate(targetObj.properties) * 1.0);
+                  targetObj.consumableModule.reconcileServerOvershoot(
+                    clientRem,
+                    sChar,
+                    targetObj,
+                    targetObj.properties,
+                    maxRollback
+                  );
+                  EnergyGrowthCapability.tick(sChar);
+                } else if (clientRem < serverRem - 0.05 && clientRem > 0.001) {
+                  targetObj.consumableModule.applyServerSyncDelta(
+                    clientRem,
+                    sChar,
+                    targetObj,
+                    targetObj.properties
+                  );
+                  EnergyGrowthCapability.tick(sChar);
+                }
+              }
+              (sChar as any)._serverEatSessionConsumedJ = 0;
+            }
+          }
+          return;
+        }
+
+        if (data.type === "vomit_deposit_state") {
+          const localPlayerId = data.localPlayerId || "keyboard";
+          const charEntry = client.characters.get(localPlayerId);
+          const serverCharId = charEntry ? charEntry.serverCharId : (data.serverCharId || clientId);
+          const sChar = this.simulation.characters.get(serverCharId);
+          if (sChar && !sChar.isDying) {
+            (sChar as any)._lastPriorityVomitDepositMs = performance.now();
+            if (Boolean(data.isDepositing)) {
+              (sChar as any)._serverVomitDepositActive = true;
+              (sChar as any)._vomitDepositStarvedTicks = 0;
+              if (typeof data.rateWatts === "number" && Number.isFinite(data.rateWatts)) {
+                sChar.vomitDepositRateWatts = Math.max(100, Math.min(20000, data.rateWatts));
+              }
+              if (data.targetCapEnergy !== undefined) {
+                sChar.vomitDepositTargetCapEnergy =
+                  typeof data.targetCapEnergy === "number" && Number.isFinite(data.targetCapEnergy) && data.targetCapEnergy > 0
+                    ? data.targetCapEnergy
+                    : null;
+              }
+            } else {
+              (sChar as any)._serverVomitDepositActive = false;
+              sChar.isVomitDepositing = false;
+              (sChar as any)._vomitDepositStarvedTicks = 999;
+              const globId = typeof data.globId === "string" ? data.globId : null;
+              let barfBall: GameObject | null = null;
+              if (sChar.heldObject && (!globId || sChar.heldObject.id === globId)) {
+                barfBall = sChar.heldObject;
+              } else if (sChar.grappledTarget && (!globId || sChar.grappledTarget.id === globId)) {
+                barfBall = sChar.grappledTarget;
+              } else if (globId) {
+                barfBall =
+                  this.simulation.objects.find(
+                    (o) => o.id === globId && (o.heldBy === sChar || (o as any).grappledBy === sChar)
+                  ) || null;
+              }
+              if (
+                barfBall &&
+                barfBall.id.startsWith("vomit_glob_") &&
+                typeof data.ballEnergyJoules === "number" &&
+                Number.isFinite(data.ballEnergyJoules)
+              ) {
+                VomitCapability.reconcileServerBarfBallEnergy(
+                  sChar,
+                  barfBall,
+                  data.ballEnergyJoules,
+                  this.simulation.arena
+                );
+                EnergyGrowthCapability.tick(sChar);
+              }
             }
           }
           return;

@@ -376,15 +376,26 @@ export class RemotePlayerNetReconciler {
         remChar.flightModule.isActivelyFlying = Boolean(c.isActivelyFlying);
       }
     }
+    const prevMaxHp = remChar.healthModule
+      ? Math.max(1, remChar.healthModule.getMaxHp(remChar.properties))
+      : 100;
+    const nextMaxHp = c.maxHp !== undefined ? Math.max(1, c.maxHp) : prevMaxHp;
     if (c.maxHp !== undefined && remChar.healthModule) {
       remChar.healthModule.isServerAuthoritativeOnly = true;
-      remChar.healthModule.maxHpProp.set(c.maxHp, remChar.properties);
+      remChar.healthModule.maxHpProp.set(nextMaxHp, remChar.properties);
+      if (remChar.energyGrowthModule?.enabled) {
+        remChar.energyGrowthModule.lastAppliedValues["health.maxHealth"] = nextMaxHp;
+      }
     }
     if (c.currentHp !== undefined && remChar.healthModule) {
       remChar.healthModule.isServerAuthoritativeOnly = true;
       const curHp = remChar.healthModule.getCurrentHp(remChar.properties);
-      const damage = curHp - c.currentHp;
-      if (damage > 0.05) {
+      const maxHpChanged = Math.abs(nextMaxHp - prevMaxHp) > 0.05;
+      const expectedHp = curHp * (nextMaxHp / prevMaxHp);
+      const hpEps = maxHpChanged ? 0.25 : 0.05;
+      const damage = expectedHp - c.currentHp;
+      const healAmt = c.currentHp - expectedHp;
+      if (damage > hpEps) {
         remChar.healthModule.takeDamage(damage, remChar.properties, {
           id: "server_damage",
           name: "💢",
@@ -394,12 +405,12 @@ export class RemotePlayerNetReconciler {
           isHeal: false,
           fromServer: true,
         });
-      } else if (c.currentHp - curHp > 0.05) {
-        remChar.healthModule.heal(c.currentHp - curHp, remChar.properties, {
+      } else if (healAmt > hpEps) {
+        remChar.healthModule.heal(healAmt, remChar.properties, {
           id: "server_heal",
           name: "❤️‍🩹",
           type: "continuous",
-          rate: (c.currentHp - curHp) * 20,
+          rate: healAmt * 20,
           color: "#22c55e",
           isHeal: true,
           fromServer: true,
