@@ -540,9 +540,15 @@ export class LocalPlayerNetReconciler {
       localChar.energyPool?.isExhausted && nowMs - lastExhaustedMs < exhaustionGraceMs
     );
     const isRecentlyBurstLocally = Boolean(nowMs - lastBurstMs < burstGraceMs);
+    const curStamForExhaust = mainBus ? mainBus.getCurrentStamina(localChar.properties) : 0;
+    const maxSForExhaust = mainBus ? mainBus.getMaxStamina(localChar.properties) : 5000;
+    const recoveryThreshold = maxSForExhaust * (mainBus ? mainBus.recoveryThresholdRatio : 0.2);
+    const isLocallyExhaustedBelowThreshold = Boolean(
+      localChar.energyPool?.isExhausted && curStamForExhaust < recoveryThreshold - 1.0
+    );
     if (mainBus && c.currentStaminaSeconds !== undefined) {
-      const curStam = mainBus.getCurrentStamina(localChar.properties);
-      const maxS = mainBus.getMaxStamina(localChar.properties);
+      const curStam = curStamForExhaust;
+      const maxS = maxSForExhaust;
       if (c.currentStaminaSeconds <= 0.01) {
         mainBus.currentStaminaProp.set(0, localChar.properties);
       } else if (c.isExhausted) {
@@ -554,8 +560,11 @@ export class LocalPlayerNetReconciler {
         } else {
           mainBus.currentStaminaProp.set(curStam + (projected - curStam) * 0.35, localChar.properties);
         }
-      } else if ((isRecentlyExhaustedLocally || isRecentlyBurstLocally) && c.currentStaminaSeconds > curStam) {
-        // Ignore trailing pre-burst/pre-exhaustion server stamina snapshots during RTT grace window
+      } else if (
+        (isRecentlyExhaustedLocally || isRecentlyBurstLocally || isLocallyExhaustedBelowThreshold) &&
+        c.currentStaminaSeconds > curStam
+      ) {
+        // Ignore trailing pre-burst/pre-exhaustion server stamina snapshots while recovering from local exhaustion
       } else {
         const staminaDeadzone = Math.max(150.0, activeDrainWatts * Math.max(0.2, rttSec));
         const stamErr = c.currentStaminaSeconds - curStam;
@@ -573,7 +582,13 @@ export class LocalPlayerNetReconciler {
         if (!wasExhausted) {
           (localChar.energyPool as any)._lastExhaustedAtMs = nowMs;
         }
-      } else if (!isRecentlyExhaustedLocally) {
+      } else if (
+        !isRecentlyExhaustedLocally &&
+        (!wasExhausted ||
+          (c.currentStaminaSeconds !== undefined &&
+            c.currentStaminaSeconds >= recoveryThreshold - 1.0 &&
+            curStamForExhaust >= recoveryThreshold * 0.85))
+      ) {
         localChar.energyPool.isExhausted = false;
         if (wasExhausted) {
           const alert = localChar.energyPool.lastInsufficientAlert;

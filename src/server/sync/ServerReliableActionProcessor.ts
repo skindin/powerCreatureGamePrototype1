@@ -365,6 +365,7 @@ export class ServerReliableActionProcessor {
           } : undefined;
           const savedMaxPower = char.throwModule.maxPowerProp.literalValue;
           let bumpedMaxPower = false;
+          let usedRttStaminaTopUp = false;
           const throwConsumesEnergy = Boolean(char.throwModule.consumesEnergy && char.energyPool && char.energyPool.enabled && !char.energyPool.infiniteEnergy);
           if (throwConsumesEnergy && char.energyPool) {
             if (char.energyPool.isExhausted || char.energyPool.getCurrentStamina(char.properties) <= 0.5) {
@@ -376,23 +377,24 @@ export class ServerReliableActionProcessor {
             const heldMass = throwTarget.hasMass ? Math.max(0.1, throwTarget.mass) : 1.0;
             const launchSpeed = Math.hypot(launchVel.vx, launchVel.vy, launchVel.vz);
             const poolEfficiency = Math.max(0.01, pool.getMuscleEfficiency(char.properties));
-            const neededJoules = (0.5 * heldMass * launchSpeed * launchSpeed) / poolEfficiency + 10;
+            const actualCost = (0.5 * heldMass * launchSpeed * launchSpeed) / poolEfficiency;
             const curStam = pool.getCurrentStamina(char.properties);
             // Allow only a tiny RTT tolerance without clearing exhaustion or minting free stamina/energy
             if (
               !pool.isExhausted &&
               !pool.infiniteEnergy &&
-              curStam < neededJoules &&
-              curStam >= neededJoules * 0.85 &&
-              neededJoules - curStam <= 60
+              curStam < actualCost &&
+              curStam >= actualCost * 0.85 &&
+              actualCost - curStam <= 60
             ) {
               pool.currentStaminaProp.set(
-                Math.min(pool.getMaxStamina(char.properties), neededJoules),
+                Math.min(pool.getMaxStamina(char.properties), actualCost),
                 char.properties
               );
+              usedRttStaminaTopUp = true;
             }
-            if (char.throwModule.maxPowerProp.get(char.properties) < neededJoules) {
-              char.throwModule.maxPowerProp.set(neededJoules, char.properties);
+            if (char.throwModule.maxPowerProp.get(char.properties) < actualCost) {
+              char.throwModule.maxPowerProp.set(actualCost, char.properties);
               bumpedMaxPower = true;
             }
           }
@@ -415,6 +417,13 @@ export class ServerReliableActionProcessor {
             }
           }
           if (thrown) {
+            if (
+              throwConsumesEnergy &&
+              char.energyPool &&
+              (usedRttStaminaTopUp || char.energyPool.getCurrentStamina(char.properties) <= 5.0)
+            ) {
+              char.energyPool.setCurrentStamina(0, char.properties);
+            }
             throwTarget.isHeld = false;
             throwTarget.heldBy = null;
             thrown.isInFlight = true;
@@ -704,6 +713,7 @@ export class ServerReliableActionProcessor {
             char.energyPool.enabled &&
             !char.energyPool.infiniteEnergy
           );
+          let usedRttStaminaTopUp = false;
           if (shoveConsumesEnergy && char.energyPool) {
             if (char.energyPool.isExhausted || char.energyPool.getCurrentStamina(char.properties) <= 0.5) {
               continue;
@@ -719,9 +729,18 @@ export class ServerReliableActionProcessor {
                 Math.min(char.energyPool.getMaxStamina(char.properties), kin.demandedMetabolicJoules),
                 char.properties
               );
+              usedRttStaminaTopUp = true;
             }
           }
           const shoved = GrappleCapability.executeShove(char, shoveAngle, shoveCharge);
+          if (
+            shoved &&
+            shoveConsumesEnergy &&
+            char.energyPool &&
+            (usedRttStaminaTopUp || char.energyPool.getCurrentStamina(char.properties) <= 5.0)
+          ) {
+            char.energyPool.setCurrentStamina(0, char.properties);
+          }
           if (shoved && !shoveTarget.isCharacter) {
             if (
               typeof actAny.launchStartX === "number" && Number.isFinite(actAny.launchStartX) &&

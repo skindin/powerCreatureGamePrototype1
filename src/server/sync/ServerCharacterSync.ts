@@ -168,6 +168,26 @@ export class ServerCharacterSync {
       !sChar.telekinesisModule?.isMovementSuppressed(sChar)
     );
 
+    const syncClientExhaustion = () => {
+      if (clientChar.isExhausted === undefined) return;
+      const prevClientExhausted = Boolean((sChar as any)._prevClientExhausted);
+      const nextClientExhausted = Boolean(clientChar.isExhausted);
+      (sChar as any)._prevClientExhausted = nextClientExhausted;
+      if (
+        nextClientExhausted &&
+        !prevClientExhausted &&
+        sChar.energyPool?.enabled &&
+        !sChar.energyPool.infiniteEnergy &&
+        !sChar.energyPool.isExhausted
+      ) {
+        const maxS = sChar.energyPool.getMaxStamina(sChar.properties);
+        const curS = sChar.energyPool.getCurrentStamina(sChar.properties);
+        if (curS < maxS * Math.max(0.25, sChar.energyPool.recoveryThresholdRatio * 1.25)) {
+          sChar.energyPool.setCurrentStamina(0, sChar.properties);
+        }
+      }
+    };
+
     const syncCoupledMetadata = () => {
       if (clientChar.facingAngle !== undefined) {
         sChar.facingAngle = clientChar.facingAngle;
@@ -179,6 +199,7 @@ export class ServerCharacterSync {
       ) {
         sChar.isUsingItem = Boolean(clientChar.isUsingItem);
       }
+      syncClientExhaustion();
       if (clientChar.locomotionMode !== undefined) {
         sChar.locomotionMode = clientChar.locomotionMode;
       }
@@ -374,6 +395,7 @@ export class ServerCharacterSync {
     ) {
       sChar.isUsingItem = Boolean(clientChar.isUsingItem);
     }
+    syncClientExhaustion();
     if (clientChar.locomotionMode !== undefined) {
       sChar.locomotionMode = clientChar.locomotionMode;
     }

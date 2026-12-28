@@ -1024,6 +1024,7 @@ export class OnlineRoomClient {
         tkAimX: character.telekineticAimPos ? Number(character.telekineticAimPos.x.toFixed(3)) : undefined,
         tkAimY: character.telekineticAimPos ? Number(character.telekineticAimPos.y.toFixed(3)) : undefined,
         isUsingItem: Boolean(character.isUsingItem),
+        isExhausted: character.energyPool ? Boolean(character.energyPool.isExhausted) : undefined,
         isLaserAiming: Boolean(character.isLaserAiming),
         isLaserFiring: isLaserFiringNow,
         laserAimX: character.laserAimTarget ? Number(character.laserAimTarget.x.toFixed(3)) : undefined,
