@@ -4011,6 +4011,12 @@ export class ControlsInspector {
                       <option value="world" ${blockAnchor === "world" ? "selected" : ""}>🌍 Stick to Global Position</option>
                     </select>
                   </div>
+                  ${blockAnchor === "world" ? `
+                    <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; padding-left: 10px;" title="Drags the cursor behind your character at its current distance. Pushing the stick closer or farther updates the drag distance.">
+                      <input type="checkbox" class="block-cursor-dynamic-world-drag" data-block-id="${b.id}" ${b.dynamicWorldDrag ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
+                      <span style="font-size: 0.62rem; font-weight: 600; color: #cbd5e1;">Dynamic Cursor Drag (Drag at current distance)</span>
+                    </label>
+                  ` : ""}
                   <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; margin-top: 4px;">
                     <input type="checkbox" class="block-cursor-boost-enabled" data-block-id="${b.id}" ${b.speedBoostEnabled ? "checked" : ""} style="cursor: pointer; width: 13px; height: 13px; accent-color: #38bdf8;" />
                     <span style="font-size: 0.64rem; font-weight: 600; color: #e2e8f0;">Outer-Zone Speed Boost (Multiplies speed past stick threshold)</span>
@@ -4119,6 +4125,12 @@ export class ControlsInspector {
                               <option value="world" ${pAnchor === "world" ? "selected" : ""}>🌍 Stick to Global Position</option>
                             </select>
                           </div>
+                          ${pAnchor === "world" ? `
+                            <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.60rem; color: #cbd5e1;" title="Drags the cursor behind your character at its current distance. Pushing the stick closer or farther updates the drag distance.">
+                              <input type="checkbox" class="cursor-preset-dynamic-world-drag" data-block-id="${b.id}" data-preset-idx="${idx}" ${p.dynamicWorldDrag ? "checked" : ""} style="cursor: pointer; accent-color: #38bdf8;" />
+                              <span>Dynamic Cursor Drag</span>
+                            </label>
+                          ` : ""}
                         ` : `
                           <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.60rem; color: #cbd5e1;">
                             <input type="checkbox" class="cursor-preset-lock-max" data-block-id="${b.id}" data-preset-idx="${idx}" ${p.lockDistanceToMax ? "checked" : ""} style="cursor: pointer; accent-color: #38bdf8;" />
@@ -7738,11 +7750,19 @@ export class ControlsInspector {
             block.anchorMode = val;
             block.followCharacter = val === "player";
             ControlsInspector.syncLiveWorkingSchema();
-            if (this.activeTab !== "gamepad") {
-              this.renderActiveView();
-            } else {
-              refreshInheritanceUi(bId);
-            }
+            this.renderActiveView();
+          }
+        });
+      });
+
+      root.querySelectorAll(".block-cursor-dynamic-world-drag").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          const bId = (chk as HTMLElement).dataset.blockId;
+          const block = blocks.find((b) => b.id === bId) as CursorControlBlock;
+          if (block) {
+            block.dynamicWorldDrag = (e.target as HTMLInputElement).checked;
+            ControlsInspector.syncLiveWorkingSchema();
+            refreshInheritanceUi(bId);
           }
         });
       });
@@ -8041,6 +8061,17 @@ export class ControlsInspector {
           mutateCursorPreset(bId, idx, (p) => {
             p.anchorMode = val;
             p.followCharacter = val === "player";
+          }, true);
+        });
+      });
+
+      root.querySelectorAll(".cursor-preset-dynamic-world-drag").forEach((chk) => {
+        const el = chk as HTMLInputElement;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          mutateCursorPreset(bId, idx, (p) => {
+            p.dynamicWorldDrag = el.checked;
           }, false);
         });
       });

@@ -42,6 +42,7 @@ export const DEFAULT_STICK_CURSOR_PRESETS: StickCursorPreset[] = [
     cursorSpeed: 25,
     maxDistance: 0,
     anchorMode: "world",
+    dynamicWorldDrag: true,
     followCharacter: false,
     speedBoostEnabled: false,
     speedBoostThreshold: 0,
