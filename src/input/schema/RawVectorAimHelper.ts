@@ -1,6 +1,89 @@
 import type { Arena } from "../../engine/Arena.js";
 import type { Vector2D } from "../../engine/GameObject.js";
 import type { CanvasViewport } from "../../ui/InputManager.js";
+import type { Character } from "../../character/Character.js";
+import type { RawVectorPreset, RawVectorClampSource } from "./ControlSchemaTypes.js";
+
+/**
+ * Resolves the effective max reach/clamp distance for a RawVectorPreset,
+ * supporting fixed literal radii as well as dynamic character capability reaches
+ * or named entity properties in `char.properties`.
+ */
+export function resolveRawVectorPresetMaxDistance(
+  preset: RawVectorPreset | undefined | null,
+  char: Character | null | undefined
+): number {
+  if (!preset || !(preset.clampMaxDistance || preset.mappingMode === "circle")) {
+    return 0;
+  }
+  const fallback =
+    typeof preset.maxDistance === "number" && Number.isFinite(preset.maxDistance) && preset.maxDistance > 0
+      ? preset.maxDistance
+      : 0;
+  const source: RawVectorClampSource = preset.maxDistanceSource ?? "fixed";
+  const mult =
+    typeof preset.maxDistanceMultiplier === "number" && Number.isFinite(preset.maxDistanceMultiplier) && preset.maxDistanceMultiplier > 0
+      ? preset.maxDistanceMultiplier
+      : 1.0;
+
+  if (source === "fixed" || !char) {
+    return fallback;
+  }
+
+  let baseVal = 0;
+  switch (source) {
+    case "grabReach": {
+      const pickupReach = char.pickupModule?.enabled
+        ? char.pickupModule.pickupReachProp.get(char.properties)
+        : 0;
+      const grappleReach = char.grappleModule?.enabled
+        ? char.grappleModule.grappleReachProp.get(char.properties)
+        : 0;
+      const tkReach = char.telekinesisModule?.enabled
+        ? char.telekinesisModule.getTelekinesisReach(char.properties)
+        : 0;
+      baseVal = Math.max(pickupReach, grappleReach, tkReach);
+      break;
+    }
+    case "pickupReach":
+      baseVal = char.pickupModule?.enabled
+        ? char.pickupModule.pickupReachProp.get(char.properties)
+        : 0;
+      break;
+    case "grappleReach":
+      baseVal = char.grappleModule?.enabled
+        ? char.grappleModule.grappleReachProp.get(char.properties)
+        : 0;
+      break;
+    case "telekinesisReach":
+      baseVal = char.telekinesisModule?.enabled
+        ? char.telekinesisModule.getTelekinesisReach(char.properties)
+        : 0;
+      break;
+    case "meleeReach":
+      baseVal = char.meleeModule?.enabled
+        ? char.meleeModule.reachProp.get(char.properties)
+        : 0;
+      break;
+    case "telepunchRange":
+      baseVal = char.telepunchModule?.enabled
+        ? char.telepunchModule.maxRangeProp.get(char.properties)
+        : 0;
+      break;
+    case "property": {
+      const key = (preset.maxDistancePropertyKey ?? "").trim();
+      if (key && char.properties && char.properties.has(key)) {
+        baseVal = char.properties.get(key) ?? 0;
+      }
+      break;
+    }
+  }
+
+  if (Number.isFinite(baseVal) && baseVal > 0) {
+    return Math.max(0.25, baseVal * mult);
+  }
+  return fallback;
+}
 
 export interface RawStickViewportProjection {
   x: number;

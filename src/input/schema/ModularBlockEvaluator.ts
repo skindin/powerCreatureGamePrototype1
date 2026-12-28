@@ -53,6 +53,7 @@ import {
 import {
   projectStickToViewportEdge,
   projectDirectionToViewport,
+  resolveRawVectorPresetMaxDistance,
   type RawStickViewportProjection,
 } from "./RawVectorAimHelper.js";
 
@@ -2206,7 +2207,8 @@ export class ModularBlockEvaluator {
       : undefined;
     const activeRawVectorPreset = activeRawVectorPresetId
       ? (rawPresetPool.find((p) => p.id === activeRawVectorPresetId)
-        ?? cursorBlockForPresets?.rawVectorPresets?.find((p) => p.id === activeRawVectorPresetId))
+        ?? cursorBlockForPresets?.rawVectorPresets?.find((p) => p.id === activeRawVectorPresetId)
+        ?? DEFAULT_RAW_VECTOR_PRESETS.find((p) => p.id === activeRawVectorPresetId))
       : undefined;
 
     const effectiveAimMode: ControllerAimInputMode = execCtx.gamepadStates
@@ -2704,9 +2706,7 @@ export class ModularBlockEvaluator {
         marginPx: 10,
         deadzone: 0.001,
         mappingMode: activeRawVectorPreset?.mappingMode ?? "warpedViewport",
-        maxDistance: (activeRawVectorPreset?.clampMaxDistance || activeRawVectorPreset?.mappingMode === "circle")
-          ? (activeRawVectorPreset?.maxDistance ?? 0)
-          : 0,
+        maxDistance: resolveRawVectorPresetMaxDistance(activeRawVectorPreset, char),
         minDistance: activeRawVectorPreset?.minDistance ?? 0,
         responseCurve: activeRawVectorPreset?.responseCurve ?? 1.0,
       })

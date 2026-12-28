@@ -70,6 +70,17 @@ export const DEFAULT_RAW_VECTOR_PRESETS: RawVectorPreset[] = [
     minDistance: 0,
     responseCurve: 1.0,
   },
+  {
+    id: "raw_grab_reach",
+    name: "Grab Reach (Dynamic)",
+    mappingMode: "circle",
+    clampMaxDistance: true,
+    maxDistance: 6.0,
+    maxDistanceSource: "grabReach",
+    maxDistanceMultiplier: 1.0,
+    minDistance: 0,
+    responseCurve: 1.0,
+  },
 ];
 
 export const DefaultControlBlocks: ControlBlock[] = [

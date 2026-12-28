@@ -333,12 +333,25 @@ export interface StickCursorPreset {
   showBoostCircle?: boolean;     // Show threshold boost ring around cursor
 }
 
+export type RawVectorClampSource =
+  | "fixed"
+  | "grabReach"
+  | "pickupReach"
+  | "grappleReach"
+  | "telekinesisReach"
+  | "meleeReach"
+  | "telepunchRange"
+  | "property";
+
 export interface RawVectorPreset {
   id: string;
   name: string;
   mappingMode?: "warpedViewport" | "circle"; // Default "warpedViewport"
   clampMaxDistance?: boolean;    // Clamp aim point within maxDistance from character/origin
-  maxDistance?: number;          // Clamp radius in world units (when clampMaxDistance is true or mappingMode is "circle")
+  maxDistance?: number;          // Clamp radius in world units (when clampMaxDistance is true or mappingMode is "circle"; also fallback for dynamic sources)
+  maxDistanceSource?: RawVectorClampSource; // Default "fixed"; dynamically binds max distance to a character reach/range or entity property
+  maxDistancePropertyKey?: string;          // Property key in char.properties when maxDistanceSource === "property"
+  maxDistanceMultiplier?: number;           // Optional multiplier applied to dynamic clamp source (default 1.0)
   minDistance?: number;          // Optional minimum distance when deflected (default 0)
   responseCurve?: number;        // Stick deflection exponent (default 1.0 = linear)
 }

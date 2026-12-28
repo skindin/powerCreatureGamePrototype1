@@ -11,7 +11,7 @@ import { ControlsInspector } from "../ui/devpanel/inspectors/ControlsInspector.j
 import { ControlSchemaArbiter } from "../input/schema/ControlSchemaArbiter.js";
 import { ModularBlockEvaluator } from "../input/schema/ModularBlockEvaluator.js";
 import { ControlBlockInheritance } from "../input/schema/ControlBlockInheritance.js";
-import { projectStickToViewportEdge } from "../input/schema/RawVectorAimHelper.js";
+import { projectStickToViewportEdge, resolveRawVectorPresetMaxDistance } from "../input/schema/RawVectorAimHelper.js";
 import {
   DefaultControlBlocks,
   DefaultGamepadControlBlocks,
@@ -3207,7 +3207,8 @@ export class PlayerManager {
           : DEFAULT_RAW_VECTOR_PRESETS);
       const activeRawPreset = rawPresetId
         ? (rawPool.find((p: any) => p.id === rawPresetId)
-          ?? cursorBlockForPresets?.rawVectorPresets?.find((p: any) => p.id === rawPresetId))
+          ?? cursorBlockForPresets?.rawVectorPresets?.find((p: any) => p.id === rawPresetId)
+          ?? DEFAULT_RAW_VECTOR_PRESETS.find((p) => p.id === rawPresetId))
         : undefined;
       const activeVp = this.inputManager.getGamepadViewport(slotIndex) || this.inputManager.keyboardViewport;
       const rawVisualOrigin = {
@@ -3218,9 +3219,7 @@ export class PlayerManager {
         marginPx: 10,
         deadzone: 0.001,
         mappingMode: activeRawPreset?.mappingMode ?? "warpedViewport",
-        maxDistance: (activeRawPreset?.clampMaxDistance || activeRawPreset?.mappingMode === "circle")
-          ? (activeRawPreset?.maxDistance ?? 0)
-          : 0,
+        maxDistance: resolveRawVectorPresetMaxDistance(activeRawPreset, char),
         minDistance: activeRawPreset?.minDistance ?? 0,
         responseCurve: activeRawPreset?.responseCurve ?? 1.0,
       });

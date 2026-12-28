@@ -1,6 +1,6 @@
 {
-  "version": 313,
-  "lastSaved": "2026-12-28T05:56:03.374Z",
+  "version": 316,
+  "lastSaved": "2026-12-28T07:14:20.645Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -3117,6 +3117,17 @@
                 "mappingMode": "warpedViewport",
                 "clampMaxDistance": true,
                 "maxDistance": 4,
+                "minDistance": 0,
+                "responseCurve": 1
+              },
+              {
+                "id": "raw_grab_reach",
+                "name": "Grab Reach (Dynamic)",
+                "mappingMode": "circle",
+                "clampMaxDistance": true,
+                "maxDistance": 6,
+                "maxDistanceSource": "grabReach",
+                "maxDistanceMultiplier": 1,
                 "minDistance": 0,
                 "responseCurve": 1
               }
@@ -6852,6 +6863,17 @@
                     "maxDistance": 4,
                     "minDistance": 0,
                     "responseCurve": 1
+                  },
+                  {
+                    "id": "raw_grab_reach",
+                    "name": "Grab Reach (Dynamic)",
+                    "mappingMode": "circle",
+                    "clampMaxDistance": true,
+                    "maxDistance": 6,
+                    "maxDistanceSource": "grabReach",
+                    "maxDistanceMultiplier": 1,
+                    "minDistance": 0,
+                    "responseCurve": 1
                   }
                 ],
                 "requireStickRecenterOnCursorSwitch": true,
@@ -9638,6 +9660,17 @@
                   "mappingMode": "warpedViewport",
                   "clampMaxDistance": true,
                   "maxDistance": 4,
+                  "minDistance": 0,
+                  "responseCurve": 1
+                },
+                {
+                  "id": "raw_grab_reach",
+                  "name": "Grab Reach (Dynamic)",
+                  "mappingMode": "circle",
+                  "clampMaxDistance": true,
+                  "maxDistance": 6,
+                  "maxDistanceSource": "grabReach",
+                  "maxDistanceMultiplier": 1,
                   "minDistance": 0,
                   "responseCurve": 1
                 }
@@ -20729,6 +20762,17 @@
                     "maxDistance": 4,
                     "minDistance": 0,
                     "responseCurve": 1
+                  },
+                  {
+                    "id": "raw_grab_reach",
+                    "name": "Grab Reach (Dynamic)",
+                    "mappingMode": "circle",
+                    "clampMaxDistance": true,
+                    "maxDistance": 6,
+                    "maxDistanceSource": "grabReach",
+                    "maxDistanceMultiplier": 1,
+                    "minDistance": 0,
+                    "responseCurve": 1
                   }
                 ],
                 "requireStickRecenterOnCursorSwitch": true,
@@ -23606,6 +23650,17 @@
                   "mappingMode": "warpedViewport",
                   "clampMaxDistance": true,
                   "maxDistance": 4,
+                  "minDistance": 0,
+                  "responseCurve": 1
+                },
+                {
+                  "id": "raw_grab_reach",
+                  "name": "Grab Reach (Dynamic)",
+                  "mappingMode": "circle",
+                  "clampMaxDistance": true,
+                  "maxDistance": 6,
+                  "maxDistanceSource": "grabReach",
+                  "maxDistanceMultiplier": 1,
                   "minDistance": 0,
                   "responseCurve": 1
                 }

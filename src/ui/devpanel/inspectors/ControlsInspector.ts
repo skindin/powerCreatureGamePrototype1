@@ -45,6 +45,7 @@ import {
   type VomitControlBlock,
   type StickCursorAnchorMode,
   type StickCursorPreset,
+  type RawVectorClampSource,
   type RawVectorPreset,
 } from "../../../input/schema/ControlSchemaTypes.js";
 import {
@@ -61,6 +62,7 @@ import {
 import { ControlActionCatalog } from "../../../input/schema/ControlActionCatalog.js";
 import { ControlSchemaArbiter } from "../../../input/schema/ControlSchemaArbiter.js";
 import { ControlBlockInheritance, type BlockDeviceChannel } from "../../../input/schema/ControlBlockInheritance.js";
+import { resolveRawVectorPresetMaxDistance } from "../../../input/schema/RawVectorAimHelper.js";
 import {
   isSlotSet,
   isSlotVisibleInLegend,
@@ -4170,6 +4172,13 @@ export class ControlsInspector {
               <div style="display: flex; flex-direction: column; gap: 6px;">
                 ${rawVectorPresets.map((p, idx) => {
           const showMaxDist = Boolean(p.clampMaxDistance || p.mappingMode === "circle");
+          const maxSource: RawVectorClampSource = p.maxDistanceSource ?? "fixed";
+          const resolvedMaxPreview = showMaxDist && maxSource !== "fixed" && this.modalChar
+            ? resolveRawVectorPresetMaxDistance(p, this.modalChar)
+            : 0;
+          const charPropDefs = maxSource === "property" && this.modalChar?.properties
+            ? this.modalChar.properties.getAll()
+            : [];
           return `
                     <div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(168, 85, 247, 0.22); border-radius: 5px;">
                       <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
@@ -4193,10 +4202,43 @@ export class ControlsInspector {
                         </label>
                         ${showMaxDist ? `
                           <div style="display: flex; align-items: center; gap: 4px;">
-                            <span style="font-size: 0.60rem; color: #94a3b8;">Max Dist:</span>
-                            <input type="number" step="0.5" min="0.5" max="40" class="raw-preset-max-dist dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.maxDistance && p.maxDistance > 0 ? p.maxDistance : 6.0}" style="width: 52px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #c084fc; border: 1px solid rgba(168,85,247,0.35); border-radius: 3px;" />
-                            <span style="font-size: 0.56rem; color: #64748b;">u</span>
+                            <span style="font-size: 0.60rem; color: #94a3b8;">Source:</span>
+                            <select class="raw-preset-max-source dev-select" data-block-id="${b.id}" data-preset-idx="${idx}" style="font-size: 0.65rem; padding: 2px 5px; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(168,85,247,0.35); border-radius: 3px;">
+                              <option value="fixed" ${maxSource === "fixed" ? "selected" : ""}>Fixed Value</option>
+                              <option value="grabReach" ${maxSource === "grabReach" ? "selected" : ""}>✋ Grab / Item Reach (Auto)</option>
+                              <option value="pickupReach" ${maxSource === "pickupReach" ? "selected" : ""}>📦 Pickup Reach</option>
+                              <option value="grappleReach" ${maxSource === "grappleReach" ? "selected" : ""}>🪝 Grapple Reach</option>
+                              <option value="telekinesisReach" ${maxSource === "telekinesisReach" ? "selected" : ""}>🔮 Telekinesis Reach</option>
+                              <option value="meleeReach" ${maxSource === "meleeReach" ? "selected" : ""}>🥊 Melee Reach</option>
+                              <option value="telepunchRange" ${maxSource === "telepunchRange" ? "selected" : ""}>🌊 Telepunch Range</option>
+                              <option value="property" ${maxSource === "property" ? "selected" : ""}>🔗 Entity Property...</option>
+                            </select>
                           </div>
+                          ${maxSource === "fixed" ? `
+                            <div style="display: flex; align-items: center; gap: 4px;">
+                              <span style="font-size: 0.60rem; color: #94a3b8;">Max Dist:</span>
+                              <input type="number" step="0.5" min="0.5" max="40" class="raw-preset-max-dist dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.maxDistance && p.maxDistance > 0 ? p.maxDistance : 6.0}" style="width: 52px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #c084fc; border: 1px solid rgba(168,85,247,0.35); border-radius: 3px;" />
+                              <span style="font-size: 0.56rem; color: #64748b;">u</span>
+                            </div>
+                          ` : `
+                            ${maxSource === "property" ? `
+                              <div style="display: flex; align-items: center; gap: 4px;">
+                                <span style="font-size: 0.60rem; color: #94a3b8;">Prop:</span>
+                                <input type="text" list="raw-preset-props-${this.escHtml(b.id)}-${idx}" class="raw-preset-max-prop-key dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${this.escHtml(p.maxDistancePropertyKey ?? "")}" placeholder="e.g. pickupReach" style="width: 118px; font-size: 0.65rem; padding: 2px 5px; background: #0f172a; color: #c084fc; border: 1px solid rgba(168,85,247,0.35); border-radius: 3px;" />
+                                <datalist id="raw-preset-props-${this.escHtml(b.id)}-${idx}">
+                                  ${charPropDefs.map((pd) => `<option value="${this.escHtml(pd.name)}"></option>`).join("")}
+                                </datalist>
+                              </div>
+                            ` : ""}
+                            <div style="display: flex; align-items: center; gap: 4px;" title="Multiplier applied to the dynamic reach/property value">
+                              <span style="font-size: 0.60rem; color: #94a3b8;">Scale:</span>
+                              <input type="number" step="0.05" min="0.05" max="10" class="raw-preset-max-mult dev-input" data-block-id="${b.id}" data-preset-idx="${idx}" value="${p.maxDistanceMultiplier ?? 1.0}" style="width: 50px; font-size: 0.66rem; padding: 2px 4px; background: #0f172a; color: #c084fc; border: 1px solid rgba(168,85,247,0.35); border-radius: 3px;" />
+                              <span style="font-size: 0.56rem; color: #64748b;">x</span>
+                            </div>
+                            ${this.modalChar ? `
+                              <span class="raw-preset-max-preview" data-block-id="${b.id}" data-preset-idx="${idx}" style="font-size: 0.60rem; color: #a78bfa; background: rgba(168,85,247,0.12); border: 1px solid rgba(168,85,247,0.28); border-radius: 3px; padding: 1px 5px;">→ ${resolvedMaxPreview.toFixed(2)}u</span>
+                            ` : ""}
+                          `}
                         ` : ""}
                         <div style="display: flex; align-items: center; gap: 4px;">
                           <span style="font-size: 0.60rem; color: #94a3b8;">Min Dist:</span>
@@ -8156,6 +8198,49 @@ export class ControlsInspector {
           const val = parseFloat(el.value);
           if (!isNaN(val)) {
             mutateRawPreset(bId, idx, (p) => { p.maxDistance = Math.max(0.5, val); }, false);
+            if (e.type === "change") refreshInheritanceUi(bId);
+          }
+        };
+        el.addEventListener("input", update);
+        el.addEventListener("change", update);
+      });
+
+      root.querySelectorAll(".raw-preset-max-source").forEach((sel) => {
+        const el = sel as HTMLSelectElement;
+        el.addEventListener("change", () => {
+          const bId = el.dataset.blockId;
+          const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+          const nextSource = el.value as RawVectorClampSource;
+          mutateRawPreset(bId, idx, (p) => {
+            p.maxDistanceSource = nextSource;
+            if (nextSource !== "fixed" && (p.maxDistanceMultiplier === undefined || !(p.maxDistanceMultiplier > 0))) {
+              p.maxDistanceMultiplier = 1.0;
+            }
+          }, true);
+        });
+      });
+
+      root.querySelectorAll(".raw-preset-max-prop-key").forEach((inp) => {
+        const el = inp as HTMLInputElement;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        el.addEventListener("input", () => {
+          mutateRawPreset(bId, idx, (p) => { p.maxDistancePropertyKey = el.value.trim(); }, false);
+        });
+        el.addEventListener("change", () => {
+          mutateRawPreset(bId, idx, (p) => { p.maxDistancePropertyKey = el.value.trim(); }, true);
+        });
+      });
+
+      root.querySelectorAll(".raw-preset-max-mult").forEach((inp) => {
+        const el = inp as HTMLInputElement;
+        const bId = el.dataset.blockId;
+        const idx = parseInt(el.dataset.presetIdx || "-1", 10);
+        const update = (e: Event) => {
+          const val = parseFloat(el.value);
+          if (!isNaN(val)) {
+            const clamped = Math.max(0.05, Math.min(10, val));
+            mutateRawPreset(bId, idx, (p) => { p.maxDistanceMultiplier = clamped; }, e.type === "change");
             if (e.type === "change") refreshInheritanceUi(bId);
           }
         };
