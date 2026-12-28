@@ -327,7 +327,7 @@ export class EntityPass {
     const auraColor = obj.color || (obj.consumableModule?.unlimited ? "#ff1493" : "#22c55e");
     if (consumableForFlash && consumableForFlash.enabled && (consumingChar || standbyFullChar)) {
       const flashPulse = (Math.sin(performance.now() * 0.011) + 1) * 0.5;
-      const auraOuterR = renderRadius + 12 + flashPulse * 14;
+      const auraOuterR = renderRadius + 10 + flashPulse * 12;
       const auraRingR = renderRadius + 5 + flashPulse * 7;
       let auraRgb: [number, number, number] | null = null;
       const trimmedColor = auraColor.trim();
@@ -352,31 +352,31 @@ export class EntityPass {
       if (auraRgb) {
         const [r, g, b] = auraRgb;
         const grad = ctx.createRadialGradient(x, y, renderRadius, x, y, auraOuterR);
-        grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${0.18 + flashPulse * 0.74})`);
-        grad.addColorStop(0.45, `rgba(${r}, ${g}, ${b}, ${0.08 + flashPulse * 0.42})`);
+        grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${0.10 + flashPulse * 0.34})`);
+        grad.addColorStop(0.5, `rgba(${r}, ${g}, ${b}, ${0.04 + flashPulse * 0.18})`);
         grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
         ctx.fillStyle = grad;
         ctx.globalAlpha = 1;
       } else {
         ctx.fillStyle = auraColor;
-        ctx.globalAlpha = 0.18 + flashPulse * 0.50;
+        ctx.globalAlpha = 0.10 + flashPulse * 0.28;
       }
       ctx.fill("evenodd");
 
       ctx.beginPath();
       ctx.arc(x, y, auraRingR, 0, Math.PI * 2);
       ctx.strokeStyle = auraColor;
-      ctx.lineWidth = 4.5 + flashPulse * 2.5;
-      ctx.globalAlpha = 0.20 + flashPulse * 0.80;
+      ctx.lineWidth = 3.5 + flashPulse * 2.0;
+      ctx.globalAlpha = 0.12 + flashPulse * 0.38;
       ctx.shadowColor = auraColor;
-      ctx.shadowBlur = 14 + flashPulse * 16;
+      ctx.shadowBlur = 8 + flashPulse * 8;
       ctx.stroke();
 
       ctx.beginPath();
       ctx.arc(x, y, auraRingR, 0, Math.PI * 2);
       ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 1.8;
-      ctx.globalAlpha = 0.08 + flashPulse * 0.72;
+      ctx.lineWidth = 1.2;
+      ctx.globalAlpha = 0.04 + flashPulse * 0.20;
       ctx.shadowBlur = 0;
       ctx.stroke();
       ctx.restore();
@@ -385,10 +385,10 @@ export class EntityPass {
       const pulseT = (performance.now() % 600) / 600;
       ctx.save();
       ctx.strokeStyle = auraColor;
-      ctx.globalAlpha = 0.9 * (1 - pulseT);
-      ctx.lineWidth = 3.5;
+      ctx.globalAlpha = 0.48 * (1 - pulseT);
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(x, y, renderRadius + pulseT * 16, 0, Math.PI * 2);
+      ctx.arc(x, y, renderRadius + pulseT * 14, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -1678,8 +1678,8 @@ export class EntityPass {
     // 1. Subtle, clean circular track ring
     ctx.beginPath();
     ctx.arc(x, y, ringRadius, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.45)";
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.72)";
+    ctx.lineWidth = 3.5;
     ctx.stroke();
 
     // 2. Active progress ring showing portion or infinite eating
@@ -1687,7 +1687,7 @@ export class EntityPass {
       ? "#ff1493"
       : isDepositingVomit
         ? "#84cc16"
-        : (isEating ? "#22c55e" : "rgba(34, 197, 94, 0.65)");
+        : (isEating ? "#22c55e" : "rgba(34, 197, 94, 0.80)");
     const ringRatio = cMod.unlimited ? 1.0 : ratio;
     if (ringRatio > 0.005) {
       ctx.beginPath();
