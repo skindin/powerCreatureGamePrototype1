@@ -11,6 +11,8 @@ import { HudOverlayPass } from "./rendering/HudOverlayPass.js";
 import { prefabManager } from "./prefab/PrefabManager.js";
 import { BulletManager } from "./bullet/BulletManager.js";
 import { RollMovementCapability } from "../character/capabilities/RollMovementCapability.js";
+import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
+import { ThrowCapability } from "../character/capabilities/ThrowCapability.js";
 import type { CanvasViewport } from "../ui/InputManager.js";
 
 export type VerticalVisualMode = "bigger" | "hover" | "both";
@@ -862,6 +864,10 @@ export class Renderer {
     if (holder) {
       return holder.calculateHeldObjectPosition(arena);
     }
+    const tkVisualHolder = TelekinesisCapability.getVisualHeldByTkCaster(obj, arena, characters);
+    if (tkVisualHolder) {
+      return ThrowCapability.calculateHeldObjectPosition(tkVisualHolder, arena, obj);
+    }
     return { x: obj.position.x, y: obj.position.y, z: obj.position.z };
   }
 
@@ -968,9 +974,15 @@ export class Renderer {
       }
 
       allRenderables.sort((a, b) => {
-        // Objects held by a character render ON TOP of that character at all times (antisymmetric)!
-        const aHeldByB = (a.isHeld && a.heldBy === b) || visibleCharacters.some((c) => c === b && c.heldObject === a);
-        const bHeldByA = (b.isHeld && b.heldBy === a) || visibleCharacters.some((c) => c === a && c.heldObject === b);
+        // Objects held by a character (or visually held via overlapping telekinesis) render ON TOP of that character at all times (antisymmetric)!
+        const aHeldByB =
+          (a.isHeld && a.heldBy === b) ||
+          visibleCharacters.some((c) => c === b && c.heldObject === a) ||
+          (b instanceof Character && TelekinesisCapability.isTargetVisuallyHeldByCaster(b, a, arena));
+        const bHeldByA =
+          (b.isHeld && b.heldBy === a) ||
+          visibleCharacters.some((c) => c === a && c.heldObject === b) ||
+          (a instanceof Character && TelekinesisCapability.isTargetVisuallyHeldByCaster(a, b, arena));
         if (aHeldByB && !bHeldByA) return 1;
         if (bHeldByA && !aHeldByB) return -1;
 
@@ -995,7 +1007,8 @@ export class Renderer {
           entity.isHeld ||
           entity.heldBy !== null ||
           ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-          visibleCharacters.some((c) => c.heldObject === entity)
+          visibleCharacters.some((c) => c.heldObject === entity) ||
+          TelekinesisCapability.getVisualHeldByTkCaster(entity, arena, visibleCharacters) !== null
         );
         if (isHeld) continue;
 
@@ -1124,7 +1137,8 @@ export class Renderer {
           entity.isHeld ||
           entity.heldBy !== null ||
           ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-          visibleCharacters.some((c) => c.heldObject === entity)
+          visibleCharacters.some((c) => c.heldObject === entity) ||
+          TelekinesisCapability.getVisualHeldByTkCaster(entity, arena, visibleCharacters) !== null
         );
         if (isHeld) continue;
 
@@ -1210,7 +1224,8 @@ export class Renderer {
           entity.isHeld ||
           entity.heldBy !== null ||
           ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-          visibleCharacters.some((c) => c.heldObject === entity)
+          visibleCharacters.some((c) => c.heldObject === entity) ||
+          TelekinesisCapability.getVisualHeldByTkCaster(entity, arena, visibleCharacters) !== null
         );
         if (isHeld) continue;
 
@@ -1227,7 +1242,8 @@ export class Renderer {
             entity.isHeld ||
             entity.heldBy !== null ||
             ((entity as any).holder !== undefined && (entity as any).holder !== null) ||
-            visibleCharacters.some((c) => c.heldObject === entity)
+            visibleCharacters.some((c) => c.heldObject === entity) ||
+            TelekinesisCapability.getVisualHeldByTkCaster(entity, arena, visibleCharacters) !== null
           );
           if (isHeld) continue;
 

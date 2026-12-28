@@ -1,6 +1,7 @@
 import type { Character } from "../Character.js";
 import type { GameObject, Vector2D } from "../../engine/GameObject.js";
 import type { Arena } from "../../engine/Arena.js";
+import { CollisionResolver } from "../../engine/physics/CollisionResolver.js";
 import { getCanonicalEntityId, recordHostileImpulse } from "../../engine/KillAttribution.js";
 
 /**
@@ -14,6 +15,47 @@ import { getCanonicalEntityId, recordHostileImpulse } from "../../engine/KillAtt
  *   and imparts the equal-and-opposite reaction impulse `-Δp` directly onto the caster.
  */
 export class TelekinesisCapability {
+  /**
+   * Returns true when a caster's active telekinetic target overlaps the caster in 3D space
+   * so it should visually render as held in-hand while keeping its physical simulation intact.
+   */
+  public static isTargetVisuallyHeldByCaster(
+    char: Character,
+    target: GameObject,
+    arena: Arena
+  ): boolean {
+    return Boolean(
+      char &&
+      target &&
+      char !== target &&
+      !target.isHeld &&
+      !char.isDying &&
+      !(char as any).isAwaitingCharacterSelect &&
+      char.telekineticTarget === target &&
+      CollisionResolver.areEntitiesOverlapping3D(char, target, arena)
+    );
+  }
+
+  /**
+   * If `obj` is currently being held telekinetically and overlaps its caster in 3D space,
+   * returns that caster so rendering treats it as held in-hand. Otherwise returns `null`.
+   */
+  public static getVisualHeldByTkCaster(
+    obj: GameObject,
+    arena: Arena,
+    characters?: Character[]
+  ): Character | null {
+    if (!obj || obj.isHeld) return null;
+    const rawCaster = (obj as any).telekinesedBy as Character | null | undefined;
+    const tkCaster = (rawCaster && rawCaster.telekineticTarget === obj)
+      ? rawCaster
+      : (characters?.find((c) => c.telekineticTarget === obj) ?? null);
+    if (tkCaster && TelekinesisCapability.isTargetVisuallyHeldByCaster(tkCaster, obj, arena)) {
+      return tkCaster;
+    }
+    return null;
+  }
+
   public static getHighestSurfaceBelowTarget(
     target: GameObject,
     arena: Arena,
@@ -154,6 +196,7 @@ export class TelekinesisCapability {
 
     char.telekineticTarget = target;
     (target as any).telekinesedBy = char;
+    (target as any)._tkReleaseNoCollideChar = null;
     (char as any)._tkAttachedAtMs = performance.now();
     char.hasDiedAwaitingNewPickup = false;
     recordHostileImpulse(target, getCanonicalEntityId(char));
@@ -191,6 +234,7 @@ export class TelekinesisCapability {
     if ((target as any).telekinesedBy === char) {
       (target as any).telekinesedBy = null;
     }
+    (target as any)._tkReleaseNoCollideChar = char;
     if (target.position.z > 0.5 || Math.hypot(target.velocity.x, target.velocity.y) > 2.5) {
       recordHostileImpulse(target, getCanonicalEntityId(char));
     }

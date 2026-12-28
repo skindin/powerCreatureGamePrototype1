@@ -650,15 +650,20 @@ export class ThrowCapability {
     return g * 0.3;
   }
 
-  public static calculateHeldObjectPosition(char: Character, arena?: Arena): { x: number; y: number; z: number } {
-    if (!char.heldObject) {
+  public static calculateHeldObjectPosition(
+    char: Character,
+    arena?: Arena,
+    targetObjOverride?: GameObject | null
+  ): { x: number; y: number; z: number } {
+    const heldObj = targetObjOverride ?? char.heldObject;
+    if (!heldObj) {
       return { x: char.position.x, y: char.position.y, z: char.position.z };
     }
 
-    const defaultHandDist = char.colliderRadius + char.heldObject.colliderRadius * 0.5 + 0.08;
+    const defaultHandDist = char.colliderRadius + heldObj.colliderRadius * 0.5 + 0.08;
     const dirX = Math.cos(char.facingAngle);
     const dirY = Math.sin(char.facingAngle);
-    const heldZ = char.heldObject.hasVerticalPosition ? (char.position.z + 0.45) : 0;
+    const heldZ = heldObj.hasVerticalPosition ? (char.position.z + 0.45) : 0;
 
     if (!arena || char.position.z >= arena.wallHeight) {
       return {
@@ -668,7 +673,7 @@ export class ThrowCapability {
       };
     }
 
-    const objRadius = char.heldObject.colliderRadius > 0 ? char.heldObject.colliderRadius : 0.26;
+    const objRadius = heldObj.colliderRadius > 0 ? heldObj.colliderRadius : 0.26;
     const safetyMargin = 0.12;
     const requiredClearance = objRadius + safetyMargin;
     const extraThrowClearback = 0.08;

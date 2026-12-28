@@ -15,6 +15,69 @@ export interface ContactInfo {
 
 export class CollisionResolver {
   /**
+   * Returns true when two entities' physical colliders overlap in 3D space
+   * (matching the same 2D radius, resting-layer, and vertical volume rules used by `resolveEntityCollisions`).
+   */
+  public static areEntitiesOverlapping3D(
+    a: GameObject,
+    b: GameObject,
+    arena: Arena
+  ): boolean {
+    if (!a.hasCollider || !b.hasCollider) return false;
+
+    const minDist = a.colliderRadius + b.colliderRadius;
+    const dx = b.position.x - a.position.x;
+    const dy = b.position.y - a.position.y;
+    if (dx * dx + dy * dy >= minDist * minDist) return false;
+
+    const layerA = GameObject.getEntityLayer(a, arena.wallHeight);
+    const layerB = GameObject.getEntityLayer(b, arena.wallHeight);
+    if (a.isRestingOnSurface && b.isRestingOnSurface && layerA !== layerB) {
+      return false;
+    }
+
+    const charHeight = 0.9;
+    const zMinA = a.isCharacter ? Math.max(0, a.position.z, a.supportingSurfaceHeight ?? 0) : Math.max(0, a.position.z - a.colliderRadius);
+    const zMaxA = a.isCharacter ? zMinA + charHeight : Math.max(zMinA + 0.1, a.position.z + a.colliderRadius);
+
+    const zMinB = b.isCharacter ? Math.max(0, b.position.z, b.supportingSurfaceHeight ?? 0) : Math.max(0, b.position.z - b.colliderRadius);
+    const zMaxB = b.isCharacter ? zMinB + charHeight : Math.max(zMinB + 0.1, b.position.z + b.colliderRadius);
+
+    return !(zMaxA < zMinB || zMaxB < zMinA);
+  }
+
+  /**
+   * Skips collision between a telekinetic caster and their active telekinetic target,
+   * plus a clean release grace period while the released object is still overlapping the caster.
+   */
+  private static shouldSkipTelekineticPair(
+    a: GameObject,
+    b: GameObject,
+    arena: Arena
+  ): boolean {
+    if (
+      (a as any).telekineticTarget === b ||
+      (b as any).telekineticTarget === a ||
+      (a as any).telekinesedBy === b ||
+      (b as any).telekinesedBy === a
+    ) {
+      return true;
+    }
+
+    const aReleaseSkip = (a as any)._tkReleaseNoCollideChar === b;
+    const bReleaseSkip = (b as any)._tkReleaseNoCollideChar === a;
+    if (aReleaseSkip || bReleaseSkip) {
+      if (CollisionResolver.areEntitiesOverlapping3D(a, b, arena)) {
+        return true;
+      }
+      if (aReleaseSkip) (a as any)._tkReleaseNoCollideChar = null;
+      if (bReleaseSkip) (b as any)._tkReleaseNoCollideChar = null;
+    }
+
+    return false;
+  }
+
+  /**
    * Resolves all pairwise freebody-to-freebody collisions across characters and dynamic objects.
    */
   public static resolveEntityCollisions(
@@ -50,6 +113,9 @@ export class CollisionResolver {
         // Skip if held, dying, or actively dragged in edit mode
         if (a.isHeld || b.isHeld || (a as any).isDying || (b as any).isDying || a === draggedEntity || b === draggedEntity) continue;
         if (!a.hasCollider || !b.hasCollider) continue;
+
+        // Skip collision between a telekinetic caster and their own target (plus overlap-exit grace on release)
+        if (this.shouldSkipTelekineticPair(a, b, arena)) continue;
 
         const aSwapIgnore = ((a as any)._swapIgnoreUntilMs ?? 0) > now &&
           ((a as any)._swapIgnoreTargetId === b.id || (a as any)._swapIgnorePartnerId === b.id || (a as any)._swapIgnoreCharId === b.id);
@@ -833,6 +899,7 @@ export class CollisionResolver {
           const b = entities[j];
           if (a.isHeld || b.isHeld || (a as any).isDying || (b as any).isDying || a === draggedEntity || b === draggedEntity) continue;
           if (!a.hasCollider || !b.hasCollider) continue;
+          if (this.shouldSkipTelekineticPair(a, b, arena)) continue;
 
           const layerA = GameObject.getEntityLayer(a, arena.wallHeight);
           const layerB = GameObject.getEntityLayer(b, arena.wallHeight);

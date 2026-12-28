@@ -3,6 +3,7 @@ import type { GameObject } from "../GameObject.js";
 import { Character } from "../../character/Character.js";
 import { TelepunchModule } from "../../character/TelepunchModule.js";
 import { GrabIntentArbiter } from "../../character/capabilities/GrabIntentArbiter.js";
+import { TelekinesisCapability } from "../../character/capabilities/TelekinesisCapability.js";
 import type { ViewSettings } from "../Renderer.js";
 
 export class EntityPass {
@@ -79,7 +80,8 @@ export class EntityPass {
     const isTargetGrab = targetingChars.length > 0;
 
     const isOnLayer2 = isEntityOnLayer2(obj, arena.wallHeight);
-    const isHeld = obj.isHeld || allCharacters.some((c) => c.heldObject === obj);
+    const isVisuallyTkHeld = TelekinesisCapability.getVisualHeldByTkCaster(obj, arena, allCharacters) !== null;
+    const isHeld = obj.isHeld || allCharacters.some((c) => c.heldObject === obj) || isVisuallyTkHeld;
     const isBiggerWithoutHover = useBigger && (!useHover || hoverScale <= 0);
     const shouldBeTransparent = isHeld || (isBiggerWithoutHover && isOnLayer2);
 
@@ -430,7 +432,8 @@ export class EntityPass {
     const isTargetGrab = targetingChars.length > 0;
 
     const isOnLayer2 = isEntityOnLayer2(char, arena.wallHeight);
-    const isHeld = char.isHeld || char.heldBy !== null;
+    const isVisuallyTkHeld = TelekinesisCapability.getVisualHeldByTkCaster(char, arena, allCharacters) !== null;
+    const isHeld = char.isHeld || char.heldBy !== null || isVisuallyTkHeld;
     const isBiggerWithoutHover = useBigger && (!useHover || hoverScale <= 0);
     const shouldBeTransparent = isHeld || (isBiggerWithoutHover && isOnLayer2);
     const isDying = Boolean(char.isDying);
@@ -844,6 +847,8 @@ export class EntityPass {
 
     for (const char of characters) {
       const target = char.telekineticTarget;
+      const isTargetVisuallyHeld = Boolean(target && arena && TelekinesisCapability.isTargetVisuallyHeldByCaster(char, target, arena));
+      const showTkVisual = Boolean(target && !isTargetVisuallyHeld);
       const isFlying = Boolean(
         char.flightModule &&
         char.flightModule.enabled &&
@@ -851,7 +856,7 @@ export class EntityPass {
           (!char.isClimbing && char.controllerType === "remote" && char.position.z > (char.supportingSurfaceHeight ?? 0) + 0.08))
       );
 
-      if (!target && !isFlying) continue;
+      if (!showTkVisual && !isFlying) continue;
 
       const charEffPos = getEffectiveObjectPosition(char);
       const charVx = char.visualOffset ? char.visualOffset.x : 0;
@@ -865,17 +870,19 @@ export class EntityPass {
       const flStability = char.flightModule ? char.flightModule.getStability(char.properties) : 0.85;
       const combinedInstability = Math.max(
         0,
-        target && isFlying
+        showTkVisual && isFlying
           ? Math.max(1.0 - tkStability, 1.0 - flStability)
-          : target
+          : showTkVisual
             ? 1.0 - tkStability
             : 1.0 - flStability
       );
 
       const isRemoteChar = char.controllerType === "remote" || Boolean((char as any).isRemotePlayer);
-      const isTkLowPower = isRemoteChar
-        ? Boolean((char as any).isTkLowPowerRemote)
-        : Boolean(char.telekinesisModule && char.telekinesisModule.isMovementSuppressed(char));
+      const isTkLowPower = showTkVisual
+        ? (isRemoteChar
+          ? Boolean((char as any).isTkLowPowerRemote)
+          : Boolean(char.telekinesisModule && char.telekinesisModule.isMovementSuppressed(char)))
+        : false;
 
       // Register character aura ONCE (deduplicated across flight + telekinesis)
       activeAuraIds.add(char.id);
@@ -892,8 +899,9 @@ export class EntityPass {
       });
 
       // 1. Telekinesis effect: wavy aura around target + stray particles from character -> target
-      //    (switches to calm desaturated dashed ring + sparse trickle when below minEnergy cutoff)
-      if (target) {
+      //    (switches to calm desaturated dashed ring + sparse trickle when below minEnergy cutoff;
+      //    smoothly fades out while the overlapping target visually renders as held in-hand)
+      if (showTkVisual && target) {
         const targetEffPos = getEffectiveObjectPosition(target);
         const targetVx = target.visualOffset ? target.visualOffset.x : 0;
         const targetVy = target.visualOffset ? target.visualOffset.y : 0;
