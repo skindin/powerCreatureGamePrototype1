@@ -1021,6 +1021,42 @@ export class Character extends GameObject {
     visualAltitudeScale = 0.5
   ): void {
     if (this.telekineticTarget) {
+      const isTkGunAiming = Boolean(
+        this.telekineticTarget.gunModule?.enabled &&
+        ((this as any).isHoldingTkGunFire || (this as any).isHoldingGunFire || (this as any).isFiringWeapon || this.isTelekineticObjectControl) &&
+        !(this.isChargingThrow || this.isHoldingThrowRelease || this.isAimingWallClear || this.isTriggerPullThrowing || this.isPowerThrowCharging)
+      );
+      const isTkThrowAiming = Boolean(
+        !isTkGunAiming &&
+        (this.isAimingTrajectory ||
+          this.isChargingThrow ||
+          this.isHoldingThrowRelease ||
+          this.isAimingWallClear ||
+          this.isTriggerPullThrowing ||
+          this.isPowerThrowCharging ||
+          this.isTelekineticObjectControl)
+      );
+      if (isTkGunAiming || isTkThrowAiming) {
+        if (hasAuthoredFacingAngle) {
+          return;
+        }
+        if (isTkGunAiming && typeof (this.telekineticTarget as any).facingAngle === "number") {
+          this.facingAngle = (this.telekineticTarget as any).facingAngle;
+          return;
+        }
+        if (isTkThrowAiming && this.throwStyleMode === "power" && this.powerThrowAimAngle !== null) {
+          this.facingAngle = this.powerThrowAimAngle;
+          return;
+        }
+        if (aimTargetPos) {
+          const dx = aimTargetPos.x - this.telekineticTarget.position.x;
+          const dy = aimTargetPos.y - (this.telekineticTarget.position.y - (this.telekineticTarget.position.z ?? 0) * visualAltitudeScale);
+          if (Math.hypot(dx, dy) > 0.05) {
+            this.facingAngle = Math.atan2(dy, dx);
+            return;
+          }
+        }
+      }
       if (movementInput && Math.hypot(movementInput.x, movementInput.y) > 0.05) {
         this.lastMovementInputAngle = Math.atan2(movementInput.y, movementInput.x);
         this.facingAngle = this.lastMovementInputAngle;

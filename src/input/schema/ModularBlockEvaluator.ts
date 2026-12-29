@@ -7344,6 +7344,7 @@ export class ModularBlockEvaluator {
               activeGunObj.position.z = heldPos.z;
             } else {
               (activeGunObj as any).facingAngle = targetAimAngle;
+              gunAimFacingAngle = targetAimAngle;
             }
 
             let shot: ReturnType<BulletManager["fireBullet"]> = null;
@@ -7751,6 +7752,25 @@ export class ModularBlockEvaluator {
         ? (char as any)._lockedLaserAimAngle
         : null;
 
+    const isTkGunAimingPost = Boolean(
+      char.telekineticTarget?.gunModule?.enabled &&
+      !isGunThrowOverrideHeldPreEval &&
+      (isGunAimFiring || Boolean((char as any).isHoldingTkGunFire) || isTkObjectControlNow || char.isTelekineticObjectControl)
+    );
+    const isTkThrowAimingPost = Boolean(
+      char.telekineticTarget &&
+      !isTkEnergyCutoff &&
+      !isTkGunAimingPost &&
+      (isAimingTrajectory ||
+        char.isChargingThrow ||
+        char.isHoldingThrowRelease ||
+        char.isAimingWallClear ||
+        char.isTriggerPullThrowing ||
+        char.isPowerThrowCharging ||
+        isTkObjectControlNow ||
+        char.isTelekineticObjectControl)
+    );
+
     // Face toward aim target if aiming trajectory, laser, vomit, melee, telepunch, gun, or charging shove:
     // In Cursor Mode (or Mouse/Keyboard): character faces towards cursor.
     // In Raw Direction Mode on Gamepad: character strictly maintains stick-directed facing angle.
@@ -7764,7 +7784,9 @@ export class ModularBlockEvaluator {
       (isTelepunchRequested && !telepunchInMovementDir) ||
       isAimingTrajectory ||
       isGunAimFiring ||
-      char.isChargingShove
+      char.isChargingShove ||
+      isTkGunAimingPost ||
+      isTkThrowAimingPost
     ) {
       if ((isAutoBarfActive || isAutoBarfPreview) && autoBarfAimAngle !== null) {
         char.facingAngle = autoBarfAimAngle;
@@ -7789,14 +7811,44 @@ export class ModularBlockEvaluator {
             ).angle;
           }
         }
-      } else if (char.telekineticTarget && (tkControlBlock?.faceHeldObject ?? true)) {
-        if (activeInputMoveAngle !== null) {
-          char.facingAngle = activeInputMoveAngle;
-        } else {
-          const tkDx = char.telekineticTarget.position.x - char.position.x;
-          const tkDy = char.telekineticTarget.position.y - char.position.y;
-          if (Math.hypot(tkDx, tkDy) > 0.05) {
-            char.facingAngle = Math.atan2(tkDy, tkDx);
+      } else if (char.telekineticTarget) {
+        if (isTkGunAimingPost) {
+          const tkGunAngle = gunAimFacingAngle ??
+            (typeof (char.telekineticTarget as any).facingAngle === "number"
+              ? ((char.telekineticTarget as any).facingAngle as number)
+              : null);
+          if (tkGunAngle !== null) {
+            char.facingAngle = tkGunAngle;
+          }
+        } else if (isTkThrowAimingPost) {
+          if (char.throwStyleMode === "power" && char.powerThrowAimAngle !== null) {
+            char.facingAngle = char.powerThrowAimAngle;
+          } else if (execCtx.gamepadStates && effectiveAimMode === "rawVector" && !isSteerCursorActive && !char.isSteeringCursor) {
+            if (rawAimProj.deflected) {
+              char.facingAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
+            } else if (getLockedThrowAimAngle() !== null) {
+              char.facingAngle = getLockedThrowAimAngle()!;
+            } else if (activeInputMoveAngle !== null) {
+              char.facingAngle = activeInputMoveAngle;
+            }
+          } else {
+            const effAimTk = getEffectiveAimPos();
+            const hoverScaleTk = execCtx.arena?.visualAltitudeScale ?? 0.5;
+            const tkAimDx = effAimTk.x - char.telekineticTarget.position.x;
+            const tkAimDy = effAimTk.y - (char.telekineticTarget.position.y - (char.telekineticTarget.position.z ?? 0) * hoverScaleTk);
+            if (Math.hypot(tkAimDx, tkAimDy) > 0.05) {
+              char.facingAngle = Math.atan2(tkAimDy, tkAimDx);
+            }
+          }
+        } else if (tkControlBlock?.faceHeldObject ?? true) {
+          if (activeInputMoveAngle !== null) {
+            char.facingAngle = activeInputMoveAngle;
+          } else {
+            const tkDx = char.telekineticTarget.position.x - char.position.x;
+            const tkDy = char.telekineticTarget.position.y - char.position.y;
+            if (Math.hypot(tkDx, tkDy) > 0.05) {
+              char.facingAngle = Math.atan2(tkDy, tkDx);
+            }
           }
         }
       } else if (isSteerCursorActive || char.isSteeringCursor || isRightStickCursorActive || (execCtx.gamepadStates && effectiveAimMode === "cursor")) {
