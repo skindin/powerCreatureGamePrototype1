@@ -6692,3 +6692,75 @@ body.fullscreen-active .mobile-reconnect-btn:not(.hidden) {
   font-size: 0.62rem;
   gap: 4px 8px;
 }
+
+/* ==========================================================================
+   Mobile Soft-Keyboard Top-Third Scrunch Mode
+   ========================================================================== */
+html.mobile-kbd-active #app-layout {
+  position: fixed !important;
+  top: var(--mobile-kbd-top, 0px) !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: auto !important;
+  height: var(--mobile-kbd-vh, 35vh) !important;
+  max-height: var(--mobile-kbd-vh, 35vh) !important;
+}
+
+html.mobile-kbd-active #dev-sidebar {
+  top: var(--mobile-kbd-top, 0px) !important;
+  bottom: auto !important;
+  height: var(--mobile-kbd-vh, 35vh) !important;
+  max-height: var(--mobile-kbd-vh, 35vh) !important;
+}
+
+html.mobile-kbd-active .view-settings-panel {
+  top: var(--mobile-kbd-top, 0px) !important;
+  bottom: auto !important;
+  height: var(--mobile-kbd-vh, 35vh) !important;
+  max-height: var(--mobile-kbd-vh, 35vh) !important;
+  align-items: flex-start !important;
+  padding: 4px !important;
+}
+
+html.mobile-kbd-active .view-settings-card,
+html.mobile-kbd-active .players-modal-card,
+html.mobile-kbd-active .phone-modal-card,
+html.mobile-kbd-active .feedback-modal-card,
+html.mobile-kbd-active .controls-modal-card {
+  max-height: calc(var(--mobile-kbd-vh, 35vh) - 8px) !important;
+  overflow-y: auto !important;
+}
+
+html.mobile-kbd-active #controls-modal-overlay {
+  top: var(--mobile-kbd-top, 0px) !important;
+  bottom: auto !important;
+  height: var(--mobile-kbd-vh, 35vh) !important;
+  max-height: var(--mobile-kbd-vh, 35vh) !important;
+  padding: 4px !important;
+  justify-content: flex-start !important;
+}
+
+html.mobile-kbd-active #controls-modal-overlay > div {
+  height: 100% !important;
+  max-height: 100% !important;
+}
+
+html.mobile-kbd-active #touch-builder-sticky-header {
+  position: static !important;
+  margin: 0 0 8px 0 !important;
+}
+
+html.mobile-kbd-active .modal-overlay,
+html.mobile-kbd-active #mobile-expanded-menu,
+html.mobile-kbd-active #controller-quick-menu-overlay,
+html.mobile-kbd-active #online-username-prompt-overlay {
+  top: var(--mobile-kbd-top, 0px) !important;
+  bottom: auto !important;
+  max-height: var(--mobile-kbd-vh, 35vh) !important;
+  overflow-y: auto !important;
+  align-items: flex-start !important;
+}
+
+html.mobile-kbd-active #touch-controls-overlay {
+  display: none !important;
+}

@@ -133,10 +133,21 @@ async function bootstrap(): Promise<void> {
   // while Renderer keeps each split pane at a fixed world-unit width).
   // Syncs --app-vw / --app-vh from visualViewport so mobile browser toolbars and bottom
   // gesture bars never push the bottom of the arena or HUD off-screen.
+  let baselineViewportHeight = Math.max(window.innerHeight, window.visualViewport?.height ?? 0);
+
   const fitCanvas = () => {
     const vv = window.visualViewport;
+    const isKbdActive = document.documentElement.classList.contains("mobile-kbd-active");
     const visibleW = Math.floor(vv ? Math.min(window.innerWidth, vv.width) : window.innerWidth);
-    const visibleH = Math.floor(vv ? Math.min(window.innerHeight, vv.height) : window.innerHeight);
+    let visibleH = Math.floor(vv ? Math.min(window.innerHeight, vv.height) : window.innerHeight);
+    if (isKbdActive) {
+      const kbdH = parseFloat(document.documentElement.style.getPropertyValue("--mobile-kbd-vh"));
+      if (Number.isFinite(kbdH) && kbdH > 0) {
+        visibleH = Math.min(visibleH, Math.floor(kbdH));
+      }
+    } else if (visibleH > 0) {
+      baselineViewportHeight = Math.max(window.innerHeight, vv?.height ?? 0);
+    }
     if (visibleW > 0) {
       document.documentElement.style.setProperty("--app-vw", `${visibleW}px`);
     }
@@ -175,12 +186,108 @@ async function bootstrap(): Promise<void> {
     canvas.style.width = `${Math.floor(canvas.width * scale)}px`;
     canvas.style.height = `${Math.floor(canvas.height * scale)}px`;
   };
+
+  // Mobile Soft-Keyboard Top-Third Scrunch Controller:
+  // Combines standard visualViewport tracking with a guaranteed top-third layout ceiling
+  // whenever a text-editable field is focused in mobile/touch mode so the on-screen keyboard
+  // never covers the active input.
+  const NON_TEXT_INPUT_TYPES = new Set([
+    "checkbox",
+    "radio",
+    "range",
+    "button",
+    "submit",
+    "reset",
+    "color",
+    "file",
+    "hidden",
+    "image",
+  ]);
+  const isMobileTypingEnv = (): boolean =>
+    Boolean(
+      window.matchMedia?.("(pointer: coarse)").matches ||
+      "ontouchstart" in window ||
+      navigator.maxTouchPoints > 0 ||
+      window.innerHeight <= 560 ||
+      window.innerWidth <= 960
+    );
+  const isTextEditable = (target: EventTarget | null): target is HTMLElement => {
+    if (!(target instanceof HTMLElement)) return false;
+    if (target instanceof HTMLTextAreaElement) return true;
+    if (target.isContentEditable) return true;
+    if (target instanceof HTMLInputElement) {
+      return !NON_TEXT_INPUT_TYPES.has((target.type || "text").toLowerCase());
+    }
+    return false;
+  };
+  let mobileKbdBlurTimer: number | null = null;
+  const syncMobileKeyboardScrunch = (activeEl?: HTMLElement | null) => {
+    const vv = window.visualViewport;
+    const vvH = vv ? vv.height : window.innerHeight;
+    const vvTop = vv ? Math.max(0, vv.offsetTop) : 0;
+    const baseH = Math.max(baselineViewportHeight, vvH);
+    const topThirdH = Math.max(120, Math.round(baseH * 0.35));
+    const scrunchH = Math.max(110, Math.min(Math.floor(vvH), topThirdH));
+    document.documentElement.style.setProperty("--mobile-kbd-vh", `${scrunchH}px`);
+    document.documentElement.style.setProperty("--mobile-kbd-top", `${Math.floor(vvTop)}px`);
+    document.documentElement.classList.add("mobile-kbd-active");
+    fitCanvas();
+    if (activeEl) {
+      try {
+        activeEl.scrollIntoView({ block: "center", inline: "nearest" });
+      } catch {
+        // Ignore browsers that reject options object
+      }
+    }
+  };
+  const clearMobileKeyboardScrunch = () => {
+    document.documentElement.classList.remove("mobile-kbd-active");
+    document.documentElement.style.removeProperty("--mobile-kbd-vh");
+    document.documentElement.style.removeProperty("--mobile-kbd-top");
+    baselineViewportHeight = Math.max(window.innerHeight, window.visualViewport?.height ?? 0);
+    fitCanvas();
+  };
+  document.addEventListener("focusin", (e) => {
+    if (!isMobileTypingEnv() || !isTextEditable(e.target)) return;
+    if (mobileKbdBlurTimer !== null) {
+      window.clearTimeout(mobileKbdBlurTimer);
+      mobileKbdBlurTimer = null;
+    }
+    const targetEl = e.target;
+    syncMobileKeyboardScrunch(targetEl);
+    window.setTimeout(() => {
+      if (document.activeElement === targetEl) syncMobileKeyboardScrunch(targetEl);
+    }, 120);
+    window.setTimeout(() => {
+      if (document.activeElement === targetEl) syncMobileKeyboardScrunch(targetEl);
+    }, 320);
+  });
+  document.addEventListener("focusout", () => {
+    if (mobileKbdBlurTimer !== null) {
+      window.clearTimeout(mobileKbdBlurTimer);
+    }
+    mobileKbdBlurTimer = window.setTimeout(() => {
+      mobileKbdBlurTimer = null;
+      if (!isTextEditable(document.activeElement)) {
+        clearMobileKeyboardScrunch();
+      }
+    }, 120);
+  });
+  const onViewportChangeForKeyboard = () => {
+    if (document.documentElement.classList.contains("mobile-kbd-active")) {
+      syncMobileKeyboardScrunch(isTextEditable(document.activeElement) ? document.activeElement : null);
+    } else {
+      baselineViewportHeight = Math.max(window.innerHeight, window.visualViewport?.height ?? 0);
+      fitCanvas();
+    }
+  };
+
   const canvasResizeObserver = new ResizeObserver(fitCanvas);
   canvasResizeObserver.observe(canvas.parentElement!);
-  window.addEventListener("resize", fitCanvas);
+  window.addEventListener("resize", onViewportChangeForKeyboard);
   if (window.visualViewport) {
-    window.visualViewport.addEventListener("resize", fitCanvas);
-    window.visualViewport.addEventListener("scroll", fitCanvas);
+    window.visualViewport.addEventListener("resize", onViewportChangeForKeyboard);
+    window.visualViewport.addEventListener("scroll", onViewportChangeForKeyboard);
   }
   window.addEventListener("orientationchange", () => {
     setTimeout(fitCanvas, 60);
