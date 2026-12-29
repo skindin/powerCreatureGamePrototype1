@@ -274,7 +274,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         color: "#38bdf8",
         icon: "🏃",
         visibilityCondition: "always",
-        appearance: "full",
+        appearance: "handleOnlyUntilActive",
         handleScale: 0.42,
         recenterOnTouch: true,
         activationZone: "leftHalf",

@@ -479,10 +479,22 @@ export class TouchControlsOverlay {
       if (kind === "joystick") {
         const handleOnlyUntilActive = widget.appearance === "handleOnlyUntilActive";
         const handleDiameter = Math.max(30, radiusPx * 2 * (widget.handleScale ?? 0.44));
+        const hasBroadZone = Boolean(widget.activationZone && widget.activationZone !== "widget");
+        const dragShowThresholdPx = Math.max(5, Math.min(10, radiusPx * 0.08));
+        const hasStartedDragging = Boolean(
+          isTouching && st && st.maxPointerTravelPx > dragShowThresholdPx
+        );
+        const showBase = !handleOnlyUntilActive || hasStartedDragging;
         const basePxX = isTouching && st ? st.basePxX : homePxX;
         const basePxY = isTouching && st ? st.basePxY : homePxY;
-        const thumbPxX = isTouching && st ? st.thumbPxX : homePxX;
-        const thumbPxY = isTouching && st ? st.thumbPxY : homePxY;
+        const thumbPxX =
+          isTouching && st
+            ? (showBase ? st.thumbPxX : (hasBroadZone ? st.basePxX : homePxX))
+            : homePxX;
+        const thumbPxY =
+          isTouching && st
+            ? (showBase ? st.thumbPxY : (hasBroadZone ? st.basePxY : homePxY))
+            : homePxY;
 
         // Hit target stays at home center with generous touch area
         const hitDiameter = handleOnlyUntilActive ? Math.max(handleDiameter + 18, 56) : radiusPx * 2;
@@ -494,7 +506,6 @@ export class TouchControlsOverlay {
         nodes.root.style.borderRadius = "999px";
         nodes.root.style.background = "transparent";
 
-        const showBase = !handleOnlyUntilActive || isTouching;
         if (nodes.base) {
           nodes.base.style.display = showBase ? "block" : "none";
           nodes.base.style.left = `${basePxX}px`;

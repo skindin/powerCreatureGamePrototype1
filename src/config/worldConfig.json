@@ -3301,7 +3301,7 @@
             "color": "#38bdf8",
             "icon": "🏃",
             "visibilityCondition": "always",
-            "appearance": "full",
+            "appearance": "handleOnlyUntilActive",
             "handleScale": 0.42,
             "recenterOnTouch": true,
             "activationZone": "leftHalf",
@@ -7452,7 +7452,7 @@
                 "color": "#38bdf8",
                 "icon": "🏃",
                 "visibilityCondition": "always",
-                "appearance": "full",
+                "appearance": "handleOnlyUntilActive",
                 "handleScale": 0.42,
                 "recenterOnTouch": true,
                 "activationZone": "leftHalf",
@@ -10658,7 +10658,7 @@
               "color": "#38bdf8",
               "icon": "🏃",
               "visibilityCondition": "always",
-              "appearance": "full",
+              "appearance": "handleOnlyUntilActive",
               "handleScale": 0.42,
               "recenterOnTouch": true,
               "activationZone": "leftHalf",
@@ -13713,7 +13713,8 @@
                     "maxDeflection": 1,
                     "signalId": "sprint"
                   }
-                ]
+                ],
+                "appearance": "handleOnlyUntilActive"
               },
               {
                 "id": "touch-aim-stick",
@@ -13727,7 +13728,8 @@
                 "radius": 65,
                 "centering": "floating",
                 "snapBackOnRelease": true,
-                "rings": []
+                "rings": [],
+                "appearance": "handleOnlyUntilActive"
               },
               {
                 "id": "touch-jump-btn",
@@ -16505,7 +16507,8 @@
                   "maxDeflection": 1,
                   "signalId": "sprint"
                 }
-              ]
+              ],
+              "appearance": "handleOnlyUntilActive"
             },
             {
               "id": "touch-aim-stick",
@@ -16519,7 +16522,8 @@
               "radius": 65,
               "centering": "floating",
               "snapBackOnRelease": true,
-              "rings": []
+              "rings": [],
+              "appearance": "handleOnlyUntilActive"
             },
             {
               "id": "touch-jump-btn",
@@ -18856,7 +18860,8 @@
                     "maxDeflection": 1,
                     "signalId": "sprint"
                   }
-                ]
+                ],
+                "appearance": "handleOnlyUntilActive"
               },
               {
                 "id": "touch-aim-stick",
@@ -18870,7 +18875,8 @@
                 "radius": 65,
                 "centering": "floating",
                 "snapBackOnRelease": true,
-                "rings": []
+                "rings": [],
+                "appearance": "handleOnlyUntilActive"
               },
               {
                 "id": "touch-jump-btn",
@@ -21402,7 +21408,8 @@
                   "maxDeflection": 1,
                   "signalId": "sprint"
                 }
-              ]
+              ],
+              "appearance": "handleOnlyUntilActive"
             },
             {
               "id": "touch-aim-stick",
@@ -21416,7 +21423,8 @@
               "radius": 65,
               "centering": "floating",
               "snapBackOnRelease": true,
-              "rings": []
+              "rings": [],
+              "appearance": "handleOnlyUntilActive"
             },
             {
               "id": "touch-jump-btn",
@@ -22376,7 +22384,8 @@
                     "maxDeflection": 1,
                     "signalId": "sprint"
                   }
-                ]
+                ],
+                "appearance": "handleOnlyUntilActive"
               },
               {
                 "id": "touch-aim-stick",
@@ -22390,7 +22399,8 @@
                 "radius": 65,
                 "centering": "floating",
                 "snapBackOnRelease": true,
-                "rings": []
+                "rings": [],
+                "appearance": "handleOnlyUntilActive"
               },
               {
                 "id": "touch-jump-btn",
@@ -23138,7 +23148,8 @@
                   "maxDeflection": 1,
                   "signalId": "sprint"
                 }
-              ]
+              ],
+              "appearance": "handleOnlyUntilActive"
             },
             {
               "id": "touch-aim-stick",
@@ -23152,7 +23163,8 @@
               "radius": 65,
               "centering": "floating",
               "snapBackOnRelease": true,
-              "rings": []
+              "rings": [],
+              "appearance": "handleOnlyUntilActive"
             },
             {
               "id": "touch-jump-btn",
@@ -24227,7 +24239,8 @@
                     "maxDeflection": 1,
                     "signalId": "sprint"
                   }
-                ]
+                ],
+                "appearance": "handleOnlyUntilActive"
               },
               {
                 "id": "touch-aim-stick",
@@ -24241,7 +24254,8 @@
                 "radius": 65,
                 "centering": "floating",
                 "snapBackOnRelease": true,
-                "rings": []
+                "rings": [],
+                "appearance": "handleOnlyUntilActive"
               },
               {
                 "id": "touch-jump-btn",
@@ -25361,7 +25375,8 @@
                   "maxDeflection": 1,
                   "signalId": "sprint"
                 }
-              ]
+              ],
+              "appearance": "handleOnlyUntilActive"
             },
             {
               "id": "touch-aim-stick",
@@ -25375,7 +25390,8 @@
               "radius": 65,
               "centering": "floating",
               "snapBackOnRelease": true,
-              "rings": []
+              "rings": [],
+              "appearance": "handleOnlyUntilActive"
             },
             {
               "id": "touch-jump-btn",
@@ -27614,7 +27630,8 @@
                     "maxDeflection": 1,
                     "signalId": "sprint"
                   }
-                ]
+                ],
+                "appearance": "handleOnlyUntilActive"
               },
               {
                 "id": "touch-aim-stick",
@@ -27628,7 +27645,8 @@
                 "radius": 65,
                 "centering": "floating",
                 "snapBackOnRelease": true,
-                "rings": []
+                "rings": [],
+                "appearance": "handleOnlyUntilActive"
               },
               {
                 "id": "touch-jump-btn",
@@ -30514,7 +30532,8 @@
                   "maxDeflection": 1,
                   "signalId": "sprint"
                 }
-              ]
+              ],
+              "appearance": "handleOnlyUntilActive"
             },
             {
               "id": "touch-aim-stick",
@@ -30528,7 +30547,8 @@
               "radius": 65,
               "centering": "floating",
               "snapBackOnRelease": true,
-              "rings": []
+              "rings": [],
+              "appearance": "handleOnlyUntilActive"
             },
             {
               "id": "touch-jump-btn",
@@ -32858,7 +32878,8 @@
                     "maxDeflection": 1,
                     "signalId": "sprint"
                   }
-                ]
+                ],
+                "appearance": "handleOnlyUntilActive"
               },
               {
                 "id": "touch-aim-stick",
@@ -32872,7 +32893,8 @@
                 "radius": 65,
                 "centering": "floating",
                 "snapBackOnRelease": true,
-                "rings": []
+                "rings": [],
+                "appearance": "handleOnlyUntilActive"
               },
               {
                 "id": "touch-jump-btn",
@@ -35381,7 +35403,8 @@
                   "maxDeflection": 1,
                   "signalId": "sprint"
                 }
-              ]
+              ],
+              "appearance": "handleOnlyUntilActive"
             },
             {
               "id": "touch-aim-stick",
@@ -35395,7 +35418,8 @@
               "radius": 65,
               "centering": "floating",
               "snapBackOnRelease": true,
-              "rings": []
+              "rings": [],
+              "appearance": "handleOnlyUntilActive"
             },
             {
               "id": "touch-jump-btn",

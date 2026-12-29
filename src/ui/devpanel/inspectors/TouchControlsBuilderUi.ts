@@ -472,7 +472,7 @@ export class TouchControlsBuilderUi {
               <span style="color:#94a3b8;font-weight:700;">Appearance:</span>
               <select id="touch-w-appearance" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
                 <option value="full" ${(widget.appearance || "full") === "full" ? "selected" : ""}>Always Full Joystick</option>
-                <option value="handleOnlyUntilActive" ${widget.appearance === "handleOnlyUntilActive" ? "selected" : ""}>Circular Button Until Touched</option>
+                <option value="handleOnlyUntilActive" ${widget.appearance === "handleOnlyUntilActive" ? "selected" : ""}>Circular Button Until Dragged</option>
               </select>
             </label>
             <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Move the entire stick center to your finger on touch-down so you have to drag a bit to input any direction">
@@ -770,7 +770,7 @@ export class TouchControlsBuilderUi {
               color: "#38bdf8",
               icon: "🕹️",
               visibilityCondition: "always",
-              appearance: "full",
+              appearance: "handleOnlyUntilActive",
               handleScale: 0.44,
               followDrag: false,
               snapBackOnRelease: true,
