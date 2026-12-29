@@ -334,6 +334,9 @@ export class TouchControlsOverlay {
       const visibleForChar = isTouching || isWidgetVisibleForCharacter(widget, char, targetInReach);
 
       if (!visibleForChar) {
+        if (st?.lockedActive) {
+          this.runtime.clearWidgetLock(widget.id);
+        }
         nodes.root.style.display = "none";
         if (nodes.base) nodes.base.style.display = "none";
         if (nodes.handle) nodes.handle.style.display = "none";
@@ -455,20 +458,49 @@ export class TouchControlsOverlay {
         }
 
         if (nodes.handle) {
+          const touchWalkBlk = char?.controlSchema?.touch?.blocks?.find(
+            (b) => b && b.enabled && (b.type === "walkSprint" || (b.type as string) === "locomotion")
+          ) as { sprint?: { code?: string | null; mode?: string } } | undefined;
+          const isTouchSprintToggleWidget = Boolean(
+            touchWalkBlk?.sprint?.mode === "toggle" &&
+            touchWalkBlk?.sprint?.code === `Touch:${widget.id}:tap`
+          );
+          const isTouchSprintOn = Boolean(
+            isTouchSprintToggleWidget && (char as any)?._touchSprintToggledOn
+          );
+          const isLockEnabled = Boolean(st?.positionLockEnabled);
+          const isLockActive = Boolean(st?.lockedActive);
+          const idleAccentColor = isTouchSprintOn ? "#f59e0b" : color;
+
           nodes.handle.style.display = "flex";
           nodes.handle.style.left = `${thumbPxX}px`;
           nodes.handle.style.top = `${thumbPxY}px`;
           nodes.handle.style.width = `${handleDiameter}px`;
           nodes.handle.style.height = `${handleDiameter}px`;
           nodes.handle.style.border = `2px solid ${
-            st?.inCancelZone ? "#ef4444" : isTouching ? "#ffffff" : color
+            st?.inCancelZone ? "#ef4444" : isTouching ? "#ffffff" : idleAccentColor
           }`;
           nodes.handle.style.background = st?.inCancelZone
             ? "rgba(239, 68, 68, 0.55)"
             : isTouching
-              ? `${color}99`
-              : "rgba(15, 23, 42, 0.62)";
-          nodes.handle.style.opacity = isTouching ? "0.95" : "0.72";
+              ? `${idleAccentColor}99`
+              : isTouchSprintOn
+                ? "rgba(245, 158, 11, 0.28)"
+                : "rgba(15, 23, 42, 0.62)";
+          nodes.handle.style.boxShadow = isTouching
+            ? "0 4px 14px rgba(0,0,0,0.45)"
+            : isLockActive
+              ? `0 0 12px ${idleAccentColor}, 0 4px 14px rgba(0,0,0,0.45)`
+              : isLockEnabled || isTouchSprintOn
+                ? `0 0 7px ${idleAccentColor}88, 0 4px 14px rgba(0,0,0,0.45)`
+                : "0 4px 14px rgba(0,0,0,0.45)";
+          nodes.handle.style.opacity = isTouching
+            ? "0.95"
+            : isLockActive
+              ? "0.92"
+              : isLockEnabled || isTouchSprintOn
+                ? "0.84"
+                : "0.72";
         }
         if (nodes.handleIcon) {
           nodes.handleIcon.textContent = st?.inCancelZone ? "✕" : icon;

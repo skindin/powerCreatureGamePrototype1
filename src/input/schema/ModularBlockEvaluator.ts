@@ -3509,18 +3509,35 @@ export class ModularBlockEvaluator {
         const isSprintHold = sprintSlot.mode !== "toggle";
         if (!isSprintHold) {
           const toggleSprintSlot: BlockInputSlot = { ...sprintSlot, requireCleanPress: true };
-          if (isSlotActive(toggleSprintSlot, "down", true, blockId, `${intentPrefix}.sprintToggle`)) {
-            char.isSprinting = !char.isSprinting;
-            if (!char.isSprinting) {
-              dtState.active = false;
+          if (execCtx.touchStates) {
+            if (isSlotActive(toggleSprintSlot, "down", true, blockId, `${intentPrefix}.sprintToggle`)) {
+              (char as any)._touchSprintToggledOn = !(char as any)._touchSprintToggledOn;
+              if (!(char as any)._touchSprintToggledOn) {
+                dtState.active = false;
+              }
+              claimSlot(toggleSprintSlot, blockId, `${intentPrefix}.sprintToggle`, true);
             }
-            claimSlot(toggleSprintSlot, blockId, `${intentPrefix}.sprintToggle`, true);
-          }
-          if (doubleTapTriggered) {
-            char.isSprinting = true;
-          }
-          if (char.isSprinting || dtState.active) {
-            isSprinting = true;
+            if (doubleTapTriggered) {
+              (char as any)._touchSprintToggledOn = true;
+            }
+            char.isSprinting = Boolean((char as any)._touchSprintToggledOn || dtState.active);
+            if (char.isSprinting) {
+              isSprinting = true;
+            }
+          } else {
+            if (isSlotActive(toggleSprintSlot, "down", true, blockId, `${intentPrefix}.sprintToggle`)) {
+              char.isSprinting = !char.isSprinting;
+              if (!char.isSprinting) {
+                dtState.active = false;
+              }
+              claimSlot(toggleSprintSlot, blockId, `${intentPrefix}.sprintToggle`, true);
+            }
+            if (doubleTapTriggered) {
+              char.isSprinting = true;
+            }
+            if (char.isSprinting || dtState.active) {
+              isSprinting = true;
+            }
           }
         } else {
           if (isSlotActive(sprintSlot, "hold", false, blockId, `${intentPrefix}.sprint`)) {

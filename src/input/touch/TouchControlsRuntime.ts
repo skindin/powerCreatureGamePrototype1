@@ -34,6 +34,15 @@ export interface LiveTouchWidgetState {
   emittedCenterHoldFrame: boolean;
   inCancelZone: boolean;
   isHold: boolean;
+  positionLockEnabled: boolean;
+  lockedActive: boolean;
+  lockedOffsetNormX: number;
+  lockedOffsetNormY: number;
+  lockedHasDraggedOut: boolean;
+  lockedIsCenterHold: boolean;
+  lockedPreFollowMag: number;
+  lastPreFollowMag: number;
+  maxPointerTravelPx: number;
   activeRingIds: Set<string>;
   ringVectors: Map<string, Vector2D>;
   // Release preservation (valid for the exact frame the release pulse fires)
@@ -130,6 +139,15 @@ export class TouchControlsRuntime {
         emittedCenterHoldFrame: false,
         inCancelZone: false,
         isHold: false,
+        positionLockEnabled: false,
+        lockedActive: false,
+        lockedOffsetNormX: 0,
+        lockedOffsetNormY: 0,
+        lockedHasDraggedOut: false,
+        lockedIsCenterHold: false,
+        lockedPreFollowMag: 0,
+        lastPreFollowMag: 0,
+        maxPointerTravelPx: 0,
         activeRingIds: new Set(),
         ringVectors: new Map(),
         lastReleaseVector: { x: 0, y: 0 },
@@ -155,6 +173,34 @@ export class TouchControlsRuntime {
     return this.pointerToWidgetId.size > 0;
   }
 
+  public clearWidgetLock(widgetId: string): void {
+    const st = this.states.get(widgetId);
+    if (!st) return;
+    st.lockedActive = false;
+    st.lockedOffsetNormX = 0;
+    st.lockedOffsetNormY = 0;
+    st.lockedHasDraggedOut = false;
+    st.lockedIsCenterHold = false;
+    st.lockedPreFollowMag = 0;
+    if (!st.touching) {
+      st.rawMag = 0;
+      st.rawVector.x = 0;
+      st.rawVector.y = 0;
+      st.vector.x = 0;
+      st.vector.y = 0;
+      st.hasDraggedOut = false;
+      st.isDragging = false;
+      st.isCenterHold = false;
+      st.emittedCenterHoldFrame = false;
+      st.inCancelZone = false;
+      st.isHold = false;
+      st.lastPreFollowMag = 0;
+      st.maxPointerTravelPx = 0;
+      st.activeRingIds.clear();
+      st.ringVectors.clear();
+    }
+  }
+
   public clearAllTouches(): void {
     this.pointerToWidgetId.clear();
     this.activeCodes.clear();
@@ -176,6 +222,15 @@ export class TouchControlsRuntime {
       st.emittedCenterHoldFrame = false;
       st.inCancelZone = false;
       st.isHold = false;
+      st.positionLockEnabled = false;
+      st.lockedActive = false;
+      st.lockedOffsetNormX = 0;
+      st.lockedOffsetNormY = 0;
+      st.lockedHasDraggedOut = false;
+      st.lockedIsCenterHold = false;
+      st.lockedPreFollowMag = 0;
+      st.lastPreFollowMag = 0;
+      st.maxPointerTravelPx = 0;
       st.activeRingIds.clear();
       st.ringVectors.clear();
       st.pendingDeltaPxX = 0;
@@ -229,14 +284,27 @@ export class TouchControlsRuntime {
     st.lastContainerH = h;
     st.homeX = widget.x ?? 0.5;
     st.homeY = widget.y ?? 0.5;
-    if (kind === "joystick" && (widget.recenterOnTouch || forceRecenter)) {
-      const radiusPx = Math.max(24, (widget.scale ?? 0.14) * h);
+    const radiusPx = Math.max(24, (widget.scale ?? 0.14) * h);
+    st.maxPointerTravelPx = 0;
+    if (kind === "joystick" && widget.tapTogglesPositionLock && st.positionLockEnabled && st.lockedActive) {
+      st.basePxX = localX - st.lockedOffsetNormX * radiusPx;
+      st.basePxY = localY - st.lockedOffsetNormY * radiusPx;
+      st.hasDraggedOut = st.lockedHasDraggedOut;
+      st.isCenterHold = st.lockedIsCenterHold;
+      st.lastPreFollowMag = st.lockedPreFollowMag;
+    } else if (kind === "joystick" && (widget.recenterOnTouch || forceRecenter)) {
       const margin = Math.min(radiusPx * 0.45, w * 0.15, h * 0.15);
       st.basePxX = Math.max(margin, Math.min(w - margin, localX));
       st.basePxY = Math.max(margin, Math.min(h - margin, localY));
+      st.hasDraggedOut = false;
+      st.isCenterHold = false;
+      st.lastPreFollowMag = 0;
     } else {
       st.basePxX = st.homeX * w;
       st.basePxY = st.homeY * h;
+      st.hasDraggedOut = false;
+      st.isCenterHold = false;
+      st.lastPreFollowMag = 0;
     }
     st.thumbPxX = localX;
     st.thumbPxY = localY;
@@ -244,9 +312,7 @@ export class TouchControlsRuntime {
     st.startPxY = localY;
     st.pendingDeltaPxX = 0;
     st.pendingDeltaPxY = 0;
-    st.hasDraggedOut = false;
     st.isDragging = false;
-    st.isCenterHold = false;
     st.emittedCenterHoldFrame = false;
     st.inCancelZone = false;
     st.isHold = false;
@@ -282,6 +348,10 @@ export class TouchControlsRuntime {
     st.lastClientY = clientY;
     st.lastContainerW = w;
     st.lastContainerH = h;
+    st.maxPointerTravelPx = Math.max(
+      st.maxPointerTravelPx,
+      Math.hypot(localX - st.startPxX, localY - st.startPxY)
+    );
 
     this.updateWidgetGeometry(widget, st, localX, localY, w, h, now);
   }
@@ -317,7 +387,61 @@ export class TouchControlsRuntime {
           st.lastReleaseRingVectors.set(rId, { x: vec.x, y: vec.y });
         }
 
-        if (!st.hasDraggedOut) {
+        if (widget?.tapTogglesPositionLock) {
+          const radiusPx = Math.max(24, (widget.scale ?? 0.14) * Math.max(1, st.lastContainerH));
+          const tapMaxTravelPx = Math.max(10, radiusPx * 0.14);
+          const isQuickTap = heldMs < tapMaxMs && st.maxPointerTravelPx <= tapMaxTravelPx;
+          if (isQuickTap) {
+            this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+            if (!st.emittedCenterHoldFrame) {
+              this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
+            }
+            st.positionLockEnabled = !st.positionLockEnabled;
+            st.lockedActive = false;
+            st.lockedOffsetNormX = 0;
+            st.lockedOffsetNormY = 0;
+            st.lockedHasDraggedOut = false;
+            st.lockedIsCenterHold = false;
+            st.lockedPreFollowMag = 0;
+          } else if (st.positionLockEnabled) {
+            const offX = (st.thumbPxX - st.basePxX) / radiusPx;
+            const offY = (st.thumbPxY - st.basePxY) / radiusPx;
+            const offLen = Math.hypot(offX, offY);
+            const clampedScale = offLen > 1 ? 1 / offLen : 1;
+            st.lockedActive = true;
+            st.lockedOffsetNormX = offX * clampedScale;
+            st.lockedOffsetNormY = offY * clampedScale;
+            st.lockedHasDraggedOut = st.hasDraggedOut;
+            st.lockedIsCenterHold = st.isCenterHold;
+            st.lockedPreFollowMag = st.lastPreFollowMag;
+            st.pointerId = null;
+            st.touching = false;
+            st.pendingDeltaPxX = 0;
+            st.pendingDeltaPxY = 0;
+            if (widget?.snapBackOnRelease !== false) {
+              st.basePxX = st.homeX * Math.max(1, st.lastContainerW);
+              st.basePxY = st.homeY * Math.max(1, st.lastContainerH);
+              st.thumbPxX = st.basePxX;
+              st.thumbPxY = st.basePxY;
+            }
+            return;
+          } else if (!st.hasDraggedOut) {
+            if (heldMs < tapMaxMs) {
+              this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+            }
+            if (!st.emittedCenterHoldFrame) {
+              this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
+            }
+            if (heldMs >= holdMinMs || st.isCenterHold) {
+              this.pendingPulseCodes.add(`Touch:${st.id}:centerHoldRelease`);
+              this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
+            }
+          } else if (!st.inCancelZone) {
+            this.pendingPulseCodes.add(`Touch:${st.id}:dragRelease`);
+            this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
+            this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
+          }
+        } else if (!st.hasDraggedOut) {
           if (heldMs < tapMaxMs) {
             this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
           }
@@ -358,6 +482,8 @@ export class TouchControlsRuntime {
     st.emittedCenterHoldFrame = false;
     st.inCancelZone = false;
     st.isHold = false;
+    st.lastPreFollowMag = 0;
+    st.maxPointerTravelPx = 0;
     st.activeRingIds.clear();
     st.ringVectors.clear();
     st.pendingDeltaPxX = 0;
@@ -439,6 +565,7 @@ export class TouchControlsRuntime {
     const rawMag = Math.min(1, dist / radiusPx);
     const preFollowMag = preFollowDist / radiusPx;
     st.rawMag = rawMag;
+    st.lastPreFollowMag = preFollowMag;
     st.rawVector = {
       x: dirX * rawMag,
       y: dirY * rawMag,
@@ -534,11 +661,14 @@ export class TouchControlsRuntime {
         st.frameDelta = { x: 0, y: 0 };
       }
 
-      if (!st.touching) continue;
+      const isVirtuallyActive = st.touching || (kind === "joystick" && st.lockedActive);
+      if (!isVirtuallyActive) continue;
 
-      const heldMs = Math.max(0, now - st.touchStartMs);
-      const holdMinMs = w.holdMinMs ?? 220;
-      st.isHold = heldMs >= holdMinMs;
+      if (st.touching) {
+        const heldMs = Math.max(0, now - st.touchStartMs);
+        const holdMinMs = w.holdMinMs ?? 220;
+        st.isHold = heldMs >= holdMinMs;
+      }
 
       if (kind === "button") {
         this.activeCodes.add(`Touch:${w.id}:press`);
@@ -549,9 +679,13 @@ export class TouchControlsRuntime {
         }
       } else if (kind === "joystick") {
         // Re-check centerHold time threshold even when finger stays completely stationary!
-        const cz = Math.max(0, Math.min(0.92, w.centerDeadzone ?? 0.28));
-        if (!st.hasDraggedOut && st.rawMag <= cz && heldMs >= holdMinMs) {
-          st.isCenterHold = true;
+        if (st.touching) {
+          const heldMs = Math.max(0, now - st.touchStartMs);
+          const holdMinMs = w.holdMinMs ?? 220;
+          const cz = Math.max(0, Math.min(0.92, w.centerDeadzone ?? 0.28));
+          if (!st.hasDraggedOut && st.rawMag <= cz && heldMs >= holdMinMs) {
+            st.isCenterHold = true;
+          }
         }
 
         this.activeCodes.add(`Touch:${w.id}:touch`);
@@ -624,16 +758,17 @@ export class TouchControlsRuntime {
         if (!parsed) return { x: 0, y: 0 };
         const st = statesMap.get(parsed.widgetId);
         if (!st) return { x: 0, y: 0 };
+        const activeStick = st.touching || st.lockedActive;
         // On release-pulse frame (e.g. Swap on dragRelease), fall back to preserved release vector
-        const useRelease = !st.touching && (
+        const useRelease = !activeStick && (
           pulsesSnapshot.has(`Touch:${parsed.widgetId}:dragRelease`) ||
           pulsesSnapshot.has(`Touch:${parsed.widgetId}:commitRelease`)
         );
         if (parsed.kind === "rawVector") {
-          return st.touching ? { ...st.rawVector } : { x: 0, y: 0 };
+          return activeStick ? { ...st.rawVector } : { x: 0, y: 0 };
         }
         if (parsed.kind === "ringVec" && parsed.ringId) {
-          const src = st.touching
+          const src = activeStick
             ? st.ringVectors.get(parsed.ringId)
             : useRelease
               ? st.lastReleaseRingVectors.get(parsed.ringId)
@@ -641,7 +776,7 @@ export class TouchControlsRuntime {
           return src ? { ...src } : { x: 0, y: 0 };
         }
         if (parsed.kind === "vector") {
-          const src = st.touching ? st.vector : useRelease ? st.lastReleaseVector : undefined;
+          const src = activeStick ? st.vector : useRelease ? st.lastReleaseVector : undefined;
           return src ? { ...src } : { x: 0, y: 0 };
         }
         if (parsed.kind === "delta") {
@@ -660,7 +795,8 @@ export class TouchControlsRuntime {
       hasWidgetDraggedOut: (widgetId: string) => Boolean(statesMap.get(widgetId)?.hasDraggedOut),
       isWidgetCenterHold: (widgetId: string) =>
         Boolean(statesMap.get(widgetId)?.isCenterHold && !statesMap.get(widgetId)?.hasDraggedOut),
-      isWidgetTouching: (widgetId: string) => Boolean(statesMap.get(widgetId)?.touching),
+      isWidgetTouching: (widgetId: string) =>
+        Boolean(statesMap.get(widgetId)?.touching || statesMap.get(widgetId)?.lockedActive),
       getActiveCodes: () => new Set(activeSnapshot),
     };
   }

@@ -1263,6 +1263,7 @@ export interface TouchWidgetConfig {
   tapMaxMs?: number; // Max ms for quick tap (default 220)
   holdMinMs?: number; // Min ms held in center for centerHold (default 220)
   enableDragCancel?: boolean; // Drag out then back inside centerDeadzone cancels (default true)
+  tapTogglesPositionLock?: boolean; // Quick tap toggles lock mode: releasing keeps virtual stick state active while collapsing visuals, re-touching offsets base from finger to preserve saved offset
   rings?: TouchDeflectionRing[];
   // Trackpad options
   sensitivity?: number; // Default 1.0

@@ -280,14 +280,6 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
             color: "#38bdf8",
             includeBeyondOuter: true,
           },
-          {
-            id: "ring_sprint",
-            name: "Sprint Ring",
-            innerRadius: 0.78,
-            outerRadius: 1.0,
-            color: "#f59e0b",
-            includeBeyondOuter: true,
-          },
         ],
       },
       {
@@ -345,8 +337,9 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         snapBackOnRelease: true,
         centerDeadzone: 0.06,
         tapMaxMs: 220,
-        holdMinMs: 160,
+        holdMinMs: 220,
         enableDragCancel: false,
+        tapTogglesPositionLock: true,
         rings: [
           {
             id: "ring_laser_fire",
@@ -384,8 +377,9 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         snapBackOnRelease: true,
         centerDeadzone: 0.06,
         tapMaxMs: 220,
-        holdMinMs: 160,
+        holdMinMs: 220,
         enableDragCancel: false,
+        tapTogglesPositionLock: true,
         rings: [
           {
             id: "ring_gun_fire",
@@ -531,9 +525,9 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         mode: "analogStick",
         touchMoveVectorCode: "Touch:move_stick:ringVec:ring_walk",
         sprint: {
-          code: "Touch:move_stick:ring:ring_sprint",
-          mode: "hold",
-          requireCleanPress: false,
+          code: "Touch:move_stick:tap",
+          mode: "toggle",
+          requireCleanPress: true,
         },
         doubleTapDirectionToSprint: false,
       },

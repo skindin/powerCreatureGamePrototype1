@@ -481,6 +481,10 @@ export class TouchControlsBuilderUi {
               <input id="touch-w-drag-cancel" type="checkbox" ${widget.enableDragCancel !== false ? "checked" : ""} />
               <span>Drag-Back-to-Center Cancel</span>
             </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Quick tap toggles Position Lock: releasing keeps stick state active while collapsing visuals, and re-touching offsets base from finger to preserve saved offset">
+              <input id="touch-w-tap-pos-lock" type="checkbox" ${widget.tapTogglesPositionLock ? "checked" : ""} />
+              <span>Tap Toggles Position Lock</span>
+            </label>
           </div>
 
           <!-- Joystick Rings Editor (overlapping rings allowed, e.g. 0..1 with 0..0.28 inside!) -->
@@ -990,6 +994,12 @@ export class TouchControlsBuilderUi {
     const cancelChk = root.querySelector("#touch-w-drag-cancel") as HTMLInputElement | null;
     cancelChk?.addEventListener("change", () => {
       selected.enableDragCancel = cancelChk.checked;
+      cb.onMutated(false);
+    });
+
+    const posLockChk = root.querySelector("#touch-w-tap-pos-lock") as HTMLInputElement | null;
+    posLockChk?.addEventListener("change", () => {
+      selected.tapTogglesPositionLock = posLockChk.checked;
       cb.onMutated(false);
     });
 
