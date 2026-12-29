@@ -783,11 +783,12 @@ export class ConsumableModule {
     if (ef.type === "health") {
       if (ratePerSec > 0 && consumer.healthModule && consumer.healthModule.enabled) {
         const color = this.unlimited ? "#ec4899" : "#22c55e";
+        const healIcon = (this.tag === "medpack" || this.tag === "medical") ? "🩹" : "🍎";
         if (consumer.healthModule.isServerAuthoritativeOnly) {
           if (!(consumer as any).isRemotePlayer) {
             consumer.healthModule.registerContinuousModifier({
               id: "consumable_nutrition",
-              name: "🍎",
+              name: healIcon,
               type: "continuous",
               rate: ratePerSec,
               color,
@@ -797,7 +798,7 @@ export class ConsumableModule {
         } else {
           consumer.healthModule.heal(transferAmount, consumer.properties, {
             id: "consumable_nutrition",
-            name: "🍎",
+            name: healIcon,
             type: "continuous",
             rate: ratePerSec,
             color,

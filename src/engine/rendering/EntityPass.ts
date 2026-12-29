@@ -192,6 +192,10 @@ export class EntityPass {
       const cornerR = Math.max(3, renderRadius * 0.16);
       const left = x - renderRadius;
       const top = y - renderRadius;
+      const isMedpack =
+        obj.prefabId === "prefab_medpack" ||
+        obj.consumableModule?.tag === "medpack" ||
+        obj.consumableModule?.tag === "medical";
 
       ctx.beginPath();
       if (ctx.roundRect) {
@@ -204,29 +208,39 @@ export class EntityPass {
 
       const primaryTargetChar = targetingChars[0];
       const targetColor = primaryTargetChar ? (primaryTargetChar.playerColor || "#ffffff") : "#ffffff";
-      ctx.strokeStyle = isTargetGrab ? targetColor : "rgba(255, 255, 255, 0.45)";
-      ctx.lineWidth = isTargetGrab ? 2.5 : 2;
+      ctx.strokeStyle = isTargetGrab
+        ? targetColor
+        : (isMedpack ? "rgba(15, 23, 42, 0.45)" : "rgba(255, 255, 255, 0.45)");
+      ctx.lineWidth = isTargetGrab ? 2.5 : (isMedpack ? 1.8 : 2);
       ctx.stroke();
 
-      const inset = Math.max(3, renderRadius * 0.22);
-      ctx.beginPath();
-      if (ctx.roundRect) {
-        ctx.roundRect(left + inset, top + inset, size - inset * 2, size - inset * 2, cornerR * 0.7);
+      if (isMedpack) {
+        const crossHalfLen = renderRadius * 0.62;
+        const crossHalfThick = Math.max(1.8, renderRadius * 0.22);
+        ctx.fillStyle = "#dc2626";
+        ctx.fillRect(x - crossHalfThick, y - crossHalfLen, crossHalfThick * 2, crossHalfLen * 2);
+        ctx.fillRect(x - crossHalfLen, y - crossHalfThick, crossHalfLen * 2, crossHalfThick * 2);
       } else {
-        ctx.rect(left + inset, top + inset, size - inset * 2, size - inset * 2);
-      }
-      ctx.strokeStyle = "rgba(0, 0, 0, 0.25)";
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
+        const inset = Math.max(3, renderRadius * 0.22);
+        ctx.beginPath();
+        if (ctx.roundRect) {
+          ctx.roundRect(left + inset, top + inset, size - inset * 2, size - inset * 2, cornerR * 0.7);
+        } else {
+          ctx.rect(left + inset, top + inset, size - inset * 2, size - inset * 2);
+        }
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.25)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
 
-      ctx.beginPath();
-      ctx.moveTo(left + inset, top + inset);
-      ctx.lineTo(left + size - inset, top + size - inset);
-      ctx.moveTo(left + size - inset, top + inset);
-      ctx.lineTo(left + inset, top + size - inset);
-      ctx.strokeStyle = "rgba(0, 0, 0, 0.16)";
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(left + inset, top + inset);
+        ctx.lineTo(left + size - inset, top + size - inset);
+        ctx.moveTo(left + size - inset, top + inset);
+        ctx.lineTo(left + inset, top + size - inset);
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.16)";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
     } else {
       ctx.beginPath();
       const roll = obj.rollModule;

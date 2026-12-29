@@ -32,8 +32,10 @@ export interface GameMapDefinition {
   playerSpawns: MapSpawnPoint[];
   dummySpawn: MapSpawnPoint;
   appleSpawns: MapSpawnPoint[];
+  medpackSpawns?: MapSpawnPoint[];
   gunSpawns: MapSpawnPoint[];
   maxApples: number;
+  maxMedpacks: number;
   maxBlasters: number;
   maxPistols: number;
   createInitialObjects: () => GameObject[];
@@ -187,6 +189,7 @@ const QUARRY_MAP: GameMapDefinition = {
   appleSpawns: QUARRY_APPLE_SPAWN_POINTS.map((p) => ({ x: p.x, y: p.y, z: p.z ?? 0 })),
   gunSpawns: QUARRY_GUN_SPAWN_POINTS.map((p) => ({ x: p.x, y: p.y, z: p.z ?? 0 })),
   maxApples: 5,
+  maxMedpacks: 2,
   maxBlasters: 2,
   maxPistols: 1,
   createInitialObjects: () => createQuarryStones(),
@@ -300,6 +303,7 @@ function buildTrenchesMap(): GameMapDefinition {
     appleSpawns,
     gunSpawns,
     maxApples: 12,
+    maxMedpacks: 3,
     maxBlasters: 3,
     maxPistols: 2,
     createInitialObjects: () => {
@@ -519,6 +523,7 @@ function buildHungerGamesMap(): GameMapDefinition {
     appleSpawns,
     gunSpawns,
     maxApples: 20,
+    maxMedpacks: 5,
     maxBlasters: 6,
     maxPistols: 5,
     createInitialObjects: () => {
@@ -691,6 +696,7 @@ function buildSkybridgeCitadelMap(): GameMapDefinition {
     appleSpawns,
     gunSpawns,
     maxApples: 12,
+    maxMedpacks: 3,
     maxBlasters: 3,
     maxPistols: 2,
     createInitialObjects: () => {
@@ -836,6 +842,7 @@ function buildSpiralColosseumMap(): GameMapDefinition {
     appleSpawns,
     gunSpawns,
     maxApples: 10,
+    maxMedpacks: 3,
     maxBlasters: 3,
     maxPistols: 2,
     createInitialObjects: () => {

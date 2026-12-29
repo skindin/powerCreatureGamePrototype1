@@ -58,6 +58,20 @@ export class SceneSpawnerManager {
     });
 
     this.spawners.set(pistolSpawner.id, pistolSpawner);
+
+    // Default Medpack Spawner: spawns HP-only medpacks less often and with a lower cap than apples
+    const medpackSpawner = new SceneSpawner({
+      id: "spawner_medpack_default",
+      name: "Medpack Spawner",
+      enabled: true,
+      prefabId: "prefab_medpack",
+      intervalMinutes: 0.6,
+      maxCount: 2,
+      prefillOnStart: true,
+      designatedSpawnPoints: QUARRY_APPLE_SPAWN_POINTS,
+    });
+
+    this.spawners.set(medpackSpawner.id, medpackSpawner);
   }
 
   public configureForMap(mapDef: GameMapDefinition): void {
@@ -101,6 +115,19 @@ export class SceneSpawnerManager {
         designatedSpawnPoints: mapDef.gunSpawns,
       })
     );
+    this.spawners.set(
+      "spawner_medpack_default",
+      new SceneSpawner({
+        id: "spawner_medpack_default",
+        name: "Medpack Spawner",
+        enabled: true,
+        prefabId: "prefab_medpack",
+        intervalMinutes: 0.6,
+        maxCount: mapDef.maxMedpacks,
+        prefillOnStart: true,
+        designatedSpawnPoints: mapDef.medpackSpawns ?? mapDef.appleSpawns,
+      })
+    );
     this.resetTimers();
     this.notifyChanged();
   }
@@ -133,6 +160,26 @@ export class SceneSpawnerManager {
     for (const data of spawnersData) {
       const spawner = new SceneSpawner(data);
       this.spawners.set(spawner.id, spawner);
+    }
+    const hasMedpackSpawner = Array.from(this.spawners.values()).some((s) => s.prefabId === "prefab_medpack");
+    if (!hasMedpackSpawner) {
+      const appleSpawner = Array.from(this.spawners.values()).find((s) => s.prefabId === "prefab_apple");
+      const maxCount = Math.max(1, Math.min(3, Math.floor((appleSpawner?.maxCount ?? 5) / 4) || 2));
+      this.spawners.set(
+        "spawner_medpack_default",
+        new SceneSpawner({
+          id: "spawner_medpack_default",
+          name: "Medpack Spawner",
+          enabled: true,
+          prefabId: "prefab_medpack",
+          intervalMinutes: 0.6,
+          maxCount,
+          prefillOnStart: true,
+          designatedSpawnPoints: appleSpawner?.designatedSpawnPoints?.length
+            ? appleSpawner.designatedSpawnPoints
+            : QUARRY_APPLE_SPAWN_POINTS,
+        })
+      );
     }
     this.notifyChanged();
   }

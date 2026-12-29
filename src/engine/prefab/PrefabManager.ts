@@ -135,6 +135,37 @@ export class PrefabManager {
 
     this.prefabs.set(superApplePrefab.id, superApplePrefab);
 
+    // 🩹 Default "Medpack" HP-only consumable prefab (white box with red cross)
+    const medpackArchetype = new GameObject({
+      id: "archetype_medpack",
+      name: "Medpack",
+      position: { x: 0, y: 0, z: 0 },
+      color: "#ffffff",
+      visualShape: "box",
+      mass: 0.45,
+      colliderRadius: 0.26,
+      bounceMod: 0.15,
+      hasGravity: true,
+      hasVerticalPosition: true,
+      consumableModule: new ConsumableModule({
+        tag: "medpack",
+        effects: [
+          { type: "health", totalAmount: 100, remainingAmount: 100, rate: 25 },
+        ],
+        minScaleFloor: 0.40,
+        minRadiusFloor: 0.13,
+      }),
+    });
+
+    const medpackPrefab = new Prefab({
+      id: "prefab_medpack",
+      name: "Medpack",
+      icon: "🩹",
+      archetype: medpackArchetype,
+    });
+
+    this.prefabs.set(medpackPrefab.id, medpackPrefab);
+
     // 🤮 Default "Barf Ball" consumable projectile prefab (dynamically sized/energized when vomited)
     const barfBallArchetype = new GameObject({
       id: "archetype_barf_ball",

@@ -76,6 +76,8 @@ export class ConsumeModule {
       if (norm === itemTag) return true;
       // Hardened vomit/barf blobs remain edible by any creature that accepts food
       if ((itemTag === "vomit" || itemTag === "barf") && norm === "food") return true;
+      // Medpacks are usable by any creature that accepts food
+      if ((itemTag === "medpack" || itemTag === "medical") && norm === "food") return true;
       return false;
     });
     return matches;
