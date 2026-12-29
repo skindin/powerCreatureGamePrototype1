@@ -3185,14 +3185,12 @@ export class Renderer {
     if (!indicators || indicators.length === 0) return;
 
     const ctx = this.ctx;
-    const hoverScale =
-      this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both"
-        ? this.viewSettings.visualAltitudeScale
-        : 0;
-    const cx = char.position.x * ppu;
-    const cy = (char.position.y - (char.position.z ?? 0) * hoverScale) * ppu;
 
     ctx.save();
+    // Anchor rings to screen center rather than following the player in world space
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const cx = ctx.canvas.width * 0.5;
+    const cy = ctx.canvas.height * 0.5;
     for (const ind of indicators) {
       const R = Math.max(12, ind.radiusWorld * ppu);
       const baseAccent = ind.inCancelZone ? "#ef4444" : (ind.color || "#38bdf8");
