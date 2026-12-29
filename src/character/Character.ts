@@ -50,6 +50,19 @@ import { isReservedOrArchetypeName } from "../engine/PlayerNamePolicy.js";
 export type CharacterControllerType = "local" | "ai" | "remote" | "none";
 export type { CharacterRole };
 
+export interface AutoBarfPreviewSpec {
+  targetEnergy: number;
+  globRadius: number;
+  globMass: number;
+  hasGravity: boolean;
+  hasVerticalVelocity: boolean;
+  hasVerticalPosition: boolean;
+  visualShape: "circle" | "box";
+  restitution: number;
+  verticalBounce: boolean;
+  groundDecel: number;
+}
+
 export interface AnticipatedModifier {
   id: string;
   abilityId: string;
@@ -336,6 +349,8 @@ export class Character extends GameObject {
   public vomitDepositRateWatts: number = 3500;
   public vomitDepositTargetCapEnergy: number | null = null;
   public autoBarfTargetEnergy: number | null = null;
+  public isAutoBarfPreview: boolean = false;
+  public autoBarfPreviewSpec: AutoBarfPreviewSpec | null = null;
   public throwStyleMode: "precise" | "power" | null = null;
   public isPowerThrowCharging: boolean = false;
   public powerThrowChargeStartTime: number | null = null;
@@ -955,6 +970,8 @@ export class Character extends GameObject {
     this.isVomitDepositing = false;
     this.vomitDepositTargetCapEnergy = null;
     (this as any)._isAutoBarfActive = false;
+    this.isAutoBarfPreview = false;
+    this.autoBarfPreviewSpec = null;
     this.isPowerThrowCharging = false;
     this.powerThrowChargeStartTime = null;
     this.powerThrowChargeProgress = 0;
@@ -1282,13 +1299,15 @@ export class Character extends GameObject {
     if (this.isVomitRequested && this.vomitModule && this.vomitModule.enabled) {
       this.vomit(entities, arena);
       this.isVomitRequested = false;
-    this.isVomitDepositing = false;
-    this.vomitDepositTargetCapEnergy = null;
-    (this as any)._isAutoBarfActive = false;
-    this.isPowerThrowCharging = false;
-    this.powerThrowChargeStartTime = null;
-    this.powerThrowChargeProgress = 0;
-    this.powerThrowAimAngle = null;
+      this.isVomitDepositing = false;
+      this.vomitDepositTargetCapEnergy = null;
+      (this as any)._isAutoBarfActive = false;
+      this.isAutoBarfPreview = false;
+      this.autoBarfPreviewSpec = null;
+      this.isPowerThrowCharging = false;
+      this.powerThrowChargeStartTime = null;
+      this.powerThrowChargeProgress = 0;
+      this.powerThrowAimAngle = null;
       if (!this.isVomitAiming) {
         this.activeTrajectory = null;
       }
@@ -1371,6 +1390,14 @@ export class Character extends GameObject {
       this.aimTarget = aimTargetPos;
       GrappleCapability.updateShoveTrajectoryPreview(this, arena, aimTargetPos);
     } else {
+      this.autoBarfPreviewSpec = (
+        this.isAutoBarfPreview &&
+        !this.heldObject &&
+        !this.grappledTarget &&
+        !this.telekineticTarget
+      )
+        ? VomitCapability.getAutoBarfPreviewSpec(this, arena)
+        : null;
       ThrowCapability.updateTrajectoryPreview(
         this,
         isAimingInput,
@@ -1518,6 +1545,8 @@ export class Character extends GameObject {
     this.autoBarfTargetEnergy = null;
     this.vomitDepositTargetCapEnergy = null;
     (this as any)._isAutoBarfActive = false;
+    this.isAutoBarfPreview = false;
+    this.autoBarfPreviewSpec = null;
     this.rollStickDirection = null;
     this.showRollTrajectory = false;
     if (this.laserModule) {

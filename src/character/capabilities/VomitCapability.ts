@@ -4,7 +4,7 @@ import { RollModule } from "../../engine/RollModule.js";
 import { ThrowModule } from "../ThrowModule.js";
 import { BallisticTrajectorySolver } from "../BallisticTrajectorySolver.js";
 import type { PrefabManager } from "../../engine/prefab/PrefabManager.js";
-import type { Character, AnticipatedModifier } from "../Character.js";
+import type { Character, AnticipatedModifier, AutoBarfPreviewSpec } from "../Character.js";
 import type { Arena } from "../../engine/Arena.js";
 import type { VomitControlBlock } from "../../input/schema/ControlSchemaTypes.js";
 
@@ -224,6 +224,68 @@ export class VomitCapability {
     const globRadius = Math.max(minRadiusFloor, maxBallRadius * Math.cbrt(fillRatio));
 
     return { globRadius, globMass };
+  }
+
+  public static getAutoBarfPreviewSpec(char: Character, arena: Arena): AutoBarfPreviewSpec | null {
+    if (!this.canDepositIntoMouth(char)) return null;
+    const mod = char.vomitModule;
+    const pool = char.energyPool;
+    if (!mod || !pool) return null;
+
+    const curEnergy = pool.getCurrentEnergy(char.properties);
+    const minFloor = mod.getMinRemainingEnergyFloor(char.properties);
+    const availEnergy = pool.infiniteEnergy ? Infinity : Math.max(0, curEnergy - minFloor);
+    if (!pool.infiniteEnergy && availEnergy <= 0.05) return null;
+
+    const maxCap = mod.getMaxBallEnergy(char.properties);
+    const defaultE = mod.energyPerGlobProp.get(char.properties) || 1200;
+    const rawTarget = (char.autoBarfTargetEnergy !== null && Number.isFinite(char.autoBarfTargetEnergy))
+      ? char.autoBarfTargetEnergy
+      : defaultE;
+    const desiredEnergy = Math.max(80, Math.min(maxCap, rawTarget));
+    const targetEnergy = pool.infiniteEnergy
+      ? desiredEnergy
+      : Math.max(10, Math.min(desiredEnergy, availEnergy));
+
+    const { globRadius, globMass } = this.computeGlobPhysicalSize(char, targetEnergy);
+
+    const pm = ((arena as any)?.prefabManager as PrefabManager | undefined) || this._defaultPrefabManager;
+    const prefab = pm?.get(BARF_BALL_PREFAB_ID);
+    const arch = prefab?.archetype;
+
+    const hasGravity = arch ? Boolean(arch.hasGravity) : true;
+    const hasVerticalVelocity = arch ? Boolean(arch.hasVerticalVelocity) : true;
+    const hasVerticalPosition = arch ? Boolean(arch.hasVerticalPosition) : true;
+    const visualShape: "circle" | "box" = (arch?.visualShape as "circle" | "box") || "circle";
+    const restitution = arch?.bounceModule?.enabled ? arch.bounceModule.getBounceMod(arch.properties) : 0.25;
+    const verticalBounce = arch?.bounceModule?.enabled ? Boolean(arch.bounceModule.verticalBounce) : true;
+    const g = Math.max(1, arena.gravity || 30.0);
+    let groundDecel = g * 0.25;
+    if (arch?.rollModule && arch.rollModule.enabled) {
+      const rr = Math.max(0.02, arch.rollModule.rollResistance ?? 0.25);
+      groundDecel = g * rr;
+    } else if (arch?.frictionModule && arch.frictionModule.enabled) {
+      const mu = Math.max(
+        0.05,
+        arch.frictionModule.getDynamicFrictionMod(arch.properties) ||
+        arch.frictionModule.getStaticFrictionMod(arch.properties) ||
+        0.42
+      );
+      groundDecel = g * mu;
+    }
+
+    return {
+      targetEnergy,
+      globRadius,
+      globMass,
+      hasGravity,
+      hasVerticalVelocity,
+      hasVerticalPosition,
+      visualShape,
+      restitution,
+      verticalBounce,
+      groundDecel,
+    };
   }
 
   /**

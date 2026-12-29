@@ -505,6 +505,7 @@ export class ModularBlockEvaluator {
       (char as any)._activeGunAimAngle = null;
       (char as any).isHoldingGunFire = false;
       (char as any)._isAutoBarfActive = false;
+      char.isAutoBarfPreview = false;
     };
 
     // Process Mouse Wheel stage cycling (automatically counts valid integer slots & loops)
@@ -794,6 +795,7 @@ export class ModularBlockEvaluator {
     let vomitDepositRateWatts = 3500;
     let vomitDepositTargetCapEnergy: number | null = null;
     let isAutoBarfActive = false;
+    let isAutoBarfPreview = false;
     let autoBarfAimAngle: number | null = null;
     let isAimingTrajectory = false;
     const stickReleaseThrowAimState: { pos: { x: number; y: number } | null } = { pos: null };
@@ -1991,6 +1993,23 @@ export class ModularBlockEvaluator {
       (!autoBarfSlotPreEval.gateButtons?.length ||
         autoBarfSlotPreEval.gateButtons.every((g) => !g || isAutoBarfCodeDownPre(g)))
     );
+    const isAutoBarfStandbyPreEval = Boolean(
+      vomitBlock?.enabled &&
+      (vomitBlock.mode || "depositInMouth") === "depositInMouth" &&
+      autoBarfSlotPreEval?.code &&
+      isSlotStageSatisfied(autoBarfSlotPreEval) &&
+      !isLaserAiming &&
+      !isLaserFiring &&
+      !isVomitAiming &&
+      !char.telekineticTarget &&
+      !char.grappledTarget &&
+      VomitCapability.canDepositIntoMouth(char) &&
+      char.throwModule?.enabled &&
+      char.hasStrength &&
+      (execCtx.gamepadStates
+        ? (!char.heldObject && isAutoBarfCodeDownPre(autoBarfSlotPreEval.code))
+        : (autoBarfSlotPreEval.inputMode === "staged"))
+    );
     const isBlockSlotHeldPre = (slot?: BlockInputSlot | null): boolean => Boolean(
       slot?.code &&
       isSlotStageSatisfied(slot) &&
@@ -2022,6 +2041,7 @@ export class ModularBlockEvaluator {
     );
     const isThrowOrShoveActivePreEval = Boolean(
       isAutoBarfPreEval ||
+      isAutoBarfStandbyPreEval ||
       isThrowSlotAimingNow ||
       char.isChargingThrow ||
       char.isHoldingThrowRelease ||
@@ -4556,8 +4576,47 @@ export class ModularBlockEvaluator {
             );
             const wasAutoBarfActive = Boolean((char as any)._isAutoBarfActive);
 
+            const resolveAutoBarfAimAngle = (originObj: { position: { x: number; y: number } }): number => {
+              if (execCtx.gamepadStates && effectiveAimMode === "rawVector" && !isSteerCursorActive && !char.isSteeringCursor) {
+                const gpRs = (execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick");
+                const rsMag = gpRs ? Math.hypot(gpRs.x, gpRs.y) : 0;
+                const lockedAngle = getLockedThrowAimAngle();
+                if (rsMag > 0.12 && gpRs) {
+                  const ang = Math.atan2(gpRs.y, gpRs.x);
+                  if (isRawThrowLockMode) {
+                    (char as any)._lockedThrowAimAngle = ang;
+                  }
+                  return ang;
+                } else if (rawAimProj.deflected) {
+                  const ang = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
+                  if (isRawThrowLockMode) {
+                    (char as any)._lockedThrowAimAngle = ang;
+                  }
+                  return ang;
+                } else if (lockedAngle !== null) {
+                  return lockedAngle;
+                } else {
+                  const gpLs = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick");
+                  const lsMag = gpLs ? Math.hypot(gpLs.x, gpLs.y) : 0;
+                  if (lsMag > 0.2 && gpLs) {
+                    return Math.atan2(gpLs.y, gpLs.x);
+                  } else {
+                    return char.facingAngle ?? 0;
+                  }
+                }
+              } else {
+                const effAimForBarf = getEffectiveAimPos();
+                const adx = effAimForBarf.x - originObj.position.x;
+                const ady = effAimForBarf.y - originObj.position.y;
+                return Math.hypot(adx, ady) > 0.05
+                  ? Math.atan2(ady, adx)
+                  : (char.facingAngle ?? 0);
+              }
+            };
+
             if (isAutoBarfHeld && autoBarfSlot) {
               isAutoBarfActive = true;
+              isAutoBarfPreview = true;
               (char as any)._isAutoBarfActive = true;
               if (!char.throwStyleMode) {
                 char.throwStyleMode = throwBlockForPreEval?.defaultThrowStyle || "power";
@@ -4594,38 +4653,7 @@ export class ModularBlockEvaluator {
               const effAimForBarf = getEffectiveAimPos();
               const originObjForBarf = activeBarfObj || char;
 
-              if (execCtx.gamepadStates && effectiveAimMode === "rawVector" && !isSteerCursorActive && !char.isSteeringCursor) {
-                const gpRs = (execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick");
-                const rsMag = gpRs ? Math.hypot(gpRs.x, gpRs.y) : 0;
-                const lockedAngle = getLockedThrowAimAngle();
-                if (rsMag > 0.12 && gpRs) {
-                  autoBarfAimAngle = Math.atan2(gpRs.y, gpRs.x);
-                  if (isRawThrowLockMode) {
-                    (char as any)._lockedThrowAimAngle = autoBarfAimAngle;
-                  }
-                } else if (rawAimProj.deflected) {
-                  autoBarfAimAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
-                  if (isRawThrowLockMode) {
-                    (char as any)._lockedThrowAimAngle = autoBarfAimAngle;
-                  }
-                } else if (lockedAngle !== null) {
-                  autoBarfAimAngle = lockedAngle;
-                } else {
-                  const gpLs = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick");
-                  const lsMag = gpLs ? Math.hypot(gpLs.x, gpLs.y) : 0;
-                  if (lsMag > 0.2 && gpLs) {
-                    autoBarfAimAngle = Math.atan2(gpLs.y, gpLs.x);
-                  } else {
-                    autoBarfAimAngle = char.facingAngle ?? 0;
-                  }
-                }
-              } else {
-                const adx = effAimForBarf.x - originObjForBarf.position.x;
-                const ady = effAimForBarf.y - originObjForBarf.position.y;
-                autoBarfAimAngle = Math.hypot(adx, ady) > 0.05
-                  ? Math.atan2(ady, adx)
-                  : (char.facingAngle ?? 0);
-              }
+              autoBarfAimAngle = resolveAutoBarfAimAngle(originObjForBarf);
               char.facingAngle = autoBarfAimAngle;
               if (char.throwStyleMode === "power") {
                 char.powerThrowAimAngle = autoBarfAimAngle;
@@ -4699,6 +4727,9 @@ export class ModularBlockEvaluator {
                 isVomitDepositing = true;
                 vomitDepositRateWatts = depositRate;
                 vomitDepositTargetCapEnergy = targetEnergy;
+                isAimingTrajectory = true;
+              } else {
+                isAimingTrajectory = true;
               }
 
               isUsingItem = false;
@@ -4707,10 +4738,54 @@ export class ModularBlockEvaluator {
               (char as any)._toggledConsumeItemId = null;
               claimSlot(autoBarfSlot, b.id, "vomit.autoBarf", false);
               break;
-            } else if (wasAutoBarfActive) {
-              (char as any)._isAutoBarfActive = false;
-              (char as any)._throwRequiresFreshPress = true;
-              char.powerThrowAimAngle = null;
+            } else {
+              if (wasAutoBarfActive) {
+                (char as any)._isAutoBarfActive = false;
+                (char as any)._throwRequiresFreshPress = true;
+                char.powerThrowAimAngle = null;
+              }
+
+              const isAutoBarfStandby = Boolean(
+                autoBarfSlot?.code &&
+                isSlotStageSatisfied(autoBarfSlot) &&
+                !isLaserAiming &&
+                !isLaserFiring &&
+                !isVomitAiming &&
+                !isVomitDepositing &&
+                !char.telekineticTarget &&
+                !char.grappledTarget &&
+                VomitCapability.canDepositIntoMouth(char) &&
+                char.throwModule?.enabled &&
+                char.hasStrength &&
+                (execCtx.gamepadStates
+                  ? (!char.heldObject && (isVomitCodeHeld(autoBarfSlot.code) || isButtonCodePhysicallyDown(autoBarfSlot.code)))
+                  : (autoBarfSlot.inputMode === "staged"))
+              );
+
+              if (isAutoBarfStandby) {
+                const heldBarfObj = char.heldObject && VomitCapability.isVomitBall(char, char.heldObject)
+                  ? char.heldObject
+                  : null;
+                if (!char.throwStyleMode) {
+                  char.throwStyleMode = throwBlockForPreEval?.defaultThrowStyle || "power";
+                }
+                isAutoBarfPreview = true;
+                isAimingTrajectory = true;
+                autoBarfAimAngle = resolveAutoBarfAimAngle(heldBarfObj || char);
+                char.facingAngle = autoBarfAimAngle;
+                if (char.throwStyleMode === "power") {
+                  char.powerThrowAimAngle = autoBarfAimAngle;
+                  char.powerThrowChargeProgress = 1.0;
+                }
+              } else if (
+                char.isAutoBarfPreview &&
+                !char.isPowerThrowCharging &&
+                !char.isHoldingThrowRelease &&
+                !char.isChargingThrow
+              ) {
+                char.powerThrowAimAngle = null;
+                (char as any)._lockedThrowAimAngle = null;
+              }
             }
 
             const depSlot = b.depositTrigger?.code
@@ -5371,6 +5446,9 @@ export class ModularBlockEvaluator {
             char.throwChargeStartTime = null;
             char.throwChargeProgress = 0;
             claimSlot(b.throwStyleToggleTrigger, b.id, "throw.styleToggle", true);
+          }
+          if (isAutoBarfPreview && (!char.heldObject || !isThrowSlotAimingNow)) {
+            break;
           }
           const isStickReleaseMode = Boolean(
             execCtx.gamepadStates &&
@@ -7457,6 +7535,7 @@ export class ModularBlockEvaluator {
     char.isTelepunchRequested = isTelepunchRequested;
     char.isSlamHeld = isSlamHeld;
     char.isVomitAiming = isVomitAiming;
+    char.isAutoBarfPreview = isAutoBarfPreview;
     char.isVomitRequested = isVomitRequested;
     char.isVomitDepositing = isVomitDepositing;
     char.vomitDepositRateWatts = vomitDepositRateWatts;
@@ -7509,6 +7588,7 @@ export class ModularBlockEvaluator {
     const canFaceAimPost = Boolean(
       !execCtx.gamepadStates ||
       isAutoBarfActive ||
+      isAutoBarfPreview ||
       isLaserAiming ||
       isLaserFiring ||
       isVomitAiming ||
@@ -7605,6 +7685,7 @@ export class ModularBlockEvaluator {
     // In Raw Direction Mode on Gamepad: character strictly maintains stick-directed facing angle.
     if (
       isAutoBarfActive ||
+      isAutoBarfPreview ||
       isLaserAiming ||
       isLaserFiring ||
       isVomitAiming ||
@@ -7614,7 +7695,7 @@ export class ModularBlockEvaluator {
       isGunAimFiring ||
       char.isChargingShove
     ) {
-      if (isAutoBarfActive && autoBarfAimAngle !== null) {
+      if ((isAutoBarfActive || isAutoBarfPreview) && autoBarfAimAngle !== null) {
         char.facingAngle = autoBarfAimAngle;
       } else if (isGunAimFiring && !char.telekineticTarget) {
         if (gunAimFacingAngle !== null) {

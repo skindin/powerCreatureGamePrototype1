@@ -626,6 +626,177 @@ export class ThrowCapability {
           char.heldObject.position.z = heldPos.z;
         }
       }
+    } else if (
+      !isLaserModeActive &&
+      !char.heldObject &&
+      !char.grappledTarget &&
+      !char.telekineticTarget &&
+      char.isAutoBarfPreview &&
+      canAimThrow &&
+      char.throwModule &&
+      char.throwModule.enabled &&
+      char.hasStrength &&
+      isAimingInput &&
+      (aimTargetPos || char.throwStyleMode === "power")
+    ) {
+      const barfSpec = char.autoBarfPreviewSpec;
+      if (!barfSpec) {
+        char.activeTrajectory = null;
+        char.isThrowCancelZone = false;
+        char.throwChargingTowards = undefined;
+        if (char.isSteeringCursor) {
+          char.facingAngle = preservedFacing;
+        }
+        return;
+      }
+
+      const kbmThrowBlk = char.controlSchema?.keyboardMouse?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+      const gpThrowBlk = char.controlSchema?.gamepad?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+      const throwBlock = ((char as any)._lastControlDevice === "gamepad" ? (gpThrowBlk || kbmThrowBlk) : (kbmThrowBlk || gpThrowBlk));
+
+      const virtualBarfObj = {
+        hasMass: true,
+        mass: barfSpec.globMass,
+        colliderRadius: barfSpec.globRadius,
+        hasVerticalPosition: barfSpec.hasVerticalPosition,
+      } as unknown as GameObject;
+
+      const maxSpeed = char.throwModule.calculateMaxLaunchSpeed(char, virtualBarfObj);
+
+      if (char.throwStyleMode === "power") {
+        char.isThrowCancelZone = false;
+        char.throwChargingTowards = undefined;
+        char.hasUserSetArcRatio = false;
+        char.throwModule.hasUserSetArcRatio = false;
+        char.powerThrowChargeProgress = 1.0;
+
+        let dirAngle = char.powerThrowAimAngle ?? char.facingAngle ?? 0;
+        if (char.powerThrowAimAngle === null && aimTargetPos) {
+          const hoverScale = arena.visualAltitudeScale ?? 0.5;
+          const adx = aimTargetPos.x - char.position.x;
+          const ady = aimTargetPos.y - (char.position.y - (char.position.z ?? 0) * hoverScale);
+          if (Math.hypot(adx, ady) > 0.05) {
+            dirAngle = Math.atan2(ady, adx);
+          }
+        }
+        char.facingAngle = dirAngle;
+
+        const heldPos = ThrowCapability.calculateHeldObjectPosition(char, arena, virtualBarfObj);
+        const powerTraj = BallisticTrajectorySolver.simulatePowerThrowTrajectoryForParams(
+          {
+            startX: heldPos.x,
+            startY: heldPos.y,
+            startZ: heldPos.z,
+            colliderRadius: barfSpec.globRadius,
+            maxSpeed,
+            hasGravity: barfSpec.hasGravity,
+            hasVerticalVelocity: barfSpec.hasVerticalVelocity,
+            visualShape: barfSpec.visualShape,
+          },
+          dirAngle,
+          arena,
+          {
+            entities: entities ?? (arena.entities as GameObject[] | undefined),
+            ignoreEntities: [char],
+            restitution: barfSpec.restitution,
+            verticalBounce: barfSpec.verticalBounce,
+            groundDecel: barfSpec.groundDecel,
+            powerChargeProgress: 1.0,
+            maxPossibleSpeed: maxSpeed,
+          }
+        );
+
+        if (powerTraj && char.throwModule.consumesEnergy && char.energyPool && char.energyPool.enabled) {
+          const pool = char.energyPool;
+          const throwCap = char.throwModule.maxPowerProp.get(char.properties);
+          const currentStamina = pool.getCurrentStamina(char.properties);
+          const poolEnergy = pool.infiniteEnergy ? Infinity : pool.getCurrentEnergy(char.properties);
+          const maxDeliverable = Math.min(throwCap * (char.strength ?? 1.0), currentStamina, poolEnergy);
+          const poolEff = Math.max(0.01, pool.getMuscleEfficiency(char.properties));
+          const mechWork = 0.5 * barfSpec.globMass * (maxSpeed * maxSpeed);
+          const demandedJ = Math.max(0.1, mechWork / poolEff);
+          const metabolicJ = Math.min(maxDeliverable, demandedJ);
+          const availJ = Math.max(0, Math.min(currentStamina, poolEnergy));
+          if (pool.isExhausted) {
+            (powerTraj as any).insufficientEnergy = true;
+            (powerTraj as any).insufficientEnergyReason = "EXHAUSTED";
+            (powerTraj as any).demandedEnergyJ = demandedJ;
+            (powerTraj as any).availableEnergyJ = availJ;
+          } else if (
+            maxDeliverable <= 0.5 ||
+            !pool.canSatisfyFullEnergy(metabolicJ, 0.08, char.properties)
+          ) {
+            (powerTraj as any).insufficientEnergy = true;
+            (powerTraj as any).insufficientEnergyReason = "LOW ENERGY";
+            (powerTraj as any).demandedEnergyJ = demandedJ;
+            (powerTraj as any).availableEnergyJ = availJ;
+          }
+        }
+        char.activeTrajectory = powerTraj;
+
+        if (char.isSteeringCursor) {
+          char.facingAngle = preservedFacing;
+        }
+        return;
+      }
+
+      if (!aimTargetPos) {
+        char.activeTrajectory = null;
+        if (char.isSteeringCursor) {
+          char.facingAngle = preservedFacing;
+        }
+        return;
+      }
+
+      const hoverScale = arena.visualAltitudeScale ?? 0.5;
+      const cancelRadius = throwBlock?.cancelRadius ?? Math.max(1.0, (char.colliderRadius ?? 0.35) + barfSpec.globRadius + 0.3);
+      const aimDx = aimTargetPos.x - char.position.x;
+      const aimDy = aimTargetPos.y - (char.position.y - (char.position.z ?? 0) * hoverScale);
+      const distToAim = Math.hypot(aimDx, aimDy);
+
+      if (distToAim < cancelRadius) {
+        char.activeTrajectory = null;
+        char.isThrowCancelZone = true;
+        if (char.isSteeringCursor) {
+          char.facingAngle = preservedFacing;
+        }
+        return;
+      }
+      char.isThrowCancelZone = false;
+      char.throwChargingTowards = undefined;
+
+      const faceTarget = lockedAimPos ?? aimTargetPos;
+      const faceDx = faceTarget.x - char.position.x;
+      const faceDy = faceTarget.y - char.position.y;
+      if (Math.hypot(faceDx, faceDy) > 0.05) {
+        char.facingAngle = Math.atan2(faceDy, faceDx);
+      }
+
+      const heldPos = ThrowCapability.calculateHeldObjectPosition(char, arena, virtualBarfObj);
+      char.activeTrajectory = BallisticTrajectorySolver.calculateTrajectoryFromParams(
+        {
+          startX: heldPos.x,
+          startY: heldPos.y,
+          startZ: heldPos.z,
+          colliderRadius: barfSpec.globRadius,
+          maxSpeed,
+          hasGravity: barfSpec.hasGravity,
+          hasVerticalVelocity: barfSpec.hasVerticalVelocity,
+          visualShape: barfSpec.visualShape,
+          hasUserSetArcRatio: char.hasUserSetArcRatio,
+          savedArcRatio: char.savedArcRatio,
+        },
+        aimTargetPos.x,
+        aimTargetPos.y,
+        arena,
+        arena.visualAltitudeScale,
+        lockedAimPos
+      );
+
+      if (char.isSteeringCursor) {
+        char.facingAngle = preservedFacing;
+      }
+      return;
     } else {
       char.activeTrajectory = null;
       char.isThrowCancelZone = false;
