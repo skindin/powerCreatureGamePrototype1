@@ -3362,7 +3362,8 @@
                 "color": "#f59e0b",
                 "includeBeyondOuter": true
               }
-            ]
+            ],
+            "showCharacterRing": true
           },
           {
             "id": "laser_stick",
@@ -3404,7 +3405,8 @@
                 "color": "#f87171",
                 "includeBeyondOuter": true
               }
-            ]
+            ],
+            "showCharacterRing": true
           },
           {
             "id": "gun_stick",
@@ -3446,7 +3448,8 @@
                 "color": "#f97316",
                 "includeBeyondOuter": true
               }
-            ]
+            ],
+            "showCharacterRing": true
           },
           {
             "id": "food_stick",
@@ -3484,7 +3487,8 @@
                 "color": "#22c55e",
                 "includeBeyondOuter": true
               }
-            ]
+            ],
+            "showCharacterRing": true
           },
           {
             "id": "grab_stick",
@@ -3522,7 +3526,8 @@
                 "color": "#10b981",
                 "includeBeyondOuter": true
               }
-            ]
+            ],
+            "showCharacterRing": true
           },
           {
             "id": "throw_style_btn",
@@ -7471,7 +7476,8 @@
                     "color": "#f59e0b",
                     "includeBeyondOuter": true
                   }
-                ]
+                ],
+                "showCharacterRing": true
               },
               {
                 "id": "laser_stick",
@@ -7513,7 +7519,8 @@
                     "color": "#f87171",
                     "includeBeyondOuter": true
                   }
-                ]
+                ],
+                "showCharacterRing": true
               },
               {
                 "id": "gun_stick",
@@ -7555,7 +7562,8 @@
                     "color": "#f97316",
                     "includeBeyondOuter": true
                   }
-                ]
+                ],
+                "showCharacterRing": true
               },
               {
                 "id": "food_stick",
@@ -7593,7 +7601,8 @@
                     "color": "#22c55e",
                     "includeBeyondOuter": true
                   }
-                ]
+                ],
+                "showCharacterRing": true
               },
               {
                 "id": "grab_stick",
@@ -7631,7 +7640,8 @@
                     "color": "#10b981",
                     "includeBeyondOuter": true
                   }
-                ]
+                ],
+                "showCharacterRing": true
               },
               {
                 "id": "throw_style_btn",
@@ -10635,7 +10645,8 @@
                   "color": "#f59e0b",
                   "includeBeyondOuter": true
                 }
-              ]
+              ],
+              "showCharacterRing": true
             },
             {
               "id": "laser_stick",
@@ -10677,7 +10688,8 @@
                   "color": "#f87171",
                   "includeBeyondOuter": true
                 }
-              ]
+              ],
+              "showCharacterRing": true
             },
             {
               "id": "gun_stick",
@@ -10719,7 +10731,8 @@
                   "color": "#f97316",
                   "includeBeyondOuter": true
                 }
-              ]
+              ],
+              "showCharacterRing": true
             },
             {
               "id": "food_stick",
@@ -10757,7 +10770,8 @@
                   "color": "#22c55e",
                   "includeBeyondOuter": true
                 }
-              ]
+              ],
+              "showCharacterRing": true
             },
             {
               "id": "grab_stick",
@@ -10795,7 +10809,8 @@
                   "color": "#10b981",
                   "includeBeyondOuter": true
                 }
-              ]
+              ],
+              "showCharacterRing": true
             },
             {
               "id": "throw_style_btn",

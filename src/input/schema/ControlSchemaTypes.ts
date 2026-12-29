@@ -1269,6 +1269,8 @@ export interface TouchWidgetConfig {
   positionLockTrigger?: TouchPositionLockTrigger; // "none" | "tap" (quick tap toggles lock) | "centerHold" (hold in center until pie fills to lock, then tap to unlock/commit)
   centerHoldLockMs?: number; // Hold duration in center (ms) required to lock when positionLockTrigger === "centerHold" (default 420)
   positionLockGroup?: string; // Mutual-exclusion group name (e.g. "aim"): locking this joystick automatically unlocks any other joystick in the same group
+  showCharacterRing?: boolean; // Draw a world-space ring around the character and a cursor dot mirroring this stick's position inside its base once direction is applied
+  characterRingRadius?: number; // Optional world-space radius in tiles (0 or omitted = auto: pickup reach for grab/food sticks, 2.2 otherwise)
   rings?: TouchDeflectionRing[];
   // Trackpad options
   sensitivity?: number; // Default 1.0

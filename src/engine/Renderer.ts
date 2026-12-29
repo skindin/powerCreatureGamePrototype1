@@ -13,6 +13,7 @@ import { BulletManager } from "./bullet/BulletManager.js";
 import { RollMovementCapability } from "../character/capabilities/RollMovementCapability.js";
 import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
 import { ThrowCapability } from "../character/capabilities/ThrowCapability.js";
+import type { TouchCharacterRingIndicator } from "../input/touch/TouchControlsRuntime.js";
 import type { CanvasViewport } from "../ui/InputManager.js";
 
 export type VerticalVisualMode = "bigger" | "hover" | "both";
@@ -1371,6 +1372,15 @@ export class Renderer {
           !(char as any).isAwaitingCharacterSelect
         ) {
           this.drawRollTrajectory(char, ppu, arena, visibleCharacters, objects);
+        }
+        if (
+          !isRemoteForThisView(char) &&
+          !char.isDying &&
+          !(char as any).isAwaitingCharacterSelect &&
+          Array.isArray((char as any)._touchCharacterRings) &&
+          (char as any)._touchCharacterRings.length > 0
+        ) {
+          this.drawTouchCharacterRings(char, ppu);
         }
       }
 
@@ -3167,6 +3177,167 @@ export class Renderer {
       ctx.fill();
     }
 
+    ctx.restore();
+  }
+
+  private drawTouchCharacterRings(char: Character, ppu: number): void {
+    const indicators = (char as any)._touchCharacterRings as TouchCharacterRingIndicator[] | undefined;
+    if (!indicators || indicators.length === 0) return;
+
+    const ctx = this.ctx;
+    const hoverScale =
+      this.viewSettings.verticalVisuals === "hover" || this.viewSettings.verticalVisuals === "both"
+        ? this.viewSettings.visualAltitudeScale
+        : 0;
+    const cx = char.position.x * ppu;
+    const cy = (char.position.y - (char.position.z ?? 0) * hoverScale) * ppu;
+
+    ctx.save();
+    for (const ind of indicators) {
+      const R = Math.max(12, ind.radiusWorld * ppu);
+      const baseAccent = ind.inCancelZone ? "#ef4444" : (ind.color || "#38bdf8");
+      const activeEdgeRing = ind.rings.find((r) => r.edgeOnly && r.active);
+      const edgeAccent = ind.inCancelZone ? "#ef4444" : (activeEdgeRing?.color || baseAccent);
+
+      // Subtle translucent disc fill
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.fillStyle = ind.inCancelZone ? "rgba(239, 68, 68, 0.14)" : "rgba(15, 23, 42, 0.14)";
+      ctx.fill();
+
+      // Inner configured rings
+      for (const ring of ind.rings) {
+        if (ring.edgeOnly) {
+          if (!ring.active) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(cx, cy, R * 0.94, 0, Math.PI * 2);
+            ctx.strokeStyle = ring.color || baseAccent;
+            ctx.globalAlpha = 0.28;
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([4, 4]);
+            ctx.stroke();
+            ctx.restore();
+          }
+          continue;
+        }
+        const rIn = Math.max(0, Math.min(1, ring.inner)) * R;
+        const rOut = Math.max(rIn, Math.min(1, ring.outer)) * R;
+        if (ring.active && rOut > rIn + 1) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(cx, cy, rOut, 0, Math.PI * 2);
+          if (rIn > 0.5) {
+            ctx.arc(cx, cy, rIn, 0, Math.PI * 2, true);
+          }
+          ctx.fillStyle = ind.inCancelZone ? "#ef4444" : (ring.color || baseAccent);
+          ctx.globalAlpha = 0.1;
+          ctx.fill("evenodd");
+          ctx.restore();
+        }
+        if (ring.inner > 0.05 && ring.inner < 0.97) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(cx, cy, rIn, 0, Math.PI * 2);
+          ctx.strokeStyle = ring.color || baseAccent;
+          ctx.globalAlpha = 0.35;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 3]);
+          ctx.stroke();
+          ctx.restore();
+        }
+        if (ring.outer > 0.05 && ring.outer < 0.97) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(cx, cy, rOut, 0, Math.PI * 2);
+          ctx.strokeStyle = ring.color || baseAccent;
+          ctx.globalAlpha = 0.38;
+          ctx.lineWidth = 1.25;
+          ctx.setLineDash([3, 3]);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Center deadzone / cancel circle
+      if ((ind.enableDragCancel && ind.centerDeadzone > 0.04) || ind.centerDeadzone > 0.08) {
+        const dzR = ind.centerDeadzone * R;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, dzR, 0, Math.PI * 2);
+        if (ind.inCancelZone) {
+          ctx.fillStyle = "rgba(239, 68, 68, 0.28)";
+          ctx.fill();
+          ctx.strokeStyle = "#ef4444";
+          ctx.globalAlpha = 0.95;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = ind.enableDragCancel ? "rgba(239, 68, 68, 0.55)" : "rgba(148, 163, 184, 0.45)";
+          ctx.lineWidth = 1.25;
+          ctx.setLineDash([3, 3]);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Dark outer contrast halo for readability over bright & dark tiles
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.55)";
+      ctx.lineWidth = ind.isEdgeActive ? 5 : 3.5;
+      ctx.stroke();
+
+      // Main outer boundary ring
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.strokeStyle = ind.isEdgeActive ? edgeAccent : baseAccent;
+      ctx.lineWidth = ind.isEdgeActive ? (activeEdgeRing ? 3.5 : 3) : 2;
+      ctx.globalAlpha = ind.isEdgeActive ? 0.98 : 0.78;
+      if (ind.isEdgeActive) {
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = edgeAccent;
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      // Guide line & live stick cursor dot
+      const dotX = cx + ind.rawX * R;
+      const dotY = cy + ind.rawY * R;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(dotX, dotY);
+      ctx.strokeStyle = ind.isEdgeActive ? edgeAccent : baseAccent;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 3]);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      // Outer dark halo
+      ctx.beginPath();
+      ctx.arc(dotX, dotY, 7.5, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+      ctx.fill();
+
+      // Crisp cursor dot
+      ctx.beginPath();
+      ctx.arc(dotX, dotY, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = ind.inCancelZone ? "#ef4444" : (ind.isEdgeActive ? "#ffffff" : baseAccent);
+      ctx.strokeStyle = ind.isEdgeActive ? edgeAccent : "#ffffff";
+      ctx.lineWidth = 2;
+      if (ind.isEdgeActive) {
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = edgeAccent;
+      }
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.restore();
   }
 }

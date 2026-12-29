@@ -14,6 +14,7 @@ import {
   getWidgetIcon,
   normalizeTouchWidgetType,
 } from "../../../input/touch/TouchSignalCatalog.js";
+import { isTouchCharacterRingEnabled } from "../../../input/touch/TouchControlsRuntime.js";
 
 function esc(str: string): string {
   return String(str ?? "")
@@ -387,6 +388,7 @@ export class TouchControlsBuilderUi {
       return "";
     };
     const selectedLockTrigger = getDisplayLockTrigger(widget);
+    const charRingEnabled = isTouchCharacterRingEnabled(widget);
     const existingLockGroups = Array.from(
       new Set(
         widgets
@@ -501,6 +503,16 @@ export class TouchControlsBuilderUi {
               <input id="touch-w-drag-cancel" type="checkbox" ${widget.enableDragCancel !== false ? "checked" : ""} />
               <span>Drag-Back-to-Center Cancel</span>
             </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Draw a ring around your character and a cursor mirroring this stick's position inside its base once you drag in a direction">
+              <input id="touch-w-char-ring" type="checkbox" ${charRingEnabled ? "checked" : ""} />
+              <span>Character Ring</span>
+            </label>
+            ${charRingEnabled ? `
+              <label style="display:inline-flex;align-items:center;gap:4px;" title="World radius in tiles (leave blank or 0 for Auto: grab reach for grab/food sticks, 2.2 otherwise)">
+                <span style="color:#94a3b8;">Ring Radius:</span>
+                <input id="touch-w-char-ring-radius" type="number" step="0.2" min="0" max="8" placeholder="Auto" class="dev-input" value="${widget.characterRingRadius && widget.characterRingRadius > 0 ? widget.characterRingRadius.toFixed(1) : ""}" style="width:54px;font-size:0.66rem;padding:1px 4px;" />
+              </label>
+            ` : ""}
             <label style="display:inline-flex;align-items:center;gap:4px;" title="How this joystick enters Position Lock (keeps state active when released, and re-touching offsets base from finger).">
               <span style="color:#94a3b8;font-weight:700;">Position Lock:</span>
               <select id="touch-w-pos-lock-mode" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
@@ -1052,6 +1064,23 @@ export class TouchControlsBuilderUi {
     const cancelChk = root.querySelector("#touch-w-drag-cancel") as HTMLInputElement | null;
     cancelChk?.addEventListener("change", () => {
       selected.enableDragCancel = cancelChk.checked;
+      cb.onMutated(false);
+    });
+
+    const charRingChk = root.querySelector("#touch-w-char-ring") as HTMLInputElement | null;
+    charRingChk?.addEventListener("change", () => {
+      selected.showCharacterRing = Boolean(charRingChk.checked);
+      cb.onMutated(true);
+    });
+
+    const charRingRadiusInput = root.querySelector("#touch-w-char-ring-radius") as HTMLInputElement | null;
+    charRingRadiusInput?.addEventListener("change", () => {
+      const v = Number(charRingRadiusInput.value);
+      if (Number.isFinite(v) && v > 0) {
+        selected.characterRingRadius = Math.max(0.4, Math.min(12, Math.round(v * 10) / 10));
+      } else {
+        delete selected.characterRingRadius;
+      }
       cb.onMutated(false);
     });
 

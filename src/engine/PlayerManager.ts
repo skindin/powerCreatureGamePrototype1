@@ -1707,6 +1707,28 @@ export class PlayerManager {
         const touchWidgets = tSchema.touch?.widgets || [];
         const touchBlocks = tSchema.touch?.blocks || [];
         const touchStates = this.touchControlsRuntime.stepFrame(performance.now(), touchWidgets);
+        const touchItemBlkForRings = touchBlocks.find((blk) => blk && blk.enabled && blk.type === "itemInteraction") as any;
+        const getWidForRings = (code?: string | null) =>
+          code && code.startsWith("Touch:") ? (code.split(":")[1] || null) : null;
+        const grabRingWid = getWidForRings(touchItemBlkForRings?.touchGrabAimVectorCode) || getWidForRings(touchItemBlkForRings?.swap?.code);
+        const consumeRingWid = getWidForRings(touchItemBlkForRings?.touchConsumeAimVectorCode) || getWidForRings(touchItemBlkForRings?.consume?.code);
+        const rawCharRings = this.touchControlsRuntime.getActiveCharacterRings(touchWidgets);
+        if (rawCharRings.length > 0) {
+          const defaultReach = tChar.pickupModule?.getPickupReach ? tChar.pickupModule.getPickupReach(tChar.properties) : 3.2;
+          for (const ind of rawCharRings) {
+            if (ind.radiusWorld <= 0) {
+              const isReachStick =
+                ind.widgetId === "grab_stick" ||
+                ind.widgetId === "food_stick" ||
+                ind.widgetId === grabRingWid ||
+                ind.widgetId === consumeRingWid;
+              ind.radiusWorld = isReachStick ? defaultReach : 2.2;
+            }
+          }
+          (tChar as any)._touchCharacterRings = rawCharRings;
+        } else {
+          (tChar as any)._touchCharacterRings = null;
+        }
         const isHolding = tChar.heldObject !== null || Boolean(tChar.grappledTarget) || Boolean(tChar.telekineticTarget);
         const isHoldingConsumable = Boolean(tChar.canConsumeHeldObject ? tChar.canConsumeHeldObject() : false);
 
@@ -1778,7 +1800,11 @@ export class PlayerManager {
         packet.playerId = "touch";
         packet.playerName = tChar.name;
         map.set("touch", packet);
+      } else {
+        (tChar as any)._touchCharacterRings = null;
       }
+    } else if (tEntry) {
+      (tEntry.character as any)._touchCharacterRings = null;
     }
 
     // 2. Gamepads (Fully Schema-Driven via gpSchema)

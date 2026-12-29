@@ -307,6 +307,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         positionLockTrigger: "centerHold",
         centerHoldLockMs: 420,
         positionLockGroup: "aim",
+        showCharacterRing: true,
         rings: [
           {
             id: "ring_cancel",
@@ -348,6 +349,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         tapTogglesPositionLock: true,
         positionLockTrigger: "tap",
         positionLockGroup: "aim",
+        showCharacterRing: true,
         rings: [
           {
             id: "ring_laser_fire",
@@ -390,6 +392,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         tapTogglesPositionLock: true,
         positionLockTrigger: "tap",
         positionLockGroup: "aim",
+        showCharacterRing: true,
         rings: [
           {
             id: "ring_gun_fire",
@@ -429,6 +432,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         tapMaxMs: 220,
         holdMinMs: 220,
         enableDragCancel: true,
+        showCharacterRing: true,
         rings: [
           {
             id: "ring_food_deadzone",
@@ -467,6 +471,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         tapMaxMs: 220,
         holdMinMs: 180,
         enableDragCancel: true,
+        showCharacterRing: true,
         rings: [
           {
             id: "ring_grab_deadzone",

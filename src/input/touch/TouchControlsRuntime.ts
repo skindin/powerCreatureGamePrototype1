@@ -103,6 +103,41 @@ export function isWidgetVisibleForCharacter(
   }
 }
 
+export interface TouchCharacterRingIndicator {
+  widgetId: string;
+  color: string;
+  radiusWorld: number; // 0 means auto-resolve in PlayerManager
+  rawX: number; // -1..1 exact normalized stick offset inside base
+  rawY: number;
+  rawMag: number;
+  centerDeadzone: number;
+  enableDragCancel: boolean;
+  inCancelZone: boolean;
+  isEdgeActive: boolean;
+  rings: Array<{
+    id: string;
+    inner: number;
+    outer: number;
+    color: string;
+    edgeOnly: boolean;
+    active: boolean;
+  }>;
+}
+
+const LEGACY_RIGHT_SIDE_CHARACTER_RING_IDS = new Set([
+  "throw_stick",
+  "laser_stick",
+  "gun_stick",
+  "food_stick",
+  "grab_stick",
+]);
+
+export function isTouchCharacterRingEnabled(widget?: TouchWidgetConfig | null): boolean {
+  if (!widget || normalizeTouchWidgetType(widget.type) !== "joystick") return false;
+  if (typeof widget.showCharacterRing === "boolean") return widget.showCharacterRing;
+  return LEGACY_RIGHT_SIDE_CHARACTER_RING_IDS.has(widget.id);
+}
+
 export class TouchControlsRuntime {
   private states: Map<string, LiveTouchWidgetState> = new Map();
   private pointerToWidgetId: Map<number, string> = new Map();
@@ -1088,5 +1123,54 @@ export class TouchControlsRuntime {
         Boolean(statesMap.get(widgetId)?.touching || statesMap.get(widgetId)?.lockedActive),
       getActiveCodes: () => new Set(activeSnapshot),
     };
+  }
+
+  public isCharacterRingEnabled(widget?: TouchWidgetConfig | null): boolean {
+    return isTouchCharacterRingEnabled(widget);
+  }
+
+  public getActiveCharacterRings(widgets: TouchWidgetConfig[]): TouchCharacterRingIndicator[] {
+    const out: TouchCharacterRingIndicator[] = [];
+    for (const w of widgets) {
+      if (!w || !w.id || !this.isCharacterRingEnabled(w)) continue;
+      const st = this.states.get(w.id);
+      // Show only while actively touching AND once direction has been applied (past deadzone)
+      if (!st || !st.touching || !st.hasDraggedOut) continue;
+
+      const mappedRings = (w.rings || [])
+        .filter((r) => Boolean(r && r.id))
+        .map((r) => {
+          const { inner, outer, edgeOnly } = getNormalizedRingBounds(r);
+          return {
+            id: r.id,
+            inner,
+            outer,
+            color: r.color || w.color || "#38bdf8",
+            edgeOnly: Boolean(edgeOnly),
+            active: st.activeRingIds.has(r.id),
+          };
+        });
+
+      const isEdgeActive = mappedRings.some((r) => r.edgeOnly && r.active) || st.rawMag >= 0.985;
+      const radiusWorld =
+        typeof w.characterRingRadius === "number" && w.characterRingRadius > 0
+          ? w.characterRingRadius
+          : 0;
+
+      out.push({
+        widgetId: w.id,
+        color: w.color || "#38bdf8",
+        radiusWorld,
+        rawX: st.rawVector.x,
+        rawY: st.rawVector.y,
+        rawMag: st.rawMag,
+        centerDeadzone: Math.max(0, Math.min(0.92, w.centerDeadzone ?? 0.28)),
+        enableDragCancel: w.enableDragCancel !== false,
+        inCancelZone: Boolean(st.inCancelZone),
+        isEdgeActive,
+        rings: mappedRings,
+      });
+    }
+    return out;
   }
 }
