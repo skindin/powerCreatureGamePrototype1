@@ -236,6 +236,19 @@ export class TouchControlsOverlay {
       ].join(";");
       base.appendChild(deadzoneEl);
 
+      const lockPieRing = document.createElement("div");
+      lockPieRing.style.cssText = [
+        "position: absolute",
+        "inset: -7px",
+        "border-radius: 999px",
+        "pointer-events: none",
+        "display: none",
+        "box-sizing: border-box",
+        "-webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4.5px))",
+        "mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4.5px))",
+      ].join(";");
+      base.appendChild(lockPieRing);
+
       const handle = document.createElement("div");
       handle.style.cssText = [
         "position: fixed",
@@ -253,19 +266,6 @@ export class TouchControlsOverlay {
       const handleIcon = document.createElement("span");
       handleIcon.style.cssText = "line-height:1;pointer-events:none;user-select:none;";
       handle.appendChild(handleIcon);
-
-      const lockPieRing = document.createElement("div");
-      lockPieRing.style.cssText = [
-        "position: absolute",
-        "inset: -6px",
-        "border-radius: 999px",
-        "pointer-events: none",
-        "display: none",
-        "box-sizing: border-box",
-        "-webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3.5px))",
-        "mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3.5px))",
-      ].join(";");
-      handle.appendChild(lockPieRing);
 
       const lockBadge = document.createElement("span");
       lockBadge.textContent = "🔒";
