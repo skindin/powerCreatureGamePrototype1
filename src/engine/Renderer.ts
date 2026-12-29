@@ -1380,7 +1380,7 @@ export class Renderer {
           Array.isArray((char as any)._touchCharacterRings) &&
           (char as any)._touchCharacterRings.length > 0
         ) {
-          this.drawTouchCharacterRings(char, ppu);
+          this.drawTouchCharacterRings(char);
         }
       }
 
@@ -3180,7 +3180,7 @@ export class Renderer {
     ctx.restore();
   }
 
-  private drawTouchCharacterRings(char: Character, ppu: number): void {
+  private drawTouchCharacterRings(char: Character): void {
     const indicators = (char as any)._touchCharacterRings as TouchCharacterRingIndicator[] | undefined;
     if (!indicators || indicators.length === 0) return;
 
@@ -3191,8 +3191,9 @@ export class Renderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const cx = ctx.canvas.width * 0.5;
     const cy = ctx.canvas.height * 0.5;
+    const minDim = Math.min(ctx.canvas.width, ctx.canvas.height);
     for (const ind of indicators) {
-      const R = Math.max(12, ind.radiusWorld * ppu);
+      const R = Math.max(24, ind.screenRadiusFraction * minDim);
       const baseAccent = ind.inCancelZone ? "#ef4444" : (ind.color || "#38bdf8");
       const activeEdgeRing = ind.rings.find((r) => r.edgeOnly && r.active);
       const edgeAccent = ind.inCancelZone ? "#ef4444" : (activeEdgeRing?.color || baseAccent);

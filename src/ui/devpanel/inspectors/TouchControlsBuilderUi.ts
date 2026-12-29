@@ -14,7 +14,10 @@ import {
   getWidgetIcon,
   normalizeTouchWidgetType,
 } from "../../../input/touch/TouchSignalCatalog.js";
-import { isTouchCharacterRingEnabled } from "../../../input/touch/TouchControlsRuntime.js";
+import {
+  DEFAULT_TOUCH_CENTER_RING_SCALE,
+  isTouchCharacterRingEnabled,
+} from "../../../input/touch/TouchControlsRuntime.js";
 
 function esc(str: string): string {
   return String(str ?? "")
@@ -277,6 +280,11 @@ export class TouchControlsBuilderUi {
               <option value="20/9" ${ratioKey === "20/9" ? "selected" : ""}>20:9 Wide</option>
               <option value="16/9" ${ratioKey === "16/9" ? "selected" : ""}>16:9 Tablet</option>
             </select>
+            <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.64rem;color:#cbd5e1;" title="Uniform radius of center-screen stick mirror rings (% of screen height, same size for all sticks)">
+              <span style="color:#94a3b8;font-weight:700;">Center Ring:</span>
+              <input id="input-touch-center-ring-scale" type="number" step="2" min="10" max="48" class="dev-input" value="${Math.round((touch.centerRingScale ?? DEFAULT_TOUCH_CENTER_RING_SCALE) * 100)}" style="width:46px;font-size:0.66rem;padding:1px 4px;background:#0f172a;color:#e2e8f0;border:1px solid rgba(148,163,184,0.3);border-radius:4px;" />
+              <span style="color:#64748b;">%</span>
+            </label>
             <span style="font-size: 0.62rem; color: #64748b;">Drag to move · Corner ⤡ to scale</span>
           </div>
           <div style="display: flex; gap: 5px; flex-wrap: wrap; align-items: center;">
@@ -503,16 +511,10 @@ export class TouchControlsBuilderUi {
               <input id="touch-w-drag-cancel" type="checkbox" ${widget.enableDragCancel !== false ? "checked" : ""} />
               <span>Drag-Back-to-Center Cancel</span>
             </label>
-            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Draw a ring around your character and a cursor mirroring this stick's position inside its base once you drag in a direction">
+            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Draw a hollow ring at the center of the screen and a cursor mirroring this stick's position inside its base once you drag in a direction">
               <input id="touch-w-char-ring" type="checkbox" ${charRingEnabled ? "checked" : ""} />
-              <span>Character Ring</span>
+              <span>Center Ring</span>
             </label>
-            ${charRingEnabled ? `
-              <label style="display:inline-flex;align-items:center;gap:4px;" title="World radius in tiles (leave blank or 0 for Auto: grab reach for grab/food sticks, 2.2 otherwise)">
-                <span style="color:#94a3b8;">Ring Radius:</span>
-                <input id="touch-w-char-ring-radius" type="number" step="0.2" min="0" max="8" placeholder="Auto" class="dev-input" value="${widget.characterRingRadius && widget.characterRingRadius > 0 ? widget.characterRingRadius.toFixed(1) : ""}" style="width:54px;font-size:0.66rem;padding:1px 4px;" />
-              </label>
-            ` : ""}
             <label style="display:inline-flex;align-items:center;gap:4px;" title="How this joystick enters Position Lock (keeps state active when released, and re-touching offsets base from finger).">
               <span style="color:#94a3b8;font-weight:700;">Position Lock:</span>
               <select id="touch-w-pos-lock-mode" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
@@ -735,6 +737,20 @@ export class TouchControlsBuilderUi {
       if (!schema) return;
       schema.touch.mockAspectRatio = aspectSelect.value as "19.5/9" | "20/9" | "16/9";
       cb.onMutated(true);
+    });
+
+    // Uniform center-screen mirror ring scale (% of screen min dimension)
+    const centerRingScaleInput = root.querySelector("#input-touch-center-ring-scale") as HTMLInputElement | null;
+    centerRingScaleInput?.addEventListener("change", () => {
+      const schema = cb.getSchema();
+      if (!schema) return;
+      const v = Number(centerRingScaleInput.value);
+      if (Number.isFinite(v)) {
+        const clampedPct = Math.max(10, Math.min(48, Math.round(v)));
+        centerRingScaleInput.value = String(clampedPct);
+        schema.touch.centerRingScale = clampedPct / 100;
+        cb.onMutated(false);
+      }
     });
 
     // Add UI element buttons
@@ -1071,17 +1087,6 @@ export class TouchControlsBuilderUi {
     charRingChk?.addEventListener("change", () => {
       selected.showCharacterRing = Boolean(charRingChk.checked);
       cb.onMutated(true);
-    });
-
-    const charRingRadiusInput = root.querySelector("#touch-w-char-ring-radius") as HTMLInputElement | null;
-    charRingRadiusInput?.addEventListener("change", () => {
-      const v = Number(charRingRadiusInput.value);
-      if (Number.isFinite(v) && v > 0) {
-        selected.characterRingRadius = Math.max(0.4, Math.min(12, Math.round(v * 10) / 10));
-      } else {
-        delete selected.characterRingRadius;
-      }
-      cb.onMutated(false);
     });
 
     const posLockModeSel = root.querySelector("#touch-w-pos-lock-mode") as HTMLSelectElement | null;

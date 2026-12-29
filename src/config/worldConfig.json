@@ -3723,7 +3723,8 @@
             "touchAimVectorCode": null
           }
         ],
-        "mockAspectRatio": "19.5/9"
+        "mockAspectRatio": "19.5/9",
+        "centerRingScale": 0.34
       },
       "stages": [
         "none",
@@ -7836,7 +7837,8 @@
                 "touchAimVectorCode": null
               }
             ],
-            "mockAspectRatio": "19.5/9"
+            "mockAspectRatio": "19.5/9",
+            "centerRingScale": 0.34
           },
           "stages": [
             "none",
@@ -11004,7 +11006,8 @@
               "touchAimVectorCode": null
             }
           ],
-          "mockAspectRatio": "19.5/9"
+          "mockAspectRatio": "19.5/9",
+          "centerRingScale": 0.34
         },
         "stages": [
           "none",
@@ -13632,7 +13635,8 @@
               }
             ],
             "rules": [],
-            "tags": []
+            "tags": [],
+            "centerRingScale": 0.34
           },
           "stages": [
             "none",
@@ -16423,7 +16427,8 @@
             }
           ],
           "rules": [],
-          "tags": []
+          "tags": [],
+          "centerRingScale": 0.34
         },
         "stages": [
           "none",
@@ -18773,7 +18778,8 @@
               }
             ],
             "rules": [],
-            "tags": []
+            "tags": [],
+            "centerRingScale": 0.34
           },
           "stages": [
             "none",
@@ -21318,7 +21324,8 @@
             }
           ],
           "rules": [],
-          "tags": []
+          "tags": [],
+          "centerRingScale": 0.34
         },
         "stages": [
           "none",
@@ -22290,7 +22297,8 @@
                 "tapAction": "jump"
               }
             ],
-            "rules": []
+            "rules": [],
+            "centerRingScale": 0.34
           }
         },
         "hasWalking": true,
@@ -23051,7 +23059,8 @@
               "tapAction": "jump"
             }
           ],
-          "rules": []
+          "rules": [],
+          "centerRingScale": 0.34
         }
       }
     },
@@ -24139,7 +24148,8 @@
                 "tapAction": "jump"
               }
             ],
-            "rules": []
+            "rules": [],
+            "centerRingScale": 0.34
           }
         },
         "hasWalking": true,
@@ -25272,7 +25282,8 @@
               "tapAction": "jump"
             }
           ],
-          "rules": []
+          "rules": [],
+          "centerRingScale": 0.34
         }
       }
     },
@@ -27525,7 +27536,8 @@
               }
             ],
             "rules": [],
-            "tags": []
+            "tags": [],
+            "centerRingScale": 0.34
           },
           "stages": [
             "none",
@@ -30424,7 +30436,8 @@
             }
           ],
           "rules": [],
-          "tags": []
+          "tags": [],
+          "centerRingScale": 0.34
         },
         "stages": [
           "none",
@@ -32767,7 +32780,8 @@
               }
             ],
             "rules": [],
-            "tags": []
+            "tags": [],
+            "centerRingScale": 0.34
           },
           "stages": [
             "none",
@@ -35289,7 +35303,8 @@
             }
           ],
           "rules": [],
-          "tags": []
+          "tags": [],
+          "centerRingScale": 0.34
         },
         "stages": [
           "none",

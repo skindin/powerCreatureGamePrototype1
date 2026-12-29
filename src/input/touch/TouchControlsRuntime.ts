@@ -105,10 +105,12 @@ export function isWidgetVisibleForCharacter(
   }
 }
 
+export const DEFAULT_TOUCH_CENTER_RING_SCALE = 0.34;
+
 export interface TouchCharacterRingIndicator {
   widgetId: string;
   color: string;
-  radiusWorld: number; // 0 means auto-resolve in PlayerManager
+  screenRadiusFraction: number; // Uniform screen-space radius as fraction of canvas min dimension
   rawX: number; // -1..1 exact normalized stick offset inside base
   rawY: number;
   rawMag: number;
@@ -1280,8 +1282,15 @@ export class TouchControlsRuntime {
     return isTouchCharacterRingEnabled(widget);
   }
 
-  public getActiveCharacterRings(widgets: TouchWidgetConfig[]): TouchCharacterRingIndicator[] {
+  public getActiveCharacterRings(
+    widgets: TouchWidgetConfig[],
+    centerRingScale?: number
+  ): TouchCharacterRingIndicator[] {
     const out: TouchCharacterRingIndicator[] = [];
+    const screenRadiusFraction =
+      typeof centerRingScale === "number" && Number.isFinite(centerRingScale) && centerRingScale > 0
+        ? Math.max(0.08, Math.min(0.49, centerRingScale))
+        : DEFAULT_TOUCH_CENTER_RING_SCALE;
     for (const w of widgets) {
       if (!w || !w.id || !this.isCharacterRingEnabled(w)) continue;
       const st = this.states.get(w.id);
@@ -1303,15 +1312,11 @@ export class TouchControlsRuntime {
         });
 
       const isEdgeActive = mappedRings.some((r) => r.edgeOnly && r.active) || st.rawMag >= 0.985;
-      const radiusWorld =
-        typeof w.characterRingRadius === "number" && w.characterRingRadius > 0
-          ? w.characterRingRadius
-          : 0;
 
       out.push({
         widgetId: w.id,
         color: w.color || "#38bdf8",
-        radiusWorld,
+        screenRadiusFraction,
         rawX: st.rawVector.x,
         rawY: st.rawVector.y,
         rawMag: st.rawMag,

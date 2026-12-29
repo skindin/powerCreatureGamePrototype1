@@ -250,6 +250,7 @@ export function formatTouchSignalLabel(
 export function createDefaultLaserGoatTouchConfig(): TouchConfig {
   return {
     mockAspectRatio: "19.5/9",
+    centerRingScale: 0.34,
     tags: [],
     rules: [],
     widgets: [

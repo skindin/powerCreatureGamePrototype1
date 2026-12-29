@@ -1293,6 +1293,7 @@ export interface TouchConfig {
   blocks?: ControlBlock[];
   widgets: TouchWidgetConfig[];
   mockAspectRatio?: "19.5/9" | "20/9" | "16/9";
+  centerRingScale?: number; // Uniform radius of center-screen stick mirror rings as fraction of screen min dimension (default 0.34)
   rules: ControlRule[];
 }
 
