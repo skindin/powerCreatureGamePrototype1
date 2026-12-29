@@ -301,6 +301,9 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         tapMaxMs: 220,
         holdMinMs: 220,
         enableDragCancel: true,
+        positionLockTrigger: "centerHold",
+        centerHoldLockMs: 420,
+        positionLockGroup: "aim",
         rings: [
           {
             id: "ring_cancel",
@@ -340,6 +343,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         holdMinMs: 220,
         enableDragCancel: false,
         tapTogglesPositionLock: true,
+        positionLockTrigger: "tap",
         positionLockGroup: "aim",
         rings: [
           {
@@ -381,6 +385,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         holdMinMs: 220,
         enableDragCancel: false,
         tapTogglesPositionLock: true,
+        positionLockTrigger: "tap",
         positionLockGroup: "aim",
         rings: [
           {

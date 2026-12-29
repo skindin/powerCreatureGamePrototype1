@@ -1226,6 +1226,8 @@ export type TouchActivationZone =
   | "rightSide"
   | "fullScreen";
 
+export type TouchPositionLockTrigger = "none" | "tap" | "centerHold";
+
 export interface TouchDeflectionRing {
   id: string;
   name?: string;
@@ -1264,6 +1266,8 @@ export interface TouchWidgetConfig {
   holdMinMs?: number; // Min ms held in center for centerHold (default 220)
   enableDragCancel?: boolean; // Drag out then back inside centerDeadzone cancels (default true)
   tapTogglesPositionLock?: boolean; // Quick tap toggles lock mode: releasing keeps virtual stick state active while collapsing visuals, re-touching offsets base from finger to preserve saved offset
+  positionLockTrigger?: TouchPositionLockTrigger; // "none" | "tap" (quick tap toggles lock) | "centerHold" (hold in center until pie fills to lock, then tap to unlock/commit)
+  centerHoldLockMs?: number; // Hold duration in center (ms) required to lock when positionLockTrigger === "centerHold" (default 420)
   positionLockGroup?: string; // Mutual-exclusion group name (e.g. "aim"): locking this joystick automatically unlocks any other joystick in the same group
   rings?: TouchDeflectionRing[];
   // Trackpad options

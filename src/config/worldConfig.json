@@ -3342,6 +3342,9 @@
             "tapMaxMs": 220,
             "holdMinMs": 220,
             "enableDragCancel": true,
+            "positionLockTrigger": "centerHold",
+            "centerHoldLockMs": 420,
+            "positionLockGroup": "aim",
             "rings": [
               {
                 "id": "ring_cancel",
@@ -3381,6 +3384,7 @@
             "holdMinMs": 220,
             "enableDragCancel": false,
             "tapTogglesPositionLock": true,
+            "positionLockTrigger": "tap",
             "positionLockGroup": "aim",
             "rings": [
               {
@@ -3422,6 +3426,7 @@
             "holdMinMs": 220,
             "enableDragCancel": false,
             "tapTogglesPositionLock": true,
+            "positionLockTrigger": "tap",
             "positionLockGroup": "aim",
             "rings": [
               {
@@ -7418,6 +7423,9 @@
                 "tapMaxMs": 220,
                 "holdMinMs": 220,
                 "enableDragCancel": true,
+                "positionLockTrigger": "centerHold",
+                "centerHoldLockMs": 420,
+                "positionLockGroup": "aim",
                 "rings": [
                   {
                     "id": "ring_cancel",
@@ -7457,6 +7465,7 @@
                 "holdMinMs": 220,
                 "enableDragCancel": false,
                 "tapTogglesPositionLock": true,
+                "positionLockTrigger": "tap",
                 "positionLockGroup": "aim",
                 "rings": [
                   {
@@ -7498,6 +7507,7 @@
                 "holdMinMs": 220,
                 "enableDragCancel": false,
                 "tapTogglesPositionLock": true,
+                "positionLockTrigger": "tap",
                 "positionLockGroup": "aim",
                 "rings": [
                   {
@@ -10549,6 +10559,9 @@
               "tapMaxMs": 220,
               "holdMinMs": 220,
               "enableDragCancel": true,
+              "positionLockTrigger": "centerHold",
+              "centerHoldLockMs": 420,
+              "positionLockGroup": "aim",
               "rings": [
                 {
                   "id": "ring_cancel",
@@ -10588,6 +10601,7 @@
               "holdMinMs": 220,
               "enableDragCancel": false,
               "tapTogglesPositionLock": true,
+              "positionLockTrigger": "tap",
               "positionLockGroup": "aim",
               "rings": [
                 {
@@ -10629,6 +10643,7 @@
               "holdMinMs": 220,
               "enableDragCancel": false,
               "tapTogglesPositionLock": true,
+              "positionLockTrigger": "tap",
               "positionLockGroup": "aim",
               "rings": [
                 {

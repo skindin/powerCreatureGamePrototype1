@@ -374,11 +374,19 @@ export class TouchControlsBuilderUi {
 
     const kind = normalizeTouchWidgetType(widget.type);
     const rings = widget.rings || [];
+    const getDisplayLockTrigger = (w: TouchWidgetConfig): "none" | "tap" | "centerHold" => {
+      if (w.positionLockTrigger) return w.positionLockTrigger;
+      if (w.tapTogglesPositionLock) return "tap";
+      if (w.id === "throw_stick") return "centerHold";
+      return "none";
+    };
     const getDisplayLockGroup = (w: TouchWidgetConfig): string => {
       if (w.positionLockGroup !== undefined) return w.positionLockGroup.trim();
-      if (w.tapTogglesPositionLock && (w.id === "laser_stick" || w.id === "gun_stick")) return "aim";
+      const lt = getDisplayLockTrigger(w);
+      if (lt !== "none" && (w.id === "laser_stick" || w.id === "gun_stick" || w.id === "throw_stick")) return "aim";
       return "";
     };
+    const selectedLockTrigger = getDisplayLockTrigger(widget);
     const existingLockGroups = Array.from(
       new Set(
         widgets
@@ -493,11 +501,21 @@ export class TouchControlsBuilderUi {
               <input id="touch-w-drag-cancel" type="checkbox" ${widget.enableDragCancel !== false ? "checked" : ""} />
               <span>Drag-Back-to-Center Cancel</span>
             </label>
-            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Quick tap toggles Position Lock: releasing keeps stick state active while collapsing visuals, and re-touching offsets base from finger to preserve saved offset">
-              <input id="touch-w-tap-pos-lock" type="checkbox" ${widget.tapTogglesPositionLock ? "checked" : ""} />
-              <span>Tap Toggles Position Lock</span>
+            <label style="display:inline-flex;align-items:center;gap:4px;" title="How this joystick enters Position Lock (keeps state active when released, and re-touching offsets base from finger).">
+              <span style="color:#94a3b8;font-weight:700;">Position Lock:</span>
+              <select id="touch-w-pos-lock-mode" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
+                <option value="none" ${selectedLockTrigger === "none" ? "selected" : ""}>Off</option>
+                <option value="tap" ${selectedLockTrigger === "tap" ? "selected" : ""}>Quick Tap</option>
+                <option value="centerHold" ${selectedLockTrigger === "centerHold" ? "selected" : ""}>Hold Center (Pie Bar)</option>
+              </select>
             </label>
-            ${widget.tapTogglesPositionLock ? `
+            ${selectedLockTrigger === "centerHold" ? `
+              <label style="display:inline-flex;align-items:center;gap:4px;" title="Milliseconds to hold in the center deadzone before the pie bar fills and locks this stick">
+                <span style="color:#94a3b8;">Lock Hold (ms):</span>
+                <input id="touch-w-pos-lock-ms" type="number" step="20" min="240" max="1200" class="dev-input" value="${widget.centerHoldLockMs ?? 420}" style="width:54px;font-size:0.66rem;padding:1px 4px;" />
+              </label>
+            ` : ""}
+            ${selectedLockTrigger !== "none" ? `
               <label style="display:inline-flex;align-items:center;gap:4px;" title="Sticks sharing the same Lock Group automatically unlock each other when locked (e.g. 'aim'). Leave blank to lock independently.">
                 <span style="color:#94a3b8;">Lock Group:</span>
                 <input id="touch-w-pos-lock-group" type="text" list="touch-lock-group-suggestions" class="dev-input" value="${esc(getDisplayLockGroup(widget))}" placeholder="e.g. aim" style="width:76px;font-size:0.66rem;padding:1px 5px;" />
@@ -1018,10 +1036,24 @@ export class TouchControlsBuilderUi {
       cb.onMutated(false);
     });
 
-    const posLockChk = root.querySelector("#touch-w-tap-pos-lock") as HTMLInputElement | null;
-    posLockChk?.addEventListener("change", () => {
-      selected.tapTogglesPositionLock = posLockChk.checked;
+    const posLockModeSel = root.querySelector("#touch-w-pos-lock-mode") as HTMLSelectElement | null;
+    posLockModeSel?.addEventListener("change", () => {
+      const mode = posLockModeSel.value as "none" | "tap" | "centerHold";
+      selected.positionLockTrigger = mode;
+      selected.tapTogglesPositionLock = mode === "tap";
+      if (mode === "centerHold" && !selected.centerHoldLockMs) {
+        selected.centerHoldLockMs = 420;
+      }
       cb.onMutated(true);
+    });
+
+    const posLockMsInput = root.querySelector("#touch-w-pos-lock-ms") as HTMLInputElement | null;
+    posLockMsInput?.addEventListener("change", () => {
+      const v = Number(posLockMsInput.value);
+      if (Number.isFinite(v)) {
+        selected.centerHoldLockMs = Math.max(240, Math.min(1200, Math.round(v)));
+      }
+      cb.onMutated(false);
     });
 
     const posLockGroupInput = root.querySelector("#touch-w-pos-lock-group") as HTMLInputElement | null;

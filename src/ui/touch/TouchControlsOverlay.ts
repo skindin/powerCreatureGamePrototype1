@@ -19,6 +19,7 @@ interface WidgetDomNodes {
   deadzoneEl?: HTMLElement;
   handle?: HTMLElement;
   handleIcon?: HTMLElement;
+  lockPieRing?: HTMLElement;
   lockBadge?: HTMLElement;
   lastRingSignature?: string;
 }
@@ -253,6 +254,19 @@ export class TouchControlsOverlay {
       handleIcon.style.cssText = "line-height:1;pointer-events:none;user-select:none;";
       handle.appendChild(handleIcon);
 
+      const lockPieRing = document.createElement("div");
+      lockPieRing.style.cssText = [
+        "position: absolute",
+        "inset: -6px",
+        "border-radius: 999px",
+        "pointer-events: none",
+        "display: none",
+        "box-sizing: border-box",
+        "-webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3.5px))",
+        "mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3.5px))",
+      ].join(";");
+      handle.appendChild(lockPieRing);
+
       const lockBadge = document.createElement("span");
       lockBadge.textContent = "🔒";
       lockBadge.style.cssText = [
@@ -287,6 +301,7 @@ export class TouchControlsOverlay {
       nodes.deadzoneEl = deadzoneEl;
       nodes.handle = handle;
       nodes.handleIcon = handleIcon;
+      nodes.lockPieRing = lockPieRing;
       nodes.lockBadge = lockBadge;
     } else if (kind === "button") {
       root.style.borderRadius = "999px";
@@ -356,8 +371,8 @@ export class TouchControlsOverlay {
       const visibleForChar = isTouching || isWidgetVisibleForCharacter(widget, char, targetInReach);
 
       if (!visibleForChar) {
-        if (st?.lockedActive) {
-          this.runtime.clearWidgetLock(widget.id);
+        if (st?.lockedActive || st?.positionLockEnabled || (st?.lockHoldProgress ?? 0) > 0) {
+          this.runtime.clearWidgetLock(widget.id, true);
         }
         nodes.root.style.display = "none";
         if (nodes.base) nodes.base.style.display = "none";
@@ -492,6 +507,7 @@ export class TouchControlsOverlay {
           );
           const isLockEnabled = Boolean(st?.positionLockEnabled);
           const isLockActive = Boolean(st?.lockedActive);
+          const lockProgress = st?.lockHoldProgress ?? 0;
           const idleAccentColor = isTouchSprintOn ? "#f59e0b" : color;
 
           nodes.handle.style.display = "flex";
@@ -523,6 +539,17 @@ export class TouchControlsOverlay {
               : isLockEnabled || isTouchSprintOn
                 ? "0.84"
                 : "0.72";
+          if (nodes.lockPieRing) {
+            const showPie = (isLockEnabled || lockProgress > 0.01) && !st?.inCancelZone;
+            nodes.lockPieRing.style.display = showPie ? "block" : "none";
+            if (showPie) {
+              const deg = isLockEnabled ? 360 : Math.round(Math.max(0, Math.min(1, lockProgress)) * 360);
+              nodes.lockPieRing.style.background = isLockEnabled
+                ? `conic-gradient(from -90deg, ${idleAccentColor} 0deg 360deg)`
+                : `conic-gradient(from -90deg, ${idleAccentColor} ${deg}deg, rgba(255,255,255,0.16) ${deg}deg 360deg)`;
+              nodes.lockPieRing.style.filter = isLockEnabled ? `drop-shadow(0 0 4px ${idleAccentColor})` : "none";
+            }
+          }
           if (nodes.lockBadge) {
             nodes.lockBadge.style.display = isLockEnabled ? "flex" : "none";
             if (isLockEnabled) {
