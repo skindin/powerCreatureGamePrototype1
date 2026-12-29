@@ -217,6 +217,91 @@ export class TouchControlsRuntime {
     }
   }
 
+  public getActiveLockedWidgetInGroup(
+    group?: string,
+    fallbackWidgetId?: string
+  ): { widget: TouchWidgetConfig; state: LiveTouchWidgetState } | null {
+    const normGroup = (group || "").trim().toLowerCase();
+    const fallbackId = (fallbackWidgetId || "").trim();
+    for (const [id, w] of this.lastWidgetsById.entries()) {
+      if (normalizeTouchWidgetType(w.type) !== "joystick") continue;
+      const matchesGroup = normGroup && this.getEffectiveLockGroup(w) === normGroup;
+      const matchesFallback = fallbackId && id === fallbackId;
+      if (!matchesGroup && !matchesFallback) continue;
+      const st = this.states.get(id);
+      if (st && st.positionLockEnabled) {
+        return { widget: w, state: st };
+      }
+    }
+    return null;
+  }
+
+  private triggerLockToggleButton(buttonWidget: TouchWidgetConfig): void {
+    const normGroup = (buttonWidget.lockTargetGroup || "").trim().toLowerCase();
+    const defaultId = (buttonWidget.lockTargetWidgetId || "").trim();
+    const candidates: Array<{ widget: TouchWidgetConfig; state: LiveTouchWidgetState }> = [];
+    for (const [id, w] of this.lastWidgetsById.entries()) {
+      if (normalizeTouchWidgetType(w.type) !== "joystick") continue;
+      const matchesGroup = normGroup && this.getEffectiveLockGroup(w) === normGroup;
+      const matchesDefault = defaultId && id === defaultId;
+      if (!matchesGroup && !matchesDefault) continue;
+      const st = this.getOrCreateState(w);
+      candidates.push({ widget: w, state: st });
+    }
+    if (candidates.length === 0) return;
+
+    // Priority 1: Currently touched candidate
+    const touched = candidates.find((c) => c.state.touching);
+    if (touched) {
+      const { widget: w, state: st } = touched;
+      st.positionLockEnabled = !st.positionLockEnabled;
+      st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
+      if (st.positionLockEnabled) {
+        if (normGroup) this.unlockOtherWidgetsInGroup(w.id, normGroup);
+      } else {
+        st.lockedActive = false;
+        st.lockedOffsetNormX = 0;
+        st.lockedOffsetNormY = 0;
+        st.lockedHasDraggedOut = false;
+        st.lockedIsCenterHold = false;
+        st.lockedPreFollowMag = 0;
+      }
+      return;
+    }
+
+    // Priority 2: Currently locked candidate
+    const locked = candidates.find((c) => c.state.positionLockEnabled || c.state.lockedActive);
+    if (locked) {
+      const { widget: w, state: st } = locked;
+      if (
+        this.getPositionLockTrigger(w) === "centerHold" &&
+        st.lockedActive &&
+        !st.inCancelZone &&
+        (st.hasDraggedOut || st.isCenterHold)
+      ) {
+        st.lastReleaseVector = { x: st.vector.x, y: st.vector.y };
+        st.lastReleaseRingVectors = new Map();
+        for (const [rId, vec] of st.ringVectors.entries()) {
+          st.lastReleaseRingVectors.set(rId, { x: vec.x, y: vec.y });
+        }
+        this.pendingPulseCodes.add(`Touch:${w.id}:commitRelease`);
+        this.pendingPulseCodes.add(
+          st.hasDraggedOut ? `Touch:${w.id}:dragRelease` : `Touch:${w.id}:centerHoldRelease`
+        );
+      }
+      this.clearWidgetLock(w.id, true);
+      return;
+    }
+
+    // Priority 3: None touched & none locked -> arm default widget (or first candidate)
+    const fallback = (defaultId && candidates.find((c) => c.widget.id === defaultId)) || candidates[0];
+    if (fallback) {
+      fallback.state.positionLockEnabled = true;
+      fallback.state.lockHoldProgress = 1;
+      if (normGroup) this.unlockOtherWidgetsInGroup(fallback.widget.id, normGroup);
+    }
+  }
+
   public clearWidgetLock(widgetId: string, clearEnabled = false): void {
     const st = this.states.get(widgetId);
     if (!st) return;
@@ -377,13 +462,16 @@ export class TouchControlsRuntime {
     st.pendingDeltaPxY = 0;
     st.isDragging = false;
     st.emittedCenterHoldFrame = false;
-    st.isDoubleTapHold = false;
     st.inCancelZone = false;
     st.isHold = false;
     st.activeRingIds.clear();
     st.ringVectors.clear();
 
     this.updateWidgetGeometry(widget, st, localX, localY, w, h, now);
+
+    if (kind === "button" && (widget.lockTargetGroup || widget.lockTargetWidgetId)) {
+      this.triggerLockToggleButton(widget);
+    }
   }
 
   public handleWidgetTouchMove(

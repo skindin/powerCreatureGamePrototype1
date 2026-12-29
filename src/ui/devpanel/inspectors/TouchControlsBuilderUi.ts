@@ -588,6 +588,25 @@ export class TouchControlsBuilderUi {
               <span style="color:#94a3b8;">Hold Min (ms):</span>
               <input id="touch-w-hold-ms" type="number" step="10" min="60" max="1000" class="dev-input" value="${widget.holdMinMs ?? 220}" style="width:52px;font-size:0.66rem;padding:1px 4px;" />
             </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;" title="Optional: tapping this button toggles Position Lock for joysticks in this Lock Group (e.g. 'aim')">
+              <span style="color:#94a3b8;">Lock Group:</span>
+              <input id="touch-w-btn-lock-group" type="text" list="touch-btn-lock-group-suggestions" class="dev-input" value="${esc(widget.lockTargetGroup ?? "")}" placeholder="none" style="width:76px;font-size:0.66rem;padding:1px 5px;" />
+              <datalist id="touch-btn-lock-group-suggestions">
+                ${existingLockGroups.map((g) => `<option value="${esc(g)}"></option>`).join("")}
+              </datalist>
+            </label>
+            ${(widget.lockTargetGroup || "").trim() ? `
+              <label style="display:inline-flex;align-items:center;gap:4px;" title="Default joystick to lock when nothing in this group is currently touched or locked">
+                <span style="color:#94a3b8;">Default Stick:</span>
+                <select id="touch-w-btn-lock-widget" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
+                  <option value="">Auto (First in Group)</option>
+                  ${widgets
+                    .filter((w) => normalizeTouchWidgetType(w.type) === "joystick")
+                    .map((w) => `<option value="${esc(w.id)}" ${widget.lockTargetWidgetId === w.id ? "selected" : ""}>${esc(getWidgetIcon(w))} ${esc(getWidgetDisplayName(w))}</option>`)
+                    .join("")}
+                </select>
+              </label>
+            ` : ""}
           </div>
         `}
       </div>
@@ -1059,6 +1078,22 @@ export class TouchControlsBuilderUi {
     const posLockGroupInput = root.querySelector("#touch-w-pos-lock-group") as HTMLInputElement | null;
     posLockGroupInput?.addEventListener("change", () => {
       selected.positionLockGroup = posLockGroupInput.value.trim();
+      cb.onMutated(false);
+    });
+
+    const btnLockGroupInput = root.querySelector("#touch-w-btn-lock-group") as HTMLInputElement | null;
+    btnLockGroupInput?.addEventListener("change", () => {
+      const trimmed = btnLockGroupInput.value.trim();
+      selected.lockTargetGroup = trimmed || undefined;
+      if (!trimmed) {
+        selected.lockTargetWidgetId = undefined;
+      }
+      cb.onMutated(true);
+    });
+
+    const btnLockWidgetSel = root.querySelector("#touch-w-btn-lock-widget") as HTMLSelectElement | null;
+    btnLockWidgetSel?.addEventListener("change", () => {
+      selected.lockTargetWidgetId = btnLockWidgetSel.value || undefined;
       cb.onMutated(false);
     });
 

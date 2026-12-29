@@ -1272,6 +1272,9 @@ export interface TouchWidgetConfig {
   rings?: TouchDeflectionRing[];
   // Trackpad options
   sensitivity?: number; // Default 1.0
+  // Button lock-toggle options
+  lockTargetGroup?: string; // Button option: tapping toggles Position Lock for joysticks in this Lock Group (e.g. "aim")
+  lockTargetWidgetId?: string; // Optional default joystick widget ID to lock when nothing in lockTargetGroup is currently touched or locked
   // Legacy optional fields
   label?: string;
   anchor?: "bottomLeft" | "bottomRight" | "topLeft" | "topRight" | "center" | "customPercent";

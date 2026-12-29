@@ -590,6 +590,9 @@ export class TouchControlsOverlay {
             ? sprintBtnCode.split(":")[1]
             : null;
         const isSprintToggleBtn = widget.id === "sprint_btn" || (sprintBtnWid !== null && widget.id === sprintBtnWid);
+        const isLockToggleBtn = Boolean(
+          widget.lockTargetGroup || widget.lockTargetWidgetId || widget.id === "lock_toggle_btn"
+        );
 
         nodes.root.style.display = "flex";
         nodes.root.style.left = `${homePxX}px`;
@@ -600,7 +603,28 @@ export class TouchControlsOverlay {
           ? "translate(-50%, -50%) scale(0.92)"
           : "translate(-50%, -50%) scale(1)";
 
-        if (isThrowStyleBtn) {
+        if (isLockToggleBtn) {
+          const lockedEntry = this.runtime.getActiveLockedWidgetInGroup(
+            widget.lockTargetGroup || "aim",
+            widget.lockTargetWidgetId || "laser_stick"
+          );
+          const isLocked = Boolean(lockedEntry);
+          const activeColor = lockedEntry?.widget.color || color;
+          nodes.root.style.border = `2px solid ${isTouching ? "#ffffff" : (isLocked ? activeColor : color)}`;
+          nodes.root.style.background = isLocked
+            ? (isTouching ? `${activeColor}99` : `${activeColor}44`)
+            : (isTouching ? `${color}99` : "rgba(15, 23, 42, 0.55)");
+          nodes.root.style.boxShadow = isLocked
+            ? `0 0 12px ${activeColor}99, 0 4px 14px rgba(0,0,0,0.42)`
+            : "0 4px 14px rgba(0,0,0,0.42)";
+          nodes.root.style.opacity = isLocked
+            ? (isTouching ? "0.98" : "0.92")
+            : (isTouching ? "0.96" : "0.72");
+          if (nodes.handleIcon) {
+            nodes.handleIcon.textContent = isLocked ? "🔒" : "🔓";
+            nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
+          }
+        } else if (isThrowStyleBtn) {
           const isPower = (char?.throwStyleMode ?? "power") === "power";
           const activeColor = isPower ? "#f59e0b" : "#38bdf8";
           nodes.root.style.border = `2px solid ${isTouching ? "#ffffff" : activeColor}`;
