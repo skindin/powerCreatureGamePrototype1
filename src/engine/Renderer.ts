@@ -3199,86 +3199,60 @@ export class Renderer {
       const activeEdgeRing = ind.rings.find((r) => r.edgeOnly && r.active);
       const edgeAccent = ind.inCancelZone ? "#ef4444" : (activeEdgeRing?.color || baseAccent);
 
-      // Subtle translucent disc fill
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(cx, cy, R, 0, Math.PI * 2);
-      ctx.fillStyle = ind.inCancelZone ? "rgba(239, 68, 68, 0.14)" : "rgba(15, 23, 42, 0.14)";
-      ctx.fill();
+      // Collect deduplicated interior ring boundaries (no interior fills)
+      const boundaries: Array<{ frac: number; color: string; isCancel: boolean }> = [];
+      const addBoundary = (frac: number, color: string, isCancel: boolean) => {
+        if (frac <= 0.01 || frac >= 0.99) return;
+        const existing = boundaries.find((b) => Math.abs(b.frac - frac) < 0.015);
+        if (existing) {
+          if (isCancel) {
+            existing.isCancel = true;
+            existing.color = "#ef4444";
+          }
+          return;
+        }
+        boundaries.push({ frac, color, isCancel });
+      };
 
-      // Inner configured rings
+      ctx.save();
       for (const ring of ind.rings) {
-        if (ring.edgeOnly) {
-          if (!ring.active) {
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(cx, cy, R * 0.94, 0, Math.PI * 2);
-            ctx.strokeStyle = ring.color || baseAccent;
-            ctx.globalAlpha = 0.28;
-            ctx.lineWidth = 1.5;
-            ctx.setLineDash([4, 4]);
-            ctx.stroke();
-            ctx.restore();
-          }
-          continue;
-        }
-        const rIn = Math.max(0, Math.min(1, ring.inner)) * R;
-        const rOut = Math.max(rIn, Math.min(1, ring.outer)) * R;
-        if (ring.active && rOut > rIn + 1) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(cx, cy, rOut, 0, Math.PI * 2);
-          if (rIn > 0.5) {
-            ctx.arc(cx, cy, rIn, 0, Math.PI * 2, true);
-          }
-          ctx.fillStyle = ind.inCancelZone ? "#ef4444" : (ring.color || baseAccent);
-          ctx.globalAlpha = 0.1;
-          ctx.fill("evenodd");
-          ctx.restore();
-        }
-        if (ring.inner > 0.05 && ring.inner < 0.97) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(cx, cy, rIn, 0, Math.PI * 2);
-          ctx.strokeStyle = ring.color || baseAccent;
-          ctx.globalAlpha = 0.35;
-          ctx.lineWidth = 1;
-          ctx.setLineDash([3, 3]);
-          ctx.stroke();
-          ctx.restore();
-        }
-        if (ring.outer > 0.05 && ring.outer < 0.97) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(cx, cy, rOut, 0, Math.PI * 2);
-          ctx.strokeStyle = ring.color || baseAccent;
-          ctx.globalAlpha = 0.38;
-          ctx.lineWidth = 1.25;
-          ctx.setLineDash([3, 3]);
-          ctx.stroke();
-          ctx.restore();
-        }
+        if (ring.edgeOnly) continue;
+        const rColor = ring.color || baseAccent;
+        addBoundary(Math.max(0, Math.min(1, ring.inner)), rColor, false);
+        addBoundary(Math.max(0, Math.min(1, ring.outer)), rColor, false);
       }
 
-      // Center deadzone / cancel circle
-      if ((ind.enableDragCancel && ind.centerDeadzone > 0.04) || ind.centerDeadzone > 0.08) {
-        const dzR = ind.centerDeadzone * R;
+      if (ind.enableDragCancel || ind.centerDeadzone > 0.08) {
+        const dzColor = ind.enableDragCancel ? "#ef4444" : baseAccent;
+        addBoundary(ind.centerDeadzone, dzColor, ind.enableDragCancel);
+      }
+
+      // Draw crisp hollow ring stroke for every interior boundary (e.g. deadzone / cancel / ring splits)
+      for (const b of boundaries) {
+        const bR = b.frac * R;
         ctx.save();
         ctx.beginPath();
-        ctx.arc(cx, cy, dzR, 0, Math.PI * 2);
-        if (ind.inCancelZone) {
-          ctx.fillStyle = "rgba(239, 68, 68, 0.28)";
-          ctx.fill();
+        ctx.arc(cx, cy, bR, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.5)";
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, bR, 0, Math.PI * 2);
+        if (b.isCancel && ind.inCancelZone) {
           ctx.strokeStyle = "#ef4444";
+          ctx.lineWidth = 2.2;
           ctx.globalAlpha = 0.95;
-          ctx.lineWidth = 2;
-          ctx.stroke();
+        } else if (b.isCancel) {
+          ctx.strokeStyle = "#ef4444";
+          ctx.lineWidth = 1.6;
+          ctx.globalAlpha = 0.78;
         } else {
-          ctx.strokeStyle = ind.enableDragCancel ? "rgba(239, 68, 68, 0.55)" : "rgba(148, 163, 184, 0.45)";
-          ctx.lineWidth = 1.25;
-          ctx.setLineDash([3, 3]);
-          ctx.stroke();
+          ctx.strokeStyle = b.color || baseAccent;
+          ctx.lineWidth = 1.5;
+          ctx.globalAlpha = 0.75;
         }
+        ctx.stroke();
         ctx.restore();
       }
 
