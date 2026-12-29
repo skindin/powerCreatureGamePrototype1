@@ -506,6 +506,19 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         holdMinMs: 220,
       },
       {
+        id: "jump_left_btn",
+        name: "Jump (Left)",
+        type: "button",
+        x: 0.09,
+        y: 0.51,
+        scale: 0.08,
+        color: "#38bdf8",
+        icon: "🦘",
+        visibilityCondition: "always",
+        tapMaxMs: 220,
+        holdMinMs: 220,
+      },
+      {
         id: "jump_btn",
         name: "Jump",
         type: "button",
@@ -581,6 +594,17 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         enabled: true,
         jump: {
           code: "Touch:jump_btn:press",
+          requireCleanPress: false,
+        },
+        requireCleanPress: false,
+      },
+      {
+        type: "jump",
+        id: "block-touch-jump-left",
+        name: "Jump (Left)",
+        enabled: true,
+        jump: {
+          code: "Touch:jump_left_btn:press",
           requireCleanPress: false,
         },
         requireCleanPress: false,

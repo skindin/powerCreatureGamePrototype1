@@ -3232,7 +3232,7 @@ export class Renderer {
         ctx.save();
         ctx.beginPath();
         ctx.arc(cx, cy, bR, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(15, 23, 42, 0.5)";
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.22)";
         ctx.lineWidth = 2.5;
         ctx.stroke();
 
@@ -3241,15 +3241,15 @@ export class Renderer {
         if (b.isCancel && ind.inCancelZone) {
           ctx.strokeStyle = "#ef4444";
           ctx.lineWidth = 2.2;
-          ctx.globalAlpha = 0.95;
+          ctx.globalAlpha = 0.58;
         } else if (b.isCancel) {
           ctx.strokeStyle = "#ef4444";
           ctx.lineWidth = 1.6;
-          ctx.globalAlpha = 0.78;
+          ctx.globalAlpha = 0.36;
         } else {
           ctx.strokeStyle = b.color || baseAccent;
           ctx.lineWidth = 1.5;
-          ctx.globalAlpha = 0.75;
+          ctx.globalAlpha = 0.32;
         }
         ctx.stroke();
         ctx.restore();
@@ -3258,7 +3258,7 @@ export class Renderer {
       // Dark outer contrast halo for readability over bright & dark tiles
       ctx.beginPath();
       ctx.arc(cx, cy, R, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(15, 23, 42, 0.55)";
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.25)";
       ctx.lineWidth = ind.isEdgeActive ? 5 : 3.5;
       ctx.stroke();
 
@@ -3267,9 +3267,9 @@ export class Renderer {
       ctx.arc(cx, cy, R, 0, Math.PI * 2);
       ctx.strokeStyle = ind.isEdgeActive ? edgeAccent : baseAccent;
       ctx.lineWidth = ind.isEdgeActive ? (activeEdgeRing ? 3.5 : 3) : 2;
-      ctx.globalAlpha = ind.isEdgeActive ? 0.98 : 0.78;
+      ctx.globalAlpha = ind.isEdgeActive ? 0.65 : 0.38;
       if (ind.isEdgeActive) {
-        ctx.shadowBlur = 10;
+        ctx.shadowBlur = 6;
         ctx.shadowColor = edgeAccent;
       }
       ctx.stroke();
@@ -3284,7 +3284,7 @@ export class Renderer {
       ctx.moveTo(cx, cy);
       ctx.lineTo(dotX, dotY);
       ctx.strokeStyle = ind.isEdgeActive ? edgeAccent : baseAccent;
-      ctx.globalAlpha = 0.45;
+      ctx.globalAlpha = 0.22;
       ctx.lineWidth = 1.5;
       ctx.setLineDash([3, 3]);
       ctx.stroke();
@@ -3294,7 +3294,7 @@ export class Renderer {
       // Outer dark halo
       ctx.beginPath();
       ctx.arc(dotX, dotY, 7.5, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+      ctx.fillStyle = "rgba(15, 23, 42, 0.48)";
       ctx.fill();
 
       // Crisp cursor dot
@@ -3303,8 +3303,9 @@ export class Renderer {
       ctx.fillStyle = ind.inCancelZone ? "#ef4444" : (ind.isEdgeActive ? "#ffffff" : baseAccent);
       ctx.strokeStyle = ind.isEdgeActive ? edgeAccent : "#ffffff";
       ctx.lineWidth = 2;
+      ctx.globalAlpha = ind.isEdgeActive ? 0.85 : 0.68;
       if (ind.isEdgeActive) {
-        ctx.shadowBlur = 10;
+        ctx.shadowBlur = 6;
         ctx.shadowColor = edgeAccent;
       }
       ctx.fill();

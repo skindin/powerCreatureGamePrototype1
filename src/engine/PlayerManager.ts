@@ -3623,7 +3623,7 @@ export class PlayerManager {
         activeAimCursors.push({
           x: gunAimPos.x,
           y: gunAimPos.y,
-          color: "#fb923c",
+          color: tChar.playerColor,
           playerNumber: tChar.playerNumber,
           character: tChar,
           isGamepad: true,
@@ -3636,7 +3636,7 @@ export class PlayerManager {
         activeAimCursors.push({
           x: grabCursor.x,
           y: grabCursor.y,
-          color: "#10b981",
+          color: tChar.playerColor,
           playerNumber: tChar.playerNumber,
           character: tChar,
           isGamepad: true,
@@ -3647,7 +3647,7 @@ export class PlayerManager {
         activeAimCursors.push({
           x: consumeCursor.x,
           y: consumeCursor.y,
-          color: "#22c55e",
+          color: tChar.playerColor,
           playerNumber: tChar.playerNumber,
           character: tChar,
           isGamepad: true,
