@@ -1298,6 +1298,7 @@ export class Renderer {
             (char.heldObject?.gunModule && char.heldObject.gunModule.enabled ? char.heldObject : null) ||
             (char.telekineticTarget?.gunModule &&
               char.telekineticTarget.gunModule.enabled &&
+              !(char as any).isTkRawAimLocked &&
               (char.isTelekineticObjectControl || (char as any).isHoldingTkGunFire)
               ? char.telekineticTarget
               : null);

@@ -506,6 +506,9 @@ export class ModularBlockEvaluator {
       (char as any).isHoldingGunFire = false;
       (char as any)._isAutoBarfActive = false;
       char.isAutoBarfPreview = false;
+      (char as any).isTkRawAimLocked = false;
+      (char as any)._tkRawAimAwaitingStickRecenter = false;
+      (char as any)._wasTkRawAimSession = false;
     };
 
     // Process Mouse Wheel stage cycling (automatically counts valid integer slots & loops)
@@ -2889,6 +2892,71 @@ export class ModularBlockEvaluator {
       !char.isSteeringCursor &&
       !isRightStickCursorActive
     );
+    const tkMoveModeOvForRecenter: ControllerAimModeOverride = tkControlBlock?.aimInputModeOverride ?? "cursor";
+    const tkMoveEffModeForRecenter: ControllerAimInputMode =
+      tkMoveModeOvForRecenter !== "inherit"
+        ? tkMoveModeOvForRecenter
+        : (isSteerCursorActive ? "cursor" : manualAimMode);
+    const isTkBothRawVector = Boolean(
+      execCtx.gamepadStates &&
+      tkMoveEffModeForRecenter === "rawVector" &&
+      effectiveAimMode === "rawVector" &&
+      !isSteerCursorActive &&
+      !char.isSteeringCursor
+    );
+    const isTkRawAimSessionNow = Boolean(
+      execCtx.gamepadStates &&
+      char.telekineticTarget &&
+      !char.heldObject &&
+      !char.grappledTarget &&
+      (isTkObjectControlNow || isTkGunControlPreEval)
+    );
+    const tkRecenterThresh = Math.max(0.05, Math.min(0.4, cursorControlBlock?.stickRecenterThreshold ?? 0.15));
+    const rawStickMagForTkRecenter = rawStickSource ? Math.hypot(rawStickSource.x, rawStickSource.y) : 0;
+    const wasTkRawAimSession = Boolean((char as any)._wasTkRawAimSession);
+    let exitedWhileAwaitingTkRecenter = false;
+    if (isTkRawAimSessionNow) {
+      if (!wasTkRawAimSession) {
+        (char as any)._tkRawAimAwaitingStickRecenter = Boolean(
+          isTkBothRawVector && rawStickMagForTkRecenter > tkRecenterThresh
+        );
+      } else if (
+        Boolean((char as any)._tkRawAimAwaitingStickRecenter) &&
+        (!isTkBothRawVector || rawStickMagForTkRecenter <= tkRecenterThresh)
+      ) {
+        (char as any)._tkRawAimAwaitingStickRecenter = false;
+        (char as any)._lockedThrowAimAngle = null;
+        (char as any)._lockedGunAimAngle = null;
+        char.throwChargeStartTime = null;
+        char.throwChargeProgress = 0;
+        char.powerThrowChargeStartTime = null;
+        char.powerThrowChargeProgress = 0;
+      }
+    } else {
+      exitedWhileAwaitingTkRecenter = Boolean((char as any)._tkRawAimAwaitingStickRecenter);
+      (char as any)._tkRawAimAwaitingStickRecenter = false;
+    }
+    (char as any)._wasTkRawAimSession = isTkRawAimSessionNow;
+    const isTkRawAimLocked = Boolean(isTkRawAimSessionNow && (char as any)._tkRawAimAwaitingStickRecenter);
+    (char as any).isTkRawAimLocked = isTkRawAimLocked;
+    if (isTkRawAimLocked || exitedWhileAwaitingTkRecenter) {
+      isAimingTrajectory = false;
+      char.isAimingTrajectory = false;
+      char.isChargingThrow = false;
+      char.isHoldingThrowRelease = false;
+      char.isAimingWallClear = false;
+      char.isTriggerPullThrowing = false;
+      char.isPowerThrowCharging = false;
+      char.powerThrowChargeStartTime = null;
+      char.powerThrowChargeProgress = 0;
+      char.powerThrowAimAngle = null;
+      char.throwChargeStartTime = null;
+      char.throwChargeProgress = 0;
+      char.activeTrajectory = null;
+      char.isThrowCancelZone = false;
+      (char as any)._lockedThrowAimAngle = null;
+      (char as any)._lockedGunAimAngle = null;
+    }
     const isRawThrowLockMode = Boolean(
       isRawVectorControllerMode &&
       throwBlockForPreEval &&
@@ -2903,7 +2971,7 @@ export class ModularBlockEvaluator {
       char.isPowerThrowCharging ||
       char.isChargingShove
     );
-    if (isThrowLockSessionPreEval && isRawThrowLockMode) {
+    if (isThrowLockSessionPreEval && isRawThrowLockMode && !isTkRawAimLocked) {
       if (rawAimProj.deflected) {
         (char as any)._lockedThrowAimAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
       }
@@ -5488,6 +5556,30 @@ export class ModularBlockEvaluator {
           if (isAutoBarfPreview && (!char.heldObject || !isThrowSlotAimingNow)) {
             break;
           }
+          if (
+            char.telekineticTarget &&
+            !char.heldObject &&
+            !char.grappledTarget &&
+            (isTkRawAimLocked || exitedWhileAwaitingTkRecenter)
+          ) {
+            isAimingTrajectory = false;
+            isThrow = false;
+            char.isChargingThrow = false;
+            char.isHoldingThrowRelease = false;
+            char.isAimingWallClear = false;
+            char.isTriggerPullThrowing = false;
+            char.isPowerThrowCharging = false;
+            char.powerThrowChargeStartTime = null;
+            char.powerThrowChargeProgress = 0;
+            char.powerThrowAimAngle = null;
+            char.throwChargeStartTime = null;
+            char.throwChargeProgress = 0;
+            char.activeTrajectory = null;
+            char.isThrowCancelZone = false;
+            (char as any)._lockedThrowAimAngle = null;
+            clearRawThrowStickState();
+            break;
+          }
           const isStickReleaseMode = Boolean(
             execCtx.gamepadStates &&
             effectiveAimMode === "rawVector" &&
@@ -7197,7 +7289,7 @@ export class ModularBlockEvaluator {
             !isThrowOverrideActive &&
             (isFireSlotHeldRaw || isTkObjectControlNow)
           );
-          (char as any).isHoldingTkGunFire = isHoldingTkGunTrigger;
+          (char as any).isHoldingTkGunFire = isHoldingTkGunTrigger && !isTkRawAimLocked;
           if (isHoldingTkGunTrigger && activeGunObj && !isTkObjectControlNow && !isTkElevationControlNow) {
             if (!char.telekineticFrozenPos) {
               const tkMod = char.telekinesisModule;
@@ -7219,7 +7311,7 @@ export class ModularBlockEvaluator {
           }
 
           // In Telekinetic Object Control Mode (or while holding a telekinetic gun trigger), continuously orient the floating gun toward compensated aim
-          if ((char.isTelekineticObjectControl || isHoldingTkGunTrigger) && char.telekineticTarget?.gunModule?.enabled) {
+          if (!isTkRawAimLocked && (char.isTelekineticObjectControl || isHoldingTkGunTrigger) && char.telekineticTarget?.gunModule?.enabled) {
             const tkGun = char.telekineticTarget;
             const effAimGun = getEffectiveAimPos();
             const gunPlaneY = effAimGun.y + (tkGun.position.z ?? 0) * (execCtx.arena?.visualAltitudeScale ?? 0.5);
@@ -7266,16 +7358,18 @@ export class ModularBlockEvaluator {
             isHoldingGunItem &&
             isRemoteTkGun &&
             isTkObjectControlNow &&
+            !isTkRawAimLocked &&
             !isThrowOverrideActive &&
             !isGunOverheated &&
             tkGunDragDist >= tkGunShootDeadzone
           );
-          const canFireDirectSlot = isFireSlotActive && !(isRemoteTkGun && isTkObjectControlNow);
-          const canHoldAimDirectSlot = isFireSlotHeldRaw && !(isRemoteTkGun && isTkObjectControlNow);
+          const canFireDirectSlot = isFireSlotActive && !(isRemoteTkGun && (isTkObjectControlNow || isTkRawAimLocked));
+          const canHoldAimDirectSlot = isFireSlotHeldRaw && !(isRemoteTkGun && (isTkObjectControlNow || isTkRawAimLocked));
           const isTkGunHoldAimIntent = Boolean(
             isHoldingGunItem &&
             isRemoteTkGun &&
             isTkObjectControlNow &&
+            !isTkRawAimLocked &&
             !isThrowOverrideActive &&
             tkGunDragDist >= tkGunShootDeadzone
           );
@@ -7771,11 +7865,13 @@ export class ModularBlockEvaluator {
 
     const isTkGunAimingPost = Boolean(
       char.telekineticTarget?.gunModule?.enabled &&
+      !isTkRawAimLocked &&
       !isGunThrowOverrideHeldPreEval &&
       (isGunAimFiring || Boolean((char as any).isHoldingTkGunFire) || isTkObjectControlNow || char.isTelekineticObjectControl)
     );
     const isTkThrowAimingPost = Boolean(
       char.telekineticTarget &&
+      !isTkRawAimLocked &&
       !isTkEnergyCutoff &&
       !isTkGunAimingPost &&
       (isAimingTrajectory ||
@@ -7925,6 +8021,8 @@ export class ModularBlockEvaluator {
     if (
       isTkObjectControlNow &&
       isTkNonGunTarget &&
+      !isTkRawAimLocked &&
+      !exitedWhileAwaitingTkRecenter &&
       !wasThrowCanceledThisFrame &&
       !(char as any)._throwRequiresFreshPress &&
       !char.isChargingThrow &&
@@ -7940,6 +8038,8 @@ export class ModularBlockEvaluator {
       wasTkObjectControlActive &&
       !isTkObjectControlNow &&
       isTkNonGunTarget &&
+      !isTkRawAimLocked &&
+      !exitedWhileAwaitingTkRecenter &&
       !wasThrowCanceledThisFrame &&
       !(char as any)._throwRequiresFreshPress &&
       !isThrow &&
@@ -8189,46 +8289,51 @@ export class ModularBlockEvaluator {
       const gpSlot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
       if (gpSlot) {
         if (effectiveAimMode === "rawVector") {
-          const isTkRawMoveReticle = Boolean(
-            isTkRawMovePreEval &&
-            char.telekineticTarget &&
-            !isTkObjectControlNow &&
-            !isTkGunControlPreEval &&
-            !isAimingTrajectory &&
-            !isGunAimFiring &&
-            !isLaserAiming &&
-            !isLaserFiring &&
-            !isVomitAiming &&
-            !char.isChargingThrow &&
-            !char.isHoldingThrowRelease &&
-            !char.isAimingWallClear &&
-            !char.isTriggerPullThrowing &&
-            !char.isPowerThrowCharging &&
-            !char.isChargingShove
-          );
-          const tkCursorShiftY = isTkRawMoveReticle
-            ? ((char.telekineticTarget!.position.z ?? 0) - (char.position.z ?? 0)) * rawHoverScale
-            : 0;
-          gpSlot.rawAimTargetPos = rawAimProj.deflected
-            ? { x: rawAimProj.x, y: rawAimProj.y + tkCursorShiftY }
-            : null;
-          gpSlot.showRawAimReticle = Boolean(
-            rawAimProj.deflected && (
-              isAimingTrajectory ||
-              isLaserAiming ||
-              isLaserFiring ||
-              isVomitAiming ||
-              isGunAimFiring ||
-              isTkGunControlPreEval ||
-              char.isChargingShove ||
-              char.heldObject?.gunModule?.enabled ||
-              char.laserModule?.enabled ||
-              char.throwModule?.enabled ||
-              char.vomitModule?.enabled ||
-              char.telekinesisModule?.enabled ||
-              Boolean(!char.heldObject && !char.grappledTarget && !char.telekineticTarget && (char.pickupModule?.enabled || char.grappleModule?.enabled))
-            )
-          );
+          if (isTkRawAimLocked) {
+            gpSlot.rawAimTargetPos = null;
+            gpSlot.showRawAimReticle = false;
+          } else {
+            const isTkRawMoveReticle = Boolean(
+              isTkRawMovePreEval &&
+              char.telekineticTarget &&
+              !isTkObjectControlNow &&
+              !isTkGunControlPreEval &&
+              !isAimingTrajectory &&
+              !isGunAimFiring &&
+              !isLaserAiming &&
+              !isLaserFiring &&
+              !isVomitAiming &&
+              !char.isChargingThrow &&
+              !char.isHoldingThrowRelease &&
+              !char.isAimingWallClear &&
+              !char.isTriggerPullThrowing &&
+              !char.isPowerThrowCharging &&
+              !char.isChargingShove
+            );
+            const tkCursorShiftY = isTkRawMoveReticle
+              ? ((char.telekineticTarget!.position.z ?? 0) - (char.position.z ?? 0)) * rawHoverScale
+              : 0;
+            gpSlot.rawAimTargetPos = rawAimProj.deflected
+              ? { x: rawAimProj.x, y: rawAimProj.y + tkCursorShiftY }
+              : null;
+            gpSlot.showRawAimReticle = Boolean(
+              rawAimProj.deflected && (
+                isAimingTrajectory ||
+                isLaserAiming ||
+                isLaserFiring ||
+                isVomitAiming ||
+                isGunAimFiring ||
+                isTkGunControlPreEval ||
+                char.isChargingShove ||
+                char.heldObject?.gunModule?.enabled ||
+                char.laserModule?.enabled ||
+                char.throwModule?.enabled ||
+                char.vomitModule?.enabled ||
+                char.telekinesisModule?.enabled ||
+                Boolean(!char.heldObject && !char.grappledTarget && !char.telekineticTarget && (char.pickupModule?.enabled || char.grappleModule?.enabled))
+              )
+            );
+          }
         } else {
           gpSlot.rawAimTargetPos = null;
           gpSlot.showRawAimReticle = false;

@@ -972,6 +972,9 @@ export class Character extends GameObject {
     (this as any)._isAutoBarfActive = false;
     this.isAutoBarfPreview = false;
     this.autoBarfPreviewSpec = null;
+    (this as any).isTkRawAimLocked = false;
+    (this as any)._tkRawAimAwaitingStickRecenter = false;
+    (this as any)._wasTkRawAimSession = false;
     this.isPowerThrowCharging = false;
     this.powerThrowChargeStartTime = null;
     this.powerThrowChargeProgress = 0;
@@ -1022,11 +1025,13 @@ export class Character extends GameObject {
   ): void {
     if (this.telekineticTarget) {
       const isTkGunAiming = Boolean(
+        !(this as any).isTkRawAimLocked &&
         this.telekineticTarget.gunModule?.enabled &&
         ((this as any).isHoldingTkGunFire || (this as any).isHoldingGunFire || (this as any).isFiringWeapon || this.isTelekineticObjectControl) &&
         !(this.isChargingThrow || this.isHoldingThrowRelease || this.isAimingWallClear || this.isTriggerPullThrowing || this.isPowerThrowCharging)
       );
       const isTkThrowAiming = Boolean(
+        !(this as any).isTkRawAimLocked &&
         !isTkGunAiming &&
         (this.isAimingTrajectory ||
           this.isChargingThrow ||
@@ -1588,6 +1593,9 @@ export class Character extends GameObject {
     (this as any)._isAutoBarfActive = false;
     this.isAutoBarfPreview = false;
     this.autoBarfPreviewSpec = null;
+    (this as any).isTkRawAimLocked = false;
+    (this as any)._tkRawAimAwaitingStickRecenter = false;
+    (this as any)._wasTkRawAimSession = false;
     this.rollStickDirection = null;
     this.showRollTrajectory = false;
     if (this.laserModule) {
