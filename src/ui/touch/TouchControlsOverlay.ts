@@ -214,9 +214,7 @@ export class TouchControlsOverlay {
         "box-sizing: border-box",
         "transform: translate(-50%, -50%)",
         "border: 1.5px solid rgba(255,255,255,0.22)",
-        "background: rgba(15,23,42,0.26)",
-        "backdrop-filter: blur(4px)",
-        "-webkit-backdrop-filter: blur(4px)",
+        "background: transparent",
       ].join(";");
 
       const ringsLayer = document.createElement("div");
@@ -431,9 +429,7 @@ export class TouchControlsOverlay {
             : isTouching
               ? color
               : `${color}66`;
-          nodes.base.style.background = st?.inCancelZone
-            ? "rgba(127, 29, 29, 0.28)"
-            : "rgba(15, 23, 42, 0.26)";
+          nodes.base.style.background = "transparent";
 
           // Sync concentric rings
           const rings = widget.rings || [];
@@ -477,7 +473,7 @@ export class TouchControlsOverlay {
               } else {
                 rEl.style.border = `${isActive ? 2 : 1}px solid ${isActive ? rColor : `${rColor}55`}`;
                 rEl.style.boxShadow = "none";
-                rEl.style.background = isActive ? `${rColor}22` : "transparent";
+                rEl.style.background = "transparent";
               }
             }
           }
