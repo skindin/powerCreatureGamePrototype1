@@ -545,14 +545,17 @@ export class TouchControlsOverlay {
                 ? "0.84"
                 : "0.72";
           if (nodes.lockPieRing) {
-            const showPie = (isLockEnabled || lockProgress > 0.01) && !st?.inCancelZone;
+            const clampedProgress = Math.max(0, Math.min(1, lockProgress));
+            const effectiveProgress = isTouching ? clampedProgress : (isLockEnabled ? 1 : clampedProgress);
+            const showPie = effectiveProgress > 0.01 && !st?.inCancelZone;
             nodes.lockPieRing.style.display = showPie ? "block" : "none";
             if (showPie) {
-              const deg = isLockEnabled ? 360 : Math.round(Math.max(0, Math.min(1, lockProgress)) * 360);
-              nodes.lockPieRing.style.background = isLockEnabled
+              const deg = Math.round(effectiveProgress * 360);
+              const isFull = deg >= 359;
+              nodes.lockPieRing.style.background = isFull
                 ? `conic-gradient(from -90deg, ${idleAccentColor} 0deg 360deg)`
                 : `conic-gradient(from -90deg, ${idleAccentColor} ${deg}deg, rgba(255,255,255,0.16) ${deg}deg 360deg)`;
-              nodes.lockPieRing.style.filter = isLockEnabled ? `drop-shadow(0 0 4px ${idleAccentColor})` : "none";
+              nodes.lockPieRing.style.filter = isFull ? `drop-shadow(0 0 4px ${idleAccentColor})` : "none";
             }
           }
           if (nodes.lockBadge) {

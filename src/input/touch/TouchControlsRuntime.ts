@@ -39,6 +39,8 @@ export interface LiveTouchWidgetState {
   positionLockEnabled: boolean;
   lockedActive: boolean;
   lockHoldProgress: number;
+  wasLockOnAtTouchStart: boolean;
+  lockToggledThisTouch: boolean;
   lockedOffsetNormX: number;
   lockedOffsetNormY: number;
   lockedHasDraggedOut: boolean;
@@ -182,6 +184,8 @@ export class TouchControlsRuntime {
         positionLockEnabled: false,
         lockedActive: false,
         lockHoldProgress: 0,
+        wasLockOnAtTouchStart: false,
+        lockToggledThisTouch: false,
         lockedOffsetNormX: 0,
         lockedOffsetNormY: 0,
         lockedHasDraggedOut: false,
@@ -471,6 +475,8 @@ export class TouchControlsRuntime {
       st.positionLockEnabled = false;
       st.lockedActive = false;
       st.lockHoldProgress = 0;
+      st.wasLockOnAtTouchStart = false;
+      st.lockToggledThisTouch = false;
       st.lockedOffsetNormX = 0;
       st.lockedOffsetNormY = 0;
       st.lockedHasDraggedOut = false;
@@ -542,6 +548,13 @@ export class TouchControlsRuntime {
     }
     const radiusPx = Math.max(24, (widget.scale ?? 0.14) * h);
     st.maxPointerTravelPx = 0;
+    const touchLockGroup = this.getEffectiveLockGroup(widget);
+    st.lockToggledThisTouch = false;
+    st.wasLockOnAtTouchStart = Boolean(
+      kind === "joystick" &&
+        this.getPositionLockTrigger(widget) === "centerHold" &&
+        (st.positionLockEnabled || this.isLockGroupArmed(touchLockGroup))
+    );
     if (kind === "joystick" && this.getPositionLockTrigger(widget) !== "none" && st.positionLockEnabled && st.lockedActive) {
       st.basePxX = localX - st.lockedOffsetNormX * radiusPx;
       st.basePxY = localY - st.lockedOffsetNormY * radiusPx;
@@ -556,14 +569,14 @@ export class TouchControlsRuntime {
       st.hasDraggedOut = false;
       st.isCenterHold = false;
       st.lastPreFollowMag = 0;
-      st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
+      st.lockHoldProgress = st.positionLockEnabled || st.wasLockOnAtTouchStart ? 1 : 0;
     } else {
       st.basePxX = st.homeX * w;
       st.basePxY = st.homeY * h;
       st.hasDraggedOut = false;
       st.isCenterHold = false;
       st.lastPreFollowMag = 0;
-      st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
+      st.lockHoldProgress = st.positionLockEnabled || st.wasLockOnAtTouchStart ? 1 : 0;
     }
     st.thumbPxX = localX;
     st.thumbPxY = localY;
@@ -655,7 +668,7 @@ export class TouchControlsRuntime {
           const radiusPx = Math.max(24, (widget?.scale ?? 0.14) * Math.max(1, st.lastContainerH));
           const tapMaxTravelPx = Math.max(10, radiusPx * 0.14);
           const isQuickTap = heldMs < tapMaxMs && st.maxPointerTravelPx <= tapMaxTravelPx;
-          if (!isQuickTap && !st.positionLockEnabled && !st.inCancelZone) {
+          if (!isQuickTap && !st.positionLockEnabled && !st.lockToggledThisTouch && !st.inCancelZone) {
             this.tryTransferArmedGroupLock(widget, st);
           }
           if (lockTrigger === "tap") {
@@ -794,7 +807,9 @@ export class TouchControlsRuntime {
               }
             } else {
               st.lockHoldProgress = 0;
-              if (!st.hasDraggedOut) {
+              if (st.lockToggledThisTouch && !st.hasDraggedOut) {
+                this.pendingPulseCodes.add(`Touch:${st.id}:dragCancel`);
+              } else if (!st.hasDraggedOut) {
                 if (heldMs < tapMaxMs) {
                   this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
                 }
@@ -969,7 +984,12 @@ export class TouchControlsRuntime {
       }
     }
 
-    if (st.touching && !st.positionLockEnabled && (st.hasDraggedOut || st.isCenterHold)) {
+    if (
+      st.touching &&
+      !st.positionLockEnabled &&
+      !st.lockToggledThisTouch &&
+      (st.hasDraggedOut || (st.isCenterHold && !st.wasLockOnAtTouchStart))
+    ) {
       this.tryTransferArmedGroupLock(widget, st);
     }
 
@@ -1066,28 +1086,81 @@ export class TouchControlsRuntime {
           if (!st.hasDraggedOut && st.rawMag <= cz && heldMs >= holdMinMs) {
             st.isCenterHold = true;
           }
-          if (!st.positionLockEnabled && (st.hasDraggedOut || st.isCenterHold)) {
+          if (
+            !st.positionLockEnabled &&
+            !st.lockToggledThisTouch &&
+            (st.hasDraggedOut || (st.isCenterHold && !st.wasLockOnAtTouchStart))
+          ) {
             this.tryTransferArmedGroupLock(w, st);
           }
           const lockTrigger = this.getPositionLockTrigger(w);
-          if (lockTrigger === "centerHold" && !st.positionLockEnabled) {
-            if (!st.hasDraggedOut && st.rawMag <= cz) {
-              const lockMs = Math.max(240, w.centerHoldLockMs ?? 420);
-              const startFillMs = Math.min(120, lockMs * 0.3);
-              st.lockHoldProgress = Math.max(
-                0,
-                Math.min(1, (heldMs - startFillMs) / Math.max(80, lockMs - startFillMs))
-              );
-              if (heldMs >= lockMs) {
-                st.positionLockEnabled = true;
-                st.lockHoldProgress = 1;
-                const lockGroup = this.getEffectiveLockGroup(w);
-                if (lockGroup) {
-                  this.unlockOtherWidgetsInGroup(w.id, lockGroup);
+          if (lockTrigger === "centerHold") {
+            const radiusPx = Math.max(24, (w.scale ?? 0.14) * Math.max(1, st.lastContainerH));
+            const holdStillPx = Math.max(12, radiusPx * 0.16);
+            const lockMs = Math.max(240, w.centerHoldLockMs ?? 420);
+            const startFillMs = Math.min(120, lockMs * 0.3);
+            if (!st.wasLockOnAtTouchStart && !st.lockToggledThisTouch && !st.positionLockEnabled) {
+              if (!st.hasDraggedOut && st.rawMag <= cz) {
+                st.lockHoldProgress = Math.max(
+                  0,
+                  Math.min(1, (heldMs - startFillMs) / Math.max(80, lockMs - startFillMs))
+                );
+                if (heldMs >= lockMs) {
+                  st.lockToggledThisTouch = true;
+                  st.positionLockEnabled = true;
+                  st.lockHoldProgress = 1;
+                  const lockGroup = this.getEffectiveLockGroup(w);
+                  if (lockGroup) {
+                    this.unlockOtherWidgetsInGroup(w.id, lockGroup);
+                  }
                 }
+              } else {
+                st.lockHoldProgress = 0;
+              }
+            } else if (st.wasLockOnAtTouchStart && !st.lockToggledThisTouch) {
+              const holdingStill = st.maxPointerTravelPx <= holdStillPx;
+              if (holdingStill) {
+                const frac = Math.max(
+                  0,
+                  Math.min(1, (heldMs - startFillMs) / Math.max(80, lockMs - startFillMs))
+                );
+                st.lockHoldProgress = 1 - frac;
+                if (heldMs >= lockMs) {
+                  st.lockToggledThisTouch = true;
+                  st.positionLockEnabled = false;
+                  st.lockedActive = false;
+                  st.lockHoldProgress = 0;
+                  st.lockedOffsetNormX = 0;
+                  st.lockedOffsetNormY = 0;
+                  st.lockedHasDraggedOut = false;
+                  st.lockedIsCenterHold = false;
+                  st.lockedPreFollowMag = 0;
+                  const lockGroup = this.getEffectiveLockGroup(w);
+                  if (lockGroup) {
+                    this.armedLockGroups.delete(lockGroup);
+                    this.unlockOtherWidgetsInGroup(w.id, lockGroup);
+                  }
+                  this.armedLockGroups.delete("*");
+                  if (w.recenterOnTouch) {
+                    st.basePxX = st.thumbPxX;
+                    st.basePxY = st.thumbPxY;
+                  }
+                  st.hasDraggedOut = false;
+                  st.isDragging = false;
+                  st.isCenterHold = false;
+                  st.inCancelZone = false;
+                  st.rawMag = 0;
+                  st.rawVector = { x: 0, y: 0 };
+                  st.vector = { x: 0, y: 0 };
+                  st.lastPreFollowMag = 0;
+                  st.activeRingIds.clear();
+                  st.ringVectors.clear();
+                }
+              } else {
+                st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
               }
             } else {
-              st.lockHoldProgress = 0;
+              st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
             }
           } else {
             st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
