@@ -345,19 +345,11 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         followDrag: true,
         followDragThreshold: 1.0,
         snapBackOnRelease: true,
-        centerDeadzone: 0.18,
+        centerDeadzone: 0.06,
         tapMaxMs: 220,
         holdMinMs: 160,
         enableDragCancel: false,
         rings: [
-          {
-            id: "ring_laser_deadzone",
-            name: "Aim Deadzone (No Fire)",
-            innerRadius: 0.18,
-            outerRadius: 1.0,
-            color: "#fca5a5",
-            includeBeyondOuter: false,
-          },
           {
             id: "ring_laser_fire",
             name: "Fire Edge",
@@ -369,8 +361,8 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
           },
           {
             id: "ring_laser_aim",
-            name: "Aim Vector",
-            innerRadius: 0.18,
+            name: "Aim Area",
+            innerRadius: 0.0,
             outerRadius: 1.0,
             color: "#f87171",
             includeBeyondOuter: true,
@@ -393,19 +385,11 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         followDrag: true,
         followDragThreshold: 1.0,
         snapBackOnRelease: true,
-        centerDeadzone: 0.16,
+        centerDeadzone: 0.06,
         tapMaxMs: 220,
         holdMinMs: 160,
         enableDragCancel: false,
         rings: [
-          {
-            id: "ring_gun_deadzone",
-            name: "Aim Deadzone (No Fire)",
-            innerRadius: 0.16,
-            outerRadius: 1.0,
-            color: "#fdba74",
-            includeBeyondOuter: false,
-          },
           {
             id: "ring_gun_fire",
             name: "Fire Edge",
@@ -417,8 +401,8 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
           },
           {
             id: "ring_gun_aim",
-            name: "Gun Aim Vector",
-            innerRadius: 0.16,
+            name: "Aim Area",
+            innerRadius: 0.0,
             outerRadius: 1.0,
             color: "#f97316",
             includeBeyondOuter: true,

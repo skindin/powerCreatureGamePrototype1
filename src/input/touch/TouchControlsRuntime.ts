@@ -657,6 +657,7 @@ export class TouchControlsRuntime {
       },
       isWidgetInCancelZone: (widgetId: string) => Boolean(statesMap.get(widgetId)?.inCancelZone),
       isWidgetDragging: (widgetId: string) => Boolean(statesMap.get(widgetId)?.isDragging),
+      hasWidgetDraggedOut: (widgetId: string) => Boolean(statesMap.get(widgetId)?.hasDraggedOut),
       isWidgetCenterHold: (widgetId: string) =>
         Boolean(statesMap.get(widgetId)?.isCenterHold && !statesMap.get(widgetId)?.hasDraggedOut),
       isWidgetTouching: (widgetId: string) => Boolean(statesMap.get(widgetId)?.touching),

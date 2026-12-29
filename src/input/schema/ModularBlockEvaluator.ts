@@ -7636,14 +7636,20 @@ export class ModularBlockEvaluator {
               const gMag = Math.hypot(gVec.x, gVec.y);
               const gRawVec = touchGunWid ? getTouchVector(`Touch:${touchGunWid}:rawVector`) : { x: 0, y: 0 };
               const gRawMag = Math.hypot(gRawVec.x, gRawVec.y);
-              const isGunStickDragging = Boolean(touchGunWid && execCtx.touchStates.isWidgetDragging(touchGunWid));
+              const hasGunDragged = Boolean(touchGunWid && execCtx.touchStates.hasWidgetDraggedOut(touchGunWid));
               let resolvedTouchGunAngle: number;
-              if (gMag > 0.0001 || (isGunStickDragging && gRawMag > 0.0001)) {
-                resolvedTouchGunAngle = gMag > 0.0001 ? Math.atan2(gVec.y, gVec.x) : Math.atan2(gRawVec.y, gRawVec.x);
-                (char as any)._touchGunHasDraggedAim = true;
-                (char as any)._touchGunLockedAimAngle = resolvedTouchGunAngle;
-              } else if ((char as any)._touchGunHasDraggedAim && typeof (char as any)._touchGunLockedAimAngle === "number") {
-                resolvedTouchGunAngle = (char as any)._touchGunLockedAimAngle;
+              if (hasGunDragged) {
+                if (gMag > 0.005 || gRawMag > 0.005) {
+                  resolvedTouchGunAngle = gMag > 0.005 ? Math.atan2(gVec.y, gVec.x) : Math.atan2(gRawVec.y, gRawVec.x);
+                  (char as any)._touchGunHasDraggedAim = true;
+                  (char as any)._touchGunLockedAimAngle = resolvedTouchGunAngle;
+                } else if (typeof (char as any)._touchGunLockedAimAngle === "number") {
+                  resolvedTouchGunAngle = (char as any)._touchGunLockedAimAngle;
+                } else {
+                  resolvedTouchGunAngle = Math.hypot(moveX, moveY) > 0.05
+                    ? Math.atan2(moveY, moveX)
+                    : (char.lastMovementInputAngle ?? char.facingAngle ?? 0);
+                }
               } else {
                 resolvedTouchGunAngle = Math.hypot(moveX, moveY) > 0.05
                   ? Math.atan2(moveY, moveX)
@@ -7764,14 +7770,16 @@ export class ModularBlockEvaluator {
               const gMag = Math.hypot(gVec.x, gVec.y);
               const gRawVec = touchGunWid ? getTouchVector(`Touch:${touchGunWid}:rawVector`) : { x: 0, y: 0 };
               const gRawMag = Math.hypot(gRawVec.x, gRawVec.y);
-              const isGunStickDragging = Boolean(touchGunWid && execCtx.touchStates.isWidgetDragging(touchGunWid));
+              const hasGunDragged = Boolean(touchGunWid && execCtx.touchStates.hasWidgetDraggedOut(touchGunWid));
               let aimAngle: number | null = null;
-              if (gMag > 0.0001 || (isGunStickDragging && gRawMag > 0.0001)) {
-                aimAngle = gMag > 0.0001 ? Math.atan2(gVec.y, gVec.x) : Math.atan2(gRawVec.y, gRawVec.x);
-                (char as any)._touchGunHasDraggedAim = true;
-                (char as any)._touchGunLockedAimAngle = aimAngle;
-              } else if ((char as any)._touchGunHasDraggedAim && typeof (char as any)._touchGunLockedAimAngle === "number") {
-                aimAngle = (char as any)._touchGunLockedAimAngle;
+              if (hasGunDragged) {
+                if (gMag > 0.005 || gRawMag > 0.005) {
+                  aimAngle = gMag > 0.005 ? Math.atan2(gVec.y, gVec.x) : Math.atan2(gRawVec.y, gRawVec.x);
+                  (char as any)._touchGunHasDraggedAim = true;
+                  (char as any)._touchGunLockedAimAngle = aimAngle;
+                } else if (typeof (char as any)._touchGunLockedAimAngle === "number") {
+                  aimAngle = (char as any)._touchGunLockedAimAngle;
+                }
               }
               if (aimAngle !== null) {
                 char.facingAngle = aimAngle;
@@ -8724,13 +8732,19 @@ export class ModularBlockEvaluator {
         const lMag = Math.hypot(lVec.x, lVec.y);
         const lRawVec = getTouchVector(`Touch:${laserWid}:rawVector`);
         const lRawMag = Math.hypot(lRawVec.x, lRawVec.y);
-        const isLaserStickDragging = execCtx.touchStates.isWidgetDragging(laserWid);
-        if (lMag > 0.0001 || (isLaserStickDragging && lRawMag > 0.0001)) {
-          lAngle = lMag > 0.0001 ? Math.atan2(lVec.y, lVec.x) : Math.atan2(lRawVec.y, lRawVec.x);
-          (char as any)._touchLaserHasDraggedAim = true;
-          (char as any)._touchLaserLockedAimAngle = lAngle;
-        } else if ((char as any)._touchLaserHasDraggedAim && typeof (char as any)._touchLaserLockedAimAngle === "number") {
-          lAngle = (char as any)._touchLaserLockedAimAngle;
+        const hasLaserDragged = execCtx.touchStates.hasWidgetDraggedOut(laserWid);
+        if (hasLaserDragged) {
+          if (lMag > 0.005 || lRawMag > 0.005) {
+            lAngle = lMag > 0.005 ? Math.atan2(lVec.y, lVec.x) : Math.atan2(lRawVec.y, lRawVec.x);
+            (char as any)._touchLaserHasDraggedAim = true;
+            (char as any)._touchLaserLockedAimAngle = lAngle;
+          } else if (typeof (char as any)._touchLaserLockedAimAngle === "number") {
+            lAngle = (char as any)._touchLaserLockedAimAngle;
+          } else {
+            lAngle = Math.hypot(moveX, moveY) > 0.05
+              ? Math.atan2(moveY, moveX)
+              : (char.lastMovementInputAngle ?? char.facingAngle ?? 0);
+          }
         } else {
           lAngle = Math.hypot(moveX, moveY) > 0.05
             ? Math.atan2(moveY, moveX)

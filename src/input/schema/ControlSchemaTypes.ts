@@ -1294,6 +1294,7 @@ export interface TouchExecutionState {
   getDelta: (code: string) => Vector2D;
   isWidgetInCancelZone: (widgetId: string) => boolean;
   isWidgetDragging: (widgetId: string) => boolean;
+  hasWidgetDraggedOut: (widgetId: string) => boolean;
   isWidgetCenterHold: (widgetId: string) => boolean;
   isWidgetTouching: (widgetId: string) => boolean;
   getActiveCodes: () => Set<string>;

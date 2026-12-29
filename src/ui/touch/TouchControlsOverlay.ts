@@ -444,7 +444,8 @@ export class TouchControlsOverlay {
           if (nodes.deadzoneEl) {
             const cz = Math.max(0, Math.min(0.9, widget.centerDeadzone ?? 0.28));
             const pct = Math.max(0, cz * 100);
-            nodes.deadzoneEl.style.display = pct > 2 ? "block" : "none";
+            const showDeadzone = pct > 8 || (widget.enableDragCancel !== false && pct > 2);
+            nodes.deadzoneEl.style.display = showDeadzone ? "block" : "none";
             nodes.deadzoneEl.style.width = `${pct}%`;
             nodes.deadzoneEl.style.height = `${pct}%`;
             nodes.deadzoneEl.style.borderColor = st?.inCancelZone
