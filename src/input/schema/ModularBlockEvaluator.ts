@@ -2792,6 +2792,18 @@ export class ModularBlockEvaluator {
       !char.grappledTarget &&
       (isTkObjectControlNow || isTkGunControlPreEval || isThrowOrShoveActivePreEval)
     );
+    const isTkRawMovePreEval = Boolean(
+      !rawOriginIsGrapple &&
+      !rawOriginIsTk &&
+      execCtx.gamepadStates &&
+      char.telekineticTarget &&
+      !char.heldObject &&
+      !char.grappledTarget &&
+      !isTkElevationControlNow &&
+      !isLaserAiming &&
+      !isLaserFiring &&
+      !isVomitAiming
+    );
     const rawOrigin = rawOriginIsGrapple
       ? char.grappledTarget!.position
       : (rawOriginIsTk
@@ -2799,7 +2811,9 @@ export class ModularBlockEvaluator {
         : char.position);
     const rawOriginZ = rawOriginIsGrapple
       ? (char.grappledTarget!.position.z ?? 0)
-      : (rawOriginIsTk ? (char.telekineticTarget!.position.z ?? 0) : (char.position.z ?? 0));
+      : (rawOriginIsTk || isTkRawMovePreEval
+        ? (char.telekineticTarget!.position.z ?? 0)
+        : (char.position.z ?? 0));
     const rawHoverScale = execCtx.arena?.visualAltitudeScale ?? 0.5;
     const rawVisualOrigin = {
       x: rawOrigin.x,
@@ -2816,6 +2830,7 @@ export class ModularBlockEvaluator {
         maxDistance: resolveRawVectorPresetMaxDistance(activeRawVectorPreset, char),
         minDistance: activeRawVectorPreset?.minDistance ?? 0,
         responseCurve: activeRawVectorPreset?.responseCurve ?? 1.0,
+        originZOffset: isTkRawMovePreEval ? (rawOriginZ * rawHoverScale) : 0,
       })
       : { x: targetAimPos.x, y: targetAimPos.y, deflected: false, dirX: 0, dirY: 0, deflection: 0, edgeDist: 0 };
 
@@ -2971,9 +2986,11 @@ export class ModularBlockEvaluator {
           !char.isChargingShove
         );
         if (isTkRawHold && purpose !== "directional") {
-          return rawAimProj.deflected
-            ? { x: rawAimProj.x, y: rawAimProj.y }
-            : { x: rawOrigin.x, y: rawOrigin.y };
+          if (rawAimProj.deflected) {
+            const tkObjZ = char.telekineticTarget!.position.z ?? 0;
+            return { x: rawAimProj.x, y: rawAimProj.y + tkObjZ * rawHoverScale };
+          }
+          return { x: rawOrigin.x, y: rawOrigin.y };
         }
         const isVomitHorizontalDir = Boolean(isVomitAiming && vomitBlock?.arcStrategy === "horizontalDirection");
         const isDraggingRaw = Boolean(char.grappledTarget && !char.heldObject && !isVomitAiming);
@@ -8172,7 +8189,29 @@ export class ModularBlockEvaluator {
       const gpSlot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
       if (gpSlot) {
         if (effectiveAimMode === "rawVector") {
-          gpSlot.rawAimTargetPos = rawAimProj.deflected ? { x: rawAimProj.x, y: rawAimProj.y } : null;
+          const isTkRawMoveReticle = Boolean(
+            isTkRawMovePreEval &&
+            char.telekineticTarget &&
+            !isTkObjectControlNow &&
+            !isTkGunControlPreEval &&
+            !isAimingTrajectory &&
+            !isGunAimFiring &&
+            !isLaserAiming &&
+            !isLaserFiring &&
+            !isVomitAiming &&
+            !char.isChargingThrow &&
+            !char.isHoldingThrowRelease &&
+            !char.isAimingWallClear &&
+            !char.isTriggerPullThrowing &&
+            !char.isPowerThrowCharging &&
+            !char.isChargingShove
+          );
+          const tkCursorShiftY = isTkRawMoveReticle
+            ? ((char.telekineticTarget!.position.z ?? 0) - (char.position.z ?? 0)) * rawHoverScale
+            : 0;
+          gpSlot.rawAimTargetPos = rawAimProj.deflected
+            ? { x: rawAimProj.x, y: rawAimProj.y + tkCursorShiftY }
+            : null;
           gpSlot.showRawAimReticle = Boolean(
             rawAimProj.deflected && (
               isAimingTrajectory ||

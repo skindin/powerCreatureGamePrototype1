@@ -102,18 +102,20 @@ export interface RawStickProjectionOptions {
   maxDistance?: number;   // > 0 clamps reach from origin to min(viewportEdgeDist, maxDistance) so 0..100% stick maps smoothly with no wasted area
   minDistance?: number;   // >= 0 minimum reach when deflected (default 0)
   responseCurve?: number; // exponent (default 1.0)
+  originZOffset?: number; // visual altitude Y offset (z * hoverScale) shifting physical arena Y bounds to the elevated plane
 }
 
 function getClampedViewportBounds(
   vp: CanvasViewport | null | undefined,
   arena: Arena | null | undefined,
-  marginPx: number = 10
+  marginPx: number = 10,
+  originZOffset: number = 0
 ): { minX: number; maxX: number; minY: number; maxY: number } {
   const arenaMargin = marginPx > 0 ? 0.1 : 0;
   let minX = arenaMargin;
   let maxX = Math.max(minX, (arena ? arena.width : 1e6) - arenaMargin);
-  let minY = arenaMargin;
-  let maxY = Math.max(minY, (arena ? arena.height : 1e6) - arenaMargin);
+  let minY = arenaMargin - originZOffset;
+  let maxY = Math.max(minY, (arena ? arena.height : 1e6) - arenaMargin - originZOffset);
 
   if (vp && vp.scale > 0.0001 && vp.width > 0 && vp.height > 0) {
     const insetX = Math.min(marginPx, vp.width * 0.25) / vp.scale;
@@ -183,7 +185,7 @@ export function projectStickToViewportEdge(
   const minDistance = opts.minDistance ?? 0;
   const responseCurve = opts.responseCurve ?? 1.0;
 
-  const bounds = getClampedViewportBounds(vp, arena, marginPx);
+  const bounds = getClampedViewportBounds(vp, arena, marginPx, opts.originZOffset ?? 0);
   const ox = Math.max(bounds.minX, Math.min(bounds.maxX, origin.x));
   const oy = Math.max(bounds.minY, Math.min(bounds.maxY, origin.y));
 
