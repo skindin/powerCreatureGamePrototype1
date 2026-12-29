@@ -9258,4 +9258,739 @@ export class ControlsInspector {
     });
 
     root.querySelector("#btn-apply-json")?.addEventListener("click", () => {
-...[truncated for diff preview]
+      const textarea = root.querySelector("#textarea-controls-json") as HTMLTextAreaElement | null;
+      if (!textarea) return;
+      try {
+        const parsed = JSON.parse(textarea.value);
+        if (!parsed.id || !parsed.name || !parsed.keyboardMouse || !parsed.gamepad) {
+          throw new Error("JSON missing essential ControlSchema properties (id, name, keyboardMouse, gamepad).");
+        }
+        this.workingSchema = parsed;
+        this.jsonErrorMessage = null;
+        this.showToast("Parsed & Applied JSON Schema");
+        this.renderActiveView();
+      } catch (err: any) {
+        this.jsonErrorMessage = err.message || "Invalid JSON syntax";
+        this.renderActiveView();
+      }
+    });
+
+    root.querySelector("#btn-copy-json")?.addEventListener("click", () => {
+      const textarea = root.querySelector("#textarea-controls-json") as HTMLTextAreaElement | null;
+      if (textarea) {
+        navigator.clipboard.writeText(textarea.value);
+        this.showToast("Copied JSON to clipboard");
+      }
+    });
+  }
+
+  private static findRule(schema: ControlSchema, ruleId?: string): ControlRule | undefined {
+    if (!ruleId) return undefined;
+    const rootRules =
+      this.activeTab === "keyboardMouse"
+        ? schema.keyboardMouse.rules
+        : this.activeTab === "gamepad"
+          ? schema.gamepad.rules
+          : schema.touch.rules;
+
+    function search(list: ControlRule[]): ControlRule | undefined {
+      for (const r of list) {
+        if (r.id === ruleId) return r;
+        for (const stmt of ControlSchemaArbiter.getRuleBody(r)) {
+          if (stmt.type === "nestedThread") {
+            const found = search(stmt.rules);
+            if (found) return found;
+          }
+        }
+        if (r.children && r.children.length > 0) {
+          const found = search(r.children);
+          if (found) return found;
+        }
+      }
+      return undefined;
+    }
+
+    return search(rootRules);
+  }
+
+  private static deleteRule(schema: ControlSchema, ruleId?: string): void {
+    if (!ruleId) return;
+    const rootRules =
+      this.activeTab === "keyboardMouse"
+        ? schema.keyboardMouse.rules
+        : this.activeTab === "gamepad"
+          ? schema.gamepad.rules
+          : schema.touch.rules;
+
+    function remove(list: ControlRule[]): boolean {
+      const idx = list.findIndex((r) => r.id === ruleId);
+      if (idx !== -1) {
+        list.splice(idx, 1);
+        return true;
+      }
+      for (const r of list) {
+        for (const stmt of ControlSchemaArbiter.getRuleBody(r)) {
+          if (stmt.type === "nestedThread") {
+            if (remove(stmt.rules)) {
+              ControlSchemaArbiter.syncRuleFromStatements(r);
+              return true;
+            }
+          }
+        }
+        if (r.children && r.children.length > 0) {
+          if (remove(r.children)) return true;
+        }
+      }
+      return false;
+    }
+
+    remove(rootRules);
+  }
+
+  private static findRuleListForThread(schema: ControlSchema, threadId: string): ControlRule[] | null {
+    const rootRules =
+      this.activeTab === "keyboardMouse"
+        ? schema.keyboardMouse.rules
+        : this.activeTab === "gamepad"
+          ? schema.gamepad.rules
+          : schema.touch.rules;
+
+    function search(list: ControlRule[]): ControlRule[] | null {
+      if (list.some((r) => r.threadId === threadId)) {
+        return list;
+      }
+      for (const r of list) {
+        for (const stmt of ControlSchemaArbiter.getRuleBody(r)) {
+          if (stmt.type === "nestedThread") {
+            const found = search(stmt.rules);
+            if (found) return found;
+          }
+        }
+        if (r.children && r.children.length > 0) {
+          const found = search(r.children);
+          if (found) return found;
+        }
+      }
+      return null;
+    }
+
+    return search(rootRules);
+  }
+
+  private static addActionToRule(rule: ControlRule): void {
+    const stmts = ControlSchemaArbiter.getRuleBody(rule);
+    stmts.push({
+      type: "action",
+      action: { moduleId: "locomotion", intent: "jump" },
+    });
+    rule.body = stmts;
+    ControlSchemaArbiter.syncRuleFromStatements(rule);
+    this.renderActiveView();
+  }
+
+  private static addNestedThreadToRule(rule: ControlRule): void {
+    const stmts = ControlSchemaArbiter.getRuleBody(rule);
+    const subThreadId = `subthread-${Date.now().toString(36)}${Math.random().toString(36).substring(2, 5)}`;
+    const newChildRule: ControlRule = {
+      id: "rule-" + Date.now().toString(36) + Math.random().toString(36).substring(2, 5),
+      name: "Nested Action Branch",
+      enabled: true,
+      priority: 50,
+      threadId: subThreadId,
+      trigger: { device: "keyboard", code: "Always", mode: "hold" },
+      conditions: [{ type: "always" }],
+      condition: { type: "always" },
+      actions: [{ moduleId: "throwPickup", intent: "grabItem" }],
+      action: { moduleId: "throwPickup", intent: "grabItem" },
+      body: [{ type: "action", action: { moduleId: "throwPickup", intent: "grabItem" } }],
+    };
+    stmts.push({
+      type: "nestedThread",
+      threadId: subThreadId,
+      rules: [newChildRule],
+    });
+    rule.body = stmts;
+    ControlSchemaArbiter.syncRuleFromStatements(rule);
+    this.renderActiveView();
+  }
+
+  private static moveStatement(rule: ControlRule, stmtIdx: number, delta: -1 | 1): void {
+    const stmts = ControlSchemaArbiter.getRuleBody(rule);
+    const targetIdx = stmtIdx + delta;
+    if (targetIdx < 0 || targetIdx >= stmts.length) return;
+    const temp = stmts[stmtIdx];
+    stmts[stmtIdx] = stmts[targetIdx];
+    stmts[targetIdx] = temp;
+    rule.body = stmts;
+    ControlSchemaArbiter.syncRuleFromStatements(rule);
+    this.renderActiveView();
+  }
+
+  private static deleteStatement(rule: ControlRule, stmtIdx: number): void {
+    const stmts = ControlSchemaArbiter.getRuleBody(rule);
+    if (stmtIdx >= 0 && stmtIdx < stmts.length) {
+      stmts.splice(stmtIdx, 1);
+      rule.body = stmts;
+      ControlSchemaArbiter.syncRuleFromStatements(rule);
+      this.renderActiveView();
+    }
+  }
+
+  private static moveBranch(schema: ControlSchema, threadId: string, branchIdx: number, delta: -1 | 1): void {
+    const list = this.findRuleListForThread(schema, threadId);
+    if (!list) return;
+    const threadRules = list.filter((r) => r.threadId === threadId);
+    const targetBranchIdx = branchIdx + delta;
+    if (targetBranchIdx < 0 || targetBranchIdx >= threadRules.length) return;
+    const ruleA = threadRules[branchIdx];
+    const ruleB = threadRules[targetBranchIdx];
+    const idxA = list.indexOf(ruleA);
+    const idxB = list.indexOf(ruleB);
+    if (idxA !== -1 && idxB !== -1) {
+      list[idxA] = ruleB;
+      list[idxB] = ruleA;
+      this.renderActiveView();
+    }
+  }
+
+  private static moveCascadeBlock(schema: ControlSchema, threadId: string, delta: -1 | 1): void {
+    const rootRules =
+      this.activeTab === "keyboardMouse"
+        ? schema.keyboardMouse.rules
+        : this.activeTab === "gamepad"
+          ? schema.gamepad.rules
+          : schema.touch.rules;
+
+    const distinctThreadIds: string[] = [];
+    for (const r of rootRules) {
+      const tId = r.threadId || `thread-${r.id}`;
+      if (!distinctThreadIds.includes(tId)) {
+        distinctThreadIds.push(tId);
+      }
+    }
+
+    const curIdx = distinctThreadIds.indexOf(threadId);
+    const targetIdx = curIdx + delta;
+    if (curIdx === -1 || targetIdx < 0 || targetIdx >= distinctThreadIds.length) return;
+
+    const otherThreadId = distinctThreadIds[targetIdx];
+    const groups = new Map<string, ControlRule[]>();
+    for (const tId of distinctThreadIds) {
+      groups.set(tId, []);
+    }
+    for (const r of rootRules) {
+      const tId = r.threadId || `thread-${r.id}`;
+      groups.get(tId)?.push(r);
+    }
+
+    distinctThreadIds[curIdx] = otherThreadId;
+    distinctThreadIds[targetIdx] = threadId;
+
+    rootRules.length = 0;
+    for (const tId of distinctThreadIds) {
+      const grp = groups.get(tId);
+      if (grp) rootRules.push(...grp);
+    }
+    this.renderActiveView();
+  }
+
+  // --- "Press Input to Bind" Tag Recorder (Layer 1) ---
+
+  private static syncRulesForTag(schema: ControlSchema, tag: InputTagBinding): void {
+    const rules =
+      this.activeTab === "keyboardMouse"
+        ? schema.keyboardMouse.rules
+        : this.activeTab === "gamepad"
+          ? schema.gamepad.rules
+          : schema.touch.rules;
+    for (const rule of rules) {
+      if (rule.tagId === tag.id) {
+        rule.trigger.device = tag.trigger.device;
+        rule.trigger.code = tag.trigger.code;
+        rule.trigger.chordModifiers = tag.trigger.chordModifiers ? [...tag.trigger.chordModifiers] : undefined;
+      }
+    }
+  }
+
+  private static startTagTriggerListening(tagId: string): void {
+    if (this.recorderCleanup) this.recorderCleanup();
+    this.listeningTagId = tagId;
+    this.renderActiveView();
+
+    if (!this.workingSchema) return;
+    const schema = this.workingSchema;
+    const tags = this.getActiveDeviceTags(schema);
+    const tag = tags.find((t) => t.id === tagId);
+    if (!tag) return;
+
+    if (this.activeTab === "gamepad") {
+      let isDone = false;
+      let animId: number | null = null;
+
+      const pollGamepad = () => {
+        if (isDone) return;
+        const gamepads = typeof navigator.getGamepads === "function" ? navigator.getGamepads() : [];
+        for (let g = 0; g < gamepads.length; g++) {
+          const gp = gamepads[g];
+          if (!gp) continue;
+          for (let b = 0; b < gp.buttons.length; b++) {
+            if (gp.buttons[b].pressed || gp.buttons[b].value > 0.5) {
+              const code = ControlSchemaArbiter.formatGamepadButtonIndex(b);
+              tag.trigger = {
+                device: "gamepad",
+                code,
+                mode: "press",
+              };
+              this.syncRulesForTag(schema, tag);
+              cleanup();
+              this.listeningTagId = null;
+              this.renderActiveView();
+              return;
+            }
+          }
+        }
+        animId = requestAnimationFrame(pollGamepad);
+      };
+
+      const cleanup = () => {
+        isDone = true;
+        if (animId !== null) cancelAnimationFrame(animId);
+        window.removeEventListener("keydown", onKeyDown, true);
+        if (this.popoutWindow && !this.popoutWindow.closed) {
+          this.popoutWindow.removeEventListener("keydown", onKeyDown, true);
+        }
+        this.recorderCleanup = null;
+      };
+
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.code === "Escape") {
+          cleanup();
+          this.listeningTagId = null;
+          this.renderActiveView();
+        }
+      };
+
+      this.recorderCleanup = cleanup;
+      window.addEventListener("keydown", onKeyDown, true);
+      if (this.popoutWindow && !this.popoutWindow.closed) {
+        this.popoutWindow.addEventListener("keydown", onKeyDown, true);
+      }
+      animId = requestAnimationFrame(pollGamepad);
+      return;
+    }
+
+    // Keyboard & Mouse recording with immediate modifier detection + chord support
+    let heldModifier: string | null = null;
+    let chordTimer: any = null;
+
+    const commitTrigger = (device: "keyboard" | "mouse", code: string, chordModifiers?: string[]) => {
+      tag.trigger = {
+        device,
+        code,
+        chordModifiers: chordModifiers && chordModifiers.length > 0 ? chordModifiers : undefined,
+        mode: "press",
+      };
+      this.syncRulesForTag(schema, tag);
+      cleanup();
+      this.listeningTagId = null;
+      this.renderActiveView();
+    };
+
+    const isModifier = (code: string) =>
+      ["AltLeft", "AltRight", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "MetaLeft", "MetaRight"].includes(code);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.code === "Escape") {
+        cleanup();
+        this.listeningTagId = null;
+        this.renderActiveView();
+        return;
+      }
+
+      if (isModifier(e.code)) {
+        if (!heldModifier) {
+          heldModifier = e.code;
+          // Set ~250ms timer to bind as standalone modifier if no second key is pressed
+          chordTimer = setTimeout(() => {
+            if (heldModifier) {
+              commitTrigger("keyboard", heldModifier);
+            }
+          }, 250);
+        }
+        return;
+      }
+
+      // Non-modifier pressed!
+      if (heldModifier) {
+        if (chordTimer) clearTimeout(chordTimer);
+        commitTrigger("keyboard", e.code, [heldModifier]);
+      } else {
+        commitTrigger("keyboard", e.code);
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      // If releasing the modifier before another key was pressed, bind immediately as standalone
+      if (heldModifier && e.code === heldModifier) {
+        if (chordTimer) clearTimeout(chordTimer);
+        commitTrigger("keyboard", heldModifier);
+      }
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      const btnName = e.button === 0 ? "MouseLeft" : e.button === 1 ? "MouseMiddle" : "MouseRight";
+      if (heldModifier) {
+        if (chordTimer) clearTimeout(chordTimer);
+        commitTrigger("mouse", btnName, [heldModifier]);
+      } else {
+        commitTrigger("mouse", btnName);
+      }
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+
+    const cleanup = () => {
+      if (chordTimer) clearTimeout(chordTimer);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("mousedown", onMouseDown, true);
+      window.removeEventListener("contextmenu", onContextMenu, true);
+      if (this.popoutWindow && !this.popoutWindow.closed) {
+        this.popoutWindow.removeEventListener("keydown", onKeyDown, true);
+        this.popoutWindow.removeEventListener("keyup", onKeyUp, true);
+        this.popoutWindow.removeEventListener("mousedown", onMouseDown, true);
+        this.popoutWindow.removeEventListener("contextmenu", onContextMenu, true);
+      }
+      this.recorderCleanup = null;
+    };
+
+    this.recorderCleanup = cleanup;
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("mousedown", onMouseDown, true);
+    window.addEventListener("contextmenu", onContextMenu, true);
+    if (this.popoutWindow && !this.popoutWindow.closed) {
+      this.popoutWindow.addEventListener("keydown", onKeyDown, true);
+      this.popoutWindow.addEventListener("keyup", onKeyUp, true);
+      this.popoutWindow.addEventListener("mousedown", onMouseDown, true);
+      this.popoutWindow.addEventListener("contextmenu", onContextMenu, true);
+    }
+  }
+
+  private static startForwardTriggerListening(): void {
+    if (this.recorderCleanup) this.recorderCleanup();
+    this.listeningForwardTrigger = true;
+    this.renderActiveView();
+
+    if (!this.workingSchema) return;
+    const schema = this.workingSchema;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.code === "Escape") {
+        cleanup();
+        this.listeningForwardTrigger = false;
+        this.renderActiveView();
+        return;
+      }
+
+      schema.keyboardMouse.locomotion.forwardTrigger = {
+        device: "keyboard",
+        code: e.code,
+        mode: "hold",
+      };
+      cleanup();
+      this.listeningForwardTrigger = false;
+      this.renderActiveView();
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const btnName = e.button === 0 ? "MouseLeft" : e.button === 1 ? "MouseMiddle" : "MouseRight";
+      schema.keyboardMouse.locomotion.forwardTrigger = {
+        device: "mouse",
+        code: btnName,
+        mode: "hold",
+      };
+      cleanup();
+      this.listeningForwardTrigger = false;
+      this.renderActiveView();
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("mousedown", onMouseDown, true);
+      window.removeEventListener("contextmenu", onContextMenu, true);
+      if (this.popoutWindow && !this.popoutWindow.closed) {
+        this.popoutWindow.removeEventListener("keydown", onKeyDown, true);
+        this.popoutWindow.removeEventListener("mousedown", onMouseDown, true);
+        this.popoutWindow.removeEventListener("contextmenu", onContextMenu, true);
+      }
+      this.recorderCleanup = null;
+    };
+
+    this.recorderCleanup = cleanup;
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("mousedown", onMouseDown, true);
+    window.addEventListener("contextmenu", onContextMenu, true);
+    if (this.popoutWindow && !this.popoutWindow.closed) {
+      this.popoutWindow.addEventListener("keydown", onKeyDown, true);
+      this.popoutWindow.addEventListener("mousedown", onMouseDown, true);
+      this.popoutWindow.addEventListener("contextmenu", onContextMenu, true);
+    }
+  }
+
+  private static startLocoKeyListening(keyName: "moveForwardKey" | "reverseKey" | "strafeLeftKey" | "strafeRightKey"): void {
+    if (this.recorderCleanup) this.recorderCleanup();
+    this.listeningLocoKey = keyName;
+    this.renderActiveView();
+
+    if (!this.workingSchema) return;
+    const schema = this.workingSchema;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.code === "Escape") {
+        cleanup();
+        this.listeningLocoKey = null;
+        this.renderActiveView();
+        return;
+      }
+
+      schema.keyboardMouse.locomotion[keyName] = e.code;
+      cleanup();
+      this.listeningLocoKey = null;
+      this.renderActiveView();
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      if (this.popoutWindow && !this.popoutWindow.closed) {
+        this.popoutWindow.removeEventListener("keydown", onKeyDown, true);
+      }
+      this.recorderCleanup = null;
+    };
+
+    this.recorderCleanup = cleanup;
+    window.addEventListener("keydown", onKeyDown, true);
+    if (this.popoutWindow && !this.popoutWindow.closed) {
+      this.popoutWindow.addEventListener("keydown", onKeyDown, true);
+    }
+  }
+
+  // --- Categorized Action Function Popover ---
+
+  private static showActionPickerMenu(ruleId: string, statementIdx: number, anchorBtn: HTMLElement): void {
+    const activeDoc = this.popoutWindow && !this.popoutWindow.closed ? this.popoutWindow.document : document;
+    const existing = activeDoc.getElementById("action-picker-popover");
+    if (existing) existing.remove();
+
+    if (!this.modalChar || !this.workingSchema) return;
+    const char = this.modalChar;
+    const rule = this.findRule(this.workingSchema, ruleId);
+    if (!rule) return;
+
+    const { attached, unattached } = ControlActionCatalog.getCategorizedForCharacter(char);
+
+    const popover = activeDoc.createElement("div");
+    popover.id = "action-picker-popover";
+    popover.style.cssText = `
+      position: fixed;
+      z-index: 10005;
+      background: #090d16;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      border-radius: 8px;
+      padding: 10px;
+      max-height: 340px;
+      width: 290px;
+      overflow-y: auto;
+      box-shadow: 0 15px 35px rgba(0,0,0,0.85);
+      backdrop-filter: blur(12px);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-family: inherit;
+    `;
+
+    const rect = anchorBtn.getBoundingClientRect();
+    const winHeight = this.popoutWindow && !this.popoutWindow.closed ? this.popoutWindow.innerHeight : window.innerHeight;
+    const winWidth = this.popoutWindow && !this.popoutWindow.closed ? this.popoutWindow.innerWidth : window.innerWidth;
+    popover.style.top = `${Math.min(winHeight - 360, rect.bottom + 4)}px`;
+    popover.style.left = `${Math.max(10, Math.min(winWidth - 310, rect.left - 100))}px`;
+
+    popover.innerHTML = `
+      <div style="font-size: 0.74rem; font-weight: 700; color: #ffffff; padding-bottom: 6px; border-bottom: 1px solid rgba(148, 163, 184, 0.2);">
+        Select Target Action Function
+      </div>
+
+      <!-- Attached Modules (Prioritized) -->
+      <div style="display: flex; flex-direction: column; gap: 4px;">
+        <span style="font-size: 0.66rem; font-weight: 700; color: #94a3b8; letter-spacing: 0.05em;">⭐ ATTACHED MODULES</span>
+        ${attached
+        .map(
+          (cat) => `
+          <div style="display: flex; flex-direction: column; background: rgba(255,255,255,0.03); border: 1px solid rgba(148, 163, 184, 0.15); border-radius: 4px; padding: 4px;">
+            <span style="font-size: 0.70rem; font-weight: 600; color: #ffffff;">${cat.icon} ${cat.label}</span>
+            <div style="display: flex; flex-direction: column; gap: 2px; margin-top: 2px; padding-left: 6px;">
+              ${cat.actions
+              .map(
+                (act) => `
+                <button class="btn-select-action" data-mod="${cat.id}" data-intent="${act.id}" style="text-align: left; background: none; border: none; color: #ffffff; font-size: 0.70rem; padding: 3px 4px; border-radius: 3px; cursor: pointer;">
+                  • <strong style="color: #ffffff;">${act.label}</strong>
+                </button>
+              `
+              )
+              .join("")}
+            </div>
+          </div>
+        `
+        )
+        .join("")}
+      </div>
+
+      <!-- Unattached Modules (Collapsed by default) -->
+      ${unattached.length > 0
+        ? `
+        <details style="margin-top: 4px;">
+          <summary style="font-size: 0.66rem; font-weight: 700; color: #94a3b8; cursor: pointer;">
+            📦 OTHER MODULES (${unattached.length})
+          </summary>
+          <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 4px;">
+            ${unattached
+          .map(
+            (cat) => `
+              <div style="display: flex; flex-direction: column; background: rgba(0,0,0,0.3); border-radius: 4px; padding: 4px;">
+                <span style="font-size: 0.68rem; color: #64748b;">${cat.icon} ${cat.label}</span>
+                <div style="display: flex; flex-direction: column; gap: 2px; padding-left: 6px;">
+                  ${cat.actions
+                .map(
+                  (act) => `
+                    <button class="btn-select-action" data-mod="${cat.id}" data-intent="${act.id}" style="text-align: left; background: none; border: none; color: #64748b; font-size: 0.68rem; padding: 2px 4px; cursor: pointer;">
+                      • ${act.label}
+                    </button>
+                  `
+                )
+                .join("")}
+                </div>
+              </div>
+            `
+          )
+          .join("")}
+          </div>
+        </details>
+      `
+        : ""
+      }
+    `;
+
+    activeDoc.body.appendChild(popover);
+
+    popover.querySelectorAll(".btn-select-action").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!this.workingSchema) return;
+        const schema = this.workingSchema;
+        const mod = (btn as HTMLElement).dataset.mod;
+        const intent = (btn as HTMLElement).dataset.intent;
+        if (mod && intent) {
+          const actDef = ControlActionCatalog.findAction(mod, intent);
+          if (actDef?.recommendedMode && rule.trigger.mode === "press") {
+            rule.trigger.mode = actDef.recommendedMode;
+          }
+          const stmts = ControlSchemaArbiter.getRuleBody(rule);
+          if (stmts[statementIdx] && stmts[statementIdx].type === "action") {
+            (stmts[statementIdx] as ActionStatement).action.moduleId = mod;
+            (stmts[statementIdx] as ActionStatement).action.intent = intent;
+            if (mod === "staging" && intent === "setStage") {
+              const defaultGrp = ControlsInspector.getActiveStageGroups(schema)[0]?.name || "default";
+              const existingArgs = (stmts[statementIdx] as ActionStatement).action.args || {};
+              (stmts[statementIdx] as ActionStatement).action.args = {
+                group: existingArgs.group || defaultGrp,
+                stage: existingArgs.stage || "none",
+              };
+            }
+          } else {
+            const actions = ControlSchemaArbiter.getRuleActions(rule);
+            if (actions[statementIdx]) {
+              actions[statementIdx].moduleId = mod;
+              actions[statementIdx].intent = intent;
+              if (mod === "staging" && intent === "setStage") {
+                const defaultGrp = ControlsInspector.getActiveStageGroups(schema)[0]?.name || "default";
+                const existingArgs = actions[statementIdx].args || {};
+                actions[statementIdx].args = {
+                  group: existingArgs.group || defaultGrp,
+                  stage: existingArgs.stage || "none",
+                };
+              }
+            } else {
+              const defaultGrp = ControlsInspector.getActiveStageGroups(schema)[0]?.name || "default";
+              actions.push({
+                moduleId: mod,
+                intent,
+                args: mod === "staging" ? { group: defaultGrp, stage: "none" } : undefined,
+              });
+            }
+            rule.actions = actions;
+            rule.action = actions[0];
+          }
+          rule.body = stmts;
+          ControlSchemaArbiter.syncRuleFromStatements(rule);
+          popover.remove();
+          this.renderActiveView();
+        }
+      });
+    });
+
+    const onDocClick = (e: MouseEvent) => {
+      if (!popover.contains(e.target as Node) && e.target !== anchorBtn) {
+        popover.remove();
+        activeDoc.removeEventListener("click", onDocClick);
+      }
+    };
+    setTimeout(() => activeDoc.addEventListener("click", onDocClick), 10);
+  }
+}
+
+// Expose on window for popout cross-window communication & register beforeunload hook
+if (typeof window !== "undefined") {
+  (window as any).ControlsInspector = ControlsInspector;
+
+  window.addEventListener("beforeunload", () => {
+    ControlsInspector.isParentReloading = true;
+    if (ControlsInspector.popoutWindow && !ControlsInspector.popoutWindow.closed) {
+      try {
+        (ControlsInspector.popoutWindow as any).__needsRebind = true;
+        const root = ControlsInspector.popoutWindow.document.getElementById("controls-window-root");
+        if (root) {
+          root.innerHTML = `
+            <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:100vh; font-family:sans-serif; color:#94a3b8; background:#090d16;">
+              <div style="font-size:2rem; animation: pulse 1s infinite;">🔄</div>
+              <div style="margin-top:12px; font-size:1rem; font-weight:600; color:#ffffff;">Reloading with Game...</div>
+              <div style="margin-top:4px; font-size:0.75rem;">Reconnecting controls schema to refreshed game instance</div>
+            </div>
+          `;
+        }
+      } catch { }
+    }
+  });
+}
+
