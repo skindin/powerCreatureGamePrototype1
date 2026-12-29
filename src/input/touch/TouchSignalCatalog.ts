@@ -9,6 +9,7 @@ export type TouchSignalKind =
   | "touch"
   | "tap"
   | "doubleTap"
+  | "doubleTapHold"
   | "hold"
   | "centerHold"
   | "centerHoldRelease"
@@ -115,6 +116,7 @@ export function getCompatibleTriggerOptions(widgets: TouchWidgetConfig[]): Touch
       opts.push(
         { code: `Touch:${w.id}:touch`, label: `${name} — Any Touch / Hold` },
         { code: `Touch:${w.id}:tap`, label: `${name} — Tap Handle (No Drag)` },
+        { code: `Touch:${w.id}:doubleTapHold`, label: `${name} — Double-Tap & Hold` },
         { code: `Touch:${w.id}:centerHold`, label: `${name} — Center Hold (No Drag)` },
         { code: `Touch:${w.id}:centerHoldRelease`, label: `${name} — Center Hold Release` },
         { code: `Touch:${w.id}:drag`, label: `${name} — Drag Outside Center` },
@@ -225,6 +227,7 @@ export function formatTouchSignalLabel(
     touch: "Touch",
     tap: "Tap",
     doubleTap: "Double Tap",
+    doubleTapHold: "Double-Tap & Hold",
     hold: "Hold",
     centerHold: "Center Hold",
     centerHoldRelease: "Center Hold Release",
@@ -500,11 +503,24 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         id: "jump_btn",
         name: "Jump",
         type: "button",
-        x: 0.93,
+        x: 0.83,
         y: 0.84,
         scale: 0.085,
         color: "#38bdf8",
         icon: "🦘",
+        visibilityCondition: "always",
+        tapMaxMs: 220,
+        holdMinMs: 220,
+      },
+      {
+        id: "sprint_btn",
+        name: "Sprint Toggle",
+        type: "button",
+        x: 0.93,
+        y: 0.84,
+        scale: 0.08,
+        color: "#f59e0b",
+        icon: "⚡",
         visibilityCondition: "always",
         tapMaxMs: 220,
         holdMinMs: 220,
@@ -532,11 +548,11 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         mode: "analogStick",
         touchMoveVectorCode: "Touch:move_stick:ringVec:ring_walk",
         sprint: {
-          code: "Touch:move_stick:tap",
+          code: "Touch:sprint_btn:press",
           mode: "toggle",
           requireCleanPress: true,
         },
-        doubleTapDirectionToSprint: false,
+        doubleTapDirectionToSprint: true,
       },
       {
         type: "jump",

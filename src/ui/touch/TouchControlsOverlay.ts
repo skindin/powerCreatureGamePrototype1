@@ -497,13 +497,18 @@ export class TouchControlsOverlay {
         if (nodes.handle) {
           const touchWalkBlk = char?.controlSchema?.touch?.blocks?.find(
             (b) => b && b.enabled && (b.type === "walkSprint" || (b.type as string) === "locomotion")
-          ) as { sprint?: { code?: string | null; mode?: string } } | undefined;
+          ) as { touchMoveVectorCode?: string | null; sprint?: { code?: string | null; mode?: string } } | undefined;
+          const touchMoveCode = touchWalkBlk?.touchMoveVectorCode;
+          const touchMoveWid =
+            touchMoveCode && touchMoveCode.startsWith("Touch:") ? touchMoveCode.split(":")[1] : "move_stick";
+          const isTouchMoveStick = widget.id === touchMoveWid || widget.id === "move_stick";
           const isTouchSprintToggleWidget = Boolean(
             touchWalkBlk?.sprint?.mode === "toggle" &&
             touchWalkBlk?.sprint?.code === `Touch:${widget.id}:tap`
           );
           const isTouchSprintOn = Boolean(
-            isTouchSprintToggleWidget && (char as any)?._touchSprintToggledOn
+            (isTouchSprintToggleWidget || isTouchMoveStick) &&
+            (char?.isSprinting || (char as any)?._touchSprintToggledOn)
           );
           const isLockEnabled = Boolean(st?.positionLockEnabled);
           const isLockActive = Boolean(st?.lockedActive);
@@ -576,6 +581,16 @@ export class TouchControlsOverlay {
           throwStyleCode && throwStyleCode.startsWith("Touch:") ? throwStyleCode.split(":")[1] : null;
         const isThrowStyleBtn = widget.id === "throw_style_btn" || (throwStyleWid !== null && widget.id === throwStyleWid);
 
+        const touchWalkBlkBtn = char?.controlSchema?.touch?.blocks?.find(
+          (b) => b && b.enabled && (b.type === "walkSprint" || (b.type as string) === "locomotion")
+        ) as { sprint?: { code?: string | null; mode?: string } } | undefined;
+        const sprintBtnCode = touchWalkBlkBtn?.sprint?.code;
+        const sprintBtnWid =
+          touchWalkBlkBtn?.sprint?.mode === "toggle" && sprintBtnCode && sprintBtnCode.startsWith("Touch:")
+            ? sprintBtnCode.split(":")[1]
+            : null;
+        const isSprintToggleBtn = widget.id === "sprint_btn" || (sprintBtnWid !== null && widget.id === sprintBtnWid);
+
         nodes.root.style.display = "flex";
         nodes.root.style.left = `${homePxX}px`;
         nodes.root.style.top = `${homePxY}px`;
@@ -600,6 +615,22 @@ export class TouchControlsOverlay {
             : (isTouching ? "0.96" : "0.68");
           if (nodes.handleIcon) {
             nodes.handleIcon.textContent = isPower ? "💥" : "🎯";
+            nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
+          }
+        } else if (isSprintToggleBtn) {
+          const isSprintOn = Boolean(char?.isSprinting || (char as any)?._touchSprintToggledOn);
+          nodes.root.style.border = `2px solid ${isTouching ? "#ffffff" : (isSprintOn ? "#f59e0b" : color)}`;
+          nodes.root.style.background = isSprintOn
+            ? (isTouching ? "#f59e0b99" : "rgba(245, 158, 11, 0.30)")
+            : (isTouching ? `${color}99` : "rgba(15, 23, 42, 0.55)");
+          nodes.root.style.boxShadow = isSprintOn
+            ? "0 0 12px rgba(245, 158, 11, 0.55), 0 4px 14px rgba(0,0,0,0.42)"
+            : "0 4px 14px rgba(0,0,0,0.42)";
+          nodes.root.style.opacity = isSprintOn
+            ? (isTouching ? "0.98" : "0.92")
+            : (isTouching ? "0.96" : "0.72");
+          if (nodes.handleIcon) {
+            nodes.handleIcon.textContent = icon;
             nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
           }
         } else {

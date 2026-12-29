@@ -3440,6 +3440,7 @@ export class ModularBlockEvaluator {
         windowMs?: number;
         dirCodes: string[];
         moveMag: number;
+        touchMoveWidgetId?: string | null;
       }
     ): void => {
       let doubleTapTriggered = false;
@@ -3504,6 +3505,29 @@ export class ModularBlockEvaluator {
         dtState.zeroMoveSince = null;
       }
 
+      const touchMoveWid = execCtx.touchStates ? (doubleTapConfig?.touchMoveWidgetId ?? null) : null;
+      const rawTouchDoubleTapHold = Boolean(
+        execCtx.touchStates &&
+        dtEnabled &&
+        touchMoveWid &&
+        execCtx.touchStates.isDown(`Touch:${touchMoveWid}:doubleTapHold`)
+      );
+      if (execCtx.touchStates && !rawTouchDoubleTapHold) {
+        (char as any)._touchDoubleTapSprintSuppressed = false;
+      }
+      const touchDoubleTapActive = Boolean(
+        rawTouchDoubleTapHold && !(char as any)._touchDoubleTapSprintSuppressed
+      );
+      const isMovingNow = (doubleTapConfig?.moveMag ?? Math.hypot(moveX, moveY)) >= 0.05;
+      if (execCtx.touchStates) {
+        if (isMovingNow && Boolean((char as any)._touchSprintToggledOn)) {
+          (char as any)._touchSprintHasMovedSinceToggle = true;
+        } else if (!isMovingNow && Boolean((char as any)._touchSprintHasMovedSinceToggle)) {
+          (char as any)._touchSprintToggledOn = false;
+          (char as any)._touchSprintHasMovedSinceToggle = false;
+        }
+      }
+
       const hasExplicitSprintCode = Boolean(sprintSlot?.code);
       if (hasExplicitSprintCode && sprintSlot) {
         const isSprintHold = sprintSlot.mode !== "toggle";
@@ -3511,17 +3535,31 @@ export class ModularBlockEvaluator {
           const toggleSprintSlot: BlockInputSlot = { ...sprintSlot, requireCleanPress: true };
           if (execCtx.touchStates) {
             if (isSlotActive(toggleSprintSlot, "down", true, blockId, `${intentPrefix}.sprintToggle`)) {
-              (char as any)._touchSprintToggledOn = !(char as any)._touchSprintToggledOn;
-              if (!(char as any)._touchSprintToggledOn) {
+              const currentlySprintingOrArmed = Boolean(
+                (char as any)._touchSprintToggledOn || touchDoubleTapActive
+              );
+              if (currentlySprintingOrArmed) {
+                (char as any)._touchSprintToggledOn = false;
+                (char as any)._touchSprintHasMovedSinceToggle = false;
                 dtState.active = false;
+                if (rawTouchDoubleTapHold) {
+                  (char as any)._touchDoubleTapSprintSuppressed = true;
+                }
+              } else {
+                (char as any)._touchSprintToggledOn = true;
+                (char as any)._touchSprintHasMovedSinceToggle = isMovingNow;
               }
               claimSlot(toggleSprintSlot, blockId, `${intentPrefix}.sprintToggle`, true);
             }
             if (doubleTapTriggered) {
               (char as any)._touchSprintToggledOn = true;
+              (char as any)._touchSprintHasMovedSinceToggle = isMovingNow;
             }
-            char.isSprinting = Boolean((char as any)._touchSprintToggledOn || dtState.active);
-            if (char.isSprinting) {
+            const touchSprintActive = Boolean(
+              (char as any)._touchSprintToggledOn || touchDoubleTapActive || dtState.active
+            );
+            char.isSprinting = touchSprintActive;
+            if (touchSprintActive) {
               isSprinting = true;
             }
           } else {
@@ -3543,7 +3581,7 @@ export class ModularBlockEvaluator {
           if (isSlotActive(sprintSlot, "hold", false, blockId, `${intentPrefix}.sprint`)) {
             isSprinting = true;
             claimSlot(sprintSlot, blockId, `${intentPrefix}.sprint`, false);
-          } else if (dtState.active) {
+          } else if (dtState.active || touchDoubleTapActive) {
             isSprinting = true;
           } else {
             isSprinting = false;
@@ -3551,7 +3589,7 @@ export class ModularBlockEvaluator {
           char.isSprinting = isSprinting;
         }
       } else if (dtEnabled) {
-        isSprinting = dtState.active;
+        isSprinting = Boolean(dtState.active || touchDoubleTapActive);
         char.isSprinting = isSprinting;
       } else if (sprintSlot) {
         isSprinting = false;
@@ -4197,6 +4235,7 @@ export class ModularBlockEvaluator {
             windowMs: b.doubleTapSprintWindowMs,
             dirCodes: walkDirCodes,
             moveMag: Math.hypot(moveX, moveY),
+            touchMoveWidgetId: execCtx.touchStates ? getTouchWidgetId(b.touchMoveVectorCode) : null,
           });
 
           // Brake (legacy fallback on walk block if any)

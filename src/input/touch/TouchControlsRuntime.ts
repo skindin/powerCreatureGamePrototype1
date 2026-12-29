@@ -33,6 +33,7 @@ export interface LiveTouchWidgetState {
   isDragging: boolean;
   isCenterHold: boolean;
   emittedCenterHoldFrame: boolean;
+  isDoubleTapHold: boolean;
   inCancelZone: boolean;
   isHold: boolean;
   positionLockEnabled: boolean;
@@ -139,6 +140,7 @@ export class TouchControlsRuntime {
         isDragging: false,
         isCenterHold: false,
         emittedCenterHoldFrame: false,
+        isDoubleTapHold: false,
         inCancelZone: false,
         isHold: false,
         positionLockEnabled: false,
@@ -238,6 +240,7 @@ export class TouchControlsRuntime {
       st.isDragging = false;
       st.isCenterHold = false;
       st.emittedCenterHoldFrame = false;
+      st.isDoubleTapHold = false;
       st.inCancelZone = false;
       st.isHold = false;
       st.lastPreFollowMag = 0;
@@ -266,6 +269,7 @@ export class TouchControlsRuntime {
       st.isDragging = false;
       st.isCenterHold = false;
       st.emittedCenterHoldFrame = false;
+      st.isDoubleTapHold = false;
       st.inCancelZone = false;
       st.isHold = false;
       st.positionLockEnabled = false;
@@ -331,6 +335,15 @@ export class TouchControlsRuntime {
     st.lastContainerH = h;
     st.homeX = widget.x ?? 0.5;
     st.homeY = widget.y ?? 0.5;
+    if (kind === "joystick") {
+      const doubleTapWindowMs = 340;
+      st.isDoubleTapHold = now - st.lastTapReleaseMs <= doubleTapWindowMs;
+      if (st.isDoubleTapHold) {
+        st.lastTapReleaseMs = -1e9;
+      }
+    } else {
+      st.isDoubleTapHold = false;
+    }
     const radiusPx = Math.max(24, (widget.scale ?? 0.14) * h);
     st.maxPointerTravelPx = 0;
     if (kind === "joystick" && this.getPositionLockTrigger(widget) !== "none" && st.positionLockEnabled && st.lockedActive) {
@@ -364,6 +377,7 @@ export class TouchControlsRuntime {
     st.pendingDeltaPxY = 0;
     st.isDragging = false;
     st.emittedCenterHoldFrame = false;
+    st.isDoubleTapHold = false;
     st.inCancelZone = false;
     st.isHold = false;
     st.activeRingIds.clear();
@@ -593,6 +607,7 @@ export class TouchControlsRuntime {
         } else if (!st.hasDraggedOut) {
           if (heldMs < tapMaxMs) {
             this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+            st.lastTapReleaseMs = now;
           }
           if (!st.emittedCenterHoldFrame) {
             this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
@@ -629,6 +644,7 @@ export class TouchControlsRuntime {
     st.isDragging = false;
     st.isCenterHold = false;
     st.emittedCenterHoldFrame = false;
+    st.isDoubleTapHold = false;
     st.inCancelZone = false;
     st.isHold = false;
     if (!st.positionLockEnabled) {
@@ -867,6 +883,10 @@ export class TouchControlsRuntime {
 
         this.activeCodes.add(`Touch:${w.id}:touch`);
         this.analogValues.set(`Touch:${w.id}:touch`, 1.0);
+        if (st.touching && st.isDoubleTapHold) {
+          this.activeCodes.add(`Touch:${w.id}:doubleTapHold`);
+          this.analogValues.set(`Touch:${w.id}:doubleTapHold`, 1.0);
+        }
         if (st.isCenterHold && !st.hasDraggedOut) {
           st.emittedCenterHoldFrame = true;
           this.activeCodes.add(`Touch:${w.id}:centerHold`);
@@ -904,6 +924,10 @@ export class TouchControlsRuntime {
       } else if (kind === "trackpad") {
         this.activeCodes.add(`Touch:${w.id}:touch`);
         this.analogValues.set(`Touch:${w.id}:touch`, 1.0);
+        if (st.touching && st.isDoubleTapHold) {
+          this.activeCodes.add(`Touch:${w.id}:doubleTapHold`);
+          this.analogValues.set(`Touch:${w.id}:doubleTapHold`, 1.0);
+        }
         if (st.isHold) {
           this.activeCodes.add(`Touch:${w.id}:hold`);
           this.analogValues.set(`Touch:${w.id}:hold`, 1.0);

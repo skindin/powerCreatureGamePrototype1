@@ -3551,6 +3551,19 @@
             "holdMinMs": 220
           },
           {
+            "id": "sprint_btn",
+            "name": "Sprint Toggle",
+            "type": "button",
+            "x": 0.925,
+            "y": 0.83,
+            "scale": 0.08,
+            "color": "#f59e0b",
+            "icon": "⚡",
+            "visibilityCondition": "always",
+            "tapMaxMs": 220,
+            "holdMinMs": 220
+          },
+          {
             "id": "melee_btn",
             "name": "Melee",
             "type": "button",
@@ -3575,11 +3588,11 @@
             "mode": "analogStick",
             "touchMoveVectorCode": "Touch:move_stick:ringVec:ring_walk",
             "sprint": {
-              "code": "Touch:move_stick:tap",
+              "code": "Touch:sprint_btn:press",
               "mode": "toggle",
               "requireCleanPress": true
             },
-            "doubleTapDirectionToSprint": false
+            "doubleTapDirectionToSprint": true
           },
           {
             "type": "jump",
@@ -7632,6 +7645,19 @@
                 "holdMinMs": 220
               },
               {
+                "id": "sprint_btn",
+                "name": "Sprint Toggle",
+                "type": "button",
+                "x": 0.925,
+                "y": 0.83,
+                "scale": 0.08,
+                "color": "#f59e0b",
+                "icon": "⚡",
+                "visibilityCondition": "always",
+                "tapMaxMs": 220,
+                "holdMinMs": 220
+              },
+              {
                 "id": "melee_btn",
                 "name": "Melee",
                 "type": "button",
@@ -7656,11 +7682,11 @@
                 "mode": "analogStick",
                 "touchMoveVectorCode": "Touch:move_stick:ringVec:ring_walk",
                 "sprint": {
-                  "code": "Touch:move_stick:tap",
+                  "code": "Touch:sprint_btn:press",
                   "mode": "toggle",
                   "requireCleanPress": true
                 },
-                "doubleTapDirectionToSprint": false
+                "doubleTapDirectionToSprint": true
               },
               {
                 "type": "jump",
@@ -10768,6 +10794,19 @@
               "holdMinMs": 220
             },
             {
+              "id": "sprint_btn",
+              "name": "Sprint Toggle",
+              "type": "button",
+              "x": 0.925,
+              "y": 0.83,
+              "scale": 0.08,
+              "color": "#f59e0b",
+              "icon": "⚡",
+              "visibilityCondition": "always",
+              "tapMaxMs": 220,
+              "holdMinMs": 220
+            },
+            {
               "id": "melee_btn",
               "name": "Melee",
               "type": "button",
@@ -10792,11 +10831,11 @@
               "mode": "analogStick",
               "touchMoveVectorCode": "Touch:move_stick:ringVec:ring_walk",
               "sprint": {
-                "code": "Touch:move_stick:tap",
+                "code": "Touch:sprint_btn:press",
                 "mode": "toggle",
                 "requireCleanPress": true
               },
-              "doubleTapDirectionToSprint": false
+              "doubleTapDirectionToSprint": true
             },
             {
               "type": "jump",
