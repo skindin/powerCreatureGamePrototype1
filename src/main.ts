@@ -705,6 +705,28 @@ async function bootstrap(): Promise<void> {
     touchControlsOverlay.renderFrame(widgets, tChar, null);
   };
 
+  // Internal bridge for desktop_app (.exe) Mobile Mode toggle (no web UI button)
+  (window as any).__pcgSetDesktopMobileEmulation = (enabled: boolean) => {
+    if (enabled) {
+      if (gameLoop.playerManager.players.has("keyboard") && !gameLoop.playerManager.players.has("touch")) {
+        gameLoop.playerManager.removePlayer("keyboard");
+      }
+      if (!gameLoop.playerManager.players.has("touch")) {
+        gameLoop.playerManager.spawnTouchPlayer();
+      } else {
+        gameLoop.playerManager.switchTouchSessionToTouch();
+      }
+    } else {
+      if (gameLoop.playerManager.isTouchPrimarySession || gameLoop.playerManager.players.has("touch")) {
+        gameLoop.playerManager.removeTouchPlayer();
+        gameLoop.playerManager.spawnKeyboardPlayer();
+      }
+    }
+    fitCanvas();
+    setTimeout(fitCanvas, 60);
+    setTimeout(fitCanvas, 180);
+  };
+
   // Keep dev selector synced across dynamic character spawns/removals
   const joinBanner = document.createElement("div");
   joinBanner.id = "arena-join-banner";
