@@ -446,6 +446,7 @@ export class TouchControlsRuntime {
     if (rawMag > cz) {
       st.hasDraggedOut = true;
       st.isDragging = true;
+      st.isCenterHold = false;
       st.inCancelZone = false;
       const denom = Math.max(0.01, 1 - cz);
       const scaled = Math.min(1, (rawMag - cz) / denom);
@@ -561,7 +562,7 @@ export class TouchControlsRuntime {
           this.activeCodes.add(`Touch:${w.id}:dragCancel`);
           this.analogValues.set(`Touch:${w.id}:dragCancel`, 1.0);
         }
-        if ((st.isCenterHold || st.isDragging) && !st.inCancelZone) {
+        if (((st.isCenterHold && !st.hasDraggedOut) || st.isDragging) && !st.inCancelZone) {
           this.activeCodes.add(`Touch:${w.id}:holdOrDrag`);
           this.analogValues.set(`Touch:${w.id}:holdOrDrag`, st.isDragging ? st.rawMag : 1.0);
         }
@@ -647,7 +648,8 @@ export class TouchControlsRuntime {
       },
       isWidgetInCancelZone: (widgetId: string) => Boolean(statesMap.get(widgetId)?.inCancelZone),
       isWidgetDragging: (widgetId: string) => Boolean(statesMap.get(widgetId)?.isDragging),
-      isWidgetCenterHold: (widgetId: string) => Boolean(statesMap.get(widgetId)?.isCenterHold),
+      isWidgetCenterHold: (widgetId: string) =>
+        Boolean(statesMap.get(widgetId)?.isCenterHold && !statesMap.get(widgetId)?.hasDraggedOut),
       isWidgetTouching: (widgetId: string) => Boolean(statesMap.get(widgetId)?.touching),
       getActiveCodes: () => new Set(activeSnapshot),
     };
