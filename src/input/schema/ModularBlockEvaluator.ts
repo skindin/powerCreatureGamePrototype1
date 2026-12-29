@@ -3518,6 +3518,12 @@ export class ModularBlockEvaluator {
       const touchDoubleTapActive = Boolean(
         rawTouchDoubleTapHold && !(char as any)._touchDoubleTapSprintSuppressed
       );
+      const touchCenterHoldSprintToggle = Boolean(
+        execCtx.touchStates &&
+        touchMoveWid &&
+        !rawTouchDoubleTapHold &&
+        execCtx.touchStates.justPressed(`Touch:${touchMoveWid}:centerHold`)
+      );
       const isMovingNow = (doubleTapConfig?.moveMag ?? Math.hypot(moveX, moveY)) >= 0.05;
       if (execCtx.touchStates) {
         if (isMovingNow && Boolean((char as any)._touchSprintToggledOn)) {
@@ -3534,7 +3540,8 @@ export class ModularBlockEvaluator {
         if (!isSprintHold) {
           const toggleSprintSlot: BlockInputSlot = { ...sprintSlot, requireCleanPress: true };
           if (execCtx.touchStates) {
-            if (isSlotActive(toggleSprintSlot, "down", true, blockId, `${intentPrefix}.sprintToggle`)) {
+            const sprintSlotFired = isSlotActive(toggleSprintSlot, "down", true, blockId, `${intentPrefix}.sprintToggle`);
+            if (sprintSlotFired || touchCenterHoldSprintToggle) {
               const currentlySprintingOrArmed = Boolean(
                 (char as any)._touchSprintToggledOn || touchDoubleTapActive
               );
@@ -3549,7 +3556,9 @@ export class ModularBlockEvaluator {
                 (char as any)._touchSprintToggledOn = true;
                 (char as any)._touchSprintHasMovedSinceToggle = isMovingNow;
               }
-              claimSlot(toggleSprintSlot, blockId, `${intentPrefix}.sprintToggle`, true);
+              if (sprintSlotFired) {
+                claimSlot(toggleSprintSlot, blockId, `${intentPrefix}.sprintToggle`, true);
+              }
             }
             if (doubleTapTriggered) {
               (char as any)._touchSprintToggledOn = true;
@@ -3589,7 +3598,17 @@ export class ModularBlockEvaluator {
           char.isSprinting = isSprinting;
         }
       } else if (dtEnabled) {
-        isSprinting = Boolean(dtState.active || touchDoubleTapActive);
+        if (touchCenterHoldSprintToggle) {
+          const currentlyOn = Boolean((char as any)._touchSprintToggledOn || touchDoubleTapActive);
+          (char as any)._touchSprintToggledOn = !currentlyOn;
+          (char as any)._touchSprintHasMovedSinceToggle = !currentlyOn && isMovingNow;
+          if (currentlyOn) {
+            dtState.active = false;
+          }
+        }
+        isSprinting = Boolean(
+          dtState.active || touchDoubleTapActive || (execCtx.touchStates && (char as any)._touchSprintToggledOn)
+        );
         char.isSprinting = isSprinting;
       } else if (sprintSlot) {
         isSprinting = false;
