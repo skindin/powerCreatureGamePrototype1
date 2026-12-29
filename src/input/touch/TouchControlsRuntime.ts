@@ -1141,20 +1141,6 @@ export class TouchControlsRuntime {
                     this.unlockOtherWidgetsInGroup(w.id, lockGroup);
                   }
                   this.armedLockGroups.delete("*");
-                  if (w.recenterOnTouch) {
-                    st.basePxX = st.thumbPxX;
-                    st.basePxY = st.thumbPxY;
-                  }
-                  st.hasDraggedOut = false;
-                  st.isDragging = false;
-                  st.isCenterHold = false;
-                  st.inCancelZone = false;
-                  st.rawMag = 0;
-                  st.rawVector = { x: 0, y: 0 };
-                  st.vector = { x: 0, y: 0 };
-                  st.lastPreFollowMag = 0;
-                  st.activeRingIds.clear();
-                  st.ringVectors.clear();
                 }
               } else {
                 st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
