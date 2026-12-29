@@ -3325,7 +3325,7 @@
           },
           {
             "id": "throw_stick",
-            "name": "Throw / Drop",
+            "name": "Throw",
             "type": "joystick",
             "x": 0.7260714285714285,
             "y": 0.4852173913043478,
@@ -3342,8 +3342,7 @@
             "tapMaxMs": 220,
             "holdMinMs": 220,
             "enableDragCancel": true,
-            "positionLockTrigger": "centerHold",
-            "centerHoldLockMs": 420,
+            "positionLockTrigger": "tap",
             "positionLockGroup": "aim",
             "rings": [
               {
@@ -3363,7 +3362,8 @@
                 "includeBeyondOuter": true
               }
             ],
-            "showCharacterRing": true
+            "showCharacterRing": true,
+            "tapTogglesPositionLock": true
           },
           {
             "id": "laser_stick",
@@ -3505,7 +3505,7 @@
             "recenterOnTouch": true,
             "followDrag": false,
             "snapBackOnRelease": true,
-            "centerDeadzone": 0.28,
+            "centerDeadzone": 0.25,
             "tapMaxMs": 220,
             "holdMinMs": 180,
             "enableDragCancel": true,
@@ -3514,16 +3514,24 @@
                 "id": "ring_grab_deadzone",
                 "name": "Center Deadzone",
                 "innerRadius": 0,
-                "outerRadius": 0.28,
+                "outerRadius": 0.25,
                 "color": "#94a3b8",
                 "includeBeyondOuter": false
               },
               {
                 "id": "ring_grab_select",
                 "name": "Selection Range",
-                "innerRadius": 0.28,
-                "outerRadius": 1,
+                "innerRadius": 0.25,
+                "outerRadius": 0.78,
                 "color": "#10b981",
+                "includeBeyondOuter": false
+              },
+              {
+                "id": "ring_grab_drop",
+                "name": "Drop Item",
+                "innerRadius": 0.78,
+                "outerRadius": 1,
+                "color": "#f59e0b",
                 "includeBeyondOuter": true
               }
             ],
@@ -3709,7 +3717,7 @@
               "requireCleanPress": true
             },
             "drop": {
-              "code": "Touch:throw_stick:tap",
+              "code": "Touch:grab_stick:ringRelease:ring_grab_drop",
               "requireCleanPress": true
             },
             "swap": {
@@ -7463,7 +7471,7 @@
               },
               {
                 "id": "throw_stick",
-                "name": "Throw / Drop",
+                "name": "Throw",
                 "type": "joystick",
                 "x": 0.7260714285714285,
                 "y": 0.4852173913043478,
@@ -7480,8 +7488,7 @@
                 "tapMaxMs": 220,
                 "holdMinMs": 220,
                 "enableDragCancel": true,
-                "positionLockTrigger": "centerHold",
-                "centerHoldLockMs": 420,
+                "positionLockTrigger": "tap",
                 "positionLockGroup": "aim",
                 "rings": [
                   {
@@ -7501,7 +7508,8 @@
                     "includeBeyondOuter": true
                   }
                 ],
-                "showCharacterRing": true
+                "showCharacterRing": true,
+                "tapTogglesPositionLock": true
               },
               {
                 "id": "laser_stick",
@@ -7643,7 +7651,7 @@
                 "recenterOnTouch": true,
                 "followDrag": false,
                 "snapBackOnRelease": true,
-                "centerDeadzone": 0.28,
+                "centerDeadzone": 0.25,
                 "tapMaxMs": 220,
                 "holdMinMs": 180,
                 "enableDragCancel": true,
@@ -7652,16 +7660,24 @@
                     "id": "ring_grab_deadzone",
                     "name": "Center Deadzone",
                     "innerRadius": 0,
-                    "outerRadius": 0.28,
+                    "outerRadius": 0.25,
                     "color": "#94a3b8",
                     "includeBeyondOuter": false
                   },
                   {
                     "id": "ring_grab_select",
                     "name": "Selection Range",
-                    "innerRadius": 0.28,
-                    "outerRadius": 1,
+                    "innerRadius": 0.25,
+                    "outerRadius": 0.78,
                     "color": "#10b981",
+                    "includeBeyondOuter": false
+                  },
+                  {
+                    "id": "ring_grab_drop",
+                    "name": "Drop Item",
+                    "innerRadius": 0.78,
+                    "outerRadius": 1,
+                    "color": "#f59e0b",
                     "includeBeyondOuter": true
                   }
                 ],
@@ -7847,7 +7863,7 @@
                   "requireCleanPress": true
                 },
                 "drop": {
-                  "code": "Touch:throw_stick:tap",
+                  "code": "Touch:grab_stick:ringRelease:ring_grab_drop",
                   "requireCleanPress": true
                 },
                 "swap": {
@@ -10656,7 +10672,7 @@
             },
             {
               "id": "throw_stick",
-              "name": "Throw / Drop",
+              "name": "Throw",
               "type": "joystick",
               "x": 0.7260714285714285,
               "y": 0.4852173913043478,
@@ -10673,8 +10689,7 @@
               "tapMaxMs": 220,
               "holdMinMs": 220,
               "enableDragCancel": true,
-              "positionLockTrigger": "centerHold",
-              "centerHoldLockMs": 420,
+              "positionLockTrigger": "tap",
               "positionLockGroup": "aim",
               "rings": [
                 {
@@ -10694,7 +10709,8 @@
                   "includeBeyondOuter": true
                 }
               ],
-              "showCharacterRing": true
+              "showCharacterRing": true,
+              "tapTogglesPositionLock": true
             },
             {
               "id": "laser_stick",
@@ -10836,7 +10852,7 @@
               "recenterOnTouch": true,
               "followDrag": false,
               "snapBackOnRelease": true,
-              "centerDeadzone": 0.28,
+              "centerDeadzone": 0.25,
               "tapMaxMs": 220,
               "holdMinMs": 180,
               "enableDragCancel": true,
@@ -10845,16 +10861,24 @@
                   "id": "ring_grab_deadzone",
                   "name": "Center Deadzone",
                   "innerRadius": 0,
-                  "outerRadius": 0.28,
+                  "outerRadius": 0.25,
                   "color": "#94a3b8",
                   "includeBeyondOuter": false
                 },
                 {
                   "id": "ring_grab_select",
                   "name": "Selection Range",
-                  "innerRadius": 0.28,
-                  "outerRadius": 1,
+                  "innerRadius": 0.25,
+                  "outerRadius": 0.78,
                   "color": "#10b981",
+                  "includeBeyondOuter": false
+                },
+                {
+                  "id": "ring_grab_drop",
+                  "name": "Drop Item",
+                  "innerRadius": 0.78,
+                  "outerRadius": 1,
+                  "color": "#f59e0b",
                   "includeBeyondOuter": true
                 }
               ],
@@ -11040,7 +11064,7 @@
                 "requireCleanPress": true
               },
               "drop": {
-                "code": "Touch:throw_stick:tap",
+                "code": "Touch:grab_stick:ringRelease:ring_grab_drop",
                 "requireCleanPress": true
               },
               "swap": {

@@ -224,7 +224,7 @@ export class TouchControlsRuntime {
     if (!widget) return "none";
     if (widget.positionLockTrigger) return widget.positionLockTrigger;
     if (widget.tapTogglesPositionLock) return "tap";
-    if (widget.id === "throw_stick") return "centerHold";
+    if (widget.id === "throw_stick") return "tap";
     return "none";
   }
 
@@ -384,7 +384,6 @@ export class TouchControlsRuntime {
       if (locked) {
         const { widget: w, state: st } = locked;
         if (
-          this.getPositionLockTrigger(w) === "centerHold" &&
           st.lockedActive &&
           !st.inCancelZone &&
           (st.hasDraggedOut || st.isCenterHold)
@@ -675,11 +674,18 @@ export class TouchControlsRuntime {
           }
           if (lockTrigger === "tap") {
             if (isQuickTap) {
+              const wasLockEnabled = st.positionLockEnabled;
+              const wasLockedActive = st.lockedActive;
+              const shouldCommitThrowOnUnlock =
+                wasLockEnabled &&
+                wasLockedActive &&
+                !st.inCancelZone &&
+                (st.hasDraggedOut || st.isCenterHold);
               this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
               if (!st.emittedCenterHoldFrame) {
                 this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
               }
-              st.positionLockEnabled = !st.positionLockEnabled;
+              st.positionLockEnabled = !wasLockEnabled;
               st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
               const lockGroup = this.getEffectiveLockGroup(widget);
               if (st.positionLockEnabled && lockGroup) {
@@ -687,6 +693,12 @@ export class TouchControlsRuntime {
               } else if (!st.positionLockEnabled) {
                 if (lockGroup) this.armedLockGroups.delete(lockGroup);
                 this.armedLockGroups.delete("*");
+                if (shouldCommitThrowOnUnlock) {
+                  this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
+                  this.pendingPulseCodes.add(
+                    st.hasDraggedOut ? `Touch:${st.id}:dragRelease` : `Touch:${st.id}:centerHoldRelease`
+                  );
+                }
               }
               st.lockedActive = false;
               st.lockedOffsetNormX = 0;
@@ -695,32 +707,47 @@ export class TouchControlsRuntime {
               st.lockedIsCenterHold = false;
               st.lockedPreFollowMag = 0;
             } else if (st.positionLockEnabled) {
-              const lockGroup = this.getEffectiveLockGroup(widget);
-              if (lockGroup) {
-                this.unlockOtherWidgetsInGroup(st.id, lockGroup);
+              if (st.inCancelZone) {
+                const lockGroup = this.getEffectiveLockGroup(widget);
+                if (lockGroup) this.armedLockGroups.delete(lockGroup);
+                this.armedLockGroups.delete("*");
+                st.positionLockEnabled = false;
+                st.lockedActive = false;
+                st.lockHoldProgress = 0;
+                st.lockedOffsetNormX = 0;
+                st.lockedOffsetNormY = 0;
+                st.lockedHasDraggedOut = false;
+                st.lockedIsCenterHold = false;
+                st.lockedPreFollowMag = 0;
+                this.pendingPulseCodes.add(`Touch:${st.id}:dragCancel`);
+              } else {
+                const lockGroup = this.getEffectiveLockGroup(widget);
+                if (lockGroup) {
+                  this.unlockOtherWidgetsInGroup(st.id, lockGroup);
+                }
+                const offX = (st.thumbPxX - st.basePxX) / radiusPx;
+                const offY = (st.thumbPxY - st.basePxY) / radiusPx;
+                const offLen = Math.hypot(offX, offY);
+                const clampedScale = offLen > 1 ? 1 / offLen : 1;
+                st.lockedActive = true;
+                st.lockHoldProgress = 1;
+                st.lockedOffsetNormX = offX * clampedScale;
+                st.lockedOffsetNormY = offY * clampedScale;
+                st.lockedHasDraggedOut = st.hasDraggedOut;
+                st.lockedIsCenterHold = st.isCenterHold;
+                st.lockedPreFollowMag = st.lastPreFollowMag;
+                st.pointerId = null;
+                st.touching = false;
+                st.pendingDeltaPxX = 0;
+                st.pendingDeltaPxY = 0;
+                if (widget?.snapBackOnRelease !== false) {
+                  st.basePxX = st.homeX * Math.max(1, st.lastContainerW);
+                  st.basePxY = st.homeY * Math.max(1, st.lastContainerH);
+                  st.thumbPxX = st.basePxX;
+                  st.thumbPxY = st.basePxY;
+                }
+                return;
               }
-              const offX = (st.thumbPxX - st.basePxX) / radiusPx;
-              const offY = (st.thumbPxY - st.basePxY) / radiusPx;
-              const offLen = Math.hypot(offX, offY);
-              const clampedScale = offLen > 1 ? 1 / offLen : 1;
-              st.lockedActive = true;
-              st.lockHoldProgress = 1;
-              st.lockedOffsetNormX = offX * clampedScale;
-              st.lockedOffsetNormY = offY * clampedScale;
-              st.lockedHasDraggedOut = st.hasDraggedOut;
-              st.lockedIsCenterHold = st.isCenterHold;
-              st.lockedPreFollowMag = st.lastPreFollowMag;
-              st.pointerId = null;
-              st.touching = false;
-              st.pendingDeltaPxX = 0;
-              st.pendingDeltaPxY = 0;
-              if (widget?.snapBackOnRelease !== false) {
-                st.basePxX = st.homeX * Math.max(1, st.lastContainerW);
-                st.basePxY = st.homeY * Math.max(1, st.lastContainerH);
-                st.thumbPxX = st.basePxX;
-                st.thumbPxY = st.basePxY;
-              }
-              return;
             } else if (!st.hasDraggedOut) {
               if (heldMs < tapMaxMs) {
                 this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
@@ -732,10 +759,16 @@ export class TouchControlsRuntime {
                 this.pendingPulseCodes.add(`Touch:${st.id}:centerHoldRelease`);
                 this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
               }
+              for (const rId of st.activeRingIds) {
+                this.pendingPulseCodes.add(`Touch:${st.id}:ringRelease:${rId}`);
+              }
             } else if (!st.inCancelZone) {
               this.pendingPulseCodes.add(`Touch:${st.id}:dragRelease`);
               this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
               this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
+              for (const rId of st.activeRingIds) {
+                this.pendingPulseCodes.add(`Touch:${st.id}:ringRelease:${rId}`);
+              }
             }
           } else {
             // lockTrigger === "centerHold"
@@ -822,10 +855,16 @@ export class TouchControlsRuntime {
                   this.pendingPulseCodes.add(`Touch:${st.id}:centerHoldRelease`);
                   this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
                 }
+                for (const rId of st.activeRingIds) {
+                  this.pendingPulseCodes.add(`Touch:${st.id}:ringRelease:${rId}`);
+                }
               } else if (!st.inCancelZone) {
                 this.pendingPulseCodes.add(`Touch:${st.id}:dragRelease`);
                 this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
                 this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
+                for (const rId of st.activeRingIds) {
+                  this.pendingPulseCodes.add(`Touch:${st.id}:ringRelease:${rId}`);
+                }
               }
             }
           }
@@ -841,10 +880,16 @@ export class TouchControlsRuntime {
             this.pendingPulseCodes.add(`Touch:${st.id}:centerHoldRelease`);
             this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
           }
+          for (const rId of st.activeRingIds) {
+            this.pendingPulseCodes.add(`Touch:${st.id}:ringRelease:${rId}`);
+          }
         } else if (!st.inCancelZone) {
           this.pendingPulseCodes.add(`Touch:${st.id}:dragRelease`);
           this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
           this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
+          for (const rId of st.activeRingIds) {
+            this.pendingPulseCodes.add(`Touch:${st.id}:ringRelease:${rId}`);
+          }
         }
       } else if (kind === "trackpad") {
         const moveDist = Math.hypot(st.thumbPxX - st.startPxX, st.thumbPxY - st.startPxY);

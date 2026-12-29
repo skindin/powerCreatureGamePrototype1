@@ -7123,7 +7123,17 @@ export class ModularBlockEvaluator {
             consumeCodePre &&
             b.swap?.code === consumeCodePre
           );
-          if (!swapDeferredToConsume && !slotConflictsWithActiveLaser(b.swap) && !slotConflictsWithActiveVomit(b.swap) && isSlotActive(b.swap, "down", true, b.id, "pickup.swap")) {
+          const dropRingReleasedSameWidget = Boolean(
+            execCtx.touchStates &&
+            b.drop?.code &&
+            b.drop.code.startsWith("Touch:") &&
+            b.drop.code.includes(":ringRelease:") &&
+            b.swap?.code &&
+            b.swap.code.startsWith("Touch:") &&
+            b.drop.code.split(":")[1] === b.swap.code.split(":")[1] &&
+            execCtx.touchStates.isDown(b.drop.code)
+          );
+          if (!isDrop && !dropRingReleasedSameWidget && !swapDeferredToConsume && !slotConflictsWithActiveLaser(b.swap) && !slotConflictsWithActiveVomit(b.swap) && isSlotActive(b.swap, "down", true, b.id, "pickup.swap")) {
             if (b.swapRequiresHolding && !execCtx.isHoldingItem && !char.telekineticTarget) {
               // Denied: user configured swap to require holding an item
             } else if (execCtx.isHoldingItem || char.telekineticTarget) {
@@ -8860,6 +8870,16 @@ export class ModularBlockEvaluator {
       const touchItemBlk = blocks.find((blk) => blk && blk.enabled && blk.type === "itemInteraction") as ItemInteractionControlBlock | undefined;
       if (touchItemBlk) {
         const reach = char.pickupModule?.getPickupReach ? char.pickupModule.getPickupReach(char.properties) : 3.2;
+        const isRingVecActive = (code?: string | null): boolean => {
+          if (!code || !code.startsWith("Touch:")) return false;
+          const parts = code.split(":");
+          if (parts.length >= 4 && parts[2] === "ringVec") {
+            const wid = parts[1];
+            const ringId = parts.slice(3).join(":");
+            return Boolean(execCtx.touchStates?.isDown(`Touch:${wid}:ring:${ringId}`));
+          }
+          return true;
+        };
 
         // Grab / Swap selection cursor
         const grabWid = getTouchWidgetId(touchItemBlk.touchGrabAimVectorCode) || getTouchWidgetId(touchItemBlk.swap?.code);
@@ -8867,7 +8887,11 @@ export class ModularBlockEvaluator {
         if (grabCanceled) {
           (char as any)._touchGrabCursorPos = { x: char.position.x, y: char.position.y, active: false };
           (char as any)._touchLastGrabCursorPos = null;
-        } else if (grabWid && execCtx.touchStates.isWidgetDragging(grabWid)) {
+        } else if (
+          grabWid &&
+          execCtx.touchStates.isWidgetDragging(grabWid) &&
+          isRingVecActive(touchItemBlk.touchGrabAimVectorCode)
+        ) {
           const gVec = getTouchVector(touchItemBlk.touchGrabAimVectorCode);
           const selX = char.position.x + gVec.x * reach;
           const selY = char.position.y + gVec.y * reach;
@@ -8879,9 +8903,7 @@ export class ModularBlockEvaluator {
           (char as any)._touchLastGrabCursorPos = null;
         } else {
           (char as any)._touchGrabCursorPos = { x: char.position.x, y: char.position.y, active: false };
-          if (grabWid && !execCtx.touchStates.isWidgetTouching(grabWid)) {
-            (char as any)._touchLastGrabCursorPos = null;
-          }
+          (char as any)._touchLastGrabCursorPos = null;
         }
 
         // Food / Eat selection cursor
@@ -8890,7 +8912,12 @@ export class ModularBlockEvaluator {
         if (consumeCanceled) {
           (char as any)._touchConsumeCursorPos = { x: char.position.x, y: char.position.y, active: false };
           (char as any)._touchLastConsumeCursorPos = null;
-        } else if (consumeWid && touchItemBlk.touchConsumeAimVectorCode && execCtx.touchStates.isWidgetDragging(consumeWid)) {
+        } else if (
+          consumeWid &&
+          touchItemBlk.touchConsumeAimVectorCode &&
+          execCtx.touchStates.isWidgetDragging(consumeWid) &&
+          isRingVecActive(touchItemBlk.touchConsumeAimVectorCode)
+        ) {
           const cVec = getTouchVector(touchItemBlk.touchConsumeAimVectorCode);
           const selX = char.position.x + cVec.x * reach;
           const selY = char.position.y + cVec.y * reach;

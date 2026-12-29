@@ -20,6 +20,7 @@ export type TouchSignalKind =
   | "commitRelease"
   | "tapOrHoldOrDragRelease"
   | "ring"
+  | "ringRelease"
   | "ringOrCenterHold"
   | "vector"
   | "rawVector"
@@ -136,6 +137,10 @@ export function getCompatibleTriggerOptions(widgets: TouchWidgetConfig[]): Touch
           label: `${name} — Ring: ${rName} ${rangeLabel}`,
         });
         opts.push({
+          code: `Touch:${w.id}:ringRelease:${r.id}`,
+          label: `${name} — Release in Ring: ${rName} ${rangeLabel}`,
+        });
+        opts.push({
           code: `Touch:${w.id}:ringOrCenterHold:${r.id}`,
           label: `${name} — Center Hold OR Ring: ${rName} ${rangeLabel}`,
         });
@@ -214,10 +219,11 @@ export function formatTouchSignalLabel(
   const widget = (widgets || []).find((w) => w.id === parsed.widgetId);
   const wName = widget ? getWidgetDisplayName(widget) : parsed.widgetId;
 
-  if (parsed.kind === "ring" || parsed.kind === "ringVec" || parsed.kind === "ringOrCenterHold") {
+  if (parsed.kind === "ring" || parsed.kind === "ringRelease" || parsed.kind === "ringVec" || parsed.kind === "ringOrCenterHold") {
     const ring = widget?.rings?.find((r) => r.id === parsed.ringId);
     const rName = ring ? (ring.name || ring.signalId || ring.id) : parsed.ringId || "Ring";
     if (parsed.kind === "ringVec") return `${wName} · ${rName} Vec`;
+    if (parsed.kind === "ringRelease") return `${wName} · Release in ${rName}`;
     if (parsed.kind === "ringOrCenterHold") return `${wName} · Hold / ${rName}`;
     return `${wName} · ${rName}`;
   }
@@ -238,6 +244,7 @@ export function formatTouchSignalLabel(
     commitRelease: "Commit Release",
     tapOrHoldOrDragRelease: "Tap / Hold / Drag Release",
     ring: "Ring",
+    ringRelease: "Ring Release",
     ringOrCenterHold: "Hold or Ring",
     vector: "Vector",
     rawVector: "Raw Vector",
@@ -288,7 +295,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
       },
       {
         id: "throw_stick",
-        name: "Throw / Drop",
+        name: "Throw",
         type: "joystick",
         x: 0.86,
         y: 0.72,
@@ -305,8 +312,8 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         tapMaxMs: 220,
         holdMinMs: 220,
         enableDragCancel: true,
-        positionLockTrigger: "centerHold",
-        centerHoldLockMs: 420,
+        tapTogglesPositionLock: true,
+        positionLockTrigger: "tap",
         positionLockGroup: "aim",
         showCharacterRing: true,
         rings: [
@@ -468,7 +475,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         recenterOnTouch: true,
         followDrag: false,
         snapBackOnRelease: true,
-        centerDeadzone: 0.28,
+        centerDeadzone: 0.25,
         tapMaxMs: 220,
         holdMinMs: 180,
         enableDragCancel: true,
@@ -478,16 +485,24 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
             id: "ring_grab_deadzone",
             name: "Center Deadzone",
             innerRadius: 0.0,
-            outerRadius: 0.28,
+            outerRadius: 0.25,
             color: "#94a3b8",
             includeBeyondOuter: false,
           },
           {
             id: "ring_grab_select",
             name: "Selection Range",
-            innerRadius: 0.28,
-            outerRadius: 1.0,
+            innerRadius: 0.25,
+            outerRadius: 0.78,
             color: "#10b981",
+            includeBeyondOuter: false,
+          },
+          {
+            id: "ring_grab_drop",
+            name: "Drop Item",
+            innerRadius: 0.78,
+            outerRadius: 1.0,
+            color: "#f59e0b",
             includeBeyondOuter: true,
           },
         ],
@@ -670,7 +685,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
           requireCleanPress: true,
         },
         drop: {
-          code: "Touch:throw_stick:tap",
+          code: "Touch:grab_stick:ringRelease:ring_grab_drop",
           requireCleanPress: true,
         },
         swap: {

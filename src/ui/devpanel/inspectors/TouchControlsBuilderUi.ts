@@ -386,7 +386,7 @@ export class TouchControlsBuilderUi {
     const getDisplayLockTrigger = (w: TouchWidgetConfig): "none" | "tap" | "centerHold" => {
       if (w.positionLockTrigger) return w.positionLockTrigger;
       if (w.tapTogglesPositionLock) return "tap";
-      if (w.id === "throw_stick") return "centerHold";
+      if (w.id === "throw_stick") return "tap";
       return "none";
     };
     const getDisplayLockGroup = (w: TouchWidgetConfig): string => {
