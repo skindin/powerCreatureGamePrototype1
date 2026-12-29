@@ -3482,7 +3482,7 @@
               {
                 "id": "ring_food_select",
                 "name": "Selection Range",
-                "innerRadius": 0,
+                "innerRadius": 0.28,
                 "outerRadius": 1,
                 "color": "#22c55e",
                 "includeBeyondOuter": true
@@ -3521,7 +3521,7 @@
               {
                 "id": "ring_grab_select",
                 "name": "Selection Range",
-                "innerRadius": 0,
+                "innerRadius": 0.28,
                 "outerRadius": 1,
                 "color": "#10b981",
                 "includeBeyondOuter": true
@@ -7595,7 +7595,7 @@
                   {
                     "id": "ring_food_select",
                     "name": "Selection Range",
-                    "innerRadius": 0,
+                    "innerRadius": 0.28,
                     "outerRadius": 1,
                     "color": "#22c55e",
                     "includeBeyondOuter": true
@@ -7634,7 +7634,7 @@
                   {
                     "id": "ring_grab_select",
                     "name": "Selection Range",
-                    "innerRadius": 0,
+                    "innerRadius": 0.28,
                     "outerRadius": 1,
                     "color": "#10b981",
                     "includeBeyondOuter": true
@@ -10763,7 +10763,7 @@
                 {
                   "id": "ring_food_select",
                   "name": "Selection Range",
-                  "innerRadius": 0,
+                  "innerRadius": 0.28,
                   "outerRadius": 1,
                   "color": "#22c55e",
                   "includeBeyondOuter": true
@@ -10802,7 +10802,7 @@
                 {
                   "id": "ring_grab_select",
                   "name": "Selection Range",
-                  "innerRadius": 0,
+                  "innerRadius": 0.28,
                   "outerRadius": 1,
                   "color": "#10b981",
                   "includeBeyondOuter": true

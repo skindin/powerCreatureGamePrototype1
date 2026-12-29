@@ -445,7 +445,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
           {
             id: "ring_food_select",
             name: "Selection Range",
-            innerRadius: 0.0,
+            innerRadius: 0.28,
             outerRadius: 1.0,
             color: "#22c55e",
             includeBeyondOuter: true,
@@ -484,7 +484,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
           {
             id: "ring_grab_select",
             name: "Selection Range",
-            innerRadius: 0.0,
+            innerRadius: 0.28,
             outerRadius: 1.0,
             color: "#10b981",
             includeBeyondOuter: true,
