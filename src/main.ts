@@ -349,10 +349,26 @@ async function bootstrap(): Promise<void> {
     );
   };
 
+  const isInstalledPwa = (): boolean => {
+    try {
+      return Boolean(
+        (window.navigator as any).standalone === true ||
+        window.matchMedia?.("(display-mode: standalone)").matches ||
+        window.matchMedia?.("(display-mode: fullscreen)").matches ||
+        window.matchMedia?.("(display-mode: minimal-ui)").matches ||
+        document.referrer.startsWith("android-app://")
+      );
+    } catch {
+      return false;
+    }
+  };
+
   const updateFullscreenUI = () => {
     const isFs = isFullscreenActive();
+    const isPwa = isInstalledPwa();
     document.documentElement.classList.toggle("fullscreen-active", isFs);
     document.body.classList.toggle("fullscreen-active", isFs);
+    document.documentElement.classList.toggle("pwa-standalone", isPwa);
 
     if (btnMaximize) {
       if (isFs) {
@@ -381,11 +397,7 @@ async function bootstrap(): Promise<void> {
       }
     }
     if (mobileFloatingFsBtn) {
-      if (isFs) {
-        mobileFloatingFsBtn.classList.add("hidden");
-      } else {
-        mobileFloatingFsBtn.classList.remove("hidden");
-      }
+      mobileFloatingFsBtn.classList.toggle("hidden", isFs || isPwa);
     }
   };
 
@@ -441,6 +453,7 @@ async function bootstrap(): Promise<void> {
   document.addEventListener("webkitfullscreenchange", handleFsChange);
   document.addEventListener("mozfullscreenchange", handleFsChange);
   document.addEventListener("MSFullscreenChange", handleFsChange);
+  window.matchMedia?.("(display-mode: standalone)")?.addEventListener?.("change", updateFullscreenUI);
 
   updateFullscreenUI();
 

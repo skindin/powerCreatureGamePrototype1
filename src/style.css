@@ -6764,3 +6764,18 @@ html.mobile-kbd-active #online-username-prompt-overlay {
 html.mobile-kbd-active #touch-controls-overlay {
   display: none !important;
 }
+
+/* Hide floating fullscreen button when launched as an installed PWA */
+html.pwa-standalone .mobile-fullscreen-btn,
+html.pwa-standalone #mobile-fullscreen-btn,
+html.pwa-standalone #mobile-fullscreen-btn.mobile-fullscreen-btn {
+  display: none !important;
+}
+
+@media (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui) {
+  .mobile-fullscreen-btn,
+  #mobile-fullscreen-btn,
+  #mobile-fullscreen-btn.mobile-fullscreen-btn {
+    display: none !important;
+  }
+}
