@@ -3519,19 +3519,19 @@
                 "includeBeyondOuter": false
               },
               {
-                "id": "ring_grab_select",
-                "name": "Selection Range",
+                "id": "ring_grab_drop",
+                "name": "Drop Item",
                 "innerRadius": 0.25,
-                "outerRadius": 0.78,
-                "color": "#10b981",
+                "outerRadius": 0.42,
+                "color": "#f59e0b",
                 "includeBeyondOuter": false
               },
               {
-                "id": "ring_grab_drop",
-                "name": "Drop Item",
-                "innerRadius": 0.78,
+                "id": "ring_grab_select",
+                "name": "Selection Range",
+                "innerRadius": 0.42,
                 "outerRadius": 1,
-                "color": "#f59e0b",
+                "color": "#10b981",
                 "includeBeyondOuter": true
               }
             ],
@@ -7665,19 +7665,19 @@
                     "includeBeyondOuter": false
                   },
                   {
-                    "id": "ring_grab_select",
-                    "name": "Selection Range",
+                    "id": "ring_grab_drop",
+                    "name": "Drop Item",
                     "innerRadius": 0.25,
-                    "outerRadius": 0.78,
-                    "color": "#10b981",
+                    "outerRadius": 0.42,
+                    "color": "#f59e0b",
                     "includeBeyondOuter": false
                   },
                   {
-                    "id": "ring_grab_drop",
-                    "name": "Drop Item",
-                    "innerRadius": 0.78,
+                    "id": "ring_grab_select",
+                    "name": "Selection Range",
+                    "innerRadius": 0.42,
                     "outerRadius": 1,
-                    "color": "#f59e0b",
+                    "color": "#10b981",
                     "includeBeyondOuter": true
                   }
                 ],
@@ -10866,19 +10866,19 @@
                   "includeBeyondOuter": false
                 },
                 {
-                  "id": "ring_grab_select",
-                  "name": "Selection Range",
+                  "id": "ring_grab_drop",
+                  "name": "Drop Item",
                   "innerRadius": 0.25,
-                  "outerRadius": 0.78,
-                  "color": "#10b981",
+                  "outerRadius": 0.42,
+                  "color": "#f59e0b",
                   "includeBeyondOuter": false
                 },
                 {
-                  "id": "ring_grab_drop",
-                  "name": "Drop Item",
-                  "innerRadius": 0.78,
+                  "id": "ring_grab_select",
+                  "name": "Selection Range",
+                  "innerRadius": 0.42,
                   "outerRadius": 1,
-                  "color": "#f59e0b",
+                  "color": "#10b981",
                   "includeBeyondOuter": true
                 }
               ],
