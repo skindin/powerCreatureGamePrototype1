@@ -1106,6 +1106,7 @@ export class ModularBlockEvaluator {
         const freezeCenter = (
           !isTkEnergyCutoff &&
           execCtx.gamepadStates &&
+          (char as any)._prevEffectiveAimMode !== "rawVector" &&
           isTkTargetGun &&
           savedTkCursorEntry &&
           savedTkCursorEntry.targetId === char.telekineticTarget.id
@@ -2287,7 +2288,9 @@ export class ModularBlockEvaluator {
       // While temporarily in rawVector mode (e.g. holding RT to shoot a telekinetically held gun),
       // keep the saved telekinetic cursor offset synced with player movement and world/view bounds
       // so releasing RT restores the exact player-relative cursor without drifting toward the lagged/recoiled gun.
-      if (hasMatchingTkCursor && savedTkCursor && execCtx.gamepadStates) {
+      if (execCtx.gamepadStates && effectiveAimMode === "rawVector" && !isTkObjectControlNow && !isTkElevationControlNow) {
+        (char as any)._tkCursorState = null;
+      } else if (hasMatchingTkCursor && savedTkCursor && execCtx.gamepadStates) {
         const slot = input.gamepadSlots.get(execCtx.gamepadStates.slotIndex);
         if (savedTkCursor.anchorMode === "player" || usePlayerAnchorForTkFreeze) {
           savedTkCursor.worldPos.x = char.position.x + savedTkCursor.relOffset.x;
@@ -7298,7 +7301,7 @@ export class ModularBlockEvaluator {
                 worldPos: { x: number; y: number };
               } | null | undefined;
               const gunFreezeCenter =
-                savedTkForGun && savedTkForGun.targetId === activeGunObj.id
+                tkMoveEffModeForRecenter !== "rawVector" && savedTkForGun && savedTkForGun.targetId === activeGunObj.id
                   ? { x: savedTkForGun.worldPos.x, y: savedTkForGun.worldPos.y }
                   : {
                     x: activeGunObj.position.x - (tkMod?.appliedWaveOffsetX ?? 0),
@@ -8156,12 +8159,16 @@ export class ModularBlockEvaluator {
             slot.lastPlayerAnchorPos = { x: char.position.x, y: char.position.y };
             restorePos = { x: slot.aimPos.x, y: slot.aimPos.y };
             if (char.telekineticTarget) {
-              (char as any)._tkCursorState = {
-                targetId: char.telekineticTarget.id,
-                relOffset: { x: slot.aimPos.x - char.position.x, y: slot.aimPos.y - char.position.y },
-                worldPos: { x: slot.aimPos.x, y: slot.aimPos.y },
-                anchorMode: savedTkCursor?.anchorMode ?? resolvedTkFreezeAnchor,
-              };
+              if (tkMoveEffModeForRecenter === "rawVector") {
+                (char as any)._tkCursorState = null;
+              } else {
+                (char as any)._tkCursorState = {
+                  targetId: char.telekineticTarget.id,
+                  relOffset: { x: slot.aimPos.x - char.position.x, y: slot.aimPos.y - char.position.y },
+                  worldPos: { x: slot.aimPos.x, y: slot.aimPos.y },
+                  anchorMode: savedTkCursor?.anchorMode ?? resolvedTkFreezeAnchor,
+                };
+              }
             }
           }
         }
@@ -8233,12 +8240,16 @@ export class ModularBlockEvaluator {
             targetAimPos.x = slot.aimPos.x;
             targetAimPos.y = slot.aimPos.y;
             if (char.telekineticTarget) {
-              (char as any)._tkCursorState = {
-                targetId: char.telekineticTarget.id,
-                relOffset: { x: slot.aimPos.x - char.position.x, y: slot.aimPos.y - char.position.y },
-                worldPos: { x: slot.aimPos.x, y: slot.aimPos.y },
-                anchorMode: savedTkCursor?.anchorMode ?? resolvedTkFreezeAnchor,
-              };
+              if (tkMoveEffModeForRecenter === "rawVector") {
+                (char as any)._tkCursorState = null;
+              } else {
+                (char as any)._tkCursorState = {
+                  targetId: char.telekineticTarget.id,
+                  relOffset: { x: slot.aimPos.x - char.position.x, y: slot.aimPos.y - char.position.y },
+                  worldPos: { x: slot.aimPos.x, y: slot.aimPos.y },
+                  anchorMode: savedTkCursor?.anchorMode ?? resolvedTkFreezeAnchor,
+                };
+              }
             }
           }
         }
