@@ -1325,8 +1325,11 @@ export class Renderer {
             const cursor = Array.isArray(activeAimCursorsOrIsGamepad)
               ? activeAimCursorsOrIsGamepad.find((c) => c.character === char)
               : null;
+            const useCursorForGunTraj = Boolean(
+              cursor && !((char as any)._lastControlDevice === "touch" && !isRemoteGun)
+            );
             let gunTrajAim: { x: number; y: number };
-            if (cursor) {
+            if (useCursorForGunTraj && cursor) {
               gunTrajAim = { x: cursor.x, y: cursor.y };
             } else {
               const aimAngle = isRemoteGun

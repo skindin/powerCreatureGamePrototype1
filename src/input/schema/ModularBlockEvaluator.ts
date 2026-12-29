@@ -7659,7 +7659,16 @@ export class ModularBlockEvaluator {
                 x: rawVisualOrigin.x + Math.cos(resolvedTouchGunAngle) * 10.0,
                 y: rawVisualOrigin.y + Math.sin(resolvedTouchGunAngle) * 10.0,
               };
+              targetAimPos.x = effAim.x;
+              targetAimPos.y = effAim.y;
               (char as any)._activeGunAimAngle = resolvedTouchGunAngle;
+              (char as any)._touchGunAimPos = hasGunDragged
+                ? {
+                  x: rawVisualOrigin.x + Math.cos(resolvedTouchGunAngle) * 5.0,
+                  y: rawVisualOrigin.y + Math.sin(resolvedTouchGunAngle) * 5.0,
+                  active: true,
+                }
+                : { x: rawVisualOrigin.x, y: rawVisualOrigin.y, active: false };
             } else if (isRawHandGunMode) {
               let resolvedGunAngle: number;
               if (rawAimProj.deflected) {
@@ -7694,6 +7703,9 @@ export class ModularBlockEvaluator {
             } else {
               (char as any)._activeGunAimAngle = null;
               effAim = getEffectiveAimPos("directional");
+              if (execCtx.touchStates && !b.touchGunAimVectorCode) {
+                (char as any)._touchGunAimPos = { x: rawVisualOrigin.x, y: rawVisualOrigin.y, active: false };
+              }
             }
             const emitter = isRemoteGun ? activeGunObj : char;
             const originX = isRemoteGun ? activeGunObj.position.x : char.position.x;
@@ -7793,15 +7805,15 @@ export class ModularBlockEvaluator {
                   activeGunObj.position.z = heldPos.z;
                 }
                 (char as any)._touchGunAimPos = {
-                  x: char.position.x + Math.cos(aimAngle) * 5.0,
-                  y: char.position.y + Math.sin(aimAngle) * 5.0,
+                  x: rawVisualOrigin.x + Math.cos(aimAngle) * 5.0,
+                  y: rawVisualOrigin.y + Math.sin(aimAngle) * 5.0,
                   active: true,
                 };
               } else {
-                (char as any)._touchGunAimPos = { x: char.position.x, y: char.position.y, active: false };
+                (char as any)._touchGunAimPos = { x: rawVisualOrigin.x, y: rawVisualOrigin.y, active: false };
               }
             } else if (execCtx.touchStates) {
-              (char as any)._touchGunAimPos = { x: char.position.x, y: char.position.y, active: false };
+              (char as any)._touchGunAimPos = { x: rawVisualOrigin.x, y: rawVisualOrigin.y, active: false };
             }
             if (isFireSlotHeldRaw && isHoldingGunItem && b.fireWeapon) {
               claimSlot(b.fireWeapon, b.id, "gun.fire", false);
