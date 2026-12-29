@@ -492,6 +492,19 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         ],
       },
       {
+        id: "throw_style_btn",
+        name: "Hard Throw Mode",
+        type: "button",
+        x: 0.09,
+        y: 0.34,
+        scale: 0.078,
+        color: "#f59e0b",
+        icon: "💥",
+        visibilityCondition: "always",
+        tapMaxMs: 220,
+        holdMinMs: 220,
+      },
+      {
         id: "jump_btn",
         name: "Jump",
         type: "button",
@@ -578,6 +591,12 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         name: "Throwing & Ballistics",
         enabled: true,
         mode: "holdAndRelease",
+        defaultThrowStyle: "power",
+        powerThrowMode: "maxForce",
+        throwStyleToggleTrigger: {
+          code: "Touch:throw_style_btn:press",
+          requireCleanPress: true,
+        },
         chargeTrigger: {
           code: "Touch:throw_stick:holdOrDrag",
           requireCleanPress: false,

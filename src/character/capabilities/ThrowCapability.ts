@@ -120,7 +120,12 @@ export class ThrowCapability {
       if (!isLaserModeActive && (!isTkGun || isTkThrowOverride) && canAimThrow && isAimingInput && (aimTargetPos || char.throwStyleMode === "power")) {
         const kbmThrowBlkTk = char.controlSchema?.keyboardMouse?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
         const gpThrowBlkTk = char.controlSchema?.gamepad?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
-        const throwBlockTk = (char as any)._lastControlDevice === "gamepad" ? (gpThrowBlkTk || kbmThrowBlkTk) : (kbmThrowBlkTk || gpThrowBlkTk);
+        const touchThrowBlkTk = char.controlSchema?.touch?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+        const throwBlockTk = (char as any)._lastControlDevice === "touch"
+          ? (touchThrowBlkTk || kbmThrowBlkTk || gpThrowBlkTk)
+          : (char as any)._lastControlDevice === "gamepad"
+            ? (gpThrowBlkTk || kbmThrowBlkTk)
+            : (kbmThrowBlkTk || gpThrowBlkTk);
         const isPowerStyleTk = char.throwStyleMode === "power";
 
         // Compute power-capped telekinetic launch speed matching TelekinesisCapability.flingTarget
@@ -339,9 +344,18 @@ export class ThrowCapability {
     ) {
       const kbmThrowBlk = char.controlSchema?.keyboardMouse?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
       const gpThrowBlk = char.controlSchema?.gamepad?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
-      const throwBlock = ((char as any)._lastControlDevice === "gamepad" ? (gpThrowBlk || kbmThrowBlk) : (kbmThrowBlk || gpThrowBlk));
+      const touchThrowBlk = char.controlSchema?.touch?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+      const throwBlock = (char as any)._lastControlDevice === "touch"
+        ? (touchThrowBlk || kbmThrowBlk || gpThrowBlk)
+        : (char as any)._lastControlDevice === "gamepad"
+          ? (gpThrowBlk || kbmThrowBlk)
+          : (kbmThrowBlk || gpThrowBlk);
 
       if (char.throwStyleMode === "power") {
+        if ((char as any)._lastControlDevice === "touch" && char.isThrowCancelZone) {
+          char.activeTrajectory = null;
+          return;
+        }
         char.isThrowCancelZone = false;
         char.throwChargingTowards = undefined;
         char.hasUserSetArcRatio = false;

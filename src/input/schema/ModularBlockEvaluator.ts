@@ -5591,6 +5591,11 @@ export class ModularBlockEvaluator {
           }
           if (!char.throwStyleMode) {
             char.throwStyleMode = b.defaultThrowStyle || "precise";
+          } else if (execCtx.touchStates && !(char as any)._touchThrowStyleInitialized && b.defaultThrowStyle) {
+            char.throwStyleMode = b.defaultThrowStyle;
+          }
+          if (execCtx.touchStates) {
+            (char as any)._touchThrowStyleInitialized = true;
           }
           if (
             b.throwStyleToggleTrigger?.code &&
@@ -6210,7 +6215,59 @@ export class ModularBlockEvaluator {
             const powerSlot = b.chargeTrigger?.code
               ? b.chargeTrigger
               : (b.fireTrigger?.code ? b.fireTrigger : (b.quickTrigger?.code ? b.quickTrigger : b.aimTrigger));
-            if (execCtx.gamepadStates && effectiveAimMode === "rawVector" && !isSteerCursorActive && !char.isSteeringCursor) {
+            const isPowerHeld = Boolean(
+              powerSlot?.code && (
+                isSlotActive(powerSlot, "hold", false, b.id, "throw.power") ||
+                isSlotActive(powerSlot, "down", false, b.id, "throw.power") ||
+                getSlotAnalogValue(powerSlot) > 0.15
+              )
+            );
+            const wasPowerAiming = Boolean(char.isPowerThrowCharging || char.isHoldingThrowRelease);
+            const pMode = b.powerThrowMode ?? "maxForce";
+            const touchPowerWid = execCtx.touchStates
+              ? (getTouchWidgetId(b.touchAimVectorCode) || getTouchWidgetId(powerSlot?.code))
+              : null;
+            const touchPowerInCancelZone = Boolean(
+              touchPowerWid && execCtx.touchStates?.isWidgetInCancelZone(touchPowerWid)
+            );
+            const touchPowerWasCanceledRelease = Boolean(
+              execCtx.touchStates &&
+              touchPowerWid &&
+              !execCtx.touchStates.isWidgetTouching(touchPowerWid) &&
+              char.isThrowCancelZone
+            );
+
+            if (execCtx.touchStates && touchPowerWid) {
+              if (!touchPowerInCancelZone && !touchPowerWasCanceledRelease) {
+                if (execCtx.touchStates.isWidgetDragging(touchPowerWid)) {
+                  const tVec = getTouchVector(b.touchAimVectorCode);
+                  if (Math.hypot(tVec.x, tVec.y) > 0.01) {
+                    const ang = Math.atan2(tVec.y, tVec.x);
+                    char.powerThrowAimAngle = ang;
+                    (char as any)._touchLastPowerThrowAimAngle = ang;
+                    char.facingAngle = ang;
+                    targetAimPos.x = char.position.x + Math.cos(ang) * 6.5;
+                    targetAimPos.y = char.position.y + Math.sin(ang) * 6.5;
+                  }
+                } else if (execCtx.touchStates.isWidgetCenterHold(touchPowerWid)) {
+                  const ang = char.lastMovementInputAngle ?? char.facingAngle ?? 0;
+                  char.powerThrowAimAngle = ang;
+                  (char as any)._touchLastPowerThrowAimAngle = ang;
+                  char.facingAngle = ang;
+                  targetAimPos.x = char.position.x + Math.cos(ang) * 6.5;
+                  targetAimPos.y = char.position.y + Math.sin(ang) * 6.5;
+                } else if (wasPowerAiming) {
+                  const relVec = getTouchVector(b.touchAimVectorCode);
+                  const ang = Math.hypot(relVec.x, relVec.y) > 0.01
+                    ? Math.atan2(relVec.y, relVec.x)
+                    : ((char as any)._touchLastPowerThrowAimAngle ?? char.powerThrowAimAngle ?? char.facingAngle ?? 0);
+                  char.powerThrowAimAngle = ang;
+                  char.facingAngle = ang;
+                  targetAimPos.x = char.position.x + Math.cos(ang) * 6.5;
+                  targetAimPos.y = char.position.y + Math.sin(ang) * 6.5;
+                }
+              }
+            } else if (execCtx.gamepadStates && effectiveAimMode === "rawVector" && !isSteerCursorActive && !char.isSteeringCursor) {
               // Raw Vector mode: read right stick directly for instantaneous direction changes (zero cursor slew)
               const gpRs = (execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick");
               const rsMag = gpRs ? Math.hypot(gpRs.x, gpRs.y) : 0;
@@ -6246,18 +6303,22 @@ export class ModularBlockEvaluator {
                 : (char.facingAngle ?? 0);
             }
 
-            const isPowerHeld = Boolean(
-              powerSlot?.code && (
-                isSlotActive(powerSlot, "hold", false, b.id, "throw.power") ||
-                isSlotActive(powerSlot, "down", false, b.id, "throw.power") ||
-                getSlotAnalogValue(powerSlot) > 0.15
-              )
-            );
-            const wasPowerAiming = Boolean(char.isPowerThrowCharging || char.isHoldingThrowRelease);
-            const pMode = b.powerThrowMode ?? "maxForce";
-
-            if (isPowerHeld && powerSlot) {
+            if (touchPowerInCancelZone) {
+              char.isThrowCancelZone = true;
+              char.activeTrajectory = null;
+              isAimingTrajectory = false;
+            } else if (touchPowerWasCanceledRelease) {
+              isThrow = false;
+              char.isPowerThrowCharging = false;
+              char.isHoldingThrowRelease = false;
+              char.powerThrowChargeStartTime = null;
+              char.powerThrowChargeProgress = 0;
+              char.activeTrajectory = null;
+              char.isThrowCancelZone = false;
+              (char as any)._touchLastPowerThrowAimAngle = null;
+            } else if (isPowerHeld && powerSlot) {
               isAimingTrajectory = true;
+              char.isThrowCancelZone = false;
               char.isChargingThrow = false;
               char.isAimingWallClear = false;
               char.isTriggerPullThrowing = false;
@@ -6277,9 +6338,11 @@ export class ModularBlockEvaluator {
               claimSlot(powerSlot, b.id, "throw.power", false);
             } else if (wasPowerAiming && powerSlot) {
               isThrow = true;
+              char.isThrowCancelZone = false;
               char.isPowerThrowCharging = false;
               char.isHoldingThrowRelease = false;
               char.powerThrowChargeStartTime = null;
+              (char as any)._touchLastPowerThrowAimAngle = null;
               (char as any)._isConsumeToggledOn = false;
               (char as any)._toggledConsumeItemId = null;
               claimSlot(powerSlot, b.id, "throw.powerFire", true);
@@ -6288,6 +6351,7 @@ export class ModularBlockEvaluator {
               char.isHoldingThrowRelease = false;
               char.powerThrowChargeStartTime = null;
               char.powerThrowChargeProgress = 0;
+              (char as any)._touchLastPowerThrowAimAngle = null;
             }
             break;
           } else {

@@ -176,7 +176,7 @@ export class TouchControlsOverlay {
       "position: absolute",
       "left: 0",
       "top: 0",
-      "z-index: 10",
+      `z-index: ${kind === "button" ? "15" : "10"}`,
       "pointer-events: auto",
       "touch-action: none",
       "box-sizing: border-box",
@@ -189,6 +189,7 @@ export class TouchControlsOverlay {
         if (!this.visible) return;
         const latestWidget = this.activeWidgetsById.get(widget.id);
         if (!latestWidget) return;
+        e.stopPropagation();
         if (e.cancelable) e.preventDefault();
         const rect = this.overlayEl.getBoundingClientRect();
         const now = performance.now();
@@ -468,20 +469,49 @@ export class TouchControlsOverlay {
         }
       } else if (kind === "button") {
         const diam = radiusPx * 2;
+        const touchThrowBlk = char?.controlSchema?.touch?.blocks?.find((b) => b && b.enabled && b.type === "throw") as
+          | { throwStyleToggleTrigger?: { code?: string | null } }
+          | undefined;
+        const throwStyleCode = touchThrowBlk?.throwStyleToggleTrigger?.code;
+        const throwStyleWid =
+          throwStyleCode && throwStyleCode.startsWith("Touch:") ? throwStyleCode.split(":")[1] : null;
+        const isThrowStyleBtn = widget.id === "throw_style_btn" || (throwStyleWid !== null && widget.id === throwStyleWid);
+
         nodes.root.style.display = "flex";
         nodes.root.style.left = `${homePxX}px`;
         nodes.root.style.top = `${homePxY}px`;
         nodes.root.style.width = `${diam}px`;
         nodes.root.style.height = `${diam}px`;
-        nodes.root.style.border = `2px solid ${isTouching ? "#ffffff" : color}`;
-        nodes.root.style.background = isTouching ? `${color}99` : "rgba(15, 23, 42, 0.55)";
         nodes.root.style.transform = isTouching
           ? "translate(-50%, -50%) scale(0.92)"
           : "translate(-50%, -50%) scale(1)";
-        nodes.root.style.opacity = isTouching ? "0.96" : "0.72";
-        if (nodes.handleIcon) {
-          nodes.handleIcon.textContent = icon;
-          nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
+
+        if (isThrowStyleBtn) {
+          const isPower = (char?.throwStyleMode ?? "power") === "power";
+          const activeColor = isPower ? "#f59e0b" : "#38bdf8";
+          nodes.root.style.border = `2px solid ${isTouching ? "#ffffff" : activeColor}`;
+          nodes.root.style.background = isPower
+            ? (isTouching ? "#f59e0b99" : "rgba(245, 158, 11, 0.30)")
+            : (isTouching ? "#38bdf899" : "rgba(15, 23, 42, 0.55)");
+          nodes.root.style.boxShadow = isPower
+            ? "0 0 12px rgba(245, 158, 11, 0.55), 0 4px 14px rgba(0,0,0,0.42)"
+            : "0 4px 14px rgba(0,0,0,0.42)";
+          nodes.root.style.opacity = isPower
+            ? (isTouching ? "0.98" : "0.88")
+            : (isTouching ? "0.96" : "0.68");
+          if (nodes.handleIcon) {
+            nodes.handleIcon.textContent = isPower ? "💥" : "🎯";
+            nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
+          }
+        } else {
+          nodes.root.style.border = `2px solid ${isTouching ? "#ffffff" : color}`;
+          nodes.root.style.background = isTouching ? `${color}99` : "rgba(15, 23, 42, 0.55)";
+          nodes.root.style.boxShadow = "0 4px 14px rgba(0,0,0,0.42)";
+          nodes.root.style.opacity = isTouching ? "0.96" : "0.72";
+          if (nodes.handleIcon) {
+            nodes.handleIcon.textContent = icon;
+            nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
+          }
         }
       } else if (kind === "trackpad") {
         const heightPx = radiusPx * 2;
