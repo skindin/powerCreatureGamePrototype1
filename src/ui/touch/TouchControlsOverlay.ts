@@ -19,6 +19,7 @@ interface WidgetDomNodes {
   deadzoneEl?: HTMLElement;
   handle?: HTMLElement;
   handleIcon?: HTMLElement;
+  lockBadge?: HTMLElement;
   lastRingSignature?: string;
 }
 
@@ -252,6 +253,26 @@ export class TouchControlsOverlay {
       handleIcon.style.cssText = "line-height:1;pointer-events:none;user-select:none;";
       handle.appendChild(handleIcon);
 
+      const lockBadge = document.createElement("span");
+      lockBadge.textContent = "🔒";
+      lockBadge.style.cssText = [
+        "position: absolute",
+        "right: -3px",
+        "bottom: -3px",
+        "border-radius: 999px",
+        "background: rgba(15, 23, 42, 0.92)",
+        "border: 1.5px solid rgba(255, 255, 255, 0.7)",
+        "display: none",
+        "align-items: center",
+        "justify-content: center",
+        "line-height: 1",
+        "pointer-events: none",
+        "user-select: none",
+        "box-sizing: border-box",
+        "box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55)",
+      ].join(";");
+      handle.appendChild(lockBadge);
+
       // Put base and handle inside overlay (absolute inside overlayEl rather than fixed)
       base.style.position = "absolute";
       base.style.zIndex = "11";
@@ -266,6 +287,7 @@ export class TouchControlsOverlay {
       nodes.deadzoneEl = deadzoneEl;
       nodes.handle = handle;
       nodes.handleIcon = handleIcon;
+      nodes.lockBadge = lockBadge;
     } else if (kind === "button") {
       root.style.borderRadius = "999px";
       root.style.display = "flex";
@@ -501,6 +523,16 @@ export class TouchControlsOverlay {
               : isLockEnabled || isTouchSprintOn
                 ? "0.84"
                 : "0.72";
+          if (nodes.lockBadge) {
+            nodes.lockBadge.style.display = isLockEnabled ? "flex" : "none";
+            if (isLockEnabled) {
+              const badgeSize = Math.max(16, Math.round(handleDiameter * 0.34));
+              nodes.lockBadge.style.width = `${badgeSize}px`;
+              nodes.lockBadge.style.height = `${badgeSize}px`;
+              nodes.lockBadge.style.fontSize = `${Math.max(9, Math.round(badgeSize * 0.58))}px`;
+              nodes.lockBadge.style.borderColor = isLockActive ? idleAccentColor : "rgba(255, 255, 255, 0.7)";
+            }
+          }
         }
         if (nodes.handleIcon) {
           nodes.handleIcon.textContent = st?.inCancelZone ? "✕" : icon;
