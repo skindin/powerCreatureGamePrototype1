@@ -293,11 +293,15 @@ export class GrappleCapability {
     const charAimDy = aimTargetPos.y - character.position.y;
     const distToCharAim = Math.hypot(charAimDx, charAimDy);
 
-    if (distToCharAim > 0.05) {
-      character.facingAngle = Math.atan2(charAimDy, charAimDx);
+    const isTouchShove = Boolean((character as any)._touchShoveAimActive);
+    if (isTouchShove && character.isThrowCancelZone) {
+      character.activeTrajectory = null;
+      return;
     }
 
-    const isRawVectorShove = (character as any).effectiveAimInputMode === "rawVector" && character.shoveAimAngle !== undefined;
+    const isRawVectorShove =
+      ((character as any).effectiveAimInputMode === "rawVector" || isTouchShove) &&
+      character.shoveAimAngle !== undefined;
     if (!isRawVectorShove && enableProximityCancel && distToCharAim < cancelRadius) {
       character.activeTrajectory = null;
       character.isThrowCancelZone = true;
@@ -305,7 +309,7 @@ export class GrappleCapability {
     }
     character.isThrowCancelZone = false;
 
-    // Direction of shove: respect instantaneous raw stick angle in rawVector mode, or vector from target to cursor
+    // Direction of shove: respect instantaneous raw stick / touch angle, or vector from target to cursor
     const targetAimDx = aimTargetPos.x - target.position.x;
     const targetAimDy = aimTargetPos.y - target.position.y;
     const distToTargetAim = Math.hypot(targetAimDx, targetAimDy);
@@ -315,6 +319,11 @@ export class GrappleCapability {
         ? Math.atan2(targetAimDy, targetAimDx)
         : (distToCharAim > 0.05 ? Math.atan2(charAimDy, charAimDx) : (character.shoveAimAngle ?? character.facingAngle ?? 0)));
     character.shoveAimAngle = shoveAngle;
+    if (isRawVectorShove) {
+      character.facingAngle = shoveAngle;
+    } else if (distToCharAim > 0.05) {
+      character.facingAngle = Math.atan2(charAimDy, charAimDx);
+    }
 
     const now = performance.now();
     const start = character.shoveChargeStartTime ?? now;

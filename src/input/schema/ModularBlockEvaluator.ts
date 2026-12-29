@@ -5754,7 +5754,20 @@ export class ModularBlockEvaluator {
               }
 
               // Allow explicit cancel button while charging shove
+              const touchShoveWid = execCtx.touchStates
+                ? (getTouchWidgetId(b.touchAimVectorCode) || getTouchWidgetId(shoveTrigger?.code))
+                : null;
+              const touchShoveInCancelZone = Boolean(
+                touchShoveWid && execCtx.touchStates?.isWidgetInCancelZone(touchShoveWid)
+              );
+              const touchShoveWasCanceledRelease = Boolean(
+                execCtx.touchStates &&
+                touchShoveWid &&
+                !execCtx.touchStates.isWidgetTouching(touchShoveWid) &&
+                char.isThrowCancelZone
+              );
               if (
+                !touchShoveInCancelZone &&
                 char.isChargingShove &&
                 b.cancelTrigger &&
                 isSlotActive(b.cancelTrigger, "down", true, b.id, "throw.cancelButton")
@@ -5765,6 +5778,8 @@ export class ModularBlockEvaluator {
                 char.isThrowCancelZone = false;
                 (char as any)._throwRequiresFreshPress = true;
                 (char as any)._lockedThrowAimAngle = null;
+                (char as any)._touchShoveAimActive = false;
+                (char as any)._touchLastShoveAimAngle = null;
                 clearRawThrowStickState();
                 claimSlot(b.cancelTrigger, b.id, "throw.cancelButton", true);
               } else if (!isStillHoldingInitialPickup && !(char as any)._throwRequiresFreshPress && shoveTrigger) {
@@ -5792,6 +5807,7 @@ export class ModularBlockEvaluator {
                   !isSteerCursorActive &&
                   !char.isSteeringCursor
                 );
+                const isTouchShoveNow = Boolean(execCtx.touchStates && touchShoveWid);
                 if (isRawVectorShoveNow) {
                   const gpRsShove = (execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates!.slotIndex, "RightStick");
                   const lockedShoveAngle = getLockedThrowAimAngle();
@@ -5810,10 +5826,49 @@ export class ModularBlockEvaluator {
                   } else {
                     shoveAngle = getDragWalkAngle();
                   }
+                } else if (isTouchShoveNow && execCtx.touchStates && touchShoveWid && !touchShoveInCancelZone && !touchShoveWasCanceledRelease) {
+                  if (execCtx.touchStates.isWidgetDragging(touchShoveWid)) {
+                    const tVec = getTouchVector(b.touchAimVectorCode);
+                    const tMag = Math.hypot(tVec.x, tVec.y);
+                    if (tMag > 0.01) {
+                      shoveAngle = Math.atan2(tVec.y, tVec.x);
+                      (char as any)._touchLastShoveAimAngle = shoveAngle;
+                    } else if ((char as any)._touchLastShoveAimAngle != null) {
+                      shoveAngle = (char as any)._touchLastShoveAimAngle;
+                    }
+                  } else if (execCtx.touchStates.isWidgetCenterHold(touchShoveWid)) {
+                    shoveAngle = char.lastMovementInputAngle ?? char.facingAngle ?? 0;
+                    (char as any)._touchLastShoveAimAngle = shoveAngle;
+                  } else if (char.isChargingShove) {
+                    const relVec = getTouchVector(b.touchAimVectorCode);
+                    if (Math.hypot(relVec.x, relVec.y) > 0.01) {
+                      shoveAngle = Math.atan2(relVec.y, relVec.x);
+                    } else {
+                      shoveAngle = (char as any)._touchLastShoveAimAngle ?? char.shoveAimAngle ?? char.facingAngle ?? 0;
+                    }
+                  }
+                  if (isHoldingShove || char.isChargingShove) {
+                    targetAimPos.x = char.position.x + Math.cos(shoveAngle) * 6.5;
+                    targetAimPos.y = char.position.y + Math.sin(shoveAngle) * 6.5;
+                  }
                 }
-                const allowShoveProxCancel = Boolean(b.enableProximityCancel && !isRawVectorShoveNow);
+                const allowShoveProxCancel = Boolean(b.enableProximityCancel && !isRawVectorShoveNow && !isTouchShoveNow);
 
-                if (isStickReleaseMode) {
+                if (touchShoveInCancelZone) {
+                  char.isThrowCancelZone = true;
+                  char.activeTrajectory = null;
+                  (char as any)._touchShoveAimActive = true;
+                } else if (touchShoveWasCanceledRelease) {
+                  char.isChargingShove = false;
+                  char.shoveChargeStartTime = null;
+                  char.shoveChargeProgress = 0;
+                  char.shoveAimAngle = undefined;
+                  char.isThrowCancelZone = false;
+                  char.activeTrajectory = null;
+                  (char as any)._lockedThrowAimAngle = null;
+                  (char as any)._touchShoveAimActive = false;
+                  (char as any)._touchLastShoveAimAngle = null;
+                } else if (isStickReleaseMode) {
                   if (isHoldingShove) {
                     char.isChargingShove = true;
                     claimSlot(shoveTrigger, b.id, "throw.shoveCharge", false);
@@ -5889,6 +5944,7 @@ export class ModularBlockEvaluator {
                 } else if (isHoldingShove) {
                   char.isChargingShove = true;
                   char.shoveAimAngle = shoveAngle;
+                  (char as any)._touchShoveAimActive = isTouchShoveNow;
                   if (!char.shoveChargeStartTime) {
                     char.shoveChargeStartTime = now;
                   }
@@ -5898,7 +5954,7 @@ export class ModularBlockEvaluator {
                     Math.max(0.0, (now - char.shoveChargeStartTime) / chargeDurationMs)
                   );
                   char.isThrowCancelZone = Boolean(allowShoveProxCancel && distToAim < cancelDistance);
-                  if (isRawVectorShoveNow) {
+                  if (isRawVectorShoveNow || isTouchShoveNow) {
                     char.facingAngle = shoveAngle;
                   } else if (distToAim > 0.05) {
                     char.facingAngle = Math.atan2(aimDy, aimDx);
@@ -5913,6 +5969,8 @@ export class ModularBlockEvaluator {
                     char.isThrowCancelZone = false;
                     char.activeTrajectory = null;
                     (char as any)._lockedThrowAimAngle = null;
+                    (char as any)._touchShoveAimActive = false;
+                    (char as any)._touchLastShoveAimAngle = null;
                     claimSlot(shoveTrigger, b.id, "throw.shoveCancel", false);
                   } else {
                     const finalCharge = char.shoveChargeStartTime
@@ -5929,6 +5987,8 @@ export class ModularBlockEvaluator {
                     char.isThrowCancelZone = false;
                     char.activeTrajectory = null;
                     (char as any)._lockedThrowAimAngle = null;
+                    (char as any)._touchShoveAimActive = false;
+                    (char as any)._touchLastShoveAimAngle = null;
                     claimSlot(shoveTrigger, b.id, "throw.shove", true);
                     (char as any)._isConsumeToggledOn = false;
                     (char as any)._toggledConsumeItemId = null;
@@ -5939,6 +5999,8 @@ export class ModularBlockEvaluator {
                   char.shoveChargeProgress = 0;
                   char.shoveAimAngle = undefined;
                   (char as any)._lockedThrowAimAngle = null;
+                  (char as any)._touchShoveAimActive = false;
+                  (char as any)._touchLastShoveAimAngle = null;
                 }
               }
             } else {
@@ -5947,6 +6009,8 @@ export class ModularBlockEvaluator {
               char.shoveChargeProgress = 0;
               char.shoveAimAngle = undefined;
               (char as any)._lockedThrowAimAngle = null;
+              (char as any)._touchShoveAimActive = false;
+              (char as any)._touchLastShoveAimAngle = null;
               clearRawThrowStickState();
             }
             char.isChargingThrow = false;
@@ -5968,6 +6032,8 @@ export class ModularBlockEvaluator {
           char.isChargingShove = false;
           char.shoveChargeStartTime = null;
           char.shoveChargeProgress = 0;
+          (char as any)._touchShoveAimActive = false;
+          (char as any)._touchLastShoveAimAngle = null;
 
           // Origin for throw proximity cancel checks (character hand vs floating telekinetic object)
           const throwOriginObj = (char.telekineticTarget && isTkControlSession)
