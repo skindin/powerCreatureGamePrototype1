@@ -374,6 +374,13 @@ export class TouchControlsBuilderUi {
 
     const kind = normalizeTouchWidgetType(widget.type);
     const rings = widget.rings || [];
+    const existingLockGroups = Array.from(
+      new Set(
+        widgets
+          .map((w) => (w.positionLockGroup || "").trim())
+          .filter(Boolean)
+      )
+    );
 
     return `
       <div id="touch-widget-editor-card" style="background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;">
@@ -485,6 +492,15 @@ export class TouchControlsBuilderUi {
               <input id="touch-w-tap-pos-lock" type="checkbox" ${widget.tapTogglesPositionLock ? "checked" : ""} />
               <span>Tap Toggles Position Lock</span>
             </label>
+            ${widget.tapTogglesPositionLock ? `
+              <label style="display:inline-flex;align-items:center;gap:4px;" title="Sticks sharing the same Lock Group automatically unlock each other when locked (e.g. 'aim'). Leave blank to lock independently.">
+                <span style="color:#94a3b8;">Lock Group:</span>
+                <input id="touch-w-pos-lock-group" type="text" list="touch-lock-group-suggestions" class="dev-input" value="${esc(widget.positionLockGroup ?? "")}" placeholder="e.g. aim" style="width:76px;font-size:0.66rem;padding:1px 5px;" />
+                <datalist id="touch-lock-group-suggestions">
+                  ${existingLockGroups.map((g) => `<option value="${esc(g)}"></option>`).join("")}
+                </datalist>
+              </label>
+            ` : ""}
           </div>
 
           <!-- Joystick Rings Editor (overlapping rings allowed, e.g. 0..1 with 0..0.28 inside!) -->
@@ -1000,6 +1016,13 @@ export class TouchControlsBuilderUi {
     const posLockChk = root.querySelector("#touch-w-tap-pos-lock") as HTMLInputElement | null;
     posLockChk?.addEventListener("change", () => {
       selected.tapTogglesPositionLock = posLockChk.checked;
+      cb.onMutated(true);
+    });
+
+    const posLockGroupInput = root.querySelector("#touch-w-pos-lock-group") as HTMLInputElement | null;
+    posLockGroupInput?.addEventListener("change", () => {
+      const trimmed = posLockGroupInput.value.trim();
+      selected.positionLockGroup = trimmed || undefined;
       cb.onMutated(false);
     });
 

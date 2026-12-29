@@ -1264,6 +1264,7 @@ export interface TouchWidgetConfig {
   holdMinMs?: number; // Min ms held in center for centerHold (default 220)
   enableDragCancel?: boolean; // Drag out then back inside centerDeadzone cancels (default true)
   tapTogglesPositionLock?: boolean; // Quick tap toggles lock mode: releasing keeps virtual stick state active while collapsing visuals, re-touching offsets base from finger to preserve saved offset
+  positionLockGroup?: string; // Mutual-exclusion group name (e.g. "aim"): locking this joystick automatically unlocks any other joystick in the same group
   rings?: TouchDeflectionRing[];
   // Trackpad options
   sensitivity?: number; // Default 1.0

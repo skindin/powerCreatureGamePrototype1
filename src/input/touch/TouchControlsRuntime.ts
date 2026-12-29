@@ -173,6 +173,21 @@ export class TouchControlsRuntime {
     return this.pointerToWidgetId.size > 0;
   }
 
+  private unlockOtherWidgetsInGroup(widgetId: string, group?: string): void {
+    const norm = (group || "").trim().toLowerCase();
+    if (!norm) return;
+    for (const [otherId, otherWidget] of this.lastWidgetsById.entries()) {
+      if (otherId === widgetId) continue;
+      const otherNorm = (otherWidget.positionLockGroup || "").trim().toLowerCase();
+      if (otherNorm !== norm) continue;
+      const otherSt = this.states.get(otherId);
+      if (otherSt) {
+        otherSt.positionLockEnabled = false;
+      }
+      this.clearWidgetLock(otherId);
+    }
+  }
+
   public clearWidgetLock(widgetId: string): void {
     const st = this.states.get(widgetId);
     if (!st) return;
@@ -397,6 +412,9 @@ export class TouchControlsRuntime {
               this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
             }
             st.positionLockEnabled = !st.positionLockEnabled;
+            if (st.positionLockEnabled && widget.positionLockGroup) {
+              this.unlockOtherWidgetsInGroup(st.id, widget.positionLockGroup);
+            }
             st.lockedActive = false;
             st.lockedOffsetNormX = 0;
             st.lockedOffsetNormY = 0;
@@ -404,6 +422,9 @@ export class TouchControlsRuntime {
             st.lockedIsCenterHold = false;
             st.lockedPreFollowMag = 0;
           } else if (st.positionLockEnabled) {
+            if (widget.positionLockGroup) {
+              this.unlockOtherWidgetsInGroup(st.id, widget.positionLockGroup);
+            }
             const offX = (st.thumbPxX - st.basePxX) / radiusPx;
             const offY = (st.thumbPxY - st.basePxY) / radiusPx;
             const offLen = Math.hypot(offX, offY);
