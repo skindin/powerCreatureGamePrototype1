@@ -160,6 +160,7 @@ export class InputManager {
   // Authentic touch detection & single-character touch session switching
   public lastAuthenticTouchTime = 0;
   public isTouchPrimarySession = false;
+  public isDevMobilePreview = false;
   public onAuthenticTouch?: (e: TouchEvent) => void;
   public onTouchSessionKeyboardInput?: () => void;
   public onTouchSessionGamepadInput?: (slotIndex: number) => void;
@@ -1210,6 +1211,9 @@ export class InputManager {
     this.canvas.addEventListener("mousedown", (e) => {
       // Ignore synthetic mouse events generated right after an authentic touch
       if (performance.now() - this.lastAuthenticTouchTime < 750 && !this.devPanel?.isEditMode) {
+        return;
+      }
+      if (this.isDevMobilePreview && !this.devPanel?.isEditMode) {
         return;
       }
       this.syncModifierStates(e);

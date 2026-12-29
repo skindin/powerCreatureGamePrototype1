@@ -705,9 +705,42 @@ async function bootstrap(): Promise<void> {
     touchControlsOverlay.renderFrame(widgets, tChar, null);
   };
 
-  // Internal bridge for desktop_app (.exe) Mobile Mode toggle (no web UI button)
-  (window as any).__pcgSetDesktopMobileEmulation = (enabled: boolean) => {
+  // Dev Tools Mobile Preview Mode (19.5:9 phone frame + mouse clicks drive touch controls)
+  let isDevMobilePreview = false;
+  const btnTopMobileTestMode = document.getElementById("btn-mobile-test-mode");
+  const topMobileTestModeText = document.getElementById("mobile-test-mode-text");
+
+  const syncMobilePreviewButtons = () => {
+    const devMobileBtn = document.getElementById("btn-dev-mobile-mode");
+    if (devMobileBtn) {
+      devMobileBtn.classList.toggle("active", isDevMobilePreview);
+      devMobileBtn.textContent = isDevMobilePreview ? "📱 Mobile: ON" : "📱 Mobile";
+      devMobileBtn.title = isDevMobilePreview
+        ? "Exit Mobile Preview Mode and return to desktop controls"
+        : "Toggle Mobile Preview Mode (19.5:9 phone frame + mouse clicks test touch controls)";
+    }
+    if (btnTopMobileTestMode) {
+      btnTopMobileTestMode.classList.toggle("active", isDevMobilePreview);
+      if (topMobileTestModeText) {
+        topMobileTestModeText.textContent = isDevMobilePreview ? "Mobile: ON" : "Mobile Mode";
+      }
+      btnTopMobileTestMode.title = isDevMobilePreview
+        ? "Exit Mobile Preview Mode and return to desktop controls"
+        : "Toggle Mobile Preview Mode (19.5:9 phone frame + mouse clicks test touch controls)";
+    }
+  };
+
+  const setDevMobilePreview = (enabled: boolean) => {
+    if (isDevMobilePreview === enabled) return;
+    isDevMobilePreview = enabled;
+    document.documentElement.classList.toggle("dev-mobile-preview", enabled);
+    inputManager.isDevMobilePreview = enabled;
+    touchControlsOverlay.setMouseEmulation(enabled);
+
     if (enabled) {
+      if (devPanel.isEditMode) {
+        devPanel.setMode(false);
+      }
       if (gameLoop.playerManager.players.has("keyboard") && !gameLoop.playerManager.players.has("touch")) {
         gameLoop.playerManager.removePlayer("keyboard");
       }
@@ -722,10 +755,17 @@ async function bootstrap(): Promise<void> {
         gameLoop.playerManager.spawnKeyboardPlayer();
       }
     }
+
+    syncMobilePreviewButtons();
     fitCanvas();
     setTimeout(fitCanvas, 60);
     setTimeout(fitCanvas, 180);
   };
+
+  btnTopMobileTestMode?.addEventListener("click", () => {
+    setDevMobilePreview(!isDevMobilePreview);
+  });
+  syncMobilePreviewButtons();
 
   // Keep dev selector synced across dynamic character spawns/removals
   const joinBanner = document.createElement("div");
@@ -2331,6 +2371,9 @@ async function bootstrap(): Promise<void> {
     const target = e.target as HTMLElement | null;
     if (target && target.closest("#btn-close-dev-panel")) {
       setSidebarOpen(false);
+    }
+    if (target && target.closest("#btn-dev-mobile-mode")) {
+      setDevMobilePreview(!isDevMobilePreview);
     }
     if (target && target.closest("#btn-dev-view-settings")) {
       const isOpen = !viewSettingsPanel?.classList.contains("hidden");

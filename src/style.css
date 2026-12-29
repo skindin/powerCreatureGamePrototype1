@@ -6779,3 +6779,40 @@ html.pwa-standalone #mobile-fullscreen-btn.mobile-fullscreen-btn {
     display: none !important;
   }
 }
+
+/* Dev Tools Mobile Preview Mode (centered 19.5:9 phone frame with mouse-to-touch emulation) */
+#btn-dev-mobile-mode.active {
+  border-color: rgba(56, 189, 248, 0.8) !important;
+  color: #38bdf8 !important;
+  background: rgba(14, 116, 144, 0.28) !important;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.25);
+}
+
+html.dev-mobile-preview .viewport-container {
+  background: #060912;
+  padding: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+html.dev-mobile-preview .canvas-wrapper {
+  width: 100%;
+  height: auto;
+  max-width: min(100%, calc((100vh - 110px) * 19.5 / 9));
+  max-height: 100%;
+  aspect-ratio: 19.5 / 9;
+  flex: none !important;
+  margin: auto;
+  border: 2px solid rgba(56, 189, 248, 0.7);
+  border-radius: 16px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+  background: #090d16;
+}
+
+html.dev-mobile-preview #game-canvas {
+  max-width: 100% !important;
+  max-height: 100% !important;
+  border-radius: 0 !important;
+}

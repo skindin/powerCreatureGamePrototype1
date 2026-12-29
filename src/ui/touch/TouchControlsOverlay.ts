@@ -33,6 +33,9 @@ export class TouchControlsOverlay {
   private overlayEl: HTMLElement;
   private runtime: TouchControlsRuntime;
   private visible = false;
+  private mouseEmulationEnabled = false;
+  private activeMousePointerId: number | null = null;
+  private readonly MOUSE_TOUCH_POINTER_ID = -100;
   private nodes: Map<string, WidgetDomNodes> = new Map();
   private zoneEls: Map<string, HTMLElement> = new Map();
   private lastWidgets: TouchWidgetConfig[] = [];
@@ -64,11 +67,21 @@ export class TouchControlsOverlay {
     return this.visible;
   }
 
+  public setMouseEmulation(enabled: boolean): void {
+    this.mouseEmulationEnabled = enabled;
+    if (!enabled && this.activeMousePointerId !== null) {
+      const pid = this.activeMousePointerId;
+      this.activeMousePointerId = null;
+      this.runtime.handleWidgetTouchEnd(pid, performance.now(), true);
+    }
+  }
+
   public setVisible(visible: boolean): void {
     if (this.visible === visible) return;
     this.visible = visible;
     this.overlayEl.style.display = visible ? "block" : "none";
     if (!visible) {
+      this.activeMousePointerId = null;
       this.runtime.clearAllTouches();
     }
   }
@@ -124,6 +137,24 @@ export class TouchControlsOverlay {
         },
         { passive: false }
       );
+      el.addEventListener("mousedown", (e: MouseEvent) => {
+        if (!this.visible || !this.mouseEmulationEnabled || e.button !== 0) return;
+        const latestWidget = this.activeWidgetsById.get(widget.id);
+        if (!latestWidget) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.activeMousePointerId = this.MOUSE_TOUCH_POINTER_ID;
+        const rect = this.overlayEl.getBoundingClientRect();
+        this.runtime.handleWidgetTouchStart(
+          latestWidget,
+          this.MOUSE_TOUCH_POINTER_ID,
+          e.clientX,
+          e.clientY,
+          rect,
+          performance.now(),
+          true
+        );
+      });
       this.overlayEl.insertBefore(el, this.overlayEl.firstChild);
       this.zoneEls.set(widget.id, el);
     }
@@ -157,9 +188,38 @@ export class TouchControlsOverlay {
       }
     };
 
+    const onMouseMove = (e: MouseEvent) => {
+      if (!this.visible || !this.mouseEmulationEnabled || this.activeMousePointerId === null) return;
+      const rect = this.overlayEl.getBoundingClientRect();
+      this.runtime.handleWidgetTouchMove(
+        this.activeMousePointerId,
+        e.clientX,
+        e.clientY,
+        rect,
+        performance.now()
+      );
+    };
+
+    const onMouseUp = (e: MouseEvent) => {
+      if (this.activeMousePointerId === null || e.button !== 0) return;
+      const pid = this.activeMousePointerId;
+      this.activeMousePointerId = null;
+      this.runtime.handleWidgetTouchEnd(pid, performance.now(), false);
+    };
+
+    const onBlur = () => {
+      if (this.activeMousePointerId === null) return;
+      const pid = this.activeMousePointerId;
+      this.activeMousePointerId = null;
+      this.runtime.handleWidgetTouchEnd(pid, performance.now(), true);
+    };
+
     window.addEventListener("touchmove", onTouchMove, { passive: false });
     window.addEventListener("touchend", onTouchEnd, { passive: true });
     window.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("blur", onBlur);
   }
 
   private findWidgetIdByPointer(pointerId: number): string | null {
@@ -202,6 +262,23 @@ export class TouchControlsOverlay {
       },
       { passive: false }
     );
+    root.addEventListener("mousedown", (e: MouseEvent) => {
+      if (!this.visible || !this.mouseEmulationEnabled || e.button !== 0) return;
+      const latestWidget = this.activeWidgetsById.get(widget.id);
+      if (!latestWidget) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.activeMousePointerId = this.MOUSE_TOUCH_POINTER_ID;
+      const rect = this.overlayEl.getBoundingClientRect();
+      this.runtime.handleWidgetTouchStart(
+        latestWidget,
+        this.MOUSE_TOUCH_POINTER_ID,
+        e.clientX,
+        e.clientY,
+        rect,
+        performance.now()
+      );
+    });
 
     const nodes: WidgetDomNodes = { root };
 

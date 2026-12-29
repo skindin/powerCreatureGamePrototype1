@@ -16,8 +16,6 @@ namespace desktop_app;
 public partial class Form1 : Form
 {
     private WebView2 webView = null!;
-    private Panel webViewHost = null!;
-    private Panel mobileBezel = null!;
     private Panel topBar = null!;
     private Panel loadingPanel = null!;
     private Label titleLabel = null!;
@@ -27,7 +25,6 @@ public partial class Form1 : Form
     private Button btnToggleTunnel = null!;
     private Button btnCopyLink = null!;
     private Button btnViewSettings = null!;
-    private Button btnMobileMode = null!;
     private Button btnPushData = null!;
     private Button btnDiscardData = null!;
     private Button btnRefreshClient = null!;
@@ -46,7 +43,6 @@ public partial class Form1 : Form
     private int currentPort = 3000;
     private string activeUrl = "http://localhost:3000/";
     private bool isFullscreen = false;
-    private bool isMobileMode = false;
     private string ephemeralUserDataFolder = "";
     private FormWindowState previousWindowState = FormWindowState.Normal;
     private FormBorderStyle previousBorderStyle = FormBorderStyle.Sizable;
@@ -181,9 +177,6 @@ public partial class Form1 : Form
         });
         toolTip.SetToolTip(btnViewSettings, "Toggle 3D View Settings (V)");
 
-        btnMobileMode = CreateHeaderButton("📱 Mobile: OFF", async (s, e) => await ToggleMobileModeAsync());
-        UpdateMobileModeButtonAppearance();
-
         btnPushData = CreateHeaderButton("💾 Push Data", async (s, e) => await HandlePushDataClickAsync());
         btnPushData.ForeColor = Color.FromArgb(148, 163, 184);
         toolTip.SetToolTip(btnPushData, "Commit and push worldConfig.json data changes to GitHub");
@@ -220,7 +213,6 @@ public partial class Form1 : Form
         buttonFlow.Controls.Add(btnToggleTunnel);
         buttonFlow.Controls.Add(btnCopyLink);
         buttonFlow.Controls.Add(btnViewSettings);
-        buttonFlow.Controls.Add(btnMobileMode);
         buttonFlow.Controls.Add(btnPushData);
         buttonFlow.Controls.Add(btnDiscardData);
         buttonFlow.Controls.Add(btnRefreshClient);
@@ -232,34 +224,14 @@ public partial class Form1 : Form
         buttonFlow.Controls.Add(btnBrowser);
         topBar.Controls.Add(buttonFlow);
 
-        // Wrap webView in a host/bezel so Mobile Mode can frame a centered 19.5:9 phone viewport without reparenting
-        webViewHost = new Panel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.FromArgb(9, 13, 22)
-        };
-        mobileBezel = new Panel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.FromArgb(9, 13, 22),
-            Padding = new Padding(0)
-        };
+        // Add webView first so DockStyle.Fill takes the remaining area
         webView = new WebView2
         {
             Dock = DockStyle.Fill,
             DefaultBackgroundColor = Color.FromArgb(11, 15, 25),
             Visible = false
         };
-        mobileBezel.Controls.Add(webView);
-        webViewHost.Controls.Add(mobileBezel);
-        webViewHost.Resize += (s, e) =>
-        {
-            if (isMobileMode)
-            {
-                UpdateMobileViewportLayout();
-            }
-        };
-        this.Controls.Add(webViewHost);
+        this.Controls.Add(webView);
 
         // Add topBar so it docks cleanly to the top without stealing client margins
         this.Controls.Add(topBar);
@@ -427,10 +399,6 @@ public partial class Form1 : Form
             {
                 loadingPanel.Visible = false;
                 webView.Visible = true;
-                if (isMobileMode)
-                {
-                    _ = ApplyMobileEmulationAsync(true);
-                }
                 if (Form.ActiveForm == this)
                 {
                     webView.Focus();
@@ -772,109 +740,6 @@ public partial class Form1 : Form
         catch { }
 
         return false;
-    }
-
-    private void UpdateMobileModeButtonAppearance()
-    {
-        if (btnMobileMode == null) return;
-        if (isMobileMode)
-        {
-            btnMobileMode.Text = "📱 Mobile: ON";
-            btnMobileMode.ForeColor = Color.FromArgb(56, 189, 248);
-            btnMobileMode.BackColor = Color.FromArgb(15, 39, 66);
-            btnMobileMode.FlatAppearance.BorderColor = Color.FromArgb(56, 189, 248);
-            toolTip.SetToolTip(btnMobileMode, "Exit Mobile Mode and return to desktop controls");
-        }
-        else
-        {
-            btnMobileMode.Text = "📱 Mobile: OFF";
-            btnMobileMode.ForeColor = Color.FromArgb(226, 232, 240);
-            btnMobileMode.BackColor = Color.FromArgb(30, 41, 59);
-            btnMobileMode.FlatAppearance.BorderColor = Color.FromArgb(51, 65, 85);
-            toolTip.SetToolTip(btnMobileMode, "Enter Mobile Mode (landscape phone viewport + mouse clicks emulate touch controls)");
-        }
-    }
-
-    private void UpdateMobileViewportLayout()
-    {
-        if (mobileBezel == null || webViewHost == null) return;
-        if (!isMobileMode)
-        {
-            mobileBezel.Padding = new Padding(0);
-            mobileBezel.BackColor = Color.FromArgb(9, 13, 22);
-            mobileBezel.Dock = DockStyle.Fill;
-        }
-        else
-        {
-            mobileBezel.Dock = DockStyle.None;
-            int availW = Math.Max(480, webViewHost.ClientSize.Width - 32);
-            int availH = Math.Max(260, webViewHost.ClientSize.Height - 32);
-            int targetH = Math.Min(540, availH);
-            int targetW = (int)Math.Round(targetH * (19.5 / 9.0));
-            if (targetW > availW)
-            {
-                targetW = availW;
-                targetH = Math.Max(260, (int)Math.Round(targetW / (19.5 / 9.0)));
-            }
-            mobileBezel.Padding = new Padding(3);
-            mobileBezel.BackColor = Color.FromArgb(56, 189, 248);
-            mobileBezel.Bounds = new Rectangle(
-                (webViewHost.ClientSize.Width - targetW) / 2,
-                (webViewHost.ClientSize.Height - targetH) / 2,
-                targetW,
-                targetH
-            );
-        }
-    }
-
-    private async Task ApplyMobileEmulationAsync(bool enable)
-    {
-        if (webView?.CoreWebView2 == null) return;
-        try
-        {
-            if (enable)
-            {
-                await webView.CoreWebView2.CallDevToolsProtocolMethodAsync(
-                    "Emulation.setDeviceMetricsOverride",
-                    "{\"width\":0,\"height\":0,\"deviceScaleFactor\":0,\"mobile\":true,\"screenOrientation\":{\"type\":\"landscapePrimary\",\"angle\":90}}"
-                );
-                await webView.CoreWebView2.CallDevToolsProtocolMethodAsync(
-                    "Emulation.setTouchEmulationEnabled",
-                    "{\"enabled\":true,\"maxTouchPoints\":5}"
-                );
-                await webView.CoreWebView2.CallDevToolsProtocolMethodAsync(
-                    "Emulation.setEmitTouchEventsForMouse",
-                    "{\"enabled\":true,\"configuration\":\"mobile\"}"
-                );
-                await webView.ExecuteScriptAsync("window.__pcgSetDesktopMobileEmulation && window.__pcgSetDesktopMobileEmulation(true);");
-            }
-            else
-            {
-                await webView.CoreWebView2.CallDevToolsProtocolMethodAsync(
-                    "Emulation.setEmitTouchEventsForMouse",
-                    "{\"enabled\":false}"
-                );
-                await webView.CoreWebView2.CallDevToolsProtocolMethodAsync(
-                    "Emulation.setTouchEmulationEnabled",
-                    "{\"enabled\":false}"
-                );
-                await webView.CoreWebView2.CallDevToolsProtocolMethodAsync(
-                    "Emulation.clearDeviceMetricsOverride",
-                    "{}"
-                );
-                await webView.ExecuteScriptAsync("window.__pcgSetDesktopMobileEmulation && window.__pcgSetDesktopMobileEmulation(false);");
-            }
-        }
-        catch { }
-    }
-
-    private async Task ToggleMobileModeAsync()
-    {
-        isMobileMode = !isMobileMode;
-        UpdateMobileViewportLayout();
-        UpdateMobileModeButtonAppearance();
-        await ApplyMobileEmulationAsync(isMobileMode);
-        webView?.Focus();
     }
 
     private void ToggleFullscreen()
