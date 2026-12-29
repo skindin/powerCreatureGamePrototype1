@@ -11,6 +11,7 @@ import { ControlsInspector } from "../ui/devpanel/inspectors/ControlsInspector.j
 import { ControlSchemaArbiter } from "../input/schema/ControlSchemaArbiter.js";
 import { ModularBlockEvaluator } from "../input/schema/ModularBlockEvaluator.js";
 import { ControlBlockInheritance } from "../input/schema/ControlBlockInheritance.js";
+import { TouchControlsRuntime } from "../input/touch/TouchControlsRuntime.js";
 import { projectStickToViewportEdge, resolveRawVectorPresetMaxDistance } from "../input/schema/RawVectorAimHelper.js";
 import {
   DefaultControlBlocks,
@@ -42,6 +43,7 @@ export interface PlayerEntry {
   localJoinOrder?: number;
   color: string;
   isKeyboard: boolean;
+  isTouch?: boolean;
   slotIndex?: number;
   character: Character;
   wasCursorVisible?: boolean;
@@ -110,6 +112,11 @@ export class PlayerManager {
   public botCharacters: Character[] = [];
   private botTickCounter = 0;
   public onPlayersChanged?: () => void;
+  public onTouchUiVisibilityChanged?: (visible: boolean) => void;
+  public isTouchPrimarySession: boolean = false;
+  public activeTouchSessionDevice: "touch" | "gamepad" | "keyboard" = "touch";
+  public activeTouchSessionGamepadSlot: number | null = null;
+  public touchControlsRuntime: TouchControlsRuntime = new TouchControlsRuntime();
   public onReliableActionDispatched?: (action: ReliableActionCommand) => void;
   private lastHeldObjectIds: Map<string, string | null> = new Map();
   private activeSweptGrabSeekers: Array<{
@@ -212,15 +219,59 @@ export class PlayerManager {
 
     // Hook input manager on-demand join & disconnect callbacks
     this.inputManager.onKeyboardJoin = () => {
+      if (this.isTouchPrimarySession) {
+        this.switchTouchSessionToKeyboard();
+        return;
+      }
       this.promptCharacterSelect("keyboard");
     };
 
     this.inputManager.onGamepadJoin = (slotIndex: number) => {
+      if (this.isTouchPrimarySession) {
+        this.switchTouchSessionToGamepad(slotIndex);
+        return;
+      }
       const slot = this.inputManager.gamepadSlots.get(slotIndex);
       this.promptCharacterSelect(`gamepad-${slotIndex}`, slotIndex, slot?.id);
     };
 
+    this.inputManager.onAuthenticTouch = () => {
+      if (!this.isTouchPrimarySession) {
+        // Disregard touch if a character is already connected through other means
+        if (this.players.size > 0 || CharacterSelectModal.getInstance().isOpen()) {
+          return;
+        }
+        this.spawnTouchPlayer();
+      } else {
+        this.switchTouchSessionToTouch();
+      }
+    };
+
+    this.inputManager.onTouchSessionKeyboardInput = () => {
+      if (this.isTouchPrimarySession) {
+        this.switchTouchSessionToKeyboard();
+      }
+    };
+
+    this.inputManager.onTouchSessionGamepadInput = (slotIndex: number) => {
+      if (this.isTouchPrimarySession) {
+        this.switchTouchSessionToGamepad(slotIndex);
+      }
+    };
+
+    this.inputManager.getTouchSessionGamepadSlot = () =>
+      this.isTouchPrimarySession && this.activeTouchSessionDevice === "gamepad"
+        ? this.activeTouchSessionGamepadSlot
+        : null;
+
+    this.inputManager.getTouchSessionCharacter = () =>
+      this.players.get("touch")?.character ?? null;
+
     this.inputManager.onGamepadDisconnected = (slotIndex: number) => {
+      if (this.isTouchPrimarySession && this.activeTouchSessionGamepadSlot === slotIndex) {
+        this.switchTouchSessionToTouch();
+        return;
+      }
       this.removeGamepadPlayer(slotIndex);
     };
 
@@ -658,6 +709,14 @@ export class PlayerManager {
   }
 
   public promptCharacterSelect(playerId: string, slotIndex?: number, deviceName?: string): void {
+    if (this.isTouchPrimarySession && playerId !== "touch") {
+      if (playerId === "keyboard") {
+        this.switchTouchSessionToKeyboard();
+      } else if (slotIndex !== undefined) {
+        this.switchTouchSessionToGamepad(slotIndex);
+      }
+      return;
+    }
     if (this.players.has(playerId)) return;
     if (this.players.size >= PlayerManager.MAX_LOCAL_PLAYERS) return;
 
@@ -1159,8 +1218,142 @@ export class PlayerManager {
     this.onPlayerRemoved?.(key);
   }
 
+  public spawnTouchPlayer(): Character {
+    const existing = this.players.get("touch");
+    if (existing) {
+      this.switchTouchSessionToTouch();
+      return existing.character;
+    }
+
+    const char = this.baseCharacter;
+    char.playerId = "touch";
+    if (!char.prefabId) {
+      char.prefabId = "prefab_player";
+    }
+    char.playerNumber = 1;
+    char.playerColor = PLAYER_COLORS[0];
+    char.color = char.playerColor;
+    const savedHandle = (() => {
+      try { return localStorage.getItem("pcg_player_handle") || ""; } catch { return ""; }
+    })();
+    const candidate = !isReservedOrArchetypeName(char.name, prefabManager) ? char.name : savedHandle;
+    char.hasCustomName = !isReservedOrArchetypeName(candidate, prefabManager);
+    char.name = resolvePlayerDisplayName(candidate, 1, prefabManager);
+
+    // Ensure touch schema widgets/blocks are initialized (defaults to Laser Goat)
+    ControlsInspector.getActiveSchema(char);
+
+    this.isTouchPrimarySession = true;
+    this.inputManager.isTouchPrimarySession = true;
+    this.activeTouchSessionDevice = "touch";
+    this.activeTouchSessionGamepadSlot = null;
+    this.inputManager.isKeyboardActive = false;
+
+    const entry: PlayerEntry = {
+      id: "touch",
+      name: char.name || "Touch Player",
+      deviceInfo: "Mobile Touch",
+      playerNumber: char.playerNumber,
+      localJoinOrder: this.getOrAssignLocalJoinOrder("touch"),
+      color: char.playerColor,
+      isKeyboard: false,
+      isTouch: true,
+      character: char,
+    };
+    this.players.set("touch", entry);
+    this.syncLocalPlayerSlots();
+    this.onTouchUiVisibilityChanged?.(true);
+    this.onPlayersChanged?.();
+    this.onPlayerJoined?.(entry);
+    return char;
+  }
+
+  public switchTouchSessionToGamepad(slotIndex: number): void {
+    if (!this.isTouchPrimarySession) return;
+    if (this.activeTouchSessionDevice === "gamepad" && this.activeTouchSessionGamepadSlot === slotIndex) {
+      return;
+    }
+    this.touchControlsRuntime.clearAllTouches();
+    this.inputManager.clearHeldInputs();
+    this.inputManager.isKeyboardActive = false;
+    this.activeTouchSessionDevice = "gamepad";
+    this.activeTouchSessionGamepadSlot = slotIndex;
+    const touchEntry = this.players.get("touch");
+    if (touchEntry) {
+      touchEntry.slotIndex = slotIndex;
+    }
+    const slot = this.inputManager.gamepadSlots.get(slotIndex);
+    if (slot) {
+      slot.isActive = true;
+      slot.aimOffsetInitialized = false;
+    }
+    this.onTouchUiVisibilityChanged?.(false);
+    this.onPlayersChanged?.();
+  }
+
+  public switchTouchSessionToKeyboard(): void {
+    if (!this.isTouchPrimarySession) return;
+    if (this.activeTouchSessionDevice === "keyboard") return;
+    this.touchControlsRuntime.clearAllTouches();
+    this.inputManager.suppressHeldGamepadButtons();
+    this.activeTouchSessionDevice = "keyboard";
+    this.activeTouchSessionGamepadSlot = null;
+    const touchEntry = this.players.get("touch");
+    if (touchEntry) {
+      touchEntry.slotIndex = undefined;
+    }
+    this.inputManager.isKeyboardActive = true;
+    this.inputManager.hasGameViewFocus = true;
+    this.inputManager.isKeyboardSuspended = false;
+    this.onTouchUiVisibilityChanged?.(false);
+    this.onPlayersChanged?.();
+  }
+
+  public switchTouchSessionToTouch(): void {
+    if (!this.isTouchPrimarySession) return;
+    if (this.activeTouchSessionDevice === "touch") {
+      this.onTouchUiVisibilityChanged?.(true);
+      return;
+    }
+    this.inputManager.clearHeldInputs();
+    this.inputManager.suppressHeldGamepadButtons();
+    this.inputManager.isKeyboardActive = false;
+    this.activeTouchSessionDevice = "touch";
+    this.activeTouchSessionGamepadSlot = null;
+    const touchEntry = this.players.get("touch");
+    if (touchEntry) {
+      touchEntry.slotIndex = undefined;
+    }
+    this.onTouchUiVisibilityChanged?.(true);
+    this.onPlayersChanged?.();
+  }
+
+  public removeTouchPlayer(): void {
+    const entry = this.players.get("touch");
+    if (!entry) return;
+    this.touchControlsRuntime.clearAllTouches();
+    entry.character.cleanupBeforeRemoval();
+    entry.character.resetTransientControlState();
+    entry.character.velocity.x = 0;
+    entry.character.velocity.y = 0;
+    entry.character.playerId = "";
+    this.baseCharacter = entry.character;
+    this.players.delete("touch");
+    this.localJoinOrderByPlayerId.delete("touch");
+    this.isTouchPrimarySession = false;
+    this.inputManager.isTouchPrimarySession = false;
+    this.activeTouchSessionDevice = "touch";
+    this.activeTouchSessionGamepadSlot = null;
+    this.onTouchUiVisibilityChanged?.(false);
+    this.syncLocalPlayerSlots();
+    this.onPlayersChanged?.();
+    this.onPlayerRemoved?.("touch");
+  }
+
   public removePlayer(playerId: string): void {
-    if (playerId === "keyboard") {
+    if (playerId === "touch") {
+      this.removeTouchPlayer();
+    } else if (playerId === "keyboard") {
       this.removeKeyboardPlayer();
     } else if (playerId.startsWith("gamepad-")) {
       const idx = parseInt(playerId.replace("gamepad-", ""), 10);
@@ -1178,8 +1371,10 @@ export class PlayerManager {
     const input = this.inputManager;
 
     // 1. Keyboard & Mouse Input Capture (Fully Schema-Driven via kSchema)
-    const kEntry = this.players.get("keyboard");
-    const isUnassignedKeyboard = !kEntry && this.players.size === 0 && input.isKeyboardActive && !input.isKeyboardSuspended;
+    const tEntry = this.players.get("touch");
+    const touchUsingKeyboard = Boolean(tEntry && this.isTouchPrimarySession && this.activeTouchSessionDevice === "keyboard");
+    const kEntry = this.players.get("keyboard") ?? (touchUsingKeyboard ? tEntry : undefined);
+    const isUnassignedKeyboard = !kEntry && !this.isTouchPrimarySession && this.players.size === 0 && input.isKeyboardActive && !input.isKeyboardSuspended;
     const kCharCheck = kEntry ? kEntry.character : this.baseCharacter;
     if ((kEntry || isUnassignedKeyboard) && !input.isKeyboardSuspended && !input.isKeyboardMenuBlockingInput?.() && !kCharCheck.isDying && !(kCharCheck as any).isAwaitingRespawn) {
       const kChar = kEntry ? kEntry.character : this.baseCharacter;
@@ -1257,13 +1452,17 @@ export class PlayerManager {
       }
       if (kSchema.keyboardMouse.blocks && kSchema.keyboardMouse.blocks.length > 0) {
         const packet = ModularBlockEvaluator.evaluateBlocks(kSchema.keyboardMouse.blocks, execCtx, input);
-        map.set("keyboard", packet);
+        const targetId = touchUsingKeyboard ? "touch" : "keyboard";
+        packet.playerId = targetId;
+        map.set(targetId, packet);
         input.aimLockRawDelta = 0;
         input.aimLockRawDx = 0;
         input.aimLockRawDy = 0;
       } else if (kSchema.keyboardMouse.channels) {
         const packet = ControlSchemaArbiter.evaluateChannels(kSchema.keyboardMouse.channels, execCtx, input);
-        map.set("keyboard", packet);
+        const targetId = touchUsingKeyboard ? "touch" : "keyboard";
+        packet.playerId = targetId;
+        map.set(targetId, packet);
         input.aimLockRawDelta = 0;
         input.aimLockRawDx = 0;
         input.aimLockRawDy = 0;
@@ -1500,10 +1699,84 @@ export class PlayerManager {
       }
     }
 
+    // 1b. Mobile Touch Input Capture (mutually exclusive with keyboard/gamepad on the same character)
+    if (tEntry && this.isTouchPrimarySession && this.activeTouchSessionDevice === "touch") {
+      const tChar = tEntry.character;
+      if (!tChar.isDying && !(tChar as any).isAwaitingRespawn) {
+        const tSchema = ControlsInspector.getActiveSchema(tChar);
+        const touchWidgets = tSchema.touch?.widgets || [];
+        const touchBlocks = tSchema.touch?.blocks || [];
+        const touchStates = this.touchControlsRuntime.stepFrame(performance.now(), touchWidgets);
+        const isHolding = tChar.heldObject !== null || Boolean(tChar.grappledTarget) || Boolean(tChar.telekineticTarget);
+        const isHoldingConsumable = Boolean(tChar.canConsumeHeldObject ? tChar.canConsumeHeldObject() : false);
+
+        // Target discovery: use active grab selection cursor when dragging, otherwise closest target to character for quick-tap pickup
+        let grabTargetObject: GameObject | null = null;
+        if (tChar.pickupModule || tChar.grappleModule || tChar.telekinesisModule) {
+          const candidateEntities = [...this.allCharacters.filter((c) => c !== tChar), ...objects].filter(
+            (c) => c !== tChar.heldObject && c !== (tChar as any).grappledTarget && c !== tChar.telekineticTarget
+          );
+          const grabCursor = (tChar as any)._touchGrabCursorPos as { x: number; y: number; active: boolean } | undefined;
+          const lastGrabCursor = (tChar as any)._touchLastGrabCursorPos as { x: number; y: number } | undefined;
+          const queryPos = grabCursor?.active
+            ? { x: grabCursor.x, y: grabCursor.y }
+            : (lastGrabCursor && touchStates.isDown("Touch:grab_stick:dragRelease"))
+              ? lastGrabCursor
+              : { x: tChar.position.x, y: tChar.position.y };
+          const reach = tChar.pickupModule?.getPickupReach ? tChar.pickupModule.getPickupReach(tChar.properties) : 3.2;
+          grabTargetObject = GrabIntentArbiter.findTarget(
+            tChar,
+            queryPos.x,
+            queryPos.y,
+            candidateEntities,
+            this.arena.wallHeight,
+            reach + 0.5,
+            this.arena.visualAltitudeScale ?? 0.5
+          );
+        }
+
+        const tExecCtx: ControlExecutionContext = {
+          character: tChar,
+          arena: this.arena,
+          dt: 1 / 60,
+          schema: tSchema,
+          isHoldingItem: isHolding,
+          heldItemIsEdible: isHoldingConsumable,
+          heldItemHasPrimaryAbility: Boolean(tChar.hasPrimaryItemAbility ? tChar.hasPrimaryItemAbility() : false),
+          targetInReach: grabTargetObject,
+          isGrounded: Boolean(tChar.isRestingOnSurface),
+          isClimbing: Boolean(tChar.isClimbing),
+          stagedAction: tChar.stagedAction,
+          stagedActions: tChar.stagedActions,
+          getStage: (group = "default") => tChar.getStage(group),
+          facingAngle: tChar.facingAngle ?? 0,
+          mouseAimPos: { x: tChar.position.x + Math.cos(tChar.facingAngle ?? 0) * 4, y: tChar.position.y + Math.sin(tChar.facingAngle ?? 0) * 4 },
+          reticleAimPos: { x: tChar.position.x + Math.cos(tChar.facingAngle ?? 0) * 4, y: tChar.position.y + Math.sin(tChar.facingAngle ?? 0) * 4 },
+          isKeyDown: () => false,
+          isMouseButtonDown: () => false,
+          isGamepadButtonDown: () => false,
+          getGamepadAxis: () => ({ x: 0, y: 0 }),
+          touchStates,
+        };
+
+        const packet = ModularBlockEvaluator.evaluateBlocks(touchBlocks, tExecCtx, input);
+        packet.playerId = "touch";
+        packet.playerName = tChar.name;
+        map.set("touch", packet);
+      }
+    }
+
     // 2. Gamepads (Fully Schema-Driven via gpSchema)
     for (const entry of this.players.values()) {
-      if (entry.isKeyboard || entry.slotIndex === undefined) continue;
-      const slot = input.gamepadSlots.get(entry.slotIndex);
+      const isTouchUsingGp = Boolean(
+        entry.isTouch &&
+        this.isTouchPrimarySession &&
+        this.activeTouchSessionDevice === "gamepad" &&
+        this.activeTouchSessionGamepadSlot !== null
+      );
+      const effectiveSlotIndex = isTouchUsingGp ? this.activeTouchSessionGamepadSlot! : entry.slotIndex;
+      if ((entry.isKeyboard || (entry.isTouch && !isTouchUsingGp)) || effectiveSlotIndex === undefined) continue;
+      const slot = input.gamepadSlots.get(effectiveSlotIndex);
       if (!slot || !slot.connected) continue;
 
       const cChar = entry.character;
@@ -1520,14 +1793,14 @@ export class PlayerManager {
         const candidateEntities = [...this.allCharacters.filter((c) => c !== cChar), ...objects].filter(
           (c) => c !== cChar.heldObject && c !== (cChar as any).grappledTarget && c !== cChar.telekineticTarget
         );
-        const target = this.findGamepadGrabTarget(cChar, slot, entry.slotIndex, candidateEntities);
+        const target = this.findGamepadGrabTarget(cChar, slot, effectiveSlotIndex, candidateEntities);
         if (target) {
           grabTargetObject = target;
         }
       }
 
       // Gamepad button edge detection accessors
-      const slotIdx = entry.slotIndex;
+      const slotIdx = effectiveSlotIndex;
       let prevGpSet = this.prevGamepadButtons.get(slotIdx);
       if (!prevGpSet) {
         prevGpSet = new Set();
@@ -3310,6 +3583,47 @@ export class PlayerManager {
         } else {
           entry.wasCursorVisible = false;
           slot.isCursorVisible = false;
+        }
+      }
+    }
+
+    // Show active grab selection cursor for mobile touch players when dragging the Grab/Swap stick
+    const touchEntry = this.players.get("touch");
+    if (touchEntry && this.isTouchPrimarySession && this.activeTouchSessionDevice === "touch") {
+      const tChar = touchEntry.character;
+      const grabCursor = (tChar as any)._touchGrabCursorPos as { x: number; y: number; active: boolean } | undefined;
+      if (grabCursor?.active) {
+        activeAimCursors.push({
+          x: grabCursor.x,
+          y: grabCursor.y,
+          color: "#10b981",
+          playerNumber: tChar.playerNumber,
+          character: tChar,
+          isGamepad: true,
+          aimMode: "cursor",
+          boostVisual: null,
+        });
+        const candidateEntities = [...this.allCharacters.filter((c) => c !== tChar), ...objects].filter(
+          (o) =>
+            o !== tChar.heldObject &&
+            o !== (tChar as any).grappledTarget &&
+            o !== tChar.telekineticTarget &&
+            !o.isHeld &&
+            !(o as any).grappledBy &&
+            !(o as any).telekinesedBy
+        );
+        const reach = tChar.pickupModule?.getPickupReach ? tChar.pickupModule.getPickupReach(tChar.properties) : 3.2;
+        const target = GrabIntentArbiter.findTarget(
+          tChar,
+          grabCursor.x,
+          grabCursor.y,
+          candidateEntities,
+          this.arena.wallHeight,
+          reach + 0.5,
+          this.arena.visualAltitudeScale ?? 0.5
+        );
+        if (target) {
+          targetGrabEntities.set(tChar, target);
         }
       }
     }

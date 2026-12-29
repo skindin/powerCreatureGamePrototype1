@@ -157,6 +157,15 @@ export class InputManager {
   public isKeyboardDropRequested = false;
   public isKeyboardJumpRequested = false;
 
+  // Authentic touch detection & single-character touch session switching
+  public lastAuthenticTouchTime = 0;
+  public isTouchPrimarySession = false;
+  public onAuthenticTouch?: (e: TouchEvent) => void;
+  public onTouchSessionKeyboardInput?: () => void;
+  public onTouchSessionGamepadInput?: (slotIndex: number) => void;
+  public getTouchSessionGamepadSlot?: () => number | null;
+  public getTouchSessionCharacter?: () => Character | null;
+
   public mousePos: Vector2D = { x: 0, y: 0 };
   public actualMousePos: Vector2D = { x: 0, y: 0 };
   public lastMouseMoveTime = 0;
@@ -910,6 +919,9 @@ export class InputManager {
         this.suppressedKeysUntilRelease.delete(e.code);
       }
 
+      if (this.isTouchPrimarySession) {
+        this.onTouchSessionKeyboardInput?.();
+      }
       this.activeInputDevice = "keyboard";
       this.keysPressed.add(e.code);
       this.updateMovementVector();
@@ -1196,9 +1208,16 @@ export class InputManager {
     });
 
     this.canvas.addEventListener("mousedown", (e) => {
+      // Ignore synthetic mouse events generated right after an authentic touch
+      if (performance.now() - this.lastAuthenticTouchTime < 750 && !this.devPanel?.isEditMode) {
+        return;
+      }
       this.syncModifierStates(e);
       this.lastClientX = e.clientX;
       this.lastClientY = e.clientY;
+      if (this.isTouchPrimarySession && !this.devPanel?.isEditMode) {
+        this.onTouchSessionKeyboardInput?.();
+      }
       this.activeInputDevice = "keyboard";
       this.lastMouseMoveTime = performance.now();
 
@@ -1228,7 +1247,11 @@ export class InputManager {
 
         // On-demand join if keyboard player is not yet active (only when game is running & clicked inside game view)
         if (!this.isKeyboardActive) {
-          this.onKeyboardJoin?.();
+          if (this.isTouchPrimarySession) {
+            this.onTouchSessionKeyboardInput?.();
+          } else {
+            this.onKeyboardJoin?.();
+          }
           return;
         }
 
@@ -1464,24 +1487,33 @@ export class InputManager {
       }
     }, { passive: false });
 
-    // Touch support for mobile / touchscreens
-    this.canvas.addEventListener("touchstart", (e) => {
-      if (e.touches.length > 0) {
-        const gameRunning = !this.isGameRunning || this.isGameRunning();
-        const isEditMode = Boolean(this.devPanel?.isEditMode);
-        if (!isEditMode && !gameRunning) {
-          return;
-        }
-        if (!isEditMode) {
-          this.hasGameViewFocus = true;
-          this.isKeyboardSuspended = false;
-          this.updateCanvasCursorClass();
-          if (!this.isKeyboardActive) {
-            this.updateTouchPos(e.touches[0]);
-            this.onKeyboardJoin?.();
-            return;
-          }
-        }
+    // Authentic touch detection for mobile controls (play mode) + edit mode touch dragging
+    const touchTargetEl = this.canvas.parentElement || this.canvas;
+    touchTargetEl.addEventListener("touchstart", (e: TouchEvent) => {
+      if (!e.isTrusted || e.touches.length === 0) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        target.closest(
+          "#dev-sidebar, .top-bar, .view-settings-panel, #mobile-expanded-menu, #mobile-menu-btn, #mobile-fullscreen-btn, #mobile-reload-float-btn, #mobile-reconnect-float-btn, .character-select-modal, #controls-modal-overlay, #mouse-stick-hud, #arena-join-banner"
+        )
+      ) {
+        return;
+      }
+
+      const gameRunning = !this.isGameRunning || this.isGameRunning();
+      const isEditMode = Boolean(this.devPanel?.isEditMode);
+      if (!isEditMode && !gameRunning) {
+        return;
+      }
+      if (!isEditMode) {
+        this.lastAuthenticTouchTime = performance.now();
+        this.onAuthenticTouch?.(e);
+        return;
+      }
+
+      // Edit mode entity dragging via touch
+      if (target === this.canvas) {
         this.isMouseDown = true;
         this.lastMouseMoveTime = performance.now();
         this.updateTouchPos(e.touches[0]);
@@ -1492,9 +1524,10 @@ export class InputManager {
           this.handleClick(this.mousePos.x, this.mousePos.y);
         }
       }
-    }, { passive: false });
+    }, { passive: false, capture: true });
 
     this.canvas.addEventListener("touchmove", (e) => {
+      if (!this.devPanel?.isEditMode) return;
       if (e.touches.length > 0) {
         this.lastMouseMoveTime = performance.now();
         this.updateTouchPos(e.touches[0]);
@@ -1505,6 +1538,7 @@ export class InputManager {
     }, { passive: false });
 
     window.addEventListener("touchend", () => {
+      if (!this.devPanel?.isEditMode) return;
       this.isMouseDown = false;
       this.justPickedUp = false;
       this.isThrowingPress = false;
@@ -2009,7 +2043,21 @@ export class InputManager {
 
       // Check if this controller currently has an active character in arena
       const playerEntry = playersMap.get(`gamepad-${i}`);
-      const char = playerEntry ? playerEntry.character : null;
+      const touchSessionSlot = this.isTouchPrimarySession ? (this.getTouchSessionGamepadSlot?.() ?? null) : null;
+      const touchSessionChar = this.isTouchPrimarySession ? (this.getTouchSessionCharacter?.() ?? null) : null;
+      const anyNonSuppressedBtnDown = gp.buttons.some((_, bIdx) => isButtonPressed(bIdx, 0.3));
+      const anyStickDeflected =
+        Math.hypot(gp.axes[0] ?? 0, gp.axes[1] ?? 0) > 0.22 ||
+        Math.hypot(gp.axes[2] ?? 0, gp.axes[3] ?? 0) > 0.22;
+
+      if (this.isTouchPrimarySession && (anyNonSuppressedBtnDown || anyStickDeflected) && (!this.isGameRunning || this.isGameRunning())) {
+        if (touchSessionSlot !== i) {
+          this.activeInputDevice = "gamepad";
+          this.onTouchSessionGamepadInput?.(i);
+        }
+      }
+
+      const char = playerEntry ? playerEntry.character : (touchSessionSlot === i ? touchSessionChar : null);
       slot.isActive = char !== null;
 
       // Helper to test if any button in an array is pressed
@@ -2071,8 +2119,9 @@ export class InputManager {
 
       // 1. Controller is connected but its character is NOT currently in the arena:
       // Pressing A (Xbox button 0 / Cross) or Right Under-Paddle adds their character back in!
+      // If a touch-primary session already owns the character, never spawn a second character here.
       if (!slot.isActive || !char) {
-        if (rightPaddleJustPressed && (!this.isGameRunning || this.isGameRunning())) {
+        if (!this.isTouchPrimarySession && rightPaddleJustPressed && (!this.isGameRunning || this.isGameRunning())) {
           // Latch currently held join buttons (especially A / button 0) so the newly spawned character does NOT immediately jump
           latchAllCurrentlyPressedButtons();
           clearSlotGameplayOutputs();

@@ -429,6 +429,7 @@ export interface WalkSprintControlBlock extends ControlBlockBase {
   doubleTapSprintWindowMs?: number;     // Max time window (ms) between taps to trigger double-tap sprint (default 280)
   brake?: BlockInputSlot; // Dedicated brake key/button for rolling creatures
   jump?: BlockInputSlot; // Legacy fallback if jump is embedded in this block
+  touchMoveVectorCode?: string | null; // Mobile touch 2D vector source (e.g. "Touch:move_stick:ringVec:ring_walk")
 }
 
 export interface RollMovementControlBlock extends ControlBlockBase {
@@ -470,6 +471,7 @@ export interface RollMovementControlBlock extends ControlBlockBase {
   reenterRollOnAccelerateTrigger?: boolean; // When in Walk stance with enough roll energy, pressing roll accelerate trigger (forwardTrigger / accelerateInMotionTrigger) toggles Roll mode back on
   reenterRollOnAccelerateTriggerAtEmptyEnergy?: boolean; // Default true: allow a fresh accelerate trigger press after switching to Walk mode to re-enter Roll mode even when roll energy is empty
   reenterRollOnDoubleTapDirection?: boolean; // When in Walk stance with enough roll energy, double-tapping a directional movement key toggles Roll mode back on
+  touchMoveVectorCode?: string | null;
 }
 
 // Backward compatibility alias
@@ -492,6 +494,7 @@ export interface MeleeControlBlock extends ControlBlockBase {
   aimInputModeOverride?: ControllerAimModeOverride;
   cursorPresetId?: string;
   rawVectorPresetId?: string;
+  touchAimVectorCode?: string | null;
 }
 
 export interface TelepunchControlBlock extends ControlBlockBase {
@@ -501,6 +504,7 @@ export interface TelepunchControlBlock extends ControlBlockBase {
   aimInputModeOverride?: ControllerAimModeOverride;
   cursorPresetId?: string;
   rawVectorPresetId?: string;
+  touchAimVectorCode?: string | null;
 }
 
 export interface SlamControlBlock extends ControlBlockBase {
@@ -546,6 +550,7 @@ export interface VomitControlBlock extends ControlBlockBase {
   aimInputModeOverride?: ControllerAimModeOverride;
   cursorPresetId?: string;
   rawVectorPresetId?: string;
+  touchAimVectorCode?: string | null;
 }
 
 export interface LaserControlBlock extends ControlBlockBase {
@@ -563,6 +568,7 @@ export interface LaserControlBlock extends ControlBlockBase {
   lockAimDirectionWhileAiming?: boolean; // Controller Raw Vector mode: keep last Right Stick aim direction when stick is released until Aim button is released (default true)
   cursorPresetId?: string;
   rawVectorPresetId?: string;
+  touchAimVectorCode?: string | null;
 }
 
 export type ThrowBlockMode =
@@ -611,6 +617,7 @@ export interface ThrowControlBlock extends ControlBlockBase {
   shoveRawVectorPresetId?: string;
   rawVectorReleaseTrigger?: "throwButton" | "stickRelease"; // Controller Raw Vector mode only: release throw button (default) vs throw button stages aim & stick release launches
   lockAimDirectionWhileAiming?: boolean; // Controller Raw Vector mode: keep last Right Stick throw aim direction once stick is pushed until throw is released/canceled (default true)
+  touchAimVectorCode?: string | null;
 }
 
 export interface ItemInteractionControlBlock extends ControlBlockBase {
@@ -641,6 +648,8 @@ export interface ItemInteractionControlBlock extends ControlBlockBase {
   gunCursorPresetId?: string;
   gunRawVectorPresetId?: string;
   lockGunAimDirectionWhileFiring?: boolean; // Controller Raw Vector mode: while holding Fire, aim in movement direction until Right Stick is pushed, then keep most recent Right Stick direction until Fire is released (default true)
+  touchGunAimVectorCode?: string | null;
+  touchGrabAimVectorCode?: string | null;
 }
 
 export interface FacingControlBlock extends ControlBlockBase {
@@ -649,6 +658,7 @@ export interface FacingControlBlock extends ControlBlockBase {
   aimInputModeOverride?: ControllerAimModeOverride;
   cursorPresetId?: string;
   rawVectorPresetId?: string;
+  touchAimVectorCode?: string | null;
 }
 
 export interface CursorControlBlock extends ControlBlockBase {
@@ -675,6 +685,7 @@ export interface CursorControlBlock extends ControlBlockBase {
   stickRecenterThreshold?: number;              // Default 0.15: max normalized stick magnitude required to unlock cursor movement
   cursorPresets?: StickCursorPreset[];
   rawVectorPresets?: RawVectorPreset[];
+  touchCursorInputCode?: string | null;
 }
 
 export interface LocomotionStanceControlBlock extends ControlBlockBase {
@@ -763,6 +774,7 @@ export interface FlightControlBlock extends ControlBlockBase {
   dashTargetDistance?: number;                   // Target horizontal dash distance (u) in quickPress mode (clamped by FlightModule speed/power/energy limits)
   dashTrigger?: BlockInputSlot;                  // Hold to enter Self-Throw Dash aim mode (or press to quick-dash) (e.g. GamepadLB / ShiftLeft)
   dashCancelTrigger?: BlockInputSlot;            // Press while aiming Self-Throw Dash to cancel without launching (e.g. GamepadLS / KeyX)
+  touchMoveVectorCode?: string | null;
 }
 
 export interface TelekinesisControlBlock extends ControlBlockBase {
@@ -784,6 +796,7 @@ export interface TelekinesisControlBlock extends ControlBlockBase {
   objectAimModeOverride?: ControllerAimModeOverride;   // Mode override when aiming/throwing/firing a telepathically held object (Default "inherit")
   objectCursorPresetId?: string;
   objectRawVectorPresetId?: string;
+  touchAimVectorCode?: string | null;
 }
 
 export interface GrappleControlBlock extends ControlBlockBase {
@@ -794,6 +807,7 @@ export interface GrappleControlBlock extends ControlBlockBase {
   aimInputModeOverride?: ControllerAimModeOverride;
   cursorPresetId?: string;
   rawVectorPresetId?: string;
+  touchAimVectorCode?: string | null;
 }
 
 export interface StageDefinition {
@@ -1192,23 +1206,60 @@ export interface GamepadConfig {
   rules: ControlRule[];
 }
 
+export type TouchVisibilityCondition =
+  | "always"
+  | "holdingAnyItem"
+  | "holdingGun"
+  | "holdingThrowable"
+  | "holdingConsumable"
+  | "emptyHanded"
+  | "hasLaser"
+  | "hasMelee"
+  | "targetInReach";
+
 export interface TouchDeflectionRing {
   id: string;
-  minDeflection: number; // 0.0 to 1.0
-  maxDeflection: number; // 0.0 to 1.0
-  signalId: string;      // e.g. "walk", "sprint", "outerEdgeTrigger"
+  name?: string;
+  innerRadius?: number;        // 0.0 to 1.0 (0 = innermost solid area, no hole; CAN overlap another inner ring!)
+  outerRadius?: number;        // 0.0 to 1.0 (e.g. 1.0 while another inner ring [0..0.28] also exists)
+  color?: string;
+  includeBeyondOuter?: boolean; // Stay active when finger drags past outerRadius (default true when outerRadius >= 0.99)
+  // Legacy compatibility aliases
+  minDeflection?: number;
+  maxDeflection?: number;
+  signalId?: string;
 }
 
 export interface TouchWidgetConfig {
   id: string;
-  type: "joystick" | "actionButton" | "gestureZone";
+  name?: string; // Shown in builder mock-screen ONLY, never in live view
+  type: "joystick" | "button" | "trackpad" | "actionButton" | "gestureZone";
+  x?: number; // Normalized 0..1 across full mobile landscape screen width
+  y?: number; // Normalized 0..1 across full mobile landscape screen height
+  scale?: number; // Normalized radius/size relative to screen height (e.g. 0.14 joystick, 0.085 button)
+  aspectRatio?: number; // Trackpad width/height ratio (default 1.5)
+  color?: string;
+  icon?: string; // Subtle glyph for live UI handle/button
+  visibilityCondition?: TouchVisibilityCondition;
+  // Joystick options
+  appearance?: "full" | "handleOnlyUntilActive"; // "handleOnlyUntilActive" = looks like circular button (handle) until touched
+  handleScale?: number; // Relative to outer radius (default 0.42)
+  followDrag?: boolean; // Dragging past threshold slides the joystick base with the finger
+  followDragThreshold?: number; // Normalized radius multiplier to start base follow (default 1.0)
+  snapBackOnRelease?: boolean; // Default true
+  centerDeadzone?: number; // Normalized 0..1 center deadzone for tap / centerHold / drag-back-to-center cancel (default 0.28)
+  tapMaxMs?: number; // Max ms for quick tap (default 220)
+  holdMinMs?: number; // Min ms held in center for centerHold (default 220)
+  enableDragCancel?: boolean; // Drag out then back inside centerDeadzone cancels (default true)
+  rings?: TouchDeflectionRing[];
+  // Trackpad options
+  sensitivity?: number; // Default 1.0
+  // Legacy optional fields
   label?: string;
-  anchor: "bottomLeft" | "bottomRight" | "topLeft" | "topRight" | "center" | "customPercent";
-  offset: { x: number; y: number };
-  radius: number;
-  centering: "fixed" | "floating" | "followDrag";
-  snapBackOnRelease: boolean;
-  rings: TouchDeflectionRing[];
+  anchor?: "bottomLeft" | "bottomRight" | "topLeft" | "topRight" | "center" | "customPercent";
+  offset?: { x: number; y: number };
+  radius?: number;
+  centering?: "fixed" | "floating" | "followDrag";
   tapAction?: string;
   holdAction?: string;
   holdThresholdMs?: number;
@@ -1216,8 +1267,24 @@ export interface TouchWidgetConfig {
 
 export interface TouchConfig {
   tags?: InputTagBinding[];
+  blocks?: ControlBlock[];
   widgets: TouchWidgetConfig[];
+  mockAspectRatio?: "19.5/9" | "20/9" | "16/9";
   rules: ControlRule[];
+}
+
+export interface TouchExecutionState {
+  isDown: (code: string) => boolean;
+  justPressed: (code: string) => boolean;
+  justReleased: (code: string) => boolean;
+  getValue: (code: string) => number;
+  getVector: (code: string) => Vector2D;
+  getDelta: (code: string) => Vector2D;
+  isWidgetInCancelZone: (widgetId: string) => boolean;
+  isWidgetDragging: (widgetId: string) => boolean;
+  isWidgetCenterHold: (widgetId: string) => boolean;
+  isWidgetTouching: (widgetId: string) => boolean;
+  getActiveCodes: () => Set<string>;
 }
 
 export interface ControlSchema {
@@ -1282,4 +1349,5 @@ export interface ControlExecutionContext {
     leftStick?: Vector2D;
     rightStick?: Vector2D;
   };
+  touchStates?: TouchExecutionState;
 }

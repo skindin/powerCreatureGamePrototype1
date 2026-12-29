@@ -1,0 +1,450 @@
+import type { Character } from "../../character/Character.js";
+import type { GameObject } from "../../engine/GameObject.js";
+import type { TouchWidgetConfig } from "../../input/schema/ControlSchemaTypes.js";
+import {
+  TouchControlsRuntime,
+  isWidgetVisibleForCharacter,
+} from "../../input/touch/TouchControlsRuntime.js";
+import {
+  getNormalizedRingBounds,
+  getWidgetIcon,
+  normalizeTouchWidgetType,
+} from "../../input/touch/TouchSignalCatalog.js";
+
+interface WidgetDomNodes {
+  root: HTMLElement;
+  base?: HTMLElement;
+  ringsLayer?: HTMLElement;
+  ringEls?: Map<string, HTMLElement>;
+  deadzoneEl?: HTMLElement;
+  handle?: HTMLElement;
+  handleIcon?: HTMLElement;
+  lastRingSignature?: string;
+}
+
+/**
+ * Live multi-touch mobile controls overlay rendered on top of the game viewport.
+ * NOTE: Intentionally NEVER renders widget `name` text (names are builder-only).
+ */
+export class TouchControlsOverlay {
+  private container: HTMLElement;
+  private overlayEl: HTMLElement;
+  private runtime: TouchControlsRuntime;
+  private visible = false;
+  private nodes: Map<string, WidgetDomNodes> = new Map();
+  private lastWidgets: TouchWidgetConfig[] = [];
+  private activeWidgetsById: Map<string, TouchWidgetConfig> = new Map();
+
+  constructor(container: HTMLElement, runtime: TouchControlsRuntime) {
+    this.container = container;
+    this.runtime = runtime;
+
+    this.overlayEl = document.createElement("div");
+    this.overlayEl.id = "touch-controls-overlay";
+    this.overlayEl.style.cssText = [
+      "position: absolute",
+      "inset: 0",
+      "z-index: 40",
+      "pointer-events: none",
+      "user-select: none",
+      "-webkit-user-select: none",
+      "touch-action: none",
+      "overflow: hidden",
+      "display: none",
+    ].join(";");
+    this.container.appendChild(this.overlayEl);
+
+    this.bindTouchListeners();
+  }
+
+  public isVisible(): boolean {
+    return this.visible;
+  }
+
+  public setVisible(visible: boolean): void {
+    if (this.visible === visible) return;
+    this.visible = visible;
+    this.overlayEl.style.display = visible ? "block" : "none";
+    if (!visible) {
+      this.runtime.clearAllTouches();
+    }
+  }
+
+  public destroy(): void {
+    this.overlayEl.remove();
+    this.nodes.clear();
+  }
+
+  private bindTouchListeners(): void {
+    const onTouchMove = (e: TouchEvent) => {
+      if (!this.visible) return;
+      const rect = this.overlayEl.getBoundingClientRect();
+      const now = performance.now();
+      let handled = false;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (this.runtime.getState(this.findWidgetIdByPointer(t.identifier) || "")) {
+          this.runtime.handleWidgetTouchMove(t.identifier, t.clientX, t.clientY, rect, now);
+          handled = true;
+        }
+      }
+      if (handled && e.cancelable) {
+        e.preventDefault();
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      const now = performance.now();
+      const isCancel = e.type === "touchcancel";
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        this.runtime.handleWidgetTouchEnd(t.identifier, now, isCancel);
+      }
+    };
+
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("touchend", onTouchEnd, { passive: true });
+    window.addEventListener("touchcancel", onTouchEnd, { passive: true });
+  }
+
+  private findWidgetIdByPointer(pointerId: number): string | null {
+    for (const w of this.lastWidgets) {
+      const st = this.runtime.getState(w.id);
+      if (st && st.touching && st.pointerId === pointerId) return w.id;
+    }
+    return null;
+  }
+
+  private createWidgetDom(widget: TouchWidgetConfig): WidgetDomNodes {
+    const kind = normalizeTouchWidgetType(widget.type);
+    const root = document.createElement("div");
+    root.dataset.widgetId = widget.id;
+    root.style.cssText = [
+      "position: absolute",
+      "left: 0",
+      "top: 0",
+      "pointer-events: auto",
+      "touch-action: none",
+      "box-sizing: border-box",
+      "transform: translate(-50%, -50%)",
+    ].join(";");
+
+    root.addEventListener(
+      "touchstart",
+      (e: TouchEvent) => {
+        if (!this.visible) return;
+        const latestWidget = this.activeWidgetsById.get(widget.id);
+        if (!latestWidget) return;
+        if (e.cancelable) e.preventDefault();
+        const rect = this.overlayEl.getBoundingClientRect();
+        const now = performance.now();
+        if (e.changedTouches.length > 0) {
+          const t = e.changedTouches[0];
+          this.runtime.handleWidgetTouchStart(latestWidget, t.identifier, t.clientX, t.clientY, rect, now);
+        }
+      },
+      { passive: false }
+    );
+
+    const nodes: WidgetDomNodes = { root };
+
+    if (kind === "joystick") {
+      const base = document.createElement("div");
+      base.style.cssText = [
+        "position: fixed",
+        "border-radius: 999px",
+        "pointer-events: none",
+        "box-sizing: border-box",
+        "transform: translate(-50%, -50%)",
+        "border: 1.5px solid rgba(255,255,255,0.22)",
+        "background: rgba(15,23,42,0.26)",
+        "backdrop-filter: blur(4px)",
+        "-webkit-backdrop-filter: blur(4px)",
+      ].join(";");
+
+      const ringsLayer = document.createElement("div");
+      ringsLayer.style.cssText = "position:absolute;inset:0;pointer-events:none;border-radius:999px;";
+      base.appendChild(ringsLayer);
+
+      const deadzoneEl = document.createElement("div");
+      deadzoneEl.style.cssText = [
+        "position: absolute",
+        "left: 50%",
+        "top: 50%",
+        "transform: translate(-50%, -50%)",
+        "border-radius: 999px",
+        "border: 1px dashed rgba(255,255,255,0.28)",
+        "pointer-events: none",
+        "box-sizing: border-box",
+      ].join(";");
+      base.appendChild(deadzoneEl);
+
+      const handle = document.createElement("div");
+      handle.style.cssText = [
+        "position: fixed",
+        "border-radius: 999px",
+        "pointer-events: none",
+        "transform: translate(-50%, -50%)",
+        "display: flex",
+        "align-items: center",
+        "justify-content: center",
+        "box-sizing: border-box",
+        "box-shadow: 0 4px 14px rgba(0,0,0,0.45)",
+        "transition: border-color 0.08s linear, background-color 0.08s linear",
+      ].join(";");
+
+      const handleIcon = document.createElement("span");
+      handleIcon.style.cssText = "line-height:1;pointer-events:none;user-select:none;";
+      handle.appendChild(handleIcon);
+
+      // Put base and handle inside overlay (absolute inside overlayEl rather than fixed)
+      base.style.position = "absolute";
+      handle.style.position = "absolute";
+      this.overlayEl.appendChild(base);
+      this.overlayEl.appendChild(handle);
+
+      nodes.base = base;
+      nodes.ringsLayer = ringsLayer;
+      nodes.ringEls = new Map();
+      nodes.deadzoneEl = deadzoneEl;
+      nodes.handle = handle;
+      nodes.handleIcon = handleIcon;
+    } else if (kind === "button") {
+      root.style.borderRadius = "999px";
+      root.style.display = "flex";
+      root.style.alignItems = "center";
+      root.style.justifyContent = "center";
+      root.style.backdropFilter = "blur(5px)";
+      (root.style as any).webkitBackdropFilter = "blur(5px)";
+      root.style.boxShadow = "0 4px 14px rgba(0,0,0,0.42)";
+      const iconEl = document.createElement("span");
+      iconEl.style.cssText = "line-height:1;pointer-events:none;user-select:none;";
+      root.appendChild(iconEl);
+      nodes.handleIcon = iconEl;
+    } else if (kind === "trackpad") {
+      root.style.borderRadius = "14px";
+      root.style.backdropFilter = "blur(4px)";
+      (root.style as any).webkitBackdropFilter = "blur(4px)";
+      root.style.backgroundImage =
+        "radial-gradient(rgba(255,255,255,0.18) 1px, transparent 1px)";
+      root.style.backgroundSize = "14px 14px";
+      const knob = document.createElement("div");
+      knob.style.cssText = [
+        "position: absolute",
+        "width: 24px",
+        "height: 24px",
+        "border-radius: 999px",
+        "transform: translate(-50%, -50%)",
+        "pointer-events: none",
+        "display: none",
+      ].join(";");
+      root.appendChild(knob);
+      nodes.handle = knob;
+    }
+
+    this.overlayEl.appendChild(root);
+    return nodes;
+  }
+
+  public renderFrame(
+    widgets: TouchWidgetConfig[],
+    char: Character | null | undefined,
+    targetInReach: GameObject | null | undefined
+  ): void {
+    if (!this.visible) return;
+    const rect = this.overlayEl.getBoundingClientRect();
+    const wPx = Math.max(1, rect.width);
+    const hPx = Math.max(1, rect.height);
+
+    this.lastWidgets = widgets || [];
+    this.activeWidgetsById.clear();
+
+    const seenIds = new Set<string>();
+    for (const widget of this.lastWidgets) {
+      if (!widget || !widget.id) continue;
+      seenIds.add(widget.id);
+      this.activeWidgetsById.set(widget.id, widget);
+
+      let nodes = this.nodes.get(widget.id);
+      if (!nodes) {
+        nodes = this.createWidgetDom(widget);
+        this.nodes.set(widget.id, nodes);
+      }
+
+      const st = this.runtime.getState(widget.id);
+      const isTouching = Boolean(st?.touching);
+      const visibleForChar = isTouching || isWidgetVisibleForCharacter(widget, char, targetInReach);
+
+      if (!visibleForChar) {
+        nodes.root.style.display = "none";
+        if (nodes.base) nodes.base.style.display = "none";
+        if (nodes.handle) nodes.handle.style.display = "none";
+        continue;
+      }
+
+      const kind = normalizeTouchWidgetType(widget.type);
+      const color = widget.color || "#38bdf8";
+      const icon = getWidgetIcon(widget);
+      const homePxX = (widget.x ?? 0.5) * wPx;
+      const homePxY = (widget.y ?? 0.5) * hPx;
+      const radiusPx = Math.max(22, (widget.scale ?? (kind === "button" ? 0.085 : 0.14)) * hPx);
+
+      if (kind === "joystick") {
+        const handleOnlyUntilActive = widget.appearance === "handleOnlyUntilActive";
+        const handleDiameter = Math.max(30, radiusPx * 2 * (widget.handleScale ?? 0.44));
+        const basePxX = isTouching && st ? st.basePxX : homePxX;
+        const basePxY = isTouching && st ? st.basePxY : homePxY;
+        const thumbPxX = isTouching && st ? st.thumbPxX : homePxX;
+        const thumbPxY = isTouching && st ? st.thumbPxY : homePxY;
+
+        // Hit target stays at home center with generous touch area
+        const hitDiameter = handleOnlyUntilActive ? Math.max(handleDiameter + 18, 56) : radiusPx * 2;
+        nodes.root.style.display = "block";
+        nodes.root.style.left = `${homePxX}px`;
+        nodes.root.style.top = `${homePxY}px`;
+        nodes.root.style.width = `${hitDiameter}px`;
+        nodes.root.style.height = `${hitDiameter}px`;
+        nodes.root.style.borderRadius = "999px";
+        nodes.root.style.background = "transparent";
+
+        const showBase = !handleOnlyUntilActive || isTouching;
+        if (nodes.base) {
+          nodes.base.style.display = showBase ? "block" : "none";
+          nodes.base.style.left = `${basePxX}px`;
+          nodes.base.style.top = `${basePxY}px`;
+          nodes.base.style.width = `${radiusPx * 2}px`;
+          nodes.base.style.height = `${radiusPx * 2}px`;
+          nodes.base.style.borderColor = st?.inCancelZone
+            ? "rgba(239, 68, 68, 0.85)"
+            : isTouching
+              ? color
+              : `${color}66`;
+          nodes.base.style.background = st?.inCancelZone
+            ? "rgba(127, 29, 29, 0.28)"
+            : "rgba(15, 23, 42, 0.26)";
+
+          // Sync concentric rings
+          const rings = widget.rings || [];
+          const sig = rings
+            .map((r) => `${r.id}:${r.innerRadius ?? 0}:${r.outerRadius ?? 1}:${r.color ?? ""}`)
+            .join("|");
+          if (nodes.ringsLayer && nodes.ringEls && nodes.lastRingSignature !== sig) {
+            nodes.lastRingSignature = sig;
+            nodes.ringsLayer.textContent = "";
+            nodes.ringEls.clear();
+            for (const r of rings) {
+              if (!r || !r.id) continue;
+              const { outer } = getNormalizedRingBounds(r);
+              const rEl = document.createElement("div");
+              const pct = Math.max(4, Math.min(100, outer * 100));
+              rEl.style.cssText = [
+                "position: absolute",
+                "left: 50%",
+                "top: 50%",
+                "transform: translate(-50%, -50%)",
+                `width: ${pct}%`,
+                `height: ${pct}%`,
+                "border-radius: 999px",
+                "box-sizing: border-box",
+                "pointer-events: none",
+              ].join(";");
+              nodes.ringsLayer.appendChild(rEl);
+              nodes.ringEls.set(r.id, rEl);
+            }
+          }
+          if (nodes.ringEls) {
+            for (const r of rings) {
+              const rEl = nodes.ringEls.get(r.id);
+              if (!rEl) continue;
+              const rColor = r.color || color;
+              const isActive = Boolean(st?.activeRingIds.has(r.id));
+              rEl.style.border = `${isActive ? 2 : 1}px solid ${isActive ? rColor : `${rColor}55`}`;
+              rEl.style.background = isActive ? `${rColor}22` : "transparent";
+            }
+          }
+          if (nodes.deadzoneEl) {
+            const cz = Math.max(0, Math.min(0.9, widget.centerDeadzone ?? 0.28));
+            const pct = Math.max(0, cz * 100);
+            nodes.deadzoneEl.style.display = pct > 2 ? "block" : "none";
+            nodes.deadzoneEl.style.width = `${pct}%`;
+            nodes.deadzoneEl.style.height = `${pct}%`;
+            nodes.deadzoneEl.style.borderColor = st?.inCancelZone
+              ? "rgba(239, 68, 68, 0.9)"
+              : "rgba(255, 255, 255, 0.3)";
+          }
+        }
+
+        if (nodes.handle) {
+          nodes.handle.style.display = "flex";
+          nodes.handle.style.left = `${thumbPxX}px`;
+          nodes.handle.style.top = `${thumbPxY}px`;
+          nodes.handle.style.width = `${handleDiameter}px`;
+          nodes.handle.style.height = `${handleDiameter}px`;
+          nodes.handle.style.border = `2px solid ${
+            st?.inCancelZone ? "#ef4444" : isTouching ? "#ffffff" : color
+          }`;
+          nodes.handle.style.background = st?.inCancelZone
+            ? "rgba(239, 68, 68, 0.55)"
+            : isTouching
+              ? `${color}99`
+              : "rgba(15, 23, 42, 0.62)";
+          nodes.handle.style.opacity = isTouching ? "0.95" : "0.72";
+        }
+        if (nodes.handleIcon) {
+          nodes.handleIcon.textContent = st?.inCancelZone ? "✕" : icon;
+          nodes.handleIcon.style.fontSize = `${Math.round(handleDiameter * 0.44)}px`;
+          nodes.handleIcon.style.color = st?.inCancelZone ? "#ffffff" : "#f8fafc";
+        }
+      } else if (kind === "button") {
+        const diam = radiusPx * 2;
+        nodes.root.style.display = "flex";
+        nodes.root.style.left = `${homePxX}px`;
+        nodes.root.style.top = `${homePxY}px`;
+        nodes.root.style.width = `${diam}px`;
+        nodes.root.style.height = `${diam}px`;
+        nodes.root.style.border = `2px solid ${isTouching ? "#ffffff" : color}`;
+        nodes.root.style.background = isTouching ? `${color}99` : "rgba(15, 23, 42, 0.55)";
+        nodes.root.style.transform = isTouching
+          ? "translate(-50%, -50%) scale(0.92)"
+          : "translate(-50%, -50%) scale(1)";
+        nodes.root.style.opacity = isTouching ? "0.96" : "0.72";
+        if (nodes.handleIcon) {
+          nodes.handleIcon.textContent = icon;
+          nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
+        }
+      } else if (kind === "trackpad") {
+        const heightPx = radiusPx * 2;
+        const widthPx = heightPx * (widget.aspectRatio ?? 1.5);
+        nodes.root.style.display = "block";
+        nodes.root.style.left = `${homePxX}px`;
+        nodes.root.style.top = `${homePxY}px`;
+        nodes.root.style.width = `${widthPx}px`;
+        nodes.root.style.height = `${heightPx}px`;
+        nodes.root.style.border = `1.5px solid ${isTouching ? color : `${color}66`}`;
+        nodes.root.style.backgroundColor = isTouching ? `${color}26` : "rgba(15, 23, 42, 0.25)";
+        nodes.root.style.opacity = isTouching ? "0.95" : "0.65";
+        if (nodes.handle) {
+          if (isTouching && st) {
+            nodes.handle.style.display = "block";
+            nodes.handle.style.left = `${st.thumbPxX - (homePxX - widthPx / 2)}px`;
+            nodes.handle.style.top = `${st.thumbPxY - (homePxY - heightPx / 2)}px`;
+            nodes.handle.style.background = `${color}aa`;
+            nodes.handle.style.border = "2px solid #fff";
+          } else {
+            nodes.handle.style.display = "none";
+          }
+        }
+      }
+    }
+
+    // Remove DOM nodes for deleted widgets
+    for (const [id, nodes] of this.nodes.entries()) {
+      if (!seenIds.has(id)) {
+        nodes.root.remove();
+        nodes.base?.remove();
+        nodes.handle?.remove();
+        this.nodes.delete(id);
+      }
+    }
+  }
+}

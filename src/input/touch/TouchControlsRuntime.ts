@@ -1,0 +1,626 @@
+import type { Character } from "../../character/Character.js";
+import type { GameObject, Vector2D } from "../../engine/GameObject.js";
+import type {
+  TouchExecutionState,
+  TouchWidgetConfig,
+} from "../schema/ControlSchemaTypes.js";
+import {
+  getNormalizedRingBounds,
+  normalizeTouchWidgetType,
+  parseTouchSignalCode,
+} from "./TouchSignalCatalog.js";
+
+export interface LiveTouchWidgetState {
+  id: string;
+  pointerId: number | null;
+  touching: boolean;
+  touchStartMs: number;
+  // Normalized container coordinates (0..1) of current dynamic base center & thumb knob
+  homeX: number;
+  homeY: number;
+  basePxX: number;
+  basePxY: number;
+  thumbPxX: number;
+  thumbPxY: number;
+  lastClientX: number;
+  lastClientY: number;
+  // Joystick vector & gesture state
+  rawMag: number;
+  rawVector: Vector2D;
+  vector: Vector2D;
+  hasDraggedOut: boolean;
+  isDragging: boolean;
+  isCenterHold: boolean;
+  inCancelZone: boolean;
+  isHold: boolean;
+  activeRingIds: Set<string>;
+  ringVectors: Map<string, Vector2D>;
+  // Release preservation (valid for the exact frame the release pulse fires)
+  lastReleaseVector: Vector2D;
+  lastReleaseRingVectors: Map<string, Vector2D>;
+  // Trackpad state
+  startPxX: number;
+  startPxY: number;
+  pendingDeltaPxX: number;
+  pendingDeltaPxY: number;
+  frameDelta: Vector2D;
+  lastTapReleaseMs: number;
+  lastPointerDownMs: number;
+  lastContainerW: number;
+  lastContainerH: number;
+}
+
+export function isWidgetVisibleForCharacter(
+  widget: TouchWidgetConfig,
+  char: Character | null | undefined,
+  targetInReach: GameObject | null | undefined
+): boolean {
+  const cond = widget.visibilityCondition || "always";
+  if (cond === "always") return true;
+  if (!char) return false;
+
+  const held = char.heldObject || char.grappledTarget || char.telekineticTarget || null;
+  const isHolding = Boolean(held);
+  const isGun = Boolean(held?.gunModule && held.gunModule.enabled);
+  const isConsumable = Boolean(
+    held &&
+      (char.canConsumeHeldObject?.() ||
+        (held.consumableModule && held.consumableModule.enabled && !held.consumableModule.isConsumed))
+  );
+
+  switch (cond) {
+    case "holdingAnyItem":
+      return isHolding;
+    case "holdingGun":
+      return isGun;
+    case "holdingThrowable":
+      return isHolding && !isGun;
+    case "holdingConsumable":
+      return isConsumable;
+    case "emptyHanded":
+      return !isHolding;
+    case "hasLaser":
+      return Boolean(char.laserModule && char.laserModule.enabled);
+    case "hasMelee":
+      return Boolean(char.meleeModule && char.meleeModule.enabled);
+    case "targetInReach":
+      return Boolean(targetInReach);
+    default:
+      return true;
+  }
+}
+
+export class TouchControlsRuntime {
+  private states: Map<string, LiveTouchWidgetState> = new Map();
+  private pointerToWidgetId: Map<number, string> = new Map();
+  private activeCodes: Set<string> = new Set();
+  private prevActiveCodes: Set<string> = new Set();
+  private pendingPulseCodes: Set<string> = new Set();
+  private currentFramePulses: Set<string> = new Set();
+  private analogValues: Map<string, number> = new Map();
+  private lastWidgetsById: Map<string, TouchWidgetConfig> = new Map();
+
+  public getState(widgetId: string): LiveTouchWidgetState | undefined {
+    return this.states.get(widgetId);
+  }
+
+  public getOrCreateState(widget: TouchWidgetConfig): LiveTouchWidgetState {
+    let st = this.states.get(widget.id);
+    if (!st) {
+      st = {
+        id: widget.id,
+        pointerId: null,
+        touching: false,
+        touchStartMs: 0,
+        homeX: widget.x ?? 0.5,
+        homeY: widget.y ?? 0.5,
+        basePxX: 0,
+        basePxY: 0,
+        thumbPxX: 0,
+        thumbPxY: 0,
+        lastClientX: 0,
+        lastClientY: 0,
+        rawMag: 0,
+        rawVector: { x: 0, y: 0 },
+        vector: { x: 0, y: 0 },
+        hasDraggedOut: false,
+        isDragging: false,
+        isCenterHold: false,
+        inCancelZone: false,
+        isHold: false,
+        activeRingIds: new Set(),
+        ringVectors: new Map(),
+        lastReleaseVector: { x: 0, y: 0 },
+        lastReleaseRingVectors: new Map(),
+        startPxX: 0,
+        startPxY: 0,
+        pendingDeltaPxX: 0,
+        pendingDeltaPxY: 0,
+        frameDelta: { x: 0, y: 0 },
+        lastTapReleaseMs: -1e9,
+        lastPointerDownMs: 0,
+        lastContainerW: 1,
+        lastContainerH: 1,
+      };
+      this.states.set(widget.id, st);
+    }
+    st.homeX = widget.x ?? 0.5;
+    st.homeY = widget.y ?? 0.5;
+    return st;
+  }
+
+  public isAnyWidgetTouched(): boolean {
+    return this.pointerToWidgetId.size > 0;
+  }
+
+  public clearAllTouches(): void {
+    this.pointerToWidgetId.clear();
+    this.activeCodes.clear();
+    this.prevActiveCodes.clear();
+    this.pendingPulseCodes.clear();
+    this.currentFramePulses.clear();
+    this.analogValues.clear();
+    for (const st of this.states.values()) {
+      st.pointerId = null;
+      st.touching = false;
+      st.rawMag = 0;
+      st.rawVector.x = 0;
+      st.rawVector.y = 0;
+      st.vector.x = 0;
+      st.vector.y = 0;
+      st.hasDraggedOut = false;
+      st.isDragging = false;
+      st.isCenterHold = false;
+      st.inCancelZone = false;
+      st.isHold = false;
+      st.activeRingIds.clear();
+      st.ringVectors.clear();
+      st.pendingDeltaPxX = 0;
+      st.pendingDeltaPxY = 0;
+      st.frameDelta.x = 0;
+      st.frameDelta.y = 0;
+      st.basePxX = st.homeX * Math.max(1, st.lastContainerW);
+      st.basePxY = st.homeY * Math.max(1, st.lastContainerH);
+      st.thumbPxX = st.basePxX;
+      st.thumbPxY = st.basePxY;
+    }
+  }
+
+  public handleWidgetTouchStart(
+    widget: TouchWidgetConfig,
+    pointerId: number,
+    clientX: number,
+    clientY: number,
+    containerRect: DOMRect,
+    now: number
+  ): void {
+    if (!widget || !widget.id) return;
+    // Prevent a second finger from hijacking an already-active widget
+    const st = this.getOrCreateState(widget);
+    if (st.touching && st.pointerId !== null && st.pointerId !== pointerId) {
+      return;
+    }
+
+    // If this pointer was somehow still mapped elsewhere, end it cleanly
+    if (this.pointerToWidgetId.has(pointerId)) {
+      this.handleWidgetTouchEnd(pointerId, now, true);
+    }
+
+    this.lastWidgetsById.set(widget.id, widget);
+    this.pointerToWidgetId.set(pointerId, widget.id);
+
+    const w = Math.max(1, containerRect.width);
+    const h = Math.max(1, containerRect.height);
+    const localX = clientX - containerRect.left;
+    const localY = clientY - containerRect.top;
+
+    st.pointerId = pointerId;
+    st.touching = true;
+    st.touchStartMs = now;
+    st.lastPointerDownMs = now;
+    st.lastClientX = clientX;
+    st.lastClientY = clientY;
+    st.lastContainerW = w;
+    st.lastContainerH = h;
+    st.homeX = widget.x ?? 0.5;
+    st.homeY = widget.y ?? 0.5;
+    st.basePxX = st.homeX * w;
+    st.basePxY = st.homeY * h;
+    st.thumbPxX = localX;
+    st.thumbPxY = localY;
+    st.startPxX = localX;
+    st.startPxY = localY;
+    st.pendingDeltaPxX = 0;
+    st.pendingDeltaPxY = 0;
+    st.hasDraggedOut = false;
+    st.isDragging = false;
+    st.isCenterHold = false;
+    st.inCancelZone = false;
+    st.isHold = false;
+    st.activeRingIds.clear();
+    st.ringVectors.clear();
+
+    this.updateWidgetGeometry(widget, st, localX, localY, w, h, now);
+  }
+
+  public handleWidgetTouchMove(
+    pointerId: number,
+    clientX: number,
+    clientY: number,
+    containerRect: DOMRect,
+    now: number
+  ): void {
+    const widgetId = this.pointerToWidgetId.get(pointerId);
+    if (!widgetId) return;
+    const widget = this.lastWidgetsById.get(widgetId);
+    const st = this.states.get(widgetId);
+    if (!widget || !st || !st.touching) return;
+
+    const w = Math.max(1, containerRect.width);
+    const h = Math.max(1, containerRect.height);
+    const localX = clientX - containerRect.left;
+    const localY = clientY - containerRect.top;
+
+    const dxClient = clientX - st.lastClientX;
+    const dyClient = clientY - st.lastClientY;
+    st.pendingDeltaPxX += dxClient;
+    st.pendingDeltaPxY += dyClient;
+    st.lastClientX = clientX;
+    st.lastClientY = clientY;
+    st.lastContainerW = w;
+    st.lastContainerH = h;
+
+    this.updateWidgetGeometry(widget, st, localX, localY, w, h, now);
+  }
+
+  public handleWidgetTouchEnd(
+    pointerId: number,
+    now: number,
+    isCancel = false
+  ): void {
+    const widgetId = this.pointerToWidgetId.get(pointerId);
+    if (!widgetId) return;
+    this.pointerToWidgetId.delete(pointerId);
+
+    const widget = this.lastWidgetsById.get(widgetId);
+    const st = this.states.get(widgetId);
+    if (!st) return;
+
+    const kind = widget ? normalizeTouchWidgetType(widget.type) : "button";
+    const heldMs = Math.max(0, now - st.touchStartMs);
+    const tapMaxMs = widget?.tapMaxMs ?? 220;
+    const holdMinMs = widget?.holdMinMs ?? 220;
+
+    if (!isCancel) {
+      if (kind === "button") {
+        if (heldMs < tapMaxMs) {
+          this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+        }
+      } else if (kind === "joystick") {
+        // Snapshot release vector & ring vectors so release-triggered actions (throw / swap) read exact release direction
+        st.lastReleaseVector = { x: st.vector.x, y: st.vector.y };
+        st.lastReleaseRingVectors = new Map();
+        for (const [rId, vec] of st.ringVectors.entries()) {
+          st.lastReleaseRingVectors.set(rId, { x: vec.x, y: vec.y });
+        }
+
+        if (!st.hasDraggedOut) {
+          if (heldMs < tapMaxMs) {
+            this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+          } else if (heldMs >= holdMinMs || st.isCenterHold) {
+            this.pendingPulseCodes.add(`Touch:${st.id}:centerHoldRelease`);
+            this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
+          }
+        } else if (!st.inCancelZone) {
+          this.pendingPulseCodes.add(`Touch:${st.id}:dragRelease`);
+          this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
+        }
+      } else if (kind === "trackpad") {
+        const moveDist = Math.hypot(st.thumbPxX - st.startPxX, st.thumbPxY - st.startPxY);
+        if (heldMs < tapMaxMs && moveDist < 14) {
+          this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+          if (now - st.lastTapReleaseMs <= 300) {
+            this.pendingPulseCodes.add(`Touch:${st.id}:doubleTap`);
+            st.lastTapReleaseMs = -1e9;
+          } else {
+            st.lastTapReleaseMs = now;
+          }
+        }
+      }
+    }
+
+    st.pointerId = null;
+    st.touching = false;
+    st.rawMag = 0;
+    st.rawVector = { x: 0, y: 0 };
+    st.vector = { x: 0, y: 0 };
+    st.hasDraggedOut = false;
+    st.isDragging = false;
+    st.isCenterHold = false;
+    st.inCancelZone = false;
+    st.isHold = false;
+    st.activeRingIds.clear();
+    st.ringVectors.clear();
+    st.pendingDeltaPxX = 0;
+    st.pendingDeltaPxY = 0;
+
+    if (widget?.snapBackOnRelease !== false) {
+      st.basePxX = st.homeX * Math.max(1, st.lastContainerW);
+      st.basePxY = st.homeY * Math.max(1, st.lastContainerH);
+      st.thumbPxX = st.basePxX;
+      st.thumbPxY = st.basePxY;
+    }
+  }
+
+  private updateWidgetGeometry(
+    widget: TouchWidgetConfig,
+    st: LiveTouchWidgetState,
+    localX: number,
+    localY: number,
+    containerW: number,
+    containerH: number,
+    now: number
+  ): void {
+    const kind = normalizeTouchWidgetType(widget.type);
+    const heldMs = Math.max(0, now - st.touchStartMs);
+    const holdMinMs = widget.holdMinMs ?? 220;
+    st.isHold = heldMs >= holdMinMs;
+
+    if (kind === "trackpad") {
+      st.thumbPxX = localX;
+      st.thumbPxY = localY;
+      const sens = widget.sensitivity ?? 1.0;
+      const denom = Math.max(40, containerH * 0.25);
+      st.rawVector = {
+        x: Math.max(-1, Math.min(1, ((localX - st.startPxX) / denom) * sens)),
+        y: Math.max(-1, Math.min(1, ((localY - st.startPxY) / denom) * sens)),
+      };
+      st.vector = { ...st.rawVector };
+      st.rawMag = Math.min(1, Math.hypot(st.rawVector.x, st.rawVector.y));
+      st.isDragging = Math.hypot(localX - st.startPxX, localY - st.startPxY) > 10;
+      return;
+    }
+
+    if (kind === "button") {
+      st.thumbPxX = st.basePxX;
+      st.thumbPxY = st.basePxY;
+      return;
+    }
+
+    // Joystick geometry & follow-drag logic
+    const radiusPx = Math.max(24, (widget.scale ?? 0.14) * containerH);
+    let dx = localX - st.basePxX;
+    let dy = localY - st.basePxY;
+    let dist = Math.hypot(dx, dy);
+
+    if (widget.followDrag) {
+      const followThresholdPx = radiusPx * Math.max(0.25, widget.followDragThreshold ?? 1.0);
+      if (dist > followThresholdPx && dist > 0.001) {
+        const excess = dist - followThresholdPx;
+        const dirX = dx / dist;
+        const dirY = dy / dist;
+        const nextBaseX = st.basePxX + dirX * excess;
+        const nextBaseY = st.basePxY + dirY * excess;
+        const margin = Math.min(radiusPx * 0.5, containerW * 0.15, containerH * 0.15);
+        st.basePxX = Math.max(margin, Math.min(containerW - margin, nextBaseX));
+        st.basePxY = Math.max(margin, Math.min(containerH - margin, nextBaseY));
+        dx = localX - st.basePxX;
+        dy = localY - st.basePxY;
+        dist = Math.hypot(dx, dy);
+      }
+    }
+
+    const clampedDist = Math.min(radiusPx, dist);
+    const dirX = dist > 0.001 ? dx / dist : 0;
+    const dirY = dist > 0.001 ? dy / dist : 0;
+    st.thumbPxX = st.basePxX + dirX * clampedDist;
+    st.thumbPxY = st.basePxY + dirY * clampedDist;
+
+    const rawMag = Math.min(1, dist / radiusPx);
+    st.rawMag = rawMag;
+    st.rawVector = {
+      x: dirX * rawMag,
+      y: dirY * rawMag,
+    };
+
+    const cz = Math.max(0, Math.min(0.92, widget.centerDeadzone ?? 0.28));
+    if (rawMag > cz) {
+      st.hasDraggedOut = true;
+      st.isDragging = true;
+      st.inCancelZone = false;
+      const denom = Math.max(0.01, 1 - cz);
+      const scaled = Math.min(1, (rawMag - cz) / denom);
+      st.vector = { x: dirX * scaled, y: dirY * scaled };
+    } else {
+      st.vector = { x: 0, y: 0 };
+      st.isDragging = false;
+      if (st.hasDraggedOut && widget.enableDragCancel !== false) {
+        st.inCancelZone = true;
+      } else {
+        st.inCancelZone = false;
+        if (!st.hasDraggedOut && heldMs >= holdMinMs) {
+          st.isCenterHold = true;
+        }
+      }
+    }
+
+    // Evaluate all configured rings (overlapping rings allowed, including inner=0 outer=1 alongside [0..cz]!)
+    st.activeRingIds.clear();
+    st.ringVectors.clear();
+    for (const r of widget.rings || []) {
+      if (!r || !r.id) continue;
+      const { inner, outer, includeBeyondOuter } = getNormalizedRingBounds(r);
+      const inRing = rawMag >= inner && (includeBeyondOuter ? true : rawMag <= outer);
+      if (inRing) {
+        st.activeRingIds.add(r.id);
+        if (rawMag > 0.001) {
+          const span = Math.max(0.001, outer - inner);
+          const scaledMag = Math.max(0, Math.min(1, (rawMag - inner) / span));
+          st.ringVectors.set(r.id, {
+            x: dirX * scaledMag,
+            y: dirY * scaledMag,
+          });
+        } else {
+          st.ringVectors.set(r.id, { x: 0, y: 0 });
+        }
+      }
+    }
+  }
+
+  public stepFrame(now: number, widgets: TouchWidgetConfig[]): TouchExecutionState {
+    // Sync widget definitions and prune obsolete IDs
+    const currentIds = new Set<string>();
+    this.lastWidgetsById.clear();
+    for (const w of widgets || []) {
+      if (!w || !w.id) continue;
+      currentIds.add(w.id);
+      this.lastWidgetsById.set(w.id, w);
+      this.getOrCreateState(w);
+    }
+
+    // Rotate active/pulse code sets
+    this.prevActiveCodes = new Set(this.activeCodes);
+    this.currentFramePulses = new Set(this.pendingPulseCodes);
+    this.pendingPulseCodes.clear();
+
+    this.activeCodes.clear();
+    this.analogValues.clear();
+
+    for (const w of widgets || []) {
+      if (!w || !w.id) continue;
+      const st = this.getOrCreateState(w);
+      const kind = normalizeTouchWidgetType(w.type);
+
+      // Keep frame delta cleanly consumed once per frame
+      if (kind === "trackpad") {
+        const sens = w.sensitivity ?? 1.0;
+        const scale = Math.max(120, st.lastContainerH);
+        st.frameDelta = {
+          x: (st.pendingDeltaPxX / scale) * sens,
+          y: (st.pendingDeltaPxY / scale) * sens,
+        };
+        st.pendingDeltaPxX = 0;
+        st.pendingDeltaPxY = 0;
+      } else {
+        st.frameDelta = { x: 0, y: 0 };
+      }
+
+      if (!st.touching) continue;
+
+      const heldMs = Math.max(0, now - st.touchStartMs);
+      const holdMinMs = w.holdMinMs ?? 220;
+      st.isHold = heldMs >= holdMinMs;
+
+      if (kind === "button") {
+        this.activeCodes.add(`Touch:${w.id}:press`);
+        this.analogValues.set(`Touch:${w.id}:press`, 1.0);
+        if (st.isHold) {
+          this.activeCodes.add(`Touch:${w.id}:hold`);
+          this.analogValues.set(`Touch:${w.id}:hold`, 1.0);
+        }
+      } else if (kind === "joystick") {
+        // Re-check centerHold time threshold even when finger stays completely stationary!
+        const cz = Math.max(0, Math.min(0.92, w.centerDeadzone ?? 0.28));
+        if (!st.hasDraggedOut && st.rawMag <= cz && heldMs >= holdMinMs) {
+          st.isCenterHold = true;
+        }
+
+        this.activeCodes.add(`Touch:${w.id}:touch`);
+        this.analogValues.set(`Touch:${w.id}:touch`, 1.0);
+        if (st.isCenterHold && !st.hasDraggedOut) {
+          this.activeCodes.add(`Touch:${w.id}:centerHold`);
+          this.analogValues.set(`Touch:${w.id}:centerHold`, 1.0);
+        }
+        if (st.isDragging) {
+          this.activeCodes.add(`Touch:${w.id}:drag`);
+          this.analogValues.set(`Touch:${w.id}:drag`, st.rawMag);
+        }
+        if (st.inCancelZone) {
+          this.activeCodes.add(`Touch:${w.id}:dragCancel`);
+          this.analogValues.set(`Touch:${w.id}:dragCancel`, 1.0);
+        }
+        if ((st.isCenterHold || st.isDragging) && !st.inCancelZone) {
+          this.activeCodes.add(`Touch:${w.id}:holdOrDrag`);
+          this.analogValues.set(`Touch:${w.id}:holdOrDrag`, st.isDragging ? st.rawMag : 1.0);
+        }
+        for (const rId of st.activeRingIds) {
+          this.activeCodes.add(`Touch:${w.id}:ring:${rId}`);
+          const rVec = st.ringVectors.get(rId);
+          this.analogValues.set(
+            `Touch:${w.id}:ring:${rId}`,
+            rVec ? Math.min(1, Math.hypot(rVec.x, rVec.y)) : 1.0
+          );
+        }
+      } else if (kind === "trackpad") {
+        this.activeCodes.add(`Touch:${w.id}:touch`);
+        this.analogValues.set(`Touch:${w.id}:touch`, 1.0);
+        if (st.isHold) {
+          this.activeCodes.add(`Touch:${w.id}:hold`);
+          this.analogValues.set(`Touch:${w.id}:hold`, 1.0);
+        }
+      }
+    }
+
+    // Merge one-frame release/tap pulses into activeCodes so clean-press down/hold checks fire accurately
+    for (const pulse of this.currentFramePulses) {
+      this.activeCodes.add(pulse);
+      this.analogValues.set(pulse, 1.0);
+    }
+
+    const activeSnapshot = this.activeCodes;
+    const prevSnapshot = this.prevActiveCodes;
+    const pulsesSnapshot = this.currentFramePulses;
+    const analogSnapshot = this.analogValues;
+    const statesMap = this.states;
+
+    return {
+      isDown: (code: string) => activeSnapshot.has(code),
+      justPressed: (code: string) =>
+        pulsesSnapshot.has(code) || (activeSnapshot.has(code) && !prevSnapshot.has(code)),
+      justReleased: (code: string) =>
+        !activeSnapshot.has(code) && prevSnapshot.has(code) && !pulsesSnapshot.has(code),
+      getValue: (code: string) => analogSnapshot.get(code) ?? (activeSnapshot.has(code) ? 1.0 : 0.0),
+      getVector: (code: string): Vector2D => {
+        const parsed = parseTouchSignalCode(code);
+        if (!parsed) return { x: 0, y: 0 };
+        const st = statesMap.get(parsed.widgetId);
+        if (!st) return { x: 0, y: 0 };
+        // On release-pulse frame (e.g. Swap on dragRelease), fall back to preserved release vector
+        const useRelease = !st.touching && (
+          pulsesSnapshot.has(`Touch:${parsed.widgetId}:dragRelease`) ||
+          pulsesSnapshot.has(`Touch:${parsed.widgetId}:commitRelease`)
+        );
+        if (parsed.kind === "rawVector") {
+          return st.touching ? { ...st.rawVector } : { x: 0, y: 0 };
+        }
+        if (parsed.kind === "ringVec" && parsed.ringId) {
+          const src = st.touching
+            ? st.ringVectors.get(parsed.ringId)
+            : useRelease
+              ? st.lastReleaseRingVectors.get(parsed.ringId)
+              : undefined;
+          return src ? { ...src } : { x: 0, y: 0 };
+        }
+        if (parsed.kind === "vector") {
+          const src = st.touching ? st.vector : useRelease ? st.lastReleaseVector : undefined;
+          return src ? { ...src } : { x: 0, y: 0 };
+        }
+        if (parsed.kind === "delta") {
+          return { ...st.frameDelta };
+        }
+        return { x: 0, y: 0 };
+      },
+      getDelta: (code: string): Vector2D => {
+        const parsed = parseTouchSignalCode(code);
+        if (!parsed) return { x: 0, y: 0 };
+        const st = statesMap.get(parsed.widgetId);
+        return st ? { ...st.frameDelta } : { x: 0, y: 0 };
+      },
+      isWidgetInCancelZone: (widgetId: string) => Boolean(statesMap.get(widgetId)?.inCancelZone),
+      isWidgetDragging: (widgetId: string) => Boolean(statesMap.get(widgetId)?.isDragging),
+      isWidgetCenterHold: (widgetId: string) => Boolean(statesMap.get(widgetId)?.isCenterHold),
+      isWidgetTouching: (widgetId: string) => Boolean(statesMap.get(widgetId)?.touching),
+      getActiveCodes: () => new Set(activeSnapshot),
+    };
+  }
+}

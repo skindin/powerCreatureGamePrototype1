@@ -83,7 +83,11 @@ export class ModularBlockEvaluator {
     input: InputManager
   ): PlayerInputPacket {
     const char = execCtx.character;
-    const deviceChannel = execCtx.gamepadStates ? "gamepad" : "keyboardMouse";
+    const deviceChannel = execCtx.touchStates
+      ? "touch"
+      : execCtx.gamepadStates
+        ? "gamepad"
+        : "keyboardMouse";
     (char as any)._lastControlDevice = deviceChannel;
     const ownerPrefabId = char.prefabId || (char.id.startsWith("archetype_") ? char.id.replace("archetype_", "prefab_") : undefined);
     const resolvedBlocks = ControlBlockInheritance.resolveBlocks(rawBlocks, deviceChannel, ownerPrefabId);
@@ -94,13 +98,17 @@ export class ModularBlockEvaluator {
     const now = performance.now();
     const isEditMode = typeof window !== "undefined" && Boolean((window as any).__DEV_PANEL_OPEN);
 
-    const playerId = execCtx.gamepadStates
-      ? `gamepad-${execCtx.gamepadStates.slotIndex}`
-      : (char.playerId || "keyboard");
+    const playerId = execCtx.touchStates
+      ? "touch"
+      : execCtx.gamepadStates
+        ? `gamepad-${execCtx.gamepadStates.slotIndex}`
+        : (char.playerId || "keyboard");
     const tokens = InputPressTokenManager.getInstance(playerId);
     const currentDownKeys = new Set<string>();
 
-    if (!execCtx.gamepadStates) {
+    if (execCtx.touchStates) {
+      for (const tc of execCtx.touchStates.getActiveCodes()) currentDownKeys.add(tc);
+    } else if (!execCtx.gamepadStates) {
       for (const k of input.getActiveKeys()) currentDownKeys.add(k);
       if (execCtx.isMouseButtonDown(0)) currentDownKeys.add("MouseLeft");
       if (execCtx.isMouseButtonDown(1)) currentDownKeys.add("MouseMiddle");
@@ -117,7 +125,24 @@ export class ModularBlockEvaluator {
     }
     tokens.update(currentDownKeys, now);
 
+    const getTouchWidgetId = (code?: string | null): string | null => {
+      if (!code || !code.startsWith("Touch:")) return null;
+      const parts = code.split(":");
+      return parts.length >= 2 && parts[1] ? parts[1] : null;
+    };
+    const getTouchVector = (code?: string | null) => {
+      if (!execCtx.touchStates || !code) return { x: 0, y: 0 };
+      return execCtx.touchStates.getVector(code);
+    };
+    const getTouchDelta = (code?: string | null) => {
+      if (!execCtx.touchStates || !code) return { x: 0, y: 0 };
+      return execCtx.touchStates.getDelta(code);
+    };
+
     const isCodeJustReleased = (c: string): boolean => {
+      if (c.startsWith("Touch:")) {
+        return execCtx.touchStates ? execCtx.touchStates.justReleased(c) : false;
+      }
       if (c.startsWith("Gamepad")) {
         const btn = ControlSchemaArbiter.parseGamepadButtonCode(c);
         if (btn >= 0 && execCtx.gamepadStates) {
@@ -132,9 +157,12 @@ export class ModularBlockEvaluator {
       return execCtx.keyStates?.justReleased(c) ?? false;
     };
 
-    // Helper to query whether a raw input code (keyboard, mouse, gamepad) is physically held down
+    // Helper to query whether a raw input code (keyboard, mouse, gamepad, touch) is physically held down
     const isButtonCodePhysicallyDown = (code: string | undefined | null): boolean => {
       if (!code) return false;
+      if (code.startsWith("Touch:")) {
+        return Boolean(execCtx.touchStates?.isDown(code));
+      }
       if (code.startsWith("Gamepad")) {
         const btn = ControlSchemaArbiter.parseGamepadButtonCode(code);
         if (btn >= 0) {
@@ -180,6 +208,9 @@ export class ModularBlockEvaluator {
     const getSlotAnalogValue = (slot?: BlockInputSlot | null): number => {
       if (!slot || !slot.code) return 0;
       if (!isSlotStageSatisfied(slot) || isSlotStageLocked(slot)) return 0;
+      if (slot.code.startsWith("Touch:")) {
+        return execCtx.touchStates ? execCtx.touchStates.getValue(slot.code) : 0;
+      }
       if (slot.code.startsWith("Gamepad")) {
         const btn = ControlSchemaArbiter.parseGamepadButtonCode(slot.code);
         if (btn >= 0) {
@@ -3870,10 +3901,21 @@ export class ModularBlockEvaluator {
           const b = block as WalkSprintControlBlock;
           const preWalkMoveX = moveX;
           const preWalkMoveY = moveY;
-          const gpLeftStick = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(0, "LeftStick");
+          const gpLeftStick = execCtx.touchStates && b.touchMoveVectorCode
+            ? getTouchVector(b.touchMoveVectorCode)
+            : ((execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(0, "LeftStick"));
           const fwdActive = isSlotActive(b.forwardTrigger, "hold", false, b.id, "locomotion.forwardDrive");
 
-          if (isSteerCursorActive && (Boolean(execCtx.gamepadStates) || b.mode !== "wasd")) {
+          if (execCtx.touchStates && b.touchMoveVectorCode) {
+            const touchMoveVec = getTouchVector(b.touchMoveVectorCode);
+            const tMag = Math.hypot(touchMoveVec.x, touchMoveVec.y);
+            if (tMag > 0.01) {
+              moveX += touchMoveVec.x;
+              moveY += touchMoveVec.y;
+              char.facingAngle = Math.atan2(touchMoveVec.y, touchMoveVec.x);
+              char.lastMovementInputAngle = char.facingAngle;
+            }
+          } else if (isSteerCursorActive && (Boolean(execCtx.gamepadStates) || b.mode !== "wasd")) {
             if (b.cursorSteerMode === "whenHoldingButton") {
               claimSlot(b.cursorSteerTrigger, b.id, "locomotion.cursorSteer", false);
             }
@@ -6381,6 +6423,33 @@ export class ModularBlockEvaluator {
                   char.throwModule.hasUserSetArcRatio = false;
                 }
                 claimSlot(b.chargeTrigger, b.id, "throw.holdAndRelease", false);
+                if (execCtx.touchStates) {
+                  const twId = getTouchWidgetId(b.touchAimVectorCode) || getTouchWidgetId(b.chargeTrigger?.code);
+                  if (twId && execCtx.touchStates.isWidgetInCancelZone(twId)) {
+                    char.isThrowCancelZone = true;
+                    char.activeTrajectory = null;
+                  } else if (twId && execCtx.touchStates.isWidgetDragging(twId)) {
+                    const tVec = getTouchVector(b.touchAimVectorCode);
+                    const tMag = Math.hypot(tVec.x, tVec.y);
+                    if (tMag > 0.01) {
+                      const throwDist = Math.max(2.0, tMag * 9.5);
+                      const dirX = tVec.x / tMag;
+                      const dirY = tVec.y / tMag;
+                      targetAimPos.x = char.position.x + dirX * throwDist;
+                      targetAimPos.y = char.position.y + dirY * throwDist;
+                      char.facingAngle = Math.atan2(dirY, dirX);
+                      (char as any)._touchLastThrowAimPos = { x: targetAimPos.x, y: targetAimPos.y };
+                      char.isThrowCancelZone = false;
+                    }
+                  } else if (twId && execCtx.touchStates.isWidgetCenterHold(twId)) {
+                    const fwdAng = char.lastMovementInputAngle ?? char.facingAngle ?? 0;
+                    targetAimPos.x = char.position.x + Math.cos(fwdAng) * 6.5;
+                    targetAimPos.y = char.position.y + Math.sin(fwdAng) * 6.5;
+                    char.facingAngle = fwdAng;
+                    (char as any)._touchLastThrowAimPos = { x: targetAimPos.x, y: targetAimPos.y };
+                    char.isThrowCancelZone = false;
+                  }
+                }
               }
 
               const releasedTkHoldThrow = Boolean(
@@ -6390,7 +6459,34 @@ export class ModularBlockEvaluator {
                 !char.heldObject &&
                 !char.grappledTarget
               );
-              if ((releasedTkHoldThrow || isSlotAnyJustReleased(b.chargeTrigger)) && char.isHoldingThrowRelease) {
+              const touchThrowWid = execCtx.touchStates
+                ? (getTouchWidgetId(b.touchAimVectorCode) || getTouchWidgetId(b.chargeTrigger?.code))
+                : null;
+              const touchThrowCanceled = Boolean(
+                touchThrowWid && execCtx.touchStates?.isWidgetInCancelZone(touchThrowWid)
+              );
+              const touchThrowWasCanceledRelease = Boolean(
+                execCtx.touchStates &&
+                touchThrowWid &&
+                !execCtx.touchStates.isWidgetTouching(touchThrowWid) &&
+                char.isThrowCancelZone
+              );
+              if (touchThrowCanceled) {
+                char.isThrowCancelZone = true;
+                char.activeTrajectory = null;
+                isAimingTrajectory = false;
+              } else if (touchThrowWasCanceledRelease) {
+                isThrow = false;
+                char.isHoldingThrowRelease = false;
+                char.activeTrajectory = null;
+                char.isThrowCancelZone = false;
+                (char as any)._touchLastThrowAimPos = null;
+              } else if ((releasedTkHoldThrow || isSlotAnyJustReleased(b.chargeTrigger)) && char.isHoldingThrowRelease) {
+                if (execCtx.touchStates && (char as any)._touchLastThrowAimPos) {
+                  targetAimPos.x = (char as any)._touchLastThrowAimPos.x;
+                  targetAimPos.y = (char as any)._touchLastThrowAimPos.y;
+                  (char as any)._touchLastThrowAimPos = null;
+                }
                 const aimDx = effAim.x - throwOriginObj.position.x;
                 const aimDy = effAim.y - throwOriginObj.position.y;
                 const distToAim = Math.hypot(aimDx, aimDy);
@@ -6398,7 +6494,7 @@ export class ModularBlockEvaluator {
                   ? Math.max(0.55, (throwOriginObj.colliderRadius ?? 0.25) + 0.3)
                   : (b.cancelRadius ?? Math.max(1.0, (throwOriginObj.colliderRadius ?? 0.35) + 0.65));
 
-                if (b.enableProximityCancel && distToAim < cancelDistance) {
+                if (!execCtx.touchStates && b.enableProximityCancel && distToAim < cancelDistance) {
                   isThrow = false;
                   char.isHoldingThrowRelease = false;
                   char.activeTrajectory = null;
@@ -7392,7 +7488,20 @@ export class ModularBlockEvaluator {
             const isRawHandGunMode = Boolean(isRawVectorControllerMode && !isRemoteGun);
             const isRawGunLockEnabled = Boolean(isRawHandGunMode && b.lockGunAimDirectionWhileFiring !== false);
             let effAim: { x: number; y: number };
-            if (isRawHandGunMode) {
+            if (execCtx.touchStates && b.touchGunAimVectorCode) {
+              const gVec = getTouchVector(b.touchGunAimVectorCode);
+              const gMag = Math.hypot(gVec.x, gVec.y);
+              const resolvedTouchGunAngle = gMag > 0.01
+                ? Math.atan2(gVec.y, gVec.x)
+                : (Math.hypot(moveX, moveY) > 0.05
+                  ? Math.atan2(moveY, moveX)
+                  : (char.lastMovementInputAngle ?? char.facingAngle ?? 0));
+              effAim = {
+                x: rawVisualOrigin.x + Math.cos(resolvedTouchGunAngle) * 10.0,
+                y: rawVisualOrigin.y + Math.sin(resolvedTouchGunAngle) * 10.0,
+              };
+              (char as any)._activeGunAimAngle = resolvedTouchGunAngle;
+            } else if (isRawHandGunMode) {
               let resolvedGunAngle: number;
               if (rawAimProj.deflected) {
                 resolvedGunAngle = Math.atan2(rawAimProj.dirY, rawAimProj.dirX);
@@ -7508,6 +7617,13 @@ export class ModularBlockEvaluator {
 
         case "facing": {
           const b = block as FacingControlBlock;
+          if (execCtx.touchStates && b.touchAimVectorCode) {
+            const fVec = getTouchVector(b.touchAimVectorCode);
+            if (Math.hypot(fVec.x, fVec.y) > 0.01) {
+              char.facingAngle = Math.atan2(fVec.y, fVec.x);
+              break;
+            }
+          }
           let moveFacingAngle: number | null = Math.hypot(moveX, moveY) > 0.05 ? Math.atan2(moveY, moveX) : null;
           if (moveFacingAngle === null && execCtx.gamepadStates && flightControlBlock?.mode === "stickDirectionDriveButton") {
             const gpLeftStick = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick");
@@ -8402,7 +8518,22 @@ export class ModularBlockEvaluator {
     let laserAimY = finalAimPos.y;
     let laserAimDirX: number | undefined;
     let laserAimDirY: number | undefined;
-    if (isRawDirectionMode) {
+    if (execCtx.touchStates && laserBlock) {
+      const lVec = getTouchVector(laserBlock.touchAimVectorCode);
+      const lMag = Math.hypot(lVec.x, lVec.y);
+      const lAngle = lMag > 0.01
+        ? Math.atan2(lVec.y, lVec.x)
+        : (Math.hypot(moveX, moveY) > 0.05
+          ? Math.atan2(moveY, moveX)
+          : (char.lastMovementInputAngle ?? char.facingAngle ?? 0));
+      if (isLaserAiming || isLaserFiring) {
+        char.facingAngle = lAngle;
+      }
+      laserAimDirX = Math.cos(lAngle);
+      laserAimDirY = Math.sin(lAngle);
+      laserAimX = char.position.x + laserAimDirX * 12.0;
+      laserAimY = (char.position.y - (char.position.z ?? 0) * laserHoverScale) + laserAimDirY * 12.0;
+    } else if (isRawDirectionMode) {
       const lAngle = rawAimProj.deflected
         ? Math.atan2(rawAimProj.dirY, rawAimProj.dirX)
         : (lockedLaserAimAngle ?? char.facingAngle ?? 0);
@@ -8412,8 +8543,62 @@ export class ModularBlockEvaluator {
       laserAimY = (char.position.y - (char.position.z ?? 0) * laserHoverScale) + laserAimDirY * 5.0;
     }
 
+    // Touch grab/swap selection cursor & throw aim override for packet + preview consistency
+    if (execCtx.touchStates) {
+      const touchItemBlk = blocks.find((blk) => blk && blk.enabled && blk.type === "itemInteraction") as ItemInteractionControlBlock | undefined;
+      if (touchItemBlk) {
+        const grabWid = getTouchWidgetId(touchItemBlk.touchGrabAimVectorCode) || getTouchWidgetId(touchItemBlk.swap?.code);
+        const grabCanceled = Boolean(grabWid && execCtx.touchStates.isWidgetInCancelZone(grabWid));
+        if (grabWid && execCtx.touchStates.isWidgetDragging(grabWid) && !grabCanceled) {
+          const gVec = getTouchVector(touchItemBlk.touchGrabAimVectorCode);
+          const reach = char.pickupModule?.getPickupReach ? char.pickupModule.getPickupReach(char.properties) : 3.2;
+          const selX = char.position.x + gVec.x * reach;
+          const selY = char.position.y + gVec.y * reach;
+          (char as any)._touchGrabCursorPos = { x: selX, y: selY, active: true };
+          (char as any)._touchLastGrabCursorPos = { x: selX, y: selY };
+        } else if (isSwap && (char as any)._touchLastGrabCursorPos) {
+          const last = (char as any)._touchLastGrabCursorPos;
+          (char as any)._touchGrabCursorPos = { x: last.x, y: last.y, active: false };
+          (char as any)._touchLastGrabCursorPos = null;
+        } else {
+          (char as any)._touchGrabCursorPos = { x: char.position.x, y: char.position.y, active: false };
+        }
+      }
+      // Touch cursor / trackpad delta driving virtual reticle if configured
+      const touchCursorBlk = blocks.find((blk) => blk && blk.enabled && blk.type === "cursor") as CursorControlBlock | undefined;
+      if (touchCursorBlk?.touchCursorInputCode) {
+        if (touchCursorBlk.touchCursorInputCode.endsWith(":delta")) {
+          const d = getTouchDelta(touchCursorBlk.touchCursorInputCode);
+          if (Math.hypot(d.x, d.y) > 0.0001) {
+            const cSpd = (touchCursorBlk.cursorSpeed ?? 17) * 0.6;
+            targetAimPos.x += d.x * cSpd;
+            targetAimPos.y += d.y * cSpd;
+          }
+        } else {
+          const v = getTouchVector(touchCursorBlk.touchCursorInputCode);
+          if (Math.hypot(v.x, v.y) > 0.01) {
+            const cSpd = touchCursorBlk.cursorSpeed ?? 17;
+            targetAimPos.x += v.x * cSpd * execCtx.dt;
+            targetAimPos.y += v.y * cSpd * execCtx.dt;
+          }
+        }
+      }
+      // Ensure touch melee/telepunch respect optional touchAimVectorCode
+      const touchMeleeBlk = blocks.find((blk) => blk && blk.enabled && blk.type === "melee") as MeleeControlBlock | undefined;
+      if (touchMeleeBlk?.touchAimVectorCode) {
+        const mv = getTouchVector(touchMeleeBlk.touchAimVectorCode);
+        const mm = Math.hypot(mv.x, mv.y);
+        if (mm > 0.01) {
+          meleeAimDirX = mv.x / mm;
+          meleeAimDirY = mv.y / mm;
+          meleeAimX = char.position.x + meleeAimDirX * 3;
+          meleeAimY = char.position.y + meleeAimDirY * 3;
+        }
+      }
+    }
+
     return {
-      playerId: execCtx.gamepadStates ? `gamepad-${execCtx.gamepadStates.slotIndex}` : "keyboard",
+      playerId: execCtx.touchStates ? "touch" : (execCtx.gamepadStates ? `gamepad-${execCtx.gamepadStates.slotIndex}` : "keyboard"),
       playerName: char.name,
       fromBlocks: true,
       moveX,

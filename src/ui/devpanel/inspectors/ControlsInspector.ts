@@ -62,6 +62,8 @@ import {
 import { ControlActionCatalog } from "../../../input/schema/ControlActionCatalog.js";
 import { ControlSchemaArbiter } from "../../../input/schema/ControlSchemaArbiter.js";
 import { ControlBlockInheritance, type BlockDeviceChannel } from "../../../input/schema/ControlBlockInheritance.js";
+import { createDefaultLaserGoatTouchConfig } from "../../../input/touch/TouchSignalCatalog.js";
+import { TouchControlsBuilderUi } from "./TouchControlsBuilderUi.js";
 import { resolveRawVectorPresetMaxDistance } from "../../../input/schema/RawVectorAimHelper.js";
 import {
   isSlotSet,
@@ -90,6 +92,7 @@ export class ControlsInspector {
   private static modalOverlay: HTMLElement | null = null;
   private static workingSchema: ControlSchema | null = null;
   private static activeTab: DeviceChannel = "keyboardMouse";
+  private static selectedTouchWidgetId: string | null = null;
   private static listeningBlockTarget: {
     blockId: string;
     slotName: string;
@@ -507,9 +510,38 @@ export class ControlsInspector {
     };
     if (schema.keyboardMouse.pipeline) migratePipeline(schema.keyboardMouse.pipeline);
     if (schema.pipeline) migratePipeline(schema.pipeline);
+
+    if (!schema.touch) {
+      schema.touch = { tags: [], blocks: [], widgets: [], rules: [] };
+    }
+    const isLaserGoatSchema =
+      schema.id === "default" ||
+      this.getTargetPrefabId(this.modalChar) === "prefab_player";
+    if (
+      isLaserGoatSchema &&
+      (!Array.isArray(schema.touch.blocks) || schema.touch.blocks.length === 0)
+    ) {
+      const preset = createDefaultLaserGoatTouchConfig();
+      schema.touch.widgets = preset.widgets;
+      schema.touch.blocks = preset.blocks;
+      schema.touch.mockAspectRatio = schema.touch.mockAspectRatio || preset.mockAspectRatio;
+    } else {
+      if (!Array.isArray(schema.touch.widgets)) schema.touch.widgets = [];
+      if (!Array.isArray(schema.touch.blocks)) schema.touch.blocks = [];
+    }
+    if (!Array.isArray(schema.touch.rules)) schema.touch.rules = [];
   }
 
   public static getActiveBlocks(schema: ControlSchema): ControlBlock[] {
+    if (this.activeTab === "touch") {
+      if (!schema.touch) {
+        schema.touch = { tags: [], blocks: [], widgets: [], rules: [] };
+      }
+      if (!Array.isArray(schema.touch.blocks)) {
+        schema.touch.blocks = [];
+      }
+      return schema.touch.blocks!;
+    }
     if (this.activeTab === "gamepad") {
       if (!schema.gamepad.blocks) {
         schema.gamepad.blocks = JSON.parse(JSON.stringify(DefaultGamepadControlBlocks));
@@ -1448,9 +1480,13 @@ export class ControlsInspector {
         </div>
 
         <!-- Scrollable Modal Body -->
-        <div id="controls-scroll-body" style="flex: 1 1 0px; min-height: 0; overflow-y: scroll; scrollbar-width: thin; scrollbar-color: rgba(148, 163, 184, 0.4) rgba(15, 23, 42, 0.6); padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; background: #090d16;">
+        <div id="controls-scroll-body" style="position: relative; flex: 1 1 0px; min-height: 0; overflow-y: scroll; scrollbar-width: thin; scrollbar-color: rgba(148, 163, 184, 0.4) rgba(15, 23, 42, 0.6); padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; background: #090d16;">
           
-          ${this.activeTab === "keyboardMouse" || this.activeTab === "gamepad" ? `
+          ${this.activeTab === "touch" ? `
+            ${TouchControlsBuilderUi.renderStickyMockScreenHtml(schema, this.selectedTouchWidgetId)}
+            ${TouchControlsBuilderUi.renderSelectedWidgetEditorHtml(schema, this.selectedTouchWidgetId)}
+            ${this.renderBlocksHtml(schema)}
+          ` : this.activeTab === "keyboardMouse" || this.activeTab === "gamepad" ? `
             ${this.renderBlocksHtml(schema)}
           ` : `
             <!-- Touch Locomotion Paradigm Section -->
@@ -2008,6 +2044,9 @@ export class ControlsInspector {
           ` : ""}
 
           <!-- Primary Input Slot Badge -->
+          ${this.activeTab === "touch" ? `
+            ${TouchControlsBuilderUi.renderTouchSlotDropdownHtml(blockId, slotName, code, this.workingSchema?.touch?.widgets || [])}
+          ` : `
           <div style="display: inline-flex; align-items: center; gap: 2px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 4px; padding: 1px 4px;">
             <button class="btn-block-slot-bind btn-secondary-action" data-block-id="${blockId}" data-slot-name="${slotName}" type="button" style="
               font-size: 0.72rem;
@@ -2031,9 +2070,19 @@ export class ControlsInspector {
               " title="Clear this input (disable completely)">✕</button>
             ` : ""}
           </div>
+          `}
 
           <!-- Gate Hold Keys Badges -->
           ${gateButtons.map((gCode, gIdx) => {
+      if (this.activeTab === "touch") {
+        return `
+          <div style="display: inline-flex; align-items: center; gap: 2px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 4px; padding: 1px 4px;">
+            <span style="font-size: 0.62rem; color: #38bdf8; font-weight: 700;">+</span>
+            ${TouchControlsBuilderUi.renderTouchSlotDropdownHtml(blockId, slotName, gCode, this.workingSchema?.touch?.widgets || [], gIdx)}
+            <button class="btn-block-slot-gate-remove" data-block-id="${blockId}" data-slot-name="${slotName}" data-gate-idx="${gIdx}" type="button" style="font-size: 0.62rem; color: #ef4444; background: transparent; border: none; cursor: pointer; padding: 0 2px; line-height: 1;" title="Remove this held input requirement">✕</button>
+          </div>
+        `;
+      }
       const isListeningGate =
         this.listeningBlockTarget &&
         this.listeningBlockTarget.blockId === blockId &&
@@ -2237,6 +2286,80 @@ export class ControlsInspector {
         "
       >${icon}<span>${!isSet ? "Unset" : visible ? "Legend" : "Hidden"}</span></button>
     `;
+  }
+
+  private static renderTouchVectorBindingsForBlock(block: ControlBlock): string {
+    if (this.activeTab !== "touch") return "";
+    const widgets = this.workingSchema?.touch?.widgets || [];
+    const b = block as any;
+    const rows: string[] = [];
+
+    if (block.type === "walkSprint" || block.type === "locomotion" || block.type === "rollMovement" || block.type === "flight") {
+      rows.push(
+        TouchControlsBuilderUi.renderTouchVectorDropdownHtml(
+          block.id,
+          "touchMoveVectorCode",
+          b.touchMoveVectorCode,
+          widgets,
+          "📱 Move Vector / Ring"
+        )
+      );
+    }
+    if (
+      block.type === "facing" ||
+      block.type === "throw" ||
+      block.type === "laser" ||
+      block.type === "melee" ||
+      block.type === "telepunch" ||
+      block.type === "vomit" ||
+      block.type === "telekinesis" ||
+      block.type === "grapple"
+    ) {
+      rows.push(
+        TouchControlsBuilderUi.renderTouchVectorDropdownHtml(
+          block.id,
+          "touchAimVectorCode",
+          b.touchAimVectorCode,
+          widgets,
+          "📱 Aim Vector / Ring"
+        )
+      );
+    }
+    if (block.type === "itemInteraction") {
+      rows.push(
+        TouchControlsBuilderUi.renderTouchVectorDropdownHtml(
+          block.id,
+          "touchGunAimVectorCode",
+          b.touchGunAimVectorCode,
+          widgets,
+          "📱 Gun Aim Vector / Ring"
+        )
+      );
+      rows.push(
+        TouchControlsBuilderUi.renderTouchVectorDropdownHtml(
+          block.id,
+          "touchGrabAimVectorCode",
+          b.touchGrabAimVectorCode,
+          widgets,
+          "📱 Grab Selection Cursor Vector / Ring"
+        )
+      );
+    }
+    if (block.type === "cursor") {
+      rows.push(
+        TouchControlsBuilderUi.renderTouchVectorDropdownHtml(
+          block.id,
+          "touchCursorInputCode",
+          b.touchCursorInputCode,
+          widgets,
+          "📱 Cursor Stick / Trackpad",
+          true
+        )
+      );
+    }
+
+    if (rows.length === 0) return "";
+    return `<div style="display:flex;flex-direction:column;gap:5px;margin-bottom:8px;">${rows.join("")}</div>`;
   }
 
   private static renderBlockBodyHtml(block: ControlBlock): string {
@@ -4632,7 +4755,8 @@ export class ControlsInspector {
   private static renderBlocksHtml(schema: ControlSchema): string {
     const blocks = this.getActiveBlocks(schema);
     const isGamepad = this.activeTab === "gamepad";
-    const channel: BlockDeviceChannel = isGamepad ? "gamepad" : "keyboardMouse";
+    const isTouch = this.activeTab === "touch";
+    const channel: BlockDeviceChannel = isTouch ? "touch" : (isGamepad ? "gamepad" : "keyboardMouse");
     const resolvedList = ControlBlockInheritance.resolveBlocks(blocks, channel, this.getTargetPrefabId(this.modalChar));
     this.activeResolvedBlocks = resolvedList;
     this.activeStageDefinitions = resolveStageDefinitions(resolvedList);
@@ -4655,8 +4779,8 @@ export class ControlsInspector {
         <!-- Header with Add Control Module dropdown -->
         <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 6px; padding: 8px 14px;">
           <div style="font-size: 0.74rem; color: #cbd5e1;">
-            <strong style="color: #38bdf8;">${isGamepad ? "🎮 Gamepad Modular Controls" : "🧱 Modular Control System"}:</strong>
-            ${isGamepad ? "Configure controller bindings with prebuilt capability modules. Click any slot to bind by pressing a controller button/trigger or key, or click <strong>✕</strong> to clear/disable." : "Each capability has its own self-contained block with prebuilt logic. Click any slot to rebind, or click <strong>✕</strong> to clear/disable."}
+            <strong style="color: #38bdf8;">${isTouch ? "📱 Mobile Touch Modular Controls" : (isGamepad ? "🎮 Gamepad Modular Controls" : "🧱 Modular Control System")}:</strong>
+            ${isTouch ? "Connect any capability module below to your Mobile Screen UI elements (joysticks, rings, buttons, trackpads) using dropdowns." : (isGamepad ? "Configure controller bindings with prebuilt capability modules. Click any slot to bind by pressing a controller button/trigger or key, or click <strong>✕</strong> to clear/disable." : "Each capability has its own self-contained block with prebuilt logic. Click any slot to rebind, or click <strong>✕</strong> to clear/disable.")}
           </div>
           <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
             <select id="select-add-control-block" class="dev-select" style="font-size: 0.72rem; font-weight: 700; padding: 4px 8px; background: rgba(56,189,248,0.15); border: 1px solid #38bdf8; color: #38bdf8; border-radius: 4px;">
@@ -4734,7 +4858,7 @@ export class ControlsInspector {
         <!-- Blocks Container -->
         <div id="control-blocks-container" style="display: flex; flex-direction: column; gap: 10px;">
           ${(() => {
-        const deviceChannel: BlockDeviceChannel = isGamepad ? "gamepad" : "keyboardMouse";
+        const deviceChannel: BlockDeviceChannel = isTouch ? "touch" : (isGamepad ? "gamepad" : "keyboardMouse");
         const targetPrefabId = this.getTargetPrefabId(this.modalChar);
         const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
         return sortedEntries.length === 0 ? `
@@ -4857,6 +4981,7 @@ export class ControlsInspector {
 
                 <!-- Block Body -->
                 <div class="control-block-body">
+                  ${this.renderTouchVectorBindingsForBlock(resolvedBlock)}
                   ${this.renderBlockBodyHtml(resolvedBlock)}
                 </div>
               </div>
@@ -4890,7 +5015,7 @@ export class ControlsInspector {
       const blocks = this.getActiveBlocks(schema);
       const rawBlock = blocks.find((b) => b.id === blockId);
       if (!rawBlock) return;
-      const deviceChannel: BlockDeviceChannel = this.activeTab === "gamepad" ? "gamepad" : "keyboardMouse";
+      const deviceChannel: BlockDeviceChannel = this.activeTab === "touch" ? "touch" : (this.activeTab === "gamepad" ? "gamepad" : "keyboardMouse");
       const targetPrefabId = this.getTargetPrefabId(this.modalChar);
       const block = ControlBlockInheritance.createOverrideTrackingProxy(
         rawBlock,
@@ -5564,10 +5689,31 @@ export class ControlsInspector {
     });
 
     // Modular Control Blocks Event Listeners
-    if (this.activeTab === "keyboardMouse" || this.activeTab === "gamepad") {
+    if (this.activeTab === "touch") {
+      TouchControlsBuilderUi.attachListeners(root, {
+        getSchema: () => this.workingSchema,
+        getSelectedWidgetId: () => this.selectedTouchWidgetId,
+        setSelectedWidgetId: (id) => {
+          this.selectedTouchWidgetId = id;
+        },
+        onMutated: (rerender) => {
+          ControlsInspector.syncLiveWorkingSchema();
+          if (rerender) {
+            this.renderActiveView();
+          }
+        },
+        onResetLaserGoatPreset: () => {
+          ControlsInspector.syncLiveWorkingSchema();
+          this.renderActiveView();
+          this.showToast("Reset to default Laser Goat mobile touch controls");
+        },
+      });
+    }
+
+    if (this.activeTab === "keyboardMouse" || this.activeTab === "gamepad" || this.activeTab === "touch") {
       const rawBlocks = this.getActiveBlocks(schema);
       const isGamepad = this.activeTab === "gamepad";
-      const deviceChannel: BlockDeviceChannel = isGamepad ? "gamepad" : "keyboardMouse";
+      const deviceChannel: BlockDeviceChannel = this.activeTab === "touch" ? "touch" : (isGamepad ? "gamepad" : "keyboardMouse");
       const targetPrefabId = this.getTargetPrefabId(this.modalChar);
       const refreshInheritanceUi = (bId: string | undefined) => {
         if (bId && rawBlocks.find((b) => b.id === bId)?.inheritFromPrefabId) {
@@ -6162,6 +6308,60 @@ export class ControlsInspector {
         });
       });
 
+      // Touch Trigger Dropdown Binding
+      root.querySelectorAll(".block-slot-touch-select").forEach((el) => {
+        const sel = el as HTMLSelectElement;
+        sel.addEventListener("change", () => {
+          const bId = sel.dataset.blockId;
+          const slotName = sel.dataset.slotName;
+          const block = blocks.find((b) => b.id === bId);
+          if (block && slotName) {
+            let slot = (block as any)[slotName] as BlockInputSlot | undefined;
+            if (!slot) {
+              slot = { code: null };
+              (block as any)[slotName] = slot;
+            }
+            slot.code = sel.value || null;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
+      // Touch Gate Button Dropdown Binding
+      root.querySelectorAll(".block-slot-touch-gate-select").forEach((el) => {
+        const sel = el as HTMLSelectElement;
+        sel.addEventListener("change", () => {
+          const bId = sel.dataset.blockId;
+          const slotName = sel.dataset.slotName;
+          const gateIdx = Number(sel.dataset.gateIdx);
+          const block = blocks.find((b) => b.id === bId);
+          if (block && slotName && Number.isFinite(gateIdx)) {
+            const slot = (block as any)[slotName] as BlockInputSlot | undefined;
+            if (slot && Array.isArray(slot.gateButtons)) {
+              slot.gateButtons[gateIdx] = sel.value || "";
+              ControlsInspector.syncLiveWorkingSchema();
+              this.renderActiveView();
+            }
+          }
+        });
+      });
+
+      // Touch 2D Vector / Aim / Cursor Dropdown Binding
+      root.querySelectorAll(".block-touch-vector-select").forEach((el) => {
+        const sel = el as HTMLSelectElement;
+        sel.addEventListener("change", () => {
+          const bId = sel.dataset.blockId;
+          const fieldName = sel.dataset.fieldName;
+          const block = blocks.find((b) => b.id === bId);
+          if (block && fieldName) {
+            (block as any)[fieldName] = sel.value || null;
+            ControlsInspector.syncLiveWorkingSchema();
+            this.renderActiveView();
+          }
+        });
+      });
+
       // Toggle Slot Direct vs Staged Mode
       root.querySelectorAll(".btn-block-slot-mode").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -6461,9 +6661,15 @@ export class ControlsInspector {
             }
             slot.gateButtons = slot.gateButtons || [];
             const newIdx = slot.gateButtons.length;
-            slot.gateButtons.push("KeyD");
-            ControlsInspector.syncLiveWorkingSchema();
-            this.startBlockKeyListening(bId, slotName, newIdx);
+            if (this.activeTab === "touch") {
+              slot.gateButtons.push("");
+              ControlsInspector.syncLiveWorkingSchema();
+              this.renderActiveView();
+            } else {
+              slot.gateButtons.push("KeyD");
+              ControlsInspector.syncLiveWorkingSchema();
+              this.startBlockKeyListening(bId, slotName, newIdx);
+            }
           }
         });
       });

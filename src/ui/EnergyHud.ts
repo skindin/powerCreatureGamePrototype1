@@ -1292,6 +1292,11 @@ export class EnergyHud {
     if (pm && char) {
       for (const p of pm.players.values()) {
         if (p.character === char) {
+          if (p.isTouch) {
+            if (pm.activeTouchSessionDevice === "gamepad") return "gamepad";
+            if (pm.activeTouchSessionDevice === "keyboard") return "keyboardMouse";
+            return "touch";
+          }
           if (!p.isKeyboard) return "gamepad";
           if (pm.players.size === 1 && im?.isUsingGamepad) return "gamepad";
           return "keyboardMouse";

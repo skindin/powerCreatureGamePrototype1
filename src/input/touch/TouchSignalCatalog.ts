@@ -1,0 +1,558 @@
+import type {
+  TouchConfig,
+  TouchDeflectionRing,
+  TouchWidgetConfig,
+} from "../schema/ControlSchemaTypes.js";
+
+export type TouchSignalKind =
+  | "press"
+  | "touch"
+  | "tap"
+  | "doubleTap"
+  | "hold"
+  | "centerHold"
+  | "centerHoldRelease"
+  | "drag"
+  | "dragRelease"
+  | "dragCancel"
+  | "holdOrDrag"
+  | "commitRelease"
+  | "ring"
+  | "vector"
+  | "rawVector"
+  | "ringVec"
+  | "delta";
+
+export interface ParsedTouchSignal {
+  widgetId: string;
+  kind: TouchSignalKind;
+  ringId?: string;
+}
+
+export interface TouchDropdownOption {
+  code: string;
+  label: string;
+}
+
+export interface TouchDropdownGroup {
+  groupLabel: string;
+  widgetId: string;
+  options: TouchDropdownOption[];
+}
+
+export function normalizeTouchWidgetType(
+  type: TouchWidgetConfig["type"]
+): "joystick" | "button" | "trackpad" {
+  if (type === "actionButton") return "button";
+  if (type === "gestureZone") return "trackpad";
+  if (type === "joystick" || type === "button" || type === "trackpad") return type;
+  return "button";
+}
+
+export function getNormalizedRingBounds(ring: TouchDeflectionRing): {
+  inner: number;
+  outer: number;
+  includeBeyondOuter: boolean;
+} {
+  const rawInner = ring.innerRadius ?? ring.minDeflection ?? 0;
+  const rawOuter = ring.outerRadius ?? ring.maxDeflection ?? 1;
+  const inner = Math.max(0, Math.min(1, Number.isFinite(rawInner) ? rawInner : 0));
+  const outer = Math.max(inner + 0.001, Math.min(1, Number.isFinite(rawOuter) ? rawOuter : 1));
+  const includeBeyondOuter =
+    ring.includeBeyondOuter !== undefined ? Boolean(ring.includeBeyondOuter) : outer >= 0.99;
+  return { inner, outer, includeBeyondOuter };
+}
+
+export function getWidgetDisplayName(widget: TouchWidgetConfig): string {
+  return (widget.name || widget.label || widget.id || "Control").trim();
+}
+
+export function getWidgetIcon(widget: TouchWidgetConfig): string {
+  if (widget.icon && widget.icon.trim()) return widget.icon.trim();
+  const kind = normalizeTouchWidgetType(widget.type);
+  if (kind === "joystick") return "🕹️";
+  if (kind === "trackpad") return "⬜";
+  return "🔘";
+}
+
+export function parseTouchSignalCode(code?: string | null): ParsedTouchSignal | null {
+  if (!code || !code.startsWith("Touch:")) return null;
+  const parts = code.split(":");
+  if (parts.length < 3) return null;
+  const widgetId = parts[1];
+  const kind = parts[2] as TouchSignalKind;
+  if (!widgetId || !kind) return null;
+  const ringId = parts.length >= 4 ? parts.slice(3).join(":") : undefined;
+  return { widgetId, kind, ringId };
+}
+
+export function isTouchSignalCode(code?: string | null): boolean {
+  return Boolean(code && code.startsWith("Touch:"));
+}
+
+export function getCompatibleTriggerOptions(widgets: TouchWidgetConfig[]): TouchDropdownGroup[] {
+  const groups: TouchDropdownGroup[] = [];
+  for (const w of widgets || []) {
+    if (!w || !w.id) continue;
+    const type = normalizeTouchWidgetType(w.type);
+    const name = getWidgetDisplayName(w);
+    const icon = getWidgetIcon(w);
+    const opts: TouchDropdownOption[] = [];
+
+    if (type === "button") {
+      opts.push(
+        { code: `Touch:${w.id}:press`, label: `${name} — Press / Hold` },
+        { code: `Touch:${w.id}:tap`, label: `${name} — Quick Tap` },
+        { code: `Touch:${w.id}:hold`, label: `${name} — Hold (Past Threshold)` }
+      );
+    } else if (type === "joystick") {
+      opts.push(
+        { code: `Touch:${w.id}:touch`, label: `${name} — Any Touch / Hold` },
+        { code: `Touch:${w.id}:tap`, label: `${name} — Tap Handle (No Drag)` },
+        { code: `Touch:${w.id}:centerHold`, label: `${name} — Center Hold (No Drag)` },
+        { code: `Touch:${w.id}:centerHoldRelease`, label: `${name} — Center Hold Release` },
+        { code: `Touch:${w.id}:drag`, label: `${name} — Drag Outside Center` },
+        { code: `Touch:${w.id}:dragRelease`, label: `${name} — Release After Drag` },
+        { code: `Touch:${w.id}:dragCancel`, label: `${name} — Drag Back to Center (Cancel)` },
+        { code: `Touch:${w.id}:holdOrDrag`, label: `${name} — Center Hold or Drag (Cancelable)` },
+        { code: `Touch:${w.id}:commitRelease`, label: `${name} — Commit Release (Hold or Drag)` }
+      );
+      for (const r of w.rings || []) {
+        if (!r || !r.id) continue;
+        const rName = (r.name || r.signalId || r.id).trim();
+        const { inner, outer } = getNormalizedRingBounds(r);
+        opts.push({
+          code: `Touch:${w.id}:ring:${r.id}`,
+          label: `${name} — Ring: ${rName} (${inner.toFixed(2)}–${outer.toFixed(2)})`,
+        });
+      }
+    } else if (type === "trackpad") {
+      opts.push(
+        { code: `Touch:${w.id}:touch`, label: `${name} — Touch / Hold` },
+        { code: `Touch:${w.id}:tap`, label: `${name} — Tap` },
+        { code: `Touch:${w.id}:doubleTap`, label: `${name} — Double Tap` },
+        { code: `Touch:${w.id}:hold`, label: `${name} — Hold` }
+      );
+    }
+
+    groups.push({
+      groupLabel: `${icon} ${name}`,
+      widgetId: w.id,
+      options: opts,
+    });
+  }
+  return groups;
+}
+
+export function getCompatibleVectorOptions(
+  widgets: TouchWidgetConfig[],
+  options?: { includeDelta?: boolean }
+): TouchDropdownGroup[] {
+  const includeDelta = Boolean(options?.includeDelta);
+  const groups: TouchDropdownGroup[] = [];
+
+  for (const w of widgets || []) {
+    if (!w || !w.id) continue;
+    const type = normalizeTouchWidgetType(w.type);
+    const name = getWidgetDisplayName(w);
+    const icon = getWidgetIcon(w);
+    const opts: TouchDropdownOption[] = [];
+
+    if (type === "joystick") {
+      opts.push(
+        { code: `Touch:${w.id}:vector`, label: `${name} — Stick Vector (Deadzoned)` },
+        { code: `Touch:${w.id}:rawVector`, label: `${name} — Raw Stick Vector (0–1)` }
+      );
+      for (const r of w.rings || []) {
+        if (!r || !r.id) continue;
+        const rName = (r.name || r.signalId || r.id).trim();
+        const { inner, outer } = getNormalizedRingBounds(r);
+        opts.push({
+          code: `Touch:${w.id}:ringVec:${r.id}`,
+          label: `${name} — Ring Vector: ${rName} (${inner.toFixed(2)}–${outer.toFixed(2)})`,
+        });
+      }
+    } else if (type === "trackpad") {
+      if (includeDelta) {
+        opts.push({ code: `Touch:${w.id}:delta`, label: `${name} — Drag Delta (Cursor)` });
+      }
+      opts.push({ code: `Touch:${w.id}:vector`, label: `${name} — Drag Offset Vector` });
+    }
+
+    if (opts.length > 0) {
+      groups.push({
+        groupLabel: `${icon} ${name}`,
+        widgetId: w.id,
+        options: opts,
+      });
+    }
+  }
+  return groups;
+}
+
+export function formatTouchSignalLabel(
+  code: string | null | undefined,
+  widgets: TouchWidgetConfig[]
+): string {
+  if (!code) return "None (Unassigned)";
+  const parsed = parseTouchSignalCode(code);
+  if (!parsed) return code;
+  const widget = (widgets || []).find((w) => w.id === parsed.widgetId);
+  const wName = widget ? getWidgetDisplayName(widget) : parsed.widgetId;
+
+  if (parsed.kind === "ring" || parsed.kind === "ringVec") {
+    const ring = widget?.rings?.find((r) => r.id === parsed.ringId);
+    const rName = ring ? (ring.name || ring.signalId || ring.id) : parsed.ringId || "Ring";
+    return parsed.kind === "ringVec" ? `${wName} · ${rName} Vec` : `${wName} · ${rName}`;
+  }
+
+  const kindLabels: Record<TouchSignalKind, string> = {
+    press: "Press",
+    touch: "Touch",
+    tap: "Tap",
+    doubleTap: "Double Tap",
+    hold: "Hold",
+    centerHold: "Center Hold",
+    centerHoldRelease: "Center Hold Release",
+    drag: "Drag",
+    dragRelease: "Drag Release",
+    dragCancel: "Drag Cancel",
+    holdOrDrag: "Hold or Drag",
+    commitRelease: "Commit Release",
+    ring: "Ring",
+    vector: "Vector",
+    rawVector: "Raw Vector",
+    ringVec: "Ring Vector",
+    delta: "Delta",
+  };
+  return `${wName} · ${kindLabels[parsed.kind] || parsed.kind}`;
+}
+
+export function createDefaultLaserGoatTouchConfig(): TouchConfig {
+  return {
+    mockAspectRatio: "19.5/9",
+    tags: [],
+    rules: [],
+    widgets: [
+      {
+        id: "move_stick",
+        name: "Move Stick",
+        type: "joystick",
+        x: 0.13,
+        y: 0.72,
+        scale: 0.175,
+        color: "#38bdf8",
+        icon: "🏃",
+        visibilityCondition: "always",
+        appearance: "full",
+        handleScale: 0.42,
+        followDrag: true,
+        followDragThreshold: 1.0,
+        snapBackOnRelease: true,
+        centerDeadzone: 0.10,
+        tapMaxMs: 220,
+        holdMinMs: 220,
+        enableDragCancel: false,
+        rings: [
+          {
+            id: "ring_walk",
+            name: "Walk Area",
+            innerRadius: 0.0,
+            outerRadius: 1.0,
+            color: "#38bdf8",
+            includeBeyondOuter: true,
+          },
+          {
+            id: "ring_sprint",
+            name: "Sprint Ring",
+            innerRadius: 0.78,
+            outerRadius: 1.0,
+            color: "#f59e0b",
+            includeBeyondOuter: true,
+          },
+        ],
+      },
+      {
+        id: "throw_stick",
+        name: "Throw / Drop",
+        type: "joystick",
+        x: 0.86,
+        y: 0.72,
+        scale: 0.145,
+        color: "#f59e0b",
+        icon: "⚾",
+        visibilityCondition: "holdingAnyItem",
+        appearance: "handleOnlyUntilActive",
+        handleScale: 0.46,
+        followDrag: false,
+        snapBackOnRelease: true,
+        centerDeadzone: 0.28,
+        tapMaxMs: 220,
+        holdMinMs: 220,
+        enableDragCancel: true,
+        rings: [
+          {
+            id: "ring_cancel",
+            name: "Center / Cancel",
+            innerRadius: 0.0,
+            outerRadius: 0.28,
+            color: "#ef4444",
+            includeBeyondOuter: false,
+          },
+          {
+            id: "ring_throw_aim",
+            name: "Throw Range",
+            innerRadius: 0.28,
+            outerRadius: 1.0,
+            color: "#f59e0b",
+            includeBeyondOuter: true,
+          },
+        ],
+      },
+      {
+        id: "laser_stick",
+        name: "Laser",
+        type: "joystick",
+        x: 0.89,
+        y: 0.45,
+        scale: 0.13,
+        color: "#ef4444",
+        icon: "☢️",
+        visibilityCondition: "hasLaser",
+        appearance: "handleOnlyUntilActive",
+        handleScale: 0.46,
+        followDrag: false,
+        snapBackOnRelease: true,
+        centerDeadzone: 0.24,
+        tapMaxMs: 220,
+        holdMinMs: 180,
+        enableDragCancel: false,
+        rings: [
+          {
+            id: "ring_laser_deadzone",
+            name: "Move-Dir Hold",
+            innerRadius: 0.0,
+            outerRadius: 0.24,
+            color: "#fca5a5",
+            includeBeyondOuter: false,
+          },
+          {
+            id: "ring_laser_aim",
+            name: "Aim Direction",
+            innerRadius: 0.24,
+            outerRadius: 1.0,
+            color: "#ef4444",
+            includeBeyondOuter: true,
+          },
+        ],
+      },
+      {
+        id: "gun_stick",
+        name: "Gun",
+        type: "joystick",
+        x: 0.77,
+        y: 0.56,
+        scale: 0.135,
+        color: "#fb923c",
+        icon: "🔫",
+        visibilityCondition: "holdingGun",
+        appearance: "handleOnlyUntilActive",
+        handleScale: 0.46,
+        followDrag: false,
+        snapBackOnRelease: true,
+        centerDeadzone: 0.30,
+        tapMaxMs: 220,
+        holdMinMs: 180,
+        enableDragCancel: false,
+        rings: [
+          {
+            id: "ring_gun_deadzone",
+            name: "Walk-Dir Deadzone",
+            innerRadius: 0.0,
+            outerRadius: 0.30,
+            color: "#fdba74",
+            includeBeyondOuter: false,
+          },
+          {
+            id: "ring_gun_aim",
+            name: "Gun Aim",
+            innerRadius: 0.30,
+            outerRadius: 1.0,
+            color: "#fb923c",
+            includeBeyondOuter: true,
+          },
+        ],
+      },
+      {
+        id: "grab_stick",
+        name: "Grab / Swap",
+        type: "joystick",
+        x: 0.74,
+        y: 0.78,
+        scale: 0.135,
+        color: "#10b981",
+        icon: "✋",
+        visibilityCondition: "always",
+        appearance: "handleOnlyUntilActive",
+        handleScale: 0.46,
+        followDrag: false,
+        snapBackOnRelease: true,
+        centerDeadzone: 0.28,
+        tapMaxMs: 220,
+        holdMinMs: 240,
+        enableDragCancel: true,
+        rings: [
+          {
+            id: "ring_grab_deadzone",
+            name: "Center Deadzone",
+            innerRadius: 0.0,
+            outerRadius: 0.28,
+            color: "#94a3b8",
+            includeBeyondOuter: false,
+          },
+          {
+            id: "ring_grab_select",
+            name: "Selection Range",
+            innerRadius: 0.0,
+            outerRadius: 1.0,
+            color: "#10b981",
+            includeBeyondOuter: true,
+          },
+        ],
+      },
+      {
+        id: "jump_btn",
+        name: "Jump",
+        type: "button",
+        x: 0.93,
+        y: 0.84,
+        scale: 0.085,
+        color: "#38bdf8",
+        icon: "🦘",
+        visibilityCondition: "always",
+        tapMaxMs: 220,
+        holdMinMs: 220,
+      },
+      {
+        id: "melee_btn",
+        name: "Melee",
+        type: "button",
+        x: 0.80,
+        y: 0.32,
+        scale: 0.08,
+        color: "#a855f7",
+        icon: "🥊",
+        visibilityCondition: "hasMelee",
+        tapMaxMs: 220,
+        holdMinMs: 220,
+      },
+    ],
+    blocks: [
+      {
+        type: "walkSprint",
+        id: "block-touch-walk",
+        name: "Walk & Sprint",
+        enabled: true,
+        mode: "analogStick",
+        touchMoveVectorCode: "Touch:move_stick:ringVec:ring_walk",
+        sprint: {
+          code: "Touch:move_stick:ring:ring_sprint",
+          mode: "hold",
+          requireCleanPress: false,
+        },
+        doubleTapDirectionToSprint: false,
+      },
+      {
+        type: "jump",
+        id: "block-touch-jump",
+        name: "Jump",
+        enabled: true,
+        jump: {
+          code: "Touch:jump_btn:press",
+          requireCleanPress: false,
+        },
+        requireCleanPress: false,
+      },
+      {
+        type: "melee",
+        id: "block-touch-melee",
+        name: "Melee Combat",
+        enabled: true,
+        punch: {
+          code: "Touch:melee_btn:press",
+          requireCleanPress: true,
+        },
+        punchInMovementDirection: true,
+      },
+      {
+        type: "laser",
+        id: "block-touch-laser",
+        name: "Laser Beam",
+        enabled: true,
+        aimTrigger: {
+          code: "Touch:laser_stick:touch",
+          requireCleanPress: false,
+        },
+        fireTrigger: {
+          code: "Touch:laser_stick:touch",
+          autoFireWhenAiming: true,
+          requireCleanPress: false,
+        },
+        aimMode: "rawDirection",
+        touchAimVectorCode: "Touch:laser_stick:ringVec:ring_laser_aim",
+      },
+      {
+        type: "throw",
+        id: "block-touch-throw",
+        name: "Throwing & Ballistics",
+        enabled: true,
+        mode: "holdAndRelease",
+        chargeTrigger: {
+          code: "Touch:throw_stick:holdOrDrag",
+          requireCleanPress: false,
+        },
+        cancelTrigger: {
+          code: "Touch:throw_stick:dragCancel",
+          requireCleanPress: false,
+        },
+        enableProximityCancel: false,
+        touchAimVectorCode: "Touch:throw_stick:ringVec:ring_throw_aim",
+      },
+      {
+        type: "itemInteraction",
+        id: "block-touch-items",
+        name: "Item Interaction",
+        enabled: true,
+        pickup: {
+          code: "Touch:grab_stick:tap",
+          requireCleanPress: true,
+        },
+        drop: {
+          code: "Touch:throw_stick:tap",
+          requireCleanPress: true,
+        },
+        swap: {
+          code: "Touch:grab_stick:dragRelease",
+          requireCleanPress: true,
+        },
+        fireWeapon: {
+          code: "Touch:gun_stick:touch",
+          requireCleanPress: false,
+        },
+        swapRequiresHolding: false,
+        triggerPickupWhenEmptyHanded: true,
+        pickupAndConsumeWhenEmpty: true,
+        touchGunAimVectorCode: "Touch:gun_stick:ringVec:ring_gun_aim",
+        touchGrabAimVectorCode: "Touch:grab_stick:ringVec:ring_grab_select",
+      },
+      {
+        type: "facing",
+        id: "block-touch-facing",
+        name: "Heading / Facing",
+        enabled: true,
+        mode: "fromMovement",
+        touchAimVectorCode: null,
+      },
+    ],
+  };
+}

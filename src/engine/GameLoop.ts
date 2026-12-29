@@ -136,6 +136,7 @@ export class GameLoop {
   public lastAppliedObjectSeq = -1;
   public deletedConsumableIds = new Set<string>();
   public energyHud?: { update: (deltaSeconds?: number) => void };
+  public onTouchFrame?: () => void;
 
   public get isSplitScreen(): boolean {
     return this.playerManager.players.size >= 2;
@@ -736,6 +737,7 @@ export class GameLoop {
       }
     }
     this.energyHud?.update(deltaSeconds);
+    this.onTouchFrame?.();
 
     this.rafId = requestAnimationFrame(() => this.tick());
   }

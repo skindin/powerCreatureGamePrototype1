@@ -7,6 +7,8 @@ import type {
   RawVectorPreset,
 } from "../ControlSchemaTypes.js";
 
+import { createDefaultLaserGoatTouchConfig } from "../../touch/TouchSignalCatalog.js";
+
 export const DEFAULT_STICK_CURSOR_PRESETS: StickCursorPreset[] = [
   {
     id: "cursor_default",
@@ -879,49 +881,7 @@ export const DefaultControlSchema: ControlSchema = {
       },
     ],
   },
-  touch: {
-    widgets: [
-      {
-        id: "touch-move-stick",
-        type: "joystick",
-        label: "Move",
-        anchor: "bottomLeft",
-        offset: { x: 90, y: 90 },
-        radius: 65,
-        centering: "floating",
-        snapBackOnRelease: true,
-        rings: [
-          { id: "deadzone", minDeflection: 0, maxDeflection: 0.15, signalId: "idle" },
-          { id: "walk", minDeflection: 0.15, maxDeflection: 0.65, signalId: "walk" },
-          { id: "sprint", minDeflection: 0.65, maxDeflection: 1.0, signalId: "sprint" },
-        ],
-      },
-      {
-        id: "touch-aim-stick",
-        type: "joystick",
-        label: "Aim",
-        anchor: "bottomRight",
-        offset: { x: -90, y: 90 },
-        radius: 65,
-        centering: "floating",
-        snapBackOnRelease: true,
-        rings: [],
-      },
-      {
-        id: "touch-jump-btn",
-        type: "actionButton",
-        label: "JUMP",
-        anchor: "bottomRight",
-        offset: { x: -80, y: 190 },
-        radius: 35,
-        centering: "fixed",
-        snapBackOnRelease: true,
-        rings: [],
-        tapAction: "jump",
-      },
-    ],
-    rules: [],
-  },
+  touch: createDefaultLaserGoatTouchConfig(),
 };
 
 export const HunterControlSchema: ControlSchema = {

@@ -161,6 +161,13 @@ export function formatLegendKeyToken(code: string): string {
     GamepadRightStick: "R-Stick",
   };
   if (map[code]) return map[code];
+  if (code.startsWith("Touch:")) {
+    const parts = code.split(":");
+    const wid = (parts[1] || "touch").replace(/_/g, " ");
+    const kind = parts[2] || "press";
+    const ringId = parts[3] ? `:${parts[3].replace(/^ring_/, "")}` : "";
+    return `${wid} (${kind}${ringId})`;
+  }
   if (code.startsWith("Key")) return code.slice(3);
   if (code.startsWith("Digit")) return code.slice(5);
   if (code.startsWith("Numpad")) return `Num${code.slice(6)}`;
@@ -254,7 +261,7 @@ export function isBlockRelevantToCharacter(
     case "facing":
       return true;
     case "cursor":
-      return device === "gamepad";
+      return device === "gamepad" || device === "touch";
     case "stageScroller":
       return device === "keyboardMouse";
     default:
@@ -264,9 +271,11 @@ export function isBlockRelevantToCharacter(
 
 function getResolvedBlocksForCharacter(char: Character, device: BlockDeviceChannel): ControlBlock[] {
   const rawBlocks =
-    char.controlSchema?.[device]?.blocks && char.controlSchema[device].blocks.length > 0
-      ? char.controlSchema[device].blocks
-      : ((device === "gamepad" ? DefaultGamepadControlBlocks : DefaultControlBlocks) as ControlBlock[]);
+    char.controlSchema?.[device]?.blocks && char.controlSchema[device].blocks!.length > 0
+      ? char.controlSchema[device].blocks!
+      : device === "touch"
+        ? []
+        : ((device === "gamepad" ? DefaultGamepadControlBlocks : DefaultControlBlocks) as ControlBlock[]);
 
   const ownerPrefabId =
     char.prefabId ||
@@ -948,6 +957,7 @@ function escapeHtml(str: string): string {
 
 function getBadgeClassForKey(token: string, device: BlockDeviceChannel): string {
   if (device === "gamepad") return "pad-badge";
+  if (device === "touch") return "pad-badge";
   if (
     token === "LMB" ||
     token === "RMB" ||

@@ -16,6 +16,7 @@ import type { LeaderboardEntry } from "./network/RelayClient.js";
 import { OnlineUsernamePrompt } from "./ui/OnlineUsernamePrompt.js";
 import { DeployNotifier } from "./ui/DeployNotifier.js";
 import { EnergyHud } from "./ui/EnergyHud.js";
+import { TouchControlsOverlay } from "./ui/touch/TouchControlsOverlay.js";
 import QRCode from "qrcode";
 import { quarryPreset, QUARRY_DUMMY_SPAWN, createQuarryStones } from "./engine/maps/QuarryMap.js";
 import {
@@ -569,6 +570,20 @@ async function bootstrap(): Promise<void> {
   const energyHud = new EnergyHud(gameLoop, devPanel);
   gameLoop.energyHud = energyHud;
   (window as any).energyHud = energyHud;
+
+  const canvasWrapperEl = canvas.parentElement || document.body;
+  const touchControlsOverlay = new TouchControlsOverlay(canvasWrapperEl, gameLoop.playerManager.touchControlsRuntime);
+  gameLoop.playerManager.onTouchUiVisibilityChanged = (visible) => {
+    touchControlsOverlay.setVisible(visible);
+  };
+  gameLoop.onTouchFrame = () => {
+    if (!touchControlsOverlay.isVisible()) return;
+    const tChar = gameLoop.playerManager.players.get("touch")?.character ?? null;
+    if (!tChar) return;
+    const schema = tChar.controlSchema;
+    const widgets = schema?.touch?.widgets || [];
+    touchControlsOverlay.renderFrame(widgets, tChar, null);
+  };
 
   // Keep dev selector synced across dynamic character spawns/removals
   const joinBanner = document.createElement("div");
