@@ -173,13 +173,23 @@ export class TouchControlsRuntime {
     return this.pointerToWidgetId.size > 0;
   }
 
+  private getEffectiveLockGroup(widget?: TouchWidgetConfig | null): string {
+    if (!widget) return "";
+    if (widget.positionLockGroup !== undefined) {
+      return widget.positionLockGroup.trim().toLowerCase();
+    }
+    if (widget.tapTogglesPositionLock && (widget.id === "laser_stick" || widget.id === "gun_stick")) {
+      return "aim";
+    }
+    return "";
+  }
+
   private unlockOtherWidgetsInGroup(widgetId: string, group?: string): void {
     const norm = (group || "").trim().toLowerCase();
     if (!norm) return;
     for (const [otherId, otherWidget] of this.lastWidgetsById.entries()) {
       if (otherId === widgetId) continue;
-      const otherNorm = (otherWidget.positionLockGroup || "").trim().toLowerCase();
-      if (otherNorm !== norm) continue;
+      if (this.getEffectiveLockGroup(otherWidget) !== norm) continue;
       const otherSt = this.states.get(otherId);
       if (otherSt) {
         otherSt.positionLockEnabled = false;
@@ -412,8 +422,9 @@ export class TouchControlsRuntime {
               this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
             }
             st.positionLockEnabled = !st.positionLockEnabled;
-            if (st.positionLockEnabled && widget.positionLockGroup) {
-              this.unlockOtherWidgetsInGroup(st.id, widget.positionLockGroup);
+            const lockGroup = this.getEffectiveLockGroup(widget);
+            if (st.positionLockEnabled && lockGroup) {
+              this.unlockOtherWidgetsInGroup(st.id, lockGroup);
             }
             st.lockedActive = false;
             st.lockedOffsetNormX = 0;
@@ -422,8 +433,9 @@ export class TouchControlsRuntime {
             st.lockedIsCenterHold = false;
             st.lockedPreFollowMag = 0;
           } else if (st.positionLockEnabled) {
-            if (widget.positionLockGroup) {
-              this.unlockOtherWidgetsInGroup(st.id, widget.positionLockGroup);
+            const lockGroup = this.getEffectiveLockGroup(widget);
+            if (lockGroup) {
+              this.unlockOtherWidgetsInGroup(st.id, lockGroup);
             }
             const offX = (st.thumbPxX - st.basePxX) / radiusPx;
             const offY = (st.thumbPxY - st.basePxY) / radiusPx;

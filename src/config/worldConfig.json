@@ -3381,6 +3381,7 @@
             "holdMinMs": 220,
             "enableDragCancel": false,
             "tapTogglesPositionLock": true,
+            "positionLockGroup": "aim",
             "rings": [
               {
                 "id": "ring_laser_fire",
@@ -3421,6 +3422,7 @@
             "holdMinMs": 220,
             "enableDragCancel": false,
             "tapTogglesPositionLock": true,
+            "positionLockGroup": "aim",
             "rings": [
               {
                 "id": "ring_gun_fire",
@@ -7455,6 +7457,7 @@
                 "holdMinMs": 220,
                 "enableDragCancel": false,
                 "tapTogglesPositionLock": true,
+                "positionLockGroup": "aim",
                 "rings": [
                   {
                     "id": "ring_laser_fire",
@@ -7495,6 +7498,7 @@
                 "holdMinMs": 220,
                 "enableDragCancel": false,
                 "tapTogglesPositionLock": true,
+                "positionLockGroup": "aim",
                 "rings": [
                   {
                     "id": "ring_gun_fire",
@@ -10584,6 +10588,7 @@
               "holdMinMs": 220,
               "enableDragCancel": false,
               "tapTogglesPositionLock": true,
+              "positionLockGroup": "aim",
               "rings": [
                 {
                   "id": "ring_laser_fire",
@@ -10624,6 +10629,7 @@
               "holdMinMs": 220,
               "enableDragCancel": false,
               "tapTogglesPositionLock": true,
+              "positionLockGroup": "aim",
               "rings": [
                 {
                   "id": "ring_gun_fire",

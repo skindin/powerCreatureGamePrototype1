@@ -374,10 +374,15 @@ export class TouchControlsBuilderUi {
 
     const kind = normalizeTouchWidgetType(widget.type);
     const rings = widget.rings || [];
+    const getDisplayLockGroup = (w: TouchWidgetConfig): string => {
+      if (w.positionLockGroup !== undefined) return w.positionLockGroup.trim();
+      if (w.tapTogglesPositionLock && (w.id === "laser_stick" || w.id === "gun_stick")) return "aim";
+      return "";
+    };
     const existingLockGroups = Array.from(
       new Set(
         widgets
-          .map((w) => (w.positionLockGroup || "").trim())
+          .map((w) => getDisplayLockGroup(w))
           .filter(Boolean)
       )
     );
@@ -495,7 +500,7 @@ export class TouchControlsBuilderUi {
             ${widget.tapTogglesPositionLock ? `
               <label style="display:inline-flex;align-items:center;gap:4px;" title="Sticks sharing the same Lock Group automatically unlock each other when locked (e.g. 'aim'). Leave blank to lock independently.">
                 <span style="color:#94a3b8;">Lock Group:</span>
-                <input id="touch-w-pos-lock-group" type="text" list="touch-lock-group-suggestions" class="dev-input" value="${esc(widget.positionLockGroup ?? "")}" placeholder="e.g. aim" style="width:76px;font-size:0.66rem;padding:1px 5px;" />
+                <input id="touch-w-pos-lock-group" type="text" list="touch-lock-group-suggestions" class="dev-input" value="${esc(getDisplayLockGroup(widget))}" placeholder="e.g. aim" style="width:76px;font-size:0.66rem;padding:1px 5px;" />
                 <datalist id="touch-lock-group-suggestions">
                   ${existingLockGroups.map((g) => `<option value="${esc(g)}"></option>`).join("")}
                 </datalist>
@@ -1021,8 +1026,7 @@ export class TouchControlsBuilderUi {
 
     const posLockGroupInput = root.querySelector("#touch-w-pos-lock-group") as HTMLInputElement | null;
     posLockGroupInput?.addEventListener("change", () => {
-      const trimmed = posLockGroupInput.value.trim();
-      selected.positionLockGroup = trimmed || undefined;
+      selected.positionLockGroup = posLockGroupInput.value.trim();
       cb.onMutated(false);
     });
 
