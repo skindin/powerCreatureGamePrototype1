@@ -604,11 +604,13 @@ export class TouchControlsOverlay {
           : "translate(-50%, -50%) scale(1)";
 
         if (isLockToggleBtn) {
+          const targetGroup = (widget.lockTargetGroup || (widget.lockTargetWidgetId ? "" : "aim")).trim();
           const lockedEntry = this.runtime.getActiveLockedWidgetInGroup(
-            widget.lockTargetGroup || "aim",
-            widget.lockTargetWidgetId || "laser_stick"
+            targetGroup,
+            widget.lockTargetWidgetId
           );
-          const isLocked = Boolean(lockedEntry);
+          const isGroupArmed = targetGroup ? this.runtime.isLockGroupArmed(targetGroup) : false;
+          const isLocked = Boolean(lockedEntry) || isGroupArmed;
           const activeColor = lockedEntry?.widget.color || color;
           nodes.root.style.border = `2px solid ${isTouching ? "#ffffff" : (isLocked ? activeColor : color)}`;
           nodes.root.style.background = isLocked

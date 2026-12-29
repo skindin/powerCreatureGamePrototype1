@@ -611,7 +611,7 @@ export class TouchControlsBuilderUi {
               <label style="display:inline-flex;align-items:center;gap:4px;" title="Default joystick to lock when nothing in this group is currently touched or locked">
                 <span style="color:#94a3b8;">Default Stick:</span>
                 <select id="touch-w-btn-lock-widget" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
-                  <option value="">Auto (First in Group)</option>
+                  <option value="">Any Stick in Group (Armed Mode)</option>
                   ${widgets
                     .filter((w) => normalizeTouchWidgetType(w.type) === "joystick")
                     .map((w) => `<option value="${esc(w.id)}" ${widget.lockTargetWidgetId === w.id ? "selected" : ""}>${esc(getWidgetIcon(w))} ${esc(getWidgetDisplayName(w))}</option>`)

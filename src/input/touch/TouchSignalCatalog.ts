@@ -543,7 +543,6 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         tapMaxMs: 220,
         holdMinMs: 220,
         lockTargetGroup: "aim",
-        lockTargetWidgetId: "laser_stick",
       },
       {
         id: "melee_btn",

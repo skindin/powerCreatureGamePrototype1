@@ -3593,8 +3593,7 @@
             "visibilityCondition": "always",
             "tapMaxMs": 220,
             "holdMinMs": 220,
-            "lockTargetGroup": "aim",
-            "lockTargetWidgetId": "laser_stick"
+            "lockTargetGroup": "aim"
           }
         ],
         "rules": [],
@@ -7707,8 +7706,7 @@
                 "visibilityCondition": "always",
                 "tapMaxMs": 220,
                 "holdMinMs": 220,
-                "lockTargetGroup": "aim",
-                "lockTargetWidgetId": "laser_stick"
+                "lockTargetGroup": "aim"
               }
             ],
             "rules": [],
@@ -10876,8 +10874,7 @@
               "visibilityCondition": "always",
               "tapMaxMs": 220,
               "holdMinMs": 220,
-              "lockTargetGroup": "aim",
-              "lockTargetWidgetId": "laser_stick"
+              "lockTargetGroup": "aim"
             }
           ],
           "rules": [],
