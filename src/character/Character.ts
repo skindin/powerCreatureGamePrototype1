@@ -1021,6 +1021,11 @@ export class Character extends GameObject {
     visualAltitudeScale = 0.5
   ): void {
     if (this.telekineticTarget) {
+      if (movementInput && Math.hypot(movementInput.x, movementInput.y) > 0.05) {
+        this.lastMovementInputAngle = Math.atan2(movementInput.y, movementInput.x);
+        this.facingAngle = this.lastMovementInputAngle;
+        return;
+      }
       const tkDx = this.telekineticTarget.position.x - this.position.x;
       const tkDy = this.telekineticTarget.position.y - this.position.y;
       if (Math.hypot(tkDx, tkDy) > 0.05) {

@@ -7393,8 +7393,19 @@ export class ModularBlockEvaluator {
 
         case "facing": {
           const b = block as FacingControlBlock;
-          // If floating an object with telekinesis, face the floating object directly (unless disabled on Telekinesis block)
+          let moveFacingAngle: number | null = Math.hypot(moveX, moveY) > 0.05 ? Math.atan2(moveY, moveX) : null;
+          if (moveFacingAngle === null && execCtx.gamepadStates && flightControlBlock?.mode === "stickDirectionDriveButton") {
+            const gpLeftStick = (execCtx.gamepadStates as any)?.leftStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "LeftStick");
+            if (gpLeftStick && Math.hypot(gpLeftStick.x, gpLeftStick.y) > 0.08) {
+              moveFacingAngle = Math.atan2(gpLeftStick.y, gpLeftStick.x);
+            }
+          }
+          // If floating an object with telekinesis, face movement direction when moving, otherwise face the floating object
           if (char.telekineticTarget && (tkControlBlock?.faceHeldObject ?? true)) {
+            if (moveFacingAngle !== null) {
+              char.facingAngle = moveFacingAngle;
+              break;
+            }
             const tkDx = char.telekineticTarget.position.x - char.position.x;
             const tkDy = char.telekineticTarget.position.y - char.position.y;
             if (Math.hypot(tkDx, tkDy) > 0.05) {
@@ -7408,8 +7419,8 @@ export class ModularBlockEvaluator {
           }
           // Flying characters face the direction they are flying (input first, then air velocity)
           if (char.hasFlight && (flightControlBlock?.faceFlightDirection ?? true)) {
-            if (Math.hypot(moveX, moveY) > 0.05) {
-              char.facingAngle = Math.atan2(moveY, moveX);
+            if (moveFacingAngle !== null) {
+              char.facingAngle = moveFacingAngle;
             } else if (!char.isRestingOnSurface && Math.hypot(char.velocity.x, char.velocity.y) > 0.15) {
               char.facingAngle = Math.atan2(char.velocity.y, char.velocity.x);
             }
@@ -7779,10 +7790,14 @@ export class ModularBlockEvaluator {
           }
         }
       } else if (char.telekineticTarget && (tkControlBlock?.faceHeldObject ?? true)) {
-        const tkDx = char.telekineticTarget.position.x - char.position.x;
-        const tkDy = char.telekineticTarget.position.y - char.position.y;
-        if (Math.hypot(tkDx, tkDy) > 0.05) {
-          char.facingAngle = Math.atan2(tkDy, tkDx);
+        if (activeInputMoveAngle !== null) {
+          char.facingAngle = activeInputMoveAngle;
+        } else {
+          const tkDx = char.telekineticTarget.position.x - char.position.x;
+          const tkDy = char.telekineticTarget.position.y - char.position.y;
+          if (Math.hypot(tkDx, tkDy) > 0.05) {
+            char.facingAngle = Math.atan2(tkDy, tkDx);
+          }
         }
       } else if (isSteerCursorActive || char.isSteeringCursor || isRightStickCursorActive || (execCtx.gamepadStates && effectiveAimMode === "cursor")) {
         const aimDx = targetAimPos.x - char.position.x;
