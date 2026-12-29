@@ -1291,6 +1291,23 @@ export class ModularBlockEvaluator {
         isSlotActive(throwMainSlotPreEval, "down", false, throwBlockForPreEval!.id, "check") ||
         getSlotAnalogValue(throwMainSlotPreEval) > 0.05)
     );
+    if (!char.heldObject && !char.telekineticTarget) {
+      char.isChargingThrow = false;
+      char.isHoldingThrowRelease = false;
+      char.isAimingWallClear = false;
+      char.isTriggerPullThrowing = false;
+      char.isPowerThrowCharging = false;
+      char.powerThrowChargeStartTime = null;
+      char.powerThrowChargeProgress = 0;
+      char.throwChargeStartTime = null;
+      char.throwChargeProgress = 0;
+    }
+    if (!char.grappledTarget) {
+      char.isChargingShove = false;
+      char.shoveChargeStartTime = null;
+      char.shoveChargeProgress = 0;
+      char.shoveAimAngle = undefined;
+    }
     const isThrowStateActivePreEval = Boolean(
       char.isChargingThrow ||
       char.isHoldingThrowRelease ||
@@ -1890,12 +1907,14 @@ export class ModularBlockEvaluator {
       isLaserFiring ||
       isVomitAiming ||
       isTkObjectControlNow ||
-      char.isChargingThrow ||
-      char.isHoldingThrowRelease ||
-      char.isAimingWallClear ||
-      char.isTriggerPullThrowing ||
-      char.isPowerThrowCharging ||
-      char.isChargingShove ||
+      ((char.heldObject || isTkObjectControlNow) && (
+        char.isChargingThrow ||
+        char.isHoldingThrowRelease ||
+        char.isAimingWallClear ||
+        char.isTriggerPullThrowing ||
+        char.isPowerThrowCharging
+      )) ||
+      (char.grappledTarget && char.isChargingShove) ||
       char.isAimingTrajectory ||
       isThrowSlotAimingNow
     );
@@ -2043,12 +2062,14 @@ export class ModularBlockEvaluator {
       isAutoBarfPreEval ||
       isAutoBarfStandbyPreEval ||
       isThrowSlotAimingNow ||
-      char.isChargingThrow ||
-      char.isHoldingThrowRelease ||
-      char.isAimingWallClear ||
-      char.isTriggerPullThrowing ||
-      char.isPowerThrowCharging ||
-      char.isChargingShove ||
+      ((char.heldObject || isTkObjectControlNow) && (
+        char.isChargingThrow ||
+        char.isHoldingThrowRelease ||
+        char.isAimingWallClear ||
+        char.isTriggerPullThrowing ||
+        char.isPowerThrowCharging
+      )) ||
+      (char.grappledTarget && char.isChargingShove) ||
       (isGunThrowOverrideHeldPreEval && (isThrowMainSlotHeldPreEval || isThrowStateActivePreEval)) ||
       isTkObjectControlNow
     );
@@ -5473,6 +5494,12 @@ export class ModularBlockEvaluator {
             char.isAimingWallClear = false;
             char.isHoldingThrowRelease = false;
             char.isTriggerPullThrowing = false;
+            char.isPowerThrowCharging = false;
+            char.powerThrowChargeStartTime = null;
+            char.powerThrowChargeProgress = 0;
+            char.powerThrowAimAngle = null;
+            char.throwChargeStartTime = null;
+            char.throwChargeProgress = 0;
             if (!isVomitAiming && !isVomitRequested && !(char as any).isChargingVomit) {
               char.activeTrajectory = null;
             }
@@ -5492,6 +5519,12 @@ export class ModularBlockEvaluator {
             char.isAimingWallClear = false;
             char.isHoldingThrowRelease = false;
             char.isTriggerPullThrowing = false;
+            char.isPowerThrowCharging = false;
+            char.powerThrowChargeStartTime = null;
+            char.powerThrowChargeProgress = 0;
+            char.powerThrowAimAngle = null;
+            char.throwChargeStartTime = null;
+            char.throwChargeProgress = 0;
             char.activeTrajectory = null;
             char.isThrowCancelZone = false;
             clearRawThrowStickState();
@@ -5760,6 +5793,12 @@ export class ModularBlockEvaluator {
             char.isAimingWallClear = false;
             char.isHoldingThrowRelease = false;
             char.isTriggerPullThrowing = false;
+            char.isPowerThrowCharging = false;
+            char.powerThrowChargeStartTime = null;
+            char.powerThrowChargeProgress = 0;
+            char.powerThrowAimAngle = null;
+            char.throwChargeStartTime = null;
+            char.throwChargeProgress = 0;
             if (!char.isChargingShove && !isVomitAiming && !isVomitRequested && !(char as any).isChargingVomit && !(char as any).isHoldingVomitRelease) {
               char.activeTrajectory = null;
             }
@@ -6533,6 +6572,7 @@ export class ModularBlockEvaluator {
             char.isHoldingThrowRelease ||
             char.isAimingWallClear ||
             char.isTriggerPullThrowing ||
+            char.isPowerThrowCharging ||
             char.isAimingTrajectory
           );
           const isDropCanceledByThrowPreview = Boolean(
@@ -6597,6 +6637,26 @@ export class ModularBlockEvaluator {
           }
 
           if (shouldTriggerDropNow) {
+            char.isChargingThrow = false;
+            char.isHoldingThrowRelease = false;
+            char.isAimingWallClear = false;
+            char.isTriggerPullThrowing = false;
+            char.isPowerThrowCharging = false;
+            char.powerThrowChargeStartTime = null;
+            char.powerThrowChargeProgress = 0;
+            char.powerThrowAimAngle = null;
+            char.throwChargeStartTime = null;
+            char.throwChargeProgress = 0;
+            char.isChargingShove = false;
+            char.shoveChargeStartTime = null;
+            char.shoveChargeProgress = 0;
+            char.shoveAimAngle = undefined;
+            char.isThrowCancelZone = false;
+            isAimingTrajectory = false;
+            char.activeTrajectory = null;
+            (char as any)._lockedThrowAimAngle = null;
+            clearRawThrowStickState();
+
             if (char.telekineticTarget) {
               releasedTkTargetId = getNetEntityId(char.telekineticTarget);
               TelekinesisCapability.releaseTarget(char);
