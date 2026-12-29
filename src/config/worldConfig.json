@@ -3336,7 +3336,7 @@
             "appearance": "handleOnlyUntilActive",
             "handleScale": 0.42,
             "recenterOnTouch": true,
-            "followDrag": false,
+            "followDrag": true,
             "snapBackOnRelease": true,
             "centerDeadzone": 0.28,
             "tapMaxMs": 220,
@@ -3363,7 +3363,8 @@
               }
             ],
             "showCharacterRing": true,
-            "tapTogglesPositionLock": true
+            "tapTogglesPositionLock": true,
+            "followDragThreshold": 1
           },
           {
             "id": "laser_stick",
@@ -3378,7 +3379,7 @@
             "appearance": "handleOnlyUntilActive",
             "handleScale": 0.42,
             "recenterOnTouch": true,
-            "followDrag": false,
+            "followDrag": true,
             "snapBackOnRelease": true,
             "centerDeadzone": 0.06,
             "tapMaxMs": 220,
@@ -3406,7 +3407,8 @@
                 "includeBeyondOuter": true
               }
             ],
-            "showCharacterRing": true
+            "showCharacterRing": true,
+            "followDragThreshold": 1
           },
           {
             "id": "gun_stick",
@@ -3421,7 +3423,7 @@
             "appearance": "handleOnlyUntilActive",
             "handleScale": 0.42,
             "recenterOnTouch": true,
-            "followDrag": false,
+            "followDrag": true,
             "snapBackOnRelease": true,
             "centerDeadzone": 0.06,
             "tapMaxMs": 220,
@@ -3449,7 +3451,8 @@
                 "includeBeyondOuter": true
               }
             ],
-            "showCharacterRing": true
+            "showCharacterRing": true,
+            "followDragThreshold": 1
           },
           {
             "id": "food_stick",
@@ -3464,7 +3467,7 @@
             "appearance": "handleOnlyUntilActive",
             "handleScale": 0.42,
             "recenterOnTouch": true,
-            "followDrag": false,
+            "followDrag": true,
             "snapBackOnRelease": true,
             "centerDeadzone": 0.28,
             "tapMaxMs": 220,
@@ -3488,7 +3491,8 @@
                 "includeBeyondOuter": true
               }
             ],
-            "showCharacterRing": true
+            "showCharacterRing": true,
+            "followDragThreshold": 1
           },
           {
             "id": "grab_stick",
@@ -3503,7 +3507,7 @@
             "appearance": "handleOnlyUntilActive",
             "handleScale": 0.42,
             "recenterOnTouch": true,
-            "followDrag": false,
+            "followDrag": true,
             "snapBackOnRelease": true,
             "centerDeadzone": 0.25,
             "tapMaxMs": 220,
@@ -3535,7 +3539,8 @@
                 "includeBeyondOuter": true
               }
             ],
-            "showCharacterRing": true
+            "showCharacterRing": true,
+            "followDragThreshold": 1
           },
           {
             "id": "throw_style_btn",
@@ -7482,7 +7487,7 @@
                 "appearance": "handleOnlyUntilActive",
                 "handleScale": 0.42,
                 "recenterOnTouch": true,
-                "followDrag": false,
+                "followDrag": true,
                 "snapBackOnRelease": true,
                 "centerDeadzone": 0.28,
                 "tapMaxMs": 220,
@@ -7509,7 +7514,8 @@
                   }
                 ],
                 "showCharacterRing": true,
-                "tapTogglesPositionLock": true
+                "tapTogglesPositionLock": true,
+                "followDragThreshold": 1
               },
               {
                 "id": "laser_stick",
@@ -7524,7 +7530,7 @@
                 "appearance": "handleOnlyUntilActive",
                 "handleScale": 0.42,
                 "recenterOnTouch": true,
-                "followDrag": false,
+                "followDrag": true,
                 "snapBackOnRelease": true,
                 "centerDeadzone": 0.06,
                 "tapMaxMs": 220,
@@ -7552,7 +7558,8 @@
                     "includeBeyondOuter": true
                   }
                 ],
-                "showCharacterRing": true
+                "showCharacterRing": true,
+                "followDragThreshold": 1
               },
               {
                 "id": "gun_stick",
@@ -7567,7 +7574,7 @@
                 "appearance": "handleOnlyUntilActive",
                 "handleScale": 0.42,
                 "recenterOnTouch": true,
-                "followDrag": false,
+                "followDrag": true,
                 "snapBackOnRelease": true,
                 "centerDeadzone": 0.06,
                 "tapMaxMs": 220,
@@ -7595,7 +7602,8 @@
                     "includeBeyondOuter": true
                   }
                 ],
-                "showCharacterRing": true
+                "showCharacterRing": true,
+                "followDragThreshold": 1
               },
               {
                 "id": "food_stick",
@@ -7610,7 +7618,7 @@
                 "appearance": "handleOnlyUntilActive",
                 "handleScale": 0.42,
                 "recenterOnTouch": true,
-                "followDrag": false,
+                "followDrag": true,
                 "snapBackOnRelease": true,
                 "centerDeadzone": 0.28,
                 "tapMaxMs": 220,
@@ -7634,7 +7642,8 @@
                     "includeBeyondOuter": true
                   }
                 ],
-                "showCharacterRing": true
+                "showCharacterRing": true,
+                "followDragThreshold": 1
               },
               {
                 "id": "grab_stick",
@@ -7649,7 +7658,7 @@
                 "appearance": "handleOnlyUntilActive",
                 "handleScale": 0.42,
                 "recenterOnTouch": true,
-                "followDrag": false,
+                "followDrag": true,
                 "snapBackOnRelease": true,
                 "centerDeadzone": 0.25,
                 "tapMaxMs": 220,
@@ -7681,7 +7690,8 @@
                     "includeBeyondOuter": true
                   }
                 ],
-                "showCharacterRing": true
+                "showCharacterRing": true,
+                "followDragThreshold": 1
               },
               {
                 "id": "throw_style_btn",
@@ -10683,7 +10693,7 @@
               "appearance": "handleOnlyUntilActive",
               "handleScale": 0.42,
               "recenterOnTouch": true,
-              "followDrag": false,
+              "followDrag": true,
               "snapBackOnRelease": true,
               "centerDeadzone": 0.28,
               "tapMaxMs": 220,
@@ -10710,7 +10720,8 @@
                 }
               ],
               "showCharacterRing": true,
-              "tapTogglesPositionLock": true
+              "tapTogglesPositionLock": true,
+              "followDragThreshold": 1
             },
             {
               "id": "laser_stick",
@@ -10725,7 +10736,7 @@
               "appearance": "handleOnlyUntilActive",
               "handleScale": 0.42,
               "recenterOnTouch": true,
-              "followDrag": false,
+              "followDrag": true,
               "snapBackOnRelease": true,
               "centerDeadzone": 0.06,
               "tapMaxMs": 220,
@@ -10753,7 +10764,8 @@
                   "includeBeyondOuter": true
                 }
               ],
-              "showCharacterRing": true
+              "showCharacterRing": true,
+              "followDragThreshold": 1
             },
             {
               "id": "gun_stick",
@@ -10768,7 +10780,7 @@
               "appearance": "handleOnlyUntilActive",
               "handleScale": 0.42,
               "recenterOnTouch": true,
-              "followDrag": false,
+              "followDrag": true,
               "snapBackOnRelease": true,
               "centerDeadzone": 0.06,
               "tapMaxMs": 220,
@@ -10796,7 +10808,8 @@
                   "includeBeyondOuter": true
                 }
               ],
-              "showCharacterRing": true
+              "showCharacterRing": true,
+              "followDragThreshold": 1
             },
             {
               "id": "food_stick",
@@ -10811,7 +10824,7 @@
               "appearance": "handleOnlyUntilActive",
               "handleScale": 0.42,
               "recenterOnTouch": true,
-              "followDrag": false,
+              "followDrag": true,
               "snapBackOnRelease": true,
               "centerDeadzone": 0.28,
               "tapMaxMs": 220,
@@ -10835,7 +10848,8 @@
                   "includeBeyondOuter": true
                 }
               ],
-              "showCharacterRing": true
+              "showCharacterRing": true,
+              "followDragThreshold": 1
             },
             {
               "id": "grab_stick",
@@ -10850,7 +10864,7 @@
               "appearance": "handleOnlyUntilActive",
               "handleScale": 0.42,
               "recenterOnTouch": true,
-              "followDrag": false,
+              "followDrag": true,
               "snapBackOnRelease": true,
               "centerDeadzone": 0.25,
               "tapMaxMs": 220,
@@ -10882,7 +10896,8 @@
                   "includeBeyondOuter": true
                 }
               ],
-              "showCharacterRing": true
+              "showCharacterRing": true,
+              "followDragThreshold": 1
             },
             {
               "id": "throw_style_btn",
