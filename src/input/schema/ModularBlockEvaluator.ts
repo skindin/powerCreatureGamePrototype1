@@ -1400,6 +1400,12 @@ export class ModularBlockEvaluator {
       }
     }
 
+    const isTouchDedicatedThrowStick = Boolean(
+      execCtx.touchStates &&
+      !throwOvCodePreEval &&
+      throwBlockForPreEval?.chargeTrigger?.code &&
+      getTouchWidgetId(throwBlockForPreEval.chargeTrigger.code) !== getTouchWidgetId(itemBlockForTk?.fireWeapon?.code)
+    );
     let isGunThrowOverrideHeldPreEval = Boolean(
       heldGunForPreEval &&
       !(char as any)._gunThrowOverrideRequiresFreshPress &&
@@ -1415,7 +1421,7 @@ export class ModularBlockEvaluator {
       !(char as any).isChargingVomit &&
       !(char as any).isHoldingVomitRelease &&
       !(char as any)._throwRequiresFreshPress &&
-      (!heldGunForPreEval || isGunThrowOverrideHeldPreEval)
+      (!heldGunForPreEval || isGunThrowOverrideHeldPreEval || isTouchDedicatedThrowStick)
     ) {
       const isAimingThrowPreEval = Boolean(
         isThrowStateActivePreEval ||
@@ -5972,7 +5978,7 @@ export class ModularBlockEvaluator {
           // If not active, show gun aiming reticle and suppress physical throwing.
           const controlledGunTarget = char.heldObject || (isTkControlSession ? char.telekineticTarget : null);
           const isHoldingGun = Boolean(controlledGunTarget?.gunModule && controlledGunTarget.gunModule.enabled);
-          const isThrowOverrideActive = isHoldingGun && isGunThrowOverrideHeldPreEval;
+          const isThrowOverrideActive = isHoldingGun && (isGunThrowOverrideHeldPreEval || isTouchDedicatedThrowStick);
 
           if (isHoldingGun && !isThrowOverrideActive) {
             // Still clear pickup / fresh-press lockouts once the throw trigger is released

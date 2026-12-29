@@ -1495,7 +1495,7 @@ export class InputManager {
       if (
         target &&
         target.closest(
-          "#dev-sidebar, .top-bar, .view-settings-panel, #mobile-expanded-menu, #mobile-menu-btn, #mobile-fullscreen-btn, #mobile-reload-float-btn, #mobile-reconnect-float-btn, .character-select-modal, #controls-modal-overlay, #mouse-stick-hud, #arena-join-banner"
+          "#dev-sidebar, .top-bar, .view-settings-panel, #mobile-expanded-menu, #mobile-menu-btn, #mobile-fullscreen-btn, #mobile-reload-float-btn, #mobile-reconnect-float-btn, .character-select-modal, .controller-quick-menu-overlay, #controls-modal-overlay, #mouse-stick-hud, #arena-join-banner"
         )
       ) {
         return;

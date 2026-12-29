@@ -1657,6 +1657,9 @@ async function bootstrap(): Promise<void> {
       onSelectMap: (mapId) => {
         handleQuickMenuSelectMap(mapId);
       },
+      onOpenMoreMenus: () => {
+        setMobileMenuOpen(true);
+      },
       resolveLivePermissions: () => buildQuickMenuLivePermissions(selfPlayerId, targetChar),
       onClose: () => {
         inputManager.suppressHeldGamepadButtons(slotIndex);
@@ -1733,6 +1736,9 @@ async function bootstrap(): Promise<void> {
       getAvailableMaps: () => buildQuickMenuMapItems(),
       onSelectMap: (mapId) => {
         handleQuickMenuSelectMap(mapId);
+      },
+      onOpenMoreMenus: () => {
+        setMobileMenuOpen(true);
       },
       resolveLivePermissions: () => buildQuickMenuLivePermissions(selfPlayerId, targetChar),
       onClose: () => {
@@ -2961,9 +2967,85 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  const openQuickMenuForMobileBurger = (): void => {
+    const quickMenu = ControllerQuickMenu.getInstance();
+    if (mobileExpandedMenu && !mobileExpandedMenu.classList.contains("hidden")) {
+      setMobileMenuOpen(false);
+      return;
+    }
+    if (quickMenu.isOpen("mobile-burger")) {
+      quickMenu.close("mobile-burger");
+      return;
+    }
+    if (!quickMenu.canOpenNow("mobile-burger")) return;
+
+    gameLoop.playerManager.touchControlsRuntime.clearAllTouches();
+    const playersMap = gameLoop.playerManager.players;
+    const touchEntry = playersMap.get("touch");
+    const kbEntry = playersMap.get("keyboard");
+    const firstEntry = playersMap.values().next().value;
+    const targetEntry = touchEntry || kbEntry || firstEntry || null;
+    const targetChar = targetEntry?.character || null;
+    const selfPlayerId = targetEntry ? targetEntry.id : null;
+
+    if (targetEntry) {
+      ControlMapOverlay.getInstance().close(targetEntry.id);
+    }
+
+    const perms = buildQuickMenuLivePermissions(selfPlayerId, targetChar);
+    const playerLabel = targetEntry
+      ? `${targetEntry.name}${targetEntry.isTouch ? " (Touch)" : targetEntry.isKeyboard ? " (Keyboard)" : ""}`
+      : "Mobile";
+
+    quickMenu.open({
+      playerId: "mobile-burger",
+      scopeToViewportPlayerId: null,
+      playerNumber: targetEntry?.playerNumber,
+      inputSource: "touch",
+      dockSide: "right",
+      gamepadSlotIndex: null,
+      currentMode: perms.currentMode,
+      canRespawn: perms.canRespawn,
+      canRemoveSelf: perms.canRemoveSelf,
+      canRemovePlayers: perms.canRemovePlayers,
+      removePlayersBlockedReason: perms.removePlayersBlockedReason,
+      canChangeMap: perms.canChangeMap,
+      changeMapBlockedReason: perms.changeMapBlockedReason,
+      currentMapTitle: perms.currentMapTitle,
+      selfPlayerId,
+      playerLabel,
+      onSwitchMode: (targetMode) => {
+        setGameMode(targetMode);
+      },
+      onRespawn: () => {
+        handleQuickMenuRespawn(targetChar, targetEntry?.id || "touch");
+      },
+      onRemoveSelf: () => {
+        if (selfPlayerId) {
+          removeLocalPlayerCleanly(selfPlayerId);
+        }
+      },
+      getLocalPlayers: () => buildLocalPlayersList(selfPlayerId),
+      onRemovePlayer: (pid) => {
+        removeLocalPlayerCleanly(pid);
+      },
+      getAvailableMaps: () => buildQuickMenuMapItems(),
+      onSelectMap: (mapId) => {
+        handleQuickMenuSelectMap(mapId);
+      },
+      onOpenMoreMenus: () => {
+        setMobileMenuOpen(true);
+      },
+      resolveLivePermissions: () => buildQuickMenuLivePermissions(selfPlayerId, targetChar),
+      onClose: () => {
+        mobileMenuBtn?.classList.remove("active");
+      },
+    });
+    mobileMenuBtn?.classList.add("active");
+  };
+
   mobileMenuBtn?.addEventListener("click", () => {
-    const isOpen = !mobileExpandedMenu?.classList.contains("hidden");
-    setMobileMenuOpen(!isOpen);
+    openQuickMenuForMobileBurger();
   });
 
   btnCloseMobileMenu?.addEventListener("click", () => {

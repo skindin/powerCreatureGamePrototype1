@@ -48,7 +48,8 @@ export interface ControllerQuickMenuOptions {
   /** Active player ID to scope the overlay rect to via getPlayerViewportRect, or null for full canvas. */
   scopeToViewportPlayerId?: string | null;
   playerNumber?: number;
-  inputSource: "keyboard" | "gamepad";
+  inputSource: "keyboard" | "gamepad" | "touch";
+  dockSide?: "center" | "right";
   gamepadSlotIndex?: number | null;
   currentMode: "local" | "boomerang" | "online";
   canRespawn: boolean;
@@ -67,6 +68,7 @@ export interface ControllerQuickMenuOptions {
   onRemovePlayer: (playerId: string) => void;
   getAvailableMaps: () => QuickMenuMapItem[];
   onSelectMap: (mapId: string) => void;
+  onOpenMoreMenus?: () => void;
   resolveLivePermissions?: () => QuickMenuLivePermissions;
   onClose?: () => void;
 }
@@ -79,6 +81,7 @@ type QuickMenuItemId =
   | "remove_self"
   | "remove_players"
   | "remove_player_target"
+  | "more_menus"
   | "back"
   | "resume";
 
@@ -314,16 +317,19 @@ export class ControllerQuickMenu {
     const overlay = document.createElement("div");
     overlay.className = "controller-quick-menu-overlay";
     overlay.dataset.menuKey = key;
+    const isRightDocked = options.dockSide === "right";
     overlay.style.cssText = `
       position: absolute;
       box-sizing: border-box;
       overflow: hidden;
-      padding: 10px;
+      padding: ${isRightDocked
+        ? "max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) 10px"
+        : "10px"};
       background: rgba(8, 12, 24, 0.72);
       backdrop-filter: blur(5px);
       display: flex;
       align-items: center;
-      justify-content: center;
+      justify-content: ${isRightDocked ? "flex-end" : "center"};
       z-index: 1050;
       user-select: none;
     `;
@@ -375,6 +381,13 @@ export class ControllerQuickMenu {
         this.close(menu.key);
       }
     });
+    overlay.addEventListener("touchstart", (e) => {
+      if (e.target === overlay) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.close(menu.key);
+      }
+    }, { passive: false });
 
     this.activeMenus.set(key, menu);
     this.syncMenuRect(menu);
@@ -496,6 +509,17 @@ export class ControllerQuickMenu {
         accent: "#fb923c",
         disabled: !opts.canRemovePlayers || localPlayerCount === 0,
       },
+      ...(opts.onOpenMoreMenus
+        ? [
+          {
+            id: "more_menus" as const,
+            icon: "🛠️",
+            title: "More Menus & Settings",
+            subtitle: "Panels, view settings, controls builder, feedback & share",
+            accent: "#38bdf8",
+          },
+        ]
+        : []),
       {
         id: "resume",
         icon: "▶",
@@ -711,14 +735,16 @@ export class ControllerQuickMenu {
 
     const isSubView = isRemoveView || isChangeMapView;
     const footerHtml =
-      opts.inputSource === "keyboard"
-        ? `<span><strong style="color: #cbd5e1;">↑↓ / WS</strong> Navigate</span>
-           <span><strong style="color: #cbd5e1;">Enter / Space</strong> Select</span>
-           <span><strong style="color: #cbd5e1;">Esc</strong> ${isSubView ? "Back" : "Close"}</span>`
-        : `<span><strong style="color: #cbd5e1;">↕</strong> Navigate</span>
-           <span><strong style="color: #cbd5e1;">(A)</strong> Select</span>
-           <span><strong style="color: #cbd5e1;">(B)</strong> ${isSubView ? "Back" : "Close"}</span>
-           <span><strong style="color: #cbd5e1;">☰</strong> Close</span>`;
+      opts.inputSource === "touch"
+        ? `<span>Tap an option · Tap outside to close</span>`
+        : opts.inputSource === "keyboard"
+          ? `<span><strong style="color: #cbd5e1;">↑↓ / WS</strong> Navigate</span>
+             <span><strong style="color: #cbd5e1;">Enter / Space</strong> Select</span>
+             <span><strong style="color: #cbd5e1;">Esc</strong> ${isSubView ? "Back" : "Close"}</span>`
+          : `<span><strong style="color: #cbd5e1;">↕</strong> Navigate</span>
+             <span><strong style="color: #cbd5e1;">(A)</strong> Select</span>
+             <span><strong style="color: #cbd5e1;">(B)</strong> ${isSubView ? "Back" : "Close"}</span>
+             <span><strong style="color: #cbd5e1;">☰</strong> Close</span>`;
 
     menu.containerEl.innerHTML = `
       <div class="cqm-card" style="
@@ -742,17 +768,35 @@ export class ControllerQuickMenu {
             </div>
             ${headerSubtitle ? `<div style="font-size: ${isCompact ? "0.61rem" : "0.67rem"}; color: #94a3b8; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(headerSubtitle)}</div>` : ""}
           </div>
-          <span style="
-            font-size: ${isCompact ? "0.57rem" : "0.65rem"};
-            font-weight: 800;
-            letter-spacing: 0.5px;
-            padding: ${isCompact ? "2px 6px" : "3px 8px"};
-            border-radius: 999px;
-            background: ${modeBadgeBg};
-            border: 1px solid ${modeBadgeBorder};
-            color: ${modeBadgeColor};
-            flex-shrink: 0;
-          ">${modeBadgeText}</span>
+          <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+            <span style="
+              font-size: ${isCompact ? "0.57rem" : "0.65rem"};
+              font-weight: 800;
+              letter-spacing: 0.5px;
+              padding: ${isCompact ? "2px 6px" : "3px 8px"};
+              border-radius: 999px;
+              background: ${modeBadgeBg};
+              border: 1px solid ${modeBadgeBorder};
+              color: ${modeBadgeColor};
+              flex-shrink: 0;
+            ">${modeBadgeText}</span>
+            ${opts.inputSource === "touch"
+              ? `<button type="button" class="cqm-close-btn" aria-label="Close Quick Menu" style="
+                  width: ${isCompact ? "26px" : "30px"};
+                  height: ${isCompact ? "26px" : "30px"};
+                  border-radius: 8px;
+                  border: 1px solid rgba(148, 163, 184, 0.35);
+                  background: rgba(30, 41, 59, 0.85);
+                  color: #e2e8f0;
+                  font-size: 0.82rem;
+                  font-weight: 800;
+                  cursor: pointer;
+                  display: inline-flex;
+                  align-items: center;
+                  justify-content: center;
+                ">✕</button>`
+              : ""}
+          </div>
         </div>
 
         ${lockBannerHtml}
@@ -769,6 +813,12 @@ export class ControllerQuickMenu {
     `;
 
     menu.cardEl = menu.containerEl.querySelector(".cqm-card") as HTMLElement | null;
+
+    menu.containerEl.querySelector(".cqm-close-btn")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.close(menu.key);
+    });
 
     const buttons = menu.containerEl.querySelectorAll(".cqm-item");
     buttons.forEach((btn, idx) => {
@@ -789,8 +839,21 @@ export class ControllerQuickMenu {
 
   private syncMenuRect(menu: ActiveQuickMenu): void {
     const scopeId = menu.options.scopeToViewportPlayerId;
-    const rect =
-      scopeId && scopeId.length > 0
+    const isRightDocked = menu.options.dockSide === "right";
+    const rect: PlayerViewportRect = isRightDocked
+      ? (() => {
+        const wrapper = (document.getElementById("canvas-wrapper") ||
+          document.querySelector(".canvas-wrapper")) as HTMLElement | null;
+        return {
+          left: 0,
+          top: 0,
+          width: wrapper && wrapper.clientWidth > 0 ? wrapper.clientWidth : window.innerWidth,
+          height: wrapper && wrapper.clientHeight > 0 ? wrapper.clientHeight : window.innerHeight,
+          mode: "single",
+          slotIndex: 0,
+        };
+      })()
+      : scopeId && scopeId.length > 0
         ? getPlayerViewportRect(scopeId, menu.options.playerNumber)
         : getFullCanvasRect();
 
@@ -912,6 +975,9 @@ export class ControllerQuickMenu {
           this.renderMenuContent(menu);
         }
       }
+    } else if (item.id === "more_menus") {
+      this.close(menu.key);
+      opts.onOpenMoreMenus?.();
     } else {
       this.close(menu.key);
     }
