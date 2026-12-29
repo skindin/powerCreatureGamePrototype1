@@ -32,6 +32,7 @@ export class TouchControlsOverlay {
   private runtime: TouchControlsRuntime;
   private visible = false;
   private nodes: Map<string, WidgetDomNodes> = new Map();
+  private zoneEls: Map<string, HTMLElement> = new Map();
   private lastWidgets: TouchWidgetConfig[] = [];
   private activeWidgetsById: Map<string, TouchWidgetConfig> = new Map();
 
@@ -73,6 +74,58 @@ export class TouchControlsOverlay {
   public destroy(): void {
     this.overlayEl.remove();
     this.nodes.clear();
+    this.zoneEls.clear();
+  }
+
+  private getZoneCss(zone: string): { left: string; top: string; width: string; height: string } | null {
+    switch (zone) {
+      case "leftHalf":
+        return { left: "0%", top: "0%", width: "50%", height: "100%" };
+      case "rightHalf":
+        return { left: "50%", top: "0%", width: "50%", height: "100%" };
+      case "leftSide":
+        return { left: "0%", top: "0%", width: "38%", height: "100%" };
+      case "rightSide":
+        return { left: "62%", top: "0%", width: "38%", height: "100%" };
+      case "fullScreen":
+        return { left: "0%", top: "0%", width: "100%", height: "100%" };
+      default:
+        return null;
+    }
+  }
+
+  private ensureZoneEl(widget: TouchWidgetConfig): HTMLElement {
+    let el = this.zoneEls.get(widget.id);
+    if (!el) {
+      el = document.createElement("div");
+      el.dataset.zoneWidgetId = widget.id;
+      el.style.cssText = [
+        "position: absolute",
+        "pointer-events: auto",
+        "touch-action: none",
+        "background: transparent",
+        "z-index: 1",
+      ].join(";");
+      el.addEventListener(
+        "touchstart",
+        (e: TouchEvent) => {
+          if (!this.visible) return;
+          const latestWidget = this.activeWidgetsById.get(widget.id);
+          if (!latestWidget) return;
+          if (e.cancelable) e.preventDefault();
+          const rect = this.overlayEl.getBoundingClientRect();
+          const now = performance.now();
+          if (e.changedTouches.length > 0) {
+            const t = e.changedTouches[0];
+            this.runtime.handleWidgetTouchStart(latestWidget, t.identifier, t.clientX, t.clientY, rect, now, true);
+          }
+        },
+        { passive: false }
+      );
+      this.overlayEl.insertBefore(el, this.overlayEl.firstChild);
+      this.zoneEls.set(widget.id, el);
+    }
+    return el;
   }
 
   private bindTouchListeners(): void {
@@ -123,6 +176,7 @@ export class TouchControlsOverlay {
       "position: absolute",
       "left: 0",
       "top: 0",
+      "z-index: 10",
       "pointer-events: auto",
       "touch-action: none",
       "box-sizing: border-box",
@@ -199,7 +253,9 @@ export class TouchControlsOverlay {
 
       // Put base and handle inside overlay (absolute inside overlayEl rather than fixed)
       base.style.position = "absolute";
+      base.style.zIndex = "11";
       handle.style.position = "absolute";
+      handle.style.zIndex = "12";
       this.overlayEl.appendChild(base);
       this.overlayEl.appendChild(handle);
 
@@ -260,6 +316,7 @@ export class TouchControlsOverlay {
     this.activeWidgetsById.clear();
 
     const seenIds = new Set<string>();
+    const seenZoneIds = new Set<string>();
     for (const widget of this.lastWidgets) {
       if (!widget || !widget.id) continue;
       seenIds.add(widget.id);
@@ -279,10 +336,24 @@ export class TouchControlsOverlay {
         nodes.root.style.display = "none";
         if (nodes.base) nodes.base.style.display = "none";
         if (nodes.handle) nodes.handle.style.display = "none";
+        const zEl = this.zoneEls.get(widget.id);
+        if (zEl) zEl.style.display = "none";
         continue;
       }
 
       const kind = normalizeTouchWidgetType(widget.type);
+      const zoneCss = kind === "joystick" && widget.activationZone && widget.activationZone !== "widget"
+        ? this.getZoneCss(widget.activationZone)
+        : null;
+      if (zoneCss) {
+        seenZoneIds.add(widget.id);
+        const zEl = this.ensureZoneEl(widget);
+        zEl.style.display = "block";
+        zEl.style.left = zoneCss.left;
+        zEl.style.top = zoneCss.top;
+        zEl.style.width = zoneCss.width;
+        zEl.style.height = zoneCss.height;
+      }
       const color = widget.color || "#38bdf8";
       const icon = getWidgetIcon(widget);
       const homePxX = (widget.x ?? 0.5) * wPx;
@@ -444,6 +515,12 @@ export class TouchControlsOverlay {
         nodes.base?.remove();
         nodes.handle?.remove();
         this.nodes.delete(id);
+      }
+    }
+    for (const [id, zEl] of this.zoneEls.entries()) {
+      if (!seenZoneIds.has(id)) {
+        zEl.remove();
+        this.zoneEls.delete(id);
       }
     }
   }

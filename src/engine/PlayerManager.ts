@@ -1710,19 +1710,38 @@ export class PlayerManager {
         const isHolding = tChar.heldObject !== null || Boolean(tChar.grappledTarget) || Boolean(tChar.telekineticTarget);
         const isHoldingConsumable = Boolean(tChar.canConsumeHeldObject ? tChar.canConsumeHeldObject() : false);
 
-        // Target discovery: use active grab selection cursor when dragging, otherwise closest target to character for quick-tap pickup
+        // Target discovery: use active grab/consume selection cursor when dragging, otherwise closest target to character for quick-tap pickup
         let grabTargetObject: GameObject | null = null;
         if (tChar.pickupModule || tChar.grappleModule || tChar.telekinesisModule) {
           const candidateEntities = [...this.allCharacters.filter((c) => c !== tChar), ...objects].filter(
             (c) => c !== tChar.heldObject && c !== (tChar as any).grappledTarget && c !== tChar.telekineticTarget
           );
+          const touchItemBlk = touchBlocks.find((blk) => blk && blk.enabled && blk.type === "itemInteraction") as any;
+          const getWid = (code?: string | null) =>
+            code && code.startsWith("Touch:") ? (code.split(":")[1] || null) : null;
+          const grabWid = getWid(touchItemBlk?.touchGrabAimVectorCode) || getWid(touchItemBlk?.swap?.code);
+          const consumeWid = getWid(touchItemBlk?.touchConsumeAimVectorCode) || getWid(touchItemBlk?.consume?.code);
           const grabCursor = (tChar as any)._touchGrabCursorPos as { x: number; y: number; active: boolean } | undefined;
           const lastGrabCursor = (tChar as any)._touchLastGrabCursorPos as { x: number; y: number } | undefined;
+          const consumeCursor = (tChar as any)._touchConsumeCursorPos as { x: number; y: number; active: boolean } | undefined;
+          const lastConsumeCursor = (tChar as any)._touchLastConsumeCursorPos as { x: number; y: number } | undefined;
+
+          const grabReleased = Boolean(grabWid && touchStates.isDown(`Touch:${grabWid}:dragRelease`));
+          const consumeReleased = Boolean(
+            consumeWid &&
+            !touchStates.isWidgetTouching(consumeWid) &&
+            (touchStates.isDown(`Touch:${consumeWid}:dragRelease`) || touchStates.isDown(`Touch:${consumeWid}:tapOrHoldOrDragRelease`))
+          );
+
           const queryPos = grabCursor?.active
             ? { x: grabCursor.x, y: grabCursor.y }
-            : (lastGrabCursor && touchStates.isDown("Touch:grab_stick:dragRelease"))
-              ? lastGrabCursor
-              : { x: tChar.position.x, y: tChar.position.y };
+            : consumeCursor?.active
+              ? { x: consumeCursor.x, y: consumeCursor.y }
+              : (lastGrabCursor && grabReleased)
+                ? lastGrabCursor
+                : (lastConsumeCursor && consumeReleased)
+                  ? lastConsumeCursor
+                  : { x: tChar.position.x, y: tChar.position.y };
           const reach = tChar.pickupModule?.getPickupReach ? tChar.pickupModule.getPickupReach(tChar.properties) : 3.2;
           grabTargetObject = GrabIntentArbiter.findTarget(
             tChar,
@@ -3587,11 +3606,27 @@ export class PlayerManager {
       }
     }
 
-    // Show active grab selection cursor for mobile touch players when dragging the Grab/Swap stick
+    // Always highlight nearest pickable target for mobile touch players + show active selection/gun aim cursors
     const touchEntry = this.players.get("touch");
     if (touchEntry && this.isTouchPrimarySession && this.activeTouchSessionDevice === "touch") {
       const tChar = touchEntry.character;
       const grabCursor = (tChar as any)._touchGrabCursorPos as { x: number; y: number; active: boolean } | undefined;
+      const consumeCursor = (tChar as any)._touchConsumeCursorPos as { x: number; y: number; active: boolean } | undefined;
+      const gunAimPos = (tChar as any)._touchGunAimPos as { x: number; y: number; active: boolean } | undefined;
+
+      if (gunAimPos?.active && tChar.heldObject?.gunModule?.enabled) {
+        activeAimCursors.push({
+          x: gunAimPos.x,
+          y: gunAimPos.y,
+          color: "#fb923c",
+          playerNumber: tChar.playerNumber,
+          character: tChar,
+          isGamepad: true,
+          aimMode: "rawVector",
+          boostVisual: null,
+        });
+      }
+
       if (grabCursor?.active) {
         activeAimCursors.push({
           x: grabCursor.x,
@@ -3603,6 +3638,20 @@ export class PlayerManager {
           aimMode: "cursor",
           boostVisual: null,
         });
+      } else if (consumeCursor?.active) {
+        activeAimCursors.push({
+          x: consumeCursor.x,
+          y: consumeCursor.y,
+          color: "#22c55e",
+          playerNumber: tChar.playerNumber,
+          character: tChar,
+          isGamepad: true,
+          aimMode: "cursor",
+          boostVisual: null,
+        });
+      }
+
+      if (!tChar.isTelekineticObjectControl && (tChar.pickupModule?.enabled || tChar.grappleModule?.enabled || tChar.telekinesisModule?.enabled)) {
         const candidateEntities = [...this.allCharacters.filter((c) => c !== tChar), ...objects].filter(
           (o) =>
             o !== tChar.heldObject &&
@@ -3612,11 +3661,16 @@ export class PlayerManager {
             !(o as any).grappledBy &&
             !(o as any).telekinesedBy
         );
+        const queryPos = grabCursor?.active
+          ? { x: grabCursor.x, y: grabCursor.y }
+          : consumeCursor?.active
+            ? { x: consumeCursor.x, y: consumeCursor.y }
+            : { x: tChar.position.x, y: tChar.position.y };
         const reach = tChar.pickupModule?.getPickupReach ? tChar.pickupModule.getPickupReach(tChar.properties) : 3.2;
         const target = GrabIntentArbiter.findTarget(
           tChar,
-          grabCursor.x,
-          grabCursor.y,
+          queryPos.x,
+          queryPos.y,
           candidateEntities,
           this.arena.wallHeight,
           reach + 0.5,

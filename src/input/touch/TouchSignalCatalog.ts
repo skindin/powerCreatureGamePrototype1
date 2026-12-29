@@ -17,7 +17,9 @@ export type TouchSignalKind =
   | "dragCancel"
   | "holdOrDrag"
   | "commitRelease"
+  | "tapOrHoldOrDragRelease"
   | "ring"
+  | "ringOrCenterHold"
   | "vector"
   | "rawVector"
   | "ringVec"
@@ -115,7 +117,8 @@ export function getCompatibleTriggerOptions(widgets: TouchWidgetConfig[]): Touch
         { code: `Touch:${w.id}:dragRelease`, label: `${name} — Release After Drag` },
         { code: `Touch:${w.id}:dragCancel`, label: `${name} — Drag Back to Center (Cancel)` },
         { code: `Touch:${w.id}:holdOrDrag`, label: `${name} — Center Hold or Drag (Cancelable)` },
-        { code: `Touch:${w.id}:commitRelease`, label: `${name} — Commit Release (Hold or Drag)` }
+        { code: `Touch:${w.id}:commitRelease`, label: `${name} — Commit Release (Hold or Drag)` },
+        { code: `Touch:${w.id}:tapOrHoldOrDragRelease`, label: `${name} — Tap / Center Hold / Drag Release` }
       );
       for (const r of w.rings || []) {
         if (!r || !r.id) continue;
@@ -124,6 +127,10 @@ export function getCompatibleTriggerOptions(widgets: TouchWidgetConfig[]): Touch
         opts.push({
           code: `Touch:${w.id}:ring:${r.id}`,
           label: `${name} — Ring: ${rName} (${inner.toFixed(2)}–${outer.toFixed(2)})`,
+        });
+        opts.push({
+          code: `Touch:${w.id}:ringOrCenterHold:${r.id}`,
+          label: `${name} — Center Hold OR Ring: ${rName} (${inner.toFixed(2)}–${outer.toFixed(2)})`,
         });
       }
     } else if (type === "trackpad") {
@@ -200,10 +207,12 @@ export function formatTouchSignalLabel(
   const widget = (widgets || []).find((w) => w.id === parsed.widgetId);
   const wName = widget ? getWidgetDisplayName(widget) : parsed.widgetId;
 
-  if (parsed.kind === "ring" || parsed.kind === "ringVec") {
+  if (parsed.kind === "ring" || parsed.kind === "ringVec" || parsed.kind === "ringOrCenterHold") {
     const ring = widget?.rings?.find((r) => r.id === parsed.ringId);
     const rName = ring ? (ring.name || ring.signalId || ring.id) : parsed.ringId || "Ring";
-    return parsed.kind === "ringVec" ? `${wName} · ${rName} Vec` : `${wName} · ${rName}`;
+    if (parsed.kind === "ringVec") return `${wName} · ${rName} Vec`;
+    if (parsed.kind === "ringOrCenterHold") return `${wName} · Hold / ${rName}`;
+    return `${wName} · ${rName}`;
   }
 
   const kindLabels: Record<TouchSignalKind, string> = {
@@ -219,7 +228,9 @@ export function formatTouchSignalLabel(
     dragCancel: "Drag Cancel",
     holdOrDrag: "Hold or Drag",
     commitRelease: "Commit Release",
+    tapOrHoldOrDragRelease: "Tap / Hold / Drag Release",
     ring: "Ring",
+    ringOrCenterHold: "Hold or Ring",
     vector: "Vector",
     rawVector: "Raw Vector",
     ringVec: "Ring Vector",
@@ -246,6 +257,8 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         visibilityCondition: "always",
         appearance: "full",
         handleScale: 0.42,
+        recenterOnTouch: true,
+        activationZone: "leftHalf",
         followDrag: true,
         followDragThreshold: 1.0,
         snapBackOnRelease: true,
@@ -315,33 +328,41 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         type: "joystick",
         x: 0.89,
         y: 0.45,
-        scale: 0.13,
+        scale: 0.14,
         color: "#ef4444",
         icon: "☢️",
         visibilityCondition: "hasLaser",
         appearance: "handleOnlyUntilActive",
-        handleScale: 0.46,
+        handleScale: 0.44,
         followDrag: false,
         snapBackOnRelease: true,
-        centerDeadzone: 0.24,
+        centerDeadzone: 0.18,
         tapMaxMs: 220,
-        holdMinMs: 180,
+        holdMinMs: 160,
         enableDragCancel: false,
         rings: [
           {
             id: "ring_laser_deadzone",
-            name: "Move-Dir Hold",
-            innerRadius: 0.0,
-            outerRadius: 0.24,
+            name: "Aim Deadzone (No Fire)",
+            innerRadius: 0.18,
+            outerRadius: 0.62,
             color: "#fca5a5",
             includeBeyondOuter: false,
           },
           {
-            id: "ring_laser_aim",
-            name: "Aim Direction",
-            innerRadius: 0.24,
+            id: "ring_laser_fire",
+            name: "Fire Ring",
+            innerRadius: 0.62,
             outerRadius: 1.0,
             color: "#ef4444",
+            includeBeyondOuter: true,
+          },
+          {
+            id: "ring_laser_aim",
+            name: "Aim Vector",
+            innerRadius: 0.18,
+            outerRadius: 1.0,
+            color: "#f87171",
             includeBeyondOuter: true,
           },
         ],
@@ -352,33 +373,78 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         type: "joystick",
         x: 0.77,
         y: 0.56,
-        scale: 0.135,
+        scale: 0.14,
         color: "#fb923c",
         icon: "🔫",
         visibilityCondition: "holdingGun",
         appearance: "handleOnlyUntilActive",
-        handleScale: 0.46,
+        handleScale: 0.44,
         followDrag: false,
         snapBackOnRelease: true,
-        centerDeadzone: 0.30,
+        centerDeadzone: 0.16,
         tapMaxMs: 220,
-        holdMinMs: 180,
+        holdMinMs: 160,
         enableDragCancel: false,
         rings: [
           {
             id: "ring_gun_deadzone",
-            name: "Walk-Dir Deadzone",
-            innerRadius: 0.0,
-            outerRadius: 0.30,
+            name: "Aim Deadzone (No Fire)",
+            innerRadius: 0.16,
+            outerRadius: 0.62,
             color: "#fdba74",
             includeBeyondOuter: false,
           },
           {
-            id: "ring_gun_aim",
-            name: "Gun Aim",
-            innerRadius: 0.30,
+            id: "ring_gun_fire",
+            name: "Fire Ring",
+            innerRadius: 0.62,
             outerRadius: 1.0,
             color: "#fb923c",
+            includeBeyondOuter: true,
+          },
+          {
+            id: "ring_gun_aim",
+            name: "Gun Aim Vector",
+            innerRadius: 0.16,
+            outerRadius: 1.0,
+            color: "#f97316",
+            includeBeyondOuter: true,
+          },
+        ],
+      },
+      {
+        id: "food_stick",
+        name: "Eat / Food",
+        type: "joystick",
+        x: 0.65,
+        y: 0.80,
+        scale: 0.13,
+        color: "#22c55e",
+        icon: "🍎",
+        visibilityCondition: "always",
+        appearance: "handleOnlyUntilActive",
+        handleScale: 0.46,
+        followDrag: false,
+        snapBackOnRelease: true,
+        centerDeadzone: 0.28,
+        tapMaxMs: 220,
+        holdMinMs: 220,
+        enableDragCancel: true,
+        rings: [
+          {
+            id: "ring_food_deadzone",
+            name: "Center Deadzone",
+            innerRadius: 0.0,
+            outerRadius: 0.28,
+            color: "#94a3b8",
+            includeBeyondOuter: false,
+          },
+          {
+            id: "ring_food_select",
+            name: "Selection Range",
+            innerRadius: 0.0,
+            outerRadius: 1.0,
+            color: "#22c55e",
             includeBeyondOuter: true,
           },
         ],
@@ -494,8 +560,8 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
           requireCleanPress: false,
         },
         fireTrigger: {
-          code: "Touch:laser_stick:touch",
-          autoFireWhenAiming: true,
+          code: "Touch:laser_stick:ringOrCenterHold:ring_laser_fire",
+          autoFireWhenAiming: false,
           requireCleanPress: false,
         },
         aimMode: "rawDirection",
@@ -536,14 +602,26 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
           requireCleanPress: true,
         },
         fireWeapon: {
-          code: "Touch:gun_stick:touch",
+          code: "Touch:gun_stick:ringOrCenterHold:ring_gun_fire",
           requireCleanPress: false,
         },
+        consume: {
+          code: "Touch:food_stick:tapOrHoldOrDragRelease",
+          requireCleanPress: false,
+          mode: "toggle",
+        },
+        consumeMode: "toggle",
+        consumeHoldContinue: true,
+        consumeHoldThresholdMs: 220,
+        consumeChainPickupOnHold: true,
+        consumeToggleStopWhenFull: true,
         swapRequiresHolding: false,
         triggerPickupWhenEmptyHanded: true,
         pickupAndConsumeWhenEmpty: true,
+        pickupAndConsumeSwapNonFood: true,
         touchGunAimVectorCode: "Touch:gun_stick:ringVec:ring_gun_aim",
         touchGrabAimVectorCode: "Touch:grab_stick:ringVec:ring_grab_select",
+        touchConsumeAimVectorCode: "Touch:food_stick:ringVec:ring_food_select",
       },
       {
         type: "facing",

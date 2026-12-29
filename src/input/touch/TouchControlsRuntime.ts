@@ -192,7 +192,8 @@ export class TouchControlsRuntime {
     clientX: number,
     clientY: number,
     containerRect: DOMRect,
-    now: number
+    now: number,
+    forceRecenter = false
   ): void {
     if (!widget || !widget.id) return;
     // Prevent a second finger from hijacking an already-active widget
@@ -213,6 +214,7 @@ export class TouchControlsRuntime {
     const h = Math.max(1, containerRect.height);
     const localX = clientX - containerRect.left;
     const localY = clientY - containerRect.top;
+    const kind = normalizeTouchWidgetType(widget.type);
 
     st.pointerId = pointerId;
     st.touching = true;
@@ -224,8 +226,15 @@ export class TouchControlsRuntime {
     st.lastContainerH = h;
     st.homeX = widget.x ?? 0.5;
     st.homeY = widget.y ?? 0.5;
-    st.basePxX = st.homeX * w;
-    st.basePxY = st.homeY * h;
+    if (kind === "joystick" && (widget.recenterOnTouch || forceRecenter)) {
+      const radiusPx = Math.max(24, (widget.scale ?? 0.14) * h);
+      const margin = Math.min(radiusPx * 0.45, w * 0.15, h * 0.15);
+      st.basePxX = Math.max(margin, Math.min(w - margin, localX));
+      st.basePxY = Math.max(margin, Math.min(h - margin, localY));
+    } else {
+      st.basePxX = st.homeX * w;
+      st.basePxY = st.homeY * h;
+    }
     st.thumbPxX = localX;
     st.thumbPxY = localY;
     st.startPxX = localX;
@@ -307,6 +316,7 @@ export class TouchControlsRuntime {
         if (!st.hasDraggedOut) {
           if (heldMs < tapMaxMs) {
             this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+            this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
           } else if (heldMs >= holdMinMs || st.isCenterHold) {
             this.pendingPulseCodes.add(`Touch:${st.id}:centerHoldRelease`);
             this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
@@ -314,6 +324,7 @@ export class TouchControlsRuntime {
         } else if (!st.inCancelZone) {
           this.pendingPulseCodes.add(`Touch:${st.id}:dragRelease`);
           this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
+          this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
         }
       } else if (kind === "trackpad") {
         const moveDist = Math.hypot(st.thumbPxX - st.startPxX, st.thumbPxY - st.startPxY);
@@ -530,6 +541,8 @@ export class TouchControlsRuntime {
         if (st.isCenterHold && !st.hasDraggedOut) {
           this.activeCodes.add(`Touch:${w.id}:centerHold`);
           this.analogValues.set(`Touch:${w.id}:centerHold`, 1.0);
+          this.activeCodes.add(`Touch:${w.id}:tapOrHoldOrDragRelease`);
+          this.analogValues.set(`Touch:${w.id}:tapOrHoldOrDragRelease`, 1.0);
         }
         if (st.isDragging) {
           this.activeCodes.add(`Touch:${w.id}:drag`);
@@ -550,6 +563,13 @@ export class TouchControlsRuntime {
             `Touch:${w.id}:ring:${rId}`,
             rVec ? Math.min(1, Math.hypot(rVec.x, rVec.y)) : 1.0
           );
+        }
+        for (const r of w.rings || []) {
+          if (!r || !r.id) continue;
+          if (st.activeRingIds.has(r.id) || (st.isCenterHold && !st.hasDraggedOut)) {
+            this.activeCodes.add(`Touch:${w.id}:ringOrCenterHold:${r.id}`);
+            this.analogValues.set(`Touch:${w.id}:ringOrCenterHold:${r.id}`, 1.0);
+          }
         }
       } else if (kind === "trackpad") {
         this.activeCodes.add(`Touch:${w.id}:touch`);

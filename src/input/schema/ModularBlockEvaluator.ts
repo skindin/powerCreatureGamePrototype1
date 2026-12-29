@@ -7606,6 +7606,32 @@ export class ModularBlockEvaluator {
             (char as any).isHoldingGunFire = false;
             (char as any)._lockedGunAimAngle = null;
             (char as any)._activeGunAimAngle = null;
+            if (execCtx.touchStates && isHoldingGunItem && activeGunObj && b.touchGunAimVectorCode) {
+              const gVec = getTouchVector(b.touchGunAimVectorCode);
+              const gMag = Math.hypot(gVec.x, gVec.y);
+              if (gMag > 0.01) {
+                const aimAngle = Math.atan2(gVec.y, gVec.x);
+                char.facingAngle = aimAngle;
+                gunAimFacingAngle = aimAngle;
+                isGunAimFiring = true;
+                (char as any)._activeGunAimAngle = aimAngle;
+                if (activeGunObj === char.heldObject) {
+                  const heldPos = char.calculateHeldObjectPosition(execCtx.arena);
+                  activeGunObj.position.x = heldPos.x;
+                  activeGunObj.position.y = heldPos.y;
+                  activeGunObj.position.z = heldPos.z;
+                }
+                (char as any)._touchGunAimPos = {
+                  x: char.position.x + Math.cos(aimAngle) * 5.0,
+                  y: char.position.y + Math.sin(aimAngle) * 5.0,
+                  active: true,
+                };
+              } else {
+                (char as any)._touchGunAimPos = { x: char.position.x, y: char.position.y, active: false };
+              }
+            } else if (execCtx.touchStates) {
+              (char as any)._touchGunAimPos = { x: char.position.x, y: char.position.y, active: false };
+            }
             if (isFireSlotHeldRaw && isHoldingGunItem && b.fireWeapon) {
               claimSlot(b.fireWeapon, b.id, "gun.fire", false);
             } else if (isHoldingTkGunTrigger && tkObjCtrlSlot) {
@@ -8543,15 +8569,17 @@ export class ModularBlockEvaluator {
       laserAimY = (char.position.y - (char.position.z ?? 0) * laserHoverScale) + laserAimDirY * 5.0;
     }
 
-    // Touch grab/swap selection cursor & throw aim override for packet + preview consistency
+    // Touch grab/swap & food/eat selection cursors + throw aim override for packet + preview consistency
     if (execCtx.touchStates) {
       const touchItemBlk = blocks.find((blk) => blk && blk.enabled && blk.type === "itemInteraction") as ItemInteractionControlBlock | undefined;
       if (touchItemBlk) {
+        const reach = char.pickupModule?.getPickupReach ? char.pickupModule.getPickupReach(char.properties) : 3.2;
+
+        // Grab / Swap selection cursor
         const grabWid = getTouchWidgetId(touchItemBlk.touchGrabAimVectorCode) || getTouchWidgetId(touchItemBlk.swap?.code);
         const grabCanceled = Boolean(grabWid && execCtx.touchStates.isWidgetInCancelZone(grabWid));
         if (grabWid && execCtx.touchStates.isWidgetDragging(grabWid) && !grabCanceled) {
           const gVec = getTouchVector(touchItemBlk.touchGrabAimVectorCode);
-          const reach = char.pickupModule?.getPickupReach ? char.pickupModule.getPickupReach(char.properties) : 3.2;
           const selX = char.position.x + gVec.x * reach;
           const selY = char.position.y + gVec.y * reach;
           (char as any)._touchGrabCursorPos = { x: selX, y: selY, active: true };
@@ -8562,6 +8590,22 @@ export class ModularBlockEvaluator {
           (char as any)._touchLastGrabCursorPos = null;
         } else {
           (char as any)._touchGrabCursorPos = { x: char.position.x, y: char.position.y, active: false };
+        }
+
+        // Food / Eat selection cursor
+        const consumeWid = getTouchWidgetId(touchItemBlk.touchConsumeAimVectorCode) || getTouchWidgetId(touchItemBlk.consume?.code);
+        const consumeCanceled = Boolean(consumeWid && execCtx.touchStates.isWidgetInCancelZone(consumeWid));
+        if (consumeWid && touchItemBlk.touchConsumeAimVectorCode && execCtx.touchStates.isWidgetDragging(consumeWid) && !consumeCanceled) {
+          const cVec = getTouchVector(touchItemBlk.touchConsumeAimVectorCode);
+          const selX = char.position.x + cVec.x * reach;
+          const selY = char.position.y + cVec.y * reach;
+          (char as any)._touchConsumeCursorPos = { x: selX, y: selY, active: true };
+          (char as any)._touchLastConsumeCursorPos = { x: selX, y: selY };
+        } else {
+          (char as any)._touchConsumeCursorPos = { x: char.position.x, y: char.position.y, active: false };
+          if (consumeWid && !execCtx.touchStates.isWidgetTouching(consumeWid) && !isGrabHeld && !isUsingItem) {
+            (char as any)._touchLastConsumeCursorPos = null;
+          }
         }
       }
       // Touch cursor / trackpad delta driving virtual reticle if configured

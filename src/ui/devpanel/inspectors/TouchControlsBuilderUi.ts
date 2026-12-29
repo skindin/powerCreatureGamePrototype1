@@ -1,5 +1,6 @@
 import type {
   ControlSchema,
+  TouchActivationZone,
   TouchDeflectionRing,
   TouchVisibilityCondition,
   TouchWidgetConfig,
@@ -41,6 +42,15 @@ const VISIBILITY_OPTIONS: Array<{ value: TouchVisibilityCondition; label: string
   { value: "targetInReach", label: "When Target Is In Reach" },
 ];
 
+const ACTIVATION_ZONE_OPTIONS: Array<{ value: TouchActivationZone; label: string; css?: string }> = [
+  { value: "widget", label: "Widget Area Only" },
+  { value: "leftHalf", label: "Entire Left Half (0–50%)", css: "left:0;top:0;width:50%;height:100%;" },
+  { value: "leftSide", label: "Left Side (0–38%)", css: "left:0;top:0;width:38%;height:100%;" },
+  { value: "rightHalf", label: "Entire Right Half (50–100%)", css: "left:50%;top:0;width:50%;height:100%;" },
+  { value: "rightSide", label: "Right Side (62–100%)", css: "left:62%;top:0;width:38%;height:100%;" },
+  { value: "fullScreen", label: "Full Screen", css: "left:0;top:0;width:100%;height:100%;" },
+];
+
 export interface TouchBuilderCallbacks {
   getSchema: () => ControlSchema | null;
   getSelectedWidgetId: () => string | null;
@@ -61,6 +71,16 @@ export class TouchControlsBuilderUi {
     const gameAspect = 20 / 14;
     const gameWidthPct = Math.min(100, (gameAspect / screenAspect) * 100);
     const sideWidthPct = Math.max(0, (100 - gameWidthPct) / 2);
+
+    const selectedWidget = widgets.find((w) => w.id === selectedWidgetId);
+    const zoneDef = selectedWidget?.activationZone && selectedWidget.activationZone !== "widget"
+      ? ACTIVATION_ZONE_OPTIONS.find((z) => z.value === selectedWidget.activationZone)
+      : undefined;
+    const selectedZoneOverlayHtml = zoneDef?.css
+      ? `<div style="position:absolute;${zoneDef.css}background:rgba(56,189,248,0.10);border:1.5px dashed rgba(56,189,248,0.65);box-sizing:border-box;pointer-events:none;z-index:2;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4px;">
+          <span style="font-size:8px;font-weight:700;color:#7dd3fc;background:rgba(9,13,22,0.75);padding:1px 5px;border-radius:3px;">${esc(zoneDef.label)}</span>
+        </div>`
+      : "";
 
     const widgetsHtml = widgets
       .map((w) => {
@@ -318,6 +338,9 @@ export class TouchControlsBuilderUi {
           <div style="position:absolute;top:5px;right:6px;width:58px;height:18px;border:1px dashed rgba(148,163,184,0.35);border-radius:5px;background:rgba(15,23,42,0.45);pointer-events:none;display:flex;align-items:center;justify-content:center;font-size:7px;color:rgba(148,163,184,0.55);">FS · Menu</div>
           <div style="position:absolute;bottom:5px;left:50%;transform:translateX(-50%);width:42%;height:16px;border:1px dashed rgba(148,163,184,0.3);border-radius:4px;background:rgba(15,23,42,0.4);pointer-events:none;display:flex;align-items:center;justify-content:center;font-size:7px;color:rgba(148,163,184,0.5);">HP / Energy HUD</div>
 
+          <!-- Selected Activation Zone Preview -->
+          ${selectedZoneOverlayHtml}
+
           <!-- Placed UI Elements -->
           ${widgetsHtml}
         </div>
@@ -420,6 +443,16 @@ export class TouchControlsBuilderUi {
               <select id="touch-w-appearance" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
                 <option value="full" ${(widget.appearance || "full") === "full" ? "selected" : ""}>Always Full Joystick</option>
                 <option value="handleOnlyUntilActive" ${widget.appearance === "handleOnlyUntilActive" ? "selected" : ""}>Circular Button Until Touched</option>
+              </select>
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Move the entire stick center to your finger on touch-down so you have to drag a bit to input any direction">
+              <input id="touch-w-recenter-on-touch" type="checkbox" ${widget.recenterOnTouch ? "checked" : ""} />
+              <span>Center Moves to Finger</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:5px;" title="Optionally let a whole side/region of the screen auto-detect a finger and spawn/assign this stick there">
+              <span style="color:#94a3b8;font-weight:700;">Touch Zone:</span>
+              <select id="touch-w-activation-zone" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
+                ${ACTIVATION_ZONE_OPTIONS.map((z) => `<option value="${z.value}" ${(widget.activationZone || "widget") === z.value ? "selected" : ""}>${esc(z.label)}</option>`).join("")}
               </select>
             </label>
             <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
@@ -901,6 +934,18 @@ export class TouchControlsBuilderUi {
     const appSelect = root.querySelector("#touch-w-appearance") as HTMLSelectElement | null;
     appSelect?.addEventListener("change", () => {
       selected.appearance = appSelect.value as "full" | "handleOnlyUntilActive";
+      cb.onMutated(true);
+    });
+
+    const recenterChk = root.querySelector("#touch-w-recenter-on-touch") as HTMLInputElement | null;
+    recenterChk?.addEventListener("change", () => {
+      selected.recenterOnTouch = recenterChk.checked;
+      cb.onMutated(false);
+    });
+
+    const zoneSelect = root.querySelector("#touch-w-activation-zone") as HTMLSelectElement | null;
+    zoneSelect?.addEventListener("change", () => {
+      selected.activationZone = zoneSelect.value as TouchActivationZone;
       cb.onMutated(true);
     });
 

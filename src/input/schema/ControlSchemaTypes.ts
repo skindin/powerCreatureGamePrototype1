@@ -650,6 +650,7 @@ export interface ItemInteractionControlBlock extends ControlBlockBase {
   lockGunAimDirectionWhileFiring?: boolean; // Controller Raw Vector mode: while holding Fire, aim in movement direction until Right Stick is pushed, then keep most recent Right Stick direction until Fire is released (default true)
   touchGunAimVectorCode?: string | null;
   touchGrabAimVectorCode?: string | null;
+  touchConsumeAimVectorCode?: string | null;
 }
 
 export interface FacingControlBlock extends ControlBlockBase {
@@ -1217,6 +1218,14 @@ export type TouchVisibilityCondition =
   | "hasMelee"
   | "targetInReach";
 
+export type TouchActivationZone =
+  | "widget"
+  | "leftHalf"
+  | "rightHalf"
+  | "leftSide"
+  | "rightSide"
+  | "fullScreen";
+
 export interface TouchDeflectionRing {
   id: string;
   name?: string;
@@ -1244,6 +1253,8 @@ export interface TouchWidgetConfig {
   // Joystick options
   appearance?: "full" | "handleOnlyUntilActive"; // "handleOnlyUntilActive" = looks like circular button (handle) until touched
   handleScale?: number; // Relative to outer radius (default 0.42)
+  recenterOnTouch?: boolean; // Moves joystick center to finger position on touch-down so dragging is required to input direction
+  activationZone?: TouchActivationZone; // Optional broader screen region that auto-assigns touches to this stick and places it there
   followDrag?: boolean; // Dragging past threshold slides the joystick base with the finger
   followDragThreshold?: number; // Normalized radius multiplier to start base follow (default 1.0)
   snapBackOnRelease?: boolean; // Default true
