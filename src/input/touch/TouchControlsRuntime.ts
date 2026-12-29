@@ -31,6 +31,7 @@ export interface LiveTouchWidgetState {
   hasDraggedOut: boolean;
   isDragging: boolean;
   isCenterHold: boolean;
+  emittedCenterHoldFrame: boolean;
   inCancelZone: boolean;
   isHold: boolean;
   activeRingIds: Set<string>;
@@ -126,6 +127,7 @@ export class TouchControlsRuntime {
         hasDraggedOut: false,
         isDragging: false,
         isCenterHold: false,
+        emittedCenterHoldFrame: false,
         inCancelZone: false,
         isHold: false,
         activeRingIds: new Set(),
@@ -171,6 +173,7 @@ export class TouchControlsRuntime {
       st.hasDraggedOut = false;
       st.isDragging = false;
       st.isCenterHold = false;
+      st.emittedCenterHoldFrame = false;
       st.inCancelZone = false;
       st.isHold = false;
       st.activeRingIds.clear();
@@ -244,6 +247,7 @@ export class TouchControlsRuntime {
     st.hasDraggedOut = false;
     st.isDragging = false;
     st.isCenterHold = false;
+    st.emittedCenterHoldFrame = false;
     st.inCancelZone = false;
     st.isHold = false;
     st.activeRingIds.clear();
@@ -316,8 +320,11 @@ export class TouchControlsRuntime {
         if (!st.hasDraggedOut) {
           if (heldMs < tapMaxMs) {
             this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+          }
+          if (!st.emittedCenterHoldFrame) {
             this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
-          } else if (heldMs >= holdMinMs || st.isCenterHold) {
+          }
+          if (heldMs >= holdMinMs || st.isCenterHold) {
             this.pendingPulseCodes.add(`Touch:${st.id}:centerHoldRelease`);
             this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
           }
@@ -348,6 +355,7 @@ export class TouchControlsRuntime {
     st.hasDraggedOut = false;
     st.isDragging = false;
     st.isCenterHold = false;
+    st.emittedCenterHoldFrame = false;
     st.inCancelZone = false;
     st.isHold = false;
     st.activeRingIds.clear();
@@ -539,6 +547,7 @@ export class TouchControlsRuntime {
         this.activeCodes.add(`Touch:${w.id}:touch`);
         this.analogValues.set(`Touch:${w.id}:touch`, 1.0);
         if (st.isCenterHold && !st.hasDraggedOut) {
+          st.emittedCenterHoldFrame = true;
           this.activeCodes.add(`Touch:${w.id}:centerHold`);
           this.analogValues.set(`Touch:${w.id}:centerHold`, 1.0);
           this.activeCodes.add(`Touch:${w.id}:tapOrHoldOrDragRelease`);

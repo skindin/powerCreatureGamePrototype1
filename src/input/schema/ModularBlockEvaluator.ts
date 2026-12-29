@@ -8584,7 +8584,10 @@ export class ModularBlockEvaluator {
         // Grab / Swap selection cursor
         const grabWid = getTouchWidgetId(touchItemBlk.touchGrabAimVectorCode) || getTouchWidgetId(touchItemBlk.swap?.code);
         const grabCanceled = Boolean(grabWid && execCtx.touchStates.isWidgetInCancelZone(grabWid));
-        if (grabWid && execCtx.touchStates.isWidgetDragging(grabWid) && !grabCanceled) {
+        if (grabCanceled) {
+          (char as any)._touchGrabCursorPos = { x: char.position.x, y: char.position.y, active: false };
+          (char as any)._touchLastGrabCursorPos = null;
+        } else if (grabWid && execCtx.touchStates.isWidgetDragging(grabWid)) {
           const gVec = getTouchVector(touchItemBlk.touchGrabAimVectorCode);
           const selX = char.position.x + gVec.x * reach;
           const selY = char.position.y + gVec.y * reach;
@@ -8596,12 +8599,18 @@ export class ModularBlockEvaluator {
           (char as any)._touchLastGrabCursorPos = null;
         } else {
           (char as any)._touchGrabCursorPos = { x: char.position.x, y: char.position.y, active: false };
+          if (grabWid && !execCtx.touchStates.isWidgetTouching(grabWid)) {
+            (char as any)._touchLastGrabCursorPos = null;
+          }
         }
 
         // Food / Eat selection cursor
         const consumeWid = getTouchWidgetId(touchItemBlk.touchConsumeAimVectorCode) || getTouchWidgetId(touchItemBlk.consume?.code);
         const consumeCanceled = Boolean(consumeWid && execCtx.touchStates.isWidgetInCancelZone(consumeWid));
-        if (consumeWid && touchItemBlk.touchConsumeAimVectorCode && execCtx.touchStates.isWidgetDragging(consumeWid) && !consumeCanceled) {
+        if (consumeCanceled) {
+          (char as any)._touchConsumeCursorPos = { x: char.position.x, y: char.position.y, active: false };
+          (char as any)._touchLastConsumeCursorPos = null;
+        } else if (consumeWid && touchItemBlk.touchConsumeAimVectorCode && execCtx.touchStates.isWidgetDragging(consumeWid)) {
           const cVec = getTouchVector(touchItemBlk.touchConsumeAimVectorCode);
           const selX = char.position.x + cVec.x * reach;
           const selY = char.position.y + cVec.y * reach;

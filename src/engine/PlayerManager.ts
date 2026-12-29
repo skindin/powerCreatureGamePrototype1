@@ -1727,11 +1727,7 @@ export class PlayerManager {
           const lastConsumeCursor = (tChar as any)._touchLastConsumeCursorPos as { x: number; y: number } | undefined;
 
           const grabReleased = Boolean(grabWid && touchStates.isDown(`Touch:${grabWid}:dragRelease`));
-          const consumeReleased = Boolean(
-            consumeWid &&
-            !touchStates.isWidgetTouching(consumeWid) &&
-            (touchStates.isDown(`Touch:${consumeWid}:dragRelease`) || touchStates.isDown(`Touch:${consumeWid}:tapOrHoldOrDragRelease`))
-          );
+          const consumeReleased = Boolean(consumeWid && touchStates.isDown(`Touch:${consumeWid}:dragRelease`));
 
           const queryPos = grabCursor?.active
             ? { x: grabCursor.x, y: grabCursor.y }
