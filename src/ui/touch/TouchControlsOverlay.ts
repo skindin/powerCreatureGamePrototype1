@@ -398,7 +398,7 @@ export class TouchControlsOverlay {
           // Sync concentric rings
           const rings = widget.rings || [];
           const sig = rings
-            .map((r) => `${r.id}:${r.innerRadius ?? 0}:${r.outerRadius ?? 1}:${r.color ?? ""}`)
+            .map((r) => `${r.id}:${r.innerRadius ?? 0}:${r.outerRadius ?? 1}:${r.color ?? ""}:${r.edgeOnly ? 1 : 0}`)
             .join("|");
           if (nodes.ringsLayer && nodes.ringEls && nodes.lastRingSignature !== sig) {
             nodes.lastRingSignature = sig;
@@ -430,8 +430,15 @@ export class TouchControlsOverlay {
               if (!rEl) continue;
               const rColor = r.color || color;
               const isActive = Boolean(st?.activeRingIds.has(r.id));
-              rEl.style.border = `${isActive ? 2 : 1}px solid ${isActive ? rColor : `${rColor}55`}`;
-              rEl.style.background = isActive ? `${rColor}22` : "transparent";
+              if (r.edgeOnly) {
+                rEl.style.border = `${isActive ? 3 : 1.5}px solid ${isActive ? rColor : `${rColor}55`}`;
+                rEl.style.boxShadow = isActive ? `0 0 10px ${rColor}` : "none";
+                rEl.style.background = "transparent";
+              } else {
+                rEl.style.border = `${isActive ? 2 : 1}px solid ${isActive ? rColor : `${rColor}55`}`;
+                rEl.style.boxShadow = "none";
+                rEl.style.background = isActive ? `${rColor}22` : "transparent";
+              }
             }
           }
           if (nodes.deadzoneEl) {

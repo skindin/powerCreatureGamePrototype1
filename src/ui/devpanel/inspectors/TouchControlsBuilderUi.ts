@@ -492,21 +492,25 @@ export class TouchControlsBuilderUi {
             ${rings.length === 0 ? `<div style="font-size:0.64rem;color:#64748b;font-style:italic;">No rings configured. Click "+ Add Ring" to define inner/outer zones (like Walk, Sprint, Deadzone, or Selection Range).</div>` : `
               <div style="display:flex;flex-direction:column;gap:4px;">
                 ${rings.map((r, idx) => {
-                  const { inner, outer, includeBeyondOuter } = getNormalizedRingBounds(r);
+                  const { inner, outer, includeBeyondOuter, edgeOnly } = getNormalizedRingBounds(r);
                   return `
                     <div class="touch-ring-row" data-ring-idx="${idx}" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:rgba(0,0,0,0.28);border:1px solid rgba(148,163,184,0.2);border-radius:4px;padding:4px 6px;font-size:0.64rem;">
                       <input type="color" class="touch-ring-color" data-ring-idx="${idx}" value="${esc(r.color || widget.color || "#38bdf8")}" style="width:22px;height:22px;padding:0;border:none;background:transparent;cursor:pointer;" />
                       <input type="text" class="touch-ring-name dev-input" data-ring-idx="${idx}" value="${esc(r.name || r.signalId || r.id)}" placeholder="Ring Name" style="flex:1;min-width:95px;font-size:0.68rem;padding:2px 5px;" />
+                      <label style="display:inline-flex;align-items:center;gap:3px;color:#fbbf24;cursor:pointer;" title="Trigger only when dragged all the way to the outer stick border edge (matches follow-drag)">
+                        <input type="checkbox" class="touch-ring-edge-only" data-ring-idx="${idx}" ${edgeOnly ? "checked" : ""} />
+                        <span>Edge Only</span>
+                      </label>
                       <label style="display:inline-flex;align-items:center;gap:3px;color:#94a3b8;">
                         <span>Inner</span>
-                        <input type="number" step="0.02" min="0" max="0.99" class="touch-ring-inner dev-input" data-ring-idx="${idx}" value="${inner.toFixed(2)}" style="width:50px;font-size:0.66rem;padding:1px 4px;" />
+                        <input type="number" step="0.02" min="0" max="0.99" class="touch-ring-inner dev-input" data-ring-idx="${idx}" value="${inner.toFixed(2)}" ${edgeOnly ? "disabled" : ""} style="width:50px;font-size:0.66rem;padding:1px 4px;" />
                       </label>
                       <label style="display:inline-flex;align-items:center;gap:3px;color:#94a3b8;">
                         <span>Outer</span>
-                        <input type="number" step="0.02" min="0.01" max="1" class="touch-ring-outer dev-input" data-ring-idx="${idx}" value="${outer.toFixed(2)}" style="width:50px;font-size:0.66rem;padding:1px 4px;" />
+                        <input type="number" step="0.02" min="0.01" max="1" class="touch-ring-outer dev-input" data-ring-idx="${idx}" value="${outer.toFixed(2)}" ${edgeOnly ? "disabled" : ""} style="width:50px;font-size:0.66rem;padding:1px 4px;" />
                       </label>
                       <label style="display:inline-flex;align-items:center;gap:3px;color:#cbd5e1;cursor:pointer;" title="Keep this ring active if finger drags past the outer boundary">
-                        <input type="checkbox" class="touch-ring-beyond" data-ring-idx="${idx}" ${includeBeyondOuter ? "checked" : ""} />
+                        <input type="checkbox" class="touch-ring-beyond" data-ring-idx="${idx}" ${includeBeyondOuter ? "checked" : ""} ${edgeOnly ? "disabled" : ""} />
                         <span>Beyond</span>
                       </label>
                       <button type="button" class="btn-touch-delete-ring" data-ring-idx="${idx}" style="font-size:0.64rem;color:#ef4444;background:transparent;border:none;cursor:pointer;padding:0 4px;" title="Delete Ring">✕</button>
@@ -1069,6 +1073,25 @@ export class TouchControlsBuilderUi {
           if ((r.innerRadius ?? 0) >= r.outerRadius) {
             r.innerRadius = Math.max(0, r.outerRadius - 0.05);
           }
+        }
+        cb.onMutated(true);
+      });
+    });
+
+    root.querySelectorAll(".touch-ring-edge-only").forEach((el) => {
+      const inp = el as HTMLInputElement;
+      inp.addEventListener("change", () => {
+        const r = getRing(Number(inp.dataset.ringIdx));
+        if (!r) return;
+        r.edgeOnly = inp.checked;
+        if (r.edgeOnly) {
+          r.innerRadius = 1.0;
+          r.outerRadius = 1.0;
+          r.includeBeyondOuter = true;
+        } else if ((r.innerRadius ?? 0) >= 0.99) {
+          r.innerRadius = 0.78;
+          r.outerRadius = 1.0;
+          r.includeBeyondOuter = true;
         }
         cb.onMutated(true);
       });

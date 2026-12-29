@@ -411,6 +411,7 @@ export class TouchControlsRuntime {
     let dx = localX - st.basePxX;
     let dy = localY - st.basePxY;
     let dist = Math.hypot(dx, dy);
+    const preFollowDist = dist;
 
     if (widget.followDrag) {
       const followThresholdPx = radiusPx * Math.max(0.25, widget.followDragThreshold ?? 1.0);
@@ -436,6 +437,7 @@ export class TouchControlsRuntime {
     st.thumbPxY = st.basePxY + dirY * clampedDist;
 
     const rawMag = Math.min(1, dist / radiusPx);
+    const preFollowMag = preFollowDist / radiusPx;
     st.rawMag = rawMag;
     st.rawVector = {
       x: dirX * rawMag,
@@ -469,11 +471,18 @@ export class TouchControlsRuntime {
     st.ringVectors.clear();
     for (const r of widget.rings || []) {
       if (!r || !r.id) continue;
-      const { inner, outer, includeBeyondOuter } = getNormalizedRingBounds(r);
-      const inRing = rawMag >= inner && (includeBeyondOuter ? true : rawMag <= outer);
+      const { inner, outer, includeBeyondOuter, edgeOnly } = getNormalizedRingBounds(r);
+      const inRing = edgeOnly
+        ? (rawMag >= 0.985 || preFollowMag >= 0.985)
+        : (rawMag >= inner && (includeBeyondOuter ? true : rawMag <= outer));
       if (inRing) {
         st.activeRingIds.add(r.id);
-        if (rawMag > 0.001) {
+        if (edgeOnly) {
+          st.ringVectors.set(
+            r.id,
+            rawMag > 0.001 ? { x: dirX, y: dirY } : { x: 0, y: 0 }
+          );
+        } else if (rawMag > 0.001) {
           const span = Math.max(0.001, outer - inner);
           const scaledMag = Math.max(0, Math.min(1, (rawMag - inner) / span));
           st.ringVectors.set(r.id, {

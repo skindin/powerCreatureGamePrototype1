@@ -55,14 +55,18 @@ export function getNormalizedRingBounds(ring: TouchDeflectionRing): {
   inner: number;
   outer: number;
   includeBeyondOuter: boolean;
+  edgeOnly: boolean;
 } {
+  if (Boolean(ring.edgeOnly)) {
+    return { inner: 1.0, outer: 1.0, includeBeyondOuter: true, edgeOnly: true };
+  }
   const rawInner = ring.innerRadius ?? ring.minDeflection ?? 0;
   const rawOuter = ring.outerRadius ?? ring.maxDeflection ?? 1;
   const inner = Math.max(0, Math.min(1, Number.isFinite(rawInner) ? rawInner : 0));
   const outer = Math.max(inner + 0.001, Math.min(1, Number.isFinite(rawOuter) ? rawOuter : 1));
   const includeBeyondOuter =
     ring.includeBeyondOuter !== undefined ? Boolean(ring.includeBeyondOuter) : outer >= 0.99;
-  return { inner, outer, includeBeyondOuter };
+  return { inner, outer, includeBeyondOuter, edgeOnly: false };
 }
 
 export function getWidgetDisplayName(widget: TouchWidgetConfig): string {
@@ -123,14 +127,15 @@ export function getCompatibleTriggerOptions(widgets: TouchWidgetConfig[]): Touch
       for (const r of w.rings || []) {
         if (!r || !r.id) continue;
         const rName = (r.name || r.signalId || r.id).trim();
-        const { inner, outer } = getNormalizedRingBounds(r);
+        const { inner, outer, edgeOnly } = getNormalizedRingBounds(r);
+        const rangeLabel = edgeOnly ? "(Edge Only)" : `(${inner.toFixed(2)}–${outer.toFixed(2)})`;
         opts.push({
           code: `Touch:${w.id}:ring:${r.id}`,
-          label: `${name} — Ring: ${rName} (${inner.toFixed(2)}–${outer.toFixed(2)})`,
+          label: `${name} — Ring: ${rName} ${rangeLabel}`,
         });
         opts.push({
           code: `Touch:${w.id}:ringOrCenterHold:${r.id}`,
-          label: `${name} — Center Hold OR Ring: ${rName} (${inner.toFixed(2)}–${outer.toFixed(2)})`,
+          label: `${name} — Center Hold OR Ring: ${rName} ${rangeLabel}`,
         });
       }
     } else if (type === "trackpad") {
@@ -349,17 +354,18 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
             id: "ring_laser_deadzone",
             name: "Aim Deadzone (No Fire)",
             innerRadius: 0.18,
-            outerRadius: 0.78,
+            outerRadius: 1.0,
             color: "#fca5a5",
             includeBeyondOuter: false,
           },
           {
             id: "ring_laser_fire",
-            name: "Fire Ring",
-            innerRadius: 0.78,
+            name: "Fire Edge",
+            innerRadius: 1.0,
             outerRadius: 1.0,
             color: "#ef4444",
             includeBeyondOuter: true,
+            edgeOnly: true,
           },
           {
             id: "ring_laser_aim",
@@ -396,17 +402,18 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
             id: "ring_gun_deadzone",
             name: "Aim Deadzone (No Fire)",
             innerRadius: 0.16,
-            outerRadius: 0.78,
+            outerRadius: 1.0,
             color: "#fdba74",
             includeBeyondOuter: false,
           },
           {
             id: "ring_gun_fire",
-            name: "Fire Ring",
-            innerRadius: 0.78,
+            name: "Fire Edge",
+            innerRadius: 1.0,
             outerRadius: 1.0,
             color: "#fb923c",
             includeBeyondOuter: true,
+            edgeOnly: true,
           },
           {
             id: "ring_gun_aim",
