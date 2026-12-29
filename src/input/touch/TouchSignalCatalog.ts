@@ -18,6 +18,7 @@ export type TouchSignalKind =
   | "dragCancel"
   | "holdOrDrag"
   | "commitRelease"
+  | "tapOrDragRelease"
   | "tapOrHoldOrDragRelease"
   | "ring"
   | "ringRelease"
@@ -125,6 +126,7 @@ export function getCompatibleTriggerOptions(widgets: TouchWidgetConfig[]): Touch
         { code: `Touch:${w.id}:dragCancel`, label: `${name} — Drag Back to Center (Cancel)` },
         { code: `Touch:${w.id}:holdOrDrag`, label: `${name} — Center Hold or Drag (Cancelable)` },
         { code: `Touch:${w.id}:commitRelease`, label: `${name} — Commit Release (Hold or Drag)` },
+        { code: `Touch:${w.id}:tapOrDragRelease`, label: `${name} — Tap or Drag Release (No Hold)` },
         { code: `Touch:${w.id}:tapOrHoldOrDragRelease`, label: `${name} — Tap / Center Hold / Drag Release` }
       );
       for (const r of w.rings || []) {
@@ -242,6 +244,7 @@ export function formatTouchSignalLabel(
     dragCancel: "Drag Cancel",
     holdOrDrag: "Hold or Drag",
     commitRelease: "Commit Release",
+    tapOrDragRelease: "Tap / Drag Release",
     tapOrHoldOrDragRelease: "Tap / Hold / Drag Release",
     ring: "Ring",
     ringRelease: "Ring Release",
@@ -689,7 +692,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
           requireCleanPress: true,
         },
         swap: {
-          code: "Touch:grab_stick:tapOrHoldOrDragRelease",
+          code: "Touch:grab_stick:tapOrDragRelease",
           requireCleanPress: true,
         },
         fireWeapon: {

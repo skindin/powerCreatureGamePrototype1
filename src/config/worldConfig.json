@@ -3721,7 +3721,7 @@
               "requireCleanPress": true
             },
             "swap": {
-              "code": "Touch:grab_stick:tapOrHoldOrDragRelease",
+              "code": "Touch:grab_stick:tapOrDragRelease",
               "requireCleanPress": true
             },
             "fireWeapon": {
@@ -7867,7 +7867,7 @@
                   "requireCleanPress": true
                 },
                 "swap": {
-                  "code": "Touch:grab_stick:tapOrHoldOrDragRelease",
+                  "code": "Touch:grab_stick:tapOrDragRelease",
                   "requireCleanPress": true
                 },
                 "fireWeapon": {
@@ -11068,7 +11068,7 @@
                 "requireCleanPress": true
               },
               "swap": {
-                "code": "Touch:grab_stick:tapOrHoldOrDragRelease",
+                "code": "Touch:grab_stick:tapOrDragRelease",
                 "requireCleanPress": true
               },
               "fireWeapon": {

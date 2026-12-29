@@ -682,6 +682,7 @@ export class TouchControlsRuntime {
                 !st.inCancelZone &&
                 (st.hasDraggedOut || st.isCenterHold);
               this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+              this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
               if (!st.emittedCenterHoldFrame) {
                 this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
               }
@@ -751,6 +752,7 @@ export class TouchControlsRuntime {
             } else if (!st.hasDraggedOut) {
               if (heldMs < tapMaxMs) {
                 this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+                this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
               }
               if (!st.emittedCenterHoldFrame) {
                 this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
@@ -765,6 +767,7 @@ export class TouchControlsRuntime {
             } else if (!st.inCancelZone) {
               this.pendingPulseCodes.add(`Touch:${st.id}:dragRelease`);
               this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
+              this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
               this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
               for (const rId of st.activeRingIds) {
                 this.pendingPulseCodes.add(`Touch:${st.id}:ringRelease:${rId}`);
@@ -796,6 +799,7 @@ export class TouchControlsRuntime {
               }
             } else if (isQuickTap && !st.positionLockEnabled) {
               this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+              this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
               if (!st.emittedCenterHoldFrame) {
                 this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
               }
@@ -847,6 +851,7 @@ export class TouchControlsRuntime {
               } else if (!st.hasDraggedOut) {
                 if (heldMs < tapMaxMs) {
                   this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+                  this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
                 }
                 if (!st.emittedCenterHoldFrame) {
                   this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
@@ -861,6 +866,7 @@ export class TouchControlsRuntime {
               } else if (!st.inCancelZone) {
                 this.pendingPulseCodes.add(`Touch:${st.id}:dragRelease`);
                 this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
+                this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
                 this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
                 for (const rId of st.activeRingIds) {
                   this.pendingPulseCodes.add(`Touch:${st.id}:ringRelease:${rId}`);
@@ -871,6 +877,7 @@ export class TouchControlsRuntime {
         } else if (!st.hasDraggedOut) {
           if (heldMs < tapMaxMs) {
             this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+            this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
             st.lastTapReleaseMs = now;
           }
           if (!st.emittedCenterHoldFrame) {
@@ -886,6 +893,7 @@ export class TouchControlsRuntime {
         } else if (!st.inCancelZone) {
           this.pendingPulseCodes.add(`Touch:${st.id}:dragRelease`);
           this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
+          this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
           this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
           for (const rId of st.activeRingIds) {
             this.pendingPulseCodes.add(`Touch:${st.id}:ringRelease:${rId}`);

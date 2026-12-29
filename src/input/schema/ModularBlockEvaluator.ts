@@ -8870,6 +8870,17 @@ export class ModularBlockEvaluator {
       const touchItemBlk = blocks.find((blk) => blk && blk.enabled && blk.type === "itemInteraction") as ItemInteractionControlBlock | undefined;
       if (touchItemBlk) {
         const reach = char.pickupModule?.getPickupReach ? char.pickupModule.getPickupReach(char.properties) : 3.2;
+        let isInTouchDropRing = false;
+        const dropCode = touchItemBlk.drop?.code;
+        if (dropCode && dropCode.startsWith("Touch:")) {
+          const dParts = dropCode.split(":");
+          if (dParts.length >= 4 && (dParts[2] === "ringRelease" || dParts[2] === "ring")) {
+            const dWid = dParts[1];
+            const dRingId = dParts.slice(3).join(":");
+            isInTouchDropRing = Boolean(execCtx.touchStates.isDown(`Touch:${dWid}:ring:${dRingId}`));
+          }
+        }
+        (char as any)._touchSuppressGrabHighlight = isInTouchDropRing;
         const isRingVecActive = (code?: string | null): boolean => {
           if (!code || !code.startsWith("Touch:")) return false;
           const parts = code.split(":");

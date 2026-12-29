@@ -1785,9 +1785,11 @@ export class PlayerManager {
         map.set("touch", packet);
       } else {
         (tChar as any)._touchCharacterRings = null;
+        (tChar as any)._touchSuppressGrabHighlight = false;
       }
     } else if (tEntry) {
       (tEntry.character as any)._touchCharacterRings = null;
+      (tEntry.character as any)._touchSuppressGrabHighlight = false;
     }
 
     // 2. Gamepads (Fully Schema-Driven via gpSchema)
@@ -3656,7 +3658,11 @@ export class PlayerManager {
         });
       }
 
-      if (!tChar.isTelekineticObjectControl && (tChar.pickupModule?.enabled || tChar.grappleModule?.enabled || tChar.telekinesisModule?.enabled)) {
+      if (
+        !tChar.isTelekineticObjectControl &&
+        !(tChar as any)._touchSuppressGrabHighlight &&
+        (tChar.pickupModule?.enabled || tChar.grappleModule?.enabled || tChar.telekinesisModule?.enabled)
+      ) {
         const candidateEntities = [...this.allCharacters.filter((c) => c !== tChar), ...objects].filter(
           (o) =>
             o !== tChar.heldObject &&
