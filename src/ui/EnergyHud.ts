@@ -1703,15 +1703,20 @@ export class EnergyHud {
       } else {
         this.applyStyleIfChanged(s0.hud.rootEl.style, "display", "block");
         const baseW = 820;
-        const isMobileMode =
-          document.documentElement.classList.contains("dev-mobile-preview") ||
-          document.documentElement.classList.contains("mobile-touch-active") ||
-          Boolean(this.gameLoop.playerManager?.isTouchPrimarySession) ||
-          window.matchMedia(
-            "(pointer: coarse) and (orientation: landscape), (max-height: 600px) and (orientation: landscape), (max-width: 1000px) and (max-height: 600px), (max-height: 520px)"
-          ).matches;
+        const isGamepadActive =
+          legendDevice === "gamepad" ||
+          (Boolean(this.gameLoop.playerManager?.isTouchPrimarySession) &&
+            this.gameLoop.playerManager?.activeTouchSessionDevice === "gamepad");
+        const isMobileTopHud =
+          !isGamepadActive &&
+          (document.documentElement.classList.contains("dev-mobile-preview") ||
+            document.documentElement.classList.contains("mobile-touch-active") ||
+            Boolean(this.gameLoop.playerManager?.isTouchPrimarySession) ||
+            window.matchMedia(
+              "(pointer: coarse) and (orientation: landscape), (max-height: 600px) and (orientation: landscape), (max-width: 1000px) and (max-height: 600px), (max-height: 520px)"
+            ).matches);
 
-        if (isMobileMode) {
+        if (isMobileTopHud) {
           const availW = Math.max(240, overlayW - 110);
           const scale = Math.min(0.86, Math.max(0.38, availW / baseW));
           s0.hud.rootEl.classList.toggle("hud-top-anchored", true);
