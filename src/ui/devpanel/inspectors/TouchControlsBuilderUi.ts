@@ -545,6 +545,18 @@ export class TouchControlsBuilderUi {
                 <option value="doubleTap" ${(!widget.tapTogglesAltMode && widget.doubleTapTogglesAltMode) ? "selected" : ""}>Double Tap</option>
               </select>
             </label>
+            ${(widget.tapTogglesAltMode || widget.doubleTapTogglesAltMode) ? `
+              <label style="display:inline-flex;align-items:center;gap:4px;" title="Spring-loaded switch available while in default button mode; pulls in the chosen direction to emit :switchOn and snaps back on release">
+                <span style="color:#94a3b8;font-weight:700;">Spring Switch:</span>
+                <select id="touch-w-spring-switch" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
+                  <option value="none" ${(!widget.buttonModeSpringSwitch || widget.buttonModeSpringSwitch === "none") ? "selected" : ""}>Off</option>
+                  <option value="down" ${widget.buttonModeSpringSwitch === "down" ? "selected" : ""}>Pull Down</option>
+                  <option value="up" ${widget.buttonModeSpringSwitch === "up" ? "selected" : ""}>Pull Up</option>
+                  <option value="left" ${widget.buttonModeSpringSwitch === "left" ? "selected" : ""}>Pull Left</option>
+                  <option value="right" ${widget.buttonModeSpringSwitch === "right" ? "selected" : ""}>Pull Right</option>
+                </select>
+              </label>
+            ` : ""}
             <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Draw a hollow ring at the center of the screen and a cursor mirroring this stick's position inside its base once you drag in a direction">
               <input id="touch-w-char-ring" type="checkbox" ${charRingEnabled ? "checked" : ""} />
               <span>Center Ring</span>
@@ -1184,6 +1196,12 @@ export class TouchControlsBuilderUi {
       const val = altModeSwapSel.value;
       selected.tapTogglesAltMode = val === "tap";
       selected.doubleTapTogglesAltMode = val === "doubleTap";
+      cb.onMutated(true);
+    });
+
+    const springSwitchSel = root.querySelector("#touch-w-spring-switch") as HTMLSelectElement | null;
+    springSwitchSel?.addEventListener("change", () => {
+      selected.buttonModeSpringSwitch = springSwitchSel.value as "none" | "down" | "up" | "left" | "right";
       cb.onMutated(false);
     });
 

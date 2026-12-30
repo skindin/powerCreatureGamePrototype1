@@ -28708,7 +28708,8 @@
                 ],
                 "tapTogglesPositionLock": true,
                 "positionLockGroup": "aim",
-                "tapTogglesAltMode": true
+                "tapTogglesAltMode": true,
+                "buttonModeSpringSwitch": "down"
               },
               {
                 "id": "gun_stick",
@@ -32017,7 +32018,8 @@
               ],
               "tapTogglesPositionLock": true,
               "positionLockGroup": "aim",
-              "tapTogglesAltMode": true
+              "tapTogglesAltMode": true,
+              "buttonModeSpringSwitch": "down"
             },
             {
               "id": "gun_stick",

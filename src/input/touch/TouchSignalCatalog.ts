@@ -131,6 +131,7 @@ export function getCompatibleTriggerOptions(widgets: TouchWidgetConfig[]): Touch
         { code: `Touch:${w.id}:tap`, label: `${name} — Tap Handle (No Drag)` },
         { code: `Touch:${w.id}:doubleTap`, label: `${name} — Double Tap` },
         { code: `Touch:${w.id}:hold`, label: `${name} — Hold (Button Mode)` },
+        { code: `Touch:${w.id}:switchOn`, label: `${name} — Spring Switch Pulled` },
         { code: `Touch:${w.id}:doubleTapHold`, label: `${name} — Double-Tap & Hold` },
         { code: `Touch:${w.id}:centerHold`, label: `${name} — Center Hold (No Drag)` },
         { code: `Touch:${w.id}:centerHoldRelease`, label: `${name} — Center Hold Release` },
@@ -935,6 +936,7 @@ export function createDefaultBulkerTouchConfig(): TouchConfig {
     positionLockTrigger: "tap",
     positionLockGroup: "aim",
     tapTogglesAltMode: true,
+    buttonModeSpringSwitch: "down",
     showCharacterRing: true,
     rings: [
       {

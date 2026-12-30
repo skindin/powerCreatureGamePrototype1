@@ -5326,7 +5326,7 @@ export class ModularBlockEvaluator {
             const isTouchAutoFillDropHeld = Boolean(
               execCtx.touchStates &&
               touchBarfWid &&
-              execCtx.touchStates.isDown(`Touch:${touchBarfWid}:doubleTapHold`)
+              execCtx.touchStates.isDown(`Touch:${touchBarfWid}:switchOn`)
             );
             const depSlot = b.depositTrigger?.code
               ? b.depositTrigger

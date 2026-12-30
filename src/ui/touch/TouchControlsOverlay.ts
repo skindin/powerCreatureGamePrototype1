@@ -24,6 +24,8 @@ interface WidgetDomNodes {
   lockBadge?: HTMLElement;
   detentNeg?: HTMLElement;
   detentPos?: HTMLElement;
+  springTrack?: HTMLElement;
+  springDetent?: HTMLElement;
   lastRingSignature?: string;
 }
 
@@ -370,14 +372,45 @@ export class TouchControlsOverlay {
       handle.appendChild(lockBadge);
 
       // Put base and handle inside overlay (absolute inside overlayEl rather than fixed)
+      const springTrack = document.createElement("div");
+      springTrack.style.cssText = [
+        "position: absolute",
+        "border-radius: 999px",
+        "pointer-events: none",
+        "box-sizing: border-box",
+        "transform: translate(-50%, -50%)",
+        "border: 1.5px solid rgba(255,255,255,0.32)",
+        "background: transparent",
+        "display: none",
+        "z-index: 11",
+        "transition: border-color 0.08s linear, box-shadow 0.08s linear",
+      ].join(";");
+      const springDetent = document.createElement("div");
+      springDetent.style.cssText = [
+        "position: absolute",
+        "width: 8px",
+        "height: 8px",
+        "border-radius: 999px",
+        "transform: translate(-50%, -50%)",
+        "border: 1.5px solid rgba(255,255,255,0.4)",
+        "background: transparent",
+        "pointer-events: none",
+        "box-sizing: border-box",
+        "transition: border-color 0.08s linear, background-color 0.08s linear, box-shadow 0.08s linear",
+      ].join(";");
+      springTrack.appendChild(springDetent);
+
       base.style.position = "absolute";
       base.style.zIndex = "11";
       handle.style.position = "absolute";
       handle.style.zIndex = "12";
       this.overlayEl.appendChild(base);
+      this.overlayEl.appendChild(springTrack);
       this.overlayEl.appendChild(handle);
 
       nodes.base = base;
+      nodes.springTrack = springTrack;
+      nodes.springDetent = springDetent;
       nodes.ringsLayer = ringsLayer;
       nodes.ringEls = new Map();
       nodes.deadzoneEl = deadzoneEl;
@@ -637,9 +670,13 @@ export class TouchControlsOverlay {
       if (kind === "joystick") {
         const isAltModeWidget = Boolean(widget.tapTogglesAltMode || widget.doubleTapTogglesAltMode);
         const isAltModeActive = Boolean(st?.altModeActive);
-        const isDoubleTapFillDrop = Boolean(widget.tapTogglesAltMode && isTouching && st?.isDoubleTapHold);
-        const isAltButtonMode = (isAltModeWidget && !isAltModeActive) || isDoubleTapFillDrop;
-        const isAltJoystickMode = isAltModeWidget && isAltModeActive && !isDoubleTapFillDrop;
+        const isAltButtonMode = isAltModeWidget && !isAltModeActive;
+        const isAltJoystickMode = isAltModeWidget && isAltModeActive;
+        const springDir = widget.buttonModeSpringSwitch || "none";
+        const isSpringSwitchDrag = Boolean(
+          isAltButtonMode && springDir !== "none" && isTouching && st?.switchDragActive
+        );
+        const isSpringSwitchOn = Boolean(isSpringSwitchDrag && st?.switchOn);
         const handleOnlyUntilActive = widget.appearance === "handleOnlyUntilActive";
         const isActiveStanceZoneOwner = Boolean(
           widget.activationZoneStance &&
@@ -660,18 +697,62 @@ export class TouchControlsOverlay {
         const showBase = !isAltButtonMode && (!effectiveHandleOnly || hasStartedDragging);
         const basePxX = isTouching && st ? st.basePxX : homePxX;
         const basePxY = isTouching && st ? st.basePxY : homePxY;
-        const thumbPxX =
-          isAltButtonMode
+
+        const springHandleRadiusPx = Math.max(15, radiusPx * (widget.handleScale ?? 0.42));
+        const springThrowPx = Math.max(48, springHandleRadiusPx * 2.2);
+        const springHorizontal = springDir === "left" || springDir === "right";
+        const springDirSign = springDir === "down" || springDir === "right" ? 1 : -1;
+        const springOffsetPx = isSpringSwitchDrag && st ? st.switchVisualOffset * springThrowPx : 0;
+
+        const thumbPxX = isSpringSwitchDrag
+          ? homePxX + (springHorizontal ? springOffsetPx : 0)
+          : isAltButtonMode
             ? homePxX
             : isTouching && st
               ? (showBase ? st.thumbPxX : (hasBroadZone ? st.basePxX : homePxX))
               : homePxX;
-        const thumbPxY =
-          isAltButtonMode
+        const thumbPxY = isSpringSwitchDrag
+          ? homePxY + (springHorizontal ? 0 : springOffsetPx)
+          : isAltButtonMode
             ? homePxY
             : isTouching && st
               ? (showBase ? st.thumbPxY : (hasBroadZone ? st.basePxY : homePxY))
               : homePxY;
+
+        if (nodes.springTrack) {
+          if (isSpringSwitchDrag) {
+            const trackLenPx = handleDiameter + springThrowPx + 10;
+            const trackCx = homePxX + (springHorizontal ? springDirSign * springThrowPx * 0.5 : 0);
+            const trackCy = homePxY + (springHorizontal ? 0 : springDirSign * springThrowPx * 0.5);
+            nodes.springTrack.style.display = "block";
+            nodes.springTrack.style.left = `${trackCx}px`;
+            nodes.springTrack.style.top = `${trackCy}px`;
+            nodes.springTrack.style.width = `${springHorizontal ? trackLenPx : handleDiameter + 10}px`;
+            nodes.springTrack.style.height = `${springHorizontal ? handleDiameter + 10 : trackLenPx}px`;
+            nodes.springTrack.style.borderColor = isSpringSwitchOn ? "#22c55e" : `${color}99`;
+            nodes.springTrack.style.boxShadow = isSpringSwitchOn ? "0 0 10px rgba(34, 197, 94, 0.55)" : "none";
+            if (nodes.springDetent) {
+              if (springDir === "down") {
+                nodes.springDetent.style.left = "50%";
+                nodes.springDetent.style.top = "calc(100% - 14px)";
+              } else if (springDir === "up") {
+                nodes.springDetent.style.left = "50%";
+                nodes.springDetent.style.top = "14px";
+              } else if (springDir === "right") {
+                nodes.springDetent.style.left = "calc(100% - 14px)";
+                nodes.springDetent.style.top = "50%";
+              } else {
+                nodes.springDetent.style.left = "14px";
+                nodes.springDetent.style.top = "50%";
+              }
+              nodes.springDetent.style.borderColor = isSpringSwitchOn ? "#ffffff" : "#22c55e99";
+              nodes.springDetent.style.background = isSpringSwitchOn ? "#22c55e" : "transparent";
+              nodes.springDetent.style.boxShadow = isSpringSwitchOn ? "0 0 8px #22c55e" : "none";
+            }
+          } else {
+            nodes.springTrack.style.display = "none";
+          }
+        }
 
         // Hit target stays at home center with generous touch area
         const hitDiameter = effectiveHandleOnly ? Math.max(handleDiameter + 18, 56) : radiusPx * 2;
@@ -785,7 +866,7 @@ export class TouchControlsOverlay {
           );
           const idleAccentColor = isTouchSprintOn
             ? "#f59e0b"
-            : isDoubleTapFillDrop
+            : isSpringSwitchOn
               ? "#22c55e"
               : isRollForwardMode
                 ? "#22d3ee"
@@ -799,7 +880,7 @@ export class TouchControlsOverlay {
           nodes.handle.style.width = `${handleDiameter}px`;
           nodes.handle.style.height = `${handleDiameter}px`;
           nodes.handle.style.border = `2px solid ${
-            st?.inCancelZone ? "#ef4444" : isDoubleTapFillDrop ? "#22c55e" : isRollForwardMode ? "#22d3ee" : isAltJoystickMode ? "#bef264" : isTouching ? "#ffffff" : idleAccentColor
+            st?.inCancelZone ? "#ef4444" : isSpringSwitchOn ? "#22c55e" : isRollForwardMode ? "#22d3ee" : isAltJoystickMode ? "#bef264" : isTouching ? "#ffffff" : idleAccentColor
           }`;
           nodes.handle.style.background = st?.inCancelZone
             ? "rgba(239, 68, 68, 0.55)"
@@ -810,7 +891,7 @@ export class TouchControlsOverlay {
                 : isAltJoystickMode
                   ? "rgba(132, 204, 22, 0.28)"
                   : "rgba(15, 23, 42, 0.62)";
-          nodes.handle.style.boxShadow = isDoubleTapFillDrop
+          nodes.handle.style.boxShadow = isSpringSwitchOn
             ? "0 0 12px #22c55e, 0 4px 14px rgba(0,0,0,0.45)"
             : isRollForwardMode
               ? "0 0 12px #22d3ee, 0 4px 14px rgba(0,0,0,0.45)"
@@ -845,7 +926,7 @@ export class TouchControlsOverlay {
             }
           }
           if (nodes.lockBadge) {
-            const showDropBadge = isDoubleTapFillDrop;
+            const showDropBadge = isSpringSwitchOn;
             const showAltBadge = !showDropBadge && isAltJoystickMode && !isLockEnabled;
             nodes.lockBadge.style.display = (isLockEnabled || showAltBadge || showDropBadge) ? "flex" : "none";
             if (isLockEnabled || showAltBadge || showDropBadge) {
@@ -860,7 +941,9 @@ export class TouchControlsOverlay {
                   : isLockActive
                     ? idleAccentColor
                     : "rgba(255, 255, 255, 0.7)";
-              nodes.lockBadge.textContent = showDropBadge ? "⬇️" : showAltBadge ? "🎯" : "🔒";
+              const springArrow =
+                springDir === "up" ? "⬆️" : springDir === "left" ? "⬅️" : springDir === "right" ? "➡️" : "⬇️";
+              nodes.lockBadge.textContent = showDropBadge ? springArrow : showAltBadge ? "🎯" : "🔒";
             }
           }
         }
@@ -1109,6 +1192,7 @@ export class TouchControlsOverlay {
       if (!seenIds.has(id)) {
         nodes.root.remove();
         nodes.base?.remove();
+        nodes.springTrack?.remove();
         nodes.handle?.remove();
         this.nodes.delete(id);
       }
