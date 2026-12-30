@@ -4913,6 +4913,7 @@ export class ModularBlockEvaluator {
             slotConflictsWithActiveVomit(slot)
           ) {
             (char as any)._slamStartedInAir = false;
+            (char as any)._slamSuppressMeleeUntilReleaseCode = null;
             break;
           }
           const isAirborneNow = SlamCapability.isAirborne(char);
@@ -4923,6 +4924,10 @@ export class ModularBlockEvaluator {
           const prevSlamDown = Boolean((char as any)._prevSlamSlotDown);
           (char as any)._prevSlamSlotDown = heldNow;
           const pressedFresh = heldNow && !prevSlamDown;
+
+          if (!heldNow) {
+            (char as any)._slamSuppressMeleeUntilReleaseCode = null;
+          }
 
           if (pressedFresh && isAirborneNow) {
             (char as any)._slamStartedInAir = true;
@@ -4936,8 +4941,10 @@ export class ModularBlockEvaluator {
                 slamClaimedCode = slot.code ?? null;
                 claimSlot(slot, b.id, "slam.hold", false);
               } else {
-                // Already landed and completed slam; clear latch until next airborne press
+                // Already landed and completed slam; suppress melee until the shared button is released
                 (char as any)._slamStartedInAir = false;
+                (char as any)._slamSuppressMeleeUntilReleaseCode = slot.code ?? null;
+                claimSlot(slot, b.id, "slam.hold", false);
               }
             } else {
               // Released before touchdown! If still airborne, hand off to Melee to punch in mid-air.
@@ -4952,11 +4959,16 @@ export class ModularBlockEvaluator {
 
         case "melee": {
           const b = block as MeleeControlBlock;
+          const suppressedBySlam = Boolean(
+            (char as any)._slamSuppressMeleeUntilReleaseCode &&
+            (!b.punch?.code || b.punch.code === (char as any)._slamSuppressMeleeUntilReleaseCode)
+          );
           if (
             !char.meleeModule ||
             !char.meleeModule.enabled ||
             slotConflictsWithActiveLaser(b.punch) ||
             slotConflictsWithActiveVomit(b.punch) ||
+            suppressedBySlam ||
             (isSlamHeld && (!slamClaimedCode || !b.punch?.code || b.punch.code === slamClaimedCode))
           ) {
             break;
