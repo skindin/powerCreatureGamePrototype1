@@ -4940,14 +4940,26 @@ export class ModularBlockEvaluator {
             claimSlot(slot, b.id, "slam.hold", false);
           }
 
-          if (pressedFresh && isAirborneNow) {
+          const canAffordSlam = char.slamModule.canAffordEnergy(char);
+          const canArmSlam =
+            canAffordSlam &&
+            (char.isSlamArmed || char.slamModule.canSlamNow(now, char.properties));
+
+          if (pressedFresh && isAirborneNow && canArmSlam) {
             (char as any)._slamStartedInAir = true;
             isSlamHeld = true;
             slamClaimedCode = slot.code ?? null;
             claimSlot(slot, b.id, "slam.hold", false);
           } else if (wasStartedInAir) {
             if (heldNow) {
-              if (isAirborneNow || char.isSlamArmed) {
+              if (!canAffordSlam) {
+                (char as any)._slamStartedInAir = false;
+                char.isSlamArmed = false;
+                char.slamPeakDownwardSpeed = 0;
+                if (isAirborneNow) {
+                  slamReleasedInAirPunchCode = slot.code ?? null;
+                }
+              } else if (isAirborneNow || char.isSlamArmed) {
                 isSlamHeld = true;
                 slamClaimedCode = slot.code ?? null;
                 claimSlot(slot, b.id, "slam.hold", false);
@@ -4958,8 +4970,10 @@ export class ModularBlockEvaluator {
                 claimSlot(slot, b.id, "slam.hold", false);
               }
             } else {
-              // Released before touchdown! If still airborne, hand off to Melee to punch in mid-air.
+              // Released before touchdown! Clear armed flag so Melee can punch in mid-air immediately.
               (char as any)._slamStartedInAir = false;
+              char.isSlamArmed = false;
+              char.slamPeakDownwardSpeed = 0;
               if (isAirborneNow) {
                 slamReleasedInAirPunchCode = slot.code ?? null;
               }
@@ -5120,6 +5134,12 @@ export class ModularBlockEvaluator {
               }
             };
 
+            const isTouchAutoFillDropHeld = Boolean(
+              execCtx.touchStates &&
+              touchBarfWid &&
+              execCtx.touchStates.isDown(`Touch:${touchBarfWid}:switchOn`)
+            );
+
             if (isAutoBarfHeld && autoBarfSlot) {
               isAutoBarfActive = true;
               isAutoBarfPreview = true;
@@ -5270,6 +5290,8 @@ export class ModularBlockEvaluator {
                 !isLaserFiring &&
                 !isVomitAiming &&
                 !isVomitDepositing &&
+                !isTouchAutoFillDropHeld &&
+                !(b.autoDropAtFullSizeOnDropHold && isItemDropSlotHeldPre) &&
                 !char.telekineticTarget &&
                 !char.grappledTarget &&
                 VomitCapability.canDepositIntoMouth(char) &&
@@ -5323,11 +5345,6 @@ export class ModularBlockEvaluator {
               }
             }
 
-            const isTouchAutoFillDropHeld = Boolean(
-              execCtx.touchStates &&
-              touchBarfWid &&
-              execCtx.touchStates.isDown(`Touch:${touchBarfWid}:switchOn`)
-            );
             const depSlot = b.depositTrigger?.code
               ? b.depositTrigger
               : (b.aimTrigger?.code ? b.aimTrigger : b.chargeTrigger);

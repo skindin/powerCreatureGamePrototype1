@@ -1771,6 +1771,7 @@ export class TouchControlsRuntime {
     const pulsesSnapshot = this.currentFramePulses;
     const analogSnapshot = this.analogValues;
     const statesMap = this.states;
+    const widgetsMap = this.lastWidgetsById;
 
     return {
       isDown: (code: string) => activeSnapshot.has(code),
@@ -1818,7 +1819,15 @@ export class TouchControlsRuntime {
       },
       isWidgetInCancelZone: (widgetId: string) => Boolean(statesMap.get(widgetId)?.inCancelZone),
       isWidgetDragging: (widgetId: string) => Boolean(statesMap.get(widgetId)?.isDragging),
-      hasWidgetDraggedOut: (widgetId: string) => Boolean(statesMap.get(widgetId)?.hasDraggedOut),
+      hasWidgetDraggedOut: (widgetId: string) => {
+        const st = statesMap.get(widgetId);
+        if (!st) return false;
+        const w = widgetsMap.get(widgetId);
+        if (w && (w.tapTogglesAltMode || w.doubleTapTogglesAltMode) && !st.altModeActive) {
+          return false;
+        }
+        return Boolean(st.hasDraggedOut);
+      },
       isWidgetCenterHold: (widgetId: string) =>
         Boolean(statesMap.get(widgetId)?.isCenterHold && !statesMap.get(widgetId)?.hasDraggedOut),
       isWidgetTouching: (widgetId: string) =>

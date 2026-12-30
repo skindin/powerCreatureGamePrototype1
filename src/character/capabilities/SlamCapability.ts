@@ -129,11 +129,13 @@ export class SlamCapability {
       const result = sm.executeSlam(char, impactSpeed, candidates, arena);
       char.isSlamArmed = false;
       char.slamPeakDownwardSpeed = 0;
-      char.isMeleeRequested = false;
       (char as any)._slamStartedInAir = false;
-      (char as any)._slamJustExecutedSuppressMelee = true;
-      if (result && char.onSlamExecuted) {
-        char.onSlamExecuted(result);
+      if (result) {
+        char.isMeleeRequested = false;
+        (char as any)._slamJustExecutedSuppressMelee = true;
+        if (char.onSlamExecuted) {
+          char.onSlamExecuted(result);
+        }
       }
     }
   }
