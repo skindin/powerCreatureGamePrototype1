@@ -3226,8 +3226,7 @@ export class Renderer {
             : centerX;
       const baseAccent = ind.inCancelZone ? "#ef4444" : (ind.color || "#38bdf8");
       const activeEdgeRing = ind.rings.find((r) => r.edgeOnly && r.active);
-      const activeOuterRing = ind.rings.find((r) => !r.edgeOnly && r.outer >= 0.99 && r.active);
-      const edgeAccent = ind.inCancelZone ? "#ef4444" : (activeEdgeRing?.color || activeOuterRing?.color || baseAccent);
+      const edgeAccent = ind.inCancelZone ? "#ef4444" : (activeEdgeRing?.color || baseAccent);
 
       // Collect deduplicated interior ring boundaries (no interior fills)
       const boundaries: Array<{ frac: number; color: string; isCancel: boolean; isActive: boolean }> = [];
@@ -3295,7 +3294,7 @@ export class Renderer {
       }
 
       // Dark outer contrast halo for readability over bright & dark tiles
-      const highlightOuter = ind.isEdgeActive || Boolean(activeOuterRing);
+      const highlightOuter = ind.isEdgeActive;
       ctx.beginPath();
       ctx.arc(cx, cy, R, 0, Math.PI * 2);
       ctx.strokeStyle = "rgba(15, 23, 42, 0.25)";

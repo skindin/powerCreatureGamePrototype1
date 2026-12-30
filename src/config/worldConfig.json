@@ -18837,19 +18837,20 @@
                     "id": "ring_roll_base",
                     "name": "Base Acceleration",
                     "innerRadius": 0.3,
-                    "outerRadius": 0.86,
+                    "outerRadius": 1,
                     "color": "#38bdf8",
                     "icon": "🌀",
-                    "includeBeyondOuter": false
+                    "includeBeyondOuter": true
                   },
                   {
                     "id": "ring_roll_max",
-                    "name": "Max Acceleration",
-                    "innerRadius": 0.86,
+                    "name": "Max Acceleration Edge",
+                    "innerRadius": 1,
                     "outerRadius": 1,
                     "color": "#f59e0b",
                     "icon": "⚡",
-                    "includeBeyondOuter": true
+                    "includeBeyondOuter": true,
+                    "edgeOnly": true
                   }
                 ],
                 "showCharacterRing": true
@@ -21883,19 +21884,20 @@
                   "id": "ring_roll_base",
                   "name": "Base Acceleration",
                   "innerRadius": 0.3,
-                  "outerRadius": 0.86,
+                  "outerRadius": 1,
                   "color": "#38bdf8",
                   "icon": "🌀",
-                  "includeBeyondOuter": false
+                  "includeBeyondOuter": true
                 },
                 {
                   "id": "ring_roll_max",
-                  "name": "Max Acceleration",
-                  "innerRadius": 0.86,
+                  "name": "Max Acceleration Edge",
+                  "innerRadius": 1,
                   "outerRadius": 1,
                   "color": "#f59e0b",
                   "icon": "⚡",
-                  "includeBeyondOuter": true
+                  "includeBeyondOuter": true,
+                  "edgeOnly": true
                 }
               ],
               "showCharacterRing": true
