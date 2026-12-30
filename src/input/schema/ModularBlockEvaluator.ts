@@ -4914,6 +4914,7 @@ export class ModularBlockEvaluator {
           ) {
             (char as any)._slamStartedInAir = false;
             (char as any)._slamSuppressMeleeUntilReleaseCode = null;
+            (char as any)._slamJustExecutedSuppressMelee = false;
             break;
           }
           const isAirborneNow = SlamCapability.isAirborne(char);
@@ -4925,8 +4926,18 @@ export class ModularBlockEvaluator {
           (char as any)._prevSlamSlotDown = heldNow;
           const pressedFresh = heldNow && !prevSlamDown;
 
+          if ((char as any)._slamJustExecutedSuppressMelee) {
+            (char as any)._slamJustExecutedSuppressMelee = false;
+            if (heldNow) {
+              (char as any)._slamSuppressMeleeUntilReleaseCode = slot.code ?? null;
+              claimSlot(slot, b.id, "slam.hold", false);
+            }
+          }
+
           if (!heldNow) {
             (char as any)._slamSuppressMeleeUntilReleaseCode = null;
+          } else if ((char as any)._slamSuppressMeleeUntilReleaseCode) {
+            claimSlot(slot, b.id, "slam.hold", false);
           }
 
           if (pressedFresh && isAirborneNow) {
@@ -4960,8 +4971,10 @@ export class ModularBlockEvaluator {
         case "melee": {
           const b = block as MeleeControlBlock;
           const suppressedBySlam = Boolean(
-            (char as any)._slamSuppressMeleeUntilReleaseCode &&
-            (!b.punch?.code || b.punch.code === (char as any)._slamSuppressMeleeUntilReleaseCode)
+            char.isSlamArmed ||
+            (char as any)._slamJustExecutedSuppressMelee ||
+            ((char as any)._slamSuppressMeleeUntilReleaseCode &&
+              (!b.punch?.code || b.punch.code === (char as any)._slamSuppressMeleeUntilReleaseCode))
           );
           if (
             !char.meleeModule ||

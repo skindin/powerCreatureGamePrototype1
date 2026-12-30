@@ -1378,7 +1378,7 @@ export class Character extends GameObject {
 
     // Combat abilities (Laser, Melee & Telepunch)
     LaserCapability.actuate(this, dt, arena);
-    if (!this.isSlamArmed) {
+    if (!this.isSlamArmed && !this.isSlamHeld && !(this as any)._slamJustExecutedSuppressMelee) {
       MeleeCapability.actuate(this, arena);
     }
     TelepunchCapability.actuate(this, dt, entities ?? arena.entities, arena, this.telepunchBulletManager ?? null, performance.now());
