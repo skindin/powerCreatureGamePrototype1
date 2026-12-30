@@ -3565,19 +3565,6 @@
             "holdMinMs": 220
           },
           {
-            "id": "jump_left_btn",
-            "name": "Jump (Left)",
-            "type": "button",
-            "x": 0.16857142857142857,
-            "y": 0.3839130434782609,
-            "scale": 0.08,
-            "color": "#38bdf8",
-            "icon": "🦘",
-            "visibilityCondition": "always",
-            "tapMaxMs": 220,
-            "holdMinMs": 220
-          },
-          {
             "id": "jump_btn",
             "name": "Jump",
             "type": "button",
@@ -3646,7 +3633,7 @@
               "mode": "toggle",
               "requireCleanPress": true
             },
-            "doubleTapDirectionToSprint": true
+            "doubleTapDirectionToSprint": false
           },
           {
             "type": "jump",
@@ -3655,17 +3642,6 @@
             "enabled": true,
             "jump": {
               "code": "Touch:jump_btn:press",
-              "requireCleanPress": false
-            },
-            "requireCleanPress": false
-          },
-          {
-            "type": "jump",
-            "id": "block-touch-jump-left",
-            "name": "Jump (Left)",
-            "enabled": true,
-            "jump": {
-              "code": "Touch:jump_left_btn:press",
               "requireCleanPress": false
             },
             "requireCleanPress": false
@@ -7725,19 +7701,6 @@
                 "holdMinMs": 220
               },
               {
-                "id": "jump_left_btn",
-                "name": "Jump (Left)",
-                "type": "button",
-                "x": 0.16857142857142857,
-                "y": 0.3839130434782609,
-                "scale": 0.08,
-                "color": "#38bdf8",
-                "icon": "🦘",
-                "visibilityCondition": "always",
-                "tapMaxMs": 220,
-                "holdMinMs": 220
-              },
-              {
                 "id": "jump_btn",
                 "name": "Jump",
                 "type": "button",
@@ -7806,7 +7769,7 @@
                   "mode": "toggle",
                   "requireCleanPress": true
                 },
-                "doubleTapDirectionToSprint": true
+                "doubleTapDirectionToSprint": false
               },
               {
                 "type": "jump",
@@ -7815,17 +7778,6 @@
                 "enabled": true,
                 "jump": {
                   "code": "Touch:jump_btn:press",
-                  "requireCleanPress": false
-                },
-                "requireCleanPress": false
-              },
-              {
-                "type": "jump",
-                "id": "block-touch-jump-left",
-                "name": "Jump (Left)",
-                "enabled": true,
-                "jump": {
-                  "code": "Touch:jump_left_btn:press",
                   "requireCleanPress": false
                 },
                 "requireCleanPress": false
@@ -10940,19 +10892,6 @@
               "holdMinMs": 220
             },
             {
-              "id": "jump_left_btn",
-              "name": "Jump (Left)",
-              "type": "button",
-              "x": 0.16857142857142857,
-              "y": 0.3839130434782609,
-              "scale": 0.08,
-              "color": "#38bdf8",
-              "icon": "🦘",
-              "visibilityCondition": "always",
-              "tapMaxMs": 220,
-              "holdMinMs": 220
-            },
-            {
               "id": "jump_btn",
               "name": "Jump",
               "type": "button",
@@ -11021,7 +10960,7 @@
                 "mode": "toggle",
                 "requireCleanPress": true
               },
-              "doubleTapDirectionToSprint": true
+              "doubleTapDirectionToSprint": false
             },
             {
               "type": "jump",
@@ -11030,17 +10969,6 @@
               "enabled": true,
               "jump": {
                 "code": "Touch:jump_btn:press",
-                "requireCleanPress": false
-              },
-              "requireCleanPress": false
-            },
-            {
-              "type": "jump",
-              "id": "block-touch-jump-left",
-              "name": "Jump (Left)",
-              "enabled": true,
-              "jump": {
-                "code": "Touch:jump_left_btn:press",
                 "requireCleanPress": false
               },
               "requireCleanPress": false

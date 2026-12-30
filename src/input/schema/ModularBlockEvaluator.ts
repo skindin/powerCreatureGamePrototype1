@@ -3518,10 +3518,15 @@ export class ModularBlockEvaluator {
       const touchDoubleTapActive = Boolean(
         rawTouchDoubleTapHold && !(char as any)._touchDoubleTapSprintSuppressed
       );
+      const isAnyTouchDoubleTapHold = Boolean(
+        execCtx.touchStates &&
+        touchMoveWid &&
+        execCtx.touchStates.isDown(`Touch:${touchMoveWid}:doubleTapHold`)
+      );
       const touchCenterHoldSprintToggle = Boolean(
         execCtx.touchStates &&
         touchMoveWid &&
-        !rawTouchDoubleTapHold &&
+        !isAnyTouchDoubleTapHold &&
         execCtx.touchStates.justPressed(`Touch:${touchMoveWid}:centerHold`)
       );
       const isMovingNow = (doubleTapConfig?.moveMag ?? Math.hypot(moveX, moveY)) >= 0.05;
@@ -4650,6 +4655,43 @@ export class ModularBlockEvaluator {
             const laserAimCode = laserBlock?.aimTrigger?.code;
             const laserFireCode = laserBlock?.fireTrigger?.code;
             if (slot?.code && (slot.code === laserAimCode || slot.code === laserFireCode)) {
+              break;
+            }
+          }
+          if (execCtx.touchStates) {
+            const walkBlkForJump = blocks.find(
+              (blk) => blk && blk.enabled && (blk.type === "walkSprint" || (blk.type as string) === "locomotion")
+            ) as { touchMoveVectorCode?: string | null } | undefined;
+            const moveCode = walkBlkForJump?.touchMoveVectorCode;
+            const touchMoveWidForJump =
+              (moveCode && moveCode.startsWith("Touch:") ? moveCode.split(":")[1] : null) || "move_stick";
+            const rawTouchDoubleTapJump = Boolean(
+              touchMoveWidForJump &&
+              execCtx.touchStates.isDown(`Touch:${touchMoveWidForJump}:doubleTapHold`)
+            );
+            if (!rawTouchDoubleTapJump) {
+              (char as any)._touchDoubleTapJumpSuppressed = false;
+            }
+            const jumpBtnDown = Boolean(slot?.code && execCtx.touchStates.isDown(slot.code));
+            const jumpBtnJustPressed = Boolean(slot?.code && execCtx.touchStates.justPressed(slot.code));
+            if (!jumpBtnDown) {
+              (char as any)._touchJumpCancelBtnHeld = false;
+            }
+            if (rawTouchDoubleTapJump && !(char as any)._touchDoubleTapJumpSuppressed) {
+              if (jumpBtnJustPressed) {
+                (char as any)._touchDoubleTapJumpSuppressed = true;
+                (char as any)._touchJumpCancelBtnHeld = true;
+                if (slot) {
+                  claimSlot(slot, b.id, "jump", true);
+                }
+              } else {
+                isJumpHeld = true;
+              }
+            }
+            (char as any)._touchDoubleTapJumpActive = Boolean(
+              rawTouchDoubleTapJump && !(char as any)._touchDoubleTapJumpSuppressed
+            );
+            if ((char as any)._touchJumpCancelBtnHeld) {
               break;
             }
           }
