@@ -259,6 +259,9 @@ export class TouchControlsRuntime {
 
   private getPositionLockTrigger(widget?: TouchWidgetConfig | null): TouchPositionLockTrigger {
     if (!widget) return "none";
+    if (widget.doubleTapTogglesAltMode && !this.states.get(widget.id)?.altModeActive) {
+      return "none";
+    }
     if (widget.positionLockTrigger) return widget.positionLockTrigger;
     if (widget.tapTogglesPositionLock) return "tap";
     if (widget.id === "throw_stick") return "tap";
@@ -271,7 +274,13 @@ export class TouchControlsRuntime {
       return widget.positionLockGroup.trim().toLowerCase();
     }
     const lt = this.getPositionLockTrigger(widget);
-    if (lt !== "none" && (widget.id === "laser_stick" || widget.id === "gun_stick" || widget.id === "throw_stick")) {
+    if (
+      lt !== "none" &&
+      (widget.id === "laser_stick" ||
+        widget.id === "barf_stick" ||
+        widget.id === "gun_stick" ||
+        widget.id === "throw_stick")
+    ) {
       return "aim";
     }
     return "";
@@ -763,30 +772,45 @@ export class TouchControlsRuntime {
                 wasLockedActive &&
                 !st.inCancelZone &&
                 (st.hasDraggedOut || st.isCenterHold);
-              this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
-              this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
-              if (!st.emittedCenterHoldFrame) {
-                this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
-              }
-              if (st.transferredLockOnTouchStart) {
-                // Keep the newly transferred lock active on the same quick tap
-                st.positionLockEnabled = true;
-                st.lockHoldProgress = 1;
-                st.transferredLockOnTouchStart = false;
-              } else {
-                st.positionLockEnabled = !wasLockEnabled;
-                st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
+              if (st.isDoubleTapHold && widget?.doubleTapTogglesAltMode) {
                 const lockGroup = this.getEffectiveLockGroup(widget);
-                if (st.positionLockEnabled && lockGroup) {
-                  this.unlockOtherWidgetsInGroup(st.id, lockGroup);
-                } else if (!st.positionLockEnabled) {
-                  if (lockGroup) this.armedLockGroups.delete(lockGroup);
-                  this.armedLockGroups.delete("*");
-                  if (shouldCommitThrowOnUnlock) {
-                    this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
-                    this.pendingPulseCodes.add(
-                      st.hasDraggedOut ? `Touch:${st.id}:dragRelease` : `Touch:${st.id}:centerHoldRelease`
-                    );
+                if (lockGroup) this.armedLockGroups.delete(lockGroup);
+                this.armedLockGroups.delete("*");
+                this.pendingPulseCodes.add(`Touch:${st.id}:doubleTap`);
+                st.lastTapReleaseMs = -1e9;
+                st.altModeActive = !st.altModeActive;
+                st.positionLockEnabled = false;
+                st.lockedActive = false;
+                st.lockHoldProgress = 0;
+                st.transferredLockOnTouchStart = false;
+                this.clearWidgetLock(st.id);
+              } else {
+                st.lastTapReleaseMs = now;
+                this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+                this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
+                if (!st.emittedCenterHoldFrame) {
+                  this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
+                }
+                if (st.transferredLockOnTouchStart) {
+                  // Keep the newly transferred lock active on the same quick tap
+                  st.positionLockEnabled = true;
+                  st.lockHoldProgress = 1;
+                  st.transferredLockOnTouchStart = false;
+                } else {
+                  st.positionLockEnabled = !wasLockEnabled;
+                  st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
+                  const lockGroup = this.getEffectiveLockGroup(widget);
+                  if (st.positionLockEnabled && lockGroup) {
+                    this.unlockOtherWidgetsInGroup(st.id, lockGroup);
+                  } else if (!st.positionLockEnabled) {
+                    if (lockGroup) this.armedLockGroups.delete(lockGroup);
+                    this.armedLockGroups.delete("*");
+                    if (shouldCommitThrowOnUnlock) {
+                      this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
+                      this.pendingPulseCodes.add(
+                        st.hasDraggedOut ? `Touch:${st.id}:dragRelease` : `Touch:${st.id}:centerHoldRelease`
+                      );
+                    }
                   }
                 }
               }

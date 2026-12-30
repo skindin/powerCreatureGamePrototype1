@@ -931,7 +931,9 @@ export function createDefaultBulkerTouchConfig(): TouchConfig {
     tapMaxMs: 220,
     holdMinMs: 150,
     enableDragCancel: false,
-    positionLockTrigger: "none",
+    tapTogglesPositionLock: true,
+    positionLockTrigger: "tap",
+    positionLockGroup: "aim",
     doubleTapTogglesAltMode: true,
     showCharacterRing: true,
     rings: [
