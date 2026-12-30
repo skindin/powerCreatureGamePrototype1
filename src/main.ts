@@ -741,11 +741,16 @@ async function bootstrap(): Promise<void> {
       if (devPanel.isEditMode) {
         devPanel.setMode(false);
       }
-      if (gameLoop.playerManager.players.has("keyboard") && !gameLoop.playerManager.players.has("touch")) {
+      const hadKeyboard = gameLoop.playerManager.players.has("keyboard");
+      if (hadKeyboard && !gameLoop.playerManager.players.has("touch")) {
         gameLoop.playerManager.removePlayer("keyboard");
       }
       if (!gameLoop.playerManager.players.has("touch")) {
-        gameLoop.playerManager.spawnTouchPlayer();
+        if (!hadKeyboard && gameLoop.playerManager.players.size === 0) {
+          gameLoop.playerManager.promptCharacterSelect("touch");
+        } else {
+          gameLoop.playerManager.spawnTouchPlayer();
+        }
       } else {
         gameLoop.playerManager.switchTouchSessionToTouch();
       }

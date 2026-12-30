@@ -219,6 +219,7 @@ export class PlayerManager {
 
     // Hook input manager on-demand join & disconnect callbacks
     this.inputManager.onKeyboardJoin = () => {
+      if (CharacterSelectModal.getInstance().isOpen("touch")) return;
       if (this.isTouchPrimarySession) {
         this.switchTouchSessionToKeyboard();
         return;
@@ -227,6 +228,7 @@ export class PlayerManager {
     };
 
     this.inputManager.onGamepadJoin = (slotIndex: number) => {
+      if (CharacterSelectModal.getInstance().isOpen("touch")) return;
       if (this.isTouchPrimarySession) {
         this.switchTouchSessionToGamepad(slotIndex);
         return;
@@ -241,7 +243,7 @@ export class PlayerManager {
         if (this.players.size > 0 || CharacterSelectModal.getInstance().isOpen()) {
           return;
         }
-        this.spawnTouchPlayer();
+        this.promptCharacterSelect("touch");
       } else {
         this.switchTouchSessionToTouch();
       }
@@ -778,6 +780,7 @@ export class PlayerManager {
     _deviceName?: string
   ): Character {
     const isKeyboard = playerId === "keyboard";
+    const isTouch = playerId === "touch";
     const existing = this.players.get(playerId);
     if (existing) return existing.character;
 
@@ -901,7 +904,14 @@ export class PlayerManager {
 
     this.arena.syncEntitiesWithWalls([char]);
 
-    if (isKeyboard) {
+    if (isTouch) {
+      ControlsInspector.getActiveSchema(char);
+      this.isTouchPrimarySession = true;
+      this.inputManager.isTouchPrimarySession = true;
+      this.activeTouchSessionDevice = "touch";
+      this.activeTouchSessionGamepadSlot = null;
+      this.inputManager.isKeyboardActive = false;
+    } else if (isKeyboard) {
       this.inputManager.isKeyboardActive = true;
       this.inputManager.hasGameViewFocus = true;
       this.inputManager.isKeyboardSuspended = false;
@@ -916,16 +926,21 @@ export class PlayerManager {
     const entry: PlayerEntry = {
       id: playerId,
       name: char.name,
+      ...(isTouch ? { deviceInfo: "Mobile Touch" } : {}),
       playerNumber: char.playerNumber,
       localJoinOrder,
       color: char.playerColor,
       character: char,
       isKeyboard,
+      ...(isTouch ? { isTouch: true } : {}),
       slotIndex,
     };
 
     this.players.set(playerId, entry);
     this.syncLocalPlayerSlots();
+    if (isTouch) {
+      this.onTouchUiVisibilityChanged?.(true);
+    }
     this.onPlayersChanged?.();
     this.onPlayerJoined?.(entry);
 

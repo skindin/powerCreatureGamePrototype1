@@ -282,9 +282,11 @@ export class CharacterSelectModal {
         : `<span>•</span><span>↩️ <b>Esc</b> Cancel</span>`
       : "";
     const navHint =
-      targetGamepadIndex !== null
-        ? `<span>🎮 <b>Stick / D-Pad / LB·RB</b></span><span>•</span><span>✅ <b>(A)</b> to Pick</span>${cancelHint}`
-        : `<span>⌨️ <b>WASD / Arrows</b></span><span>•</span><span>✅ <b>Enter / Space / Click</b></span>${cancelHint}`;
+      pid === "touch"
+        ? `<span>📱 <b>Tap a Creature to Enter Arena</b></span>`
+        : targetGamepadIndex !== null
+          ? `<span>🎮 <b>Stick / D-Pad / LB·RB</b></span><span>•</span><span>✅ <b>(A)</b> to Pick</span>${cancelHint}`
+          : `<span>⌨️ <b>WASD / Arrows</b></span><span>•</span><span>✅ <b>Enter / Space / Click</b></span>${cancelHint}`;
 
     overlay.innerHTML = `
       <div class="cs-inner">
@@ -332,6 +334,7 @@ export class CharacterSelectModal {
     cards.forEach((card) => {
       card.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (performance.now() - modal.openedAt < 280) return;
         const prefabId = (card as HTMLElement).dataset.prefabId;
         if (prefabId) {
           this.confirmChoice(pid, prefabId);
