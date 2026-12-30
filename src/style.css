@@ -6816,3 +6816,24 @@ html.dev-mobile-preview #game-canvas {
   max-height: 100% !important;
   border-radius: 0 !important;
 }
+
+/* Top-anchored HP & Energy HUD in mobile mode: bars stay flush at top, tags & gun heat expand downward */
+.energy-hud-container.hud-top-anchored .hud-columns-container {
+  grid-template-columns: 1fr 1fr !important;
+  align-items: flex-start !important;
+  gap: 16px !important;
+}
+
+.energy-hud-container.hud-top-anchored .hud-column {
+  flex-direction: column-reverse !important;
+}
+
+.energy-hud-container.hud-top-anchored .hud-power-tags-layer {
+  margin-bottom: 0 !important;
+  margin-top: 3px !important;
+}
+
+.energy-hud-container.hud-top-anchored .hud-gun-track-wrapper {
+  margin-bottom: 0 !important;
+  margin-top: 3px !important;
+}

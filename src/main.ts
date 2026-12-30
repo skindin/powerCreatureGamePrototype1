@@ -691,10 +691,13 @@ async function bootstrap(): Promise<void> {
   gameLoop.energyHud = energyHud;
   (window as any).energyHud = energyHud;
 
+  let refreshJoinBanner: (() => void) | null = null;
   const canvasWrapperEl = canvas.parentElement || document.body;
   const touchControlsOverlay = new TouchControlsOverlay(canvasWrapperEl, gameLoop.playerManager.touchControlsRuntime);
   gameLoop.playerManager.onTouchUiVisibilityChanged = (visible) => {
+    document.documentElement.classList.toggle("mobile-touch-active", visible);
     touchControlsOverlay.setVisible(visible);
+    refreshJoinBanner?.();
   };
   gameLoop.onTouchFrame = () => {
     if (!touchControlsOverlay.isVisible()) return;
@@ -762,6 +765,7 @@ async function bootstrap(): Promise<void> {
     }
 
     syncMobilePreviewButtons();
+    refreshJoinBanner?.();
     fitCanvas();
     setTimeout(fitCanvas, 60);
     setTimeout(fitCanvas, 180);
@@ -783,9 +787,18 @@ async function bootstrap(): Promise<void> {
     canvasWrapper.appendChild(joinBanner);
   }
 
+  const isMobileUiActive = (): boolean =>
+    isDevMobilePreview ||
+    document.documentElement.classList.contains("mobile-touch-active") ||
+    Boolean(gameLoop?.playerManager?.isTouchPrimarySession) ||
+    window.matchMedia(
+      "(pointer: coarse) and (orientation: landscape), (max-height: 600px) and (orientation: landscape), (max-width: 1000px) and (max-height: 600px), (max-height: 520px)"
+    ).matches;
+
   const updateJoinBanner = () => {
     if (!gameLoop) return;
     const count = gameLoop.playerManager.players.size;
+    const mobileMode = isMobileUiActive();
     if (gameLoop.isPhysicsPaused) {
       if (count === 0) {
         joinBanner.style.display = "flex";
@@ -800,11 +813,16 @@ async function bootstrap(): Promise<void> {
     }
     if (count === 0) {
       joinBanner.style.display = "flex";
-      joinBanner.innerHTML = `
-        <span style="font-size: 0.82rem; opacity: 0.85;">🎮</span>
-        <span style="color: #cbd5e1;">Click inside the Game View to Join (or press Controller Button)</span>
-      `;
-    } else if (count === 1) {
+      joinBanner.innerHTML = mobileMode
+        ? `
+          <span style="font-size: 0.82rem; opacity: 0.85;">📱</span>
+          <span style="color: #cbd5e1;">Tap Screen to Join</span>
+        `
+        : `
+          <span style="font-size: 0.82rem; opacity: 0.85;">🎮</span>
+          <span style="color: #cbd5e1;">Click inside the Game View to Join (or press Controller Button)</span>
+        `;
+    } else if (count === 1 && !mobileMode) {
       joinBanner.style.display = "flex";
       joinBanner.innerHTML = `
         <span style="font-size: 0.82rem; opacity: 0.85;">🎮</span>
@@ -814,6 +832,7 @@ async function bootstrap(): Promise<void> {
       joinBanner.style.display = "none";
     }
   };
+  refreshJoinBanner = updateJoinBanner;
   updateJoinBanner();
 
   const originalOnPlayersChanged = gameLoop.onPlayersChanged;
