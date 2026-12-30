@@ -3218,19 +3218,39 @@ export class Renderer {
       const bRank = b.slot === "left" ? 0 : 1;
       return aRank - bRank;
     });
-    const drawnCircleRadii: number[] = [];
-    const overlapsPreviousStick = (radiusPx: number): boolean =>
-      drawnCircleRadii.some((prevR) => Math.abs(prevR - radiusPx) < 5);
+    const isMultiStick = orderedIndicators.length > 1;
+    const angularDist = (a: number, b: number): number => {
+      let d = Math.abs(a - b) % (Math.PI * 2);
+      if (d > Math.PI) d = Math.PI * 2 - d;
+      return d;
+    };
+    const drawnArcs: Array<{ radius: number; isFull: boolean; angle: number; halfSpan: number }> = [];
+    const overlapsPreviousStick = (
+      radiusPx: number,
+      isFull: boolean,
+      angle: number,
+      halfSpan: number
+    ): boolean =>
+      drawnArcs.some(
+        (prev) =>
+          Math.abs(prev.radius - radiusPx) < 5 &&
+          (isFull || prev.isFull || angularDist(prev.angle, angle) < prev.halfSpan + halfSpan)
+      );
 
     for (const ind of orderedIndicators) {
       const R = Math.max(24, ind.screenRadiusFraction * minDim);
+      const useArc = isMultiStick && ind.rawMag >= 0.03;
+      const cursorAngle = Math.atan2(ind.rawY, ind.rawX);
+      const arcHalfSpan = Math.PI * 0.28; // ~100° arc centered on cursor direction
+      const startAng = useArc ? cursorAngle - arcHalfSpan : 0;
+      const endAng = useArc ? cursorAngle + arcHalfSpan : Math.PI * 2;
       const baseAccent = ind.inCancelZone ? "#ef4444" : (ind.color || "#38bdf8");
       const activeEdgeRing = ind.rings.find((r) => r.edgeOnly && r.active);
       const edgeAccent = ind.inCancelZone ? "#ef4444" : (activeEdgeRing?.color || baseAccent);
       const guideColor = ind.inCancelZone
         ? "#ef4444"
         : (ind.isEdgeActive ? edgeAccent : (ind.cursorColor || baseAccent));
-      const thisStickRadii: number[] = [];
+      const thisStickArcs: Array<{ radius: number; isFull: boolean; angle: number; halfSpan: number }> = [];
 
       // Collect deduplicated interior ring boundaries (no interior fills).
       // Prefer the outer-side ring's color (inner edge of the zone you're entering), keeping cancel red.
@@ -3272,25 +3292,25 @@ export class Renderer {
         addBoundary(ind.centerDeadzone, dzColor, ind.enableDragCancel, false, false);
       }
 
-      // Draw crisp hollow ring stroke for every interior boundary (dotted if overlapping another stick's ring)
+      // Draw crisp hollow ring/arc stroke for every interior boundary (dotted only if overlapping another stick's arc)
       for (const b of boundaries) {
         const bR = b.frac * R;
-        const isOverlap = overlapsPreviousStick(bR);
-        thisStickRadii.push(bR);
+        const isOverlap = overlapsPreviousStick(bR, !useArc, cursorAngle, arcHalfSpan);
+        thisStickArcs.push({ radius: bR, isFull: !useArc, angle: cursorAngle, halfSpan: arcHalfSpan });
         ctx.save();
+        ctx.lineCap = "round";
         if (!isOverlap) {
           ctx.beginPath();
-          ctx.arc(cx, cy, bR, 0, Math.PI * 2);
+          ctx.arc(cx, cy, bR, startAng, endAng);
           ctx.strokeStyle = "rgba(15, 23, 42, 0.22)";
           ctx.lineWidth = 2.8;
           ctx.stroke();
         }
 
         ctx.beginPath();
-        ctx.arc(cx, cy, bR, 0, Math.PI * 2);
+        ctx.arc(cx, cy, bR, startAng, endAng);
         if (isOverlap) {
           ctx.setLineDash([6, 6]);
-          ctx.lineCap = "round";
         }
         if (b.isCancel && ind.inCancelZone) {
           ctx.strokeStyle = "#ef4444";
@@ -3313,23 +3333,23 @@ export class Renderer {
         ctx.restore();
       }
 
-      // Main outer boundary ring (dotted on top if overlapping an earlier stick's outer ring)
+      // Main outer boundary ring/arc (dotted on top only if overlapping an earlier stick's arc)
       const highlightOuter = ind.isEdgeActive;
-      const isOuterOverlap = overlapsPreviousStick(R);
-      thisStickRadii.push(R);
+      const isOuterOverlap = overlapsPreviousStick(R, !useArc, cursorAngle, arcHalfSpan);
+      thisStickArcs.push({ radius: R, isFull: !useArc, angle: cursorAngle, halfSpan: arcHalfSpan });
+      ctx.lineCap = "round";
       if (!isOuterOverlap) {
         ctx.beginPath();
-        ctx.arc(cx, cy, R, 0, Math.PI * 2);
+        ctx.arc(cx, cy, R, startAng, endAng);
         ctx.strokeStyle = "rgba(15, 23, 42, 0.25)";
         ctx.lineWidth = highlightOuter ? 5 : 3.5;
         ctx.stroke();
       }
 
       ctx.beginPath();
-      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.arc(cx, cy, R, startAng, endAng);
       if (isOuterOverlap) {
         ctx.setLineDash([8, 8]);
-        ctx.lineCap = "round";
       }
       ctx.strokeStyle = highlightOuter ? edgeAccent : baseAccent;
       ctx.lineWidth = isOuterOverlap
@@ -3345,7 +3365,7 @@ export class Renderer {
       ctx.stroke();
       ctx.restore();
 
-      drawnCircleRadii.push(...thisStickRadii);
+      drawnArcs.push(...thisStickArcs);
 
       // Guide line & live stick cursor dot (thicker and more opaque for clear thumb-offset reading)
       const dotX = cx + ind.rawX * R;
