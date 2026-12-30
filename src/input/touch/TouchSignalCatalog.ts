@@ -762,6 +762,7 @@ export function createDefaultSpeedBallTouchConfig(): TouchConfig {
     tapMaxMs: 220,
     holdMinMs: 220,
     enableDragCancel: false,
+    showCharacterRing: true,
     rings: [
       {
         id: "ring_roll_aim",

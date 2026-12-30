@@ -3208,18 +3208,30 @@ export class Renderer {
     ctx.save();
     // Anchor rings to screen center rather than following the player in world space
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    const cx = ctx.canvas.width * 0.5;
+    const centerX = ctx.canvas.width * 0.5;
     const cy = ctx.canvas.height * 0.5;
     const minDim = Math.min(ctx.canvas.width, ctx.canvas.height);
     for (const ind of indicators) {
-      const R = Math.max(24, ind.screenRadiusFraction * minDim);
+      const baseR = Math.max(24, ind.screenRadiusFraction * minDim);
+      const isSideSlot = ind.slot === "left" || ind.slot === "right";
+      const gap = isSideSlot ? Math.max(16, baseR * 0.2) : 0;
+      const R = isSideSlot
+        ? Math.min(baseR, Math.max(24, (ctx.canvas.width * 0.92 - gap) / 4))
+        : baseR;
+      const cx =
+        ind.slot === "left"
+          ? centerX - (R + gap * 0.5)
+          : ind.slot === "right"
+            ? centerX + (R + gap * 0.5)
+            : centerX;
       const baseAccent = ind.inCancelZone ? "#ef4444" : (ind.color || "#38bdf8");
       const activeEdgeRing = ind.rings.find((r) => r.edgeOnly && r.active);
-      const edgeAccent = ind.inCancelZone ? "#ef4444" : (activeEdgeRing?.color || baseAccent);
+      const activeOuterRing = ind.rings.find((r) => !r.edgeOnly && r.outer >= 0.99 && r.active);
+      const edgeAccent = ind.inCancelZone ? "#ef4444" : (activeEdgeRing?.color || activeOuterRing?.color || baseAccent);
 
       // Collect deduplicated interior ring boundaries (no interior fills)
-      const boundaries: Array<{ frac: number; color: string; isCancel: boolean }> = [];
-      const addBoundary = (frac: number, color: string, isCancel: boolean) => {
+      const boundaries: Array<{ frac: number; color: string; isCancel: boolean; isActive: boolean }> = [];
+      const addBoundary = (frac: number, color: string, isCancel: boolean, isActive: boolean) => {
         if (frac <= 0.01 || frac >= 0.99) return;
         const existing = boundaries.find((b) => Math.abs(b.frac - frac) < 0.015);
         if (existing) {
@@ -3227,22 +3239,26 @@ export class Renderer {
             existing.isCancel = true;
             existing.color = "#ef4444";
           }
+          if (isActive) {
+            existing.isActive = true;
+            if (!existing.isCancel) existing.color = color;
+          }
           return;
         }
-        boundaries.push({ frac, color, isCancel });
+        boundaries.push({ frac, color, isCancel, isActive });
       };
 
       ctx.save();
       for (const ring of ind.rings) {
         if (ring.edgeOnly) continue;
         const rColor = ring.color || baseAccent;
-        addBoundary(Math.max(0, Math.min(1, ring.inner)), rColor, false);
-        addBoundary(Math.max(0, Math.min(1, ring.outer)), rColor, false);
+        addBoundary(Math.max(0, Math.min(1, ring.inner)), rColor, false, ring.active);
+        addBoundary(Math.max(0, Math.min(1, ring.outer)), rColor, false, ring.active);
       }
 
       if (ind.enableDragCancel || ind.centerDeadzone > 0.08) {
         const dzColor = ind.enableDragCancel ? "#ef4444" : baseAccent;
-        addBoundary(ind.centerDeadzone, dzColor, ind.enableDragCancel);
+        addBoundary(ind.centerDeadzone, dzColor, ind.enableDragCancel, false);
       }
 
       // Draw crisp hollow ring stroke for every interior boundary (e.g. deadzone / cancel / ring splits)
@@ -3265,6 +3281,10 @@ export class Renderer {
           ctx.strokeStyle = "#ef4444";
           ctx.lineWidth = 1.6;
           ctx.globalAlpha = 0.36;
+        } else if (b.isActive) {
+          ctx.strokeStyle = b.color || baseAccent;
+          ctx.lineWidth = 2.0;
+          ctx.globalAlpha = 0.55;
         } else {
           ctx.strokeStyle = b.color || baseAccent;
           ctx.lineWidth = 1.5;
@@ -3275,19 +3295,20 @@ export class Renderer {
       }
 
       // Dark outer contrast halo for readability over bright & dark tiles
+      const highlightOuter = ind.isEdgeActive || Boolean(activeOuterRing);
       ctx.beginPath();
       ctx.arc(cx, cy, R, 0, Math.PI * 2);
       ctx.strokeStyle = "rgba(15, 23, 42, 0.25)";
-      ctx.lineWidth = ind.isEdgeActive ? 5 : 3.5;
+      ctx.lineWidth = highlightOuter ? 5 : 3.5;
       ctx.stroke();
 
       // Main outer boundary ring
       ctx.beginPath();
       ctx.arc(cx, cy, R, 0, Math.PI * 2);
-      ctx.strokeStyle = ind.isEdgeActive ? edgeAccent : baseAccent;
-      ctx.lineWidth = ind.isEdgeActive ? (activeEdgeRing ? 3.5 : 3) : 2;
-      ctx.globalAlpha = ind.isEdgeActive ? 0.65 : 0.38;
-      if (ind.isEdgeActive) {
+      ctx.strokeStyle = highlightOuter ? edgeAccent : baseAccent;
+      ctx.lineWidth = highlightOuter ? (activeEdgeRing ? 3.5 : 3) : 2;
+      ctx.globalAlpha = highlightOuter ? 0.65 : 0.38;
+      if (highlightOuter) {
         ctx.shadowBlur = 6;
         ctx.shadowColor = edgeAccent;
       }

@@ -18851,7 +18851,8 @@
                     "icon": "⚡",
                     "includeBeyondOuter": true
                   }
-                ]
+                ],
+                "showCharacterRing": true
               },
               {
                 "id": "brake_stick",
@@ -21896,7 +21897,8 @@
                   "icon": "⚡",
                   "includeBeyondOuter": true
                 }
-              ]
+              ],
+              "showCharacterRing": true
             },
             {
               "id": "brake_stick",

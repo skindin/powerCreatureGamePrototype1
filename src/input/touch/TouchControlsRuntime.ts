@@ -118,6 +118,7 @@ export const DEFAULT_TOUCH_CENTER_RING_SCALE = 0.34;
 
 export interface TouchCharacterRingIndicator {
   widgetId: string;
+  slot: "left" | "right" | "center";
   color: string;
   screenRadiusFraction: number; // Uniform screen-space radius as fraction of canvas min dimension
   rawX: number; // -1..1 exact normalized stick offset inside base
@@ -1642,11 +1643,29 @@ export class TouchControlsRuntime {
       typeof centerRingScale === "number" && Number.isFinite(centerRingScale) && centerRingScale > 0
         ? Math.max(0.08, Math.min(0.49, centerRingScale))
         : DEFAULT_TOUCH_CENTER_RING_SCALE;
+    const isLeftSideWidget = (w: TouchWidgetConfig): boolean =>
+      w.activationZone === "leftHalf" ||
+      w.activationZone === "leftSide" ||
+      (w.activationZone !== "rightHalf" &&
+        w.activationZone !== "rightSide" &&
+        (w.x ?? 0.5) < 0.5);
+    let hasLeftRing = false;
+    let hasRightRing = false;
+    for (const w of widgets) {
+      if (!w || !w.id || !this.isCharacterRingEnabled(w)) continue;
+      if (isLeftSideWidget(w)) {
+        hasLeftRing = true;
+      } else {
+        hasRightRing = true;
+      }
+    }
+    const useSideBySide = hasLeftRing && hasRightRing;
     for (const w of widgets) {
       if (!w || !w.id || !this.isCharacterRingEnabled(w)) continue;
       const st = this.states.get(w.id);
-      // Show only while actively touching AND once direction has been applied (past deadzone)
-      if (!st || !st.touching || !st.hasDraggedOut) continue;
+      // Show while actively touching: sticks without drag-cancel (e.g. Speed Ball roll stick) appear as soon as deflected
+      const showWhenDeflected = w.enableDragCancel === false;
+      if (!st || !st.touching || (!st.hasDraggedOut && !(showWhenDeflected && st.rawMag > 0.04))) continue;
 
       const rawRings = (w.rings || []).filter((r) => Boolean(r && r.id));
       const mappedRings = rawRings.map((r) => {
@@ -1693,6 +1712,7 @@ export class TouchControlsRuntime {
 
       out.push({
         widgetId: w.id,
+        slot: useSideBySide ? (isLeftSideWidget(w) ? "left" : "right") : "center",
         color: w.color || "#38bdf8",
         screenRadiusFraction,
         rawX: st.rawVector.x,
