@@ -689,8 +689,8 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         name: "Item Interaction",
         enabled: true,
         pickup: {
-          code: null,
-          requireCleanPress: true,
+          code: "Touch:grab_stick:centerHold",
+          requireCleanPress: false,
         },
         drop: {
           code: "Touch:grab_stick:ringRelease:ring_grab_drop",
