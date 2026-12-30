@@ -1575,7 +1575,8 @@ export class TouchControlsRuntime {
           this.analogValues.set(`Touch:${w.id}:doubleTapHold`, 1.0);
         }
         if (w.doubleTapTogglesAltMode && !st.altModeActive) {
-          if (st.isHold) {
+          const depositHoldMinMs = Math.max(w.holdMinMs ?? 220, w.tapMaxMs ?? 220);
+          if (st.touching && now - st.touchStartMs >= depositHoldMinMs) {
             this.activeCodes.add(`Touch:${w.id}:hold`);
             this.analogValues.set(`Touch:${w.id}:hold`, 1.0);
           }
@@ -1623,7 +1624,8 @@ export class TouchControlsRuntime {
           this.analogValues.set(`Touch:${w.id}:doubleTapHold`, 1.0);
         }
         if (w.doubleTapTogglesAltMode && !st.altModeActive) {
-          if (st.isHold) {
+          const depositHoldMinMs = Math.max(w.holdMinMs ?? 220, w.tapMaxMs ?? 220);
+          if (st.touching && now - st.touchStartMs >= depositHoldMinMs) {
             this.activeCodes.add(`Touch:${w.id}:hold`);
             this.analogValues.set(`Touch:${w.id}:hold`, 1.0);
           }

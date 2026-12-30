@@ -929,7 +929,7 @@ export function createDefaultBulkerTouchConfig(): TouchConfig {
     snapBackOnRelease: true,
     centerDeadzone: 0.06,
     tapMaxMs: 220,
-    holdMinMs: 150,
+    holdMinMs: 220,
     enableDragCancel: false,
     tapTogglesPositionLock: true,
     positionLockTrigger: "tap",

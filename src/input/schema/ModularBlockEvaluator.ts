@@ -5145,7 +5145,12 @@ export class ModularBlockEvaluator {
               const activeBarfObj = heldBarfObj || grappledBarfObj;
 
               if (!wasAutoBarfActive) {
-                if (activeBarfObj?.consumableModule) {
+                if (
+                  activeBarfObj?.consumableModule &&
+                  (!(activeBarfObj as any)._createdByAutoBarf ||
+                    char.autoBarfTargetEnergy === null ||
+                    !Number.isFinite(char.autoBarfTargetEnergy))
+                ) {
                   const heldRem = activeBarfObj.consumableModule.getRemainingEnergy(activeBarfObj.properties);
                   char.autoBarfTargetEnergy = Math.max(80, Math.min(maxCap, heldRem));
                 } else if (char.autoBarfTargetEnergy === null || !Number.isFinite(char.autoBarfTargetEnergy)) {

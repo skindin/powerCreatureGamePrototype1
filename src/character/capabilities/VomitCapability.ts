@@ -409,6 +409,7 @@ export class VomitCapability {
       char.heldObject = glob;
       (char as any)._heldAttachedAtMs = performance.now();
       char.hasDiedAwaitingNewPickup = false;
+      (glob as any)._createdByAutoBarf = Boolean((char as any)._isAutoBarfActive);
       if (!(char as any)._isAutoBarfActive) {
         char.autoBarfTargetEnergy = initialEnergy;
       }
@@ -425,6 +426,10 @@ export class VomitCapability {
     const curBallEnergy = Math.max(0, cons.getRemainingEnergy(glob.properties));
     const effectiveCap = Math.max(maxBallCap, curBallEnergy);
     cons.setEnergyEffect(effectiveCap, curBallEnergy, undefined, glob.properties);
+    if (!(char as any)._isAutoBarfActive) {
+      (glob as any)._createdByAutoBarf = false;
+      char.autoBarfTargetEnergy = Math.min(maxBallCap, Math.max(80, curBallEnergy));
+    }
     const headroom = Math.max(0, effectiveMaxCap - curBallEnergy);
     if (headroom <= 0.001) {
       return glob;
