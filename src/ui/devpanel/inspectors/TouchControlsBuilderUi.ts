@@ -500,6 +500,17 @@ export class TouchControlsBuilderUi {
                 ${ACTIVATION_ZONE_OPTIONS.map((z) => `<option value="${z.value}" ${(widget.activationZone || "widget") === z.value ? "selected" : ""}>${esc(z.label)}</option>`).join("")}
               </select>
             </label>
+            ${(widget.activationZone || "widget") !== "widget" ? `
+              <label style="display:flex;align-items:center;gap:5px;" title="Limit when this stick captures background touches in its Touch Zone to a specific locomotion stance">
+                <span style="color:#94a3b8;font-weight:700;">Zone Stance:</span>
+                <select id="touch-w-activation-zone-stance" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
+                  <option value="any" ${(!widget.activationZoneStance || widget.activationZoneStance === "any") ? "selected" : ""}>Any Stance</option>
+                  <option value="roll" ${widget.activationZoneStance === "roll" ? "selected" : ""}>Roll</option>
+                  <option value="walk" ${widget.activationZoneStance === "walk" ? "selected" : ""}>Walk</option>
+                  <option value="fly" ${widget.activationZoneStance === "fly" ? "selected" : ""}>Fly</option>
+                </select>
+              </label>
+            ` : ""}
             <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
               <input id="touch-w-follow-drag" type="checkbox" ${widget.followDrag ? "checked" : ""} />
               <span>Follow Drag (slide base)</span>
@@ -1112,6 +1123,12 @@ export class TouchControlsBuilderUi {
     zoneSelect?.addEventListener("change", () => {
       selected.activationZone = zoneSelect.value as TouchActivationZone;
       cb.onMutated(true);
+    });
+
+    const zoneStanceSelect = root.querySelector("#touch-w-activation-zone-stance") as HTMLSelectElement | null;
+    zoneStanceSelect?.addEventListener("change", () => {
+      selected.activationZoneStance = zoneStanceSelect.value as "any" | "roll" | "walk" | "fly";
+      cb.onMutated(false);
     });
 
     const followChk = root.querySelector("#touch-w-follow-drag") as HTMLInputElement | null;

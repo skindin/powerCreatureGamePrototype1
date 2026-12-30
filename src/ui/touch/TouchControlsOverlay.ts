@@ -533,10 +533,15 @@ export class TouchControlsOverlay {
         continue;
       }
 
+      const curStance = char?.locomotionMode ?? "walk";
+      const zoneStanceOk =
+        !widget.activationZoneStance ||
+        widget.activationZoneStance === "any" ||
+        curStance === widget.activationZoneStance;
       const zoneCss = kind === "joystick" && widget.activationZone && widget.activationZone !== "widget"
         ? this.getZoneCss(widget.activationZone)
         : null;
-      if (zoneCss) {
+      if (zoneCss && zoneStanceOk) {
         seenZoneIds.add(widget.id);
         const zEl = this.ensureZoneEl(widget);
         zEl.style.display = "block";
@@ -544,22 +549,34 @@ export class TouchControlsOverlay {
         zEl.style.top = zoneCss.top;
         zEl.style.width = zoneCss.width;
         zEl.style.height = zoneCss.height;
+      } else {
+        const zEl = this.zoneEls.get(widget.id);
+        if (zEl) zEl.style.display = "none";
       }
       const color = widget.color || "#38bdf8";
-      const icon = getWidgetIcon(widget);
+      const icon =
+        widget.id === "brake_stick" && curStance === "walk"
+          ? "🚶"
+          : getWidgetIcon(widget);
       const homePxX = (widget.x ?? 0.5) * wPx;
       const homePxY = (widget.y ?? 0.5) * hPx;
       const radiusPx = Math.max(22, (widget.scale ?? (kind === "button" ? 0.085 : 0.14)) * hPx);
 
       if (kind === "joystick") {
         const handleOnlyUntilActive = widget.appearance === "handleOnlyUntilActive";
+        const isActiveStanceZoneOwner = Boolean(
+          widget.activationZoneStance &&
+          widget.activationZoneStance !== "any" &&
+          zoneStanceOk
+        );
+        const effectiveHandleOnly = handleOnlyUntilActive && !isActiveStanceZoneOwner;
         const handleDiameter = Math.max(30, radiusPx * 2 * (widget.handleScale ?? 0.44));
         const hasBroadZone = Boolean(widget.activationZone && widget.activationZone !== "widget");
         const dragShowThresholdPx = Math.max(5, Math.min(10, radiusPx * 0.08));
         const hasStartedDragging = Boolean(
           isTouching && st && st.maxPointerTravelPx > dragShowThresholdPx
         );
-        const showBase = !handleOnlyUntilActive || hasStartedDragging;
+        const showBase = !effectiveHandleOnly || hasStartedDragging;
         const basePxX = isTouching && st ? st.basePxX : homePxX;
         const basePxY = isTouching && st ? st.basePxY : homePxY;
         const thumbPxX =
@@ -572,7 +589,7 @@ export class TouchControlsOverlay {
             : homePxY;
 
         // Hit target stays at home center with generous touch area
-        const hitDiameter = handleOnlyUntilActive ? Math.max(handleDiameter + 18, 56) : radiusPx * 2;
+        const hitDiameter = effectiveHandleOnly ? Math.max(handleDiameter + 18, 56) : radiusPx * 2;
         nodes.root.style.display = "block";
         nodes.root.style.left = `${homePxX}px`;
         nodes.root.style.top = `${homePxY}px`;
@@ -591,7 +608,9 @@ export class TouchControlsOverlay {
             ? "rgba(239, 68, 68, 0.85)"
             : isTouching
               ? color
-              : `${color}66`;
+              : !zoneStanceOk
+                ? `${color}38`
+                : `${color}66`;
           nodes.base.style.background = "transparent";
 
           // Sync concentric rings
@@ -656,16 +675,18 @@ export class TouchControlsOverlay {
         if (nodes.handle) {
           const touchWalkBlk = char?.controlSchema?.touch?.blocks?.find(
             (b) => b && b.enabled && (b.type === "walkSprint" || (b.type as string) === "locomotion")
-          ) as { touchMoveVectorCode?: string | null; sprint?: { code?: string | null; mode?: string } } | undefined;
+          ) as { touchMoveVectorCode?: string | null; doubleTapDirectionToSprint?: boolean; sprint?: { code?: string | null; mode?: string } } | undefined;
           const touchMoveCode = touchWalkBlk?.touchMoveVectorCode;
           const touchMoveWid =
             touchMoveCode && touchMoveCode.startsWith("Touch:") ? touchMoveCode.split(":")[1] : "move_stick";
+          const hasWalkSprintConfig = Boolean(touchWalkBlk?.sprint?.code || touchWalkBlk?.doubleTapDirectionToSprint);
           const isTouchMoveStick = widget.id === touchMoveWid || widget.id === "move_stick";
           const isTouchSprintToggleWidget = Boolean(
             touchWalkBlk?.sprint?.mode === "toggle" &&
             touchWalkBlk?.sprint?.code === `Touch:${widget.id}:tap`
           );
           const isTouchSprintOn = Boolean(
+            hasWalkSprintConfig &&
             (isTouchSprintToggleWidget || isTouchMoveStick) &&
             (char?.isSprinting || (char as any)?._touchSprintToggledOn)
           );

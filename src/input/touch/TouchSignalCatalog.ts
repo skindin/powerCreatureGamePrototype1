@@ -1,4 +1,5 @@
 import type {
+  ControlBlock,
   TouchConfig,
   TouchDeflectionRing,
   TouchWidgetConfig,
@@ -731,5 +732,163 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         touchAimVectorCode: null,
       },
     ],
+  };
+}
+
+export function createDefaultSpeedBallTouchConfig(): TouchConfig {
+  const base = createDefaultLaserGoatTouchConfig();
+  const widgets = (base.widgets || []).filter((w) => w.id !== "sprint_btn");
+  const moveIdx = widgets.findIndex((w) => w.id === "move_stick");
+  const rollStick: TouchWidgetConfig = {
+    id: "move_stick",
+    name: "Roll / Accel",
+    type: "joystick",
+    x: 0.11,
+    y: 0.72,
+    scale: 0.165,
+    color: "#38bdf8",
+    icon: "🌀",
+    visibilityCondition: "always",
+    appearance: "full",
+    handleScale: 0.44,
+    recenterOnTouch: true,
+    activationZone: "leftHalf",
+    activationZoneStance: "roll",
+    followDrag: true,
+    followDragThreshold: 1.0,
+    snapBackOnRelease: true,
+    centerDeadzone: 0.3,
+    tapMaxMs: 220,
+    holdMinMs: 220,
+    enableDragCancel: false,
+    rings: [
+      {
+        id: "ring_roll_aim",
+        name: "Aim Direction (No Accel)",
+        innerRadius: 0.0,
+        outerRadius: 0.3,
+        color: "#94a3b8",
+        icon: "🧭",
+        includeBeyondOuter: false,
+      },
+      {
+        id: "ring_roll_base",
+        name: "Base Acceleration",
+        innerRadius: 0.3,
+        outerRadius: 0.86,
+        color: "#38bdf8",
+        icon: "🌀",
+        includeBeyondOuter: false,
+      },
+      {
+        id: "ring_roll_max",
+        name: "Max Acceleration",
+        innerRadius: 0.86,
+        outerRadius: 1.0,
+        color: "#f59e0b",
+        icon: "⚡",
+        includeBeyondOuter: true,
+      },
+    ],
+  };
+  const brakeStick: TouchWidgetConfig = {
+    id: "brake_stick",
+    name: "Brake / Walk",
+    type: "joystick",
+    x: 0.26,
+    y: 0.78,
+    scale: 0.135,
+    color: "#ef4444",
+    icon: "🛑",
+    visibilityCondition: "always",
+    appearance: "handleOnlyUntilActive",
+    handleScale: 0.48,
+    recenterOnTouch: true,
+    activationZone: "leftHalf",
+    activationZoneStance: "walk",
+    followDrag: true,
+    followDragThreshold: 1.0,
+    snapBackOnRelease: true,
+    centerDeadzone: 0.1,
+    tapMaxMs: 220,
+    holdMinMs: 220,
+    enableDragCancel: false,
+    rings: [
+      {
+        id: "ring_brake_walk",
+        name: "Walk Move",
+        innerRadius: 0.0,
+        outerRadius: 1.0,
+        color: "#38bdf8",
+        icon: "🚶",
+        includeBeyondOuter: true,
+      },
+    ],
+  };
+  if (moveIdx >= 0) {
+    widgets.splice(moveIdx, 1, rollStick, brakeStick);
+  } else {
+    widgets.unshift(rollStick, brakeStick);
+  }
+
+  const baseBlocks: ControlBlock[] = (base.blocks || []).map((b) => {
+    if (b.type === "walkSprint") {
+      return {
+        ...b,
+        mode: "analogStick" as const,
+        touchMoveVectorCode: "Touch:brake_stick:ringVec:ring_brake_walk",
+        sprint: {
+          code: null,
+          mode: "hold" as const,
+          requireCleanPress: false,
+        },
+        doubleTapDirectionToSprint: false,
+      };
+    }
+    return b;
+  });
+
+  const rollBlock: ControlBlock = {
+    type: "rollMovement",
+    id: "block-touch-roll",
+    name: "Roll Movement & Brake",
+    enabled: true,
+    mode: "stickDirectionDriveButton",
+    touchMoveVectorCode: "Touch:move_stick:rawVector",
+    forwardTrigger: {
+      code: "Touch:move_stick:ring:ring_roll_base",
+      requireCleanPress: false,
+    },
+    sprint: {
+      code: "Touch:move_stick:ring:ring_roll_max",
+      mode: "hold",
+      requireCleanPress: false,
+    },
+    brake: {
+      code: "Touch:brake_stick:touch",
+      requireCleanPress: false,
+    },
+    autoWalkOnFullBrakeStop: true,
+    reenterRollOnAccelerateTrigger: true,
+    reenterRollOnAccelerateTriggerAtEmptyEnergy: true,
+    reenterRollOnDoubleTapDirection: false,
+    faceRollDirection: true,
+    showRollTrajectory: true,
+    showTriggerMeter: false,
+  };
+
+  const stanceGateBlock: ControlBlock = {
+    type: "stanceAbilityGate",
+    id: "block-touch-stance-gate",
+    name: "Stance Ability Gate",
+    enabled: true,
+    whenStances: ["roll"],
+    disabledBlockTypes: ["melee"],
+  };
+
+  return {
+    ...base,
+    widgets,
+    blocks: [rollBlock, stanceGateBlock, ...baseBlocks],
   };
 }

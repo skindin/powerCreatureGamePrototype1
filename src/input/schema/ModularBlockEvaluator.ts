@@ -3759,6 +3759,10 @@ export class ModularBlockEvaluator {
             break;
           }
           const b = block as RollMovementControlBlock;
+          const touchRollWid =
+            execCtx.touchStates && b.touchMoveVectorCode && b.touchMoveVectorCode.startsWith("Touch:")
+              ? b.touchMoveVectorCode.split(":")[1]
+              : null;
           const effectiveRollMode = b.mode || (execCtx.gamepadStates ? "analogStick" : "wasd");
           const isBrakeSharedWithDrive = Boolean(
             char.locomotionMode === "roll" &&
@@ -3774,6 +3778,42 @@ export class ModularBlockEvaluator {
           }
           char.isBraking = isBraking;
           tryAutoWalkOnFullBrakeStop(b);
+
+          // Direct touch on the Roll/Accel joystick while in Walk mode immediately returns to ball/roll mode
+          // (even at empty energy or inside the aim deadzone, without accelerating).
+          if (
+            execCtx.touchStates &&
+            touchRollWid &&
+            char.locomotionMode === "walk" &&
+            !isBraking &&
+            execCtx.touchStates.isWidgetTouching(touchRollWid)
+          ) {
+            const canReenterFromTouch = Boolean(
+              char.rollMovementModule &&
+              char.rollMovementModule.enabled &&
+              (!char.locomotionStanceModule ||
+                !char.locomotionStanceModule.enabled ||
+                char.locomotionStanceModule.supportedModes.includes("roll"))
+            );
+            if (canReenterFromTouch) {
+              char.locomotionMode = "roll";
+              if (char.locomotionStanceModule) {
+                char.locomotionStanceModule.isAutoBrakingFromRoll = false;
+                char.locomotionStanceModule.isRollDisabledByWalkStance = false;
+              }
+              if (char.rollModule) {
+                char.rollModule.enabled = true;
+              }
+              char.isBraking = false;
+              const hasRollEnergyNow = RollMovementCapability.hasRollEnergy(char, execCtx.dt);
+              if (!hasRollEnergyNow && char.locomotionStanceModule) {
+                char.locomotionStanceModule.hasAutoWalkedThisDepletion = true;
+                char.locomotionStanceModule.awaitMoveReleaseBeforeAutoWalk = true;
+              }
+              activeDisabledByStance = getStanceDisabledBlockTypes(resolvedBlocks, char.locomotionMode);
+              rollInheritsWalk = Boolean(char.locomotionMode === "roll" && rollControlBlock?.mode === "inheritLocomotion");
+            }
+          }
 
           // --- Auto-reenter Roll Mode from Walk stance (if enough roll energy) ---
           {
@@ -3906,6 +3946,13 @@ export class ModularBlockEvaluator {
                 if (canReenterRoll) {
                   const wasAutoBraking = Boolean(char.locomotionStanceModule?.isAutoBrakingFromRoll);
                   char.locomotionMode = "roll";
+                  if (char.locomotionStanceModule) {
+                    char.locomotionStanceModule.isRollDisabledByWalkStance = false;
+                    char.locomotionStanceModule.isAutoBrakingFromRoll = false;
+                  }
+                  if (char.rollModule) {
+                    char.rollModule.enabled = true;
+                  }
                   if (wasAutoBraking && !isBraking) {
                     char.isBraking = false;
                   }
@@ -3930,6 +3977,65 @@ export class ModularBlockEvaluator {
             char.rollTriggerGauge = null;
           }
           char.showRollTrajectory = Boolean(b.showRollTrajectory);
+          if (execCtx.touchStates && b.touchMoveVectorCode) {
+            rollHandledHorizontal = true;
+            const rawVec = getTouchVector(b.touchMoveVectorCode);
+            const rawMag = Math.hypot(rawVec.x, rawVec.y);
+            if (rawMag > 0.04) {
+              const dirX = rawVec.x / rawMag;
+              const dirY = rawVec.y / rawMag;
+              // Always aim roll direction (even inside the inner aim deadzone or when out of energy)
+              char.rollStickDirection = { x: dirX, y: dirY };
+              if (b.faceRollDirection !== false) {
+                char.facingAngle = Math.atan2(dirY, dirX);
+                char.lastMovementInputAngle = char.facingAngle;
+              }
+              const inBaseLayer = Boolean(
+                b.forwardTrigger?.code &&
+                isSlotActive(b.forwardTrigger, "hold", false, b.id, "roll.forwardDrive")
+              );
+              const inMaxLayer = Boolean(
+                b.sprint?.code &&
+                isSlotActive(b.sprint, "hold", false, b.id, "roll.sprint")
+              );
+              const wantsAccel = inBaseLayer || inMaxLayer;
+              const mod = char.rollMovementModule;
+              const pool = char.energyPool;
+              const hasBaseRollEnergy = RollMovementCapability.hasRollEnergy(char, execCtx.dt);
+              const sprintNeedsEnergy = Boolean(mod?.sprintConsumesEnergy ?? mod?.rollConsumesEnergy);
+              const hasSprintEnergy =
+                !sprintNeedsEnergy ||
+                !pool ||
+                !pool.enabled ||
+                pool.infiniteEnergy ||
+                (!pool.isExhausted &&
+                  pool.getCurrentStamina(char.properties) > 0.0001 &&
+                  pool.getCurrentEnergy(char.properties) > 0.0001);
+              if (wantsAccel && !isBraking) {
+                if (inMaxLayer && hasBaseRollEnergy && hasSprintEnergy) {
+                  moveX += dirX;
+                  moveY += dirY;
+                  isSprinting = true;
+                  char.isSprinting = true;
+                } else if ((inBaseLayer || (inMaxLayer && !sprintNeedsEnergy)) && hasBaseRollEnergy) {
+                  moveX += dirX;
+                  moveY += dirY;
+                  isSprinting = false;
+                  char.isSprinting = false;
+                } else {
+                  isSprinting = false;
+                  char.isSprinting = false;
+                }
+              } else {
+                isSprinting = false;
+                char.isSprinting = false;
+              }
+            } else {
+              isSprinting = false;
+              char.isSprinting = false;
+            }
+            break;
+          }
           if (execCtx.gamepadStates) {
             const gpLs =
               (execCtx.gamepadStates as any)?.leftStick ??
@@ -4665,12 +4771,18 @@ export class ModularBlockEvaluator {
             const walkBlkForJump = blocks.find(
               (blk) => blk && blk.enabled && (blk.type === "walkSprint" || (blk.type as string) === "locomotion")
             ) as { touchMoveVectorCode?: string | null } | undefined;
+            const rollBlkForJump = blocks.find(
+              (blk) => blk && blk.enabled && blk.type === "rollMovement"
+            ) as { touchMoveVectorCode?: string | null } | undefined;
             const moveCode = walkBlkForJump?.touchMoveVectorCode;
+            const rollMoveCode = rollBlkForJump?.touchMoveVectorCode;
             const touchMoveWidForJump =
               (moveCode && moveCode.startsWith("Touch:") ? moveCode.split(":")[1] : null) || "move_stick";
+            const touchRollWidForJump =
+              rollMoveCode && rollMoveCode.startsWith("Touch:") ? rollMoveCode.split(":")[1] : null;
             const rawTouchDoubleTapJump = Boolean(
-              touchMoveWidForJump &&
-              execCtx.touchStates.isDown(`Touch:${touchMoveWidForJump}:doubleTapHold`)
+              (touchMoveWidForJump && execCtx.touchStates.isDown(`Touch:${touchMoveWidForJump}:doubleTapHold`)) ||
+              (touchRollWidForJump && execCtx.touchStates.isDown(`Touch:${touchRollWidForJump}:doubleTapHold`))
             );
             if (!rawTouchDoubleTapJump) {
               (char as any)._touchDoubleTapJumpSuppressed = false;

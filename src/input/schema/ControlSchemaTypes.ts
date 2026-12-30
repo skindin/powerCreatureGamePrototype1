@@ -1259,6 +1259,7 @@ export interface TouchWidgetConfig {
   handleScale?: number; // Relative to outer radius (default 0.42)
   recenterOnTouch?: boolean; // Moves joystick center to finger position on touch-down so dragging is required to input direction
   activationZone?: TouchActivationZone; // Optional broader screen region that auto-assigns touches to this stick and places it there
+  activationZoneStance?: "any" | "roll" | "walk" | "fly"; // Optional locomotion stance required for activationZone background capture
   followDrag?: boolean; // Dragging past threshold slides the joystick base with the finger
   followDragThreshold?: number; // Normalized radius multiplier to start base follow (default 1.0)
   snapBackOnRelease?: boolean; // Default true

@@ -62,7 +62,10 @@ import {
 import { ControlActionCatalog } from "../../../input/schema/ControlActionCatalog.js";
 import { ControlSchemaArbiter } from "../../../input/schema/ControlSchemaArbiter.js";
 import { ControlBlockInheritance, type BlockDeviceChannel } from "../../../input/schema/ControlBlockInheritance.js";
-import { createDefaultLaserGoatTouchConfig } from "../../../input/touch/TouchSignalCatalog.js";
+import {
+  createDefaultLaserGoatTouchConfig,
+  createDefaultSpeedBallTouchConfig,
+} from "../../../input/touch/TouchSignalCatalog.js";
 import { TouchControlsBuilderUi } from "./TouchControlsBuilderUi.js";
 import { resolveRawVectorPresetMaxDistance } from "../../../input/schema/RawVectorAimHelper.js";
 import {
@@ -514,17 +517,26 @@ export class ControlsInspector {
     if (!schema.touch) {
       schema.touch = { tags: [], blocks: [], widgets: [], rules: [] };
     }
+    const targetPrefabId = this.getTargetPrefabId(this.modalChar);
+    const isSpeedBallSchema =
+      targetPrefabId === "prefab_speed_ball" ||
+      Boolean(this.modalChar?.rollMovementModule?.enabled);
     const isLaserGoatSchema =
       schema.id === "default" ||
-      this.getTargetPrefabId(this.modalChar) === "prefab_player";
+      targetPrefabId === "prefab_player";
     if (
-      isLaserGoatSchema &&
+      (isSpeedBallSchema || isLaserGoatSchema) &&
       (!Array.isArray(schema.touch.blocks) || schema.touch.blocks.length === 0)
     ) {
-      const preset = createDefaultLaserGoatTouchConfig();
+      const preset = isSpeedBallSchema
+        ? createDefaultSpeedBallTouchConfig()
+        : createDefaultLaserGoatTouchConfig();
       schema.touch.widgets = preset.widgets;
       schema.touch.blocks = preset.blocks;
       schema.touch.mockAspectRatio = schema.touch.mockAspectRatio || preset.mockAspectRatio;
+      if (preset.centerRingScale !== undefined && schema.touch.centerRingScale === undefined) {
+        schema.touch.centerRingScale = preset.centerRingScale;
+      }
     } else {
       if (!Array.isArray(schema.touch.widgets)) schema.touch.widgets = [];
       if (!Array.isArray(schema.touch.blocks)) schema.touch.blocks = [];
