@@ -3579,7 +3579,7 @@
             "switchAxis": "vertical",
             "switchTrackLength": 2.2,
             "switchAppearance": "handleOnlyUntilDragged",
-            "switchSlideMode": "eitherDirectionToggles"
+            "switchSlideMode": "directional"
           },
           {
             "id": "sprint_btn",
@@ -7719,7 +7719,7 @@
                 "switchAxis": "vertical",
                 "switchTrackLength": 2.2,
                 "switchAppearance": "handleOnlyUntilDragged",
-                "switchSlideMode": "eitherDirectionToggles"
+                "switchSlideMode": "directional"
               },
               {
                 "id": "sprint_btn",
@@ -10914,7 +10914,7 @@
               "switchAxis": "vertical",
               "switchTrackLength": 2.2,
               "switchAppearance": "handleOnlyUntilDragged",
-              "switchSlideMode": "eitherDirectionToggles"
+              "switchSlideMode": "directional"
             },
             {
               "id": "sprint_btn",

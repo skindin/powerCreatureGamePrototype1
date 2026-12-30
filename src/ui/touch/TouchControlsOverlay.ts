@@ -842,19 +842,35 @@ export class TouchControlsOverlay {
       } else if (kind === "switch") {
         const diam = radiusPx * 2;
         const isHorizontal = widget.switchAxis === "horizontal";
-        const trackLenPx = Math.max(diam + 44, diam * (widget.switchTrackLength ?? 2.2));
-        const halfThrowPx = Math.max(36, radiusPx * (widget.switchTrackLength ?? 2.2) * 0.55);
+        const isDirectional = (widget.switchSlideMode || "directional") === "directional";
+        const trackMult = widget.switchTrackLength ?? 2.2;
+        const throwPx = isDirectional
+          ? Math.max(44, radiusPx * trackMult * 0.85)
+          : Math.max(36, radiusPx * trackMult * 0.55);
+        const trackLenPx = isDirectional
+          ? diam + throwPx + 10
+          : Math.max(diam + 44, diam * trackMult);
         const isSwitchOn = Boolean(st?.switchOn);
         const isJumpLocked = widget.id === "jump_btn" && Boolean((char as any)?._touchDoubleTapJumpActive);
         const isLockedVisually = isSwitchOn || isJumpLocked;
         const isDragActive = Boolean(isTouching && st?.switchDragActive);
         const showTrack = widget.switchAppearance === "full" || isDragActive;
         const visualNorm = isDragActive && st ? st.switchVisualOffset : 0;
-        const offsetPx = visualNorm * halfThrowPx;
+        const offsetPx = visualNorm * throwPx;
         const offsetX = isHorizontal ? offsetPx : 0;
         const offsetY = isHorizontal ? 0 : offsetPx;
         const isDetent = Boolean(isDragActive && st?.switchDetentEngaged);
-        const isPressedVisually = (isTouching && !isDragActive) || isLockedVisually || isDetent;
+        const isTurningOff = Boolean(isDragActive && st?.switchOnAtTouchStart);
+        const isPressedVisually = (isTouching && !isDragActive) || isLockedVisually || (isDetent && !isTurningOff);
+
+        const defaultDir = isSwitchOn
+          ? (isHorizontal ? -1 : 1)
+          : (isHorizontal ? 1 : -1);
+        const trackDir = isDirectional
+          ? (isDragActive && st?.switchDetentDir ? st.switchDetentDir : defaultDir)
+          : 0;
+        const trackCx = homePxX + (isHorizontal ? trackDir * throwPx * 0.5 : 0);
+        const trackCy = homePxY + (isHorizontal ? 0 : trackDir * throwPx * 0.5);
 
         // Hit target stays at home center as a circular button
         nodes.root.style.display = "block";
@@ -868,25 +884,30 @@ export class TouchControlsOverlay {
         if (nodes.base) {
           nodes.base.style.display = showTrack ? "block" : "none";
           if (showTrack) {
-            nodes.base.style.left = `${homePxX}px`;
-            nodes.base.style.top = `${homePxY}px`;
+            nodes.base.style.left = `${trackCx}px`;
+            nodes.base.style.top = `${trackCy}px`;
             nodes.base.style.width = `${isHorizontal ? trackLenPx : diam + 10}px`;
             nodes.base.style.height = `${isHorizontal ? diam + 10 : trackLenPx}px`;
-            nodes.base.style.borderColor = isDetent || isSwitchOn ? color : `${color}88`;
-            nodes.base.style.boxShadow = isDetent ? `0 0 10px ${color}66` : "none";
+            const targetAccent = isTurningOff ? "#94a3b8" : color;
+            nodes.base.style.borderColor = isDetent || (isSwitchOn && !isTurningOff) ? targetAccent : `${targetAccent}88`;
+            nodes.base.style.boxShadow = isDetent ? `0 0 10px ${targetAccent}66` : "none";
             if (nodes.detentNeg && nodes.detentPos) {
               nodes.detentNeg.style.left = isHorizontal ? "14px" : "50%";
               nodes.detentNeg.style.top = isHorizontal ? "50%" : "14px";
               nodes.detentPos.style.left = isHorizontal ? "calc(100% - 14px)" : "50%";
               nodes.detentPos.style.top = isHorizontal ? "50%" : "calc(100% - 14px)";
+              nodes.detentNeg.style.display = isDirectional && trackDir > 0 ? "none" : "block";
+              nodes.detentPos.style.display = isDirectional && trackDir < 0 ? "none" : "block";
               const negOn = isDetent && (st?.switchDetentDir ?? 0) < 0;
               const posOn = isDetent && (st?.switchDetentDir ?? 0) > 0;
-              nodes.detentNeg.style.borderColor = negOn ? "#ffffff" : `${color}99`;
-              nodes.detentNeg.style.background = negOn ? color : "transparent";
-              nodes.detentNeg.style.boxShadow = negOn ? `0 0 8px ${color}` : "none";
-              nodes.detentPos.style.borderColor = posOn ? "#ffffff" : `${color}99`;
-              nodes.detentPos.style.background = posOn ? color : "transparent";
-              nodes.detentPos.style.boxShadow = posOn ? `0 0 8px ${color}` : "none";
+              const negCol = isTurningOff ? "#94a3b8" : color;
+              const posCol = isTurningOff ? "#94a3b8" : color;
+              nodes.detentNeg.style.borderColor = negOn ? "#ffffff" : `${negCol}99`;
+              nodes.detentNeg.style.background = negOn ? negCol : "transparent";
+              nodes.detentNeg.style.boxShadow = negOn ? `0 0 8px ${negCol}` : "none";
+              nodes.detentPos.style.borderColor = posOn ? "#ffffff" : `${posCol}99`;
+              nodes.detentPos.style.background = posOn ? posCol : "transparent";
+              nodes.detentPos.style.boxShadow = posOn ? `0 0 8px ${posCol}` : "none";
             }
           }
         }
@@ -899,16 +920,19 @@ export class TouchControlsOverlay {
           nodes.handle.style.height = `${diam}px`;
           const scaleVal = isPressedVisually ? 0.92 : 1;
           nodes.handle.style.transform = `translate(calc(-50% + ${offsetX.toFixed(1)}px), calc(-50% + ${offsetY.toFixed(1)}px)) scale(${scaleVal})`;
-          nodes.handle.style.border = `2px solid ${isPressedVisually ? "#ffffff" : color}`;
-          nodes.handle.style.background = isPressedVisually
-            ? `${color}99`
-            : "rgba(15, 23, 42, 0.55)";
+          const handleBorder = isDetent && isTurningOff ? "#cbd5e1" : (isPressedVisually ? "#ffffff" : color);
+          nodes.handle.style.border = `2px solid ${handleBorder}`;
+          nodes.handle.style.background = isDetent && isTurningOff
+            ? "rgba(51, 65, 85, 0.85)"
+            : isPressedVisually
+              ? `${color}99`
+              : "rgba(15, 23, 42, 0.55)";
           nodes.handle.style.boxShadow = isLockedVisually || isDetent
-            ? `0 0 12px ${color}88, inset 0 2px 6px rgba(0,0,0,0.45)`
+            ? `0 0 12px ${isDetent && isTurningOff ? "rgba(148,163,184,0.5)" : `${color}88`}, inset 0 2px 6px rgba(0,0,0,0.45)`
             : isTouching && !isDragActive
               ? `0 0 8px ${color}66, inset 0 2px 5px rgba(0,0,0,0.4)`
               : "0 4px 14px rgba(0,0,0,0.42)";
-          nodes.handle.style.opacity = isPressedVisually ? "0.98" : "0.72";
+          nodes.handle.style.opacity = isPressedVisually ? "0.98" : (isDetent && isTurningOff ? "0.88" : "0.72");
         }
         if (nodes.handleIcon) {
           nodes.handleIcon.textContent = icon;

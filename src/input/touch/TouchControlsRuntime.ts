@@ -1074,8 +1074,62 @@ export class TouchControlsRuntime {
     if (kind === "switch") {
       const radiusPx = Math.max(22, (widget.scale ?? 0.085) * containerH);
       const isHorizontal = widget.switchAxis === "horizontal";
+      const slideMode = widget.switchSlideMode || "directional";
       const axisDelta = isHorizontal ? localX - st.startPxX : localY - st.startPxY;
       const dragStartPx = Math.max(10, radiusPx * 0.24);
+      const engageThresh = 0.62;
+      const disengageThresh = 0.32;
+
+      if (slideMode === "directional") {
+        // Vertical: OFF -> drag UP (-1) to turn ON; ON -> drag DOWN (+1) to turn OFF
+        // Horizontal: OFF -> drag RIGHT (+1) to turn ON; ON -> drag LEFT (-1) to turn OFF
+        const validDir = st.switchOnAtTouchStart
+          ? (isHorizontal ? -1 : 1)
+          : (isHorizontal ? 1 : -1);
+        const progressPx = axisDelta * validDir;
+        const throwPx = Math.max(44, radiusPx * (widget.switchTrackLength ?? 2.2) * 0.85);
+
+        if (progressPx >= dragStartPx) {
+          st.switchDragActive = true;
+        }
+        if (!st.switchDragActive) {
+          st.switchVisualOffset = 0;
+          st.switchDetentEngaged = false;
+          st.switchDetentDir = 0;
+          st.thumbPxX = st.basePxX;
+          st.thumbPxY = st.basePxY;
+          return;
+        }
+
+        st.switchDetentDir = validDir;
+        const rawNorm = Math.max(0, Math.min(1, progressPx / throwPx));
+        if (!st.switchDetentEngaged && rawNorm >= engageThresh) {
+          st.switchDetentEngaged = true;
+          st.switchOn = !st.switchOnAtTouchStart;
+          try {
+            if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+              navigator.vibrate(12);
+            }
+          } catch {}
+        } else if (st.switchDetentEngaged && rawNorm <= disengageThresh) {
+          st.switchDetentEngaged = false;
+          st.switchOn = st.switchOnAtTouchStart;
+          try {
+            if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+              navigator.vibrate(8);
+            }
+          } catch {}
+        }
+
+        const visualFrac = st.switchDetentEngaged
+          ? 1.0
+          : Math.pow(Math.min(1, rawNorm / engageThresh), 1.35) * 0.48;
+        st.switchVisualOffset = validDir * visualFrac;
+        st.thumbPxX = isHorizontal ? st.basePxX + st.switchVisualOffset * throwPx : st.basePxX;
+        st.thumbPxY = isHorizontal ? st.basePxY : st.basePxY + st.switchVisualOffset * throwPx;
+        return;
+      }
+
       const halfThrowPx = Math.max(36, radiusPx * (widget.switchTrackLength ?? 2.2) * 0.55);
 
       if (Math.abs(axisDelta) >= dragStartPx) {
@@ -1092,17 +1146,11 @@ export class TouchControlsRuntime {
 
       const rawNorm = Math.max(-1, Math.min(1, axisDelta / halfThrowPx));
       const absNorm = Math.abs(rawNorm);
-      const engageThresh = 0.62;
-      const disengageThresh = 0.32;
 
       if (!st.switchDetentEngaged && absNorm >= engageThresh) {
         st.switchDetentEngaged = true;
         st.switchDetentDir = rawNorm < 0 ? -1 : 1;
-        if ((widget.switchSlideMode || "eitherDirectionToggles") === "directional") {
-          st.switchOn = isHorizontal ? st.switchDetentDir > 0 : st.switchDetentDir < 0;
-        } else {
-          st.switchOn = !st.switchOnAtTouchStart;
-        }
+        st.switchOn = !st.switchOnAtTouchStart;
         try {
           if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
             navigator.vibrate(12);

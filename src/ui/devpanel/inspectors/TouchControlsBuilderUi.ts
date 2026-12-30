@@ -612,8 +612,8 @@ export class TouchControlsBuilderUi {
             <label style="display:inline-flex;align-items:center;gap:4px;">
               <span style="color:#94a3b8;font-weight:700;">Slide Mode:</span>
               <select id="touch-w-switch-mode" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
-                <option value="eitherDirectionToggles" ${(widget.switchSlideMode || "eitherDirectionToggles") === "eitherDirectionToggles" ? "selected" : ""}>Either Direction Toggles</option>
-                <option value="directional" ${widget.switchSlideMode === "directional" ? "selected" : ""}>Directional (Up/Right = ON)</option>
+                <option value="directional" ${(widget.switchSlideMode || "directional") === "directional" ? "selected" : ""}>Directional (Up/Right = ON, Down/Left = OFF)</option>
+                <option value="eitherDirectionToggles" ${widget.switchSlideMode === "eitherDirectionToggles" ? "selected" : ""}>Either Direction Toggles</option>
               </select>
             </label>
             <label style="display:inline-flex;align-items:center;gap:4px;">
@@ -857,7 +857,7 @@ export class TouchControlsBuilderUi {
                 switchAxis: "vertical",
                 switchTrackLength: 2.2,
                 switchAppearance: "handleOnlyUntilDragged",
-                switchSlideMode: "eitherDirectionToggles",
+                switchSlideMode: "directional",
               }
           : type === "trackpad"
             ? {

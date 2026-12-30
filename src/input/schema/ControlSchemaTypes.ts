@@ -1279,7 +1279,7 @@ export interface TouchWidgetConfig {
   switchAxis?: "vertical" | "horizontal"; // Default "vertical"
   switchTrackLength?: number; // Multiplier of button diameter (default 2.2)
   switchAppearance?: "full" | "handleOnlyUntilDragged"; // Default "handleOnlyUntilDragged"
-  switchSlideMode?: "eitherDirectionToggles" | "directional"; // Default "eitherDirectionToggles"
+  switchSlideMode?: "eitherDirectionToggles" | "directional"; // Default "directional" (Up/Right = ON, Down/Left = OFF)
   // Button lock-toggle options
   lockTargetGroup?: string; // Button option: tapping toggles Position Lock for joysticks in this Lock Group (e.g. "aim")
   lockTargetWidgetId?: string; // Optional default joystick widget ID to lock when nothing in lockTargetGroup is currently touched or locked
