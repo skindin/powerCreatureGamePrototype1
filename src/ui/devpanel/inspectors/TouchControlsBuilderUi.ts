@@ -537,9 +537,13 @@ export class TouchControlsBuilderUi {
               <input id="touch-w-drag-cancel" type="checkbox" ${widget.enableDragCancel !== false ? "checked" : ""} />
               <span>Drag-Back-to-Center Cancel</span>
             </label>
-            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Double-tapping toggles between button mode (hold emits :hold) and full joystick mode (aim/rings)">
-              <input id="touch-w-double-tap-alt" type="checkbox" ${widget.doubleTapTogglesAltMode ? "checked" : ""} />
-              <span>Double-Tap Swaps Button ↔ Joystick</span>
+            <label style="display:inline-flex;align-items:center;gap:4px;" title="Optionally swap this widget between button mode (hold emits :hold) and full joystick mode (aim/rings)">
+              <span style="color:#94a3b8;font-weight:700;">Swap Mode:</span>
+              <select id="touch-w-alt-mode-swap" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
+                <option value="none" ${(!widget.tapTogglesAltMode && !widget.doubleTapTogglesAltMode) ? "selected" : ""}>Off</option>
+                <option value="tap" ${widget.tapTogglesAltMode ? "selected" : ""}>Single Tap</option>
+                <option value="doubleTap" ${(!widget.tapTogglesAltMode && widget.doubleTapTogglesAltMode) ? "selected" : ""}>Double Tap</option>
+              </select>
             </label>
             <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Draw a hollow ring at the center of the screen and a cursor mirroring this stick's position inside its base once you drag in a direction">
               <input id="touch-w-char-ring" type="checkbox" ${charRingEnabled ? "checked" : ""} />
@@ -1175,9 +1179,11 @@ export class TouchControlsBuilderUi {
       cb.onMutated(false);
     });
 
-    const doubleTapAltChk = root.querySelector("#touch-w-double-tap-alt") as HTMLInputElement | null;
-    doubleTapAltChk?.addEventListener("change", () => {
-      selected.doubleTapTogglesAltMode = doubleTapAltChk.checked;
+    const altModeSwapSel = root.querySelector("#touch-w-alt-mode-swap") as HTMLSelectElement | null;
+    altModeSwapSel?.addEventListener("change", () => {
+      const val = altModeSwapSel.value;
+      selected.tapTogglesAltMode = val === "tap";
+      selected.doubleTapTogglesAltMode = val === "doubleTap";
       cb.onMutated(false);
     });
 

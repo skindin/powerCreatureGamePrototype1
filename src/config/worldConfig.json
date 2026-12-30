@@ -28684,7 +28684,6 @@
                 "holdMinMs": 220,
                 "enableDragCancel": false,
                 "positionLockTrigger": "tap",
-                "doubleTapTogglesAltMode": true,
                 "showCharacterRing": true,
                 "rings": [
                   {
@@ -28708,7 +28707,8 @@
                   }
                 ],
                 "tapTogglesPositionLock": true,
-                "positionLockGroup": "aim"
+                "positionLockGroup": "aim",
+                "tapTogglesAltMode": true
               },
               {
                 "id": "gun_stick",
@@ -31993,7 +31993,6 @@
               "holdMinMs": 220,
               "enableDragCancel": false,
               "positionLockTrigger": "tap",
-              "doubleTapTogglesAltMode": true,
               "showCharacterRing": true,
               "rings": [
                 {
@@ -32017,7 +32016,8 @@
                 }
               ],
               "tapTogglesPositionLock": true,
-              "positionLockGroup": "aim"
+              "positionLockGroup": "aim",
+              "tapTogglesAltMode": true
             },
             {
               "id": "gun_stick",

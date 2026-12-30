@@ -5207,9 +5207,9 @@ export class ModularBlockEvaluator {
                     const previewAim =
                       execCtx.touchStates && b.touchAimVectorCode && autoBarfAimAngle !== null
                         ? {
-                            x: originObjForBarf.position.x + Math.cos(autoBarfAimAngle) * 6,
-                            y: originObjForBarf.position.y + Math.sin(autoBarfAimAngle) * 6,
-                          }
+                          x: originObjForBarf.position.x + Math.cos(autoBarfAimAngle) * 6,
+                          y: originObjForBarf.position.y + Math.sin(autoBarfAimAngle) * 6,
+                        }
                         : effAimForBarf;
                     ThrowCapability.updateTrajectoryPreview(
                       char,
@@ -5323,6 +5323,11 @@ export class ModularBlockEvaluator {
               }
             }
 
+            const isTouchAutoFillDropHeld = Boolean(
+              execCtx.touchStates &&
+              touchBarfWid &&
+              execCtx.touchStates.isDown(`Touch:${touchBarfWid}:doubleTapHold`)
+            );
             const depSlot = b.depositTrigger?.code
               ? b.depositTrigger
               : (b.aimTrigger?.code ? b.aimTrigger : b.chargeTrigger);
@@ -5335,12 +5340,13 @@ export class ModularBlockEvaluator {
               !isLaserAiming &&
               !isLaserFiring &&
               VomitCapability.canDepositIntoMouth(char) &&
-              (isSlotActive(depSlot, "hold", false, b.id, "vomit.deposit") ||
+              (isTouchAutoFillDropHeld ||
+                isSlotActive(depSlot, "hold", false, b.id, "vomit.deposit") ||
                 isVomitCodeHeld(depSlot.code) ||
                 isButtonCodePhysicallyDown(depSlot.code))
             );
             if (isDepHeld && depSlot) {
-              if (b.autoDropAtFullSizeOnDropHold && isItemDropSlotHeldPre) {
+              if (b.autoDropAtFullSizeOnDropHold && (isItemDropSlotHeldPre || isTouchAutoFillDropHeld)) {
                 const heldBarfObj = char.heldObject && VomitCapability.isVomitBall(char, char.heldObject)
                   ? char.heldObject
                   : null;

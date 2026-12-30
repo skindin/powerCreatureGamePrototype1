@@ -38,6 +38,7 @@ export interface LiveTouchWidgetState {
   inCancelZone: boolean;
   isHold: boolean;
   altModeActive: boolean;
+  altModeBeforeLastTap: boolean;
   positionLockEnabled: boolean;
   lockedActive: boolean;
   lockHoldProgress: number;
@@ -209,6 +210,7 @@ export class TouchControlsRuntime {
         inCancelZone: false,
         isHold: false,
         altModeActive: false,
+        altModeBeforeLastTap: false,
         positionLockEnabled: false,
         lockedActive: false,
         lockHoldProgress: 0,
@@ -259,7 +261,10 @@ export class TouchControlsRuntime {
 
   private getPositionLockTrigger(widget?: TouchWidgetConfig | null): TouchPositionLockTrigger {
     if (!widget) return "none";
-    if (widget.doubleTapTogglesAltMode && !this.states.get(widget.id)?.altModeActive) {
+    if (
+      (widget.tapTogglesAltMode || widget.doubleTapTogglesAltMode) &&
+      !this.states.get(widget.id)?.altModeActive
+    ) {
       return "none";
     }
     if (widget.positionLockTrigger) return widget.positionLockTrigger;
@@ -612,6 +617,13 @@ export class TouchControlsRuntime {
       st.isDoubleTapHold = now - st.lastTapReleaseMs <= doubleTapWindowMs;
       if (st.isDoubleTapHold) {
         st.lastTapReleaseMs = -1e9;
+        if (widget.tapTogglesAltMode) {
+          // Undo Tap 1's mode toggle so double-tap & hold stays in the mode you started in
+          st.altModeActive = st.altModeBeforeLastTap;
+          st.positionLockEnabled = false;
+          st.lockedActive = false;
+          st.lockHoldProgress = 0;
+        }
       }
     } else {
       st.isDoubleTapHold = false;
@@ -772,13 +784,28 @@ export class TouchControlsRuntime {
                 wasLockedActive &&
                 !st.inCancelZone &&
                 (st.hasDraggedOut || st.isCenterHold);
-              if (st.isDoubleTapHold && widget?.doubleTapTogglesAltMode) {
+              if (st.isDoubleTapHold && (widget?.tapTogglesAltMode || widget?.doubleTapTogglesAltMode)) {
                 const lockGroup = this.getEffectiveLockGroup(widget);
                 if (lockGroup) this.armedLockGroups.delete(lockGroup);
                 this.armedLockGroups.delete("*");
                 this.pendingPulseCodes.add(`Touch:${st.id}:doubleTap`);
                 st.lastTapReleaseMs = -1e9;
+                if (widget?.doubleTapTogglesAltMode && !widget?.tapTogglesAltMode) {
+                  st.altModeActive = !st.altModeActive;
+                }
+                st.positionLockEnabled = false;
+                st.lockedActive = false;
+                st.lockHoldProgress = 0;
+                st.transferredLockOnTouchStart = false;
+                this.clearWidgetLock(st.id);
+              } else if (widget?.tapTogglesAltMode) {
+                const lockGroup = this.getEffectiveLockGroup(widget);
+                if (lockGroup) this.armedLockGroups.delete(lockGroup);
+                this.armedLockGroups.delete("*");
+                st.altModeBeforeLastTap = st.altModeActive;
                 st.altModeActive = !st.altModeActive;
+                st.lastTapReleaseMs = now;
+                this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
                 st.positionLockEnabled = false;
                 st.lockedActive = false;
                 st.lockHoldProgress = 0;
@@ -998,7 +1025,7 @@ export class TouchControlsRuntime {
             if (st.isDoubleTapHold) {
               this.pendingPulseCodes.add(`Touch:${st.id}:doubleTap`);
               st.lastTapReleaseMs = -1e9;
-              if (widget?.doubleTapTogglesAltMode) {
+              if (widget?.doubleTapTogglesAltMode && !widget?.tapTogglesAltMode) {
                 st.altModeActive = !st.altModeActive;
                 if (!st.altModeActive) {
                   st.positionLockEnabled = false;
@@ -1009,6 +1036,14 @@ export class TouchControlsRuntime {
               this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
               this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
               st.lastTapReleaseMs = now;
+              if (widget?.tapTogglesAltMode) {
+                st.altModeBeforeLastTap = st.altModeActive;
+                st.altModeActive = !st.altModeActive;
+                st.positionLockEnabled = false;
+                st.lockedActive = false;
+                st.lockHoldProgress = 0;
+                this.clearWidgetLock(st.id);
+              }
             }
           }
           if (!st.emittedCenterHoldFrame) {
@@ -1308,8 +1343,11 @@ export class TouchControlsRuntime {
     let dist = Math.hypot(dx, dy);
     const preFollowDist = dist;
 
-    if (widget.doubleTapTogglesAltMode && !st.altModeActive) {
-      // Button mode: ignore slight finger drift so tapping/double-tapping never counts as a drag
+    if (
+      ((widget.tapTogglesAltMode || widget.doubleTapTogglesAltMode) && !st.altModeActive) ||
+      (widget.tapTogglesAltMode && st.isDoubleTapHold)
+    ) {
+      // Button / double-tap-hold mode: ignore slight finger drift so tapping/double-tapping never counts as a drag
       st.rawMag = 0;
       st.rawVector = { x: 0, y: 0 };
       st.vector = { x: 0, y: 0 };
@@ -1574,7 +1612,11 @@ export class TouchControlsRuntime {
           this.activeCodes.add(`Touch:${w.id}:doubleTapHold`);
           this.analogValues.set(`Touch:${w.id}:doubleTapHold`, 1.0);
         }
-        if (w.doubleTapTogglesAltMode && !st.altModeActive) {
+        if (w.tapTogglesAltMode && st.touching && st.isDoubleTapHold) {
+          // Double-tap & hold overrides both modes with pure :doubleTapHold (e.g. fill & auto-drop barf balls)
+          continue;
+        }
+        if ((w.tapTogglesAltMode || w.doubleTapTogglesAltMode) && !st.altModeActive) {
           const depositHoldMinMs = Math.max(w.holdMinMs ?? 220, w.tapMaxMs ?? 220);
           if (st.touching && now - st.touchStartMs >= depositHoldMinMs) {
             this.activeCodes.add(`Touch:${w.id}:hold`);
@@ -1623,7 +1665,11 @@ export class TouchControlsRuntime {
           this.activeCodes.add(`Touch:${w.id}:doubleTapHold`);
           this.analogValues.set(`Touch:${w.id}:doubleTapHold`, 1.0);
         }
-        if (w.doubleTapTogglesAltMode && !st.altModeActive) {
+        if (w.tapTogglesAltMode && st.touching && st.isDoubleTapHold) {
+          // Double-tap & hold overrides both modes with pure :doubleTapHold (e.g. fill & auto-drop barf balls)
+          continue;
+        }
+        if ((w.tapTogglesAltMode || w.doubleTapTogglesAltMode) && !st.altModeActive) {
           const depositHoldMinMs = Math.max(w.holdMinMs ?? 220, w.tapMaxMs ?? 220);
           if (st.touching && now - st.touchStartMs >= depositHoldMinMs) {
             this.activeCodes.add(`Touch:${w.id}:hold`);
@@ -1738,7 +1784,10 @@ export class TouchControlsRuntime {
     for (const w of widgets) {
       if (!w || !w.id || !this.isCharacterRingEnabled(w)) continue;
       const st = this.states.get(w.id);
-      if (w.doubleTapTogglesAltMode && !st?.altModeActive) continue;
+      if (
+        ((w.tapTogglesAltMode || w.doubleTapTogglesAltMode) && !st?.altModeActive) ||
+        (w.tapTogglesAltMode && st?.isDoubleTapHold)
+      ) continue;
       // Show while actively touching: sticks without drag-cancel (e.g. Speed Ball roll stick) appear as soon as deflected
       const showWhenDeflected = w.enableDragCancel === false;
       if (!st || !st.touching || (!st.hasDraggedOut && !(showWhenDeflected && st.rawMag > 0.04))) continue;

@@ -635,10 +635,11 @@ export class TouchControlsOverlay {
       const radiusPx = Math.max(22, (widget.scale ?? (kind === "button" ? 0.085 : 0.14)) * hPx);
 
       if (kind === "joystick") {
-        const isAltModeWidget = Boolean(widget.doubleTapTogglesAltMode);
+        const isAltModeWidget = Boolean(widget.tapTogglesAltMode || widget.doubleTapTogglesAltMode);
         const isAltModeActive = Boolean(st?.altModeActive);
-        const isAltButtonMode = isAltModeWidget && !isAltModeActive;
-        const isAltJoystickMode = isAltModeWidget && isAltModeActive;
+        const isDoubleTapFillDrop = Boolean(widget.tapTogglesAltMode && isTouching && st?.isDoubleTapHold);
+        const isAltButtonMode = (isAltModeWidget && !isAltModeActive) || isDoubleTapFillDrop;
+        const isAltJoystickMode = isAltModeWidget && isAltModeActive && !isDoubleTapFillDrop;
         const handleOnlyUntilActive = widget.appearance === "handleOnlyUntilActive";
         const isActiveStanceZoneOwner = Boolean(
           widget.activationZoneStance &&
@@ -784,11 +785,13 @@ export class TouchControlsOverlay {
           );
           const idleAccentColor = isTouchSprintOn
             ? "#f59e0b"
-            : isRollForwardMode
-              ? "#22d3ee"
-              : isAltJoystickMode
-                ? "#bef264"
-                : color;
+            : isDoubleTapFillDrop
+              ? "#22c55e"
+              : isRollForwardMode
+                ? "#22d3ee"
+                : isAltJoystickMode
+                  ? "#bef264"
+                  : color;
 
           nodes.handle.style.display = "flex";
           nodes.handle.style.left = `${thumbPxX}px`;
@@ -796,7 +799,7 @@ export class TouchControlsOverlay {
           nodes.handle.style.width = `${handleDiameter}px`;
           nodes.handle.style.height = `${handleDiameter}px`;
           nodes.handle.style.border = `2px solid ${
-            st?.inCancelZone ? "#ef4444" : isRollForwardMode ? "#22d3ee" : isAltJoystickMode ? "#bef264" : isTouching ? "#ffffff" : idleAccentColor
+            st?.inCancelZone ? "#ef4444" : isDoubleTapFillDrop ? "#22c55e" : isRollForwardMode ? "#22d3ee" : isAltJoystickMode ? "#bef264" : isTouching ? "#ffffff" : idleAccentColor
           }`;
           nodes.handle.style.background = st?.inCancelZone
             ? "rgba(239, 68, 68, 0.55)"
@@ -807,10 +810,12 @@ export class TouchControlsOverlay {
                 : isAltJoystickMode
                   ? "rgba(132, 204, 22, 0.28)"
                   : "rgba(15, 23, 42, 0.62)";
-          nodes.handle.style.boxShadow = isRollForwardMode
-            ? "0 0 12px #22d3ee, 0 4px 14px rgba(0,0,0,0.45)"
-            : isAltJoystickMode
-              ? "0 0 10px #bef264, 0 4px 14px rgba(0,0,0,0.45)"
+          nodes.handle.style.boxShadow = isDoubleTapFillDrop
+            ? "0 0 12px #22c55e, 0 4px 14px rgba(0,0,0,0.45)"
+            : isRollForwardMode
+              ? "0 0 12px #22d3ee, 0 4px 14px rgba(0,0,0,0.45)"
+              : isAltJoystickMode
+                ? "0 0 10px #bef264, 0 4px 14px rgba(0,0,0,0.45)"
               : isTouching
                 ? "0 4px 14px rgba(0,0,0,0.45)"
                 : isLockActive
@@ -840,19 +845,22 @@ export class TouchControlsOverlay {
             }
           }
           if (nodes.lockBadge) {
-            const showAltBadge = isAltJoystickMode && !isLockEnabled;
-            nodes.lockBadge.style.display = (isLockEnabled || showAltBadge) ? "flex" : "none";
-            if (isLockEnabled || showAltBadge) {
+            const showDropBadge = isDoubleTapFillDrop;
+            const showAltBadge = !showDropBadge && isAltJoystickMode && !isLockEnabled;
+            nodes.lockBadge.style.display = (isLockEnabled || showAltBadge || showDropBadge) ? "flex" : "none";
+            if (isLockEnabled || showAltBadge || showDropBadge) {
               const badgeSize = Math.max(16, Math.round(handleDiameter * 0.34));
               nodes.lockBadge.style.width = `${badgeSize}px`;
               nodes.lockBadge.style.height = `${badgeSize}px`;
               nodes.lockBadge.style.fontSize = `${Math.max(9, Math.round(badgeSize * 0.58))}px`;
-              nodes.lockBadge.style.borderColor = showAltBadge
-                ? "#bef264"
-                : isLockActive
-                  ? idleAccentColor
-                  : "rgba(255, 255, 255, 0.7)";
-              nodes.lockBadge.textContent = showAltBadge ? "🎯" : "🔒";
+              nodes.lockBadge.style.borderColor = showDropBadge
+                ? "#22c55e"
+                : showAltBadge
+                  ? "#bef264"
+                  : isLockActive
+                    ? idleAccentColor
+                    : "rgba(255, 255, 255, 0.7)";
+              nodes.lockBadge.textContent = showDropBadge ? "⬇️" : showAltBadge ? "🎯" : "🔒";
             }
           }
         }

@@ -934,7 +934,7 @@ export function createDefaultBulkerTouchConfig(): TouchConfig {
     tapTogglesPositionLock: true,
     positionLockTrigger: "tap",
     positionLockGroup: "aim",
-    doubleTapTogglesAltMode: true,
+    tapTogglesAltMode: true,
     showCharacterRing: true,
     rings: [
       {
