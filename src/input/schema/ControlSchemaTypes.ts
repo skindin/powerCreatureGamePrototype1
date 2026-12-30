@@ -1234,6 +1234,7 @@ export interface TouchDeflectionRing {
   innerRadius?: number;        // 0.0 to 1.0 (0 = innermost solid area, no hole; CAN overlap another inner ring!)
   outerRadius?: number;        // 0.0 to 1.0 (e.g. 1.0 while another inner ring [0..0.28] also exists)
   color?: string;
+  icon?: string; // Optional emoji shown on the center-screen visualizer cursor dot when inside this ring
   includeBeyondOuter?: boolean; // Stay active when finger drags past outerRadius (default true when outerRadius >= 0.99)
   edgeOnly?: boolean; // Trigger only when dragged all the way to the outer stick boundary edge (1.0), matching border follow-drag
   // Legacy compatibility aliases

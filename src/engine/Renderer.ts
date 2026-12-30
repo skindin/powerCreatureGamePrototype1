@@ -3291,25 +3291,30 @@ export class Renderer {
       ctx.restore();
 
       ctx.save();
-      // Outer dark halo
+      const badgeColor = ind.inCancelZone
+        ? "#ef4444"
+        : (ind.isEdgeActive ? edgeAccent : (ind.cursorColor || baseAccent));
+      // Action emoji cursor badge
       ctx.beginPath();
-      ctx.arc(dotX, dotY, 7.5, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(15, 23, 42, 0.48)";
-      ctx.fill();
-
-      // Crisp cursor dot
-      ctx.beginPath();
-      ctx.arc(dotX, dotY, 5.5, 0, Math.PI * 2);
-      ctx.fillStyle = ind.inCancelZone ? "#ef4444" : (ind.isEdgeActive ? "#ffffff" : baseAccent);
-      ctx.strokeStyle = ind.isEdgeActive ? edgeAccent : "#ffffff";
+      ctx.arc(dotX, dotY, 12.5, 0, Math.PI * 2);
+      ctx.fillStyle = ind.inCancelZone ? "rgba(127, 29, 29, 0.85)" : "rgba(15, 23, 42, 0.78)";
+      ctx.strokeStyle = badgeColor;
       ctx.lineWidth = 2;
-      ctx.globalAlpha = ind.isEdgeActive ? 0.85 : 0.68;
+      ctx.globalAlpha = ind.isEdgeActive || ind.inCancelZone ? 0.88 : 0.78;
       if (ind.isEdgeActive) {
         ctx.shadowBlur = 6;
         ctx.shadowColor = edgeAccent;
       }
       ctx.fill();
       ctx.stroke();
+
+      ctx.shadowBlur = 0;
+      ctx.font = "13px 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = ind.inCancelZone ? "#ef4444" : "#f8fafc";
+      ctx.globalAlpha = 0.95;
+      ctx.fillText(ind.inCancelZone ? "❌" : (ind.cursorIcon || "•"), dotX, dotY + 0.5);
       ctx.restore();
     }
     ctx.restore();

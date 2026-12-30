@@ -553,6 +553,7 @@ export class TouchControlsBuilderUi {
                   return `
                     <div class="touch-ring-row" data-ring-idx="${idx}" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:rgba(0,0,0,0.28);border:1px solid rgba(148,163,184,0.2);border-radius:4px;padding:4px 6px;font-size:0.64rem;">
                       <input type="color" class="touch-ring-color" data-ring-idx="${idx}" value="${esc(r.color || widget.color || "#38bdf8")}" style="width:22px;height:22px;padding:0;border:none;background:transparent;cursor:pointer;" />
+                      <input type="text" class="touch-ring-icon dev-input" data-ring-idx="${idx}" value="${esc(r.icon ?? "")}" placeholder="🎯" title="Optional emoji shown on the center-screen visualizer dot when inside this ring" style="width:32px;text-align:center;font-size:0.72rem;padding:1px 2px;" />
                       <input type="text" class="touch-ring-name dev-input" data-ring-idx="${idx}" value="${esc(r.name || r.signalId || r.id)}" placeholder="Ring Name" style="flex:1;min-width:95px;font-size:0.68rem;padding:2px 5px;" />
                       <label style="display:inline-flex;align-items:center;gap:3px;color:#fbbf24;cursor:pointer;" title="Trigger only when dragged all the way to the outer stick border edge (matches follow-drag)">
                         <input type="checkbox" class="touch-ring-edge-only" data-ring-idx="${idx}" ${edgeOnly ? "checked" : ""} />
@@ -1171,6 +1172,16 @@ export class TouchControlsBuilderUi {
         if (!r) return;
         r.color = inp.value;
         cb.onMutated(true);
+      });
+    });
+
+    root.querySelectorAll(".touch-ring-icon").forEach((el) => {
+      const inp = el as HTMLInputElement;
+      inp.addEventListener("change", () => {
+        const r = getRing(Number(inp.dataset.ringIdx));
+        if (!r) return;
+        r.icon = inp.value.trim() || undefined;
+        cb.onMutated(false);
       });
     });
 

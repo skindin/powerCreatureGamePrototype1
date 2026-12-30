@@ -3319,7 +3319,8 @@
                 "innerRadius": 0,
                 "outerRadius": 1,
                 "color": "#38bdf8",
-                "includeBeyondOuter": true
+                "includeBeyondOuter": true,
+                "icon": "🏃"
               }
             ]
           },
@@ -3359,7 +3360,8 @@
                 "innerRadius": 0.28,
                 "outerRadius": 1,
                 "color": "#f59e0b",
-                "includeBeyondOuter": true
+                "includeBeyondOuter": true,
+                "icon": "⚾"
               }
             ],
             "showCharacterRing": true,
@@ -3396,7 +3398,8 @@
                 "outerRadius": 1,
                 "color": "#ef4444",
                 "includeBeyondOuter": true,
-                "edgeOnly": true
+                "edgeOnly": true,
+                "icon": "☢️"
               },
               {
                 "id": "ring_laser_aim",
@@ -3404,7 +3407,8 @@
                 "innerRadius": 0,
                 "outerRadius": 1,
                 "color": "#f87171",
-                "includeBeyondOuter": true
+                "includeBeyondOuter": true,
+                "icon": "🎯"
               }
             ],
             "showCharacterRing": true,
@@ -3440,7 +3444,8 @@
                 "outerRadius": 1,
                 "color": "#fb923c",
                 "includeBeyondOuter": true,
-                "edgeOnly": true
+                "edgeOnly": true,
+                "icon": "🔫"
               },
               {
                 "id": "ring_gun_aim",
@@ -3448,7 +3453,8 @@
                 "innerRadius": 0,
                 "outerRadius": 1,
                 "color": "#f97316",
-                "includeBeyondOuter": true
+                "includeBeyondOuter": true,
+                "icon": "🎯"
               }
             ],
             "showCharacterRing": true,
@@ -3488,7 +3494,8 @@
                 "innerRadius": 0.28,
                 "outerRadius": 1,
                 "color": "#22c55e",
-                "includeBeyondOuter": true
+                "includeBeyondOuter": true,
+                "icon": "🍎"
               }
             ],
             "showCharacterRing": true,
@@ -3528,7 +3535,8 @@
                 "innerRadius": 0.25,
                 "outerRadius": 0.42,
                 "color": "#f59e0b",
-                "includeBeyondOuter": false
+                "includeBeyondOuter": false,
+                "icon": "⬇️"
               },
               {
                 "id": "ring_grab_select",
@@ -3536,7 +3544,8 @@
                 "innerRadius": 0.42,
                 "outerRadius": 1,
                 "color": "#10b981",
-                "includeBeyondOuter": true
+                "includeBeyondOuter": true,
+                "icon": "✋"
               }
             ],
             "showCharacterRing": true,
@@ -7470,7 +7479,8 @@
                     "innerRadius": 0,
                     "outerRadius": 1,
                     "color": "#38bdf8",
-                    "includeBeyondOuter": true
+                    "includeBeyondOuter": true,
+                    "icon": "🏃"
                   }
                 ]
               },
@@ -7510,7 +7520,8 @@
                     "innerRadius": 0.28,
                     "outerRadius": 1,
                     "color": "#f59e0b",
-                    "includeBeyondOuter": true
+                    "includeBeyondOuter": true,
+                    "icon": "⚾"
                   }
                 ],
                 "showCharacterRing": true,
@@ -7547,7 +7558,8 @@
                     "outerRadius": 1,
                     "color": "#ef4444",
                     "includeBeyondOuter": true,
-                    "edgeOnly": true
+                    "edgeOnly": true,
+                    "icon": "☢️"
                   },
                   {
                     "id": "ring_laser_aim",
@@ -7555,7 +7567,8 @@
                     "innerRadius": 0,
                     "outerRadius": 1,
                     "color": "#f87171",
-                    "includeBeyondOuter": true
+                    "includeBeyondOuter": true,
+                    "icon": "🎯"
                   }
                 ],
                 "showCharacterRing": true,
@@ -7591,7 +7604,8 @@
                     "outerRadius": 1,
                     "color": "#fb923c",
                     "includeBeyondOuter": true,
-                    "edgeOnly": true
+                    "edgeOnly": true,
+                    "icon": "🔫"
                   },
                   {
                     "id": "ring_gun_aim",
@@ -7599,7 +7613,8 @@
                     "innerRadius": 0,
                     "outerRadius": 1,
                     "color": "#f97316",
-                    "includeBeyondOuter": true
+                    "includeBeyondOuter": true,
+                    "icon": "🎯"
                   }
                 ],
                 "showCharacterRing": true,
@@ -7639,7 +7654,8 @@
                     "innerRadius": 0.28,
                     "outerRadius": 1,
                     "color": "#22c55e",
-                    "includeBeyondOuter": true
+                    "includeBeyondOuter": true,
+                    "icon": "🍎"
                   }
                 ],
                 "showCharacterRing": true,
@@ -7679,7 +7695,8 @@
                     "innerRadius": 0.25,
                     "outerRadius": 0.42,
                     "color": "#f59e0b",
-                    "includeBeyondOuter": false
+                    "includeBeyondOuter": false,
+                    "icon": "⬇️"
                   },
                   {
                     "id": "ring_grab_select",
@@ -7687,7 +7704,8 @@
                     "innerRadius": 0.42,
                     "outerRadius": 1,
                     "color": "#10b981",
-                    "includeBeyondOuter": true
+                    "includeBeyondOuter": true,
+                    "icon": "✋"
                   }
                 ],
                 "showCharacterRing": true,
@@ -10676,7 +10694,8 @@
                   "innerRadius": 0,
                   "outerRadius": 1,
                   "color": "#38bdf8",
-                  "includeBeyondOuter": true
+                  "includeBeyondOuter": true,
+                  "icon": "🏃"
                 }
               ]
             },
@@ -10716,7 +10735,8 @@
                   "innerRadius": 0.28,
                   "outerRadius": 1,
                   "color": "#f59e0b",
-                  "includeBeyondOuter": true
+                  "includeBeyondOuter": true,
+                  "icon": "⚾"
                 }
               ],
               "showCharacterRing": true,
@@ -10753,7 +10773,8 @@
                   "outerRadius": 1,
                   "color": "#ef4444",
                   "includeBeyondOuter": true,
-                  "edgeOnly": true
+                  "edgeOnly": true,
+                  "icon": "☢️"
                 },
                 {
                   "id": "ring_laser_aim",
@@ -10761,7 +10782,8 @@
                   "innerRadius": 0,
                   "outerRadius": 1,
                   "color": "#f87171",
-                  "includeBeyondOuter": true
+                  "includeBeyondOuter": true,
+                  "icon": "🎯"
                 }
               ],
               "showCharacterRing": true,
@@ -10797,7 +10819,8 @@
                   "outerRadius": 1,
                   "color": "#fb923c",
                   "includeBeyondOuter": true,
-                  "edgeOnly": true
+                  "edgeOnly": true,
+                  "icon": "🔫"
                 },
                 {
                   "id": "ring_gun_aim",
@@ -10805,7 +10828,8 @@
                   "innerRadius": 0,
                   "outerRadius": 1,
                   "color": "#f97316",
-                  "includeBeyondOuter": true
+                  "includeBeyondOuter": true,
+                  "icon": "🎯"
                 }
               ],
               "showCharacterRing": true,
@@ -10845,7 +10869,8 @@
                   "innerRadius": 0.28,
                   "outerRadius": 1,
                   "color": "#22c55e",
-                  "includeBeyondOuter": true
+                  "includeBeyondOuter": true,
+                  "icon": "🍎"
                 }
               ],
               "showCharacterRing": true,
@@ -10885,7 +10910,8 @@
                   "innerRadius": 0.25,
                   "outerRadius": 0.42,
                   "color": "#f59e0b",
-                  "includeBeyondOuter": false
+                  "includeBeyondOuter": false,
+                  "icon": "⬇️"
                 },
                 {
                   "id": "ring_grab_select",
@@ -10893,7 +10919,8 @@
                   "innerRadius": 0.42,
                   "outerRadius": 1,
                   "color": "#10b981",
-                  "includeBeyondOuter": true
+                  "includeBeyondOuter": true,
+                  "icon": "✋"
                 }
               ],
               "showCharacterRing": true,

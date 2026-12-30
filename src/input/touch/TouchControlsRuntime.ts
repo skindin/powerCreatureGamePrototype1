@@ -7,6 +7,7 @@ import type {
 } from "../schema/ControlSchemaTypes.js";
 import {
   getNormalizedRingBounds,
+  getWidgetIcon,
   normalizeTouchWidgetType,
   parseTouchSignalCode,
 } from "./TouchSignalCatalog.js";
@@ -118,6 +119,8 @@ export interface TouchCharacterRingIndicator {
   enableDragCancel: boolean;
   inCancelZone: boolean;
   isEdgeActive: boolean;
+  cursorIcon: string;
+  cursorColor: string;
   rings: Array<{
     id: string;
     inner: number;
@@ -127,6 +130,18 @@ export interface TouchCharacterRingIndicator {
     active: boolean;
   }>;
 }
+
+const DEFAULT_RING_ICONS_BY_ID: Record<string, string> = {
+  ring_grab_drop: "⬇️",
+  ring_grab_select: "✋",
+  ring_food_select: "🍎",
+  ring_throw_aim: "⚾",
+  ring_laser_aim: "🎯",
+  ring_laser_fire: "☢️",
+  ring_gun_aim: "🎯",
+  ring_gun_fire: "🔫",
+  ring_walk: "🏃",
+};
 
 const LEGACY_RIGHT_SIDE_CHARACTER_RING_IDS = new Set([
   "throw_stick",
@@ -1350,21 +1365,48 @@ export class TouchControlsRuntime {
       // Show only while actively touching AND once direction has been applied (past deadzone)
       if (!st || !st.touching || !st.hasDraggedOut) continue;
 
-      const mappedRings = (w.rings || [])
-        .filter((r) => Boolean(r && r.id))
-        .map((r) => {
-          const { inner, outer, edgeOnly } = getNormalizedRingBounds(r);
-          return {
-            id: r.id,
-            inner,
-            outer,
-            color: r.color || w.color || "#38bdf8",
-            edgeOnly: Boolean(edgeOnly),
-            active: st.activeRingIds.has(r.id),
-          };
-        });
+      const rawRings = (w.rings || []).filter((r) => Boolean(r && r.id));
+      const mappedRings = rawRings.map((r) => {
+        const { inner, outer, edgeOnly } = getNormalizedRingBounds(r);
+        return {
+          id: r.id,
+          inner,
+          outer,
+          color: r.color || w.color || "#38bdf8",
+          edgeOnly: Boolean(edgeOnly),
+          active: st.activeRingIds.has(r.id),
+        };
+      });
 
       const isEdgeActive = mappedRings.some((r) => r.edgeOnly && r.active) || st.rawMag >= 0.985;
+
+      let cursorIcon = getWidgetIcon(w);
+      let cursorColor = w.color || "#38bdf8";
+      if (st.inCancelZone) {
+        cursorIcon = "❌";
+        cursorColor = "#ef4444";
+      } else {
+        const activePairs = rawRings
+          .map((src, idx) => ({ src, mapped: mappedRings[idx] }))
+          .filter((p) => p.mapped.active);
+
+        const edgeMatch = activePairs.find((p) => p.mapped.edgeOnly);
+        if (edgeMatch) {
+          cursorIcon = edgeMatch.src.icon?.trim() || DEFAULT_RING_ICONS_BY_ID[edgeMatch.src.id] || cursorIcon;
+          cursorColor = edgeMatch.mapped.color;
+        } else {
+          const isDeadzoneRing = (id: string) => id === "ring_cancel" || id.endsWith("_deadzone");
+          const nonDz = activePairs
+            .filter((p) => !isDeadzoneRing(p.src.id))
+            .sort((a, b) => (a.mapped.outer - a.mapped.inner) - (b.mapped.outer - b.mapped.inner));
+          const withIcon = nonDz.find((p) => Boolean(p.src.icon?.trim() || DEFAULT_RING_ICONS_BY_ID[p.src.id]));
+          const chosen = withIcon || nonDz[0] || activePairs[0];
+          if (chosen) {
+            cursorIcon = chosen.src.icon?.trim() || DEFAULT_RING_ICONS_BY_ID[chosen.src.id] || cursorIcon;
+            cursorColor = chosen.mapped.color;
+          }
+        }
+      }
 
       out.push({
         widgetId: w.id,
@@ -1377,6 +1419,8 @@ export class TouchControlsRuntime {
         enableDragCancel: w.enableDragCancel !== false,
         inCancelZone: Boolean(st.inCancelZone),
         isEdgeActive,
+        cursorIcon,
+        cursorColor,
         rings: mappedRings,
       });
     }
