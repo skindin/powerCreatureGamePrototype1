@@ -43,6 +43,8 @@ export class TouchControlsOverlay {
   private zoneEls: Map<string, HTMLElement> = new Map();
   private lastWidgets: TouchWidgetConfig[] = [];
   private activeWidgetsById: Map<string, TouchWidgetConfig> = new Map();
+  private lastStanceCharId: string | null = null;
+  private lastLocomotionMode: string | null = null;
 
   constructor(container: HTMLElement, runtime: TouchControlsRuntime) {
     this.container = container;
@@ -85,6 +87,8 @@ export class TouchControlsOverlay {
     this.overlayEl.style.display = visible ? "block" : "none";
     if (!visible) {
       this.activeMousePointerId = null;
+      this.lastStanceCharId = null;
+      this.lastLocomotionMode = null;
       this.runtime.clearAllTouches();
     }
   }
@@ -496,6 +500,71 @@ export class TouchControlsOverlay {
     this.lastWidgets = widgets || [];
     this.activeWidgetsById.clear();
 
+    const curStance = char?.locomotionMode ?? "walk";
+    const curCharId = char?.id ?? null;
+
+    // Discover stance-paired joysticks sharing the same broad activationZone (e.g. Roll & Brake/Walk on "leftHalf")
+    const stancePairByWidgetId = new Map<
+      string,
+      {
+        rollWidget: TouchWidgetConfig;
+        walkWidget: TouchWidgetConfig;
+        leftSlot: { x: number; y: number };
+        rightSlot: { x: number; y: number };
+      }
+    >();
+    const zoneGroups = new Map<string, TouchWidgetConfig[]>();
+    for (const w of this.lastWidgets) {
+      if (!w || !w.id) continue;
+      if (normalizeTouchWidgetType(w.type) !== "joystick") continue;
+      if (!w.activationZone || w.activationZone === "widget") continue;
+      if (w.activationZoneStance !== "roll" && w.activationZoneStance !== "walk") continue;
+      let list = zoneGroups.get(w.activationZone);
+      if (!list) {
+        list = [];
+        zoneGroups.set(w.activationZone, list);
+      }
+      list.push(w);
+    }
+    for (const list of zoneGroups.values()) {
+      const rollWidget = list.find((w) => w.activationZoneStance === "roll");
+      const walkWidget = list.find((w) => w.activationZoneStance === "walk");
+      if (!rollWidget || !walkWidget) continue;
+      const rx = rollWidget.x ?? 0.11;
+      const ry = rollWidget.y ?? 0.72;
+      const wx = walkWidget.x ?? 0.26;
+      const wy = walkWidget.y ?? 0.78;
+      const leftSlot = rx <= wx ? { x: rx, y: ry } : { x: wx, y: wy };
+      const rightSlot = rx <= wx ? { x: wx, y: wy } : { x: rx, y: ry };
+      const pair = { rollWidget, walkWidget, leftSlot, rightSlot };
+      stancePairByWidgetId.set(rollWidget.id, pair);
+      stancePairByWidgetId.set(walkWidget.id, pair);
+
+      // Mutate an active stick in-place between Roll <-> Walk when stance changes mid-press
+      if (
+        this.lastStanceCharId === curCharId &&
+        this.lastLocomotionMode &&
+        this.lastLocomotionMode !== curStance
+      ) {
+        const now = performance.now();
+        if (
+          curStance === "walk" &&
+          this.runtime.getState(rollWidget.id)?.touching &&
+          !this.runtime.getState(walkWidget.id)?.touching
+        ) {
+          this.runtime.transferActivePointer(rollWidget.id, walkWidget, rect, now);
+        } else if (
+          curStance === "roll" &&
+          this.runtime.getState(walkWidget.id)?.touching &&
+          !this.runtime.getState(rollWidget.id)?.touching
+        ) {
+          this.runtime.transferActivePointer(walkWidget.id, rollWidget, rect, now);
+        }
+      }
+    }
+    this.lastStanceCharId = curCharId;
+    this.lastLocomotionMode = curStance;
+
     const seenIds = new Set<string>();
     const seenZoneIds = new Set<string>();
     for (const widget of this.lastWidgets) {
@@ -533,11 +602,11 @@ export class TouchControlsOverlay {
         continue;
       }
 
-      const curStance = char?.locomotionMode ?? "walk";
       const zoneStanceOk =
         !widget.activationZoneStance ||
         widget.activationZoneStance === "any" ||
         curStance === widget.activationZoneStance;
+      const stancePair = stancePairByWidgetId.get(widget.id);
       const zoneCss = kind === "joystick" && widget.activationZone && widget.activationZone !== "widget"
         ? this.getZoneCss(widget.activationZone)
         : null;
@@ -558,8 +627,11 @@ export class TouchControlsOverlay {
         widget.id === "brake_stick" && curStance === "walk"
           ? "🚶"
           : getWidgetIcon(widget);
-      const homePxX = (widget.x ?? 0.5) * wPx;
-      const homePxY = (widget.y ?? 0.5) * hPx;
+      const slotPos = stancePair
+        ? (zoneStanceOk ? stancePair.leftSlot : stancePair.rightSlot)
+        : { x: widget.x ?? 0.5, y: widget.y ?? 0.5 };
+      const homePxX = slotPos.x * wPx;
+      const homePxY = slotPos.y * hPx;
       const radiusPx = Math.max(22, (widget.scale ?? (kind === "button" ? 0.085 : 0.14)) * hPx);
 
       if (kind === "joystick") {
@@ -569,7 +641,9 @@ export class TouchControlsOverlay {
           widget.activationZoneStance !== "any" &&
           zoneStanceOk
         );
-        const effectiveHandleOnly = handleOnlyUntilActive && !isActiveStanceZoneOwner;
+        const effectiveHandleOnly = stancePair
+          ? !zoneStanceOk
+          : (handleOnlyUntilActive && !isActiveStanceZoneOwner);
         const handleDiameter = Math.max(30, radiusPx * 2 * (widget.handleScale ?? 0.44));
         const hasBroadZone = Boolean(widget.activationZone && widget.activationZone !== "widget");
         const dragShowThresholdPx = Math.max(5, Math.min(10, radiusPx * 0.08));

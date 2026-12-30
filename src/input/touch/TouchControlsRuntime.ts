@@ -1036,6 +1036,87 @@ export class TouchControlsRuntime {
     }
   }
 
+  /**
+   * Transfers an active finger/pointer from one joystick widget to another in-place
+   * (preserving base/thumb position so mutating Roll <-> Walk mid-press never jumps).
+   */
+  public transferActivePointer(
+    fromWidgetId: string,
+    toWidget: TouchWidgetConfig,
+    containerRect: DOMRect,
+    now: number
+  ): boolean {
+    if (!fromWidgetId || !toWidget || !toWidget.id || fromWidgetId === toWidget.id) {
+      return false;
+    }
+    const fromSt = this.states.get(fromWidgetId);
+    if (!fromSt || !fromSt.touching || fromSt.pointerId === null) {
+      return false;
+    }
+    const pointerId = fromSt.pointerId;
+    const toSt = this.getOrCreateState(toWidget);
+    if (toSt.touching && toSt.pointerId !== null && toSt.pointerId !== pointerId) {
+      return false;
+    }
+
+    const w = Math.max(1, containerRect.width);
+    const h = Math.max(1, containerRect.height);
+    const localX = fromSt.lastClientX - containerRect.left;
+    const localY = fromSt.lastClientY - containerRect.top;
+
+    this.lastWidgetsById.set(toWidget.id, toWidget);
+    this.pointerToWidgetId.set(pointerId, toWidget.id);
+
+    // Copy active touch geometry & timing in-place
+    toSt.pointerId = pointerId;
+    toSt.touching = true;
+    toSt.touchStartMs = fromSt.touchStartMs;
+    toSt.lastPointerDownMs = fromSt.lastPointerDownMs;
+    toSt.lastClientX = fromSt.lastClientX;
+    toSt.lastClientY = fromSt.lastClientY;
+    toSt.lastContainerW = w;
+    toSt.lastContainerH = h;
+    toSt.homeX = toWidget.x ?? toSt.homeX;
+    toSt.homeY = toWidget.y ?? toSt.homeY;
+    toSt.basePxX = fromSt.basePxX;
+    toSt.basePxY = fromSt.basePxY;
+    toSt.thumbPxX = fromSt.thumbPxX;
+    toSt.thumbPxY = fromSt.thumbPxY;
+    toSt.startPxX = fromSt.startPxX;
+    toSt.startPxY = fromSt.startPxY;
+    toSt.maxPointerTravelPx = fromSt.maxPointerTravelPx;
+    toSt.hasDraggedOut = fromSt.hasDraggedOut;
+    toSt.isDragging = fromSt.isDragging;
+    toSt.isDoubleTapHold = fromSt.isDoubleTapHold;
+    toSt.isCenterHold = false;
+    toSt.emittedCenterHoldFrame = false;
+    toSt.inCancelZone = false;
+    toSt.isHold = fromSt.isHold;
+    toSt.activeRingIds.clear();
+    toSt.ringVectors.clear();
+
+    // Clear source widget cleanly
+    fromSt.pointerId = null;
+    fromSt.touching = false;
+    fromSt.rawMag = 0;
+    fromSt.rawVector = { x: 0, y: 0 };
+    fromSt.vector = { x: 0, y: 0 };
+    fromSt.hasDraggedOut = false;
+    fromSt.isDragging = false;
+    fromSt.isCenterHold = false;
+    fromSt.emittedCenterHoldFrame = false;
+    fromSt.isDoubleTapHold = false;
+    fromSt.inCancelZone = false;
+    fromSt.isHold = false;
+    fromSt.lastPreFollowMag = 0;
+    fromSt.maxPointerTravelPx = 0;
+    fromSt.activeRingIds.clear();
+    fromSt.ringVectors.clear();
+
+    this.updateWidgetGeometry(toWidget, toSt, localX, localY, w, h, now);
+    return true;
+  }
+
   private updateWidgetGeometry(
     widget: TouchWidgetConfig,
     st: LiveTouchWidgetState,
