@@ -887,9 +887,20 @@ export function createDefaultSpeedBallTouchConfig(): TouchConfig {
     disabledBlockTypes: ["melee"],
   };
 
+  const locomotionStanceBlock: ControlBlock = {
+    type: "locomotionStance",
+    id: "block-touch-locomotion-stance",
+    name: "Locomotion Stance Switcher",
+    enabled: true,
+    cycleTrigger: { code: null, requireCleanPress: true },
+    walkTrigger: { code: "Touch:melee_btn:press", requireCleanPress: false },
+    rollTrigger: { code: null, requireCleanPress: false },
+    flyTrigger: { code: null, requireCleanPress: false },
+  };
+
   return {
     ...base,
     widgets,
-    blocks: [rollBlock, stanceGateBlock, ...baseBlocks],
+    blocks: [rollBlock, stanceGateBlock, ...baseBlocks, locomotionStanceBlock],
   };
 }

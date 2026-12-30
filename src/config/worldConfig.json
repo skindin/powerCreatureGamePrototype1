@@ -19335,6 +19335,28 @@
                 "enabled": true,
                 "mode": "fromMovement",
                 "touchAimVectorCode": null
+              },
+              {
+                "type": "locomotionStance",
+                "id": "block-touch-locomotion-stance",
+                "name": "Locomotion Stance Switcher",
+                "enabled": true,
+                "cycleTrigger": {
+                  "code": null,
+                  "requireCleanPress": true
+                },
+                "walkTrigger": {
+                  "code": "Touch:melee_btn:press",
+                  "requireCleanPress": false
+                },
+                "rollTrigger": {
+                  "code": null,
+                  "requireCleanPress": false
+                },
+                "flyTrigger": {
+                  "code": null,
+                  "requireCleanPress": false
+                }
               }
             ],
             "mockAspectRatio": "19.5/9",
@@ -22356,6 +22378,28 @@
               "enabled": true,
               "mode": "fromMovement",
               "touchAimVectorCode": null
+            },
+            {
+              "type": "locomotionStance",
+              "id": "block-touch-locomotion-stance",
+              "name": "Locomotion Stance Switcher",
+              "enabled": true,
+              "cycleTrigger": {
+                "code": null,
+                "requireCleanPress": true
+              },
+              "walkTrigger": {
+                "code": "Touch:melee_btn:press",
+                "requireCleanPress": false
+              },
+              "rollTrigger": {
+                "code": null,
+                "requireCleanPress": false
+              },
+              "flyTrigger": {
+                "code": null,
+                "requireCleanPress": false
+              }
             }
           ],
           "mockAspectRatio": "19.5/9",

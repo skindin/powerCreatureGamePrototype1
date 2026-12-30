@@ -3781,12 +3781,19 @@ export class ModularBlockEvaluator {
 
           // Direct touch on the Roll/Accel joystick while in Walk mode immediately returns to ball/roll mode
           // (even at empty energy or inside the aim deadzone, without accelerating).
-          if (
+          const prevTouchRollKey = `_touchRollPrevDown_${b.id}`;
+          const isTouchRollDown = Boolean(
             execCtx.touchStates &&
             touchRollWid &&
-            char.locomotionMode === "walk" &&
-            !isBraking &&
             execCtx.touchStates.isWidgetTouching(touchRollWid)
+          );
+          const wasTouchRollDown = Boolean((char as any)[prevTouchRollKey]);
+          (char as any)[prevTouchRollKey] = isTouchRollDown;
+          const touchRollJustTouched = isTouchRollDown && !wasTouchRollDown;
+          if (
+            touchRollJustTouched &&
+            char.locomotionMode === "walk" &&
+            !isBraking
           ) {
             const canReenterFromTouch = Boolean(
               char.rollMovementModule &&
