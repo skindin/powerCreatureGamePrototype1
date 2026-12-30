@@ -238,6 +238,8 @@ export class RollMovementCapability {
 
     char.isActivelyWalking = false;
     if (RollMovementCapability.isBlockedByTelekinesis(char)) {
+      char.rollMovementModule.isRolling = false;
+      char.rollMovementModule.isSprinting = false;
       return;
     }
     const mod = char.rollMovementModule;
@@ -247,6 +249,7 @@ export class RollMovementCapability {
     if (isBraking) {
       mod.isBraking = true;
       mod.isRolling = false;
+      mod.isSprinting = false;
 
       // Active braking: temporarily increases roll resistance, lowers bounce, and does not require energy
       const brakeResistance = mod.brakeRollResistanceProp.get(char.properties);
@@ -308,7 +311,6 @@ export class RollMovementCapability {
     const inputMag = Math.hypot(movementInput.x, movementInput.y);
 
     if (inputMag > 0.05) {
-      mod.isRolling = true;
       const dirX = movementInput.x / inputMag;
       const dirY = movementInput.y / inputMag;
 
@@ -381,6 +383,9 @@ export class RollMovementCapability {
       const antiDrift = Math.max(0, mod.antiDriftResistanceProp.get(char.properties));
       RollMovementCapability.applyAntiDrift(char, dirX, dirY, antiDrift, dt);
 
+      mod.isRolling = powerScale > 0.001;
+      mod.isSprinting = powerScale > 0.001 && sprintingNow;
+
       if (powerScale > 0.001) {
         const effectiveAccel = accel * powerScale;
         if (enforceMax) {
@@ -431,6 +436,7 @@ export class RollMovementCapability {
       }
     } else {
       mod.isRolling = false;
+      mod.isSprinting = false;
       // No acceleration input and not braking: apply anti-drift if actively steering a roll direction
       let appliedAntiDrift = false;
       if (char.rollSteerDirection) {

@@ -2725,10 +2725,29 @@ export class Renderer {
     const endZ = preview.endZ ?? preview.z;
     const altScale = useBigger ? Renderer.getAltitudeScale(endZ, arena.wallHeight) : 1.0;
 
-    const mainColor = "rgba(255, 255, 255, 0.35)";
-    const fillColor = "rgba(255, 255, 255, 0.05)";
-    const shadowColor = "rgba(255, 255, 255, 0.10)";
-    const dotColor = "rgba(255, 255, 255, 0.45)";
+    const rollMod = char.rollMovementModule;
+    const isMaxAccel = Boolean(rollMod?.isRolling && rollMod?.isSprinting);
+    const isBaseAccel = Boolean(rollMod?.isRolling && !rollMod?.isSprinting);
+    const mainColor = isMaxAccel
+      ? "rgba(245, 158, 11, 0.55)"
+      : isBaseAccel
+        ? "rgba(56, 189, 248, 0.50)"
+        : "rgba(255, 255, 255, 0.35)";
+    const fillColor = isMaxAccel
+      ? "rgba(245, 158, 11, 0.10)"
+      : isBaseAccel
+        ? "rgba(56, 189, 248, 0.08)"
+        : "rgba(255, 255, 255, 0.05)";
+    const shadowColor = isMaxAccel
+      ? "rgba(245, 158, 11, 0.16)"
+      : isBaseAccel
+        ? "rgba(56, 189, 248, 0.14)"
+        : "rgba(255, 255, 255, 0.10)";
+    const dotColor = isMaxAccel
+      ? "rgba(251, 191, 36, 0.70)"
+      : isBaseAccel
+        ? "rgba(56, 189, 248, 0.65)"
+        : "rgba(255, 255, 255, 0.45)";
 
     // Build trimmed polyline starting at the ball's leading edge (trim ballRadius from start)
     const rawPts = preview.points && preview.points.length >= 2
