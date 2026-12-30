@@ -3208,39 +3208,51 @@ export class Renderer {
     ctx.save();
     // Anchor rings to screen center rather than following the player in world space
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    const centerX = ctx.canvas.width * 0.5;
+    // Stack all active stick ring visualizers on top of each other at screen center;
+    // draw left/movement sticks underneath right/action sticks, and dash any circle overlapping an earlier stick.
+    const cx = ctx.canvas.width * 0.5;
     const cy = ctx.canvas.height * 0.5;
     const minDim = Math.min(ctx.canvas.width, ctx.canvas.height);
-    for (const ind of indicators) {
-      const baseR = Math.max(24, ind.screenRadiusFraction * minDim);
-      const isSideSlot = ind.slot === "left" || ind.slot === "right";
-      const gap = isSideSlot ? Math.max(16, baseR * 0.2) : 0;
-      const R = isSideSlot
-        ? Math.min(baseR, Math.max(24, (ctx.canvas.width * 0.92 - gap) / 4))
-        : baseR;
-      const cx =
-        ind.slot === "left"
-          ? centerX - (R + gap * 0.5)
-          : ind.slot === "right"
-            ? centerX + (R + gap * 0.5)
-            : centerX;
+    const orderedIndicators = [...indicators].sort((a, b) => {
+      const aRank = a.slot === "left" ? 0 : 1;
+      const bRank = b.slot === "left" ? 0 : 1;
+      return aRank - bRank;
+    });
+    const drawnCircleRadii: number[] = [];
+    const overlapsPreviousStick = (radiusPx: number): boolean =>
+      drawnCircleRadii.some((prevR) => Math.abs(prevR - radiusPx) < 5);
+
+    for (const ind of orderedIndicators) {
+      const R = Math.max(24, ind.screenRadiusFraction * minDim);
       const baseAccent = ind.inCancelZone ? "#ef4444" : (ind.color || "#38bdf8");
       const activeEdgeRing = ind.rings.find((r) => r.edgeOnly && r.active);
       const edgeAccent = ind.inCancelZone ? "#ef4444" : (activeEdgeRing?.color || baseAccent);
+      const guideColor = ind.inCancelZone
+        ? "#ef4444"
+        : (ind.isEdgeActive ? edgeAccent : (ind.cursorColor || baseAccent));
+      const thisStickRadii: number[] = [];
 
-      // Collect deduplicated interior ring boundaries (no interior fills)
+      // Collect deduplicated interior ring boundaries (no interior fills).
+      // Prefer the outer-side ring's color (inner edge of the zone you're entering), keeping cancel red.
       const boundaries: Array<{ frac: number; color: string; isCancel: boolean; isActive: boolean }> = [];
-      const addBoundary = (frac: number, color: string, isCancel: boolean, isActive: boolean) => {
+      const addBoundary = (
+        frac: number,
+        color: string,
+        isCancel: boolean,
+        isActive: boolean,
+        isInnerEdge: boolean
+      ) => {
         if (frac <= 0.01 || frac >= 0.99) return;
         const existing = boundaries.find((b) => Math.abs(b.frac - frac) < 0.015);
         if (existing) {
           if (isCancel) {
             existing.isCancel = true;
             existing.color = "#ef4444";
+          } else if (isInnerEdge && !existing.isCancel) {
+            existing.color = color;
           }
           if (isActive) {
             existing.isActive = true;
-            if (!existing.isCancel) existing.color = color;
           }
           return;
         }
@@ -3251,62 +3263,81 @@ export class Renderer {
       for (const ring of ind.rings) {
         if (ring.edgeOnly) continue;
         const rColor = ring.color || baseAccent;
-        addBoundary(Math.max(0, Math.min(1, ring.inner)), rColor, false, ring.active);
-        addBoundary(Math.max(0, Math.min(1, ring.outer)), rColor, false, ring.active);
+        addBoundary(Math.max(0, Math.min(1, ring.inner)), rColor, false, ring.active, true);
+        addBoundary(Math.max(0, Math.min(1, ring.outer)), rColor, false, ring.active, false);
       }
 
       if (ind.enableDragCancel || ind.centerDeadzone > 0.08) {
         const dzColor = ind.enableDragCancel ? "#ef4444" : baseAccent;
-        addBoundary(ind.centerDeadzone, dzColor, ind.enableDragCancel, false);
+        addBoundary(ind.centerDeadzone, dzColor, ind.enableDragCancel, false, false);
       }
 
-      // Draw crisp hollow ring stroke for every interior boundary (e.g. deadzone / cancel / ring splits)
+      // Draw crisp hollow ring stroke for every interior boundary (dotted if overlapping another stick's ring)
       for (const b of boundaries) {
         const bR = b.frac * R;
+        const isOverlap = overlapsPreviousStick(bR);
+        thisStickRadii.push(bR);
         ctx.save();
-        ctx.beginPath();
-        ctx.arc(cx, cy, bR, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(15, 23, 42, 0.22)";
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
+        if (!isOverlap) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, bR, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(15, 23, 42, 0.22)";
+          ctx.lineWidth = 2.8;
+          ctx.stroke();
+        }
 
         ctx.beginPath();
         ctx.arc(cx, cy, bR, 0, Math.PI * 2);
+        if (isOverlap) {
+          ctx.setLineDash([6, 6]);
+          ctx.lineCap = "round";
+        }
         if (b.isCancel && ind.inCancelZone) {
           ctx.strokeStyle = "#ef4444";
-          ctx.lineWidth = 2.2;
-          ctx.globalAlpha = 0.58;
+          ctx.lineWidth = isOverlap ? 2.4 : 2.2;
+          ctx.globalAlpha = isOverlap ? 0.72 : 0.58;
         } else if (b.isCancel) {
           ctx.strokeStyle = "#ef4444";
-          ctx.lineWidth = 1.6;
-          ctx.globalAlpha = 0.36;
+          ctx.lineWidth = isOverlap ? 2.2 : 1.8;
+          ctx.globalAlpha = isOverlap ? 0.58 : 0.42;
         } else if (b.isActive) {
           ctx.strokeStyle = b.color || baseAccent;
-          ctx.lineWidth = 2.0;
-          ctx.globalAlpha = 0.55;
+          ctx.lineWidth = isOverlap ? 2.4 : 2.2;
+          ctx.globalAlpha = isOverlap ? 0.72 : 0.62;
         } else {
           ctx.strokeStyle = b.color || baseAccent;
-          ctx.lineWidth = 1.5;
-          ctx.globalAlpha = 0.32;
+          ctx.lineWidth = isOverlap ? 2.2 : 1.8;
+          ctx.globalAlpha = isOverlap ? 0.58 : 0.42;
         }
         ctx.stroke();
         ctx.restore();
       }
 
-      // Dark outer contrast halo for readability over bright & dark tiles
+      // Main outer boundary ring (dotted on top if overlapping an earlier stick's outer ring)
       const highlightOuter = ind.isEdgeActive;
-      ctx.beginPath();
-      ctx.arc(cx, cy, R, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(15, 23, 42, 0.25)";
-      ctx.lineWidth = highlightOuter ? 5 : 3.5;
-      ctx.stroke();
+      const isOuterOverlap = overlapsPreviousStick(R);
+      thisStickRadii.push(R);
+      if (!isOuterOverlap) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, R, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.25)";
+        ctx.lineWidth = highlightOuter ? 5 : 3.5;
+        ctx.stroke();
+      }
 
-      // Main outer boundary ring
       ctx.beginPath();
       ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      if (isOuterOverlap) {
+        ctx.setLineDash([8, 8]);
+        ctx.lineCap = "round";
+      }
       ctx.strokeStyle = highlightOuter ? edgeAccent : baseAccent;
-      ctx.lineWidth = highlightOuter ? (activeEdgeRing ? 3.5 : 3) : 2;
-      ctx.globalAlpha = highlightOuter ? 0.65 : 0.38;
+      ctx.lineWidth = isOuterOverlap
+        ? (highlightOuter ? 3.5 : 2.6)
+        : (highlightOuter ? (activeEdgeRing ? 3.5 : 3) : 2);
+      ctx.globalAlpha = isOuterOverlap
+        ? (highlightOuter ? 0.78 : 0.58)
+        : (highlightOuter ? 0.65 : 0.38);
       if (highlightOuter) {
         ctx.shadowBlur = 6;
         ctx.shadowColor = edgeAccent;
@@ -3314,18 +3345,27 @@ export class Renderer {
       ctx.stroke();
       ctx.restore();
 
-      // Guide line & live stick cursor dot
+      drawnCircleRadii.push(...thisStickRadii);
+
+      // Guide line & live stick cursor dot (thicker and more opaque for clear thumb-offset reading)
       const dotX = cx + ind.rawX * R;
       const dotY = cy + ind.rawY * R;
 
       ctx.save();
+      ctx.lineCap = "round";
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.lineTo(dotX, dotY);
-      ctx.strokeStyle = ind.isEdgeActive ? edgeAccent : baseAccent;
-      ctx.globalAlpha = 0.22;
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.28)";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(dotX, dotY);
+      ctx.strokeStyle = guideColor;
+      ctx.globalAlpha = ind.isEdgeActive || ind.inCancelZone ? 0.75 : 0.58;
+      ctx.lineWidth = 2.5;
       ctx.stroke();
       ctx.restore();
 
