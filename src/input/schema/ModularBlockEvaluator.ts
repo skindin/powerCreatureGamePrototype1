@@ -4659,6 +4659,9 @@ export class ModularBlockEvaluator {
             }
           }
           if (execCtx.touchStates) {
+            const slotWid = slot?.code && slot.code.startsWith("Touch:") ? slot.code.split(":")[1] : null;
+            const switchLockedOn = Boolean(slotWid && execCtx.touchStates.isDown(`Touch:${slotWid}:switchOn`));
+            const jumpPhysTouchCode = slotWid ? `Touch:${slotWid}:touch` : slot?.code;
             const walkBlkForJump = blocks.find(
               (blk) => blk && blk.enabled && (blk.type === "walkSprint" || (blk.type as string) === "locomotion")
             ) as { touchMoveVectorCode?: string | null } | undefined;
@@ -4672,13 +4675,22 @@ export class ModularBlockEvaluator {
             if (!rawTouchDoubleTapJump) {
               (char as any)._touchDoubleTapJumpSuppressed = false;
             }
-            const jumpBtnDown = Boolean(slot?.code && execCtx.touchStates.isDown(slot.code));
-            const jumpBtnJustPressed = Boolean(slot?.code && execCtx.touchStates.justPressed(slot.code));
+            const jumpBtnDown = Boolean(
+              (jumpPhysTouchCode && execCtx.touchStates.isDown(jumpPhysTouchCode)) ||
+              (slot?.code && execCtx.touchStates.isDown(slot.code) && !switchLockedOn)
+            );
+            const jumpBtnJustPressed = Boolean(
+              (jumpPhysTouchCode && execCtx.touchStates.justPressed(jumpPhysTouchCode)) ||
+              (slot?.code && execCtx.touchStates.justPressed(slot.code) && !switchLockedOn)
+            );
             if (!jumpBtnDown) {
               (char as any)._touchJumpCancelBtnHeld = false;
             }
+            if (switchLockedOn) {
+              isJumpHeld = true;
+            }
             if (rawTouchDoubleTapJump && !(char as any)._touchDoubleTapJumpSuppressed) {
-              if (jumpBtnJustPressed) {
+              if (!switchLockedOn && jumpBtnJustPressed) {
                 (char as any)._touchDoubleTapJumpSuppressed = true;
                 (char as any)._touchJumpCancelBtnHeld = true;
                 if (slot) {
@@ -4691,7 +4703,7 @@ export class ModularBlockEvaluator {
             (char as any)._touchDoubleTapJumpActive = Boolean(
               rawTouchDoubleTapJump && !(char as any)._touchDoubleTapJumpSuppressed
             );
-            if ((char as any)._touchJumpCancelBtnHeld) {
+            if (!switchLockedOn && (char as any)._touchJumpCancelBtnHeld) {
               break;
             }
           }

@@ -173,6 +173,19 @@ export class TouchControlsBuilderUi {
             font-size: 12px;
           `;
           innerHtml = `<span style="pointer-events:none;">${esc(icon)}</span>`;
+        } else if (kind === "switch") {
+          const isHoriz = w.switchAxis === "horizontal";
+          const trackPct = Math.min(58, sizeHPct * (w.switchTrackLength ?? 2.2));
+          extraStyle = `
+            width: ${isHoriz ? `${trackPct}%` : `${sizeHPct * 0.55}%`};
+            height: ${isHoriz ? `${sizeHPct * 0.55}%` : `${trackPct}%`};
+            aspect-ratio: auto;
+            border-radius: 999px;
+            border: ${isSelected ? "2px solid #38bdf8" : `1.5px dashed ${esc(color)}aa`};
+            background: transparent;
+            display: flex; align-items: center; justify-content: center;
+          `;
+          innerHtml = `<div style="width:${isHoriz ? "auto" : "88%"};height:${isHoriz ? "88%" : "auto"};aspect-ratio:1/1;border-radius:999px;border:2px solid ${esc(color)};background:rgba(15,23,42,0.75);display:flex;align-items:center;justify-content:center;font-size:11px;pointer-events:none;box-sizing:border-box;">${esc(icon)}</div>`;
         } else if (kind === "trackpad") {
           const ar = Math.max(0.5, Math.min(4, w.aspectRatio ?? 1.5));
           extraStyle = `
@@ -290,6 +303,7 @@ export class TouchControlsBuilderUi {
           <div style="display: flex; gap: 5px; flex-wrap: wrap; align-items: center;">
             <button type="button" id="btn-touch-add-joystick" class="btn-secondary-action" style="font-size: 0.68rem; padding: 3px 8px; color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); background: rgba(56,189,248,0.1); font-weight: 600;">+ 🕹️ Joystick</button>
             <button type="button" id="btn-touch-add-button" class="btn-secondary-action" style="font-size: 0.68rem; padding: 3px 8px; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.35); background: rgba(255,255,255,0.06); font-weight: 600;">+ 🔘 Button</button>
+            <button type="button" id="btn-touch-add-switch" class="btn-secondary-action" style="font-size: 0.68rem; padding: 3px 8px; color: #7dd3fc; border: 1px solid rgba(56,189,248,0.4); background: rgba(56,189,248,0.1); font-weight: 600;">+ 🔀 Switch</button>
             <button type="button" id="btn-touch-add-trackpad" class="btn-secondary-action" style="font-size: 0.68rem; padding: 3px 8px; color: #c084fc; border: 1px solid rgba(192,132,252,0.4); background: rgba(192,132,252,0.1); font-weight: 600;">+ ⬜ Trackpad</button>
             <button type="button" id="btn-touch-reset-laser-goat" class="btn-secondary-action" style="font-size: 0.66rem; padding: 3px 8px; color: #fbbf24; border: 1px solid rgba(251,191,36,0.4); background: rgba(251,191,36,0.1);" title="Reset touch layout and modules to default Laser Goat mobile controls">↺ Laser Goat Preset</button>
           </div>
@@ -435,6 +449,7 @@ export class TouchControlsBuilderUi {
             <select id="touch-w-type" class="dev-select" style="font-size:0.72rem;padding:3px 6px;">
               <option value="joystick" ${kind === "joystick" ? "selected" : ""}>🕹️ Joystick</option>
               <option value="button" ${kind === "button" ? "selected" : ""}>🔘 Button</option>
+              <option value="switch" ${kind === "switch" ? "selected" : ""}>🔀 Switch</option>
               <option value="trackpad" ${kind === "trackpad" ? "selected" : ""}>⬜ Trackpad</option>
             </select>
           </label>
@@ -577,6 +592,42 @@ export class TouchControlsBuilderUi {
                 }).join("")}
               </div>
             `}
+          </div>
+        ` : kind === "switch" ? `
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding-top:6px;border-top:1px solid rgba(148,163,184,0.12);font-size:0.66rem;color:#cbd5e1;">
+            <label style="display:inline-flex;align-items:center;gap:4px;">
+              <span style="color:#94a3b8;font-weight:700;">Appearance:</span>
+              <select id="touch-w-switch-appearance" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
+                <option value="handleOnlyUntilDragged" ${(widget.switchAppearance || "handleOnlyUntilDragged") === "handleOnlyUntilDragged" ? "selected" : ""}>Button Until Dragged</option>
+                <option value="full" ${widget.switchAppearance === "full" ? "selected" : ""}>Always Show Track</option>
+              </select>
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;">
+              <span style="color:#94a3b8;font-weight:700;">Axis:</span>
+              <select id="touch-w-switch-axis" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
+                <option value="vertical" ${(widget.switchAxis || "vertical") === "vertical" ? "selected" : ""}>Vertical (Up / Down)</option>
+                <option value="horizontal" ${widget.switchAxis === "horizontal" ? "selected" : ""}>Horizontal (Left / Right)</option>
+              </select>
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;">
+              <span style="color:#94a3b8;font-weight:700;">Slide Mode:</span>
+              <select id="touch-w-switch-mode" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
+                <option value="eitherDirectionToggles" ${(widget.switchSlideMode || "eitherDirectionToggles") === "eitherDirectionToggles" ? "selected" : ""}>Either Direction Toggles</option>
+                <option value="directional" ${widget.switchSlideMode === "directional" ? "selected" : ""}>Directional (Up/Right = ON)</option>
+              </select>
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;">
+              <span style="color:#94a3b8;">Track Len (×):</span>
+              <input id="touch-w-switch-len" type="number" step="0.1" min="1.4" max="3.8" class="dev-input" value="${(widget.switchTrackLength ?? 2.2).toFixed(1)}" style="width:52px;font-size:0.66rem;padding:1px 4px;" />
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;">
+              <span style="color:#94a3b8;">Tap Max (ms):</span>
+              <input id="touch-w-tap-ms" type="number" step="10" min="60" max="600" class="dev-input" value="${widget.tapMaxMs ?? 220}" style="width:52px;font-size:0.66rem;padding:1px 4px;" />
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:4px;">
+              <span style="color:#94a3b8;">Hold Min (ms):</span>
+              <input id="touch-w-hold-ms" type="number" step="10" min="60" max="1000" class="dev-input" value="${widget.holdMinMs ?? 220}" style="width:52px;font-size:0.66rem;padding:1px 4px;" />
+            </label>
           </div>
         ` : kind === "trackpad" ? `
           <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding-top:6px;border-top:1px solid rgba(148,163,184,0.12);font-size:0.66rem;color:#cbd5e1;">
@@ -755,7 +806,7 @@ export class TouchControlsBuilderUi {
     });
 
     // Add UI element buttons
-    const addWidget = (type: "joystick" | "button" | "trackpad") => {
+    const addWidget = (type: "joystick" | "button" | "trackpad" | "switch") => {
       const widgets = getWidgets();
       const suffix = Date.now().toString(36).slice(-4);
       const count = widgets.filter((w) => normalizeTouchWidgetType(w.type) === type).length + 1;
@@ -790,6 +841,24 @@ export class TouchControlsBuilderUi {
                 },
               ],
             }
+          : type === "switch"
+            ? {
+                id: `switch_${suffix}`,
+                name: `Switch ${count}`,
+                type: "switch",
+                x: 0.83,
+                y: 0.72,
+                scale: 0.085,
+                color: "#38bdf8",
+                icon: "🔀",
+                visibilityCondition: "always",
+                tapMaxMs: 220,
+                holdMinMs: 220,
+                switchAxis: "vertical",
+                switchTrackLength: 2.2,
+                switchAppearance: "handleOnlyUntilDragged",
+                switchSlideMode: "eitherDirectionToggles",
+              }
           : type === "trackpad"
             ? {
                 id: `pad_${suffix}`,
@@ -826,6 +895,7 @@ export class TouchControlsBuilderUi {
 
     root.querySelector("#btn-touch-add-joystick")?.addEventListener("click", () => addWidget("joystick"));
     root.querySelector("#btn-touch-add-button")?.addEventListener("click", () => addWidget("button"));
+    root.querySelector("#btn-touch-add-switch")?.addEventListener("click", () => addWidget("switch"));
     root.querySelector("#btn-touch-add-trackpad")?.addEventListener("click", () => addWidget("trackpad"));
 
     root.querySelector("#btn-touch-reset-laser-goat")?.addEventListener("click", () => {
@@ -1144,6 +1214,31 @@ export class TouchControlsBuilderUi {
       const v = Number(sensInput.value);
       if (Number.isFinite(v)) selected.sensitivity = Math.max(0.1, Math.min(5.0, v));
       cb.onMutated(false);
+    });
+
+    const swAppSel = root.querySelector("#touch-w-switch-appearance") as HTMLSelectElement | null;
+    swAppSel?.addEventListener("change", () => {
+      selected.switchAppearance = swAppSel.value as "full" | "handleOnlyUntilDragged";
+      cb.onMutated(true);
+    });
+
+    const swAxisSel = root.querySelector("#touch-w-switch-axis") as HTMLSelectElement | null;
+    swAxisSel?.addEventListener("change", () => {
+      selected.switchAxis = swAxisSel.value as "vertical" | "horizontal";
+      cb.onMutated(true);
+    });
+
+    const swModeSel = root.querySelector("#touch-w-switch-mode") as HTMLSelectElement | null;
+    swModeSel?.addEventListener("change", () => {
+      selected.switchSlideMode = swModeSel.value as "eitherDirectionToggles" | "directional";
+      cb.onMutated(false);
+    });
+
+    const swLenInput = root.querySelector("#touch-w-switch-len") as HTMLInputElement | null;
+    swLenInput?.addEventListener("change", () => {
+      const v = Number(swLenInput.value);
+      if (Number.isFinite(v)) selected.switchTrackLength = Math.max(1.4, Math.min(3.8, Math.round(v * 10) / 10));
+      cb.onMutated(true);
     });
 
     // Joystick rings editor (overlapping rings supported!)

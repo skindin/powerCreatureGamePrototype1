@@ -3567,7 +3567,7 @@
           {
             "id": "jump_btn",
             "name": "Jump",
-            "type": "button",
+            "type": "switch",
             "x": 0.8353571428571428,
             "y": 0.8182608695652174,
             "scale": 0.085,
@@ -3575,7 +3575,11 @@
             "icon": "🦘",
             "visibilityCondition": "always",
             "tapMaxMs": 220,
-            "holdMinMs": 220
+            "holdMinMs": 220,
+            "switchAxis": "vertical",
+            "switchTrackLength": 2.2,
+            "switchAppearance": "handleOnlyUntilDragged",
+            "switchSlideMode": "eitherDirectionToggles"
           },
           {
             "id": "sprint_btn",
@@ -7703,7 +7707,7 @@
               {
                 "id": "jump_btn",
                 "name": "Jump",
-                "type": "button",
+                "type": "switch",
                 "x": 0.8353571428571428,
                 "y": 0.8182608695652174,
                 "scale": 0.085,
@@ -7711,7 +7715,11 @@
                 "icon": "🦘",
                 "visibilityCondition": "always",
                 "tapMaxMs": 220,
-                "holdMinMs": 220
+                "holdMinMs": 220,
+                "switchAxis": "vertical",
+                "switchTrackLength": 2.2,
+                "switchAppearance": "handleOnlyUntilDragged",
+                "switchSlideMode": "eitherDirectionToggles"
               },
               {
                 "id": "sprint_btn",
@@ -10894,7 +10902,7 @@
             {
               "id": "jump_btn",
               "name": "Jump",
-              "type": "button",
+              "type": "switch",
               "x": 0.8353571428571428,
               "y": 0.8182608695652174,
               "scale": 0.085,
@@ -10902,7 +10910,11 @@
               "icon": "🦘",
               "visibilityCondition": "always",
               "tapMaxMs": 220,
-              "holdMinMs": 220
+              "holdMinMs": 220,
+              "switchAxis": "vertical",
+              "switchTrackLength": 2.2,
+              "switchAppearance": "handleOnlyUntilDragged",
+              "switchSlideMode": "eitherDirectionToggles"
             },
             {
               "id": "sprint_btn",

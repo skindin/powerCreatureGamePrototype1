@@ -55,6 +55,13 @@ export interface LiveTouchWidgetState {
   // Release preservation (valid for the exact frame the release pulse fires)
   lastReleaseVector: Vector2D;
   lastReleaseRingVectors: Map<string, Vector2D>;
+  // Switch state (independent of joystick position lock groups)
+  switchOn: boolean;
+  switchOnAtTouchStart: boolean;
+  switchDragActive: boolean;
+  switchDetentEngaged: boolean;
+  switchDetentDir: number;
+  switchVisualOffset: number;
   // Trackpad state
   startPxX: number;
   startPxY: number;
@@ -216,6 +223,12 @@ export class TouchControlsRuntime {
         ringVectors: new Map(),
         lastReleaseVector: { x: 0, y: 0 },
         lastReleaseRingVectors: new Map(),
+        switchOn: false,
+        switchOnAtTouchStart: false,
+        switchDragActive: false,
+        switchDetentEngaged: false,
+        switchDetentDir: 0,
+        switchVisualOffset: 0,
         startPxX: 0,
         startPxY: 0,
         pendingDeltaPxX: 0,
@@ -521,6 +534,12 @@ export class TouchControlsRuntime {
       st.maxPointerTravelPx = 0;
       st.activeRingIds.clear();
       st.ringVectors.clear();
+      st.switchOn = false;
+      st.switchOnAtTouchStart = false;
+      st.switchDragActive = false;
+      st.switchDetentEngaged = false;
+      st.switchDetentDir = 0;
+      st.switchVisualOffset = 0;
       st.pendingDeltaPxX = 0;
       st.pendingDeltaPxY = 0;
       st.frameDelta.x = 0;
@@ -629,6 +648,13 @@ export class TouchControlsRuntime {
     st.isHold = false;
     st.activeRingIds.clear();
     st.ringVectors.clear();
+    if (kind === "switch") {
+      st.switchOnAtTouchStart = st.switchOn;
+      st.switchDragActive = false;
+      st.switchDetentEngaged = false;
+      st.switchDetentDir = 0;
+      st.switchVisualOffset = 0;
+    }
 
     this.updateWidgetGeometry(widget, st, localX, localY, w, h, now);
 
@@ -694,6 +720,17 @@ export class TouchControlsRuntime {
         if (heldMs < tapMaxMs) {
           this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
         }
+      } else if (kind === "switch") {
+        if (!st.switchDragActive && heldMs < tapMaxMs) {
+          this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+          if (st.switchOnAtTouchStart) {
+            st.switchOn = false;
+          }
+        }
+        st.switchDragActive = false;
+        st.switchDetentEngaged = false;
+        st.switchDetentDir = 0;
+        st.switchVisualOffset = 0;
       } else if (kind === "joystick") {
         // Snapshot release vector & ring vectors so release-triggered actions (throw / swap) read exact release direction
         st.lastReleaseVector = { x: st.vector.x, y: st.vector.y };
@@ -977,6 +1014,10 @@ export class TouchControlsRuntime {
     st.inCancelZone = false;
     st.isHold = false;
     st.transferredLockOnTouchStart = false;
+    st.switchDragActive = false;
+    st.switchDetentEngaged = false;
+    st.switchDetentDir = 0;
+    st.switchVisualOffset = 0;
     if (!st.positionLockEnabled) {
       st.lockHoldProgress = 0;
     }
@@ -1027,6 +1068,64 @@ export class TouchControlsRuntime {
     if (kind === "button") {
       st.thumbPxX = st.basePxX;
       st.thumbPxY = st.basePxY;
+      return;
+    }
+
+    if (kind === "switch") {
+      const radiusPx = Math.max(22, (widget.scale ?? 0.085) * containerH);
+      const isHorizontal = widget.switchAxis === "horizontal";
+      const axisDelta = isHorizontal ? localX - st.startPxX : localY - st.startPxY;
+      const dragStartPx = Math.max(10, radiusPx * 0.24);
+      const halfThrowPx = Math.max(36, radiusPx * (widget.switchTrackLength ?? 2.2) * 0.55);
+
+      if (Math.abs(axisDelta) >= dragStartPx) {
+        st.switchDragActive = true;
+      }
+      if (!st.switchDragActive) {
+        st.switchVisualOffset = 0;
+        st.switchDetentEngaged = false;
+        st.switchDetentDir = 0;
+        st.thumbPxX = st.basePxX;
+        st.thumbPxY = st.basePxY;
+        return;
+      }
+
+      const rawNorm = Math.max(-1, Math.min(1, axisDelta / halfThrowPx));
+      const absNorm = Math.abs(rawNorm);
+      const engageThresh = 0.62;
+      const disengageThresh = 0.32;
+
+      if (!st.switchDetentEngaged && absNorm >= engageThresh) {
+        st.switchDetentEngaged = true;
+        st.switchDetentDir = rawNorm < 0 ? -1 : 1;
+        if ((widget.switchSlideMode || "eitherDirectionToggles") === "directional") {
+          st.switchOn = isHorizontal ? st.switchDetentDir > 0 : st.switchDetentDir < 0;
+        } else {
+          st.switchOn = !st.switchOnAtTouchStart;
+        }
+        try {
+          if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+            navigator.vibrate(12);
+          }
+        } catch {}
+      } else if (st.switchDetentEngaged) {
+        if (absNorm <= disengageThresh || (rawNorm !== 0 && Math.sign(rawNorm) !== st.switchDetentDir)) {
+          st.switchDetentEngaged = false;
+          st.switchDetentDir = 0;
+          st.switchOn = st.switchOnAtTouchStart;
+          try {
+            if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+              navigator.vibrate(8);
+            }
+          } catch {}
+        }
+      }
+
+      st.switchVisualOffset = st.switchDetentEngaged
+        ? st.switchDetentDir
+        : Math.sign(rawNorm) * Math.pow(Math.min(1, absNorm / engageThresh), 1.35) * 0.48;
+      st.thumbPxX = isHorizontal ? st.basePxX + st.switchVisualOffset * halfThrowPx : st.basePxX;
+      st.thumbPxY = isHorizontal ? st.basePxY : st.basePxY + st.switchVisualOffset * halfThrowPx;
       return;
     }
 
@@ -1168,7 +1267,8 @@ export class TouchControlsRuntime {
         st.frameDelta = { x: 0, y: 0 };
       }
 
-      const isVirtuallyActive = st.touching || (kind === "joystick" && st.lockedActive);
+      const isVirtuallyActive =
+        st.touching || (kind === "joystick" && st.lockedActive) || (kind === "switch" && st.switchOn);
       if (!isVirtuallyActive) continue;
 
       if (st.touching) {
@@ -1183,6 +1283,23 @@ export class TouchControlsRuntime {
         if (st.isHold) {
           this.activeCodes.add(`Touch:${w.id}:hold`);
           this.analogValues.set(`Touch:${w.id}:hold`, 1.0);
+        }
+      } else if (kind === "switch") {
+        if (st.touching) {
+          this.activeCodes.add(`Touch:${w.id}:touch`);
+          this.analogValues.set(`Touch:${w.id}:touch`, 1.0);
+          if (st.isHold && !st.switchDragActive) {
+            this.activeCodes.add(`Touch:${w.id}:hold`);
+            this.analogValues.set(`Touch:${w.id}:hold`, 1.0);
+          }
+        }
+        if (st.switchOn) {
+          this.activeCodes.add(`Touch:${w.id}:switchOn`);
+          this.analogValues.set(`Touch:${w.id}:switchOn`, 1.0);
+        }
+        if (st.switchOn || (st.touching && !st.switchDragActive)) {
+          this.activeCodes.add(`Touch:${w.id}:press`);
+          this.analogValues.set(`Touch:${w.id}:press`, 1.0);
         }
       } else if (kind === "joystick") {
         // Re-check centerHold time threshold and centerHold position-lock pie progress even when finger stays stationary

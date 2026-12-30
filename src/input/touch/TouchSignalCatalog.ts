@@ -6,6 +6,7 @@ import type {
 
 export type TouchSignalKind =
   | "press"
+  | "switchOn"
   | "touch"
   | "tap"
   | "doubleTap"
@@ -47,10 +48,10 @@ export interface TouchDropdownGroup {
 
 export function normalizeTouchWidgetType(
   type: TouchWidgetConfig["type"]
-): "joystick" | "button" | "trackpad" {
+): "joystick" | "button" | "trackpad" | "switch" {
   if (type === "actionButton") return "button";
   if (type === "gestureZone") return "trackpad";
-  if (type === "joystick" || type === "button" || type === "trackpad") return type;
+  if (type === "joystick" || type === "button" || type === "trackpad" || type === "switch") return type;
   return "button";
 }
 
@@ -81,6 +82,7 @@ export function getWidgetIcon(widget: TouchWidgetConfig): string {
   const kind = normalizeTouchWidgetType(widget.type);
   if (kind === "joystick") return "🕹️";
   if (kind === "trackpad") return "⬜";
+  if (kind === "switch") return "🔀";
   return "🔘";
 }
 
@@ -113,6 +115,14 @@ export function getCompatibleTriggerOptions(widgets: TouchWidgetConfig[]): Touch
         { code: `Touch:${w.id}:press`, label: `${name} — Press / Hold` },
         { code: `Touch:${w.id}:tap`, label: `${name} — Quick Tap` },
         { code: `Touch:${w.id}:hold`, label: `${name} — Hold (Past Threshold)` }
+      );
+    } else if (type === "switch") {
+      opts.push(
+        { code: `Touch:${w.id}:press`, label: `${name} — Active (Hold or Switch ON)` },
+        { code: `Touch:${w.id}:switchOn`, label: `${name} — Switch Locked ON` },
+        { code: `Touch:${w.id}:touch`, label: `${name} — Physical Touch / Hold` },
+        { code: `Touch:${w.id}:tap`, label: `${name} — Quick Tap (No Slide)` },
+        { code: `Touch:${w.id}:hold`, label: `${name} — Hold (No Slide)` }
       );
     } else if (type === "joystick") {
       opts.push(
@@ -232,6 +242,7 @@ export function formatTouchSignalLabel(
 
   const kindLabels: Record<TouchSignalKind, string> = {
     press: "Press",
+    switchOn: "Switch ON",
     touch: "Touch",
     tap: "Tap",
     doubleTap: "Double Tap",
@@ -540,7 +551,7 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
       {
         id: "jump_btn",
         name: "Jump",
-        type: "button",
+        type: "switch",
         x: 0.83,
         y: 0.84,
         scale: 0.085,
@@ -549,6 +560,10 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         visibilityCondition: "always",
         tapMaxMs: 220,
         holdMinMs: 220,
+        switchAxis: "vertical",
+        switchTrackLength: 2.2,
+        switchAppearance: "handleOnlyUntilDragged",
+        switchSlideMode: "eitherDirectionToggles",
       },
       {
         id: "sprint_btn",

@@ -1246,7 +1246,7 @@ export interface TouchDeflectionRing {
 export interface TouchWidgetConfig {
   id: string;
   name?: string; // Shown in builder mock-screen ONLY, never in live view
-  type: "joystick" | "button" | "trackpad" | "actionButton" | "gestureZone";
+  type: "joystick" | "button" | "trackpad" | "switch" | "actionButton" | "gestureZone";
   x?: number; // Normalized 0..1 across full mobile landscape screen width
   y?: number; // Normalized 0..1 across full mobile landscape screen height
   scale?: number; // Normalized radius/size relative to screen height (e.g. 0.14 joystick, 0.085 button)
@@ -1275,6 +1275,11 @@ export interface TouchWidgetConfig {
   rings?: TouchDeflectionRing[];
   // Trackpad options
   sensitivity?: number; // Default 1.0
+  // Switch options (slide between ON/OFF with firm detent; looks like a circular button until dragged)
+  switchAxis?: "vertical" | "horizontal"; // Default "vertical"
+  switchTrackLength?: number; // Multiplier of button diameter (default 2.2)
+  switchAppearance?: "full" | "handleOnlyUntilDragged"; // Default "handleOnlyUntilDragged"
+  switchSlideMode?: "eitherDirectionToggles" | "directional"; // Default "eitherDirectionToggles"
   // Button lock-toggle options
   lockTargetGroup?: string; // Button option: tapping toggles Position Lock for joysticks in this Lock Group (e.g. "aim")
   lockTargetWidgetId?: string; // Optional default joystick widget ID to lock when nothing in lockTargetGroup is currently touched or locked

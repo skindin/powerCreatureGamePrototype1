@@ -12,6 +12,7 @@ import {
 } from "../../input/touch/TouchSignalCatalog.js";
 
 interface WidgetDomNodes {
+  kind: string;
   root: HTMLElement;
   base?: HTMLElement;
   ringsLayer?: HTMLElement;
@@ -21,6 +22,8 @@ interface WidgetDomNodes {
   handleIcon?: HTMLElement;
   lockPieRing?: HTMLElement;
   lockBadge?: HTMLElement;
+  detentNeg?: HTMLElement;
+  detentPos?: HTMLElement;
   lastRingSignature?: string;
 }
 
@@ -280,7 +283,7 @@ export class TouchControlsOverlay {
       );
     });
 
-    const nodes: WidgetDomNodes = { root };
+    const nodes: WidgetDomNodes = { kind, root };
 
     if (kind === "joystick") {
       const base = document.createElement("div");
@@ -390,6 +393,71 @@ export class TouchControlsOverlay {
       iconEl.style.cssText = "line-height:1;pointer-events:none;user-select:none;";
       root.appendChild(iconEl);
       nodes.handleIcon = iconEl;
+    } else if (kind === "switch") {
+      // Hollow pill track (revealed only when dragging or switchAppearance === "full")
+      const track = document.createElement("div");
+      track.style.cssText = [
+        "position: absolute",
+        "border-radius: 999px",
+        "pointer-events: none",
+        "box-sizing: border-box",
+        "transform: translate(-50%, -50%)",
+        "border: 1.5px solid rgba(255,255,255,0.28)",
+        "background: transparent",
+        "display: none",
+        "z-index: 11",
+        "transition: border-color 0.08s linear, box-shadow 0.08s linear",
+      ].join(";");
+
+      const mkDetent = () => {
+        const d = document.createElement("div");
+        d.style.cssText = [
+          "position: absolute",
+          "width: 8px",
+          "height: 8px",
+          "border-radius: 999px",
+          "transform: translate(-50%, -50%)",
+          "border: 1.5px solid rgba(255,255,255,0.35)",
+          "background: transparent",
+          "pointer-events: none",
+          "box-sizing: border-box",
+          "transition: border-color 0.08s linear, background-color 0.08s linear, box-shadow 0.08s linear",
+        ].join(";");
+        return d;
+      };
+      const detentNeg = mkDetent();
+      const detentPos = mkDetent();
+      track.appendChild(detentNeg);
+      track.appendChild(detentPos);
+      this.overlayEl.appendChild(track);
+
+      // Circular knob (looks just like a circular button when idle/tapping/holding)
+      const handle = document.createElement("div");
+      handle.style.cssText = [
+        "position: absolute",
+        "border-radius: 999px",
+        "pointer-events: none",
+        "transform: translate(-50%, -50%)",
+        "display: flex",
+        "align-items: center",
+        "justify-content: center",
+        "box-sizing: border-box",
+        "backdrop-filter: blur(5px)",
+        "-webkit-backdrop-filter: blur(5px)",
+        "box-shadow: 0 4px 14px rgba(0,0,0,0.42)",
+        "z-index: 12",
+        "transition: transform 0.11s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.08s linear, background-color 0.08s linear, box-shadow 0.08s linear",
+      ].join(";");
+      const handleIcon = document.createElement("span");
+      handleIcon.style.cssText = "line-height:1;pointer-events:none;user-select:none;";
+      handle.appendChild(handleIcon);
+      this.overlayEl.appendChild(handle);
+
+      nodes.base = track;
+      nodes.detentNeg = detentNeg;
+      nodes.detentPos = detentPos;
+      nodes.handle = handle;
+      nodes.handleIcon = handleIcon;
     } else if (kind === "trackpad") {
       root.style.borderRadius = "14px";
       root.style.backdropFilter = "blur(4px)";
@@ -435,7 +503,15 @@ export class TouchControlsOverlay {
       seenIds.add(widget.id);
       this.activeWidgetsById.set(widget.id, widget);
 
+      const kind = normalizeTouchWidgetType(widget.type);
       let nodes = this.nodes.get(widget.id);
+      if (nodes && nodes.kind !== kind) {
+        nodes.root.remove();
+        nodes.base?.remove();
+        nodes.handle?.remove();
+        this.nodes.delete(widget.id);
+        nodes = undefined;
+      }
       if (!nodes) {
         nodes = this.createWidgetDom(widget);
         this.nodes.set(widget.id, nodes);
@@ -457,7 +533,6 @@ export class TouchControlsOverlay {
         continue;
       }
 
-      const kind = normalizeTouchWidgetType(widget.type);
       const zoneCss = kind === "joystick" && widget.activationZone && widget.activationZone !== "widget"
         ? this.getZoneCss(widget.activationZone)
         : null;
@@ -747,14 +822,97 @@ export class TouchControlsOverlay {
             nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
           }
         } else {
-          nodes.root.style.border = `2px solid ${isTouching ? "#ffffff" : color}`;
-          nodes.root.style.background = isTouching ? `${color}99` : "rgba(15, 23, 42, 0.55)";
-          nodes.root.style.boxShadow = "0 4px 14px rgba(0,0,0,0.42)";
-          nodes.root.style.opacity = isTouching ? "0.96" : "0.72";
+          const isJumpLockedBtn =
+            widget.id === "jump_btn" && Boolean((char as any)?._touchDoubleTapJumpActive);
+          const isPressed = isTouching || isJumpLockedBtn;
+          nodes.root.style.transform = isPressed
+            ? "translate(-50%, -50%) scale(0.92)"
+            : "translate(-50%, -50%) scale(1)";
+          nodes.root.style.border = `2px solid ${isPressed ? "#ffffff" : color}`;
+          nodes.root.style.background = isPressed ? `${color}99` : "rgba(15, 23, 42, 0.55)";
+          nodes.root.style.boxShadow = isPressed
+            ? `0 0 12px ${color}88, inset 0 2px 6px rgba(0,0,0,0.45)`
+            : "0 4px 14px rgba(0,0,0,0.42)";
+          nodes.root.style.opacity = isPressed ? "0.98" : "0.72";
           if (nodes.handleIcon) {
             nodes.handleIcon.textContent = icon;
             nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
           }
+        }
+      } else if (kind === "switch") {
+        const diam = radiusPx * 2;
+        const isHorizontal = widget.switchAxis === "horizontal";
+        const trackLenPx = Math.max(diam + 44, diam * (widget.switchTrackLength ?? 2.2));
+        const halfThrowPx = Math.max(36, radiusPx * (widget.switchTrackLength ?? 2.2) * 0.55);
+        const isSwitchOn = Boolean(st?.switchOn);
+        const isJumpLocked = widget.id === "jump_btn" && Boolean((char as any)?._touchDoubleTapJumpActive);
+        const isLockedVisually = isSwitchOn || isJumpLocked;
+        const isDragActive = Boolean(isTouching && st?.switchDragActive);
+        const showTrack = widget.switchAppearance === "full" || isDragActive;
+        const visualNorm = isDragActive && st ? st.switchVisualOffset : 0;
+        const offsetPx = visualNorm * halfThrowPx;
+        const offsetX = isHorizontal ? offsetPx : 0;
+        const offsetY = isHorizontal ? 0 : offsetPx;
+        const isDetent = Boolean(isDragActive && st?.switchDetentEngaged);
+        const isPressedVisually = (isTouching && !isDragActive) || isLockedVisually || isDetent;
+
+        // Hit target stays at home center as a circular button
+        nodes.root.style.display = "block";
+        nodes.root.style.left = `${homePxX}px`;
+        nodes.root.style.top = `${homePxY}px`;
+        nodes.root.style.width = `${diam}px`;
+        nodes.root.style.height = `${diam}px`;
+        nodes.root.style.borderRadius = "999px";
+        nodes.root.style.background = "transparent";
+
+        if (nodes.base) {
+          nodes.base.style.display = showTrack ? "block" : "none";
+          if (showTrack) {
+            nodes.base.style.left = `${homePxX}px`;
+            nodes.base.style.top = `${homePxY}px`;
+            nodes.base.style.width = `${isHorizontal ? trackLenPx : diam + 10}px`;
+            nodes.base.style.height = `${isHorizontal ? diam + 10 : trackLenPx}px`;
+            nodes.base.style.borderColor = isDetent || isSwitchOn ? color : `${color}88`;
+            nodes.base.style.boxShadow = isDetent ? `0 0 10px ${color}66` : "none";
+            if (nodes.detentNeg && nodes.detentPos) {
+              nodes.detentNeg.style.left = isHorizontal ? "14px" : "50%";
+              nodes.detentNeg.style.top = isHorizontal ? "50%" : "14px";
+              nodes.detentPos.style.left = isHorizontal ? "calc(100% - 14px)" : "50%";
+              nodes.detentPos.style.top = isHorizontal ? "50%" : "calc(100% - 14px)";
+              const negOn = isDetent && (st?.switchDetentDir ?? 0) < 0;
+              const posOn = isDetent && (st?.switchDetentDir ?? 0) > 0;
+              nodes.detentNeg.style.borderColor = negOn ? "#ffffff" : `${color}99`;
+              nodes.detentNeg.style.background = negOn ? color : "transparent";
+              nodes.detentNeg.style.boxShadow = negOn ? `0 0 8px ${color}` : "none";
+              nodes.detentPos.style.borderColor = posOn ? "#ffffff" : `${color}99`;
+              nodes.detentPos.style.background = posOn ? color : "transparent";
+              nodes.detentPos.style.boxShadow = posOn ? `0 0 8px ${color}` : "none";
+            }
+          }
+        }
+
+        if (nodes.handle) {
+          nodes.handle.style.display = "flex";
+          nodes.handle.style.left = `${homePxX}px`;
+          nodes.handle.style.top = `${homePxY}px`;
+          nodes.handle.style.width = `${diam}px`;
+          nodes.handle.style.height = `${diam}px`;
+          const scaleVal = isPressedVisually ? 0.92 : 1;
+          nodes.handle.style.transform = `translate(calc(-50% + ${offsetX.toFixed(1)}px), calc(-50% + ${offsetY.toFixed(1)}px)) scale(${scaleVal})`;
+          nodes.handle.style.border = `2px solid ${isPressedVisually ? "#ffffff" : color}`;
+          nodes.handle.style.background = isPressedVisually
+            ? `${color}99`
+            : "rgba(15, 23, 42, 0.55)";
+          nodes.handle.style.boxShadow = isLockedVisually || isDetent
+            ? `0 0 12px ${color}88, inset 0 2px 6px rgba(0,0,0,0.45)`
+            : isTouching && !isDragActive
+              ? `0 0 8px ${color}66, inset 0 2px 5px rgba(0,0,0,0.4)`
+              : "0 4px 14px rgba(0,0,0,0.42)";
+          nodes.handle.style.opacity = isPressedVisually ? "0.98" : "0.72";
+        }
+        if (nodes.handleIcon) {
+          nodes.handleIcon.textContent = icon;
+          nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
         }
       } else if (kind === "trackpad") {
         const heightPx = radiusPx * 2;
