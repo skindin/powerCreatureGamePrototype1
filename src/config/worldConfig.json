@@ -1,6 +1,6 @@
 {
-  "version": 327,
-  "lastSaved": "2026-12-29T15:53:56.917Z",
+  "version": 329,
+  "lastSaved": "2026-12-30T08:16:27.347Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -3657,9 +3657,10 @@
             "enabled": true,
             "punch": {
               "code": "Touch:melee_btn:press",
-              "requireCleanPress": true
+              "requireCleanPress": false
             },
-            "punchInMovementDirection": true
+            "punchInMovementDirection": true,
+            "holdToRepeat": true
           },
           {
             "type": "laser",
@@ -18371,7 +18372,8 @@
                 "doubleTapAccelerateInMotionToSprint": true,
                 "reenterRollOnAccelerateTrigger": true,
                 "reenterRollOnDoubleTapDirection": true,
-                "showRollTrajectory": true
+                "showRollTrajectory": true,
+                "reenterRollOnAccelerateTriggerAtEmptyEnergy": true
               },
               {
                 "type": "locomotionStance",
@@ -18759,7 +18761,8 @@
                 "rawDirectionWhileWalking": false,
                 "reenterRollOnAccelerateTrigger": true,
                 "reenterRollOnDoubleTapDirection": false,
-                "showRollTrajectory": true
+                "showRollTrajectory": true,
+                "reenterRollOnAccelerateTriggerAtEmptyEnergy": true
               },
               {
                 "type": "locomotionStance",
@@ -18803,7 +18806,7 @@
                 "name": "Roll / Accel",
                 "type": "joystick",
                 "x": 0.11,
-                "y": 0.72,
+                "y": 0.7156521739130435,
                 "scale": 0.165,
                 "color": "#38bdf8",
                 "icon": "🌀",
@@ -18854,8 +18857,8 @@
                 "id": "brake_stick",
                 "name": "Brake / Walk",
                 "type": "joystick",
-                "x": 0.26,
-                "y": 0.78,
+                "x": 0.16357142857142856,
+                "y": 0.4104347826086957,
                 "scale": 0.165,
                 "color": "#ef4444",
                 "icon": "🛑",
@@ -21414,7 +21417,8 @@
               "doubleTapAccelerateInMotionToSprint": true,
               "reenterRollOnAccelerateTrigger": true,
               "reenterRollOnDoubleTapDirection": true,
-              "showRollTrajectory": true
+              "showRollTrajectory": true,
+              "reenterRollOnAccelerateTriggerAtEmptyEnergy": true
             },
             {
               "type": "locomotionStance",
@@ -21802,7 +21806,8 @@
               "rawDirectionWhileWalking": false,
               "reenterRollOnAccelerateTrigger": true,
               "reenterRollOnDoubleTapDirection": false,
-              "showRollTrajectory": true
+              "showRollTrajectory": true,
+              "reenterRollOnAccelerateTriggerAtEmptyEnergy": true
             },
             {
               "type": "locomotionStance",
@@ -21846,7 +21851,7 @@
               "name": "Roll / Accel",
               "type": "joystick",
               "x": 0.11,
-              "y": 0.72,
+              "y": 0.7156521739130435,
               "scale": 0.165,
               "color": "#38bdf8",
               "icon": "🌀",
@@ -21897,8 +21902,8 @@
               "id": "brake_stick",
               "name": "Brake / Walk",
               "type": "joystick",
-              "x": 0.26,
-              "y": 0.78,
+              "x": 0.16357142857142856,
+              "y": 0.4104347826086957,
               "scale": 0.165,
               "color": "#ef4444",
               "icon": "🛑",
