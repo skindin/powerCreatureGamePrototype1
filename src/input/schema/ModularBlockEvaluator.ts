@@ -3790,6 +3790,13 @@ export class ModularBlockEvaluator {
           const wasTouchRollDown = Boolean((char as any)[prevTouchRollKey]);
           (char as any)[prevTouchRollKey] = isTouchRollDown;
           const touchRollJustTouched = isTouchRollDown && !wasTouchRollDown;
+          const forwardModeKey = `_touchRollForwardMode_${b.id}`;
+          const draggedBeforeHoldKey = `_touchRollDraggedBeforeHold_${b.id}`;
+          if (!isTouchRollDown) {
+            (char as any)[forwardModeKey] = false;
+            (char as any)[draggedBeforeHoldKey] = false;
+            (char as any)._touchRollForwardModeActive = false;
+          }
           if (
             touchRollJustTouched &&
             char.locomotionMode === "walk" &&
@@ -3978,6 +3985,7 @@ export class ModularBlockEvaluator {
           }
 
           if (char.locomotionMode !== "roll") {
+            (char as any)._touchRollForwardModeActive = false;
             break;
           }
           if (b.showTriggerMeter === false) {
@@ -3988,6 +3996,80 @@ export class ModularBlockEvaluator {
             rollHandledHorizontal = true;
             const rawVec = getTouchVector(b.touchMoveVectorCode);
             const rawMag = Math.hypot(rawVec.x, rawVec.y);
+            if (isTouchRollDown && !(char as any)[forwardModeKey]) {
+              if (rawMag > 0.08) {
+                (char as any)[draggedBeforeHoldKey] = true;
+              } else if (
+                !(char as any)[draggedBeforeHoldKey] &&
+                touchRollWid &&
+                execCtx.touchStates.isDown(`Touch:${touchRollWid}:centerHold`)
+              ) {
+                (char as any)[forwardModeKey] = true;
+              }
+            }
+            const isForwardMode = Boolean(isTouchRollDown && (char as any)[forwardModeKey]);
+            (char as any)._touchRollForwardModeActive = isForwardMode;
+
+            const inBaseLayer = Boolean(
+              b.forwardTrigger?.code &&
+              isSlotActive(b.forwardTrigger, "hold", false, b.id, "roll.forwardDrive")
+            );
+            const inMaxLayer = Boolean(
+              b.sprint?.code &&
+              isSlotActive(b.sprint, "hold", false, b.id, "roll.sprint")
+            );
+            const wantsAccel = inBaseLayer || inMaxLayer;
+            const mod = char.rollMovementModule;
+            const pool = char.energyPool;
+            const hasBaseRollEnergy = RollMovementCapability.hasRollEnergy(char, execCtx.dt);
+            const sprintNeedsEnergy = Boolean(mod?.sprintConsumesEnergy ?? mod?.rollConsumesEnergy);
+            const hasSprintEnergy =
+              !sprintNeedsEnergy ||
+              !pool ||
+              !pool.enabled ||
+              pool.infiniteEnergy ||
+              (!pool.isExhausted &&
+                pool.getCurrentStamina(char.properties) > 0.0001 &&
+                pool.getCurrentEnergy(char.properties) > 0.0001);
+
+            if (isForwardMode) {
+              // Accelerate-Forward Mode: stick no longer steers direction; ring position accelerates along current motion direction
+              if (wantsAccel && !isBraking) {
+                let fwdDirX = 0;
+                let fwdDirY = 0;
+                const velSpeed = Math.hypot(char.velocity.x, char.velocity.y);
+                if (velSpeed > 0.05) {
+                  fwdDirX = char.velocity.x / velSpeed;
+                  fwdDirY = char.velocity.y / velSpeed;
+                  if (b.faceRollDirection !== false) {
+                    char.facingAngle = Math.atan2(fwdDirY, fwdDirX);
+                  }
+                } else {
+                  const fallbackAngle = char.facingAngle ?? 0;
+                  fwdDirX = Math.cos(fallbackAngle);
+                  fwdDirY = Math.sin(fallbackAngle);
+                }
+                if (inMaxLayer && hasBaseRollEnergy && hasSprintEnergy) {
+                  moveX += fwdDirX;
+                  moveY += fwdDirY;
+                  isSprinting = true;
+                  char.isSprinting = true;
+                } else if ((inBaseLayer || (inMaxLayer && !sprintNeedsEnergy)) && hasBaseRollEnergy) {
+                  moveX += fwdDirX;
+                  moveY += fwdDirY;
+                  isSprinting = false;
+                  char.isSprinting = false;
+                } else {
+                  isSprinting = false;
+                  char.isSprinting = false;
+                }
+              } else {
+                isSprinting = false;
+                char.isSprinting = false;
+              }
+              break;
+            }
+
             if (rawMag > 0.04) {
               const dirX = rawVec.x / rawMag;
               const dirY = rawVec.y / rawMag;
@@ -3998,27 +4080,6 @@ export class ModularBlockEvaluator {
                 char.facingAngle = Math.atan2(dirY, dirX);
                 char.lastMovementInputAngle = char.facingAngle;
               }
-              const inBaseLayer = Boolean(
-                b.forwardTrigger?.code &&
-                isSlotActive(b.forwardTrigger, "hold", false, b.id, "roll.forwardDrive")
-              );
-              const inMaxLayer = Boolean(
-                b.sprint?.code &&
-                isSlotActive(b.sprint, "hold", false, b.id, "roll.sprint")
-              );
-              const wantsAccel = inBaseLayer || inMaxLayer;
-              const mod = char.rollMovementModule;
-              const pool = char.energyPool;
-              const hasBaseRollEnergy = RollMovementCapability.hasRollEnergy(char, execCtx.dt);
-              const sprintNeedsEnergy = Boolean(mod?.sprintConsumesEnergy ?? mod?.rollConsumesEnergy);
-              const hasSprintEnergy =
-                !sprintNeedsEnergy ||
-                !pool ||
-                !pool.enabled ||
-                pool.infiniteEnergy ||
-                (!pool.isExhausted &&
-                  pool.getCurrentStamina(char.properties) > 0.0001 &&
-                  pool.getCurrentEnergy(char.properties) > 0.0001);
               if (wantsAccel && !isBraking) {
                 if (inMaxLayer && hasBaseRollEnergy && hasSprintEnergy) {
                   moveX += dirX;

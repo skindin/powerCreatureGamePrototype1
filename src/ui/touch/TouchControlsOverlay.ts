@@ -693,7 +693,12 @@ export class TouchControlsOverlay {
           const isLockEnabled = Boolean(st?.positionLockEnabled);
           const isLockActive = Boolean(st?.lockedActive);
           const lockProgress = st?.lockHoldProgress ?? 0;
-          const idleAccentColor = isTouchSprintOn ? "#f59e0b" : color;
+          const isRollForwardMode = Boolean(
+            widget.id === "move_stick" &&
+            isTouching &&
+            (char as any)?._touchRollForwardModeActive
+          );
+          const idleAccentColor = isTouchSprintOn ? "#f59e0b" : isRollForwardMode ? "#22d3ee" : color;
 
           nodes.handle.style.display = "flex";
           nodes.handle.style.left = `${thumbPxX}px`;
@@ -701,7 +706,7 @@ export class TouchControlsOverlay {
           nodes.handle.style.width = `${handleDiameter}px`;
           nodes.handle.style.height = `${handleDiameter}px`;
           nodes.handle.style.border = `2px solid ${
-            st?.inCancelZone ? "#ef4444" : isTouching ? "#ffffff" : idleAccentColor
+            st?.inCancelZone ? "#ef4444" : isRollForwardMode ? "#22d3ee" : isTouching ? "#ffffff" : idleAccentColor
           }`;
           nodes.handle.style.background = st?.inCancelZone
             ? "rgba(239, 68, 68, 0.55)"
@@ -710,7 +715,9 @@ export class TouchControlsOverlay {
               : isTouchSprintOn
                 ? "rgba(245, 158, 11, 0.28)"
                 : "rgba(15, 23, 42, 0.62)";
-          nodes.handle.style.boxShadow = isTouching
+          nodes.handle.style.boxShadow = isRollForwardMode
+            ? "0 0 12px #22d3ee, 0 4px 14px rgba(0,0,0,0.45)"
+            : isTouching
             ? "0 4px 14px rgba(0,0,0,0.45)"
             : isLockActive
               ? `0 0 12px ${idleAccentColor}, 0 4px 14px rgba(0,0,0,0.45)`
@@ -750,7 +757,12 @@ export class TouchControlsOverlay {
           }
         }
         if (nodes.handleIcon) {
-          nodes.handleIcon.textContent = st?.inCancelZone ? "✕" : icon;
+          const isRollForwardIcon = Boolean(
+            widget.id === "move_stick" &&
+            isTouching &&
+            (char as any)?._touchRollForwardModeActive
+          );
+          nodes.handleIcon.textContent = st?.inCancelZone ? "✕" : isRollForwardIcon ? "⏩" : icon;
           nodes.handleIcon.style.fontSize = `${Math.round(handleDiameter * 0.44)}px`;
           nodes.handleIcon.style.color = st?.inCancelZone ? "#ffffff" : "#f8fafc";
         }
