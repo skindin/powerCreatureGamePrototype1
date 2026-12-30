@@ -3984,8 +3984,9 @@ export class ModularBlockEvaluator {
             if (rawMag > 0.04) {
               const dirX = rawVec.x / rawMag;
               const dirY = rawVec.y / rawMag;
-              // Always aim roll direction (even inside the inner aim deadzone or when out of energy)
+              // Always aim and steer roll direction (even inside the inner aim deadzone or when out of energy)
               char.rollStickDirection = { x: dirX, y: dirY };
+              char.rollSteerDirection = { x: dirX, y: dirY };
               if (b.faceRollDirection !== false) {
                 char.facingAngle = Math.atan2(dirY, dirX);
                 char.lastMovementInputAngle = char.facingAngle;
