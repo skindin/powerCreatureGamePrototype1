@@ -640,9 +640,10 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         enabled: true,
         punch: {
           code: "Touch:melee_btn:press",
-          requireCleanPress: true,
+          requireCleanPress: false,
         },
         punchInMovementDirection: true,
+        holdToRepeat: true,
       },
       {
         type: "laser",

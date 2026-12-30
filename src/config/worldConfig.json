@@ -7797,9 +7797,10 @@
                 "enabled": true,
                 "punch": {
                   "code": "Touch:melee_btn:press",
-                  "requireCleanPress": true
+                  "requireCleanPress": false
                 },
-                "punchInMovementDirection": true
+                "punchInMovementDirection": true,
+                "holdToRepeat": true
               },
               {
                 "type": "laser",
@@ -10992,9 +10993,10 @@
               "enabled": true,
               "punch": {
                 "code": "Touch:melee_btn:press",
-                "requireCleanPress": true
+                "requireCleanPress": false
               },
-              "punchInMovementDirection": true
+              "punchInMovementDirection": true,
+              "holdToRepeat": true
             },
             {
               "type": "laser",
@@ -19242,9 +19244,10 @@
                 "enabled": true,
                 "punch": {
                   "code": "Touch:melee_btn:press",
-                  "requireCleanPress": true
+                  "requireCleanPress": false
                 },
-                "punchInMovementDirection": true
+                "punchInMovementDirection": true,
+                "holdToRepeat": true
               },
               {
                 "type": "laser",
@@ -22262,9 +22265,10 @@
               "enabled": true,
               "punch": {
                 "code": "Touch:melee_btn:press",
-                "requireCleanPress": true
+                "requireCleanPress": false
               },
-              "punchInMovementDirection": true
+              "punchInMovementDirection": true,
+              "holdToRepeat": true
             },
             {
               "type": "laser",
