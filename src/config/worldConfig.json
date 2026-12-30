@@ -3343,7 +3343,7 @@
             "tapMaxMs": 220,
             "holdMinMs": 220,
             "enableDragCancel": true,
-            "positionLockTrigger": "tap",
+            "positionLockTrigger": "external",
             "positionLockGroup": "aim",
             "rings": [
               {
@@ -3365,7 +3365,7 @@
               }
             ],
             "showCharacterRing": true,
-            "tapTogglesPositionLock": true,
+            "tapTogglesPositionLock": false,
             "followDragThreshold": 1
           },
           {
@@ -3387,8 +3387,8 @@
             "tapMaxMs": 220,
             "holdMinMs": 220,
             "enableDragCancel": false,
-            "tapTogglesPositionLock": true,
-            "positionLockTrigger": "tap",
+            "tapTogglesPositionLock": false,
+            "positionLockTrigger": "external",
             "positionLockGroup": "aim",
             "rings": [
               {
@@ -3433,8 +3433,8 @@
             "tapMaxMs": 220,
             "holdMinMs": 220,
             "enableDragCancel": false,
-            "tapTogglesPositionLock": true,
-            "positionLockTrigger": "tap",
+            "tapTogglesPositionLock": false,
+            "positionLockTrigger": "external",
             "positionLockGroup": "aim",
             "rings": [
               {
@@ -3530,18 +3530,9 @@
                 "includeBeyondOuter": false
               },
               {
-                "id": "ring_grab_drop",
-                "name": "Drop Item",
-                "innerRadius": 0.25,
-                "outerRadius": 0.42,
-                "color": "#f59e0b",
-                "includeBeyondOuter": false,
-                "icon": "⬇️"
-              },
-              {
                 "id": "ring_grab_select",
                 "name": "Selection Range",
-                "innerRadius": 0.42,
+                "innerRadius": 0.25,
                 "outerRadius": 1,
                 "color": "#10b981",
                 "includeBeyondOuter": true,
@@ -3712,7 +3703,7 @@
               "requireCleanPress": false
             },
             "drop": {
-              "code": "Touch:grab_stick:ringRelease:ring_grab_drop",
+              "code": "Touch:throw_stick:tap",
               "requireCleanPress": true
             },
             "swap": {
@@ -7484,7 +7475,7 @@
                 "tapMaxMs": 220,
                 "holdMinMs": 220,
                 "enableDragCancel": true,
-                "positionLockTrigger": "tap",
+                "positionLockTrigger": "external",
                 "positionLockGroup": "aim",
                 "rings": [
                   {
@@ -7506,7 +7497,7 @@
                   }
                 ],
                 "showCharacterRing": true,
-                "tapTogglesPositionLock": true,
+                "tapTogglesPositionLock": false,
                 "followDragThreshold": 1
               },
               {
@@ -7528,8 +7519,8 @@
                 "tapMaxMs": 220,
                 "holdMinMs": 220,
                 "enableDragCancel": false,
-                "tapTogglesPositionLock": true,
-                "positionLockTrigger": "tap",
+                "tapTogglesPositionLock": false,
+                "positionLockTrigger": "external",
                 "positionLockGroup": "aim",
                 "rings": [
                   {
@@ -7574,8 +7565,8 @@
                 "tapMaxMs": 220,
                 "holdMinMs": 220,
                 "enableDragCancel": false,
-                "tapTogglesPositionLock": true,
-                "positionLockTrigger": "tap",
+                "tapTogglesPositionLock": false,
+                "positionLockTrigger": "external",
                 "positionLockGroup": "aim",
                 "rings": [
                   {
@@ -7671,18 +7662,9 @@
                     "includeBeyondOuter": false
                   },
                   {
-                    "id": "ring_grab_drop",
-                    "name": "Drop Item",
-                    "innerRadius": 0.25,
-                    "outerRadius": 0.42,
-                    "color": "#f59e0b",
-                    "includeBeyondOuter": false,
-                    "icon": "⬇️"
-                  },
-                  {
                     "id": "ring_grab_select",
                     "name": "Selection Range",
-                    "innerRadius": 0.42,
+                    "innerRadius": 0.25,
                     "outerRadius": 1,
                     "color": "#10b981",
                     "includeBeyondOuter": true,
@@ -7853,7 +7835,7 @@
                   "requireCleanPress": false
                 },
                 "drop": {
-                  "code": "Touch:grab_stick:ringRelease:ring_grab_drop",
+                  "code": "Touch:throw_stick:tap",
                   "requireCleanPress": true
                 },
                 "swap": {
@@ -10680,7 +10662,7 @@
               "tapMaxMs": 220,
               "holdMinMs": 220,
               "enableDragCancel": true,
-              "positionLockTrigger": "tap",
+              "positionLockTrigger": "external",
               "positionLockGroup": "aim",
               "rings": [
                 {
@@ -10702,7 +10684,7 @@
                 }
               ],
               "showCharacterRing": true,
-              "tapTogglesPositionLock": true,
+              "tapTogglesPositionLock": false,
               "followDragThreshold": 1
             },
             {
@@ -10724,8 +10706,8 @@
               "tapMaxMs": 220,
               "holdMinMs": 220,
               "enableDragCancel": false,
-              "tapTogglesPositionLock": true,
-              "positionLockTrigger": "tap",
+              "tapTogglesPositionLock": false,
+              "positionLockTrigger": "external",
               "positionLockGroup": "aim",
               "rings": [
                 {
@@ -10770,8 +10752,8 @@
               "tapMaxMs": 220,
               "holdMinMs": 220,
               "enableDragCancel": false,
-              "tapTogglesPositionLock": true,
-              "positionLockTrigger": "tap",
+              "tapTogglesPositionLock": false,
+              "positionLockTrigger": "external",
               "positionLockGroup": "aim",
               "rings": [
                 {
@@ -10867,18 +10849,9 @@
                   "includeBeyondOuter": false
                 },
                 {
-                  "id": "ring_grab_drop",
-                  "name": "Drop Item",
-                  "innerRadius": 0.25,
-                  "outerRadius": 0.42,
-                  "color": "#f59e0b",
-                  "includeBeyondOuter": false,
-                  "icon": "⬇️"
-                },
-                {
                   "id": "ring_grab_select",
                   "name": "Selection Range",
-                  "innerRadius": 0.42,
+                  "innerRadius": 0.25,
                   "outerRadius": 1,
                   "color": "#10b981",
                   "includeBeyondOuter": true,
@@ -11049,7 +11022,7 @@
                 "requireCleanPress": false
               },
               "drop": {
-                "code": "Touch:grab_stick:ringRelease:ring_grab_drop",
+                "code": "Touch:throw_stick:tap",
                 "requireCleanPress": true
               },
               "swap": {
@@ -18908,7 +18881,7 @@
                 "tapMaxMs": 220,
                 "holdMinMs": 220,
                 "enableDragCancel": true,
-                "positionLockTrigger": "tap",
+                "positionLockTrigger": "external",
                 "positionLockGroup": "aim",
                 "rings": [
                   {
@@ -18930,7 +18903,7 @@
                   }
                 ],
                 "showCharacterRing": true,
-                "tapTogglesPositionLock": true,
+                "tapTogglesPositionLock": false,
                 "followDragThreshold": 1
               },
               {
@@ -18952,8 +18925,8 @@
                 "tapMaxMs": 220,
                 "holdMinMs": 220,
                 "enableDragCancel": false,
-                "tapTogglesPositionLock": true,
-                "positionLockTrigger": "tap",
+                "tapTogglesPositionLock": false,
+                "positionLockTrigger": "external",
                 "positionLockGroup": "aim",
                 "rings": [
                   {
@@ -18998,8 +18971,8 @@
                 "tapMaxMs": 220,
                 "holdMinMs": 220,
                 "enableDragCancel": false,
-                "tapTogglesPositionLock": true,
-                "positionLockTrigger": "tap",
+                "tapTogglesPositionLock": false,
+                "positionLockTrigger": "external",
                 "positionLockGroup": "aim",
                 "rings": [
                   {
@@ -19095,18 +19068,9 @@
                     "includeBeyondOuter": false
                   },
                   {
-                    "id": "ring_grab_drop",
-                    "name": "Drop Item",
-                    "innerRadius": 0.25,
-                    "outerRadius": 0.42,
-                    "color": "#f59e0b",
-                    "includeBeyondOuter": false,
-                    "icon": "⬇️"
-                  },
-                  {
                     "id": "ring_grab_select",
                     "name": "Selection Range",
-                    "innerRadius": 0.42,
+                    "innerRadius": 0.25,
                     "outerRadius": 1,
                     "color": "#10b981",
                     "includeBeyondOuter": true,
@@ -19304,7 +19268,7 @@
                   "requireCleanPress": false
                 },
                 "drop": {
-                  "code": "Touch:grab_stick:ringRelease:ring_grab_drop",
+                  "code": "Touch:throw_stick:tap",
                   "requireCleanPress": true
                 },
                 "swap": {
@@ -21955,7 +21919,7 @@
               "tapMaxMs": 220,
               "holdMinMs": 220,
               "enableDragCancel": true,
-              "positionLockTrigger": "tap",
+              "positionLockTrigger": "external",
               "positionLockGroup": "aim",
               "rings": [
                 {
@@ -21977,7 +21941,7 @@
                 }
               ],
               "showCharacterRing": true,
-              "tapTogglesPositionLock": true,
+              "tapTogglesPositionLock": false,
               "followDragThreshold": 1
             },
             {
@@ -21999,8 +21963,8 @@
               "tapMaxMs": 220,
               "holdMinMs": 220,
               "enableDragCancel": false,
-              "tapTogglesPositionLock": true,
-              "positionLockTrigger": "tap",
+              "tapTogglesPositionLock": false,
+              "positionLockTrigger": "external",
               "positionLockGroup": "aim",
               "rings": [
                 {
@@ -22045,8 +22009,8 @@
               "tapMaxMs": 220,
               "holdMinMs": 220,
               "enableDragCancel": false,
-              "tapTogglesPositionLock": true,
-              "positionLockTrigger": "tap",
+              "tapTogglesPositionLock": false,
+              "positionLockTrigger": "external",
               "positionLockGroup": "aim",
               "rings": [
                 {
@@ -22142,18 +22106,9 @@
                   "includeBeyondOuter": false
                 },
                 {
-                  "id": "ring_grab_drop",
-                  "name": "Drop Item",
-                  "innerRadius": 0.25,
-                  "outerRadius": 0.42,
-                  "color": "#f59e0b",
-                  "includeBeyondOuter": false,
-                  "icon": "⬇️"
-                },
-                {
                   "id": "ring_grab_select",
                   "name": "Selection Range",
-                  "innerRadius": 0.42,
+                  "innerRadius": 0.25,
                   "outerRadius": 1,
                   "color": "#10b981",
                   "includeBeyondOuter": true,
@@ -22351,7 +22306,7 @@
                 "requireCleanPress": false
               },
               "drop": {
-                "code": "Touch:grab_stick:ringRelease:ring_grab_drop",
+                "code": "Touch:throw_stick:tap",
                 "requireCleanPress": true
               },
               "swap": {
@@ -28638,7 +28593,7 @@
                 "tapMaxMs": 220,
                 "holdMinMs": 220,
                 "enableDragCancel": true,
-                "positionLockTrigger": "tap",
+                "positionLockTrigger": "external",
                 "positionLockGroup": "aim",
                 "rings": [
                   {
@@ -28660,7 +28615,7 @@
                   }
                 ],
                 "showCharacterRing": true,
-                "tapTogglesPositionLock": true,
+                "tapTogglesPositionLock": false,
                 "followDragThreshold": 1
               },
               {
@@ -28683,7 +28638,7 @@
                 "tapMaxMs": 220,
                 "holdMinMs": 220,
                 "enableDragCancel": false,
-                "positionLockTrigger": "tap",
+                "positionLockTrigger": "external",
                 "showCharacterRing": true,
                 "rings": [
                   {
@@ -28706,7 +28661,7 @@
                     "includeBeyondOuter": true
                   }
                 ],
-                "tapTogglesPositionLock": true,
+                "tapTogglesPositionLock": false,
                 "positionLockGroup": "aim",
                 "tapTogglesAltMode": true,
                 "buttonModeSpringSwitch": "down"
@@ -28730,8 +28685,8 @@
                 "tapMaxMs": 220,
                 "holdMinMs": 220,
                 "enableDragCancel": false,
-                "tapTogglesPositionLock": true,
-                "positionLockTrigger": "tap",
+                "tapTogglesPositionLock": false,
+                "positionLockTrigger": "external",
                 "positionLockGroup": "aim",
                 "rings": [
                   {
@@ -28827,18 +28782,9 @@
                     "includeBeyondOuter": false
                   },
                   {
-                    "id": "ring_grab_drop",
-                    "name": "Drop Item",
-                    "innerRadius": 0.25,
-                    "outerRadius": 0.42,
-                    "color": "#f59e0b",
-                    "includeBeyondOuter": false,
-                    "icon": "⬇️"
-                  },
-                  {
                     "id": "ring_grab_select",
                     "name": "Selection Range",
-                    "innerRadius": 0.42,
+                    "innerRadius": 0.25,
                     "outerRadius": 1,
                     "color": "#10b981",
                     "includeBeyondOuter": true,
@@ -29022,7 +28968,7 @@
                   "requireCleanPress": false
                 },
                 "drop": {
-                  "code": "Touch:grab_stick:ringRelease:ring_grab_drop",
+                  "code": "Touch:throw_stick:tap",
                   "requireCleanPress": true
                 },
                 "swap": {
@@ -31948,7 +31894,7 @@
               "tapMaxMs": 220,
               "holdMinMs": 220,
               "enableDragCancel": true,
-              "positionLockTrigger": "tap",
+              "positionLockTrigger": "external",
               "positionLockGroup": "aim",
               "rings": [
                 {
@@ -31970,7 +31916,7 @@
                 }
               ],
               "showCharacterRing": true,
-              "tapTogglesPositionLock": true,
+              "tapTogglesPositionLock": false,
               "followDragThreshold": 1
             },
             {
@@ -31993,7 +31939,7 @@
               "tapMaxMs": 220,
               "holdMinMs": 220,
               "enableDragCancel": false,
-              "positionLockTrigger": "tap",
+              "positionLockTrigger": "external",
               "showCharacterRing": true,
               "rings": [
                 {
@@ -32016,7 +31962,7 @@
                   "includeBeyondOuter": true
                 }
               ],
-              "tapTogglesPositionLock": true,
+              "tapTogglesPositionLock": false,
               "positionLockGroup": "aim",
               "tapTogglesAltMode": true,
               "buttonModeSpringSwitch": "down"
@@ -32040,8 +31986,8 @@
               "tapMaxMs": 220,
               "holdMinMs": 220,
               "enableDragCancel": false,
-              "tapTogglesPositionLock": true,
-              "positionLockTrigger": "tap",
+              "tapTogglesPositionLock": false,
+              "positionLockTrigger": "external",
               "positionLockGroup": "aim",
               "rings": [
                 {
@@ -32137,18 +32083,9 @@
                   "includeBeyondOuter": false
                 },
                 {
-                  "id": "ring_grab_drop",
-                  "name": "Drop Item",
-                  "innerRadius": 0.25,
-                  "outerRadius": 0.42,
-                  "color": "#f59e0b",
-                  "includeBeyondOuter": false,
-                  "icon": "⬇️"
-                },
-                {
                   "id": "ring_grab_select",
                   "name": "Selection Range",
-                  "innerRadius": 0.42,
+                  "innerRadius": 0.25,
                   "outerRadius": 1,
                   "color": "#10b981",
                   "includeBeyondOuter": true,
@@ -32332,7 +32269,7 @@
                 "requireCleanPress": false
               },
               "drop": {
-                "code": "Touch:grab_stick:ringRelease:ring_grab_drop",
+                "code": "Touch:throw_stick:tap",
                 "requireCleanPress": true
               },
               "swap": {

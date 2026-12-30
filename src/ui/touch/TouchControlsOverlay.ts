@@ -26,6 +26,7 @@ interface WidgetDomNodes {
   detentPos?: HTMLElement;
   springTrack?: HTMLElement;
   springDetent?: HTMLElement;
+  dragPuck?: HTMLElement;
   lastRingSignature?: string;
 }
 
@@ -430,6 +431,27 @@ export class TouchControlsOverlay {
       iconEl.style.cssText = "line-height:1;pointer-events:none;user-select:none;";
       root.appendChild(iconEl);
       nodes.handleIcon = iconEl;
+      if (this.runtime.isLockButtonWidget(widget)) {
+        const dragPuck = document.createElement("div");
+        dragPuck.style.cssText = [
+          "position: absolute",
+          "border-radius: 999px",
+          "pointer-events: none",
+          "transform: translate(-50%, -50%)",
+          "display: none",
+          "align-items: center",
+          "justify-content: center",
+          "box-sizing: border-box",
+          "z-index: 26",
+          "backdrop-filter: blur(6px)",
+          "-webkit-backdrop-filter: blur(6px)",
+          "line-height: 1",
+          "user-select: none",
+        ].join(";");
+        dragPuck.textContent = "🔒";
+        this.overlayEl.appendChild(dragPuck);
+        nodes.dragPuck = dragPuck;
+      }
     } else if (kind === "switch") {
       // Hollow pill track (revealed only when dragging or switchAppearance === "full")
       const track = document.createElement("div");
@@ -597,6 +619,17 @@ export class TouchControlsOverlay {
     }
     this.lastStanceCharId = curCharId;
     this.lastLocomotionMode = curStance;
+
+    const visibleIds = new Set<string>();
+    for (const w of this.lastWidgets) {
+      if (!w || !w.id) continue;
+      const wSt = this.runtime.getState(w.id);
+      if (Boolean(wSt?.touching) || isWidgetVisibleForCharacter(w, char, targetInReach)) {
+        visibleIds.add(w.id);
+      }
+    }
+    this.runtime.setVisibleWidgetIds(visibleIds);
+    const lockDragInfo = this.runtime.getActiveLockDragInfo();
 
     const seenIds = new Set<string>();
     const seenZoneIds = new Set<string>();
@@ -838,6 +871,10 @@ export class TouchControlsOverlay {
           }
         }
 
+        const isHoveredByLockDrag = Boolean(lockDragInfo && lockDragInfo.targetWidgetId === widget.id);
+        const isEligibleForLockDrag = Boolean(
+          lockDragInfo && !isHoveredByLockDrag && this.runtime.isWidgetLockableByActiveDrag(widget)
+        );
         if (nodes.handle) {
           const touchWalkBlk = char?.controlSchema?.touch?.blocks?.find(
             (b) => b && b.enabled && (b.type === "walkSprint" || (b.type as string) === "locomotion")
@@ -879,31 +916,52 @@ export class TouchControlsOverlay {
           nodes.handle.style.top = `${thumbPxY}px`;
           nodes.handle.style.width = `${handleDiameter}px`;
           nodes.handle.style.height = `${handleDiameter}px`;
+          nodes.handle.style.transform = isHoveredByLockDrag
+            ? "translate(-50%, -50%) scale(1.12)"
+            : "translate(-50%, -50%)";
           nodes.handle.style.border = `2px solid ${
-            st?.inCancelZone ? "#ef4444" : isSpringSwitchOn ? "#22c55e" : isRollForwardMode ? "#22d3ee" : isAltJoystickMode ? "#bef264" : isTouching ? "#ffffff" : idleAccentColor
+            isHoveredByLockDrag
+              ? "#ffffff"
+              : st?.inCancelZone
+                ? "#ef4444"
+                : isSpringSwitchOn
+                  ? "#22c55e"
+                  : isRollForwardMode
+                    ? "#22d3ee"
+                    : isAltJoystickMode
+                      ? "#bef264"
+                      : isTouching
+                        ? "#ffffff"
+                        : idleAccentColor
           }`;
           nodes.handle.style.background = st?.inCancelZone
             ? "rgba(239, 68, 68, 0.55)"
-            : isTouching
-              ? `${idleAccentColor}99`
-              : isTouchSprintOn
-                ? "rgba(245, 158, 11, 0.28)"
-                : isAltJoystickMode
-                  ? "rgba(132, 204, 22, 0.28)"
-                  : "rgba(15, 23, 42, 0.62)";
-          nodes.handle.style.boxShadow = isSpringSwitchOn
-            ? "0 0 12px #22c55e, 0 4px 14px rgba(0,0,0,0.45)"
-            : isRollForwardMode
-              ? "0 0 12px #22d3ee, 0 4px 14px rgba(0,0,0,0.45)"
-              : isAltJoystickMode
-                ? "0 0 10px #bef264, 0 4px 14px rgba(0,0,0,0.45)"
+            : isHoveredByLockDrag
+              ? `${idleAccentColor}cc`
               : isTouching
-                ? "0 4px 14px rgba(0,0,0,0.45)"
-                : isLockActive
-                  ? `0 0 12px ${idleAccentColor}, 0 4px 14px rgba(0,0,0,0.45)`
-                  : isLockEnabled || isTouchSprintOn
-                    ? `0 0 7px ${idleAccentColor}88, 0 4px 14px rgba(0,0,0,0.45)`
-                    : "0 4px 14px rgba(0,0,0,0.45)";
+                ? `${idleAccentColor}99`
+                : isTouchSprintOn
+                  ? "rgba(245, 158, 11, 0.28)"
+                  : isAltJoystickMode
+                    ? "rgba(132, 204, 22, 0.28)"
+                    : "rgba(15, 23, 42, 0.62)";
+          nodes.handle.style.boxShadow = isHoveredByLockDrag
+            ? `0 0 18px ${idleAccentColor}, 0 0 8px #ffffff, 0 4px 14px rgba(0,0,0,0.45)`
+            : isEligibleForLockDrag
+              ? `0 0 10px ${idleAccentColor}99, 0 4px 14px rgba(0,0,0,0.45)`
+              : isSpringSwitchOn
+                ? "0 0 12px #22c55e, 0 4px 14px rgba(0,0,0,0.45)"
+                : isRollForwardMode
+                  ? "0 0 12px #22d3ee, 0 4px 14px rgba(0,0,0,0.45)"
+                  : isAltJoystickMode
+                    ? "0 0 10px #bef264, 0 4px 14px rgba(0,0,0,0.45)"
+                    : isTouching
+                      ? "0 4px 14px rgba(0,0,0,0.45)"
+                      : isLockActive
+                        ? `0 0 12px ${idleAccentColor}, 0 4px 14px rgba(0,0,0,0.45)`
+                        : isLockEnabled || isTouchSprintOn
+                          ? `0 0 7px ${idleAccentColor}88, 0 4px 14px rgba(0,0,0,0.45)`
+                          : "0 4px 14px rgba(0,0,0,0.45)";
           nodes.handle.style.opacity = isTouching
             ? "0.95"
             : isLockActive
@@ -927,23 +985,26 @@ export class TouchControlsOverlay {
           }
           if (nodes.lockBadge) {
             const showDropBadge = isSpringSwitchOn;
-            const showAltBadge = !showDropBadge && isAltJoystickMode && !isLockEnabled;
-            nodes.lockBadge.style.display = (isLockEnabled || showAltBadge || showDropBadge) ? "flex" : "none";
-            if (isLockEnabled || showAltBadge || showDropBadge) {
+            const showHoverLockBadge = isHoveredByLockDrag;
+            const showAltBadge = !showDropBadge && !showHoverLockBadge && isAltJoystickMode && !isLockEnabled;
+            nodes.lockBadge.style.display = (isLockEnabled || showAltBadge || showDropBadge || showHoverLockBadge) ? "flex" : "none";
+            if (isLockEnabled || showAltBadge || showDropBadge || showHoverLockBadge) {
               const badgeSize = Math.max(16, Math.round(handleDiameter * 0.34));
               nodes.lockBadge.style.width = `${badgeSize}px`;
               nodes.lockBadge.style.height = `${badgeSize}px`;
               nodes.lockBadge.style.fontSize = `${Math.max(9, Math.round(badgeSize * 0.58))}px`;
-              nodes.lockBadge.style.borderColor = showDropBadge
-                ? "#22c55e"
-                : showAltBadge
-                  ? "#bef264"
-                  : isLockActive
-                    ? idleAccentColor
-                    : "rgba(255, 255, 255, 0.7)";
+              nodes.lockBadge.style.borderColor = showHoverLockBadge
+                ? "#ffffff"
+                : showDropBadge
+                  ? "#22c55e"
+                  : showAltBadge
+                    ? "#bef264"
+                    : isLockActive
+                      ? idleAccentColor
+                      : "rgba(255, 255, 255, 0.7)";
               const springArrow =
                 springDir === "up" ? "⬆️" : springDir === "left" ? "⬅️" : springDir === "right" ? "➡️" : "⬇️";
-              nodes.lockBadge.textContent = showDropBadge ? springArrow : showAltBadge ? "🎯" : "🔒";
+              nodes.lockBadge.textContent = showHoverLockBadge ? "🔒" : showDropBadge ? springArrow : showAltBadge ? "🎯" : "🔒";
             }
           }
         }
@@ -1002,12 +1063,58 @@ export class TouchControlsOverlay {
           nodes.root.style.background = isLocked
             ? (isTouching ? `${activeColor}99` : `${activeColor}44`)
             : (isTouching ? `${color}99` : "rgba(15, 23, 42, 0.55)");
-          nodes.root.style.boxShadow = isLocked
-            ? `0 0 12px ${activeColor}99, 0 4px 14px rgba(0,0,0,0.42)`
-            : "0 4px 14px rgba(0,0,0,0.42)";
-          nodes.root.style.opacity = isLocked
-            ? (isTouching ? "0.98" : "0.92")
-            : (isTouching ? "0.96" : "0.72");
+          const isLockDragging = Boolean(isTouching && st?.lockDragActive);
+          if (isLockDragging && st) {
+            const targetWidget = st.lockDragTargetWidgetId
+              ? this.activeWidgetsById.get(st.lockDragTargetWidgetId)
+              : undefined;
+            const puckAccent = targetWidget?.color || color;
+            nodes.root.style.border = `2px dashed ${color}88`;
+            nodes.root.style.background = "rgba(15, 23, 42, 0.25)";
+            nodes.root.style.boxShadow = "none";
+            nodes.root.style.opacity = "0.32";
+            if (!nodes.dragPuck) {
+              const dragPuck = document.createElement("div");
+              dragPuck.style.cssText = [
+                "position: absolute",
+                "border-radius: 999px",
+                "pointer-events: none",
+                "transform: translate(-50%, -50%)",
+                "display: none",
+                "align-items: center",
+                "justify-content: center",
+                "box-sizing: border-box",
+                "z-index: 26",
+                "backdrop-filter: blur(6px)",
+                "-webkit-backdrop-filter: blur(6px)",
+                "line-height: 1",
+                "user-select: none",
+              ].join(";");
+              dragPuck.textContent = "🔒";
+              this.overlayEl.appendChild(dragPuck);
+              nodes.dragPuck = dragPuck;
+            }
+            const puckDiam = diam * 1.1;
+            nodes.dragPuck.style.display = "flex";
+            nodes.dragPuck.style.left = `${st.thumbPxX}px`;
+            nodes.dragPuck.style.top = `${st.thumbPxY}px`;
+            nodes.dragPuck.style.width = `${puckDiam}px`;
+            nodes.dragPuck.style.height = `${puckDiam}px`;
+            nodes.dragPuck.style.fontSize = `${Math.round(puckDiam * 0.44)}px`;
+            nodes.dragPuck.style.border = `2px solid ${targetWidget ? "#ffffff" : puckAccent}`;
+            nodes.dragPuck.style.background = targetWidget ? `${puckAccent}cc` : `${puckAccent}88`;
+            nodes.dragPuck.style.boxShadow = targetWidget
+              ? `0 0 18px ${puckAccent}, 0 0 6px #ffffff`
+              : `0 0 12px ${puckAccent}99, 0 4px 14px rgba(0,0,0,0.45)`;
+          } else {
+            if (nodes.dragPuck) nodes.dragPuck.style.display = "none";
+            nodes.root.style.boxShadow = isLocked
+              ? `0 0 12px ${activeColor}99, 0 4px 14px rgba(0,0,0,0.42)`
+              : "0 4px 14px rgba(0,0,0,0.42)";
+            nodes.root.style.opacity = isLocked
+              ? (isTouching ? "0.98" : "0.92")
+              : (isTouching ? "0.96" : "0.72");
+          }
           if (nodes.handleIcon) {
             nodes.handleIcon.textContent = isLocked ? "🔒" : "🔓";
             nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
@@ -1193,6 +1300,7 @@ export class TouchControlsOverlay {
         nodes.root.remove();
         nodes.base?.remove();
         nodes.springTrack?.remove();
+        nodes.dragPuck?.remove();
         nodes.handle?.remove();
         this.nodes.delete(id);
       }

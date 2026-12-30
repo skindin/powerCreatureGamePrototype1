@@ -64,6 +64,9 @@ export interface LiveTouchWidgetState {
   switchDetentEngaged: boolean;
   switchDetentDir: number;
   switchVisualOffset: number;
+  // Lock button drag-to-lock state
+  lockDragActive: boolean;
+  lockDragTargetWidgetId: string | null;
   // Trackpad state
   startPxX: number;
   startPxY: number;
@@ -178,6 +181,11 @@ export class TouchControlsRuntime {
   private analogValues: Map<string, number> = new Map();
   private lastWidgetsById: Map<string, TouchWidgetConfig> = new Map();
   private armedLockGroups: Set<string> = new Set();
+  private visibleWidgetIds: Set<string> = new Set();
+
+  public setVisibleWidgetIds(ids: Iterable<string>): void {
+    this.visibleWidgetIds = new Set(ids);
+  }
 
   public getState(widgetId: string): LiveTouchWidgetState | undefined {
     return this.states.get(widgetId);
@@ -234,6 +242,8 @@ export class TouchControlsRuntime {
         switchDetentEngaged: false,
         switchDetentDir: 0,
         switchVisualOffset: 0,
+        lockDragActive: false,
+        lockDragTargetWidgetId: null,
         startPxX: 0,
         startPxY: 0,
         pendingDeltaPxX: 0,
@@ -269,8 +279,102 @@ export class TouchControlsRuntime {
     }
     if (widget.positionLockTrigger) return widget.positionLockTrigger;
     if (widget.tapTogglesPositionLock) return "tap";
-    if (widget.id === "throw_stick") return "tap";
+    if (widget.id === "throw_stick") return "external";
     return "none";
+  }
+
+  public isLockButtonWidget(widget?: TouchWidgetConfig | null): boolean {
+    return Boolean(
+      widget &&
+        normalizeTouchWidgetType(widget.type) === "button" &&
+        (widget.lockTargetGroup || widget.lockTargetWidgetId || widget.id === "lock_toggle_btn")
+    );
+  }
+
+  private hasConfiguredPositionLock(widget?: TouchWidgetConfig | null): boolean {
+    if (!widget || normalizeTouchWidgetType(widget.type) !== "joystick") return false;
+    if (widget.positionLockTrigger) return widget.positionLockTrigger !== "none";
+    if (widget.tapTogglesPositionLock) return true;
+    return widget.id === "throw_stick";
+  }
+
+  private isCandidateForLockButton(
+    buttonWidget: TouchWidgetConfig,
+    candidate: TouchWidgetConfig
+  ): boolean {
+    if (!this.hasConfiguredPositionLock(candidate)) return false;
+    const normGroup =
+      (buttonWidget.lockTargetGroup || "").trim().toLowerCase() ||
+      (buttonWidget.lockTargetWidgetId ? "" : "aim");
+    const defaultId = (buttonWidget.lockTargetWidgetId || "").trim();
+    const candGroup =
+      candidate.positionLockGroup !== undefined
+        ? candidate.positionLockGroup.trim().toLowerCase()
+        : candidate.id === "laser_stick" ||
+            candidate.id === "barf_stick" ||
+            candidate.id === "gun_stick" ||
+            candidate.id === "throw_stick"
+          ? "aim"
+          : "";
+    const matchesGroup =
+      normGroup === "*" || (Boolean(normGroup) && candGroup === normGroup);
+    const matchesFallback = Boolean(defaultId) && candidate.id === defaultId;
+    return matchesGroup || matchesFallback;
+  }
+
+  public getActiveLockDragInfo(): {
+    buttonWidgetId: string;
+    targetWidgetId: string | null;
+    x: number;
+    y: number;
+  } | null {
+    for (const [id, st] of this.states.entries()) {
+      if (!st.touching || !st.lockDragActive) continue;
+      const w = this.lastWidgetsById.get(id);
+      if (!this.isLockButtonWidget(w)) continue;
+      return {
+        buttonWidgetId: id,
+        targetWidgetId: st.lockDragTargetWidgetId,
+        x: st.thumbPxX,
+        y: st.thumbPxY,
+      };
+    }
+    return null;
+  }
+
+  public isWidgetLockableByActiveDrag(candidate: TouchWidgetConfig): boolean {
+    const info = this.getActiveLockDragInfo();
+    if (!info) return false;
+    const btn = this.lastWidgetsById.get(info.buttonWidgetId);
+    if (!btn) return false;
+    return this.isCandidateForLockButton(btn, candidate);
+  }
+
+  private lockWidgetFromLockButton(
+    buttonWidget: TouchWidgetConfig,
+    targetWidgetId: string
+  ): void {
+    const targetWidget = this.lastWidgetsById.get(targetWidgetId);
+    if (!targetWidget || !this.isCandidateForLockButton(buttonWidget, targetWidget)) return;
+    const targetSt = this.getOrCreateState(targetWidget);
+    if (targetWidget.tapTogglesAltMode || targetWidget.doubleTapTogglesAltMode) {
+      targetSt.altModeActive = true;
+    }
+    const normGroup =
+      this.getEffectiveLockGroup(targetWidget) ||
+      (buttonWidget.lockTargetGroup || "").trim().toLowerCase() ||
+      (buttonWidget.lockTargetWidgetId ? "" : "aim");
+    if (normGroup) {
+      this.unlockOtherWidgetsInGroup(targetWidget.id, normGroup);
+      this.armedLockGroups.delete(normGroup);
+    }
+    targetSt.positionLockEnabled = true;
+    targetSt.lockHoldProgress = 1;
+    try {
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        navigator.vibrate(14);
+      }
+    } catch {}
   }
 
   private getEffectiveLockGroup(widget?: TouchWidgetConfig | null): string {
@@ -561,6 +665,8 @@ export class TouchControlsRuntime {
       st.switchDetentEngaged = false;
       st.switchDetentDir = 0;
       st.switchVisualOffset = 0;
+      st.lockDragActive = false;
+      st.lockDragTargetWidgetId = null;
       st.pendingDeltaPxX = 0;
       st.pendingDeltaPxY = 0;
       st.frameDelta.x = 0;
@@ -690,6 +796,8 @@ export class TouchControlsRuntime {
     st.emittedCenterHoldFrame = false;
     st.inCancelZone = false;
     st.isHold = false;
+    st.lockDragActive = false;
+    st.lockDragTargetWidgetId = null;
     st.activeRingIds.clear();
     st.ringVectors.clear();
     if (kind === "switch") {
@@ -701,10 +809,6 @@ export class TouchControlsRuntime {
     }
 
     this.updateWidgetGeometry(widget, st, localX, localY, w, h, now);
-
-    if (kind === "button" && (widget.lockTargetGroup || widget.lockTargetWidgetId)) {
-      this.triggerLockToggleButton(widget);
-    }
   }
 
   public handleWidgetTouchMove(
@@ -761,7 +865,15 @@ export class TouchControlsRuntime {
 
     if (!isCancel) {
       if (kind === "button") {
-        if (heldMs < tapMaxMs) {
+        if (this.isLockButtonWidget(widget)) {
+          if (st.lockDragActive) {
+            if (st.lockDragTargetWidgetId) {
+              this.lockWidgetFromLockButton(widget!, st.lockDragTargetWidgetId);
+            }
+          } else {
+            this.triggerLockToggleButton(widget!);
+          }
+        } else if (heldMs < tapMaxMs) {
           this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
         }
       } else if (kind === "switch") {
@@ -797,7 +909,113 @@ export class TouchControlsRuntime {
           if (!isQuickTap && !st.positionLockEnabled && !st.lockToggledThisTouch && !st.inCancelZone) {
             this.tryTransferArmedGroupLock(widget, st);
           }
-          if (lockTrigger === "tap") {
+          if (lockTrigger === "external") {
+            if (isQuickTap) {
+              if (widget?.tapTogglesAltMode) {
+                const lockGroup = this.getEffectiveLockGroup(widget);
+                if (lockGroup) this.armedLockGroups.delete(lockGroup);
+                this.armedLockGroups.delete("*");
+                st.altModeActive = !st.altModeActive;
+                st.lastTapReleaseMs = now;
+                this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+                st.positionLockEnabled = false;
+                st.lockedActive = false;
+                st.lockHoldProgress = 0;
+                st.transferredLockOnTouchStart = false;
+                this.clearWidgetLock(st.id);
+                st.lockedOffsetNormX = 0;
+                st.lockedOffsetNormY = 0;
+                st.lockedHasDraggedOut = false;
+                st.lockedIsCenterHold = false;
+                st.lockedPreFollowMag = 0;
+              } else if (st.positionLockEnabled && st.lockedActive) {
+                // Keep lock active; quick tap on the stick itself does not toggle lock when lockTrigger === "external"
+                st.pointerId = null;
+                st.touching = false;
+                st.pendingDeltaPxX = 0;
+                st.pendingDeltaPxY = 0;
+                if (widget?.snapBackOnRelease !== false) {
+                  st.basePxX = st.homeX * Math.max(1, st.lastContainerW);
+                  st.basePxY = st.homeY * Math.max(1, st.lastContainerH);
+                  st.thumbPxX = st.basePxX;
+                  st.thumbPxY = st.basePxY;
+                }
+                return;
+              } else {
+                st.lastTapReleaseMs = now;
+                this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+                this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
+                if (!st.emittedCenterHoldFrame) {
+                  this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
+                }
+              }
+            } else if (st.positionLockEnabled) {
+              if (st.inCancelZone) {
+                const lockGroup = this.getEffectiveLockGroup(widget);
+                if (lockGroup) this.armedLockGroups.delete(lockGroup);
+                this.armedLockGroups.delete("*");
+                st.positionLockEnabled = false;
+                st.lockedActive = false;
+                st.lockHoldProgress = 0;
+                st.lockedOffsetNormX = 0;
+                st.lockedOffsetNormY = 0;
+                st.lockedHasDraggedOut = false;
+                st.lockedIsCenterHold = false;
+                st.lockedPreFollowMag = 0;
+                this.pendingPulseCodes.add(`Touch:${st.id}:dragCancel`);
+              } else {
+                const lockGroup = this.getEffectiveLockGroup(widget);
+                if (lockGroup) {
+                  this.unlockOtherWidgetsInGroup(st.id, lockGroup);
+                }
+                const offX = (st.thumbPxX - st.basePxX) / radiusPx;
+                const offY = (st.thumbPxY - st.basePxY) / radiusPx;
+                const offLen = Math.hypot(offX, offY);
+                const clampedScale = offLen > 1 ? 1 / offLen : 1;
+                st.lockedActive = true;
+                st.lockHoldProgress = 1;
+                st.lockedOffsetNormX = offX * clampedScale;
+                st.lockedOffsetNormY = offY * clampedScale;
+                st.lockedHasDraggedOut = st.hasDraggedOut;
+                st.lockedIsCenterHold = st.isCenterHold;
+                st.lockedPreFollowMag = st.lastPreFollowMag;
+                st.pointerId = null;
+                st.touching = false;
+                st.pendingDeltaPxX = 0;
+                st.pendingDeltaPxY = 0;
+                if (widget?.snapBackOnRelease !== false) {
+                  st.basePxX = st.homeX * Math.max(1, st.lastContainerW);
+                  st.basePxY = st.homeY * Math.max(1, st.lastContainerH);
+                  st.thumbPxX = st.basePxX;
+                  st.thumbPxY = st.basePxY;
+                }
+                return;
+              }
+            } else if (!st.hasDraggedOut) {
+              if (heldMs < tapMaxMs) {
+                this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+                this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
+              }
+              if (!st.emittedCenterHoldFrame) {
+                this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
+              }
+              if (heldMs >= holdMinMs || st.isCenterHold) {
+                this.pendingPulseCodes.add(`Touch:${st.id}:centerHoldRelease`);
+                this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
+              }
+              for (const rId of st.activeRingIds) {
+                this.pendingPulseCodes.add(`Touch:${st.id}:ringRelease:${rId}`);
+              }
+            } else if (!st.inCancelZone) {
+              this.pendingPulseCodes.add(`Touch:${st.id}:dragRelease`);
+              this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
+              this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
+              this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
+              for (const rId of st.activeRingIds) {
+                this.pendingPulseCodes.add(`Touch:${st.id}:ringRelease:${rId}`);
+              }
+            }
+          } else if (lockTrigger === "tap") {
             if (isQuickTap) {
               const wasLockEnabled = st.positionLockEnabled;
               const wasLockedActive = st.lockedActive;
@@ -1118,6 +1336,8 @@ export class TouchControlsRuntime {
     st.switchDetentEngaged = false;
     st.switchDetentDir = 0;
     st.switchVisualOffset = 0;
+    st.lockDragActive = false;
+    st.lockDragTargetWidgetId = null;
     if (!st.positionLockEnabled) {
       st.lockHoldProgress = 0;
     }
@@ -1247,8 +1467,53 @@ export class TouchControlsRuntime {
     }
 
     if (kind === "button") {
-      st.thumbPxX = st.basePxX;
-      st.thumbPxY = st.basePxY;
+      if (this.isLockButtonWidget(widget)) {
+        const radiusPx = Math.max(22, (widget.scale ?? 0.085) * containerH);
+        const dragStartPx = Math.max(10, radiusPx * 0.35);
+        const dist = Math.hypot(localX - st.startPxX, localY - st.startPxY);
+        if (dist >= dragStartPx) {
+          st.lockDragActive = true;
+        }
+        if (st.lockDragActive) {
+          st.thumbPxX = localX;
+          st.thumbPxY = localY;
+          let bestId: string | null = null;
+          let bestDist = Infinity;
+          for (const cand of this.lastWidgetsById.values()) {
+            if (!cand || !cand.id) continue;
+            if (this.visibleWidgetIds.size > 0 && !this.visibleWidgetIds.has(cand.id)) continue;
+            if (!this.isCandidateForLockButton(widget, cand)) continue;
+            const candSt = this.states.get(cand.id);
+            const cx = candSt?.touching ? candSt.basePxX : (cand.x ?? 0.5) * containerW;
+            const cy = candSt?.touching ? candSt.basePxY : (cand.y ?? 0.5) * containerH;
+            const candRadiusPx = Math.max(24, (cand.scale ?? 0.14) * containerH);
+            const candHandleRadiusPx = Math.max(15, candRadiusPx * (cand.handleScale ?? 0.42));
+            const hitRadiusPx = Math.max(candHandleRadiusPx + 26, candRadiusPx * 0.68);
+            const d = Math.hypot(localX - cx, localY - cy);
+            if (d <= hitRadiusPx && d < bestDist) {
+              bestDist = d;
+              bestId = cand.id;
+            }
+          }
+          if (bestId !== st.lockDragTargetWidgetId) {
+            st.lockDragTargetWidgetId = bestId;
+            if (bestId) {
+              try {
+                if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+                  navigator.vibrate(10);
+                }
+              } catch {}
+            }
+          }
+        } else {
+          st.thumbPxX = st.basePxX;
+          st.thumbPxY = st.basePxY;
+          st.lockDragTargetWidgetId = null;
+        }
+      } else {
+        st.thumbPxX = st.basePxX;
+        st.thumbPxY = st.basePxY;
+      }
       return;
     }
 

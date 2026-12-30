@@ -397,10 +397,10 @@ export class TouchControlsBuilderUi {
 
     const kind = normalizeTouchWidgetType(widget.type);
     const rings = widget.rings || [];
-    const getDisplayLockTrigger = (w: TouchWidgetConfig): "none" | "tap" | "centerHold" => {
+    const getDisplayLockTrigger = (w: TouchWidgetConfig): "none" | "external" | "tap" | "centerHold" => {
       if (w.positionLockTrigger) return w.positionLockTrigger;
       if (w.tapTogglesPositionLock) return "tap";
-      if (w.id === "throw_stick") return "tap";
+      if (w.id === "throw_stick") return "external";
       return "none";
     };
     const getDisplayLockGroup = (w: TouchWidgetConfig): string => {
@@ -565,6 +565,7 @@ export class TouchControlsBuilderUi {
               <span style="color:#94a3b8;font-weight:700;">Position Lock:</span>
               <select id="touch-w-pos-lock-mode" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
                 <option value="none" ${selectedLockTrigger === "none" ? "selected" : ""}>Off</option>
+                <option value="external" ${selectedLockTrigger === "external" ? "selected" : ""}>Lock Button Only</option>
                 <option value="tap" ${selectedLockTrigger === "tap" ? "selected" : ""}>Quick Tap</option>
                 <option value="centerHold" ${selectedLockTrigger === "centerHold" ? "selected" : ""}>Hold Center (Pie Bar)</option>
               </select>
@@ -1213,7 +1214,7 @@ export class TouchControlsBuilderUi {
 
     const posLockModeSel = root.querySelector("#touch-w-pos-lock-mode") as HTMLSelectElement | null;
     posLockModeSel?.addEventListener("change", () => {
-      const mode = posLockModeSel.value as "none" | "tap" | "centerHold";
+      const mode = posLockModeSel.value as "none" | "external" | "tap" | "centerHold";
       selected.positionLockTrigger = mode;
       selected.tapTogglesPositionLock = mode === "tap";
       if (mode === "centerHold" && !selected.centerHoldLockMs) {
