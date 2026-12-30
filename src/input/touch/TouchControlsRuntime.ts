@@ -42,6 +42,7 @@ export interface LiveTouchWidgetState {
   lockHoldProgress: number;
   wasLockOnAtTouchStart: boolean;
   lockToggledThisTouch: boolean;
+  transferredLockOnTouchStart: boolean;
   lockedOffsetNormX: number;
   lockedOffsetNormY: number;
   lockedHasDraggedOut: boolean;
@@ -203,6 +204,7 @@ export class TouchControlsRuntime {
         lockHoldProgress: 0,
         wasLockOnAtTouchStart: false,
         lockToggledThisTouch: false,
+        transferredLockOnTouchStart: false,
         lockedOffsetNormX: 0,
         lockedOffsetNormY: 0,
         lockedHasDraggedOut: false,
@@ -279,6 +281,20 @@ export class TouchControlsRuntime {
     return Boolean((norm && this.armedLockGroups.has(norm)) || this.armedLockGroups.has("*"));
   }
 
+  private hasOtherLockedWidgetInGroup(widgetId: string, group?: string): boolean {
+    const norm = (group || "").trim().toLowerCase();
+    for (const [otherId, otherWidget] of this.lastWidgetsById.entries()) {
+      if (otherId === widgetId) continue;
+      if (normalizeTouchWidgetType(otherWidget.type) !== "joystick") continue;
+      if (this.getPositionLockTrigger(otherWidget) === "none") continue;
+      const otherSt = this.states.get(otherId);
+      if (!otherSt || (!otherSt.positionLockEnabled && !otherSt.lockedActive)) continue;
+      if (this.armedLockGroups.has("*")) return true;
+      if (norm && this.getEffectiveLockGroup(otherWidget) === norm) return true;
+    }
+    return false;
+  }
+
   private tryTransferArmedGroupLock(
     widget?: TouchWidgetConfig | null,
     st?: LiveTouchWidgetState | null
@@ -289,7 +305,9 @@ export class TouchControlsRuntime {
     if (st.positionLockEnabled) return false;
 
     const lockGroup = this.getEffectiveLockGroup(widget);
-    if (!this.isLockGroupArmed(lockGroup)) return false;
+    if (!this.isLockGroupArmed(lockGroup) && !this.hasOtherLockedWidgetInGroup(widget.id, lockGroup)) {
+      return false;
+    }
 
     if (lockGroup) {
       this.unlockOtherWidgetsInGroup(widget.id, lockGroup);
@@ -493,6 +511,7 @@ export class TouchControlsRuntime {
       st.lockHoldProgress = 0;
       st.wasLockOnAtTouchStart = false;
       st.lockToggledThisTouch = false;
+      st.transferredLockOnTouchStart = false;
       st.lockedOffsetNormX = 0;
       st.lockedOffsetNormY = 0;
       st.lockedHasDraggedOut = false;
@@ -564,12 +583,16 @@ export class TouchControlsRuntime {
     }
     const radiusPx = Math.max(24, (widget.scale ?? 0.14) * h);
     st.maxPointerTravelPx = 0;
-    const touchLockGroup = this.getEffectiveLockGroup(widget);
+    const wasAlreadyLocked = st.positionLockEnabled;
     st.lockToggledThisTouch = false;
+    st.transferredLockOnTouchStart = false;
+    if (kind === "joystick" && !st.positionLockEnabled && this.getPositionLockTrigger(widget) !== "none") {
+      st.transferredLockOnTouchStart = this.tryTransferArmedGroupLock(widget, st);
+    }
     st.wasLockOnAtTouchStart = Boolean(
       kind === "joystick" &&
         this.getPositionLockTrigger(widget) === "centerHold" &&
-        (st.positionLockEnabled || this.isLockGroupArmed(touchLockGroup))
+        wasAlreadyLocked
     );
     if (kind === "joystick" && this.getPositionLockTrigger(widget) !== "none" && st.positionLockEnabled && st.lockedActive) {
       st.basePxX = localX - st.lockedOffsetNormX * radiusPx;
@@ -701,19 +724,26 @@ export class TouchControlsRuntime {
               if (!st.emittedCenterHoldFrame) {
                 this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
               }
-              st.positionLockEnabled = !wasLockEnabled;
-              st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
-              const lockGroup = this.getEffectiveLockGroup(widget);
-              if (st.positionLockEnabled && lockGroup) {
-                this.unlockOtherWidgetsInGroup(st.id, lockGroup);
-              } else if (!st.positionLockEnabled) {
-                if (lockGroup) this.armedLockGroups.delete(lockGroup);
-                this.armedLockGroups.delete("*");
-                if (shouldCommitThrowOnUnlock) {
-                  this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
-                  this.pendingPulseCodes.add(
-                    st.hasDraggedOut ? `Touch:${st.id}:dragRelease` : `Touch:${st.id}:centerHoldRelease`
-                  );
+              if (st.transferredLockOnTouchStart) {
+                // Keep the newly transferred lock active on the same quick tap
+                st.positionLockEnabled = true;
+                st.lockHoldProgress = 1;
+                st.transferredLockOnTouchStart = false;
+              } else {
+                st.positionLockEnabled = !wasLockEnabled;
+                st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
+                const lockGroup = this.getEffectiveLockGroup(widget);
+                if (st.positionLockEnabled && lockGroup) {
+                  this.unlockOtherWidgetsInGroup(st.id, lockGroup);
+                } else if (!st.positionLockEnabled) {
+                  if (lockGroup) this.armedLockGroups.delete(lockGroup);
+                  this.armedLockGroups.delete("*");
+                  if (shouldCommitThrowOnUnlock) {
+                    this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
+                    this.pendingPulseCodes.add(
+                      st.hasDraggedOut ? `Touch:${st.id}:dragRelease` : `Touch:${st.id}:centerHoldRelease`
+                    );
+                  }
                 }
               }
               st.lockedActive = false;
@@ -791,26 +821,32 @@ export class TouchControlsRuntime {
           } else {
             // lockTrigger === "centerHold"
             if (isQuickTap && st.positionLockEnabled) {
-              // Unlock & commit/release active throw WITHOUT emitting :tap (so Drop never fires)
-              const shouldCommit = !st.inCancelZone && (st.hasDraggedOut || st.isCenterHold);
-              const lockGroup = this.getEffectiveLockGroup(widget);
-              if (lockGroup) this.armedLockGroups.delete(lockGroup);
-              this.armedLockGroups.delete("*");
-              st.positionLockEnabled = false;
-              st.lockedActive = false;
-              st.lockHoldProgress = 0;
-              st.lockedOffsetNormX = 0;
-              st.lockedOffsetNormY = 0;
-              st.lockedHasDraggedOut = false;
-              st.lockedIsCenterHold = false;
-              st.lockedPreFollowMag = 0;
-              if (shouldCommit) {
-                this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
-                this.pendingPulseCodes.add(
-                  st.hasDraggedOut ? `Touch:${st.id}:dragRelease` : `Touch:${st.id}:centerHoldRelease`
-                );
+              if (st.transferredLockOnTouchStart) {
+                st.positionLockEnabled = true;
+                st.lockHoldProgress = 1;
+                st.transferredLockOnTouchStart = false;
               } else {
-                this.pendingPulseCodes.add(`Touch:${st.id}:dragCancel`);
+                // Unlock & commit/release active throw WITHOUT emitting :tap (so Drop never fires)
+                const shouldCommit = !st.inCancelZone && (st.hasDraggedOut || st.isCenterHold);
+                const lockGroup = this.getEffectiveLockGroup(widget);
+                if (lockGroup) this.armedLockGroups.delete(lockGroup);
+                this.armedLockGroups.delete("*");
+                st.positionLockEnabled = false;
+                st.lockedActive = false;
+                st.lockHoldProgress = 0;
+                st.lockedOffsetNormX = 0;
+                st.lockedOffsetNormY = 0;
+                st.lockedHasDraggedOut = false;
+                st.lockedIsCenterHold = false;
+                st.lockedPreFollowMag = 0;
+                if (shouldCommit) {
+                  this.pendingPulseCodes.add(`Touch:${st.id}:commitRelease`);
+                  this.pendingPulseCodes.add(
+                    st.hasDraggedOut ? `Touch:${st.id}:dragRelease` : `Touch:${st.id}:centerHoldRelease`
+                  );
+                } else {
+                  this.pendingPulseCodes.add(`Touch:${st.id}:dragCancel`);
+                }
               }
             } else if (isQuickTap && !st.positionLockEnabled) {
               this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
@@ -940,6 +976,7 @@ export class TouchControlsRuntime {
     st.isDoubleTapHold = false;
     st.inCancelZone = false;
     st.isHold = false;
+    st.transferredLockOnTouchStart = false;
     if (!st.positionLockEnabled) {
       st.lockHoldProgress = 0;
     }
