@@ -129,6 +129,8 @@ export function getCompatibleTriggerOptions(widgets: TouchWidgetConfig[]): Touch
       opts.push(
         { code: `Touch:${w.id}:touch`, label: `${name} — Any Touch / Hold` },
         { code: `Touch:${w.id}:tap`, label: `${name} — Tap Handle (No Drag)` },
+        { code: `Touch:${w.id}:doubleTap`, label: `${name} — Double Tap` },
+        { code: `Touch:${w.id}:hold`, label: `${name} — Hold (Button Mode)` },
         { code: `Touch:${w.id}:doubleTapHold`, label: `${name} — Double-Tap & Hold` },
         { code: `Touch:${w.id}:centerHold`, label: `${name} — Center Hold (No Drag)` },
         { code: `Touch:${w.id}:centerHoldRelease`, label: `${name} — Center Hold Release` },
@@ -904,5 +906,105 @@ export function createDefaultSpeedBallTouchConfig(): TouchConfig {
     ...base,
     widgets,
     blocks: [rollBlock, stanceGateBlock, ...baseBlocks, locomotionStanceBlock],
+  };
+}
+
+export function createDefaultBulkerTouchConfig(): TouchConfig {
+  const base = createDefaultLaserGoatTouchConfig();
+  const barfStick: TouchWidgetConfig = {
+    id: "barf_stick",
+    name: "Barf / Auto-Barf",
+    type: "joystick",
+    x: 0.85,
+    y: 0.45,
+    scale: 0.175,
+    color: "#84cc16",
+    icon: "🤮",
+    visibilityCondition: "always",
+    appearance: "handleOnlyUntilActive",
+    handleScale: 0.42,
+    recenterOnTouch: true,
+    followDrag: true,
+    followDragThreshold: 1.0,
+    snapBackOnRelease: true,
+    centerDeadzone: 0.06,
+    tapMaxMs: 220,
+    holdMinMs: 150,
+    enableDragCancel: false,
+    positionLockTrigger: "none",
+    doubleTapTogglesAltMode: true,
+    showCharacterRing: true,
+    rings: [
+      {
+        id: "ring_barf_fire",
+        name: "Auto-Barf Edge",
+        innerRadius: 1.0,
+        outerRadius: 1.0,
+        color: "#84cc16",
+        icon: "🤮",
+        includeBeyondOuter: true,
+        edgeOnly: true,
+      },
+      {
+        id: "ring_barf_aim",
+        name: "Auto-Barf Aim",
+        innerRadius: 0.0,
+        outerRadius: 1.0,
+        color: "#a3e635",
+        icon: "🎯",
+        includeBeyondOuter: true,
+      },
+    ],
+  };
+
+  const widgets = (base.widgets || []).map((w) => (w.id === "laser_stick" ? barfStick : w));
+  if (!widgets.some((w) => w.id === "barf_stick")) {
+    widgets.push(barfStick);
+  }
+
+  const blocks: ControlBlock[] = [];
+  for (const b of base.blocks || []) {
+    if (b.type === "laser" || b.id === "block-touch-laser") {
+      blocks.push({
+        type: "vomit",
+        id: "block-touch-vomit",
+        name: "Throw Up / Vomit",
+        enabled: true,
+        mode: "depositInMouth",
+        depositTrigger: {
+          code: "Touch:barf_stick:hold",
+          requireCleanPress: false,
+        },
+        autoBarfTrigger: {
+          code: "Touch:barf_stick:ringOrCenterHold:ring_barf_fire",
+          requireCleanPress: false,
+        },
+        touchAimVectorCode: "Touch:barf_stick:ringVec:ring_barf_aim",
+        chargeBallSize: true,
+        sizeChargeRate: 10000,
+        arcStrategy: "horizontalDirection",
+        autoDropAtFullSizeOnDropHold: true,
+      });
+      continue;
+    }
+    if (b.type === "melee" || b.id === "block-touch-melee") {
+      blocks.push({
+        type: "slam",
+        id: "block-touch-slam",
+        name: "Ground Slam",
+        enabled: true,
+        slamTrigger: {
+          code: "Touch:melee_btn:press",
+          requireCleanPress: false,
+        },
+      });
+    }
+    blocks.push(b);
+  }
+
+  return {
+    ...base,
+    widgets,
+    blocks,
   };
 }

@@ -5043,7 +5043,21 @@ export class ModularBlockEvaluator {
             );
             const wasAutoBarfActive = Boolean((char as any)._isAutoBarfActive);
 
+            const touchBarfWid =
+              execCtx.touchStates && b.touchAimVectorCode && b.touchAimVectorCode.startsWith("Touch:")
+                ? b.touchAimVectorCode.split(":")[1]
+                : null;
             const resolveAutoBarfAimAngle = (originObj: { position: { x: number; y: number } }): number => {
+              if (execCtx.touchStates && b.touchAimVectorCode) {
+                const tv = getTouchVector(b.touchAimVectorCode);
+                const tMag = Math.hypot(tv.x, tv.y);
+                if (touchBarfWid && execCtx.touchStates.hasWidgetDraggedOut(touchBarfWid) && tMag > 0.05) {
+                  return Math.atan2(tv.y, tv.x);
+                }
+                return Math.hypot(moveX, moveY) > 0.05
+                  ? Math.atan2(moveY, moveX)
+                  : (char.lastMovementInputAngle ?? char.facingAngle ?? 0);
+              }
               if (execCtx.gamepadStates && effectiveAimMode === "rawVector" && !isSteerCursorActive && !char.isSteeringCursor) {
                 const gpRs = (execCtx.gamepadStates as any)?.rightStick ?? execCtx.getGamepadAxis(execCtx.gamepadStates.slotIndex, "RightStick");
                 const rsMag = gpRs ? Math.hypot(gpRs.x, gpRs.y) : 0;
@@ -5160,10 +5174,17 @@ export class ModularBlockEvaluator {
                   isAimingTrajectory = false;
                   char.isThrowCancelZone = false;
                   if (execCtx.arena) {
+                    const previewAim =
+                      execCtx.touchStates && b.touchAimVectorCode && autoBarfAimAngle !== null
+                        ? {
+                            x: originObjForBarf.position.x + Math.cos(autoBarfAimAngle) * 6,
+                            y: originObjForBarf.position.y + Math.sin(autoBarfAimAngle) * 6,
+                          }
+                        : effAimForBarf;
                     ThrowCapability.updateTrajectoryPreview(
                       char,
                       true,
-                      effAimForBarf,
+                      previewAim,
                       true,
                       false,
                       execCtx.arena,
@@ -5224,9 +5245,11 @@ export class ModularBlockEvaluator {
                 VomitCapability.canDepositIntoMouth(char) &&
                 char.throwModule?.enabled &&
                 char.hasStrength &&
-                (execCtx.gamepadStates
-                  ? (!char.heldObject && (isVomitCodeHeld(autoBarfSlot.code) || isButtonCodePhysicallyDown(autoBarfSlot.code)))
-                  : (autoBarfSlot.inputMode === "staged"))
+                (execCtx.touchStates && touchBarfWid
+                  ? (execCtx.touchStates.isWidgetTouching(touchBarfWid) && execCtx.touchStates.hasWidgetDraggedOut(touchBarfWid))
+                  : execCtx.gamepadStates
+                    ? (!char.heldObject && (isVomitCodeHeld(autoBarfSlot.code) || isButtonCodePhysicallyDown(autoBarfSlot.code)))
+                    : (autoBarfSlot.inputMode === "staged"))
               );
 
               if (isAutoBarfStandby) {
@@ -5243,6 +5266,21 @@ export class ModularBlockEvaluator {
                 if (char.throwStyleMode === "power") {
                   char.powerThrowAimAngle = autoBarfAimAngle;
                   char.powerThrowChargeProgress = 1.0;
+                }
+                if (execCtx.touchStates && touchBarfWid && execCtx.arena) {
+                  const previewOrigin = heldBarfObj || char;
+                  ThrowCapability.updateTrajectoryPreview(
+                    char,
+                    true,
+                    {
+                      x: previewOrigin.position.x + Math.cos(autoBarfAimAngle) * 6,
+                      y: previewOrigin.position.y + Math.sin(autoBarfAimAngle) * 6,
+                    },
+                    true,
+                    false,
+                    execCtx.arena,
+                    execCtx.arena.entities
+                  );
                 }
               } else if (
                 char.isAutoBarfPreview &&

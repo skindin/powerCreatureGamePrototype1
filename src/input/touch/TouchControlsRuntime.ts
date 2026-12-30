@@ -37,6 +37,7 @@ export interface LiveTouchWidgetState {
   isDoubleTapHold: boolean;
   inCancelZone: boolean;
   isHold: boolean;
+  altModeActive: boolean;
   positionLockEnabled: boolean;
   lockedActive: boolean;
   lockHoldProgress: number;
@@ -207,6 +208,7 @@ export class TouchControlsRuntime {
         isDoubleTapHold: false,
         inCancelZone: false,
         isHold: false,
+        altModeActive: false,
         positionLockEnabled: false,
         lockedActive: false,
         lockHoldProgress: 0,
@@ -249,6 +251,10 @@ export class TouchControlsRuntime {
 
   public isAnyWidgetTouched(): boolean {
     return this.pointerToWidgetId.size > 0;
+  }
+
+  public isAltModeActive(widgetId: string): boolean {
+    return Boolean(this.states.get(widgetId)?.altModeActive);
   }
 
   private getPositionLockTrigger(widget?: TouchWidgetConfig | null): TouchPositionLockTrigger {
@@ -965,9 +971,21 @@ export class TouchControlsRuntime {
           }
         } else if (!st.hasDraggedOut) {
           if (heldMs < tapMaxMs) {
-            this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
-            this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
-            st.lastTapReleaseMs = now;
+            if (st.isDoubleTapHold) {
+              this.pendingPulseCodes.add(`Touch:${st.id}:doubleTap`);
+              st.lastTapReleaseMs = -1e9;
+              if (widget?.doubleTapTogglesAltMode) {
+                st.altModeActive = !st.altModeActive;
+                if (!st.altModeActive) {
+                  st.positionLockEnabled = false;
+                  this.clearWidgetLock(st.id);
+                }
+              }
+            } else {
+              this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+              this.pendingPulseCodes.add(`Touch:${st.id}:tapOrDragRelease`);
+              st.lastTapReleaseMs = now;
+            }
           }
           if (!st.emittedCenterHoldFrame) {
             this.pendingPulseCodes.add(`Touch:${st.id}:tapOrHoldOrDragRelease`);
@@ -1266,6 +1284,23 @@ export class TouchControlsRuntime {
     let dist = Math.hypot(dx, dy);
     const preFollowDist = dist;
 
+    if (widget.doubleTapTogglesAltMode && !st.altModeActive) {
+      // Button mode: ignore slight finger drift so tapping/double-tapping never counts as a drag
+      st.rawMag = 0;
+      st.rawVector = { x: 0, y: 0 };
+      st.vector = { x: 0, y: 0 };
+      st.lastPreFollowMag = 0;
+      st.hasDraggedOut = false;
+      st.isDragging = false;
+      st.isCenterHold = false;
+      st.inCancelZone = false;
+      st.activeRingIds.clear();
+      st.ringVectors.clear();
+      st.thumbPxX = st.basePxX;
+      st.thumbPxY = st.basePxY;
+      return;
+    }
+
     if (widget.followDrag) {
       const followThresholdPx = radiusPx * Math.max(0.25, widget.followDragThreshold ?? 1.0);
       if (dist > followThresholdPx && dist > 0.001) {
@@ -1515,6 +1550,13 @@ export class TouchControlsRuntime {
           this.activeCodes.add(`Touch:${w.id}:doubleTapHold`);
           this.analogValues.set(`Touch:${w.id}:doubleTapHold`, 1.0);
         }
+        if (w.doubleTapTogglesAltMode && !st.altModeActive) {
+          if (st.isHold) {
+            this.activeCodes.add(`Touch:${w.id}:hold`);
+            this.analogValues.set(`Touch:${w.id}:hold`, 1.0);
+          }
+          continue;
+        }
         if (st.isCenterHold && !st.hasDraggedOut) {
           st.emittedCenterHoldFrame = true;
           this.activeCodes.add(`Touch:${w.id}:centerHold`);
@@ -1555,6 +1597,13 @@ export class TouchControlsRuntime {
         if (st.touching && st.isDoubleTapHold) {
           this.activeCodes.add(`Touch:${w.id}:doubleTapHold`);
           this.analogValues.set(`Touch:${w.id}:doubleTapHold`, 1.0);
+        }
+        if (w.doubleTapTogglesAltMode && !st.altModeActive) {
+          if (st.isHold) {
+            this.activeCodes.add(`Touch:${w.id}:hold`);
+            this.analogValues.set(`Touch:${w.id}:hold`, 1.0);
+          }
+          continue;
         }
         if (st.isHold) {
           this.activeCodes.add(`Touch:${w.id}:hold`);
@@ -1663,6 +1712,7 @@ export class TouchControlsRuntime {
     for (const w of widgets) {
       if (!w || !w.id || !this.isCharacterRingEnabled(w)) continue;
       const st = this.states.get(w.id);
+      if (w.doubleTapTogglesAltMode && !st?.altModeActive) continue;
       // Show while actively touching: sticks without drag-cancel (e.g. Speed Ball roll stick) appear as soon as deflected
       const showWhenDeflected = w.enableDragCancel === false;
       if (!st || !st.touching || (!st.hasDraggedOut && !(showWhenDeflected && st.rawMag > 0.04))) continue;

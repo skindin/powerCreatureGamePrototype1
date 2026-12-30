@@ -63,6 +63,7 @@ import { ControlActionCatalog } from "../../../input/schema/ControlActionCatalog
 import { ControlSchemaArbiter } from "../../../input/schema/ControlSchemaArbiter.js";
 import { ControlBlockInheritance, type BlockDeviceChannel } from "../../../input/schema/ControlBlockInheritance.js";
 import {
+  createDefaultBulkerTouchConfig,
   createDefaultLaserGoatTouchConfig,
   createDefaultSpeedBallTouchConfig,
 } from "../../../input/touch/TouchSignalCatalog.js";
@@ -521,16 +522,21 @@ export class ControlsInspector {
     const isSpeedBallSchema =
       targetPrefabId === "prefab_speed_ball" ||
       Boolean(this.modalChar?.rollMovementModule?.enabled);
+    const isBulkerSchema =
+      targetPrefabId === "prefab_grower_character" ||
+      Boolean(this.modalChar?.vomitModule?.enabled);
     const isLaserGoatSchema =
       schema.id === "default" ||
       targetPrefabId === "prefab_player";
     if (
-      (isSpeedBallSchema || isLaserGoatSchema) &&
+      (isSpeedBallSchema || isBulkerSchema || isLaserGoatSchema) &&
       (!Array.isArray(schema.touch.blocks) || schema.touch.blocks.length === 0)
     ) {
       const preset = isSpeedBallSchema
         ? createDefaultSpeedBallTouchConfig()
-        : createDefaultLaserGoatTouchConfig();
+        : isBulkerSchema
+          ? createDefaultBulkerTouchConfig()
+          : createDefaultLaserGoatTouchConfig();
       schema.touch.widgets = preset.widgets;
       schema.touch.blocks = preset.blocks;
       schema.touch.mockAspectRatio = schema.touch.mockAspectRatio || preset.mockAspectRatio;
