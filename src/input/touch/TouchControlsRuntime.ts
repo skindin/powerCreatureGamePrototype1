@@ -113,7 +113,10 @@ export function isWidgetVisibleForCharacter(
     case "hasLaser":
       return Boolean(char.laserModule && char.laserModule.enabled);
     case "hasMelee":
-      return Boolean(char.meleeModule && char.meleeModule.enabled);
+      return Boolean(
+        (char.meleeModule && char.meleeModule.enabled) ||
+          (char.telepunchModule && char.telepunchModule.enabled)
+      );
     case "targetInReach":
       return Boolean(targetInReach);
     default:
@@ -282,6 +285,31 @@ export class TouchControlsRuntime {
 
   public isAltModeActive(widgetId: string): boolean {
     return Boolean(this.states.get(widgetId)?.altModeActive);
+  }
+
+  public seedAlwaysLockOffset(widgetId: string, normX: number, normY: number): void {
+    let st = this.states.get(widgetId);
+    if (!st) {
+      const w = this.lastWidgetsById.get(widgetId);
+      if (!w) return;
+      st = this.getOrCreateState(w);
+    }
+    if (st.touching) return;
+    const len = Math.hypot(normX, normY);
+    const scale = len > 1 ? 1 / len : 1;
+    const cx = normX * scale;
+    const cy = normY * scale;
+    const mag = Math.min(1, len);
+    st.lockedActive = true;
+    st.lockedOffsetNormX = cx;
+    st.lockedOffsetNormY = cy;
+    st.lockedHasDraggedOut = mag > 0.04;
+    st.lockedIsCenterHold = false;
+    st.lockedPreFollowMag = mag;
+    st.rawVector = { x: cx, y: cy };
+    st.vector = { x: cx, y: cy };
+    st.rawMag = mag;
+    st.hasDraggedOut = mag > 0.04;
   }
 
   private getPositionLockTrigger(widget?: TouchWidgetConfig | null): TouchPositionLockTrigger {

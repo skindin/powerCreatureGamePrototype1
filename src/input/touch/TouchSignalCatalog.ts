@@ -1012,3 +1012,163 @@ export function createDefaultBulkerTouchConfig(): TouchConfig {
     blocks,
   };
 }
+
+export function createDefaultTelepathTouchConfig(): TouchConfig {
+  const base = createDefaultLaserGoatTouchConfig();
+  const tkMoveStick: TouchWidgetConfig = {
+    id: "tk_move_stick",
+    name: "Object Move",
+    type: "joystick",
+    x: 0.85,
+    y: 0.45,
+    scale: 0.175,
+    color: "#a855f7",
+    icon: "🔮",
+    visibilityCondition: "holdingAnyItem",
+    appearance: "handleOnlyUntilActive",
+    handleScale: 0.42,
+    recenterOnTouch: true,
+    followDrag: true,
+    followDragThreshold: 1.0,
+    snapBackOnRelease: true,
+    centerDeadzone: 0.0,
+    tapMaxMs: 220,
+    holdMinMs: 220,
+    enableDragCancel: false,
+    positionLockTrigger: "always",
+    showCharacterRing: true,
+    rings: [
+      {
+        id: "ring_tk_move",
+        name: "Object Reach",
+        innerRadius: 0.0,
+        outerRadius: 1.0,
+        color: "#a855f7",
+        icon: "🔮",
+        includeBeyondOuter: true,
+      },
+    ],
+  };
+  const flightBtn: TouchWidgetConfig = {
+    id: "flight_btn",
+    name: "Flight Toggle",
+    type: "button",
+    x: 0.83,
+    y: 0.84,
+    scale: 0.085,
+    color: "#38bdf8",
+    icon: "🪽",
+    visibilityCondition: "always",
+    tapMaxMs: 220,
+    holdMinMs: 220,
+  };
+  const dashBtn: TouchWidgetConfig = {
+    id: "dash_btn",
+    name: "Dash",
+    type: "button",
+    x: 0.93,
+    y: 0.84,
+    scale: 0.08,
+    color: "#f59e0b",
+    icon: "💨",
+    visibilityCondition: "always",
+    tapMaxMs: 220,
+    holdMinMs: 220,
+  };
+
+  const widgets = (base.widgets || []).map((w) => {
+    if (w.id === "laser_stick") return tkMoveStick;
+    if (w.id === "jump_btn") return flightBtn;
+    if (w.id === "sprint_btn") return dashBtn;
+    if (w.id === "melee_btn") {
+      return {
+        ...w,
+        name: "Telepunch",
+        visibilityCondition: "hasMelee" as const,
+      };
+    }
+    return w;
+  });
+
+  const blocks: ControlBlock[] = [
+    {
+      type: "walkSprint",
+      id: "block-touch-walk",
+      name: "Walk & Sprint",
+      enabled: true,
+      inheritFromPrefabId: "prefab_player",
+    },
+    {
+      type: "flight",
+      id: "block-touch-flight",
+      name: "Flight & Dash",
+      enabled: true,
+      mode: "analogStick",
+      touchMoveVectorCode: "Touch:move_stick:ringVec:ring_walk",
+      flightToggleTrigger: {
+        code: "Touch:flight_btn:press",
+        requireCleanPress: true,
+      },
+      flightActivationMode: "toggle",
+      altitudeMode: "fixedSurfaceOffset",
+      coastHeight: 1.5,
+      faceFlightDirection: true,
+      dashMode: "quickPress",
+      dashTrigger: {
+        code: "Touch:dash_btn:press",
+        requireCleanPress: true,
+      },
+      dashTargetDistance: 10,
+    },
+    {
+      type: "telepunch",
+      id: "block-touch-telepunch",
+      name: "Telepunch",
+      enabled: true,
+      trigger: {
+        code: "Touch:melee_btn:press",
+        requireCleanPress: true,
+      },
+      punchInMovementDirection: true,
+    },
+    {
+      type: "telekinesis",
+      id: "block-touch-telekinesis",
+      name: "Telekinesis Object Move",
+      enabled: true,
+      touchAimVectorCode: "Touch:tk_move_stick:rawVector",
+      elevationMode: "fixedSurfaceOffset",
+      floatHeight: 1.5,
+      floatActivationMode: "hold",
+      faceHeldObject: true,
+      frozenObjectAnchor: "player",
+    },
+    {
+      type: "throw",
+      id: "block-touch-throw",
+      name: "Throwing & Ballistics",
+      enabled: true,
+      inheritFromPrefabId: "prefab_player",
+    } as ControlBlock,
+    {
+      type: "itemInteraction",
+      id: "block-touch-items",
+      name: "Item Interaction",
+      enabled: true,
+      inheritFromPrefabId: "prefab_player",
+    } as ControlBlock,
+    {
+      type: "facing",
+      id: "block-touch-facing",
+      name: "Heading / Facing",
+      enabled: true,
+      inheritFromPrefabId: "prefab_player",
+    } as ControlBlock,
+  ];
+
+  return {
+    ...base,
+    widgets,
+    blocks,
+  };
+}

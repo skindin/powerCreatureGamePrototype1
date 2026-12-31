@@ -49,6 +49,7 @@ export class TouchControlsOverlay {
   private activeWidgetsById: Map<string, TouchWidgetConfig> = new Map();
   private lastStanceCharId: string | null = null;
   private lastLocomotionMode: string | null = null;
+  private lastSeededTkTargetId: string | null = null;
 
   constructor(container: HTMLElement, runtime: TouchControlsRuntime) {
     this.container = container;
@@ -637,6 +638,22 @@ export class TouchControlsOverlay {
     this.runtime.setVisibleWidgetIds(visibleIds);
     const lockDragInfo = this.runtime.getActiveLockDragInfo();
 
+    const tkMoveWidget = this.lastWidgets.find(
+      (w) => w && w.id === "tk_move_stick" && w.positionLockTrigger === "always"
+    );
+    if (char?.telekineticTarget && char.telekinesisModule?.enabled && tkMoveWidget) {
+      if (char.telekineticTarget.id !== this.lastSeededTkTargetId) {
+        this.lastSeededTkTargetId = char.telekineticTarget.id;
+        const reach = char.telekinesisModule.getTelekinesisReach(char.properties);
+        const maxHold = Math.max(0.5, reach * 0.92);
+        const nx = (char.telekineticTarget.position.x - char.position.x) / maxHold;
+        const ny = (char.telekineticTarget.position.y - char.position.y) / maxHold;
+        this.runtime.seedAlwaysLockOffset(tkMoveWidget.id, nx, ny);
+      }
+    } else {
+      this.lastSeededTkTargetId = null;
+    }
+
     const seenIds = new Set<string>();
     const seenZoneIds = new Set<string>();
     for (const widget of this.lastWidgets) {
@@ -745,7 +762,8 @@ export class TouchControlsOverlay {
         const springOffsetPx = isSpringSwitchDrag && st ? st.switchVisualOffset * springThrowPx : 0;
 
         const isAlwaysLockVisual = Boolean(
-          !isTouching &&
+          showBase &&
+            !isTouching &&
             st?.lockedActive &&
             widget.positionLockTrigger === "always" &&
             (!widget.positionLockStance ||
@@ -1058,6 +1076,13 @@ export class TouchControlsOverlay {
             ? sprintBtnCode.split(":")[1]
             : null;
         const isSprintToggleBtn = widget.id === "sprint_btn" || (sprintBtnWid !== null && widget.id === sprintBtnWid);
+        const touchFlightBlk = char?.controlSchema?.touch?.blocks?.find(
+          (b) => b && b.enabled && b.type === "flight"
+        ) as { flightToggleTrigger?: { code?: string | null } } | undefined;
+        const flightToggleCode = touchFlightBlk?.flightToggleTrigger?.code;
+        const flightToggleWid =
+          flightToggleCode && flightToggleCode.startsWith("Touch:") ? flightToggleCode.split(":")[1] : null;
+        const isFlightToggleBtn = widget.id === "flight_btn" || (flightToggleWid !== null && widget.id === flightToggleWid);
         const isLockToggleBtn = Boolean(
           widget.lockTargetGroup || widget.lockTargetWidgetId || widget.id === "lock_toggle_btn"
         );
@@ -1155,6 +1180,22 @@ export class TouchControlsOverlay {
             : (isTouching ? "0.96" : "0.68");
           if (nodes.handleIcon) {
             nodes.handleIcon.textContent = isPower ? "💥" : "🎯";
+            nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
+          }
+        } else if (isFlightToggleBtn) {
+          const isFlightOn = Boolean(char?.flightModule?.enabled);
+          nodes.root.style.border = `2px solid ${isTouching ? "#ffffff" : (isFlightOn ? "#38bdf8" : color)}`;
+          nodes.root.style.background = isFlightOn
+            ? (isTouching ? "#38bdf899" : "rgba(56, 189, 248, 0.32)")
+            : (isTouching ? `${color}99` : "rgba(15, 23, 42, 0.55)");
+          nodes.root.style.boxShadow = isFlightOn
+            ? "0 0 12px rgba(56, 189, 248, 0.6), 0 4px 14px rgba(0,0,0,0.42)"
+            : "0 4px 14px rgba(0,0,0,0.42)";
+          nodes.root.style.opacity = isFlightOn
+            ? (isTouching ? "0.98" : "0.92")
+            : (isTouching ? "0.96" : "0.72");
+          if (nodes.handleIcon) {
+            nodes.handleIcon.textContent = icon;
             nodes.handleIcon.style.fontSize = `${Math.round(diam * 0.42)}px`;
           }
         } else if (isSprintToggleBtn) {

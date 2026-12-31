@@ -3264,6 +3264,7 @@ export class ModularBlockEvaluator {
         enableAnalogTriggerHighAccel?: boolean;
         triggerHighAccelThreshold?: number;
         accelerateInCurrentDirectionWhenStickIdle?: boolean;
+        touchMoveVectorCode?: string | null;
       },
       intentPrefix: "flight" | "roll",
       shouldFaceDirection: boolean
@@ -3273,6 +3274,19 @@ export class ModularBlockEvaluator {
       let vx = 0;
       let vy = 0;
       let triggerHighAccel = false;
+
+      if (execCtx.touchStates && blk.touchMoveVectorCode) {
+        const tv = getTouchVector(blk.touchMoveVectorCode);
+        if (Math.hypot(tv.x, tv.y) > 0.04) {
+          vx = tv.x;
+          vy = tv.y;
+          if (shouldFaceDirection) {
+            char.facingAngle = Math.atan2(vy, vx);
+            char.lastMovementInputAngle = char.facingAngle;
+          }
+        }
+        return { vx, vy, triggerHighAccel };
+      }
 
       if (effectiveMode === "analogStick") {
         if (gpLeftStick && Math.hypot(gpLeftStick.x, gpLeftStick.y) > 0.08) {
@@ -9249,7 +9263,13 @@ export class ModularBlockEvaluator {
     if (execCtx.touchStates) {
       const touchItemBlk = blocks.find((blk) => blk && blk.enabled && blk.type === "itemInteraction") as ItemInteractionControlBlock | undefined;
       if (touchItemBlk) {
-        const reach = char.pickupModule?.getPickupReach ? char.pickupModule.getPickupReach(char.properties) : 3.2;
+        const tkReachForTouch = char.telekinesisModule?.enabled
+          ? char.telekinesisModule.getTelekinesisReach(char.properties)
+          : 0;
+        const pickupReachForTouch = char.pickupModule?.getPickupReach
+          ? char.pickupModule.getPickupReach(char.properties)
+          : 0;
+        const reach = Math.max(tkReachForTouch, pickupReachForTouch) || 3.2;
         let isInTouchDropRing = false;
         const dropCode = touchItemBlk.drop?.code;
         if (dropCode && dropCode.startsWith("Touch:")) {
@@ -9338,6 +9358,24 @@ export class ModularBlockEvaluator {
             targetAimPos.x += v.x * cSpd * execCtx.dt;
             targetAimPos.y += v.y * cSpd * execCtx.dt;
           }
+        }
+      }
+      // Touch telekinetic object movement via sticky joystick
+      if (tkControlBlock?.touchAimVectorCode && char.telekineticTarget && char.telekinesisModule?.enabled) {
+        const tkVec = getTouchVector(tkControlBlock.touchAimVectorCode);
+        const tkReach = char.telekinesisModule.getTelekinesisReach(char.properties);
+        const maxHorizHold = Math.max(0.5, tkReach * 0.92);
+        finalAimPos.x = char.position.x + tkVec.x * maxHorizHold;
+        finalAimPos.y = char.position.y + tkVec.y * maxHorizHold;
+        if (
+          tkControlBlock.faceHeldObject !== false &&
+          !isAimingTrajectory &&
+          !isLaserAiming &&
+          !isLaserFiring &&
+          !isGunAimFiring &&
+          Math.hypot(tkVec.x, tkVec.y) > 0.05
+        ) {
+          char.facingAngle = Math.atan2(tkVec.y, tkVec.x);
         }
       }
       // Ensure touch melee/telepunch respect optional touchAimVectorCode
