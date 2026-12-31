@@ -2676,14 +2676,14 @@
             "enabled": true,
             "punch": {
               "code": "MouseRight",
-              "requireCleanPress": false,
+              "requireCleanPress": true,
               "inputMode": "direct",
               "stageCode": "Digit2",
               "stageMode": "switch",
               "stageLabel": "Punch"
             },
             "punchInMovementDirection": false,
-            "holdToRepeat": true
+            "holdToRepeat": false
           },
           {
             "type": "laser",
@@ -3253,10 +3253,10 @@
             "enabled": true,
             "punch": {
               "code": "GamepadX",
-              "requireCleanPress": false
+              "requireCleanPress": true
             },
             "punchInMovementDirection": true,
-            "holdToRepeat": true
+            "holdToRepeat": false
           },
           {
             "type": "laser",
@@ -3648,10 +3648,10 @@
             "enabled": true,
             "punch": {
               "code": "Touch:melee_btn:press",
-              "requireCleanPress": false
+              "requireCleanPress": true
             },
             "punchInMovementDirection": true,
-            "holdToRepeat": true
+            "holdToRepeat": false
           },
           {
             "type": "laser",
@@ -6808,14 +6808,14 @@
                 "enabled": true,
                 "punch": {
                   "code": "MouseRight",
-                  "requireCleanPress": false,
+                  "requireCleanPress": true,
                   "inputMode": "direct",
                   "stageCode": "Digit2",
                   "stageMode": "switch",
                   "stageLabel": "Punch"
                 },
                 "punchInMovementDirection": false,
-                "holdToRepeat": true
+                "holdToRepeat": false
               },
               {
                 "type": "laser",
@@ -7385,10 +7385,10 @@
                 "enabled": true,
                 "punch": {
                   "code": "GamepadX",
-                  "requireCleanPress": false
+                  "requireCleanPress": true
                 },
                 "punchInMovementDirection": true,
-                "holdToRepeat": true
+                "holdToRepeat": false
               },
               {
                 "type": "laser",
@@ -7780,10 +7780,10 @@
                 "enabled": true,
                 "punch": {
                   "code": "Touch:melee_btn:press",
-                  "requireCleanPress": false
+                  "requireCleanPress": true
                 },
                 "punchInMovementDirection": true,
-                "holdToRepeat": true
+                "holdToRepeat": false
               },
               {
                 "type": "laser",
@@ -9995,14 +9995,14 @@
               "enabled": true,
               "punch": {
                 "code": "MouseRight",
-                "requireCleanPress": false,
+                "requireCleanPress": true,
                 "inputMode": "direct",
                 "stageCode": "Digit2",
                 "stageMode": "switch",
                 "stageLabel": "Punch"
               },
               "punchInMovementDirection": false,
-              "holdToRepeat": true
+              "holdToRepeat": false
             },
             {
               "type": "laser",
@@ -10572,10 +10572,10 @@
               "enabled": true,
               "punch": {
                 "code": "GamepadX",
-                "requireCleanPress": false
+                "requireCleanPress": true
               },
               "punchInMovementDirection": true,
-              "holdToRepeat": true
+              "holdToRepeat": false
             },
             {
               "type": "laser",
@@ -10967,10 +10967,10 @@
               "enabled": true,
               "punch": {
                 "code": "Touch:melee_btn:press",
-                "requireCleanPress": false
+                "requireCleanPress": true
               },
               "punchInMovementDirection": true,
-              "holdToRepeat": true
+              "holdToRepeat": false
             },
             {
               "type": "laser",
@@ -13010,14 +13010,14 @@
                 "enabled": true,
                 "punch": {
                   "code": "MouseRight",
-                  "requireCleanPress": false,
+                  "requireCleanPress": true,
                   "inputMode": "direct",
                   "stageCode": "Digit2",
                   "stageMode": "switch",
                   "stageLabel": "Punch"
                 },
                 "punchInMovementDirection": false,
-                "holdToRepeat": true
+                "holdToRepeat": false
               },
               {
                 "type": "laser",
@@ -13587,10 +13587,10 @@
                 "enabled": true,
                 "punch": {
                   "code": "GamepadX",
-                  "requireCleanPress": false
+                  "requireCleanPress": true
                 },
                 "punchInMovementDirection": true,
-                "holdToRepeat": true
+                "holdToRepeat": false
               },
               {
                 "type": "laser",
@@ -15804,14 +15804,14 @@
               "enabled": true,
               "punch": {
                 "code": "MouseRight",
-                "requireCleanPress": false,
+                "requireCleanPress": true,
                 "inputMode": "direct",
                 "stageCode": "Digit2",
                 "stageMode": "switch",
                 "stageLabel": "Punch"
               },
               "punchInMovementDirection": false,
-              "holdToRepeat": true
+              "holdToRepeat": false
             },
             {
               "type": "laser",
@@ -16381,10 +16381,10 @@
               "enabled": true,
               "punch": {
                 "code": "GamepadX",
-                "requireCleanPress": false
+                "requireCleanPress": true
               },
               "punchInMovementDirection": true,
-              "holdToRepeat": true
+              "holdToRepeat": false
             },
             {
               "type": "laser",
@@ -18297,7 +18297,11 @@
                 "id": "block-melee",
                 "name": "Melee Combat",
                 "enabled": true,
-                "inheritFromPrefabId": "prefab_player"
+                "inheritFromPrefabId": "prefab_player",
+                "holdToRepeat": true,
+                "overriddenFields": [
+                  "holdToRepeat"
+                ]
               },
               {
                 "type": "facing",
@@ -18686,7 +18690,11 @@
                 "id": "block-melee-gp",
                 "name": "Melee Combat",
                 "enabled": true,
-                "inheritFromPrefabId": "prefab_player"
+                "inheritFromPrefabId": "prefab_player",
+                "holdToRepeat": true,
+                "overriddenFields": [
+                  "holdToRepeat"
+                ]
               },
               {
                 "type": "facing",
@@ -21335,7 +21343,11 @@
               "id": "block-melee",
               "name": "Melee Combat",
               "enabled": true,
-              "inheritFromPrefabId": "prefab_player"
+              "inheritFromPrefabId": "prefab_player",
+              "holdToRepeat": true,
+              "overriddenFields": [
+                "holdToRepeat"
+              ]
             },
             {
               "type": "facing",
@@ -21724,7 +21736,11 @@
               "id": "block-melee-gp",
               "name": "Melee Combat",
               "enabled": true,
-              "inheritFromPrefabId": "prefab_player"
+              "inheritFromPrefabId": "prefab_player",
+              "holdToRepeat": true,
+              "overriddenFields": [
+                "holdToRepeat"
+              ]
             },
             {
               "type": "facing",
@@ -23025,7 +23041,8 @@
                   "code": "GamepadB",
                   "requireCleanPress": true
                 },
-                "punchInMovementDirection": true
+                "punchInMovementDirection": true,
+                "holdToRepeat": false
               },
               {
                 "type": "vomit",
@@ -24880,7 +24897,8 @@
                   "code": "GamepadB",
                   "requireCleanPress": true
                 },
-                "punchInMovementDirection": true
+                "punchInMovementDirection": true,
+                "holdToRepeat": false
               },
               {
                 "type": "vomit",
@@ -28463,7 +28481,8 @@
                   "code": "GamepadX",
                   "requireCleanPress": true
                 },
-                "punchInMovementDirection": true
+                "punchInMovementDirection": true,
+                "holdToRepeat": false
               },
               {
                 "type": "facing",
@@ -28910,10 +28929,10 @@
                 "enabled": true,
                 "punch": {
                   "code": "Touch:melee_btn:press",
-                  "requireCleanPress": false
+                  "requireCleanPress": true
                 },
                 "punchInMovementDirection": true,
-                "holdToRepeat": true
+                "holdToRepeat": false
               },
               {
                 "type": "vomit",
@@ -31764,7 +31783,8 @@
                 "code": "GamepadX",
                 "requireCleanPress": true
               },
-              "punchInMovementDirection": true
+              "punchInMovementDirection": true,
+              "holdToRepeat": false
             },
             {
               "type": "facing",
@@ -32211,10 +32231,10 @@
               "enabled": true,
               "punch": {
                 "code": "Touch:melee_btn:press",
-                "requireCleanPress": false
+                "requireCleanPress": true
               },
               "punchInMovementDirection": true,
-              "holdToRepeat": true
+              "holdToRepeat": false
             },
             {
               "type": "vomit",

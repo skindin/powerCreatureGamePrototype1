@@ -634,10 +634,10 @@ export function createDefaultLaserGoatTouchConfig(): TouchConfig {
         enabled: true,
         punch: {
           code: "Touch:melee_btn:press",
-          requireCleanPress: false,
+          requireCleanPress: true,
         },
         punchInMovementDirection: true,
-        holdToRepeat: true,
+        holdToRepeat: false,
       },
       {
         type: "laser",
@@ -840,6 +840,16 @@ export function createDefaultSpeedBallTouchConfig(): TouchConfig {
           requireCleanPress: false,
         },
         doubleTapDirectionToSprint: false,
+      };
+    }
+    if (b.type === "melee") {
+      return {
+        ...b,
+        punch: {
+          ...b.punch,
+          requireCleanPress: false,
+        },
+        holdToRepeat: true,
       };
     }
     return b;
