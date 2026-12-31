@@ -1,6 +1,6 @@
 {
-  "version": 338,
-  "lastSaved": "2026-12-31T09:08:09.230Z",
+  "version": 339,
+  "lastSaved": "2026-12-31T09:52:36.635Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -995,7 +995,7 @@
     "masterVolume": 0.75,
     "masterMuted": false,
     "playlistLoop": true,
-    "shuffle": false,
+    "shuffle": true,
     "autoPlay": true,
     "tracks": [
       {
@@ -1006,7 +1006,7 @@
         "volume": 0.8,
         "muted": false,
         "solo": false,
-        "loop": true,
+        "loop": false,
         "autoPlay": false
       },
       {
@@ -1017,7 +1017,7 @@
         "volume": 0.8,
         "muted": false,
         "solo": false,
-        "loop": true,
+        "loop": false,
         "autoPlay": false
       },
       {
@@ -1028,7 +1028,7 @@
         "volume": 0.8,
         "muted": false,
         "solo": false,
-        "loop": true,
+        "loop": false,
         "autoPlay": false
       },
       {
@@ -1039,7 +1039,7 @@
         "volume": 0.8,
         "muted": false,
         "solo": false,
-        "loop": true,
+        "loop": false,
         "autoPlay": false
       },
       {
@@ -1050,7 +1050,7 @@
         "volume": 0.8,
         "muted": false,
         "solo": false,
-        "loop": true,
+        "loop": false,
         "autoPlay": false
       }
     ]
