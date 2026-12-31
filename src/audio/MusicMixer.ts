@@ -119,6 +119,8 @@ export class MusicMixer {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private unlockBound: boolean = false;
+  private lifecycleBound: boolean = false;
+  private backgroundResumeTrackId: string | null = null;
   private masterVolume: number = 0.75;
   private masterMuted: boolean = false;
 
@@ -141,6 +143,7 @@ export class MusicMixer {
     if (!isBrowserEnv()) return;
     this.loadMasterState();
     this.bindGestureUnlock();
+    this.bindLifecyclePause();
     void this.restorePersistedTracks();
   }
 
@@ -225,6 +228,84 @@ export class MusicMixer {
     for (const ev of events) {
       window.addEventListener(ev, unlock, { capture: true, passive: true });
     }
+  }
+
+  private bindLifecyclePause(): void {
+    if (!isBrowserEnv() || this.lifecycleBound) return;
+    this.lifecycleBound = true;
+
+    const handleEnterBackground = () => {
+      if (this.backgroundResumeTrackId === null) {
+        const playing = this.tracks.find((t) => t.isPlaying);
+        if (playing) {
+          this.backgroundResumeTrackId = playing.id;
+          const current = this.getTrackCurrentTime(playing.id);
+          this.detachSourceNode(playing);
+          playing.isPlaying = false;
+          playing.pauseOffsetSec = current;
+          this.notify("tracks");
+        }
+      }
+      if (this.ctx && this.ctx.state === "running") {
+        void this.ctx.suspend().catch(() => {});
+      }
+    };
+
+    const handleReturnToForeground = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      const resumeId = this.backgroundResumeTrackId;
+      if (!resumeId) return;
+      this.backgroundResumeTrackId = null;
+
+      const track = this.findTrack(resumeId);
+      if (!track || track.status !== "ready") return;
+
+      const ctx = this.ensureAudioContext();
+      if (!ctx) return;
+
+      const resumeNow = () => {
+        if (typeof document !== "undefined" && document.hidden) {
+          this.backgroundResumeTrackId = resumeId;
+          return;
+        }
+        if (ctx.state === "running") {
+          const latest = this.findTrack(resumeId);
+          if (latest && latest.status === "ready" && !latest.isPlaying) {
+            this.playTrack(resumeId);
+          }
+        } else {
+          this.currentTrackId = resumeId;
+          this.pendingPlaylistAutoStart = true;
+          this.bindGestureUnlock();
+        }
+      };
+
+      if (ctx.state === "running") {
+        resumeNow();
+      } else {
+        void ctx.resume().then(resumeNow).catch(() => {
+          this.currentTrackId = resumeId;
+          this.pendingPlaylistAutoStart = true;
+          this.bindGestureUnlock();
+        });
+      }
+    };
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        handleEnterBackground();
+      } else {
+        handleReturnToForeground();
+      }
+    });
+    window.addEventListener("pagehide", handleEnterBackground);
+    window.addEventListener("pageshow", () => {
+      if (!document.hidden) handleReturnToForeground();
+    });
+    document.addEventListener("freeze", handleEnterBackground);
+    document.addEventListener("resume", () => {
+      if (!document.hidden) handleReturnToForeground();
+    });
   }
 
   private ensureContextRunning(): AudioContext | null {
@@ -815,6 +896,7 @@ export class MusicMixer {
   public playTrack(id: string): void {
     const track = this.findTrack(id);
     if (!track || track.status !== "ready") return;
+    this.backgroundResumeTrackId = null;
     this.pendingPlaylistAutoStart = false;
     this.stopOtherTracks(id);
     this.currentTrackId = id;
@@ -830,6 +912,7 @@ export class MusicMixer {
   public pauseTrack(id: string): void {
     const track = this.findTrack(id);
     if (!track) return;
+    this.backgroundResumeTrackId = null;
     this.pendingPlaylistAutoStart = false;
     if (!track.isPlaying) return;
     const current = this.getTrackCurrentTime(id);
@@ -852,6 +935,7 @@ export class MusicMixer {
   public stopTrack(id: string): void {
     const track = this.findTrack(id);
     if (!track) return;
+    this.backgroundResumeTrackId = null;
     this.pendingPlaylistAutoStart = false;
     this.detachSourceNode(track);
     track.isPlaying = false;
@@ -961,6 +1045,9 @@ export class MusicMixer {
       track.gainNode = null;
     }
     track.audioBuffer = null;
+    if (this.backgroundResumeTrackId === id) {
+      this.backgroundResumeTrackId = null;
+    }
     this.rebuildPlayOrder(false);
     this.syncActiveSourceLoopFlag();
     this.hasUnsavedChanges = true;
@@ -1022,6 +1109,7 @@ export class MusicMixer {
   }
 
   public pauseAll(): void {
+    this.backgroundResumeTrackId = null;
     this.pendingPlaylistAutoStart = false;
     let changed = false;
     for (const track of this.tracks) {
@@ -1037,6 +1125,7 @@ export class MusicMixer {
   }
 
   public stopAll(): void {
+    this.backgroundResumeTrackId = null;
     this.pendingPlaylistAutoStart = false;
     let changed = false;
     for (const track of this.tracks) {
@@ -1052,6 +1141,7 @@ export class MusicMixer {
 
   public clearTracks(): void {
     if (this.tracks.length === 0) return;
+    this.backgroundResumeTrackId = null;
     this.pendingPlaylistAutoStart = false;
     for (const track of this.tracks) {
       this.detachSourceNode(track);
