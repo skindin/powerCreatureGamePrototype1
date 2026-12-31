@@ -633,6 +633,7 @@ export class TouchControlsOverlay {
         visibleIds.add(w.id);
       }
     }
+    this.runtime.setCurrentStance(curStance);
     this.runtime.setVisibleWidgetIds(visibleIds);
     const lockDragInfo = this.runtime.getActiveLockDragInfo();
 
@@ -743,20 +744,32 @@ export class TouchControlsOverlay {
         const springDirSign = springDir === "down" || springDir === "right" ? 1 : -1;
         const springOffsetPx = isSpringSwitchDrag && st ? st.switchVisualOffset * springThrowPx : 0;
 
+        const isAlwaysLockVisual = Boolean(
+          !isTouching &&
+            st?.lockedActive &&
+            widget.positionLockTrigger === "always" &&
+            (!widget.positionLockStance ||
+              widget.positionLockStance === "any" ||
+              widget.positionLockStance === curStance)
+        );
         const thumbPxX = isSpringSwitchDrag
           ? homePxX + (springHorizontal ? springOffsetPx : 0)
           : isAltButtonMode
             ? homePxX
             : isTouching && st
               ? (showBase ? st.thumbPxX : (hasBroadZone ? st.basePxX : homePxX))
-              : homePxX;
+              : isAlwaysLockVisual && st
+                ? homePxX + st.lockedOffsetNormX * radiusPx
+                : homePxX;
         const thumbPxY = isSpringSwitchDrag
           ? homePxY + (springHorizontal ? 0 : springOffsetPx)
           : isAltButtonMode
             ? homePxY
             : isTouching && st
               ? (showBase ? st.thumbPxY : (hasBroadZone ? st.basePxY : homePxY))
-              : homePxY;
+              : isAlwaysLockVisual && st
+                ? homePxY + st.lockedOffsetNormY * radiusPx
+                : homePxY;
 
         if (nodes.springTrack) {
           if (isSpringSwitchDrag) {
@@ -975,10 +988,11 @@ export class TouchControlsOverlay {
               : isLockEnabled || isTouchSprintOn
                 ? "0.84"
                 : "0.72";
+          const isAlwaysLockWidget = widget.positionLockTrigger === "always";
           if (nodes.lockPieRing) {
             const clampedProgress = Math.max(0, Math.min(1, lockProgress));
             const effectiveProgress = isTouching ? clampedProgress : (isLockEnabled ? 1 : clampedProgress);
-            const showPie = effectiveProgress > 0.01 && !st?.inCancelZone;
+            const showPie = !isAlwaysLockWidget && effectiveProgress > 0.01 && !st?.inCancelZone;
             nodes.lockPieRing.style.display = showPie ? "block" : "none";
             if (showPie) {
               const deg = Math.round(effectiveProgress * 360);
@@ -992,9 +1006,10 @@ export class TouchControlsOverlay {
           if (nodes.lockBadge) {
             const showDropBadge = isSpringSwitchOn;
             const showHoverLockBadge = isHoveredByLockDrag;
-            const showAltBadge = !showDropBadge && !showHoverLockBadge && isAltJoystickMode && !isLockEnabled;
-            nodes.lockBadge.style.display = (isLockEnabled || showAltBadge || showDropBadge || showHoverLockBadge) ? "flex" : "none";
-            if (isLockEnabled || showAltBadge || showDropBadge || showHoverLockBadge) {
+            const showManualLock = !isAlwaysLockWidget && isLockEnabled;
+            const showAltBadge = !showDropBadge && !showHoverLockBadge && isAltJoystickMode && !showManualLock;
+            nodes.lockBadge.style.display = (showManualLock || showAltBadge || showDropBadge || showHoverLockBadge) ? "flex" : "none";
+            if (showManualLock || showAltBadge || showDropBadge || showHoverLockBadge) {
               const badgeSize = Math.max(16, Math.round(handleDiameter * 0.34));
               nodes.lockBadge.style.width = `${badgeSize}px`;
               nodes.lockBadge.style.height = `${badgeSize}px`;

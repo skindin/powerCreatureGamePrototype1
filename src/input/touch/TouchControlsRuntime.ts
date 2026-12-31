@@ -184,6 +184,17 @@ export class TouchControlsRuntime {
   private lastWidgetsById: Map<string, TouchWidgetConfig> = new Map();
   private armedLockGroups: Set<string> = new Set();
   private visibleWidgetIds: Set<string> = new Set();
+  private currentStance: string = "walk";
+
+  public setCurrentStance(stance: string): void {
+    if (!stance || stance === this.currentStance) return;
+    this.currentStance = stance;
+    for (const [id, w] of this.lastWidgetsById.entries()) {
+      if (w.positionLockStance && w.positionLockStance !== "any" && w.positionLockStance !== stance) {
+        this.clearWidgetLock(id, true);
+      }
+    }
+  }
 
   public setVisibleWidgetIds(ids: Iterable<string>): void {
     this.visibleWidgetIds = new Set(ids);
@@ -276,6 +287,13 @@ export class TouchControlsRuntime {
   private getPositionLockTrigger(widget?: TouchWidgetConfig | null): TouchPositionLockTrigger {
     if (!widget) return "none";
     if (
+      widget.positionLockStance &&
+      widget.positionLockStance !== "any" &&
+      widget.positionLockStance !== this.currentStance
+    ) {
+      return "none";
+    }
+    if (
       (widget.tapTogglesAltMode || widget.doubleTapTogglesAltMode) &&
       !this.states.get(widget.id)?.altModeActive
     ) {
@@ -297,6 +315,7 @@ export class TouchControlsRuntime {
 
   private hasConfiguredPositionLock(widget?: TouchWidgetConfig | null): boolean {
     if (!widget || normalizeTouchWidgetType(widget.type) !== "joystick") return false;
+    if (widget.positionLockTrigger === "always") return false;
     if (widget.positionLockTrigger) return widget.positionLockTrigger !== "none";
     if (widget.tapTogglesPositionLock) return true;
     return widget.id === "throw_stick";
@@ -428,7 +447,8 @@ export class TouchControlsRuntime {
     for (const [otherId, otherWidget] of this.lastWidgetsById.entries()) {
       if (otherId === widgetId) continue;
       if (normalizeTouchWidgetType(otherWidget.type) !== "joystick") continue;
-      if (this.getPositionLockTrigger(otherWidget) === "none") continue;
+      const otherLt = this.getPositionLockTrigger(otherWidget);
+      if (otherLt === "none" || otherLt === "always") continue;
       const otherSt = this.states.get(otherId);
       if (!otherSt || (!otherSt.positionLockEnabled && !otherSt.lockedActive)) continue;
       if (this.armedLockGroups.has("*")) return true;
@@ -443,7 +463,8 @@ export class TouchControlsRuntime {
   ): boolean {
     if (!widget || !st) return false;
     if (normalizeTouchWidgetType(widget.type) !== "joystick") return false;
-    if (this.getPositionLockTrigger(widget) === "none") return false;
+    const lt = this.getPositionLockTrigger(widget);
+    if (lt === "none" || lt === "always") return false;
     if (st.positionLockEnabled) return false;
 
     const lockGroup = this.getEffectiveLockGroup(widget);
@@ -457,7 +478,8 @@ export class TouchControlsRuntime {
       for (const [otherId, otherWidget] of this.lastWidgetsById.entries()) {
         if (otherId === widget.id) continue;
         if (normalizeTouchWidgetType(otherWidget.type) !== "joystick") continue;
-        if (this.getPositionLockTrigger(otherWidget) === "none") continue;
+        const otherLt = this.getPositionLockTrigger(otherWidget);
+        if (otherLt === "none" || otherLt === "always") continue;
         const otherSt = this.states.get(otherId);
         const wasLockedActive = Boolean(otherSt?.lockedActive);
         if (otherSt) {
@@ -484,7 +506,8 @@ export class TouchControlsRuntime {
     const fallbackId = (fallbackWidgetId || "").trim();
     for (const [id, w] of this.lastWidgetsById.entries()) {
       if (normalizeTouchWidgetType(w.type) !== "joystick") continue;
-      if (this.getPositionLockTrigger(w) === "none") continue;
+      const lt = this.getPositionLockTrigger(w);
+      if (lt === "none" || lt === "always") continue;
       const matchesGroup =
         normGroup === "*" || (Boolean(normGroup) && this.getEffectiveLockGroup(w) === normGroup);
       const matchesFallback = Boolean(fallbackId) && id === fallbackId;
@@ -505,7 +528,8 @@ export class TouchControlsRuntime {
     const candidates: Array<{ widget: TouchWidgetConfig; state: LiveTouchWidgetState }> = [];
     for (const [id, w] of this.lastWidgetsById.entries()) {
       if (normalizeTouchWidgetType(w.type) !== "joystick") continue;
-      if (this.getPositionLockTrigger(w) === "none") continue;
+      const lt = this.getPositionLockTrigger(w);
+      if (lt === "none" || lt === "always") continue;
       const matchesGroup =
         normGroup === "*" || (Boolean(normGroup) && this.getEffectiveLockGroup(w) === normGroup);
       const matchesDefault = Boolean(defaultId) && id === defaultId;
@@ -746,20 +770,22 @@ export class TouchControlsRuntime {
     );
     st.maxPointerTravelPx = 0;
     const wasAlreadyLocked = st.positionLockEnabled;
+    const startLockTrigger = this.getPositionLockTrigger(widget);
     st.lockToggledThisTouch = false;
     st.transferredLockOnTouchStart = false;
     if (
       kind === "joystick" &&
       !isAltButtonModeOnStart &&
       !st.positionLockEnabled &&
-      this.getPositionLockTrigger(widget) !== "none"
+      startLockTrigger !== "none" &&
+      startLockTrigger !== "always"
     ) {
       st.transferredLockOnTouchStart = this.tryTransferArmedGroupLock(widget, st);
     }
     st.wasLockOnAtTouchStart = Boolean(
       kind === "joystick" &&
         !isAltButtonModeOnStart &&
-        this.getPositionLockTrigger(widget) === "centerHold" &&
+        startLockTrigger === "centerHold" &&
         wasAlreadyLocked
     );
     if (isAltButtonModeOnStart) {
@@ -769,13 +795,17 @@ export class TouchControlsRuntime {
       st.isCenterHold = false;
       st.lastPreFollowMag = 0;
       st.lockHoldProgress = 0;
-    } else if (kind === "joystick" && this.getPositionLockTrigger(widget) !== "none" && st.positionLockEnabled && st.lockedActive) {
+    } else if (
+      kind === "joystick" &&
+      (startLockTrigger === "always" || (startLockTrigger !== "none" && st.positionLockEnabled)) &&
+      st.lockedActive
+    ) {
       st.basePxX = localX - st.lockedOffsetNormX * radiusPx;
       st.basePxY = localY - st.lockedOffsetNormY * radiusPx;
       st.hasDraggedOut = st.lockedHasDraggedOut;
       st.isCenterHold = st.lockedIsCenterHold;
       st.lastPreFollowMag = st.lockedPreFollowMag;
-      st.lockHoldProgress = 1;
+      st.lockHoldProgress = startLockTrigger === "always" ? 0 : 1;
     } else if (kind === "joystick" && (widget.recenterOnTouch || forceRecenter)) {
       const margin = Math.min(radiusPx * 0.45, w * 0.15, h * 0.15);
       st.basePxX = Math.max(margin, Math.min(w - margin, localX));
@@ -929,6 +959,30 @@ export class TouchControlsRuntime {
           st.switchOn = false;
         } else if (lockTrigger !== "none") {
           const radiusPx = Math.max(24, (widget?.scale ?? 0.14) * Math.max(1, st.lastContainerH));
+          if (lockTrigger === "always") {
+            const offX = (st.thumbPxX - st.basePxX) / radiusPx;
+            const offY = (st.thumbPxY - st.basePxY) / radiusPx;
+            const offLen = Math.hypot(offX, offY);
+            const clampedScale = offLen > 1 ? 1 / offLen : 1;
+            st.lockedActive = true;
+            st.lockHoldProgress = 0;
+            st.lockedOffsetNormX = offX * clampedScale;
+            st.lockedOffsetNormY = offY * clampedScale;
+            st.lockedHasDraggedOut = st.hasDraggedOut;
+            st.lockedIsCenterHold = st.isCenterHold;
+            st.lockedPreFollowMag = st.lastPreFollowMag;
+            st.pointerId = null;
+            st.touching = false;
+            st.pendingDeltaPxX = 0;
+            st.pendingDeltaPxY = 0;
+            if (widget?.snapBackOnRelease !== false) {
+              st.basePxX = st.homeX * Math.max(1, st.lastContainerW);
+              st.basePxY = st.homeY * Math.max(1, st.lastContainerH);
+              st.thumbPxX = st.basePxX + st.lockedOffsetNormX * radiusPx;
+              st.thumbPxY = st.basePxY + st.lockedOffsetNormY * radiusPx;
+            }
+            return;
+          }
           const tapMaxTravelPx = Math.max(10, radiusPx * 0.14);
           const isQuickTap = heldMs < tapMaxMs && st.maxPointerTravelPx <= tapMaxTravelPx;
           if (!isQuickTap && !st.positionLockEnabled && !st.lockToggledThisTouch && !st.inCancelZone) {

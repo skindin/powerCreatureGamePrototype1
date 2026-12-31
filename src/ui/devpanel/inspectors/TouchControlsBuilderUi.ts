@@ -397,7 +397,7 @@ export class TouchControlsBuilderUi {
 
     const kind = normalizeTouchWidgetType(widget.type);
     const rings = widget.rings || [];
-    const getDisplayLockTrigger = (w: TouchWidgetConfig): "none" | "external" | "tap" | "centerHold" => {
+    const getDisplayLockTrigger = (w: TouchWidgetConfig): "none" | "always" | "external" | "tap" | "centerHold" => {
       if (w.positionLockTrigger) return w.positionLockTrigger;
       if (w.tapTogglesPositionLock) return "tap";
       if (w.id === "throw_stick") return "external";
@@ -565,6 +565,7 @@ export class TouchControlsBuilderUi {
               <span style="color:#94a3b8;font-weight:700;">Position Lock:</span>
               <select id="touch-w-pos-lock-mode" class="dev-select" style="font-size:0.66rem;padding:2px 6px;">
                 <option value="none" ${selectedLockTrigger === "none" ? "selected" : ""}>Off</option>
+                <option value="always" ${selectedLockTrigger === "always" ? "selected" : ""}>Always Locked (Sticky)</option>
                 <option value="external" ${selectedLockTrigger === "external" ? "selected" : ""}>Lock Button Only</option>
                 <option value="tap" ${selectedLockTrigger === "tap" ? "selected" : ""}>Quick Tap</option>
                 <option value="centerHold" ${selectedLockTrigger === "centerHold" ? "selected" : ""}>Hold Center (Pie Bar)</option>
@@ -576,7 +577,7 @@ export class TouchControlsBuilderUi {
                 <input id="touch-w-pos-lock-ms" type="number" step="20" min="240" max="1200" class="dev-input" value="${widget.centerHoldLockMs ?? 420}" style="width:54px;font-size:0.66rem;padding:1px 4px;" />
               </label>
             ` : ""}
-            ${selectedLockTrigger !== "none" ? `
+            ${selectedLockTrigger !== "none" && selectedLockTrigger !== "always" ? `
               <label style="display:inline-flex;align-items:center;gap:4px;" title="Sticks sharing the same Lock Group automatically unlock each other when locked (e.g. 'aim'). Leave blank to lock independently.">
                 <span style="color:#94a3b8;">Lock Group:</span>
                 <input id="touch-w-pos-lock-group" type="text" list="touch-lock-group-suggestions" class="dev-input" value="${esc(getDisplayLockGroup(widget))}" placeholder="e.g. aim" style="width:76px;font-size:0.66rem;padding:1px 5px;" />
@@ -1225,7 +1226,7 @@ export class TouchControlsBuilderUi {
 
     const posLockModeSel = root.querySelector("#touch-w-pos-lock-mode") as HTMLSelectElement | null;
     posLockModeSel?.addEventListener("change", () => {
-      const mode = posLockModeSel.value as "none" | "external" | "tap" | "centerHold";
+      const mode = posLockModeSel.value as "none" | "always" | "external" | "tap" | "centerHold";
       selected.positionLockTrigger = mode;
       selected.tapTogglesPositionLock = mode === "tap";
       if (mode === "centerHold" && !selected.centerHoldLockMs) {

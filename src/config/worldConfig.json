@@ -18806,7 +18806,9 @@
                     "icon": "🌀",
                     "includeBeyondOuter": true
                   }
-                ]
+                ],
+                "positionLockTrigger": "always",
+                "positionLockStance": "roll"
               },
               {
                 "id": "brake_btn",
@@ -21831,7 +21833,9 @@
                   "icon": "🌀",
                   "includeBeyondOuter": true
                 }
-              ]
+              ],
+              "positionLockTrigger": "always",
+              "positionLockStance": "roll"
             },
             {
               "id": "brake_btn",

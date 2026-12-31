@@ -1226,7 +1226,7 @@ export type TouchActivationZone =
   | "rightSide"
   | "fullScreen";
 
-export type TouchPositionLockTrigger = "none" | "external" | "tap" | "centerHold";
+export type TouchPositionLockTrigger = "none" | "always" | "external" | "tap" | "centerHold";
 
 export interface TouchDeflectionRing {
   id: string;
@@ -1271,7 +1271,8 @@ export interface TouchWidgetConfig {
   doubleTapTogglesAltMode?: boolean; // Double-tapping toggles between button mode (:hold) and full joystick alt mode (rings/drag)
   buttonModeSpringSwitch?: "none" | "down" | "up" | "left" | "right"; // Optional spring-loaded pull switch while in button mode (emits :switchOn, snaps back on release)
   tapTogglesPositionLock?: boolean; // Quick tap toggles lock mode: releasing keeps virtual stick state active while collapsing visuals, re-touching offsets base from finger to preserve saved offset
-  positionLockTrigger?: TouchPositionLockTrigger; // "none" | "external" (lock button only) | "tap" (quick tap toggles lock) | "centerHold" (hold in center until pie fills to lock, then tap to unlock/commit)
+  positionLockTrigger?: TouchPositionLockTrigger; // "none" | "always" (sticky steering) | "external" (lock button only) | "tap" (quick tap toggles lock) | "centerHold" (hold in center until pie fills to lock, then tap to unlock/commit)
+  positionLockStance?: "any" | "roll" | "walk" | "fly"; // Optional locomotion stance required for position lock to be active; leaving clears the lock
   centerHoldLockMs?: number; // Hold duration in center (ms) required to lock when positionLockTrigger === "centerHold" (default 420)
   positionLockGroup?: string; // Mutual-exclusion group name (e.g. "aim"): locking this joystick automatically unlocks any other joystick in the same group
   showCharacterRing?: boolean; // Draw a world-space ring around the character and a cursor dot mirroring this stick's position inside its base once direction is applied
