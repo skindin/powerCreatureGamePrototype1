@@ -801,6 +801,7 @@ export class Character extends GameObject {
       this.properties.add("laserMaxDamageRate", this.laserModule.maxDamageRate);
       this.properties.add("laserThickness", this.laserModule.thickness);
       this.properties.add("laserMaxPower", this.laserModule.maxPower);
+      this.properties.add("laserKickbackMultiplier", this.laserModule.kickbackMultiplier);
     }
   }
 

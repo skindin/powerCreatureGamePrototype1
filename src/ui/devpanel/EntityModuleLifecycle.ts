@@ -954,6 +954,12 @@ export class EntityModuleLifecycle {
             if (srcChar.laserModule.maxPowerProp && destChar.laserModule.maxPowerProp) {
               destChar.laserModule.maxPowerProp.set(srcChar.laserModule.maxPowerProp.get(src.properties), dest.properties);
             }
+            if (srcChar.laserModule.kickbackMultiplierProp && destChar.laserModule.kickbackMultiplierProp) {
+              destChar.laserModule.kickbackMultiplierProp.set(
+                srcChar.laserModule.kickbackMultiplierProp.get(src.properties),
+                dest.properties
+              );
+            }
             destChar.laserModule.consumesEnergy = srcChar.laserModule.consumesEnergy;
             destChar.laserModule.allowPartialPower = srcChar.laserModule.allowPartialPower;
           } else {

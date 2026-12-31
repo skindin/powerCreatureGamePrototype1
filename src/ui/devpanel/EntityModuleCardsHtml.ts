@@ -806,6 +806,7 @@ export class EntityModuleCardsHtml {
           <div id="prop-socket-laser-max-damage-rate"></div>
           <div id="prop-socket-laser-thickness"></div>
           <div id="prop-socket-laser-max-power"></div>
+          <div id="prop-socket-laser-kickback-mult"></div>
 
           ${renderToggleRow("check-laser-consumes-energy", "Consumes Energy", Boolean(lm.consumesEnergy), "Save Laser Consumes Energy to project")}
           <div id="field-laser-partial-power" style="display: ${lm.consumesEnergy ? "block" : "none"}; padding-left: 8px;">

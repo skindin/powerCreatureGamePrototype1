@@ -60,6 +60,18 @@ export class LaserInspector {
       pwrEl.appendChild(ctrl.element);
     }
 
+    const kickbackEl = container.querySelector("#prop-socket-laser-kickback-mult");
+    if (kickbackEl) {
+      const ctrl = new PropertyControl({
+        property: lm.kickbackMultiplierProp,
+        owner: char,
+        label: "Laser Kickback Multiplier (×)",
+        step: 0.1,
+        min: 0,
+      });
+      kickbackEl.appendChild(ctrl.element);
+    }
+
     const checkEnergy = container.querySelector("#check-laser-consumes-energy") as HTMLInputElement | null;
     const fieldPartial = container.querySelector("#field-laser-partial-power") as HTMLElement | null;
     checkEnergy?.addEventListener("change", () => {

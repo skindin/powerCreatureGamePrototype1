@@ -11,6 +11,7 @@ export interface LaserModuleOptions {
   maxDamageRate?: number;
   thickness?: number;
   maxPower?: number;
+  kickbackMultiplier?: number;
   energyBusId?: string;
   consumesEnergy?: boolean;
   allowPartialPower?: boolean;
@@ -45,8 +46,13 @@ export class LaserModule {
   public maxDamageRateProp: DynamicProperty;
   /** Width/thickness of the laser beam in world units (dev tool property, effects hit detection) */
   public thicknessProp: DynamicProperty;
+  /** Base kickback force coefficient in Newtons per Watt of power spent (0.02 N/W = 20 N per 1000 W). */
+  public static readonly KICKBACK_FORCE_PER_WATT: number = 0.02;
+
   /** Maximum power rating (Watts) demanded when operating at max damage rate */
   public maxPowerProp: DynamicProperty;
+  /** Recoil kickback multiplier scaling force proportional to laser energy cost */
+  public kickbackMultiplierProp: DynamicProperty;
 
   /** Whether firing the laser consumes energy from EnergyPool */
   public consumesEnergy: boolean = true;
@@ -60,6 +66,7 @@ export class LaserModule {
   public throttle: number = 1.0;
   public actualPowerWatts: number = 0;
   public actualDamageRate: number = 0;
+  public lastKickbackForce: number = 0;
   public currentEndpoint: { x: number; y: number; z: number } | null = null;
   public startPoint: { x: number; y: number; z: number } | null = null;
   public hitWall: Wall | null = null;
@@ -74,11 +81,13 @@ export class LaserModule {
     const baseMaxDamage = options?.maxDamageRate ?? 50.0;
     const baseThickness = options?.thickness ?? 0.35;
     const baseMaxPower = options?.maxPower ?? 2000.0;
+    const baseKickbackMultiplier = options?.kickbackMultiplier ?? 1.0;
 
     this.damageRateProp = new DynamicProperty(baseDamage);
     this.maxDamageRateProp = new DynamicProperty(baseMaxDamage);
     this.thicknessProp = new DynamicProperty(baseThickness);
     this.maxPowerProp = new DynamicProperty(baseMaxPower);
+    this.kickbackMultiplierProp = new DynamicProperty(baseKickbackMultiplier);
   }
 
   public get damageRate(): number {
@@ -95,6 +104,10 @@ export class LaserModule {
 
   public get maxPower(): number {
     return this.maxPowerProp.literalValue;
+  }
+
+  public get kickbackMultiplier(): number {
+    return this.kickbackMultiplierProp.literalValue;
   }
 
   public getDamageRate(registry?: ObjectPropertiesRegistry): number {
@@ -134,6 +147,14 @@ export class LaserModule {
 
   public setMaxPower(val: number, registry?: ObjectPropertiesRegistry): void {
     this.maxPowerProp.set(Math.max(1, val), registry);
+  }
+
+  public getKickbackMultiplier(registry?: ObjectPropertiesRegistry): number {
+    return Math.max(0, this.kickbackMultiplierProp.get(registry));
+  }
+
+  public setKickbackMultiplier(val: number, registry?: ObjectPropertiesRegistry): void {
+    this.kickbackMultiplierProp.set(Math.max(0, val), registry);
   }
 
   /**
@@ -286,6 +307,7 @@ export class LaserModule {
       this.throttle = 1.0;
       this.actualPowerWatts = 0;
       this.actualDamageRate = 0;
+      this.lastKickbackForce = 0;
       this.currentEndpoint = null;
       this.startPoint = null;
       this.hitWall = null;
@@ -306,6 +328,7 @@ export class LaserModule {
       this.throttle = 1.0;
       this.actualPowerWatts = 0;
       this.actualDamageRate = 0;
+      this.lastKickbackForce = 0;
       this.currentEndpoint = null;
       this.startPoint = null;
       this.hitWall = null;
@@ -383,6 +406,7 @@ export class LaserModule {
             });
           }
           this.actualDamageRate = 0;
+          this.lastKickbackForce = 0;
           this.isFiring = false;
           character.isLaserFiring = false;
           this.hitEntities = [];
@@ -396,6 +420,37 @@ export class LaserModule {
       const powerRatio = demandedWatts > 0 ? Math.min(1.0, grantedWatts / demandedWatts) : 1.0;
       const effectiveDamageRate = this.getDamageRate(registry) * throttle * powerRatio;
       this.actualDamageRate = effectiveDamageRate;
+
+      // Apply continuous kickback force opposite the beam direction, proportional to energy spent
+      const segDx = this.currentEndpoint.x - this.startPoint.x;
+      const segDy = this.currentEndpoint.y - this.startPoint.y;
+      const segLen = Math.hypot(segDx, segDy);
+      let beamDirX = Math.cos(character.facingAngle ?? 0);
+      let beamDirY = Math.sin(character.facingAngle ?? 0);
+      if (segLen > 1e-6) {
+        beamDirX = segDx / segLen;
+        beamDirY = segDy / segLen;
+      }
+
+      const kickbackMult = this.getKickbackMultiplier(registry);
+      const kickbackForce = grantedWatts * LaserModule.KICKBACK_FORCE_PER_WATT * kickbackMult;
+      this.lastKickbackForce = kickbackForce;
+
+      if (
+        kickbackForce > 0.0001 &&
+        !character.isImmovable &&
+        !character.isHeld &&
+        character.hasRigidbody &&
+        character.hasMass
+      ) {
+        const charMass = Math.max(0.2, character.mass);
+        const dv = (kickbackForce * dt) / charMass;
+        character.velocity.x -= beamDirX * dv;
+        character.velocity.y -= beamDirY * dv;
+        if (typeof (character as any).wakeUp === "function") {
+          (character as any).wakeUp();
+        }
+      }
 
       // 2. Query intersecting entities along the beam up to the endpoint
       const list = candidateEntities ?? arena.entities ?? [];
@@ -424,6 +479,7 @@ export class LaserModule {
       this.throttle = 1.0;
       this.actualPowerWatts = 0;
       this.actualDamageRate = 0;
+      this.lastKickbackForce = 0;
       this.hitEntities = [];
     }
   }

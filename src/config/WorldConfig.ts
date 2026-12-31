@@ -312,6 +312,7 @@ export interface SerializedCharacterConfig {
     maxRange?: number;
     damageRate?: number;
     maxPower?: number;
+    kickbackMultiplier?: number;
     thickness?: number;
     consumesEnergy?: boolean;
     allowPartialPower?: boolean;
@@ -752,6 +753,7 @@ function serializeCharacterCore(
       damageRate: char.laserModule.damageRateProp?.get(char.properties) ?? 25,
       thickness: char.laserModule.thicknessProp?.get(char.properties) ?? 0.1,
       maxPower: char.laserModule.maxPowerProp?.get(char.properties) ?? 2000,
+      kickbackMultiplier: char.laserModule.kickbackMultiplierProp?.get(char.properties) ?? 1.0,
       consumesEnergy: char.laserModule.consumesEnergy,
       allowPartialPower: char.laserModule.allowPartialPower,
     };
@@ -1415,6 +1417,10 @@ export function applyCharacterConfig(char: Character, config: SerializedCharacte
         if (laserPower !== undefined && char.laserModule.maxPowerProp) {
           char.laserModule.maxPowerProp.set(laserPower, char.properties);
           char.properties?.set("laserMaxPower", laserPower);
+        }
+        if (config.laserModule.kickbackMultiplier !== undefined && char.laserModule.kickbackMultiplierProp) {
+          char.laserModule.kickbackMultiplierProp.set(config.laserModule.kickbackMultiplier, char.properties);
+          char.properties?.set("laserKickbackMultiplier", config.laserModule.kickbackMultiplier);
         }
         if (config.laserModule.consumesEnergy !== undefined) char.laserModule.consumesEnergy = config.laserModule.consumesEnergy;
         if (config.laserModule.allowPartialPower !== undefined) char.laserModule.allowPartialPower = config.laserModule.allowPartialPower;

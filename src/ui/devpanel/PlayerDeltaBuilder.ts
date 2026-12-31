@@ -64,6 +64,7 @@ export class PlayerDeltaBuilder {
         if (prop === char.laserModule.damageRateProp) return "laserModule.damageRate";
         if (prop === char.laserModule.thicknessProp) return "laserModule.thickness";
         if (prop === char.laserModule.maxPowerProp) return "laserModule.maxPower";
+        if (prop === char.laserModule.kickbackMultiplierProp) return "laserModule.kickbackMultiplier";
       }
       if (char.meleeModule) {
         if (prop === char.meleeModule.maxForceProp) return "meleeModule.impactForce";
@@ -242,6 +243,7 @@ export class PlayerDeltaBuilder {
       if (l.includes("beam range") || l.includes("laser range")) return "laserModule.maxRange";
       if (l.includes("beam damage") || l.includes("laser damage")) return "laserModule.damageRate";
       if (l.includes("beam width") || l.includes("beam thickness") || l.includes("laser thickness")) return "laserModule.thickness";
+      if (l.includes("laser kickback")) return "laserModule.kickbackMultiplier";
       if (l.includes("ground punch force")) return "slamModule.maxForce";
       if (l.includes("max slam power")) return "slamModule.maxPower";
       if (l.includes("momentum contribution")) return "slamModule.momentumScale";
@@ -385,6 +387,8 @@ export class PlayerDeltaBuilder {
       laserMaxRange: "laserModule.maxRange",
       laserDamageRate: "laserModule.damageRate",
       laserThickness: "laserModule.thickness",
+      laserKickbackMultiplier: "laserModule.kickbackMultiplier",
+      "Laser Kickback Multiplier (×)": "laserModule.kickbackMultiplier",
       laserConsumesEnergy: "laserModule.consumesEnergy",
       laserAllowPartialPower: "laserModule.allowPartialPower",
       meleeImpactForce: "meleeModule.impactForce",
