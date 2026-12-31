@@ -1807,15 +1807,17 @@ async function bootstrap(): Promise<void> {
 
     const gpKey = `gamepad-${slotIndex}`;
     const gpEntry = gameLoop.playerManager.players.get(gpKey);
+    const touchEntry = gameLoop.playerManager.isTouchPrimarySession
+      ? gameLoop.playerManager.players.get("touch")
+      : undefined;
     const activePlayers = Array.from(gameLoop.playerManager.players.values());
-    const targetEntry = gpEntry || (activePlayers.length === 1 ? activePlayers[0] : null);
+    const targetEntry =
+      gpEntry ||
+      touchEntry ||
+      (activePlayers.length === 1 ? activePlayers[0] : null);
     const targetChar = targetEntry?.character || null;
-    const scopeToViewportPlayerId = gpEntry
-      ? gpEntry.id
-      : activePlayers.length === 1
-        ? activePlayers[0].id
-        : null;
-    const selfPlayerId = gpEntry ? gpEntry.id : null;
+    const scopeToViewportPlayerId = targetEntry ? targetEntry.id : null;
+    const selfPlayerId = targetEntry ? targetEntry.id : null;
 
     if (targetEntry) {
       ControlMapOverlay.getInstance().close(targetEntry.id);
@@ -1886,15 +1888,17 @@ async function bootstrap(): Promise<void> {
     if (!quickMenu.canOpenNowForKeyboard()) return;
 
     const kbEntry = gameLoop.playerManager.players.get("keyboard");
+    const touchEntry = gameLoop.playerManager.isTouchPrimarySession
+      ? gameLoop.playerManager.players.get("touch")
+      : undefined;
     const activePlayers = Array.from(gameLoop.playerManager.players.values());
-    const targetEntry = kbEntry || (activePlayers.length === 1 ? activePlayers[0] : null);
+    const targetEntry =
+      kbEntry ||
+      touchEntry ||
+      (activePlayers.length === 1 ? activePlayers[0] : null);
     const targetChar = targetEntry?.character || null;
-    const scopeToViewportPlayerId = kbEntry
-      ? kbEntry.id
-      : activePlayers.length === 1
-        ? activePlayers[0].id
-        : null;
-    const selfPlayerId = kbEntry ? kbEntry.id : null;
+    const scopeToViewportPlayerId = targetEntry ? targetEntry.id : null;
+    const selfPlayerId = targetEntry ? targetEntry.id : null;
 
     if (targetEntry) {
       ControlMapOverlay.getInstance().close(targetEntry.id);
@@ -1906,7 +1910,7 @@ async function bootstrap(): Promise<void> {
     inputManager.suppressKeysUntilRelease(["Enter", "NumpadEnter"]);
 
     const perms = buildQuickMenuLivePermissions(selfPlayerId, targetChar);
-    const playerLabel = kbEntry ? `${kbEntry.name} (Keyboard)` : "Keyboard";
+    const playerLabel = targetEntry ? `${targetEntry.name} (Keyboard)` : "Keyboard";
 
     quickMenu.open({
       playerId: "keyboard",
@@ -3191,9 +3195,10 @@ async function bootstrap(): Promise<void> {
     gameLoop.playerManager.touchControlsRuntime.clearAllTouches();
     const playersMap = gameLoop.playerManager.players;
     const touchEntry = playersMap.get("touch");
+    const oldestEntry = gameLoop.playerManager.getOldestLocalPlayer();
     const kbEntry = playersMap.get("keyboard");
     const firstEntry = playersMap.values().next().value;
-    const targetEntry = touchEntry || kbEntry || firstEntry || null;
+    const targetEntry = touchEntry || oldestEntry || kbEntry || firstEntry || null;
     const targetChar = targetEntry?.character || null;
     const selfPlayerId = targetEntry ? targetEntry.id : null;
 
