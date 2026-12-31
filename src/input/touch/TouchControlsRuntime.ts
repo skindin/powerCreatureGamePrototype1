@@ -152,6 +152,25 @@ export interface TouchCharacterRingIndicator {
   }>;
 }
 
+export interface TouchSwitchStageIndicator {
+  widgetId: string;
+  activeNotch: number;
+  latchedNotch: number;
+  minNotch: number;
+  maxNotch: number;
+  isTouching: boolean;
+  isDragging: boolean;
+  isLocked: boolean;
+  isMomentaryHold: boolean;
+  fadeAlpha: number;
+  notches: Array<{
+    index: number;
+    icon: string;
+    color: string;
+    label: string;
+  }>;
+}
+
 const DEFAULT_RING_ICONS_BY_ID: Record<string, string> = {
   ring_grab_drop: "⬇️",
   ring_grab_select: "✋",
@@ -190,6 +209,7 @@ export class TouchControlsRuntime {
   private armedLockGroups: Set<string> = new Set();
   private visibleWidgetIds: Set<string> = new Set();
   private currentStance: string = "walk";
+  private switchLastActiveMs: Map<string, number> = new Map();
 
   public setCurrentStance(stance: string): void {
     if (!stance || stance === this.currentStance) return;
@@ -717,6 +737,7 @@ export class TouchControlsRuntime {
     st.switchDetentEngaged = false;
     st.switchDetentDir = 0;
     st.switchVisualOffset = 0;
+    this.switchLastActiveMs.set(widgetId, performance.now());
     return true;
   }
 
@@ -763,6 +784,7 @@ export class TouchControlsRuntime {
     this.currentFramePulses.clear();
     this.analogValues.clear();
     this.armedLockGroups.clear();
+    this.switchLastActiveMs.clear();
     for (const st of this.states.values()) {
       st.pointerId = null;
       st.touching = false;
@@ -2707,6 +2729,88 @@ export class TouchControlsRuntime {
         cursorIcon,
         cursorColor,
         rings: mappedRings,
+      });
+    }
+    return out;
+  }
+
+  public getActiveSwitchStageIndicators(
+    widgets: TouchWidgetConfig[],
+    now: number = performance.now()
+  ): TouchSwitchStageIndicator[] {
+    const out: TouchSwitchStageIndicator[] = [];
+    const FADE_MS = 450;
+    const defaultIcons = ["⏸", "🛞", "⚡"];
+    const defaultColors = ["#94a3b8", "#38bdf8", "#f59e0b"];
+    const defaultLabels = ["OFF", "ACCEL", "MAX"];
+
+    for (const w of widgets || []) {
+      if (!w || !w.id || normalizeTouchWidgetType(w.type) !== "switch") continue;
+      const notchCount = Math.max(2, Math.round(w.switchNotches ?? 2));
+      if (notchCount < 3) continue;
+      const st = this.states.get(w.id);
+      if (!st) continue;
+
+      const hasNeg = Boolean(w.switchNegativeNotch);
+      const minNotch = hasNeg ? -1 : 0;
+      const maxNotch = notchCount - 1;
+      const latchedNotch = Math.max(minNotch, Math.min(maxNotch, st.switchNotch));
+      const isMomentaryHold = Boolean(
+        w.switchAppearance !== "full" && st.touching && !st.switchDragActive && latchedNotch === 0
+      );
+      const activeNotch = isMomentaryHold ? 1 : latchedNotch;
+      const isDragging = Boolean(st.touching && st.switchDragActive);
+      const isLocked = !st.touching && latchedNotch !== 0;
+      const isActiveNow = st.touching || latchedNotch !== 0;
+
+      let fadeAlpha = 1;
+      if (isActiveNow) {
+        this.switchLastActiveMs.set(w.id, now);
+      } else {
+        const lastMs = this.switchLastActiveMs.get(w.id) ?? -1e9;
+        const elapsed = now - lastMs;
+        if (elapsed < 0 || elapsed >= FADE_MS) continue;
+        fadeAlpha = Math.max(0, 1 - elapsed / FADE_MS);
+      }
+
+      const notches: TouchSwitchStageIndicator["notches"] = [];
+      for (let idx = minNotch; idx <= maxNotch; idx++) {
+        if (idx < 0) {
+          notches.push({
+            index: idx,
+            icon: w.switchNegativeNotchIcon || "🛑",
+            color: w.switchNegativeNotchColor || "#ef4444",
+            label: (w.switchNegativeNotchLabel || "BRAKE").toUpperCase(),
+          });
+        } else if (idx === 1) {
+          notches.push({
+            index: idx,
+            icon: (w.icon && w.icon.trim()) || w.switchNotchIcons?.[1] || defaultIcons[1],
+            color: w.switchNotchColors?.[1] || w.color || defaultColors[1],
+            label: defaultLabels[1],
+          });
+        } else {
+          notches.push({
+            index: idx,
+            icon: w.switchNotchIcons?.[idx] || defaultIcons[idx] || String(idx),
+            color: w.switchNotchColors?.[idx] || defaultColors[idx] || w.color || "#38bdf8",
+            label: defaultLabels[idx] || `STAGE ${idx}`,
+          });
+        }
+      }
+
+      out.push({
+        widgetId: w.id,
+        activeNotch,
+        latchedNotch,
+        minNotch,
+        maxNotch,
+        isTouching: Boolean(st.touching),
+        isDragging,
+        isLocked,
+        isMomentaryHold,
+        fadeAlpha,
+        notches,
       });
     }
     return out;
