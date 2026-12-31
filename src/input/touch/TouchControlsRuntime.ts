@@ -2325,7 +2325,12 @@ export class TouchControlsRuntime {
               }
             } catch {}
           }
-          if (!st.holdBeforeDragActive && st.maxPointerTravelPx <= holdStillPx && heldMs >= holdMinMs) {
+          if (
+            !w.tapTogglesHoldBeforeDrag &&
+            !st.holdBeforeDragActive &&
+            st.maxPointerTravelPx <= holdStillPx &&
+            heldMs >= holdMinMs
+          ) {
             st.holdBeforeDragActive = true;
             try {
               if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
