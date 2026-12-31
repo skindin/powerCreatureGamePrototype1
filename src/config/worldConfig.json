@@ -34679,7 +34679,7 @@
                     "includeBeyondOuter": true
                   }
                 ],
-                "positionLockGroup": "aim"
+                "tapTogglesHoldBeforeDrag": true
               },
               {
                 "id": "gun_stick",
@@ -37555,7 +37555,7 @@
                   "includeBeyondOuter": true
                 }
               ],
-              "positionLockGroup": "aim"
+              "tapTogglesHoldBeforeDrag": true
             },
             {
               "id": "gun_stick",

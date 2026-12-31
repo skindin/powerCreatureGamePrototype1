@@ -938,9 +938,12 @@ export class TouchControlsOverlay {
             isTouching &&
             (char as any)?._touchRollForwardModeActive
           );
+          const isSelfLockedFloat = Boolean(
+            widget.tapTogglesHoldBeforeDrag && st?.lockedHoldBeforeDrag
+          );
           const isHoldLiftOn = Boolean(
             (isTouching && st?.holdBeforeDragActive && widget.positionLockTrigger === "always") ||
-              (!isTouching && st?.positionLockEnabled && st?.lockedHoldBeforeDrag)
+              (!isTouching && st?.lockedHoldBeforeDrag && (st?.positionLockEnabled || widget.tapTogglesHoldBeforeDrag))
           );
           const idleAccentColor = isTouchSprintOn
             ? "#f59e0b"
@@ -1031,7 +1034,8 @@ export class TouchControlsOverlay {
           if (nodes.lockBadge) {
             const showDropBadge = isSpringSwitchOn;
             const showHoverLockBadge = isHoveredByLockDrag;
-            const showManualLock = (!isAlwaysLockWidget || isGroupedAlwaysLock) && isLockEnabled;
+            const showManualLock =
+              ((!isAlwaysLockWidget || isGroupedAlwaysLock) && isLockEnabled) || isSelfLockedFloat;
             const showLiftBadge = !showDropBadge && !showHoverLockBadge && !showManualLock && isHoldLiftOn;
             const showAltBadge = !showDropBadge && !showHoverLockBadge && !showLiftBadge && isAltJoystickMode && !showManualLock;
             nodes.lockBadge.style.display = (showManualLock || showAltBadge || showDropBadge || showHoverLockBadge || showLiftBadge) ? "flex" : "none";
@@ -1044,7 +1048,7 @@ export class TouchControlsOverlay {
                 ? "#ffffff"
                 : showDropBadge
                   ? "#22c55e"
-                  : showLiftBadge
+                  : isSelfLockedFloat || showLiftBadge
                     ? "#38bdf8"
                     : showAltBadge
                       ? "#bef264"

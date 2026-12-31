@@ -1039,7 +1039,7 @@ export function createDefaultTelepathTouchConfig(): TouchConfig {
     holdMinMs: 220,
     enableDragCancel: false,
     positionLockTrigger: "always",
-    positionLockGroup: "aim",
+    tapTogglesHoldBeforeDrag: true,
     showCharacterRing: true,
     rings: [
       {

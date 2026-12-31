@@ -310,6 +310,8 @@ export class TouchControlsRuntime {
     st.lockedHasDraggedOut = mag > 0.04;
     st.lockedIsCenterHold = false;
     st.lockedPreFollowMag = mag;
+    st.holdBeforeDragActive = false;
+    st.lockedHoldBeforeDrag = false;
     st.rawVector = { x: cx, y: cy };
     st.vector = { x: cx, y: cy };
     st.rawMag = mag;
@@ -858,7 +860,10 @@ export class TouchControlsRuntime {
     st.lockToggledThisTouch = false;
     st.transferredLockOnTouchStart = false;
     if (startLockTrigger === "always") {
-      st.holdBeforeDragActive = Boolean(st.positionLockEnabled && st.lockedHoldBeforeDrag);
+      st.holdBeforeDragActive = Boolean(
+        st.lockedHoldBeforeDrag &&
+          (st.positionLockEnabled || widget.tapTogglesHoldBeforeDrag)
+      );
     } else {
       st.holdBeforeDragActive = false;
     }
@@ -1059,7 +1064,22 @@ export class TouchControlsRuntime {
             const offY = (st.thumbPxY - st.basePxY) / radiusPx;
             const offLen = Math.hypot(offX, offY);
             const clampedScale = offLen > 1 ? 1 / offLen : 1;
-            if (st.positionLockEnabled) {
+            const tapMaxTravelPx = Math.max(10, radiusPx * 0.14);
+            const isQuickTap = heldMs < tapMaxMs && st.maxPointerTravelPx <= tapMaxTravelPx;
+            if (widget?.tapTogglesHoldBeforeDrag) {
+              if (isQuickTap) {
+                st.lockedHoldBeforeDrag = !st.lockedHoldBeforeDrag;
+                st.holdBeforeDragActive = st.lockedHoldBeforeDrag;
+                try {
+                  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+                    navigator.vibrate(12);
+                  }
+                } catch {}
+              } else {
+                // Hold-before-drag momentary float drops on release unless float was already tap-toggled ON
+                st.holdBeforeDragActive = st.lockedHoldBeforeDrag;
+              }
+            } else if (st.positionLockEnabled) {
               st.lockedHoldBeforeDrag = st.holdBeforeDragActive || st.lockedHoldBeforeDrag;
               const lockGroup = this.getEffectiveLockGroup(widget);
               if (lockGroup && st.lockedHoldBeforeDrag) {
@@ -2242,7 +2262,7 @@ export class TouchControlsRuntime {
         this.analogValues.set(`Touch:${w.id}:touch`, 1.0);
         if (
           (st.touching && st.holdBeforeDragActive) ||
-          (!st.touching && st.positionLockEnabled && st.lockedHoldBeforeDrag)
+          (!st.touching && st.lockedHoldBeforeDrag && (st.positionLockEnabled || w.tapTogglesHoldBeforeDrag))
         ) {
           this.activeCodes.add(`Touch:${w.id}:holdBeforeDrag`);
           this.analogValues.set(`Touch:${w.id}:holdBeforeDrag`, 1.0);
@@ -2304,7 +2324,7 @@ export class TouchControlsRuntime {
         this.analogValues.set(`Touch:${w.id}:touch`, 1.0);
         if (
           (st.touching && st.holdBeforeDragActive) ||
-          (!st.touching && st.positionLockEnabled && st.lockedHoldBeforeDrag)
+          (!st.touching && st.lockedHoldBeforeDrag && (st.positionLockEnabled || w.tapTogglesHoldBeforeDrag))
         ) {
           this.activeCodes.add(`Touch:${w.id}:holdBeforeDrag`);
           this.analogValues.set(`Touch:${w.id}:holdBeforeDrag`, 1.0);

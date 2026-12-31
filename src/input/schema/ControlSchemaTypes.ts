@@ -1271,6 +1271,7 @@ export interface TouchWidgetConfig {
   doubleTapTogglesAltMode?: boolean; // Double-tapping toggles between button mode (:hold) and full joystick alt mode (rings/drag)
   buttonModeSpringSwitch?: "none" | "down" | "up" | "left" | "right"; // Optional spring-loaded pull switch while in button mode (emits :switchOn, snaps back on release)
   tapTogglesPositionLock?: boolean; // Quick tap toggles lock mode: releasing keeps virtual stick state active while collapsing visuals, re-touching offsets base from finger to preserve saved offset
+  tapTogglesHoldBeforeDrag?: boolean; // Quick tap independently toggles :holdBeforeDrag latch ON/OFF (separate from lock button/groups) while holding before drag stays momentary
   positionLockTrigger?: TouchPositionLockTrigger; // "none" | "always" (sticky steering) | "external" (lock button only) | "tap" (quick tap toggles lock) | "centerHold" (hold in center until pie fills to lock, then tap to unlock/commit)
   positionLockStance?: "any" | "roll" | "walk" | "fly"; // Optional locomotion stance required for position lock to be active; leaving clears the lock
   centerHoldLockMs?: number; // Hold duration in center (ms) required to lock when positionLockTrigger === "centerHold" (default 420)
