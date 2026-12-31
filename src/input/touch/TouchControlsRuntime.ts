@@ -705,6 +705,21 @@ export class TouchControlsRuntime {
     }
   }
 
+  public unlockSwitch(widgetId: string): boolean {
+    const st = this.states.get(widgetId);
+    if (!st || st.touching) return false;
+    if (st.switchNotch <= 0 && !st.switchOn) return false;
+    st.switchNotch = 0;
+    st.switchVisualNotch = 0;
+    st.switchOn = false;
+    st.switchOnAtTouchStart = false;
+    st.switchDragActive = false;
+    st.switchDetentEngaged = false;
+    st.switchDetentDir = 0;
+    st.switchVisualOffset = 0;
+    return true;
+  }
+
   public clearWidgetLock(widgetId: string, clearEnabled = false): void {
     const st = this.states.get(widgetId);
     if (!st) return;

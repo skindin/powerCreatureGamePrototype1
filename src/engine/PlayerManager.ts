@@ -24,6 +24,7 @@ import { prefabManager } from "./prefab/PrefabManager.js";
 import { applyCharacterConfig, serializeCharacter } from "../config/WorldConfig.js";
 import { CharacterSelectModal } from "../ui/CharacterSelectModal.js";
 import { GrabIntentArbiter } from "../character/capabilities/GrabIntentArbiter.js";
+import { RollMovementCapability } from "../character/capabilities/RollMovementCapability.js";
 import { TelekinesisCapability } from "../character/capabilities/TelekinesisCapability.js";
 import { BulletManager } from "./bullet/BulletManager.js";
 import { isReservedOrArchetypeName, resolvePlayerDisplayName } from "./PlayerNamePolicy.js";
@@ -1799,6 +1800,23 @@ export class PlayerManager {
         const tSchema = ControlsInspector.getActiveSchema(tChar);
         const touchWidgets = tSchema.touch?.widgets || [];
         const touchBlocks = tSchema.touch?.blocks || [];
+        if (tChar.rollMovementModule?.enabled && !RollMovementCapability.hasRollEnergy(tChar, 1 / 60)) {
+          const rollBlk = touchBlocks.find(
+            (blk) => blk && blk.enabled && blk.type === "rollMovement"
+          ) as { forwardTrigger?: { code?: string | null }; sprint?: { code?: string | null } } | undefined;
+          if (rollBlk) {
+            const unlockIds = new Set<string>();
+            for (const code of [rollBlk.forwardTrigger?.code, rollBlk.sprint?.code]) {
+              if (typeof code === "string" && code.startsWith("Touch:")) {
+                const wid = code.split(":")[1];
+                if (wid) unlockIds.add(wid);
+              }
+            }
+            for (const wid of unlockIds) {
+              this.touchControlsRuntime.unlockSwitch(wid);
+            }
+          }
+        }
         const touchStates = this.touchControlsRuntime.stepFrame(performance.now(), touchWidgets);
         const charRings = this.touchControlsRuntime.getActiveCharacterRings(
           touchWidgets,
