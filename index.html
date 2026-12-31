@@ -1030,16 +1030,34 @@
         </div>
 
         <main class="canvas-wrapper">
-          <!-- Unified Top-Right Status HUD (Offline/No Internet, Ping, and FPS share one flex row so they push each other without overlapping) -->
-          <div id="canvas-status-hud" class="canvas-status-hud" aria-label="Performance and Connection Status">
-            <div id="persistent-ping-hud" class="persistent-ping-hud hidden"
-              title="Multiplayer Ping (always visible in multiplayer)">
-              <span class="ping-signal-icon">📶</span>
-              <span id="persistent-ping-val">-- ms</span>
+          <!-- Unified Top-Left HUD Column (FPS, Ping, Offline/No Internet row stacked above Leaderboard so nothing overlaps) -->
+          <div id="canvas-top-left-hud" class="canvas-top-left-hud">
+            <div id="canvas-status-hud" class="canvas-status-hud" aria-label="Performance and Connection Status">
+              <div id="persistent-fps-hud" class="persistent-fps-hud" title="Live Render Frames Per Second">
+                <span class="fps-icon">⚡</span>
+                <span id="persistent-fps-val">-- FPS</span>
+              </div>
+              <div id="persistent-ping-hud" class="persistent-ping-hud hidden"
+                title="Multiplayer Ping (always visible in multiplayer)">
+                <span class="ping-signal-icon">📶</span>
+                <span id="persistent-ping-val">-- ms</span>
+              </div>
             </div>
-            <div id="persistent-fps-hud" class="persistent-fps-hud" title="Live Render Frames Per Second">
-              <span class="fps-icon">⚡</span>
-              <span id="persistent-fps-val">-- FPS</span>
+            <!-- Online Leaderboard HUD (Top-Left, strictly visible in Online Mode, top 10 players) -->
+            <div id="online-leaderboard-hud" class="online-leaderboard-hud hidden" aria-label="Online Kills Leaderboard">
+              <div class="leaderboard-header">
+                <span class="leaderboard-title">🏆 Leaderboard</span>
+              </div>
+              <table class="leaderboard-table">
+                <thead>
+                  <tr>
+                    <th class="lb-col-rank">#</th>
+                    <th class="lb-col-name">Player</th>
+                    <th class="lb-col-kills">Kills</th>
+                  </tr>
+                </thead>
+                <tbody id="online-leaderboard-body"></tbody>
+              </table>
             </div>
           </div>
           <!-- Connection Quality Warning / Kicked Banner -->
@@ -1050,22 +1068,6 @@
               title="Reconnect now">🔄 Reconnect</button>
             <button id="online-connection-banner-dismiss" class="connection-banner-dismiss hidden" type="button"
               title="Dismiss">✕</button>
-          </div>
-          <!-- Online Leaderboard HUD (Top-Left, strictly visible in Online Mode, top 10 players) -->
-          <div id="online-leaderboard-hud" class="online-leaderboard-hud hidden" aria-label="Online Kills Leaderboard">
-            <div class="leaderboard-header">
-              <span class="leaderboard-title">🏆 Leaderboard</span>
-            </div>
-            <table class="leaderboard-table">
-              <thead>
-                <tr>
-                  <th class="lb-col-rank">#</th>
-                  <th class="lb-col-name">Player</th>
-                  <th class="lb-col-kills">Kills</th>
-                </tr>
-              </thead>
-              <tbody id="online-leaderboard-body"></tbody>
-            </table>
           </div>
           <div id="mouse-stick-hud" class="hidden"
             style="position: absolute; left: 12px; bottom: 12px; z-index: 25; max-width: 540px; padding: 8px 11px; border-radius: 9px; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(56, 189, 248, 0.45); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); backdrop-filter: blur(6px); color: #e2e8f0; font-size: 11px; line-height: 1.4; pointer-events: auto;">
