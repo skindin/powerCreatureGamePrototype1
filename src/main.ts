@@ -49,6 +49,7 @@ import {
 } from "./ui/ControllerQuickMenu.js";
 import { CharacterSelectModal } from "./ui/CharacterSelectModal.js";
 import { ControlMapOverlay } from "./ui/ControlMapOverlay.js";
+import { HeaderAudioControls } from "./ui/HeaderAudioControls.js";
 import { registerViewportLayoutGameLoop } from "./ui/ViewportLayout.js";
 import { ClientActionDispatcher } from "./network/ClientActionDispatcher.js";
 import { BulletManager } from "./engine/bullet/BulletManager.js";
@@ -2453,6 +2454,7 @@ async function bootstrap(): Promise<void> {
   });
 
   // 8b. Setup View Settings Floating Panel & Vertical Visuals Mode
+  HeaderAudioControls.init();
   const toggleViewSettingsBtn = document.getElementById("toggle-view-settings-btn");
   const viewSettingsPanel = document.getElementById("view-settings-panel");
   const btnCloseViewSettings = document.getElementById("btn-close-view-settings");

@@ -9,6 +9,7 @@
 
 import { CharacterSelectModal } from "./CharacterSelectModal.js";
 import { getPlayerViewportRect, type PlayerViewportRect } from "./ViewportLayout.js";
+import { musicMixer } from "../audio/MusicMixer.js";
 
 export interface QuickMenuLocalPlayer {
   id: string;
@@ -85,6 +86,8 @@ type QuickMenuItemId =
   | "remove_self"
   | "remove_players"
   | "remove_player_target"
+  | "toggle_mute"
+  | "adjust_volume"
   | "more_menus"
   | "back"
   | "resume";
@@ -119,6 +122,8 @@ interface ActiveQuickMenu {
   openedAt: number;
   lastNavDir: number;
   nextNavRepeatAt: number;
+  lastHorizDir: number;
+  nextHorizRepeatAt: number;
   awaitingConfirmRelease: boolean;
   prevConfirmPressed: boolean;
   awaitingCancelRelease: boolean;
@@ -177,6 +182,7 @@ export class ControllerQuickMenu {
 
   private keyListener: ((e: KeyboardEvent) => void) | null = null;
   private resizeListener: (() => void) | null = null;
+  private mixerUnsubscribe: (() => void) | null = null;
   private pollRafId: number | null = null;
 
   public static getInstance(): ControllerQuickMenu {
@@ -312,6 +318,27 @@ export class ControllerQuickMenu {
     return inDeadzone ? 0 : prevDir;
   }
 
+  private readHorizontalNavDir(gp: Gamepad | null, prevDir: number): number {
+    if (!gp) return 0;
+    let dir = 0;
+    let inDeadzone = true;
+    const dpadLeft = Boolean(gp.buttons[14]?.pressed);
+    const dpadRight = Boolean(gp.buttons[15]?.pressed);
+    const stickX = gp.axes[0] ?? 0;
+
+    if (dpadLeft || stickX < -0.45) {
+      dir = -1;
+      inDeadzone = false;
+    } else if (dpadRight || stickX > 0.45) {
+      dir = 1;
+      inDeadzone = false;
+    } else if (Math.abs(stickX) >= 0.25) {
+      inDeadzone = false;
+    }
+    if (dir !== 0) return dir;
+    return inDeadzone ? 0 : prevDir;
+  }
+
   public open(options: ControllerQuickMenuOptions): void {
     const key = options.playerId;
     if (this.activeMenus.has(key)) {
@@ -356,6 +383,8 @@ export class ControllerQuickMenu {
       openedAt: now,
       lastNavDir: 0,
       nextNavRepeatAt: 0,
+      lastHorizDir: 0,
+      nextHorizRepeatAt: 0,
       awaitingConfirmRelease: false,
       prevConfirmPressed: false,
       awaitingCancelRelease: false,
@@ -377,6 +406,8 @@ export class ControllerQuickMenu {
       menu.prevMenuPressed = initMenu;
       menu.lastNavDir = this.readVerticalNavDir(gp, 0);
       menu.nextNavRepeatAt = menu.lastNavDir !== 0 ? now + 340 : 0;
+      menu.lastHorizDir = this.readHorizontalNavDir(gp, 0);
+      menu.nextHorizRepeatAt = menu.lastHorizDir !== 0 ? now + 320 : 0;
     }
 
     // Click backdrop to close only this menu instance
@@ -520,6 +551,36 @@ export class ControllerQuickMenu {
         accent: "#fb923c",
         disabled: !opts.canRemovePlayers || localPlayerCount === 0,
       },
+      (() => {
+        const muted = musicMixer.isMuted();
+        const volPct = Math.round(musicMixer.getMasterVolume() * 100);
+        return {
+          id: "toggle_mute" as const,
+          icon: muted ? "🔇" : "🔊",
+          title: muted ? "Unmute Audio" : "Mute Audio",
+          subtitle: muted ? "Audio is muted — press to unmute" : `Master volume: ${volPct}%`,
+          trailingLabel: muted ? "MUTED" : "ON",
+          trailingTone: muted ? ("danger" as const) : ("active" as const),
+          accent: muted ? "#f43f5e" : "#22d3ee",
+        };
+      })(),
+      (() => {
+        const muted = musicMixer.isMuted();
+        const volPct = Math.round(musicMixer.getMasterVolume() * 100);
+        const volHint =
+          opts.inputSource === "touch"
+            ? "Drag slider or tap − / +"
+            : opts.inputSource === "keyboard"
+              ? "← / → to adjust · Enter to step"
+              : "◀ / ▶ to adjust · (A) to step";
+        return {
+          id: "adjust_volume" as const,
+          icon: muted || volPct === 0 ? "🔇" : volPct <= 50 ? "🔉" : "🔊",
+          title: "Volume",
+          subtitle: volHint,
+          accent: "#38bdf8",
+        };
+      })(),
       ...(opts.onOpenMoreMenus
         ? [
           {
@@ -705,10 +766,22 @@ export class ControllerQuickMenu {
             ">${escapeHtml(item.sizeLabel)}</span>`
           : "";
 
+        const mutedNow = musicMixer.isMuted();
+        const volPctNow = Math.round(musicMixer.getMasterVolume() * 100);
+        const volumeControlsHtml =
+          item.id === "adjust_volume"
+            ? `<div class="cqm-vol-controls" role="group" aria-label="Volume Controls">
+                <button type="button" class="cqm-vol-btn cqm-vol-down" aria-label="Decrease Volume" title="Decrease Volume">−</button>
+                <input type="range" class="cqm-vol-slider" min="0" max="100" step="1" value="${volPctNow}" aria-label="Master Volume" />
+                <button type="button" class="cqm-vol-btn cqm-vol-up" aria-label="Increase Volume" title="Increase Volume">+</button>
+                <span class="cqm-vol-pct${mutedNow ? " is-muted" : ""}">${mutedNow ? "MUTE" : `${volPctNow}%`}</span>
+              </div>`
+            : "";
+
         return `
           <button
             type="button"
-            class="cqm-item"
+            class="cqm-item${item.id === "adjust_volume" ? " cqm-item-volume" : ""}"
             data-index="${idx}"
             data-action="${item.id}"
             ${item.disabled ? 'data-disabled="true"' : ""}
@@ -733,10 +806,11 @@ export class ControllerQuickMenu {
             ${leadingHtml}
             <span style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0;">
               <span style="display: flex; align-items: center; min-width: 0;">
-                <span style="font-size: ${itemTitleSize}; font-weight: 700; letter-spacing: 0.2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(item.title)}</span>
+                <span class="cqm-item-title" style="font-size: ${itemTitleSize}; font-weight: 700; letter-spacing: 0.2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(item.title)}</span>
                 ${sizePillHtml}
               </span>
-              <span style="font-size: ${itemSubSize}; color: #94a3b8; line-height: 1.22; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(item.subtitle)}</span>
+              <span class="cqm-item-subtitle" style="font-size: ${itemSubSize}; color: #94a3b8; line-height: 1.22; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(item.subtitle)}</span>
+              ${volumeControlsHtml}
             </span>
             ${trailingHtml}
           </button>
@@ -838,12 +912,103 @@ export class ControllerQuickMenu {
         this.updateItemStyles(menu);
       });
       btn.addEventListener("click", (e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest(".cqm-vol-controls")) {
+          e.stopPropagation();
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         menu.selectedIndex = idx;
         this.activateSelected(menu);
       });
     });
+
+    const volControls = menu.containerEl.querySelector(".cqm-vol-controls");
+    if (volControls) {
+      const stopBubble = (e: Event) => e.stopPropagation();
+      volControls.addEventListener("mousedown", stopBubble);
+      volControls.addEventListener("touchstart", stopBubble, { passive: true });
+      volControls.addEventListener("pointerdown", stopBubble);
+      volControls.addEventListener("click", stopBubble);
+
+      const volSlider = volControls.querySelector(".cqm-vol-slider") as HTMLInputElement | null;
+      volSlider?.addEventListener("input", (e) => {
+        e.stopPropagation();
+        const pct = Number(volSlider.value);
+        musicMixer.setMasterVolume(pct / 100, pct > 0);
+      });
+      volSlider?.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+      });
+
+      volControls.querySelector(".cqm-vol-down")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        musicMixer.stepMasterVolume(-0.05);
+      });
+      volControls.querySelector(".cqm-vol-up")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        musicMixer.stepMasterVolume(0.05);
+      });
+    }
+
+    this.updateItemStyles(menu);
+  }
+
+  private syncAudioDom(menu: ActiveQuickMenu): void {
+    const muted = musicMixer.isMuted();
+    const volPct = Math.round(musicMixer.getMasterVolume() * 100);
+
+    const muteItemIdx = menu.items.findIndex((i) => i.id === "toggle_mute");
+    if (muteItemIdx !== -1) {
+      const muteItem = menu.items[muteItemIdx];
+      muteItem.icon = muted ? "🔇" : "🔊";
+      muteItem.title = muted ? "Unmute Audio" : "Mute Audio";
+      muteItem.subtitle = muted ? "Audio is muted — press to unmute" : `Master volume: ${volPct}%`;
+      muteItem.trailingLabel = muted ? "MUTED" : "ON";
+      muteItem.trailingTone = muted ? "danger" : "active";
+      muteItem.accent = muted ? "#f43f5e" : "#22d3ee";
+
+      const muteBtn = menu.containerEl.querySelector('.cqm-item[data-action="toggle_mute"]') as HTMLElement | null;
+      if (muteBtn) {
+        const iconEl = muteBtn.children[0] as HTMLElement | undefined;
+        if (iconEl) iconEl.textContent = muteItem.icon;
+        const titleEl = muteBtn.querySelector(".cqm-item-title");
+        if (titleEl) titleEl.textContent = muteItem.title;
+        const subEl = muteBtn.querySelector(".cqm-item-subtitle");
+        if (subEl) subEl.textContent = muteItem.subtitle;
+        const trailingEl = muteBtn.children[2] as HTMLElement | undefined;
+        if (trailingEl) {
+          trailingEl.textContent = muteItem.trailingLabel;
+          trailingEl.style.background = muted ? "rgba(244, 63, 94, 0.16)" : "rgba(34, 211, 238, 0.18)";
+          trailingEl.style.borderColor = muted ? "rgba(244, 63, 94, 0.45)" : "rgba(34, 211, 238, 0.55)";
+          trailingEl.style.color = muted ? "#fda4af" : "#67e8f9";
+        }
+      }
+    }
+
+    const volItemIdx = menu.items.findIndex((i) => i.id === "adjust_volume");
+    if (volItemIdx !== -1) {
+      const volItem = menu.items[volItemIdx];
+      volItem.icon = muted || volPct === 0 ? "🔇" : volPct <= 50 ? "🔉" : "🔊";
+
+      const volBtn = menu.containerEl.querySelector('.cqm-item[data-action="adjust_volume"]') as HTMLElement | null;
+      if (volBtn) {
+        const iconEl = volBtn.children[0] as HTMLElement | undefined;
+        if (iconEl) iconEl.textContent = volItem.icon;
+        const slider = volBtn.querySelector(".cqm-vol-slider") as HTMLInputElement | null;
+        if (slider && document.activeElement !== slider) {
+          slider.value = String(volPct);
+        }
+        const pctEl = volBtn.querySelector(".cqm-vol-pct");
+        if (pctEl) {
+          pctEl.textContent = muted ? "MUTE" : `${volPct}%`;
+          pctEl.classList.toggle("is-muted", muted);
+        }
+      }
+    }
 
     this.updateItemStyles(menu);
   }
@@ -986,6 +1151,12 @@ export class ControllerQuickMenu {
           this.renderMenuContent(menu);
         }
       }
+    } else if (item.id === "toggle_mute") {
+      musicMixer.toggleMute();
+      this.syncAudioDom(menu);
+    } else if (item.id === "adjust_volume") {
+      musicMixer.cycleVolumePreset();
+      this.syncAudioDom(menu);
     } else if (item.id === "more_menus") {
       this.close(menu.key);
       opts.onOpenMoreMenus?.();
@@ -1034,6 +1205,18 @@ export class ControllerQuickMenu {
           e.preventDefault();
           e.stopPropagation();
           this.moveSelection(kbMenu, 1);
+        } else if (e.code === "ArrowLeft" || e.code === "KeyA") {
+          if (kbMenu.items[kbMenu.selectedIndex]?.id === "adjust_volume") {
+            e.preventDefault();
+            e.stopPropagation();
+            musicMixer.stepMasterVolume(-0.05);
+          }
+        } else if (e.code === "ArrowRight" || e.code === "KeyD") {
+          if (kbMenu.items[kbMenu.selectedIndex]?.id === "adjust_volume") {
+            e.preventDefault();
+            e.stopPropagation();
+            musicMixer.stepMasterVolume(0.05);
+          }
         } else if (e.code === "Enter" || e.code === "NumpadEnter" || e.code === "Space") {
           e.preventDefault();
           e.stopPropagation();
@@ -1051,6 +1234,16 @@ export class ControllerQuickMenu {
         }
       };
       window.addEventListener("resize", this.resizeListener);
+    }
+
+    if (!this.mixerUnsubscribe) {
+      this.mixerUnsubscribe = musicMixer.subscribe(() => {
+        for (const menu of this.activeMenus.values()) {
+          if (menu.view === "main") {
+            this.syncAudioDom(menu);
+          }
+        }
+      });
     }
 
     if (this.pollRafId === null) {
@@ -1082,6 +1275,8 @@ export class ControllerQuickMenu {
               menu.prevConfirmPressed = this.isButtonDown(gp, 0);
               menu.lastNavDir = 0;
               menu.nextNavRepeatAt = 0;
+              menu.lastHorizDir = 0;
+              menu.nextHorizRepeatAt = 0;
               continue;
             }
 
@@ -1147,6 +1342,21 @@ export class ControllerQuickMenu {
               menu.nextNavRepeatAt = 0;
             }
             menu.lastNavDir = navDir;
+
+            // 5. Horizontal D-Pad / Left Stick adjusts volume when Volume row is selected
+            const horizDir = this.readHorizontalNavDir(gp, menu.lastHorizDir);
+            if (horizDir !== 0 && menu.items[menu.selectedIndex]?.id === "adjust_volume") {
+              if (horizDir !== menu.lastHorizDir) {
+                musicMixer.stepMasterVolume(horizDir * 0.05);
+                menu.nextHorizRepeatAt = now + 320;
+              } else if (now >= menu.nextHorizRepeatAt) {
+                musicMixer.stepMasterVolume(horizDir * 0.05);
+                menu.nextHorizRepeatAt = now + 110;
+              }
+            } else {
+              menu.nextHorizRepeatAt = 0;
+            }
+            menu.lastHorizDir = horizDir;
           } else {
             if (charSelect.isOpen("keyboard")) {
               this.close(menu.key);
@@ -1174,6 +1384,10 @@ export class ControllerQuickMenu {
     if (this.resizeListener) {
       window.removeEventListener("resize", this.resizeListener);
       this.resizeListener = null;
+    }
+    if (this.mixerUnsubscribe) {
+      this.mixerUnsubscribe();
+      this.mixerUnsubscribe = null;
     }
     if (this.pollRafId !== null) {
       window.cancelAnimationFrame(this.pollRafId);
