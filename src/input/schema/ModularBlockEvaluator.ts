@@ -9378,6 +9378,16 @@ export class ModularBlockEvaluator {
           char.facingAngle = Math.atan2(tkVec.y, tkVec.x);
         }
       }
+      const touchTelepunchBlk = blocks.find((blk) => blk && blk.enabled && blk.type === "telepunch") as TelepunchControlBlock | undefined;
+      if (touchTelepunchBlk?.touchAimVectorCode) {
+        const tv = getTouchVector(touchTelepunchBlk.touchAimVectorCode);
+        const tm = Math.hypot(tv.x, tv.y);
+        if (tm > 0.01) {
+          telepunchAimDirX = tv.x / tm;
+          telepunchAimDirY = tv.y / tm;
+          char.facingAngle = Math.atan2(telepunchAimDirY, telepunchAimDirX);
+        }
+      }
       // Ensure touch melee/telepunch respect optional touchAimVectorCode
       const touchMeleeBlk = blocks.find((blk) => blk && blk.enabled && blk.type === "melee") as MeleeControlBlock | undefined;
       if (touchMeleeBlk?.touchAimVectorCode) {

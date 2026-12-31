@@ -938,15 +938,21 @@ export class TouchControlsOverlay {
             isTouching &&
             (char as any)?._touchRollForwardModeActive
           );
+          const isHoldLiftOn = Boolean(
+            (isTouching && st?.holdBeforeDragActive && widget.positionLockTrigger === "always") ||
+              (!isTouching && st?.positionLockEnabled && st?.lockedHoldBeforeDrag)
+          );
           const idleAccentColor = isTouchSprintOn
             ? "#f59e0b"
             : isSpringSwitchOn
               ? "#22c55e"
-              : isRollForwardMode
-                ? "#22d3ee"
-                : isAltJoystickMode
-                  ? "#bef264"
-                  : color;
+              : isHoldLiftOn
+                ? "#38bdf8"
+                : isRollForwardMode
+                  ? "#22d3ee"
+                  : isAltJoystickMode
+                    ? "#bef264"
+                    : color;
 
           nodes.handle.style.display = "flex";
           nodes.handle.style.left = `${thumbPxX}px`;
@@ -1007,10 +1013,11 @@ export class TouchControlsOverlay {
                 ? "0.84"
                 : "0.72";
           const isAlwaysLockWidget = widget.positionLockTrigger === "always";
+          const isGroupedAlwaysLock = isAlwaysLockWidget && Boolean((widget.positionLockGroup || "").trim());
           if (nodes.lockPieRing) {
             const clampedProgress = Math.max(0, Math.min(1, lockProgress));
             const effectiveProgress = isTouching ? clampedProgress : (isLockEnabled ? 1 : clampedProgress);
-            const showPie = !isAlwaysLockWidget && effectiveProgress > 0.01 && !st?.inCancelZone;
+            const showPie = (!isAlwaysLockWidget || (isGroupedAlwaysLock && isLockEnabled)) && effectiveProgress > 0.01 && !st?.inCancelZone;
             nodes.lockPieRing.style.display = showPie ? "block" : "none";
             if (showPie) {
               const deg = Math.round(effectiveProgress * 360);
@@ -1024,10 +1031,11 @@ export class TouchControlsOverlay {
           if (nodes.lockBadge) {
             const showDropBadge = isSpringSwitchOn;
             const showHoverLockBadge = isHoveredByLockDrag;
-            const showManualLock = !isAlwaysLockWidget && isLockEnabled;
-            const showAltBadge = !showDropBadge && !showHoverLockBadge && isAltJoystickMode && !showManualLock;
-            nodes.lockBadge.style.display = (showManualLock || showAltBadge || showDropBadge || showHoverLockBadge) ? "flex" : "none";
-            if (showManualLock || showAltBadge || showDropBadge || showHoverLockBadge) {
+            const showManualLock = (!isAlwaysLockWidget || isGroupedAlwaysLock) && isLockEnabled;
+            const showLiftBadge = !showDropBadge && !showHoverLockBadge && !showManualLock && isHoldLiftOn;
+            const showAltBadge = !showDropBadge && !showHoverLockBadge && !showLiftBadge && isAltJoystickMode && !showManualLock;
+            nodes.lockBadge.style.display = (showManualLock || showAltBadge || showDropBadge || showHoverLockBadge || showLiftBadge) ? "flex" : "none";
+            if (showManualLock || showAltBadge || showDropBadge || showHoverLockBadge || showLiftBadge) {
               const badgeSize = Math.max(16, Math.round(handleDiameter * 0.34));
               nodes.lockBadge.style.width = `${badgeSize}px`;
               nodes.lockBadge.style.height = `${badgeSize}px`;
@@ -1036,14 +1044,16 @@ export class TouchControlsOverlay {
                 ? "#ffffff"
                 : showDropBadge
                   ? "#22c55e"
-                  : showAltBadge
-                    ? "#bef264"
-                    : isLockActive
-                      ? idleAccentColor
-                      : "rgba(255, 255, 255, 0.7)";
+                  : showLiftBadge
+                    ? "#38bdf8"
+                    : showAltBadge
+                      ? "#bef264"
+                      : isLockActive
+                        ? idleAccentColor
+                        : "rgba(255, 255, 255, 0.7)";
               const springArrow =
                 springDir === "up" ? "⬆️" : springDir === "left" ? "⬅️" : springDir === "right" ? "➡️" : "⬇️";
-              nodes.lockBadge.textContent = showHoverLockBadge ? "🔒" : showDropBadge ? springArrow : showAltBadge ? "🎯" : "🔒";
+              nodes.lockBadge.textContent = showHoverLockBadge ? "🔒" : showDropBadge ? springArrow : showLiftBadge ? "⬆️" : showAltBadge ? "🎯" : "🔒";
             }
           }
         }

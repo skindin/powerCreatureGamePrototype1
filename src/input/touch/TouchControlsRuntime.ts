@@ -34,6 +34,8 @@ export interface LiveTouchWidgetState {
   isDragging: boolean;
   isCenterHold: boolean;
   emittedCenterHoldFrame: boolean;
+  holdBeforeDragActive: boolean;
+  lockedHoldBeforeDrag: boolean;
   isDoubleTapHold: boolean;
   inCancelZone: boolean;
   isHold: boolean;
@@ -230,6 +232,8 @@ export class TouchControlsRuntime {
         isDragging: false,
         isCenterHold: false,
         emittedCenterHoldFrame: false,
+        holdBeforeDragActive: false,
+        lockedHoldBeforeDrag: false,
         isDoubleTapHold: false,
         inCancelZone: false,
         isHold: false,
@@ -341,9 +345,17 @@ export class TouchControlsRuntime {
     );
   }
 
+  private isAlwaysWithGroup(widget?: TouchWidgetConfig | null): boolean {
+    return Boolean(
+      widget &&
+        widget.positionLockTrigger === "always" &&
+        (widget.positionLockGroup || "").trim().length > 0
+    );
+  }
+
   private hasConfiguredPositionLock(widget?: TouchWidgetConfig | null): boolean {
     if (!widget || normalizeTouchWidgetType(widget.type) !== "joystick") return false;
-    if (widget.positionLockTrigger === "always") return false;
+    if (widget.positionLockTrigger === "always") return this.isAlwaysWithGroup(widget);
     if (widget.positionLockTrigger) return widget.positionLockTrigger !== "none";
     if (widget.tapTogglesPositionLock) return true;
     return widget.id === "throw_stick";
@@ -421,6 +433,10 @@ export class TouchControlsRuntime {
     }
     targetSt.positionLockEnabled = true;
     targetSt.lockHoldProgress = 1;
+    if (targetWidget.positionLockTrigger === "always") {
+      targetSt.holdBeforeDragActive = true;
+      targetSt.lockedHoldBeforeDrag = true;
+    }
     try {
       if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
         navigator.vibrate(14);
@@ -457,6 +473,12 @@ export class TouchControlsRuntime {
       if (otherSt) {
         otherSt.positionLockEnabled = false;
         otherSt.lockHoldProgress = 0;
+        otherSt.holdBeforeDragActive = false;
+        otherSt.lockedHoldBeforeDrag = false;
+      }
+      if (otherWidget.positionLockTrigger === "always") {
+        // Preserve sticky X/Y offset for always-locked sticks (e.g. tk_move_stick drops in place instead of snapping to center)
+        continue;
       }
       if (wasLockedActive) {
         this.pendingPulseCodes.add(`Touch:${otherId}:dragCancel`);
@@ -476,9 +498,14 @@ export class TouchControlsRuntime {
       if (otherId === widgetId) continue;
       if (normalizeTouchWidgetType(otherWidget.type) !== "joystick") continue;
       const otherLt = this.getPositionLockTrigger(otherWidget);
-      if (otherLt === "none" || otherLt === "always") continue;
+      if (otherLt === "none" || (otherLt === "always" && !this.isAlwaysWithGroup(otherWidget))) continue;
       const otherSt = this.states.get(otherId);
-      if (!otherSt || (!otherSt.positionLockEnabled && !otherSt.lockedActive)) continue;
+      if (!otherSt) continue;
+      const isEffectivelyLocked =
+        otherLt === "always"
+          ? otherSt.positionLockEnabled
+          : (otherSt.positionLockEnabled || otherSt.lockedActive);
+      if (!isEffectivelyLocked) continue;
       if (this.armedLockGroups.has("*")) return true;
       if (norm && this.getEffectiveLockGroup(otherWidget) === norm) return true;
     }
@@ -492,7 +519,7 @@ export class TouchControlsRuntime {
     if (!widget || !st) return false;
     if (normalizeTouchWidgetType(widget.type) !== "joystick") return false;
     const lt = this.getPositionLockTrigger(widget);
-    if (lt === "none" || lt === "always") return false;
+    if (lt === "none" || (lt === "always" && !this.isAlwaysWithGroup(widget))) return false;
     if (st.positionLockEnabled) return false;
 
     const lockGroup = this.getEffectiveLockGroup(widget);
@@ -507,13 +534,16 @@ export class TouchControlsRuntime {
         if (otherId === widget.id) continue;
         if (normalizeTouchWidgetType(otherWidget.type) !== "joystick") continue;
         const otherLt = this.getPositionLockTrigger(otherWidget);
-        if (otherLt === "none" || otherLt === "always") continue;
+        if (otherLt === "none" || (otherLt === "always" && !this.isAlwaysWithGroup(otherWidget))) continue;
         const otherSt = this.states.get(otherId);
         const wasLockedActive = Boolean(otherSt?.lockedActive);
         if (otherSt) {
           otherSt.positionLockEnabled = false;
           otherSt.lockHoldProgress = 0;
+          otherSt.holdBeforeDragActive = false;
+          otherSt.lockedHoldBeforeDrag = false;
         }
+        if (otherLt === "always") continue;
         if (wasLockedActive) {
           this.pendingPulseCodes.add(`Touch:${otherId}:dragCancel`);
         }
@@ -523,6 +553,9 @@ export class TouchControlsRuntime {
 
     st.positionLockEnabled = true;
     st.lockHoldProgress = 1;
+    if (lt === "always") {
+      st.lockedHoldBeforeDrag = st.holdBeforeDragActive || st.lockedHoldBeforeDrag;
+    }
     return true;
   }
 
@@ -535,7 +568,7 @@ export class TouchControlsRuntime {
     for (const [id, w] of this.lastWidgetsById.entries()) {
       if (normalizeTouchWidgetType(w.type) !== "joystick") continue;
       const lt = this.getPositionLockTrigger(w);
-      if (lt === "none" || lt === "always") continue;
+      if (lt === "none" || (lt === "always" && !this.isAlwaysWithGroup(w))) continue;
       const matchesGroup =
         normGroup === "*" || (Boolean(normGroup) && this.getEffectiveLockGroup(w) === normGroup);
       const matchesFallback = Boolean(fallbackId) && id === fallbackId;
@@ -557,7 +590,7 @@ export class TouchControlsRuntime {
     for (const [id, w] of this.lastWidgetsById.entries()) {
       if (normalizeTouchWidgetType(w.type) !== "joystick") continue;
       const lt = this.getPositionLockTrigger(w);
-      if (lt === "none" || lt === "always") continue;
+      if (lt === "none" || (lt === "always" && !this.isAlwaysWithGroup(w))) continue;
       const matchesGroup =
         normGroup === "*" || (Boolean(normGroup) && this.getEffectiveLockGroup(w) === normGroup);
       const matchesDefault = Boolean(defaultId) && id === defaultId;
@@ -583,6 +616,10 @@ export class TouchControlsRuntime {
       st.positionLockEnabled = !st.positionLockEnabled;
       st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
       if (st.positionLockEnabled) {
+        if (w.positionLockTrigger === "always") {
+          st.holdBeforeDragActive = true;
+          st.lockedHoldBeforeDrag = true;
+        }
         if (normGroup) {
           this.armedLockGroups.add(normGroup);
           this.unlockOtherWidgetsInGroup(w.id, normGroup);
@@ -591,18 +628,26 @@ export class TouchControlsRuntime {
         if (normGroup) {
           this.armedLockGroups.delete(normGroup);
         }
-        st.lockedActive = false;
-        st.lockedOffsetNormX = 0;
-        st.lockedOffsetNormY = 0;
-        st.lockedHasDraggedOut = false;
-        st.lockedIsCenterHold = false;
-        st.lockedPreFollowMag = 0;
+        st.holdBeforeDragActive = false;
+        st.lockedHoldBeforeDrag = false;
+        if (w.positionLockTrigger !== "always") {
+          st.lockedActive = false;
+          st.lockedOffsetNormX = 0;
+          st.lockedOffsetNormY = 0;
+          st.lockedHasDraggedOut = false;
+          st.lockedIsCenterHold = false;
+          st.lockedPreFollowMag = 0;
+        }
       }
       return;
     }
 
     // Priority 2: Any candidate currently locked OR group is currently armed -> disarm & unlock
-    const locked = candidates.find((c) => c.state.positionLockEnabled || c.state.lockedActive);
+    const locked = candidates.find((c) =>
+      c.widget.positionLockTrigger === "always"
+        ? c.state.positionLockEnabled
+        : (c.state.positionLockEnabled || c.state.lockedActive)
+    );
     const groupArmed = Boolean(normGroup && this.armedLockGroups.has(normGroup));
     if (locked || groupArmed) {
       if (normGroup) {
@@ -610,6 +655,13 @@ export class TouchControlsRuntime {
       }
       if (locked) {
         const { widget: w, state: st } = locked;
+        if (w.positionLockTrigger === "always") {
+          st.positionLockEnabled = false;
+          st.lockHoldProgress = 0;
+          st.holdBeforeDragActive = false;
+          st.lockedHoldBeforeDrag = false;
+          return;
+        }
         if (
           st.lockedActive &&
           !st.inCancelZone &&
@@ -667,6 +719,8 @@ export class TouchControlsRuntime {
       st.isDragging = false;
       st.isCenterHold = false;
       st.emittedCenterHoldFrame = false;
+      st.holdBeforeDragActive = false;
+      st.lockedHoldBeforeDrag = false;
       st.isDoubleTapHold = false;
       st.inCancelZone = false;
       st.isHold = false;
@@ -697,6 +751,8 @@ export class TouchControlsRuntime {
       st.isDragging = false;
       st.isCenterHold = false;
       st.emittedCenterHoldFrame = false;
+      st.holdBeforeDragActive = false;
+      st.lockedHoldBeforeDrag = false;
       st.isDoubleTapHold = false;
       st.inCancelZone = false;
       st.isHold = false;
@@ -801,12 +857,17 @@ export class TouchControlsRuntime {
     const startLockTrigger = this.getPositionLockTrigger(widget);
     st.lockToggledThisTouch = false;
     st.transferredLockOnTouchStart = false;
+    if (startLockTrigger === "always") {
+      st.holdBeforeDragActive = Boolean(st.positionLockEnabled && st.lockedHoldBeforeDrag);
+    } else {
+      st.holdBeforeDragActive = false;
+    }
     if (
       kind === "joystick" &&
       !isAltButtonModeOnStart &&
       !st.positionLockEnabled &&
       startLockTrigger !== "none" &&
-      startLockTrigger !== "always"
+      (startLockTrigger !== "always" || this.isAlwaysWithGroup(widget))
     ) {
       st.transferredLockOnTouchStart = this.tryTransferArmedGroupLock(widget, st);
     }
@@ -998,8 +1059,18 @@ export class TouchControlsRuntime {
             const offY = (st.thumbPxY - st.basePxY) / radiusPx;
             const offLen = Math.hypot(offX, offY);
             const clampedScale = offLen > 1 ? 1 / offLen : 1;
+            if (st.positionLockEnabled) {
+              st.lockedHoldBeforeDrag = st.holdBeforeDragActive || st.lockedHoldBeforeDrag;
+              const lockGroup = this.getEffectiveLockGroup(widget);
+              if (lockGroup && st.lockedHoldBeforeDrag) {
+                this.unlockOtherWidgetsInGroup(st.id, lockGroup);
+              }
+            } else {
+              st.holdBeforeDragActive = false;
+              st.lockedHoldBeforeDrag = false;
+            }
             st.lockedActive = true;
-            st.lockHoldProgress = 0;
+            st.lockHoldProgress = st.positionLockEnabled ? 1 : 0;
             st.lockedOffsetNormX = offX * clampedScale;
             st.lockedOffsetNormY = offY * clampedScale;
             st.lockedHasDraggedOut = st.hasDraggedOut;
@@ -1438,6 +1509,7 @@ export class TouchControlsRuntime {
     st.isDragging = false;
     st.isCenterHold = false;
     st.emittedCenterHoldFrame = false;
+    st.holdBeforeDragActive = false;
     st.isDoubleTapHold = false;
     st.inCancelZone = false;
     st.isHold = false;
@@ -2082,13 +2154,25 @@ export class TouchControlsRuntime {
           const heldMs = Math.max(0, now - st.touchStartMs);
           const holdMinMs = w.holdMinMs ?? 220;
           const cz = Math.max(0, Math.min(0.92, w.centerDeadzone ?? 0.28));
+          const rPx = Math.max(24, (w.scale ?? 0.14) * Math.max(1, st.lastContainerH));
+          const holdStillPx = Math.max(10, rPx * 0.14);
+          if (!st.holdBeforeDragActive && st.maxPointerTravelPx <= holdStillPx && heldMs >= holdMinMs) {
+            st.holdBeforeDragActive = true;
+            try {
+              if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+                navigator.vibrate(12);
+              }
+            } catch {}
+          }
           if (!st.hasDraggedOut && st.rawMag <= cz && heldMs >= holdMinMs) {
             st.isCenterHold = true;
           }
           if (
             !st.positionLockEnabled &&
             !st.lockToggledThisTouch &&
-            (st.hasDraggedOut || (st.isCenterHold && !st.wasLockOnAtTouchStart))
+            (this.isAlwaysWithGroup(w)
+              ? st.holdBeforeDragActive
+              : (st.hasDraggedOut || (st.isCenterHold && !st.wasLockOnAtTouchStart)))
           ) {
             this.tryTransferArmedGroupLock(w, st);
           }
@@ -2156,6 +2240,13 @@ export class TouchControlsRuntime {
 
         this.activeCodes.add(`Touch:${w.id}:touch`);
         this.analogValues.set(`Touch:${w.id}:touch`, 1.0);
+        if (
+          (st.touching && st.holdBeforeDragActive) ||
+          (!st.touching && st.positionLockEnabled && st.lockedHoldBeforeDrag)
+        ) {
+          this.activeCodes.add(`Touch:${w.id}:holdBeforeDrag`);
+          this.analogValues.set(`Touch:${w.id}:holdBeforeDrag`, 1.0);
+        }
         if (st.touching && st.isDoubleTapHold) {
           this.activeCodes.add(`Touch:${w.id}:doubleTapHold`);
           this.analogValues.set(`Touch:${w.id}:doubleTapHold`, 1.0);
@@ -2211,6 +2302,13 @@ export class TouchControlsRuntime {
       } else if (kind === "trackpad") {
         this.activeCodes.add(`Touch:${w.id}:touch`);
         this.analogValues.set(`Touch:${w.id}:touch`, 1.0);
+        if (
+          (st.touching && st.holdBeforeDragActive) ||
+          (!st.touching && st.positionLockEnabled && st.lockedHoldBeforeDrag)
+        ) {
+          this.activeCodes.add(`Touch:${w.id}:holdBeforeDrag`);
+          this.analogValues.set(`Touch:${w.id}:holdBeforeDrag`, 1.0);
+        }
         if (st.touching && st.isDoubleTapHold) {
           this.activeCodes.add(`Touch:${w.id}:doubleTapHold`);
           this.analogValues.set(`Touch:${w.id}:doubleTapHold`, 1.0);

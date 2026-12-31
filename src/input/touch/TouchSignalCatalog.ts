@@ -14,6 +14,7 @@ export type TouchSignalKind =
   | "doubleTap"
   | "doubleTapHold"
   | "hold"
+  | "holdBeforeDrag"
   | "centerHold"
   | "centerHoldRelease"
   | "drag"
@@ -142,6 +143,7 @@ export function getCompatibleTriggerOptions(widgets: TouchWidgetConfig[]): Touch
         { code: `Touch:${w.id}:tap`, label: `${name} — Tap Handle (No Drag)` },
         { code: `Touch:${w.id}:doubleTap`, label: `${name} — Double Tap` },
         { code: `Touch:${w.id}:hold`, label: `${name} — Hold (Button Mode)` },
+        { code: `Touch:${w.id}:holdBeforeDrag`, label: `${name} — Hold Before Drag (Lift / Persist)` },
         { code: `Touch:${w.id}:switchOn`, label: `${name} — Spring Switch Pulled` },
         { code: `Touch:${w.id}:doubleTapHold`, label: `${name} — Double-Tap & Hold` },
         { code: `Touch:${w.id}:centerHold`, label: `${name} — Center Hold (No Drag)` },
@@ -269,6 +271,7 @@ export function formatTouchSignalLabel(
     doubleTap: "Double Tap",
     doubleTapHold: "Double-Tap & Hold",
     hold: "Hold",
+    holdBeforeDrag: "Hold Before Drag",
     centerHold: "Center Hold",
     centerHoldRelease: "Center Hold Release",
     drag: "Drag",
@@ -1036,6 +1039,7 @@ export function createDefaultTelepathTouchConfig(): TouchConfig {
     holdMinMs: 220,
     enableDragCancel: false,
     positionLockTrigger: "always",
+    positionLockGroup: "aim",
     showCharacterRing: true,
     rings: [
       {
@@ -1045,6 +1049,47 @@ export function createDefaultTelepathTouchConfig(): TouchConfig {
         outerRadius: 1.0,
         color: "#a855f7",
         icon: "🔮",
+        includeBeyondOuter: true,
+      },
+    ],
+  };
+  const telepunchStick: TouchWidgetConfig = {
+    id: "melee_btn",
+    name: "Telepunch",
+    type: "joystick",
+    x: 0.8,
+    y: 0.32,
+    scale: 0.175,
+    color: "#a855f7",
+    icon: "🥊",
+    visibilityCondition: "hasMelee",
+    appearance: "handleOnlyUntilActive",
+    handleScale: 0.42,
+    recenterOnTouch: true,
+    followDrag: true,
+    followDragThreshold: 1.0,
+    snapBackOnRelease: true,
+    centerDeadzone: 0.28,
+    tapMaxMs: 220,
+    holdMinMs: 220,
+    enableDragCancel: true,
+    showCharacterRing: true,
+    rings: [
+      {
+        id: "ring_tp_cancel",
+        name: "Center / Cancel",
+        innerRadius: 0.0,
+        outerRadius: 0.28,
+        color: "#ef4444",
+        includeBeyondOuter: false,
+      },
+      {
+        id: "ring_tp_aim",
+        name: "Aim Direction",
+        innerRadius: 0.28,
+        outerRadius: 1.0,
+        color: "#a855f7",
+        icon: "🥊",
         includeBeyondOuter: true,
       },
     ],
@@ -1080,13 +1125,7 @@ export function createDefaultTelepathTouchConfig(): TouchConfig {
     if (w.id === "laser_stick") return tkMoveStick;
     if (w.id === "jump_btn") return flightBtn;
     if (w.id === "sprint_btn") return dashBtn;
-    if (w.id === "melee_btn") {
-      return {
-        ...w,
-        name: "Telepunch",
-        visibilityCondition: "hasMelee" as const,
-      };
-    }
+    if (w.id === "melee_btn") return telepunchStick;
     return w;
   });
 
@@ -1126,9 +1165,10 @@ export function createDefaultTelepathTouchConfig(): TouchConfig {
       name: "Telepunch",
       enabled: true,
       trigger: {
-        code: "Touch:melee_btn:press",
+        code: "Touch:melee_btn:tapOrDragRelease",
         requireCleanPress: true,
       },
+      touchAimVectorCode: "Touch:melee_btn:ringVec:ring_tp_aim",
       punchInMovementDirection: true,
     },
     {
@@ -1136,6 +1176,10 @@ export function createDefaultTelepathTouchConfig(): TouchConfig {
       id: "block-touch-telekinesis",
       name: "Telekinesis Object Move",
       enabled: true,
+      elevationControlTrigger: {
+        code: "Touch:tk_move_stick:holdBeforeDrag",
+        requireCleanPress: false,
+      },
       touchAimVectorCode: "Touch:tk_move_stick:rawVector",
       elevationMode: "fixedSurfaceOffset",
       floatHeight: 1.5,

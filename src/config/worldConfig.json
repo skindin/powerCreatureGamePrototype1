@@ -34678,7 +34678,8 @@
                     "icon": "🔮",
                     "includeBeyondOuter": true
                   }
-                ]
+                ],
+                "positionLockGroup": "aim"
               },
               {
                 "id": "gun_stick",
@@ -34850,15 +34851,43 @@
               {
                 "id": "melee_btn",
                 "name": "Telepunch",
-                "type": "button",
+                "type": "joystick",
                 "x": 0.8821428571428572,
                 "y": 0.5852173913043478,
-                "scale": 0.08,
+                "scale": 0.175,
                 "color": "#a855f7",
                 "icon": "🥊",
                 "visibilityCondition": "hasMelee",
+                "appearance": "handleOnlyUntilActive",
+                "handleScale": 0.42,
+                "recenterOnTouch": true,
+                "followDrag": true,
+                "followDragThreshold": 1,
+                "snapBackOnRelease": true,
+                "centerDeadzone": 0.28,
                 "tapMaxMs": 220,
-                "holdMinMs": 220
+                "holdMinMs": 220,
+                "enableDragCancel": true,
+                "showCharacterRing": true,
+                "rings": [
+                  {
+                    "id": "ring_tp_cancel",
+                    "name": "Center / Cancel",
+                    "innerRadius": 0,
+                    "outerRadius": 0.28,
+                    "color": "#ef4444",
+                    "includeBeyondOuter": false
+                  },
+                  {
+                    "id": "ring_tp_aim",
+                    "name": "Aim Direction",
+                    "innerRadius": 0.28,
+                    "outerRadius": 1,
+                    "color": "#a855f7",
+                    "icon": "🥊",
+                    "includeBeyondOuter": true
+                  }
+                ]
               },
               {
                 "id": "lock_toggle_btn",
@@ -34913,10 +34942,11 @@
                 "name": "Telepunch",
                 "enabled": true,
                 "trigger": {
-                  "code": "Touch:melee_btn:press",
+                  "code": "Touch:melee_btn:tapOrDragRelease",
                   "requireCleanPress": true
                 },
-                "punchInMovementDirection": true
+                "punchInMovementDirection": true,
+                "touchAimVectorCode": "Touch:melee_btn:ringVec:ring_tp_aim"
               },
               {
                 "type": "telekinesis",
@@ -34928,7 +34958,11 @@
                 "floatHeight": 1.5,
                 "floatActivationMode": "hold",
                 "faceHeldObject": true,
-                "frozenObjectAnchor": "player"
+                "frozenObjectAnchor": "player",
+                "elevationControlTrigger": {
+                  "code": "Touch:tk_move_stick:holdBeforeDrag",
+                  "requireCleanPress": false
+                }
               },
               {
                 "type": "throw",
@@ -37520,7 +37554,8 @@
                   "icon": "🔮",
                   "includeBeyondOuter": true
                 }
-              ]
+              ],
+              "positionLockGroup": "aim"
             },
             {
               "id": "gun_stick",
@@ -37692,15 +37727,43 @@
             {
               "id": "melee_btn",
               "name": "Telepunch",
-              "type": "button",
+              "type": "joystick",
               "x": 0.8821428571428572,
               "y": 0.5852173913043478,
-              "scale": 0.08,
+              "scale": 0.175,
               "color": "#a855f7",
               "icon": "🥊",
               "visibilityCondition": "hasMelee",
+              "appearance": "handleOnlyUntilActive",
+              "handleScale": 0.42,
+              "recenterOnTouch": true,
+              "followDrag": true,
+              "followDragThreshold": 1,
+              "snapBackOnRelease": true,
+              "centerDeadzone": 0.28,
               "tapMaxMs": 220,
-              "holdMinMs": 220
+              "holdMinMs": 220,
+              "enableDragCancel": true,
+              "showCharacterRing": true,
+              "rings": [
+                {
+                  "id": "ring_tp_cancel",
+                  "name": "Center / Cancel",
+                  "innerRadius": 0,
+                  "outerRadius": 0.28,
+                  "color": "#ef4444",
+                  "includeBeyondOuter": false
+                },
+                {
+                  "id": "ring_tp_aim",
+                  "name": "Aim Direction",
+                  "innerRadius": 0.28,
+                  "outerRadius": 1,
+                  "color": "#a855f7",
+                  "icon": "🥊",
+                  "includeBeyondOuter": true
+                }
+              ]
             },
             {
               "id": "lock_toggle_btn",
@@ -37755,10 +37818,11 @@
               "name": "Telepunch",
               "enabled": true,
               "trigger": {
-                "code": "Touch:melee_btn:press",
+                "code": "Touch:melee_btn:tapOrDragRelease",
                 "requireCleanPress": true
               },
-              "punchInMovementDirection": true
+              "punchInMovementDirection": true,
+              "touchAimVectorCode": "Touch:melee_btn:ringVec:ring_tp_aim"
             },
             {
               "type": "telekinesis",
@@ -37770,7 +37834,11 @@
               "floatHeight": 1.5,
               "floatActivationMode": "hold",
               "faceHeldObject": true,
-              "frozenObjectAnchor": "player"
+              "frozenObjectAnchor": "player",
+              "elevationControlTrigger": {
+                "code": "Touch:tk_move_stick:holdBeforeDrag",
+                "requireCleanPress": false
+              }
             },
             {
               "type": "throw",
