@@ -16,6 +16,7 @@ import type { LeaderboardEntry } from "./network/RelayClient.js";
 import { OnlineUsernamePrompt } from "./ui/OnlineUsernamePrompt.js";
 import { DeployNotifier } from "./ui/DeployNotifier.js";
 import { PwaInstallPrompt } from "./ui/PwaInstallPrompt.js";
+import { OfflineModeController } from "./ui/OfflineModeController.js";
 import { EnergyHud } from "./ui/EnergyHud.js";
 import { TouchControlsOverlay } from "./ui/touch/TouchControlsOverlay.js";
 import QRCode from "qrcode";
@@ -73,6 +74,10 @@ async function bootstrap(): Promise<void> {
   // Instantiate immediately so early beforeinstallprompt events are never missed
   new PwaInstallPrompt();
 
+  // Start connectivity probe in parallel with initialization (0ms added online latency)
+  const offlineModeController = new OfflineModeController();
+  const initialOnlinePromise = offlineModeController.checkInitialConnectivity();
+
   const canvas = document.getElementById("game-canvas") as HTMLCanvasElement;
   const devContainer = document.getElementById("dev-sidebar") as HTMLElement;
 
@@ -89,12 +94,21 @@ async function bootstrap(): Promise<void> {
 
   // Fetch freshest world configuration from disk via local dev API if available
   let worldConfig: any = initialWorldConfig;
-  try {
-    const resp = await fetch("/api/dev/world-config", { cache: "no-store" });
-    if (resp.ok) {
-      worldConfig = await resp.json();
+  if (navigator.onLine !== false) {
+    const cfgController = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const cfgTimer = cfgController ? window.setTimeout(() => cfgController.abort(), 1500) : null;
+    try {
+      const resp = await fetch("/api/dev/world-config", {
+        cache: "no-store",
+        signal: cfgController?.signal,
+      });
+      if (resp.ok) {
+        worldConfig = await resp.json();
+      }
+    } catch { } finally {
+      if (cfgTimer !== null) window.clearTimeout(cfgTimer);
     }
-  } catch { }
+  }
   loadGlobalGamepadStickLerpFromWorldConfig(worldConfig);
 
   // 1. Initialize Arena from cached local map (defaults to Quarry / worldConfig)
@@ -1519,6 +1533,14 @@ async function bootstrap(): Promise<void> {
   };
 
   const setGameMode = (mode: GameModeType) => {
+    if (mode !== "local" && offlineModeController.isMultiplayerLocked()) {
+      offlineModeController.notifyBlockedMultiplayerAttempt();
+      if (activeGameMode !== "local") {
+        mode = "local";
+      } else {
+        return;
+      }
+    }
     activeGameMode = mode;
     currentAppUrl = syncBrowserUrlGameMode(mode);
     if (gameLoop) {
@@ -3378,10 +3400,20 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  if (bootGameMode !== "local") {
+  offlineModeController.setCallbacks({
+    getActiveMode: () => activeGameMode,
+    forceLocalMode: () => setGameMode("local"),
+  });
+
+  const isInitiallyOnline = await initialOnlinePromise;
+  if (bootGameMode !== "local" && isInitiallyOnline) {
     setGameMode(bootGameMode);
   } else {
-    refreshLocalLeaderboard();
+    if (bootGameMode !== "local" && !isInitiallyOnline) {
+      setGameMode("local");
+    } else {
+      refreshLocalLeaderboard();
+    }
   }
   gameLoop.start();
 
