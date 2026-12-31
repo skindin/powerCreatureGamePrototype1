@@ -1,6 +1,6 @@
 {
-  "version": 336,
-  "lastSaved": "2026-12-31T02:50:08.071Z",
+  "version": 337,
+  "lastSaved": "2026-12-31T09:04:58.916Z",
   "arena": {
     "width": 30,
     "height": 30,
@@ -990,6 +990,70 @@
       "enabled": true,
       "speed": 22
     }
+  },
+  "musicMixer": {
+    "masterVolume": 0.75,
+    "masterMuted": false,
+    "playlistLoop": true,
+    "shuffle": true,
+    "autoPlay": true,
+    "tracks": [
+      {
+        "id": "trk_mybc06bs_esbesj",
+        "name": "brutaldesign-a-chiptune-tale-584383",
+        "fileName": "brutaldesign-a-chiptune-tale-584383.mp3",
+        "url": "/audio/mixer/trk_mybc06bs_esbesj_brutaldesign-a-chiptune-tale-584383.mp3",
+        "volume": 0.8,
+        "muted": false,
+        "solo": false,
+        "loop": true,
+        "autoPlay": false
+      },
+      {
+        "id": "trk_mybc06br_sad241",
+        "name": "echoes_of_lumen-pixel-art-game-soundtrack-chiptune-588667",
+        "fileName": "echoes_of_lumen-pixel-art-game-soundtrack-chiptune-588667.mp3",
+        "url": "/audio/mixer/trk_mybc06br_sad241_echoes_of_lumen-pixel-art-game-soundtrack-chiptune-588667.mp3",
+        "volume": 0.8,
+        "muted": false,
+        "solo": false,
+        "loop": true,
+        "autoPlay": false
+      },
+      {
+        "id": "trk_mybc06bo_u8haom",
+        "name": "tatamusic-chiptune-video-game-games-music-552833",
+        "fileName": "tatamusic-chiptune-video-game-games-music-552833.mp3",
+        "url": "/audio/mixer/trk_mybc06bo_u8haom_tatamusic-chiptune-video-game-games-music-552833.mp3",
+        "volume": 0.8,
+        "muted": false,
+        "solo": false,
+        "loop": true,
+        "autoPlay": false
+      },
+      {
+        "id": "trk_mybc06bt_h57tnn",
+        "name": "hitslab-chiptune-video-game-games-music-457939",
+        "fileName": "hitslab-chiptune-video-game-games-music-457939.mp3",
+        "url": "/audio/mixer/trk_mybc06bt_h57tnn_hitslab-chiptune-video-game-games-music-457939.mp3",
+        "volume": 0.8,
+        "muted": false,
+        "solo": false,
+        "loop": true,
+        "autoPlay": false
+      },
+      {
+        "id": "trk_mybc06bu_jv2m9x",
+        "name": "brutaldesign-i-love-chiptune-punk-506083",
+        "fileName": "brutaldesign-i-love-chiptune-punk-506083.mp3",
+        "url": "/audio/mixer/trk_mybc06bu_jv2m9x_brutaldesign-i-love-chiptune-punk-506083.mp3",
+        "volume": 0.8,
+        "muted": false,
+        "solo": false,
+        "loop": true,
+        "autoPlay": false
+      }
+    ]
   },
   "player": {
     "id": "obj-a0git3s",
