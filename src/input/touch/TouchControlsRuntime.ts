@@ -794,6 +794,69 @@ export class TouchControlsRuntime {
     }
   }
 
+  private isRightSideJoystick(widget?: TouchWidgetConfig | null): boolean {
+    if (!widget || normalizeTouchWidgetType(widget.type) !== "joystick") return false;
+    return (widget.x ?? 0.5) >= 0.5;
+  }
+
+  private preemptRightSideJoystick(
+    otherWidget: TouchWidgetConfig,
+    otherSt: LiveTouchWidgetState,
+    now: number
+  ): void {
+    const prevPointerId = otherSt.pointerId;
+    const otherLockTrigger = this.getPositionLockTrigger(otherWidget);
+    if (otherLockTrigger === "always") {
+      if (prevPointerId !== null && this.pointerToWidgetId.get(prevPointerId) === otherSt.id) {
+        this.pointerToWidgetId.delete(prevPointerId);
+      }
+      const radiusPx = Math.max(24, (otherWidget.scale ?? 0.14) * Math.max(1, otherSt.lastContainerH));
+      const offX = (otherSt.thumbPxX - otherSt.basePxX) / radiusPx;
+      const offY = (otherSt.thumbPxY - otherSt.basePxY) / radiusPx;
+      const offLen = Math.hypot(offX, offY);
+      const clampedScale = offLen > 1 ? 1 / offLen : 1;
+      otherSt.holdBeforeDragActive = otherSt.lockedHoldBeforeDrag;
+      otherSt.lockedActive = true;
+      otherSt.lockHoldProgress = otherSt.positionLockEnabled ? 1 : 0;
+      otherSt.lockedOffsetNormX = offX * clampedScale;
+      otherSt.lockedOffsetNormY = offY * clampedScale;
+      otherSt.lockedHasDraggedOut = otherSt.hasDraggedOut;
+      otherSt.lockedIsCenterHold = otherSt.isCenterHold;
+      otherSt.lockedPreFollowMag = otherSt.lastPreFollowMag;
+      otherSt.pointerId = null;
+      otherSt.touching = false;
+      otherSt.isDragging = false;
+      otherSt.pendingDeltaPxX = 0;
+      otherSt.pendingDeltaPxY = 0;
+      if (otherWidget.snapBackOnRelease !== false) {
+        otherSt.basePxX = otherSt.homeX * Math.max(1, otherSt.lastContainerW);
+        otherSt.basePxY = otherSt.homeY * Math.max(1, otherSt.lastContainerH);
+        otherSt.thumbPxX = otherSt.basePxX + otherSt.lockedOffsetNormX * radiusPx;
+        otherSt.thumbPxY = otherSt.basePxY + otherSt.lockedOffsetNormY * radiusPx;
+      }
+      return;
+    }
+
+    const wasActiveHoldOrDrag = otherSt.hasDraggedOut || otherSt.isCenterHold;
+    otherSt.positionLockEnabled = false;
+    otherSt.lockedActive = false;
+    otherSt.lockHoldProgress = 0;
+    otherSt.lockedOffsetNormX = 0;
+    otherSt.lockedOffsetNormY = 0;
+    otherSt.lockedHasDraggedOut = false;
+    otherSt.lockedIsCenterHold = false;
+    otherSt.lockedPreFollowMag = 0;
+    otherSt.lockedHoldBeforeDrag = false;
+    if (prevPointerId !== null) {
+      this.handleWidgetTouchEnd(prevPointerId, now, true);
+    }
+    otherSt.lastReleaseVector = { x: 0, y: 0 };
+    otherSt.lastReleaseRingVectors.clear();
+    if (wasActiveHoldOrDrag) {
+      this.pendingPulseCodes.add(`Touch:${otherSt.id}:dragCancel`);
+    }
+  }
+
   public handleWidgetTouchStart(
     widget: TouchWidgetConfig,
     pointerId: number,
@@ -813,6 +876,17 @@ export class TouchControlsRuntime {
     // If this pointer was somehow still mapped elsewhere, end it cleanly
     if (this.pointerToWidgetId.has(pointerId)) {
       this.handleWidgetTouchEnd(pointerId, now, true);
+    }
+
+    // Enforce single active joystick on the right side across all characters:
+    // touching a new right-side joystick silently cancels the previous one without firing on-release actions.
+    if (this.isRightSideJoystick(widget)) {
+      for (const [otherId, otherSt] of this.states.entries()) {
+        if (otherId === widget.id || !otherSt.touching) continue;
+        const otherWidget = this.lastWidgetsById.get(otherId);
+        if (!this.isRightSideJoystick(otherWidget)) continue;
+        this.preemptRightSideJoystick(otherWidget!, otherSt, now);
+      }
     }
 
     this.lastWidgetsById.set(widget.id, widget);
