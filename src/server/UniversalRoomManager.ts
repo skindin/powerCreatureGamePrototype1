@@ -1151,17 +1151,57 @@ export class UniversalRoomManager {
     const requestedPrefabId = prefabId || "prefab_player";
     const existing = client.characters.get(localPlayerId);
     if (existing) {
+      const sChar = this.simulation.characters.get(existing.serverCharId);
       if (name && !this.isReservedOrArchetypeName(name)) {
         existing.name = name.trim();
-        const sChar = this.simulation.characters.get(existing.serverCharId);
         if (sChar) {
           sChar.name = existing.name;
           sChar.hasCustomName = true;
         }
       }
-      if (prefabId && existing.prefabId !== requestedPrefabId) {
+      if (sChar && (sChar.isDying || (sChar as any).isAwaitingCharacterSelect || (sChar as any).isAwaitingRespawn)) {
         existing.prefabId = requestedPrefabId;
-        const sChar = this.simulation.characters.get(existing.serverCharId);
+        this.applyPrefabToServerCharacter(sChar, requestedPrefabId);
+        sChar.isDying = false;
+        (sChar as any).isAwaitingCharacterSelect = false;
+        (sChar as any).isAwaitingRespawn = false;
+        (sChar as any).awaitingSpawnConfirmation = true;
+        (sChar as any).isRespawnLocked = true;
+        sChar.velocity.x = 0;
+        sChar.velocity.y = 0;
+        if (sChar.hasVerticalVelocity) sChar.verticalVelocity = 0;
+        if (sChar.rollModule) {
+          sChar.rollModule.angularVelocity.x = 0;
+          sChar.rollModule.angularVelocity.y = 0;
+          sChar.rollModule.angularVelocity.z = 0;
+        }
+        sChar.resetDynamicValues();
+        const revivedSpawn = HealthModule.getRandomSpawnPosition({
+          existingEntities: Array.from(this.simulation.characters.values()).filter(
+            (c) => c !== sChar && !c.isDying && !(c as any).isAwaitingCharacterSelect
+          ),
+        });
+        sChar.position.x = revivedSpawn.x;
+        sChar.position.y = revivedSpawn.y;
+        sChar.position.z = revivedSpawn.z ?? 0;
+        sChar.supportingSurfaceHeight = revivedSpawn.z ?? 0;
+        const nextEpoch = ((sChar as any).spawnEpoch ?? existing.spawnEpoch ?? 1) + 1;
+        (sChar as any).spawnEpoch = nextEpoch;
+        (sChar as any).authoritativeSpawnPos = { x: sChar.position.x, y: sChar.position.y, z: sChar.position.z };
+        (sChar as any).authoritativeRespawnPos = { x: sChar.position.x, y: sChar.position.y, z: sChar.position.z };
+        existing.spawnPos = { x: sChar.position.x, y: sChar.position.y, z: sChar.position.z };
+        existing.spawnEpoch = nextEpoch;
+        for (const [evId, rec] of this.simulation.pendingDeathRespawnEvents.entries()) {
+          if (
+            rec.event.targetEntityId === existing.serverCharId ||
+            rec.event.targetEntityId === sChar.id ||
+            rec.event.targetEntityId === sChar.playerId
+          ) {
+            this.simulation.pendingDeathRespawnEvents.delete(evId);
+          }
+        }
+      } else if (prefabId && existing.prefabId !== requestedPrefabId) {
+        existing.prefabId = requestedPrefabId;
         if (sChar) {
           this.applyPrefabToServerCharacter(sChar, requestedPrefabId);
         }
@@ -1313,7 +1353,7 @@ export class UniversalRoomManager {
     try {
       rawSock?.setNoDelay?.(true);
       rawSock?.setKeepAlive?.(true, 15000);
-    } catch (_) {}
+    } catch (_) { }
 
     // If room was empty or needs reload, reload fresh map immediately
     if (this.needsMapReload || this.clients.size === 0) {
@@ -1398,15 +1438,15 @@ export class UniversalRoomManager {
           // without prefabId / hasPickedCharacter) must NOT spawn a character or enter the leaderboard until add_player.
           const validLocalPlayers = Array.isArray(data.localPlayers)
             ? data.localPlayers.filter(
-                (lp: any) =>
-                  Boolean(
-                    lp &&
-                    lp.localPlayerId &&
-                    lp.hasPickedCharacter === true &&
-                    typeof lp.prefabId === "string" &&
-                    lp.prefabId.length > 0
-                  )
-              )
+              (lp: any) =>
+                Boolean(
+                  lp &&
+                  lp.localPlayerId &&
+                  lp.hasPickedCharacter === true &&
+                  typeof lp.prefabId === "string" &&
+                  lp.prefabId.length > 0
+                )
+            )
             : [];
 
           if (validLocalPlayers.length > 0) {

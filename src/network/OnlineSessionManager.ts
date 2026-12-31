@@ -85,6 +85,58 @@ export class OnlineSessionManager {
   private autoReconnectAttempts: number = 0;
   private wasConnectedBeforePageHide: boolean = false;
   private snapshotDeltaDecoder = new SnapshotDeltaDecoder();
+  private hasReceivedRoomJoined: boolean = false;
+  private initialAddRetryTimers: Map<string, ReturnType<typeof setTimeout>> = new Map();
+
+  private clearInitialAddRetry(localPlayerId?: string): void {
+    if (localPlayerId !== undefined) {
+      const timer = this.initialAddRetryTimers.get(localPlayerId);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        this.initialAddRetryTimers.delete(localPlayerId);
+      }
+      return;
+    }
+    for (const timer of this.initialAddRetryTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.initialAddRetryTimers.clear();
+  }
+
+  private scheduleInitialAddPlayerRetry(localPlayerId: string, attempt: number = 1): void {
+    this.clearInitialAddRetry(localPlayerId);
+    const timer = setTimeout(() => {
+      this.initialAddRetryTimers.delete(localPlayerId);
+      const p = this.gameLoop?.playerManager?.players.get(localPlayerId);
+      if (!p) return;
+      if (this.gameLoop?.activeMode !== "online") {
+        (p.character as any).isAwaitingInitialServerAdd = false;
+        (p.character as any).isAwaitingCharacterSelect = false;
+        return;
+      }
+      if (!(p.character as any).isAwaitingInitialServerAdd || this.spawnAlignedPlayerIds.has(localPlayerId)) {
+        return;
+      }
+      if (this.client.status === "connected") {
+        this.client.addPlayer(
+          p.id,
+          this.resolveCustomPlayerName(p.id, p.character),
+          undefined,
+          p.character.prefabId || "prefab_player"
+        );
+        if (attempt < 3) {
+          this.scheduleInitialAddPlayerRetry(localPlayerId, attempt + 1);
+        } else {
+          console.warn(`⚠️ [OnlineSession] add_player retry limit reached for ${localPlayerId}; clearing awaiting select fallback`);
+          (p.character as any).isAwaitingCharacterSelect = false;
+          (p.character as any).isAwaitingInitialServerAdd = false;
+        }
+      } else {
+        (p.character as any).isAwaitingCharacterSelect = false;
+      }
+    }, 1000);
+    this.initialAddRetryTimers.set(localPlayerId, timer);
+  }
 
   private clearCoalescedSnapshot(): void {
     this.pendingCoalescedSnapshot = null;
@@ -275,6 +327,8 @@ export class OnlineSessionManager {
   public connect(): void {
     this.clearCoalescedSnapshot();
     this.clearAutoReconnect();
+    this.clearInitialAddRetry();
+    this.hasReceivedRoomJoined = false;
     this.snapshotDeltaDecoder.reset();
     this.resetUsernamePromptSessionState();
     this.spawnAlignedPlayerIds.clear();
@@ -331,7 +385,7 @@ export class OnlineSessionManager {
       }
       for (const p of this.gameLoop.playerManager.players.values()) {
         const ch = p.character as any;
-        if (ch.isDying || ch.isAwaitingCharacterSelect || ch.isAwaitingRespawn) continue;
+        if (ch.isDying || ch.isAwaitingRespawn || (ch.isAwaitingCharacterSelect && !ch.isAwaitingInitialServerAdd)) continue;
         this.client.localPlayers.set(p.id, {
           localPlayerId: p.id,
           serverCharId: p.id === "keyboard"
@@ -385,7 +439,7 @@ export class OnlineSessionManager {
       }
       for (const p of this.gameLoop.playerManager.players.values()) {
         const ch = p.character as any;
-        if (ch.isDying || ch.isAwaitingCharacterSelect || ch.isAwaitingRespawn) continue;
+        if (ch.isDying || ch.isAwaitingRespawn || (ch.isAwaitingCharacterSelect && !ch.isAwaitingInitialServerAdd)) continue;
         this.client.addPlayer(
           p.id,
           this.resolveCustomPlayerName(p.id, p.character),
@@ -399,6 +453,8 @@ export class OnlineSessionManager {
   public disconnect(): void {
     this.clearCoalescedSnapshot();
     this.clearAutoReconnect();
+    this.clearInitialAddRetry();
+    this.hasReceivedRoomJoined = false;
     this.snapshotDeltaDecoder.reset();
     this.autoReconnectAttempts = 0;
     this.resetUsernamePromptSessionState();
@@ -423,9 +479,21 @@ export class OnlineSessionManager {
       this.gameLoop.playerManager.isOnlineMode = false;
     }
     if (this.gameLoop) {
-      for (const ch of this.gameLoop.allCharacters) {
+      const charsToReset = new Set<Character>(this.gameLoop.allCharacters);
+      if (this.gameLoop.playerManager?.baseCharacter) {
+        charsToReset.add(this.gameLoop.playerManager.baseCharacter);
+      }
+      const activePlayers = Array.from(this.gameLoop.playerManager?.players.values() || []);
+      for (const ch of charsToReset) {
         (ch as any)._isInOnlineMode = false;
         (ch as any).awaitingServerSpawnConfirm = false;
+        (ch as any).isAwaitingInitialServerAdd = false;
+        const isUnassignedBase =
+          ch === this.gameLoop.playerManager?.baseCharacter &&
+          !activePlayers.some((p) => p.character === ch);
+        if ((!ch.isDying && !(ch as any).isAwaitingRespawn) || isUnassignedBase) {
+          (ch as any).isAwaitingCharacterSelect = false;
+        }
         if (ch.healthModule && !(ch as any).isRemotePlayer) {
           ch.healthModule.isServerAuthoritativeOnly = false;
         }
@@ -571,7 +639,11 @@ export class OnlineSessionManager {
           pm.setPendingOnlineUsername(playerId, initialChoice.name, initialChoice.isCustom);
           return false;
         }
-        if (this.sessionPromptController.isOpen() || this.client.status === "connecting") {
+        if (
+          this.sessionPromptController.isOpen() ||
+          this.client.status === "connecting" ||
+          (this.client.status === "connected" && !this.hasReceivedRoomJoined)
+        ) {
           this.deferredFirstJoinCallback = () => {
             const initialChoice = this.pendingInitialSlotUsername || {
               name: `Player ${localJoinOrder}`,
@@ -664,13 +736,17 @@ export class OnlineSessionManager {
         } else {
           // Brand-new creature picked: keep it hidden & non-telemetry until the server confirms its spawn
           (player.character as any).isAwaitingCharacterSelect = true;
+          (player.character as any).isAwaitingInitialServerAdd = true;
           this.client.addPlayer(
             player.id,
             this.resolveCustomPlayerName(player.id, player.character),
             undefined,
             player.character.prefabId || "prefab_player"
           );
+          this.scheduleInitialAddPlayerRetry(player.id);
         }
+      } else if (this.gameLoop?.activeMode === "online") {
+        (player.character as any).isAwaitingInitialServerAdd = true;
       }
     };
 
@@ -689,6 +765,7 @@ export class OnlineSessionManager {
 
     const prevOnRemoved = this.gameLoop.playerManager.onPlayerRemoved;
     this.gameLoop.playerManager.onPlayerRemoved = (playerId) => {
+      this.clearInitialAddRetry(playerId);
       prevOnRemoved?.(playerId);
       if (this.gameLoop?.activeMode === "online" && this.client.status === "connected") {
         this.client.removePlayer(playerId);
@@ -710,7 +787,7 @@ export class OnlineSessionManager {
           // Players still choosing (dead / awaiting respawn) have no server character yet;
           // they get one via switch_character once they pick.
           const ch = p.character as any;
-          if (ch.isDying || ch.isAwaitingCharacterSelect || ch.isAwaitingRespawn) continue;
+          if (ch.isDying || ch.isAwaitingRespawn || (ch.isAwaitingCharacterSelect && !ch.isAwaitingInitialServerAdd)) continue;
           list.push({
             localPlayerId: p.id,
             name: this.resolveCustomPlayerName(p.id, p.character),
@@ -728,6 +805,8 @@ export class OnlineSessionManager {
     this.client.onKicked = () => {
       this.clearCoalescedSnapshot();
       this.clearAutoReconnect();
+      this.clearInitialAddRetry();
+      this.hasReceivedRoomJoined = false;
       this.snapshotDeltaDecoder.reset();
       this.autoReconnectAttempts = 0;
       this.resetUsernamePromptSessionState();
@@ -743,9 +822,21 @@ export class OnlineSessionManager {
         if (this.gameLoop.playerManager) {
           this.gameLoop.playerManager.isOnlineMode = false;
         }
-        for (const ch of this.gameLoop.allCharacters) {
+        const charsToReset = new Set<Character>(this.gameLoop.allCharacters);
+        if (this.gameLoop.playerManager?.baseCharacter) {
+          charsToReset.add(this.gameLoop.playerManager.baseCharacter);
+        }
+        const activePlayers = Array.from(this.gameLoop.playerManager?.players.values() || []);
+        for (const ch of charsToReset) {
           (ch as any)._isInOnlineMode = false;
           (ch as any).awaitingServerSpawnConfirm = false;
+          (ch as any).isAwaitingInitialServerAdd = false;
+          const isUnassignedBase =
+            ch === this.gameLoop.playerManager?.baseCharacter &&
+            !activePlayers.some((p) => p.character === ch);
+          if ((!ch.isDying && !(ch as any).isAwaitingRespawn) || isUnassignedBase) {
+            (ch as any).isAwaitingCharacterSelect = false;
+          }
           if (ch.healthModule && !(ch as any).isRemotePlayer) {
             ch.healthModule.isServerAuthoritativeOnly = false;
           }
@@ -1078,6 +1169,7 @@ export class OnlineSessionManager {
     arena?: { width: number; height: number; wallHeight: number; tileGrid: number[][]; mapId?: string };
   }): void {
     console.log(`🌐 [OnlineSession] Joined universal room as ${info.name} (P${info.playerNumber}) with color ${info.color}`);
+    this.hasReceivedRoomJoined = true;
     const joinedMapId = info.mapId || info.arena?.mapId;
     if (joinedMapId && this.onAuthoritativeMapSync) {
       this.onAuthoritativeMapSync({ mapId: joinedMapId, arena: info.arena });
@@ -1185,6 +1277,24 @@ export class OnlineSessionManager {
     }
 
     this.promptOnlineUsernamesOnJoin(info);
+
+    if (this.gameLoop?.playerManager) {
+      for (const p of this.gameLoop.playerManager.players.values()) {
+        if (
+          (p.character as any).isAwaitingInitialServerAdd &&
+          !this.spawnAlignedPlayerIds.has(p.id) &&
+          !this.client.localPlayers.has(p.id)
+        ) {
+          this.client.addPlayer(
+            p.id,
+            this.resolveCustomPlayerName(p.id, p.character),
+            undefined,
+            p.character.prefabId || "prefab_player"
+          );
+          this.scheduleInitialAddPlayerRetry(p.id);
+        }
+      }
+    }
   }
 
   private promptOnlineUsernamesOnJoin(info: {
@@ -1301,11 +1411,17 @@ export class OnlineSessionManager {
 
   private handlePlayerRegistered(info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; spawnPos?: { x: number; y: number; z?: number }; spawnEpoch?: number }): void {
     console.log(`🌐 [OnlineSession] Local player ${info.localPlayerId} registered as P${info.playerNumber} (${info.color}, "${info.name}") serverId=${info.serverCharId}`);
+    this.clearInitialAddRetry(info.localPlayerId);
     const p = this.gameLoop?.playerManager.players.get(info.localPlayerId);
     const targetChar = p?.character || (info.localPlayerId === "keyboard" ? this.gameLoop?.playerManager.baseCharacter : null);
 
     if (targetChar) {
       this.wireCharacterOnlineHooks(targetChar, info.localPlayerId);
+      targetChar.isDying = false;
+      (targetChar as any).isAwaitingCharacterSelect = false;
+      (targetChar as any).isAwaitingRespawn = false;
+      (targetChar as any).isAwaitingInitialServerAdd = false;
+      (targetChar as any).awaitingServerSpawnConfirm = false;
       targetChar.playerNumber = info.playerNumber;
       targetChar.color = info.color;
       targetChar.playerColor = info.color;
@@ -1387,6 +1503,7 @@ export class OnlineSessionManager {
 
   private handleSpawnConfirmed(info: { localPlayerId: string; serverCharId: string; playerNumber: number; color: string; name: string; prefabId?: string; spawnPos: { x: number; y: number; z?: number }; spawnEpoch: number }): void {
     if (!this.gameLoop) return;
+    this.clearInitialAddRetry(info.localPlayerId);
     const p = this.gameLoop.playerManager.players.get(info.localPlayerId);
     const targetChar = p?.character || (info.localPlayerId === "keyboard" ? this.gameLoop.playerManager.baseCharacter : null);
     if (!targetChar) return;
@@ -1422,6 +1539,7 @@ export class OnlineSessionManager {
     targetChar.isDying = false;
     (targetChar as any).isAwaitingCharacterSelect = false;
     (targetChar as any).isAwaitingRespawn = false;
+    (targetChar as any).isAwaitingInitialServerAdd = false;
     (targetChar as any).awaitingServerSpawnConfirm = false;
     (targetChar as any).confirmedSpawnEpoch = info.spawnEpoch;
     (targetChar as any)._respawnChosenAtMs = performance.now();

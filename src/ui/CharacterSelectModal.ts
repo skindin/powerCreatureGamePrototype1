@@ -93,6 +93,7 @@ const CREATURE_CARDS: CreatureCardSpec[] = [
 ];
 
 interface ActiveSelectModal {
+  key: string;
   options: CharacterSelectOptions;
   containerEl: HTMLElement;
   selectedIndex: number;
@@ -307,6 +308,7 @@ export class CharacterSelectModal {
     wrapper.appendChild(overlay);
 
     const modal: ActiveSelectModal = {
+      key: pid,
       options,
       containerEl: overlay,
       selectedIndex,
@@ -459,14 +461,14 @@ export class CharacterSelectModal {
             return;
           }
           const choice = CREATURE_CHOICES[keyboardModal.selectedIndex] ?? "prefab_player";
-          this.confirmChoice(keyboardModal.options.playerId, choice, e.code);
+          this.confirmChoice(keyboardModal.key, choice, e.code);
         } else if (e.code === "Escape" || e.key === "Escape") {
           if (keyboardModal.options.allowCancel) {
             e.preventDefault();
             e.stopPropagation();
             e.stopImmediatePropagation();
             if (e.repeat) return;
-            this.cancelChoice(keyboardModal.options.playerId, "Escape");
+            this.cancelChoice(keyboardModal.key, "Escape");
           }
         }
       };
