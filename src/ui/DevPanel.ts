@@ -1123,6 +1123,12 @@ export class DevPanel {
           <div id="collapse-body-music-mixer" style="display: ${this.isSectionCollapsed('music-mixer') ? 'none' : 'block'}; margin-top: 8px;">
             <p class="section-desc">Import audio files (MP3, WAV, OGG, FLAC, M4A, AAC, WebM), layer multiple tracks, and toggle gapless looping.</p>
 
+            <!-- Save Music Mixer to Project (Included in Push Data) -->
+            <div class="music-mixer-save-bar">
+              <button type="button" id="btn-mixer-save-project" class="btn-secondary-action mixer-save-btn" title="Save audio files, loop states & volumes to project so Push Data in the app header commits them">💾 Save Music Mixer</button>
+              <span class="music-mixer-save-hint">Included in Push Data</span>
+            </div>
+
             <!-- Master Volume & Mute Strip -->
             <div class="music-mixer-master-strip">
               <div class="music-mixer-master-row">

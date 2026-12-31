@@ -35,6 +35,27 @@ function parseJsonBody(req: any): Promise<any> {
   });
 }
 
+function parseRawBody(req: any, maxBytes = 50 * 1024 * 1024): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on('data', (chunk: Buffer) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        req.destroy();
+        reject(new Error('Audio file exceeds 50 MB limit'));
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+const AUDIO_EXT_REGEX = /\.(mp3|wav|ogg|flac|m4a|aac|opus|webm|aiff|aif)$/i;
+
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -45,12 +66,40 @@ const MIME_TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.opus': 'audio/opus',
+  '.webm': 'audio/webm',
+  '.aiff': 'audio/aiff',
+  '.aif': 'audio/aiff',
   '.webmanifest': 'application/manifest+json',
 };
 
 function serveDistFile(reqPath: string, res: any): boolean {
   let cleanPath = reqPath.split('?')[0];
+  try {
+    cleanPath = decodeURIComponent(cleanPath);
+  } catch { }
   if (cleanPath === '/' || cleanPath === '') cleanPath = '/index.html';
+
+  // Serve newly uploaded or reverted mixer audio directly from public/audio/mixer/ without requiring rebuild
+  if (cleanPath.startsWith('/audio/mixer/')) {
+    const publicAudioDir = path.resolve(__dirname, 'public', 'audio', 'mixer');
+    const rel = cleanPath.replace(/^\/audio\/mixer\//, '');
+    const publicAudioPath = path.resolve(publicAudioDir, rel);
+    if (publicAudioPath.startsWith(publicAudioDir + path.sep) && fs.existsSync(publicAudioPath) && fs.statSync(publicAudioPath).isFile()) {
+      const ext = path.extname(publicAudioPath).toLowerCase();
+      res.setHeader('Content-Type', MIME_TYPES[ext] || 'application/octet-stream');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      fs.createReadStream(publicAudioPath).pipe(res);
+      return true;
+    }
+  }
 
   const distDir = path.resolve(__dirname, 'dist');
   let filePath = path.resolve(distDir, cleanPath.replace(/^\//, ''));
@@ -230,7 +279,7 @@ function autoTunnelPlugin(): Plugin {
         const [branchRes, headRes, configRes] = await Promise.all([
           execAsync('git branch --show-current', { encoding: 'utf8', timeout: 3000 }).catch(() => ({ stdout: 'clean-physics-baseline' })),
           execAsync('git rev-parse --short HEAD', { encoding: 'utf8', timeout: 3000 }).catch(() => ({ stdout: '' })),
-          execAsync('git status --porcelain src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 }).catch(() => ({ stdout: '' })),
+          execAsync('git status --porcelain -- src/config/worldConfig.json public/audio/mixer', { encoding: 'utf8', timeout: 3000 }).catch(() => ({ stdout: '' })),
         ]);
 
         const branch = branchRes.stdout.trim() || 'clean-physics-baseline';
@@ -317,8 +366,9 @@ function autoTunnelPlugin(): Plugin {
   return {
     name: 'auto-localtunnel',
     handleHotUpdate({ file }) {
-      if (file.includes('worldConfig')) {
-        // Return empty array to strictly prevent any HMR or page reload when worldConfig.json changes
+      const norm = file.replace(/\\/g, '/');
+      if (norm.includes('worldConfig') || norm.includes('public/audio/mixer')) {
+        // Return empty array to strictly prevent any HMR or page reload when worldConfig.json or mixer audio changes
         return [];
       }
     },
@@ -479,6 +529,84 @@ function autoTunnelPlugin(): Plugin {
           return;
         }
 
+        // Local-only Music Mixer audio upload endpoint
+        if (urlPath === '/api/dev/music/upload') {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+          if (req.method === 'OPTIONS') {
+            res.statusCode = 204;
+            res.end();
+            return;
+          }
+
+          if (isTunnel) {
+            res.statusCode = 403;
+            res.end(JSON.stringify({ error: 'Audio upload is not permitted via public tunnel' }));
+            return;
+          }
+
+          if (req.method !== 'POST') {
+            res.statusCode = 405;
+            res.end(JSON.stringify({ error: 'Method not allowed' }));
+            return;
+          }
+
+          const rawTrackId = urlObj.searchParams.get('trackId') || `trk_${Date.now()}`;
+          const rawFileName = urlObj.searchParams.get('fileName') || 'track.mp3';
+          const ext = path.extname(rawFileName).toLowerCase();
+          if (!AUDIO_EXT_REGEX.test(rawFileName)) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: `Unsupported audio format: ${ext || 'unknown'}` }));
+            return;
+          }
+
+          const safeTrackId = rawTrackId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || `trk_${Date.now()}`;
+          const baseName = path.basename(rawFileName, ext).replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'track';
+          const diskFileName = `${safeTrackId}_${baseName}${ext}`;
+          const publicDir = path.resolve(__dirname, 'public', 'audio', 'mixer');
+          const targetPath = path.resolve(publicDir, diskFileName);
+
+          if (!targetPath.startsWith(publicDir + path.sep)) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: 'Invalid target filename' }));
+            return;
+          }
+
+          parseRawBody(req).then((buf) => {
+            fs.mkdirSync(publicDir, { recursive: true });
+            const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+            fs.writeFileSync(tmpPath, buf);
+            fs.renameSync(tmpPath, targetPath);
+
+            try {
+              const distRoot = path.resolve(__dirname, 'dist');
+              if (fs.existsSync(distRoot)) {
+                const distAudioDir = path.resolve(distRoot, 'audio', 'mixer');
+                fs.mkdirSync(distAudioDir, { recursive: true });
+                fs.copyFileSync(targetPath, path.join(distAudioDir, diskFileName));
+              }
+            } catch { }
+
+            cachedGitStatus = null;
+            lastGitStatusCheck = 0;
+
+            res.statusCode = 200;
+            res.end(JSON.stringify({
+              success: true,
+              url: `/audio/mixer/${diskFileName}`,
+              diskFileName,
+              sizeBytes: buf.length,
+            }));
+          }).catch((err: any) => {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: err?.message || 'Failed to upload audio file' }));
+          });
+          return;
+        }
+
         if (urlPath === '/api/dev/save-config') {
           res.setHeader('Access-Control-Allow-Origin', '*');
           res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -542,6 +670,9 @@ function autoTunnelPlugin(): Plugin {
               ...(currentConfig.gamepadStickLerp || delta.gamepadStickLerp
                 ? { gamepadStickLerp: { ...(currentConfig.gamepadStickLerp || {}), ...(delta.gamepadStickLerp || {}) } }
                 : {}),
+              ...(delta.musicMixer !== undefined
+                ? { musicMixer: delta.musicMixer }
+                : (currentConfig.musicMixer !== undefined ? { musicMixer: currentConfig.musicMixer } : {})),
               player: delta.player ? deepMerge(currentConfig.player || {}, delta.player) : currentConfig.player,
               objects: [...(currentConfig.objects || [])],
               prefabs: delta.prefabs ? [...delta.prefabs] : (currentConfig.prefabs ? [...currentConfig.prefabs] : undefined),
@@ -594,6 +725,35 @@ function autoTunnelPlugin(): Plugin {
             const tmpConfigPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
             fs.writeFileSync(tmpConfigPath, jsonStr, 'utf8');
             fs.renameSync(tmpConfigPath, configPath);
+
+            // Prune orphaned mixer audio files when musicMixer section is saved
+            if (delta.musicMixer !== undefined) {
+              const referenced = new Set<string>();
+              const tracksList = Array.isArray(updatedConfig.musicMixer?.tracks) ? updatedConfig.musicMixer.tracks : [];
+              for (const t of tracksList) {
+                if (t && typeof t.url === 'string' && t.url.startsWith('/audio/mixer/')) {
+                  referenced.add(path.basename(t.url.split('?')[0]));
+                }
+              }
+              for (const dir of [
+                path.resolve(__dirname, 'public', 'audio', 'mixer'),
+                path.resolve(__dirname, 'dist', 'audio', 'mixer'),
+              ]) {
+                try {
+                  if (fs.existsSync(dir)) {
+                    for (const entry of fs.readdirSync(dir)) {
+                      if (!referenced.has(entry)) {
+                        const full = path.join(dir, entry);
+                        if (fs.statSync(full).isFile()) fs.unlinkSync(full);
+                      }
+                    }
+                  }
+                } catch { }
+              }
+            }
+
+            cachedGitStatus = null;
+            lastGitStatusCheck = 0;
 
             // Keep moduleGraph fresh for future reads without triggering HMR reload
             try {
@@ -673,17 +833,32 @@ function autoTunnelPlugin(): Plugin {
           try {
             const branch = execSync('git branch --show-current', { encoding: 'utf8', timeout: 2000 }).trim() || 'clean-physics-baseline';
 
-            // Check if worldConfig.json has uncommitted changes
-            const configStatus = execSync('git status --porcelain src/config/worldConfig.json', { encoding: 'utf8', timeout: 2000 }).trim();
+            // Check if worldConfig.json or public/audio/mixer have uncommitted changes
+            const dataStatus = execSync('git status --porcelain -- src/config/worldConfig.json public/audio/mixer', { encoding: 'utf8', timeout: 3000 }).trim();
             let commitCreated = false;
-            if (configStatus.length > 0) {
-              execSync('git add src/config/worldConfig.json', { encoding: 'utf8', timeout: 2000 });
-              execSync('git commit -m "chore(data): update world properties and configuration from editor"', { encoding: 'utf8', timeout: 4000 });
-              commitCreated = true;
+            if (dataStatus.length > 0) {
+              execSync('git add -- src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 });
+              const publicAudioDir = path.resolve(__dirname, 'public', 'audio', 'mixer');
+              const audioStatus = execSync('git status --porcelain -- public/audio/mixer', { encoding: 'utf8', timeout: 3000 }).trim();
+              const hasAudioChanges = fs.existsSync(publicAudioDir) || audioStatus.length > 0;
+              if (hasAudioChanges) {
+                try {
+                  execSync('git add -A -- public/audio/mixer', { encoding: 'utf8', timeout: 10000 });
+                } catch { }
+              }
+              const staged = execSync('git diff --cached --name-only', { encoding: 'utf8', timeout: 3000 }).trim();
+              if (staged.length > 0) {
+                const stagedIncludesAudio = staged.split('\n').some((f) => f.trim().startsWith('public/audio/mixer/'));
+                const commitMsg = stagedIncludesAudio
+                  ? 'chore(data): update world config and music mixer tracks from editor'
+                  : 'chore(data): update world properties and configuration from editor';
+                execSync(`git commit -m "${commitMsg}"`, { encoding: 'utf8', timeout: 10000 });
+                commitCreated = true;
+              }
             }
 
-            // Push to remote branch
-            execSync(`git push origin ${branch}`, { encoding: 'utf8', timeout: 20000 });
+            // Push to remote branch (longer timeout so audio files can upload cleanly)
+            execSync(`git push origin ${branch}`, { encoding: 'utf8', timeout: 120000 });
             const newHead = execSync('git rev-parse --short HEAD', { encoding: 'utf8', timeout: 2000 }).trim();
             cachedGitStatus = null;
             lastGitStatusCheck = 0;
@@ -739,15 +914,41 @@ function autoTunnelPlugin(): Plugin {
               }
             } catch { }
 
-            if (aheadCount > 0 && aheadFiles.length === 1 && aheadFiles[0] === 'src/config/worldConfig.json') {
+            const isDataOnlyAhead = aheadFiles.length > 0 && aheadFiles.every(
+              (f) => f === 'src/config/worldConfig.json' || f.startsWith('public/audio/mixer/')
+            );
+            if (aheadCount > 0 && isDataOnlyAhead) {
               execSync(`git reset --soft origin/${branch}`, { encoding: 'utf8', timeout: 4000 });
-              try { execSync('git reset HEAD -- src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 }); } catch { }
+              try { execSync('git reset HEAD -- src/config/worldConfig.json public/audio/mixer', { encoding: 'utf8', timeout: 3000 }); } catch { }
               execSync('git checkout -- src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 });
+              try { execSync('git checkout -- public/audio/mixer', { encoding: 'utf8', timeout: 5000 }); } catch { }
+              try { execSync('git clean -fd -- public/audio/mixer', { encoding: 'utf8', timeout: 5000 }); } catch { }
               discardedCommits = aheadCount;
             } else {
-              try { execSync('git reset HEAD -- src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 }); } catch { }
+              try { execSync('git reset HEAD -- src/config/worldConfig.json public/audio/mixer', { encoding: 'utf8', timeout: 3000 }); } catch { }
               execSync('git checkout HEAD -- src/config/worldConfig.json', { encoding: 'utf8', timeout: 3000 });
+              try { execSync('git checkout HEAD -- public/audio/mixer', { encoding: 'utf8', timeout: 5000 }); } catch { }
+              try { execSync('git clean -fd -- public/audio/mixer', { encoding: 'utf8', timeout: 5000 }); } catch { }
             }
+
+            // Mirror restored public/audio/mixer to dist/audio/mixer
+            try {
+              const pubAudio = path.resolve(__dirname, 'public', 'audio', 'mixer');
+              const distRoot = path.resolve(__dirname, 'dist');
+              if (fs.existsSync(distRoot)) {
+                const distAudio = path.resolve(distRoot, 'audio', 'mixer');
+                fs.rmSync(distAudio, { recursive: true, force: true });
+                if (fs.existsSync(pubAudio)) {
+                  fs.mkdirSync(distAudio, { recursive: true });
+                  for (const f of fs.readdirSync(pubAudio)) {
+                    const srcF = path.join(pubAudio, f);
+                    if (fs.statSync(srcF).isFile()) {
+                      fs.copyFileSync(srcF, path.join(distAudio, f));
+                    }
+                  }
+                }
+              }
+            } catch { }
 
             const configPath = path.resolve(__dirname, 'src/config/worldConfig.json');
             const restoredJson = fs.readFileSync(configPath, 'utf8');
@@ -1024,6 +1225,7 @@ export default defineConfig(({ command }) => ({
         '**/.git/**',
         '**/tunnel.json',
         '**/dist/**',
+        '**/public/audio/mixer/**',
         /worldConfig/,
       ],
     },

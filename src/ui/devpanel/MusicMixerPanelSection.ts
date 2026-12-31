@@ -1,5 +1,6 @@
 import { musicMixer, type MixerTrackSnapshot } from "../../audio/MusicMixer.js";
 import type { DevPanel } from "../DevPanel.js";
+import { DevConfigPersistence } from "./DevConfigPersistence.js";
 
 function escapeHtml(str: string): string {
   return str
@@ -50,6 +51,26 @@ export class MusicMixerPanelSection {
     const btnPauseAll = container.querySelector("#btn-mixer-pause-all") as HTMLButtonElement | null;
     const btnStopAll = container.querySelector("#btn-mixer-stop-all") as HTMLButtonElement | null;
     const btnClearAll = container.querySelector("#btn-mixer-clear-all") as HTMLButtonElement | null;
+    const btnSaveProject = container.querySelector("#btn-mixer-save-project") as HTMLButtonElement | null;
+
+    btnSaveProject?.addEventListener("click", async () => {
+      if (btnSaveProject.disabled) return;
+      btnSaveProject.disabled = true;
+      btnSaveProject.textContent = "⏳ Saving...";
+      const res = await DevConfigPersistence.saveMusicMixerToProject(panel);
+      if (res.ok) {
+        MusicMixerPanelSection.showStatus(
+          container,
+          res.uploaded && res.uploaded > 0
+            ? `Saved ${res.uploaded} audio file${res.uploaded === 1 ? "" : "s"} & mixer config! Click Push Data in header.`
+            : "Saved mixer config to project! Click Push Data in header.",
+          false
+        );
+      } else if (res.error) {
+        MusicMixerPanelSection.showStatus(container, `Save failed: ${res.error}`, true);
+      }
+      MusicMixerPanelSection.syncMasterControls(container, panel);
+    });
 
     if (masterVolSlider) {
       stopKeyPropagation(masterVolSlider);
@@ -194,6 +215,9 @@ export class MusicMixerPanelSection {
         } else if (action === "loop") {
           const track = musicMixer.getTracks().find((t) => t.id === trackId);
           if (track) musicMixer.setTrackLoop(trackId, !track.loop);
+        } else if (action === "autoplay") {
+          const track = musicMixer.getTracks().find((t) => t.id === trackId);
+          if (track) musicMixer.setTrackAutoPlay(trackId, !track.autoPlay);
         } else if (action === "mute") {
           musicMixer.toggleTrackMute(trackId);
         } else if (action === "solo") {
@@ -252,7 +276,7 @@ export class MusicMixerPanelSection {
     }
 
     musicMixer.subscribe((reason) => {
-      MusicMixerPanelSection.syncMasterControls(container);
+      MusicMixerPanelSection.syncMasterControls(container, panel);
       if (reason === "tracks") {
         MusicMixerPanelSection.renderTracks(container);
       }
@@ -262,7 +286,7 @@ export class MusicMixerPanelSection {
 
   public static render(panel: DevPanel): void {
     const container = (panel as any).container as HTMLElement;
-    MusicMixerPanelSection.syncMasterControls(container);
+    MusicMixerPanelSection.syncMasterControls(container, panel);
     MusicMixerPanelSection.renderTracks(container);
     MusicMixerPanelSection.syncPlaybackTimer(panel, container);
   }
@@ -282,11 +306,20 @@ export class MusicMixerPanelSection {
     }, 3500);
   }
 
-  private static syncMasterControls(container: HTMLElement): void {
+  private static syncMasterControls(container: HTMLElement, panel?: DevPanel): void {
     const muted = musicMixer.isMuted();
     const volPct = Math.round(musicMixer.getMasterVolume() * 100);
     const total = musicMixer.getTrackCount();
     const playing = musicMixer.getPlayingCount();
+    const hasUnsaved = musicMixer.hasUnsavedProjectChanges();
+    const isOnlineLocked = Boolean(panel?.isOnlineLocked);
+
+    const saveBtn = container.querySelector("#btn-mixer-save-project") as HTMLButtonElement | null;
+    if (saveBtn) {
+      saveBtn.disabled = isOnlineLocked;
+      saveBtn.classList.toggle("has-unsaved", !isOnlineLocked && hasUnsaved);
+      saveBtn.textContent = hasUnsaved ? "💾 Save Music Mixer *" : "💾 Save Music Mixer";
+    }
 
     const badgeEl = container.querySelector("#badge-music-mixer-count") as HTMLElement | null;
     if (badgeEl) {
@@ -372,6 +405,7 @@ export class MusicMixerPanelSection {
           <div class="music-mixer-track-title" title="${safeFile}">
             <span class="music-mixer-track-dot"></span>
             <span class="music-mixer-track-name">${safeName}</span>
+            <span class="${track.isSavedToProject ? "mixer-saved-pill" : "mixer-unsaved-pill"}" title="${track.isSavedToProject ? "Saved to project (public/audio/mixer)" : "Local only — click Save Music Mixer to persist & push"}">${track.isSavedToProject ? "Saved" : "Local"}</span>
           </div>
           <span class="music-mixer-track-time mixer-track-time" data-track-id="${safeId}">${timeLabel}</span>
         </div>
@@ -385,6 +419,9 @@ export class MusicMixerPanelSection {
           </button>
           <button type="button" class="mixer-chip-btn mixer-loop-btn ${track.loop ? "is-active" : ""}" data-mixer-action="loop" data-track-id="${safeId}" title="Toggle gapless loop">
             🔁 Loop
+          </button>
+          <button type="button" class="mixer-chip-btn mixer-auto-btn ${track.autoPlay ? "is-active" : ""}" data-mixer-action="autoplay" data-track-id="${safeId}" title="Auto-play this track when the game loads">
+            Auto
           </button>
           <button type="button" class="mixer-chip-btn mixer-mute-btn ${track.muted ? "is-muted" : ""}" data-mixer-action="mute" data-track-id="${safeId}" title="Mute track">
             M

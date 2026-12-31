@@ -50,6 +50,7 @@ import {
 import { CharacterSelectModal } from "./ui/CharacterSelectModal.js";
 import { ControlMapOverlay } from "./ui/ControlMapOverlay.js";
 import { HeaderAudioControls } from "./ui/HeaderAudioControls.js";
+import { musicMixer } from "./audio/MusicMixer.js";
 import { registerViewportLayoutGameLoop } from "./ui/ViewportLayout.js";
 import { ClientActionDispatcher } from "./network/ClientActionDispatcher.js";
 import { BulletManager } from "./engine/bullet/BulletManager.js";
@@ -111,6 +112,7 @@ async function bootstrap(): Promise<void> {
     }
   }
   loadGlobalGamepadStickLerpFromWorldConfig(worldConfig);
+  void musicMixer.loadFromWorldConfig(worldConfig.musicMixer);
 
   // 1. Initialize Arena from cached local map (defaults to Quarry / worldConfig)
   let activeLocalMapId: string = getCachedMapId();

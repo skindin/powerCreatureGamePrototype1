@@ -29,6 +29,7 @@ import type { ControlSchema, GamepadStickLerpSettings } from "../../input/schema
 import { GAMEPAD_STICK_LERP_WORLD_SIG_KEY, setGlobalGamepadStickLerp } from "../../input/GamepadStickLerpStore.js";
 import { ControlBlockInheritance } from "../../input/schema/ControlBlockInheritance.js";
 import { bumpControlSchemaRevision } from "../../input/schema/ControlLegendBuilder.js";
+import { musicMixer } from "../../audio/MusicMixer.js";
 
 /**
  * Isolated DevPanel persistence service for saving individual properties,
@@ -1230,6 +1231,83 @@ export class DevConfigPersistence {
     }
   }
 
+  public static async saveMusicMixerToProject(
+    panel: DevPanel
+  ): Promise<{ ok: boolean; error?: string; uploaded?: number }> {
+    if ((panel as any).isOnlineLocked) {
+      panel.showSaveToast("🔒 Music Mixer save disabled in online mode", true);
+      return { ok: false, error: "Disabled in online mode" };
+    }
+
+    const tracks = musicMixer.getTracks();
+    if (tracks.some((t) => t.status === "loading")) {
+      panel.showSaveToast("⏳ Wait for audio files to finish decoding before saving", true);
+      return { ok: false, error: "Tracks are still decoding" };
+    }
+
+    try {
+      const unsaved = musicMixer.getUnsavedUploadTracks();
+      let uploaded = 0;
+
+      for (const item of unsaved) {
+        const qs = new URLSearchParams({
+          trackId: item.id,
+          fileName: item.fileName,
+        });
+        const uploadResp = await fetch(`/api/dev/music/upload?${qs.toString()}`, {
+          method: "POST",
+          headers: { "Content-Type": item.mimeType || "application/octet-stream" },
+          body: item.blob,
+        });
+        if (!uploadResp.ok) {
+          let errMsg = `Upload failed (${uploadResp.status})`;
+          try {
+            const errJson = await uploadResp.json();
+            if (errJson?.error) errMsg = errJson.error;
+          } catch {}
+          throw new Error(`${item.fileName}: ${errMsg}`);
+        }
+        const uploadRes = await uploadResp.json();
+        musicMixer.setTrackPersistedUrl(item.id, uploadRes.url);
+        uploaded++;
+      }
+
+      const mixerConfig = musicMixer.serializeForWorldConfig();
+      const delta: WorldConfigDelta = {
+        clientVersion: (panel as any).currentConfigVersion ?? 1,
+        sections: ["musicMixer"],
+        musicMixer: mixerConfig,
+      };
+
+      const saveResp = await fetch("/api/dev/save-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(delta),
+      });
+      if (!saveResp.ok) {
+        let errMsg = `Save failed (${saveResp.status})`;
+        try {
+          const errJson = await saveResp.json();
+          if (errJson?.error) errMsg = errJson.error;
+        } catch {}
+        throw new Error(errMsg);
+      }
+
+      const res = await saveResp.json();
+      if (res.version !== undefined) {
+        (panel as any).currentConfigVersion = res.version;
+      }
+      musicMixer.markSavedToProject();
+      (panel as any).pollGitStatus?.();
+      panel.showSaveToast("💾 Music Mixer saved to project! Ready to Push Data in app header.");
+      return { ok: true, uploaded };
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      panel.showSaveToast(`❌ Failed to save Music Mixer: ${msg}`, true);
+      return { ok: false, error: msg };
+    }
+  }
+
   public static async pushDataToGit(panel: DevPanel): Promise<void> {
     if ((panel as any).isOnlineLocked) {
       panel.showSaveToast("🔒 Git operations disabled in online mode", true);
@@ -1343,6 +1421,9 @@ export class DevConfigPersistence {
           worldSig: JSON.stringify(config.gamepadStickLerp),
         });
       }
+
+      await musicMixer.loadFromWorldConfig(config.musicMixer ?? null, { replaceAll: true });
+      panel.renderMusicMixerSection();
 
       if (Array.isArray(config.objects)) {
         (panel as any).onClearObjects();

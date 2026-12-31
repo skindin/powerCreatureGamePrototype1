@@ -7439,6 +7439,70 @@ html.mobile-touch-active #header-volume-popover {
 /* ==========================================================================
    DevPanel Music Mixer Section
    ========================================================================== */
+.music-mixer-save-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.mixer-save-btn {
+  flex: 1;
+  padding: 5px 10px !important;
+  font-size: 0.72rem !important;
+  font-weight: 700;
+  color: #38bdf8 !important;
+  border-color: rgba(56, 189, 248, 0.45) !important;
+  justify-content: center;
+}
+
+.mixer-save-btn.has-unsaved {
+  color: #fde047 !important;
+  border-color: rgba(234, 179, 8, 0.75) !important;
+  background: rgba(234, 179, 8, 0.14) !important;
+}
+
+.mixer-save-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.music-mixer-save-hint {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.mixer-saved-pill,
+.mixer-unsaved-pill {
+  font-size: 0.58rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+}
+
+.mixer-saved-pill {
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(34, 197, 94, 0.4);
+  color: #86efac;
+}
+
+.mixer-unsaved-pill {
+  background: rgba(234, 179, 8, 0.16);
+  border: 1px solid rgba(234, 179, 8, 0.45);
+  color: #fde047;
+}
+
+.mixer-auto-btn.is-active {
+  background: rgba(168, 85, 247, 0.22);
+  border-color: rgba(192, 132, 252, 0.72);
+  color: #e9d5ff;
+}
+
 .music-mixer-master-strip {
   display: flex;
   flex-direction: column;

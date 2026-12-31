@@ -4,6 +4,8 @@
  * and IndexedDB track persistence.
  */
 
+import type { SerializedMusicMixerConfig, SerializedMusicTrackConfig } from "../config/WorldConfig.js";
+
 export type MixerChangeReason = "master" | "tracks";
 
 export interface MixerTrackSnapshot {
@@ -16,9 +18,12 @@ export interface MixerTrackSnapshot {
   muted: boolean;
   solo: boolean;
   loop: boolean;
+  autoPlay: boolean;
   isPlaying: boolean;
   status: "loading" | "ready" | "error";
   errorMessage?: string;
+  persistedUrl?: string;
+  isSavedToProject: boolean;
 }
 
 interface InternalTrack {
@@ -32,9 +37,13 @@ interface InternalTrack {
   muted: boolean;
   solo: boolean;
   loop: boolean;
+  autoPlay: boolean;
+  pendingAutoPlay: boolean;
   isPlaying: boolean;
   status: "loading" | "ready" | "error";
   errorMessage?: string;
+  persistedUrl?: string;
+  rawBlob?: Blob;
   audioBuffer: AudioBuffer | null;
   sourceNode: AudioBufferSourceNode | null;
   gainNode: GainNode | null;
@@ -103,6 +112,8 @@ export class MusicMixer {
   private listeners: Set<(reason: MixerChangeReason) => void> = new Set();
   private idbPromise: Promise<IDBDatabase | null> | null = null;
   private restored: boolean = false;
+  private hasStoredMasterState: boolean = false;
+  private hasUnsavedChanges: boolean = false;
 
   private constructor() {
     if (!isBrowserEnv()) return;
@@ -129,6 +140,7 @@ export class MusicMixer {
       if (typeof parsed.muted === "boolean") {
         this.masterMuted = parsed.muted;
       }
+      this.hasStoredMasterState = true;
     } catch {
       // Ignore storage errors
     }
@@ -173,10 +185,16 @@ export class MusicMixer {
     this.unlockBound = true;
     const events: (keyof WindowEventMap)[] = ["pointerdown", "keydown", "touchstart", "click"];
     const unlock = () => {
-      if (this.ctx && this.ctx.state === "suspended") {
-        void this.ctx.resume().catch(() => {});
+      const ctx = this.ensureAudioContext();
+      if (ctx && ctx.state === "suspended") {
+        void ctx.resume().then(() => {
+          this.startPendingAutoPlayTracks();
+        }).catch(() => {});
+      } else if (ctx && ctx.state === "running") {
+        this.startPendingAutoPlayTracks();
       }
-      if (this.ctx && this.ctx.state === "running") {
+      const stillPending = this.tracks.some((t) => t.pendingAutoPlay && t.status !== "error");
+      if (ctx && ctx.state === "running" && !stillPending) {
         for (const ev of events) {
           window.removeEventListener(ev, unlock, true);
         }
@@ -265,6 +283,7 @@ export class MusicMixer {
     if (!changed) return;
     this.applyMasterGain();
     this.saveMasterState();
+    this.hasUnsavedChanges = true;
     this.notify("master");
   }
 
@@ -274,6 +293,7 @@ export class MusicMixer {
     this.masterMuted = next;
     this.applyMasterGain();
     this.saveMasterState();
+    this.hasUnsavedChanges = true;
     this.notify("master");
   }
 
@@ -289,6 +309,7 @@ export class MusicMixer {
     this.masterVolume = next;
     this.applyMasterGain();
     this.saveMasterState();
+    this.hasUnsavedChanges = true;
     this.notify("master");
   }
 
@@ -329,10 +350,66 @@ export class MusicMixer {
       muted: t.muted,
       solo: t.solo,
       loop: t.loop,
+      autoPlay: t.autoPlay,
       isPlaying: t.isPlaying,
       status: t.status,
       errorMessage: t.errorMessage,
+      persistedUrl: t.persistedUrl,
+      isSavedToProject: Boolean(t.persistedUrl),
     }));
+  }
+
+  public hasUnsavedProjectChanges(): boolean {
+    return this.hasUnsavedChanges || this.tracks.some((t) => !t.persistedUrl && t.status === "ready");
+  }
+
+  public getUnsavedUploadTracks(): Array<{ id: string; fileName: string; mimeType: string; blob: Blob }> {
+    const result: Array<{ id: string; fileName: string; mimeType: string; blob: Blob }> = [];
+    for (const t of this.tracks) {
+      if (!t.persistedUrl && t.rawBlob && t.status === "ready") {
+        result.push({
+          id: t.id,
+          fileName: t.fileName,
+          mimeType: t.mimeType,
+          blob: t.rawBlob,
+        });
+      }
+    }
+    return result;
+  }
+
+  public setTrackPersistedUrl(id: string, url: string): void {
+    const track = this.findTrack(id);
+    if (!track) return;
+    track.persistedUrl = url;
+    this.notify("tracks");
+  }
+
+  public serializeForWorldConfig(): SerializedMusicMixerConfig {
+    const tracks: SerializedMusicTrackConfig[] = this.tracks
+      .filter((t) => Boolean(t.persistedUrl))
+      .map((t) => ({
+        id: t.id,
+        name: t.name,
+        fileName: t.fileName,
+        url: t.persistedUrl!,
+        volume: Number(t.volume.toFixed(4)),
+        muted: t.muted,
+        solo: t.solo,
+        loop: t.loop,
+        autoPlay: t.autoPlay,
+      }));
+    return {
+      masterVolume: Number(this.masterVolume.toFixed(4)),
+      masterMuted: this.masterMuted,
+      tracks,
+    };
+  }
+
+  public markSavedToProject(): void {
+    this.hasUnsavedChanges = false;
+    this.notify("master");
+    this.notify("tracks");
   }
 
   public getTrackCount(): number {
@@ -394,8 +471,11 @@ export class MusicMixer {
         muted: false,
         solo: false,
         loop: true,
+        autoPlay: false,
+        pendingAutoPlay: false,
         isPlaying: false,
         status: "loading",
+        rawBlob: file,
         audioBuffer: null,
         sourceNode: null,
         gainNode: null,
@@ -403,6 +483,7 @@ export class MusicMixer {
         pauseOffsetSec: 0,
       };
       this.tracks.push(track);
+      this.hasUnsavedChanges = true;
       this.notify("tracks");
       void this.decodeAndPersistNewTrack(track, file);
     }
@@ -530,9 +611,24 @@ export class MusicMixer {
     this.notify("tracks");
   }
 
+  private startPendingAutoPlayTracks(): void {
+    if (!this.ctx || this.ctx.state !== "running") return;
+    let changed = false;
+    for (const track of this.tracks) {
+      if (track.pendingAutoPlay && track.status === "ready" && !track.isPlaying) {
+        track.pendingAutoPlay = false;
+        this.startSourceAt(track, track.pauseOffsetSec);
+        changed = true;
+      }
+    }
+    if (changed) this.notify("tracks");
+  }
+
   public pauseTrack(id: string): void {
     const track = this.findTrack(id);
-    if (!track || !track.isPlaying) return;
+    if (!track) return;
+    track.pendingAutoPlay = false;
+    if (!track.isPlaying) return;
     const current = this.getTrackCurrentTime(id);
     this.detachSourceNode(track);
     track.isPlaying = false;
@@ -546,6 +642,7 @@ export class MusicMixer {
     if (track.isPlaying) {
       this.pauseTrack(id);
     } else {
+      track.pendingAutoPlay = false;
       this.playTrack(id);
     }
   }
@@ -553,6 +650,7 @@ export class MusicMixer {
   public stopTrack(id: string): void {
     const track = this.findTrack(id);
     if (!track) return;
+    track.pendingAutoPlay = false;
     this.detachSourceNode(track);
     track.isPlaying = false;
     track.pauseOffsetSec = 0;
@@ -589,7 +687,17 @@ export class MusicMixer {
     if (track.sourceNode) {
       track.sourceNode.loop = loop;
     }
+    this.hasUnsavedChanges = true;
     void this.updatePersistedTrackMeta(track);
+    this.notify("tracks");
+  }
+
+  public setTrackAutoPlay(id: string, autoPlay: boolean): void {
+    const track = this.findTrack(id);
+    if (!track || track.autoPlay === autoPlay) return;
+    track.autoPlay = autoPlay;
+    if (!autoPlay) track.pendingAutoPlay = false;
+    this.hasUnsavedChanges = true;
     this.notify("tracks");
   }
 
@@ -598,6 +706,7 @@ export class MusicMixer {
     if (!track) return;
     track.volume = clamp01(vol);
     this.applyAllTrackGains();
+    this.hasUnsavedChanges = true;
     void this.updatePersistedTrackMeta(track);
     this.notify("master");
   }
@@ -607,6 +716,7 @@ export class MusicMixer {
     if (!track) return;
     track.muted = !track.muted;
     this.applyAllTrackGains();
+    this.hasUnsavedChanges = true;
     void this.updatePersistedTrackMeta(track);
     this.notify("tracks");
   }
@@ -616,6 +726,7 @@ export class MusicMixer {
     if (!track) return;
     track.solo = !track.solo;
     this.applyAllTrackGains();
+    this.hasUnsavedChanges = true;
     void this.updatePersistedTrackMeta(track);
     this.notify("tracks");
   }
@@ -635,6 +746,7 @@ export class MusicMixer {
     }
     track.audioBuffer = null;
     this.applyAllTrackGains();
+    this.hasUnsavedChanges = true;
     void this.deletePersistedTrack(id);
     this.notify("tracks");
   }
@@ -698,8 +810,117 @@ export class MusicMixer {
       track.audioBuffer = null;
     }
     this.tracks = [];
+    this.hasUnsavedChanges = true;
     void this.clearPersistedTracks();
     this.notify("tracks");
+  }
+
+  public async loadFromWorldConfig(
+    cfg?: SerializedMusicMixerConfig | null,
+    options?: { replaceAll?: boolean }
+  ): Promise<void> {
+    if (!isBrowserEnv()) return;
+    const replaceAll = Boolean(options?.replaceAll);
+
+    if (replaceAll) {
+      for (const track of this.tracks) {
+        this.detachSourceNode(track);
+        if (track.gainNode) {
+          try {
+            track.gainNode.disconnect();
+          } catch { }
+          track.gainNode = null;
+        }
+        track.audioBuffer = null;
+      }
+      this.tracks = [];
+      if (cfg) {
+        this.masterVolume = clamp01(cfg.masterVolume);
+        this.masterMuted = Boolean(cfg.masterMuted);
+        this.applyMasterGain();
+        this.saveMasterState();
+      }
+      this.hasUnsavedChanges = false;
+      this.notify("master");
+      this.notify("tracks");
+    } else if (cfg && !this.hasStoredMasterState) {
+      this.masterVolume = clamp01(cfg.masterVolume);
+      this.masterMuted = Boolean(cfg.masterMuted);
+      this.applyMasterGain();
+      this.notify("master");
+    }
+
+    if (!cfg || !Array.isArray(cfg.tracks) || cfg.tracks.length === 0) {
+      return;
+    }
+
+    const toFetch: Array<{ track: InternalTrack; url: string }> = [];
+    for (const saved of cfg.tracks) {
+      if (!saved || !saved.id || !saved.url) continue;
+      if (!replaceAll && this.tracks.some((t) => t.id === saved.id || t.persistedUrl === saved.url)) {
+        continue;
+      }
+      const autoPlay = Boolean(saved.autoPlay);
+      const track: InternalTrack = {
+        id: saved.id,
+        name: saved.name || saved.fileName || "Track",
+        fileName: saved.fileName || saved.name || "audio",
+        mimeType: "audio/mpeg",
+        sizeBytes: 0,
+        duration: 0,
+        volume: typeof saved.volume === "number" ? clamp01(saved.volume) : 0.8,
+        muted: Boolean(saved.muted),
+        solo: Boolean(saved.solo),
+        loop: saved.loop !== false,
+        autoPlay,
+        pendingAutoPlay: autoPlay,
+        isPlaying: false,
+        status: "loading",
+        persistedUrl: saved.url,
+        audioBuffer: null,
+        sourceNode: null,
+        gainNode: null,
+        startedAtCtxTime: 0,
+        pauseOffsetSec: 0,
+      };
+      this.tracks.push(track);
+      toFetch.push({ track, url: saved.url });
+    }
+
+    if (toFetch.length > 0) {
+      this.notify("tracks");
+      const anyAuto = toFetch.some((i) => i.track.pendingAutoPlay);
+      if (anyAuto) {
+        this.bindGestureUnlock();
+      }
+      await Promise.all(
+        toFetch.map(async ({ track, url }) => {
+          try {
+            const resp = await fetch(url, { cache: "no-cache" });
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const blob = await resp.blob();
+            if (!this.tracks.includes(track)) return;
+            track.mimeType = blob.type || track.mimeType;
+            track.sizeBytes = blob.size;
+            track.rawBlob = blob;
+            await this.decodeTrackBlob(track, blob);
+            if (track.status === "ready" && track.pendingAutoPlay) {
+              if (this.ctx && this.ctx.state === "running") {
+                this.startPendingAutoPlayTracks();
+              } else {
+                this.bindGestureUnlock();
+              }
+            }
+          } catch (err) {
+            if (!this.tracks.includes(track)) return;
+            track.status = "error";
+            track.pendingAutoPlay = false;
+            track.errorMessage = err instanceof Error ? err.message : "Failed to load saved audio";
+            this.notify("tracks");
+          }
+        })
+      );
+    }
   }
 
   // --- IndexedDB Persistence (non-blocking, best effort) ---
@@ -829,8 +1050,11 @@ export class MusicMixer {
           muted: Boolean(rec.muted),
           solo: Boolean(rec.solo),
           loop: rec.loop !== false,
+          autoPlay: false,
+          pendingAutoPlay: false,
           isPlaying: false,
           status: "loading",
+          rawBlob: rec.blob,
           audioBuffer: null,
           sourceNode: null,
           gainNode: null,
