@@ -34654,7 +34654,7 @@
                 "y": 0.2847826086956522,
                 "scale": 0.12,
                 "color": "#a855f7",
-                "icon": "🔮",
+                "icon": "🪄",
                 "visibilityCondition": "holdingAnyItem",
                 "appearance": "handleOnlyUntilActive",
                 "handleScale": 0.42,
@@ -34675,7 +34675,7 @@
                     "innerRadius": 0,
                     "outerRadius": 1,
                     "color": "#a855f7",
-                    "icon": "🔮",
+                    "icon": "🪄",
                     "includeBeyondOuter": true
                   }
                 ],
@@ -37530,7 +37530,7 @@
               "y": 0.2847826086956522,
               "scale": 0.12,
               "color": "#a855f7",
-              "icon": "🔮",
+              "icon": "🪄",
               "visibilityCondition": "holdingAnyItem",
               "appearance": "handleOnlyUntilActive",
               "handleScale": 0.42,
@@ -37551,7 +37551,7 @@
                   "innerRadius": 0,
                   "outerRadius": 1,
                   "color": "#a855f7",
-                  "icon": "🔮",
+                  "icon": "🪄",
                   "includeBeyondOuter": true
                 }
               ],
