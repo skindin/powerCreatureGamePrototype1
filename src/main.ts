@@ -701,7 +701,7 @@ async function bootstrap(): Promise<void> {
   };
   gameLoop.onTouchFrame = () => {
     if (!touchControlsOverlay.isVisible()) return;
-    const tChar = gameLoop.playerManager.players.get("touch")?.character ?? null;
+    const tChar = gameLoop.playerManager.getTouchSessionEntry()?.character ?? null;
     if (!tChar) return;
     const schema = tChar.controlSchema;
     const widgets = schema?.touch?.widgets || [];
@@ -744,22 +744,20 @@ async function bootstrap(): Promise<void> {
       if (devPanel.isEditMode) {
         devPanel.setMode(false);
       }
-      const hadKeyboard = gameLoop.playerManager.players.has("keyboard");
-      if (hadKeyboard && !gameLoop.playerManager.players.has("touch")) {
-        gameLoop.playerManager.removePlayer("keyboard");
-      }
-      if (!gameLoop.playerManager.players.has("touch")) {
-        if (!hadKeyboard && gameLoop.playerManager.players.size === 0) {
-          gameLoop.playerManager.promptCharacterSelect("touch");
-        } else {
-          gameLoop.playerManager.spawnTouchPlayer();
-        }
-      } else {
+      const existingTouch = gameLoop.playerManager.getTouchSessionEntry();
+      if (existingTouch) {
         gameLoop.playerManager.switchTouchSessionToTouch();
+      } else if (gameLoop.playerManager.players.size === 1) {
+        gameLoop.playerManager.adoptSinglePlayerIntoTouchSession();
+      } else if (gameLoop.playerManager.players.size === 0) {
+        gameLoop.playerManager.promptCharacterSelect("touch");
+      } else {
+        gameLoop.playerManager.spawnTouchPlayer();
       }
     } else {
       if (gameLoop.playerManager.isTouchPrimarySession || gameLoop.playerManager.players.has("touch")) {
-        gameLoop.playerManager.removeTouchPlayer();
+        const touchId = gameLoop.playerManager.getTouchSessionEntry()?.id || "touch";
+        gameLoop.playerManager.removePlayer(touchId);
         gameLoop.playerManager.spawnKeyboardPlayer();
       }
     }
@@ -1808,7 +1806,7 @@ async function bootstrap(): Promise<void> {
     const gpKey = `gamepad-${slotIndex}`;
     const gpEntry = gameLoop.playerManager.players.get(gpKey);
     const touchEntry = gameLoop.playerManager.isTouchPrimarySession
-      ? gameLoop.playerManager.players.get("touch")
+      ? gameLoop.playerManager.getTouchSessionEntry() ?? undefined
       : undefined;
     const activePlayers = Array.from(gameLoop.playerManager.players.values());
     const targetEntry =
@@ -1889,7 +1887,7 @@ async function bootstrap(): Promise<void> {
 
     const kbEntry = gameLoop.playerManager.players.get("keyboard");
     const touchEntry = gameLoop.playerManager.isTouchPrimarySession
-      ? gameLoop.playerManager.players.get("touch")
+      ? gameLoop.playerManager.getTouchSessionEntry() ?? undefined
       : undefined;
     const activePlayers = Array.from(gameLoop.playerManager.players.values());
     const targetEntry =
@@ -3194,7 +3192,7 @@ async function bootstrap(): Promise<void> {
 
     gameLoop.playerManager.touchControlsRuntime.clearAllTouches();
     const playersMap = gameLoop.playerManager.players;
-    const touchEntry = playersMap.get("touch");
+    const touchEntry = gameLoop.playerManager.getTouchSessionEntry() || playersMap.get("touch");
     const oldestEntry = gameLoop.playerManager.getOldestLocalPlayer();
     const kbEntry = playersMap.get("keyboard");
     const firstEntry = playersMap.values().next().value;

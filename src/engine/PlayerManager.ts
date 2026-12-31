@@ -114,6 +114,7 @@ export class PlayerManager {
   public onPlayersChanged?: () => void;
   public onTouchUiVisibilityChanged?: (visible: boolean) => void;
   public isTouchPrimarySession: boolean = false;
+  public touchSessionPlayerId: string | null = null;
   public activeTouchSessionDevice: "touch" | "gamepad" | "keyboard" = "touch";
   public activeTouchSessionGamepadSlot: number | null = null;
   public touchControlsRuntime: TouchControlsRuntime = new TouchControlsRuntime();
@@ -238,9 +239,15 @@ export class PlayerManager {
     };
 
     this.inputManager.onAuthenticTouch = () => {
+      if (CharacterSelectModal.getInstance().isOpen()) {
+        return;
+      }
       if (!this.isTouchPrimarySession) {
-        // Disregard touch if a character is already connected through other means
-        if (this.players.size > 0 || CharacterSelectModal.getInstance().isOpen()) {
+        if (this.players.size === 1) {
+          this.adoptSinglePlayerIntoTouchSession();
+          return;
+        }
+        if (this.players.size > 0) {
           return;
         }
         this.promptCharacterSelect("touch");
@@ -267,12 +274,17 @@ export class PlayerManager {
         : null;
 
     this.inputManager.getTouchSessionCharacter = () =>
-      this.players.get("touch")?.character ?? null;
+      this.getTouchSessionEntry()?.character ?? null;
 
     this.inputManager.onGamepadDisconnected = (slotIndex: number) => {
-      if (this.isTouchPrimarySession && this.activeTouchSessionGamepadSlot === slotIndex) {
-        this.switchTouchSessionToTouch();
-        return;
+      if (this.isTouchPrimarySession) {
+        const wasActiveSlot = this.activeTouchSessionGamepadSlot === slotIndex;
+        if (wasActiveSlot) {
+          this.switchTouchSessionToTouch();
+        }
+        if (wasActiveSlot || this.touchSessionPlayerId === `gamepad-${slotIndex}`) {
+          return;
+        }
       }
       this.removeGamepadPlayer(slotIndex);
     };
@@ -908,9 +920,10 @@ export class PlayerManager {
       ControlsInspector.getActiveSchema(char);
       this.isTouchPrimarySession = true;
       this.inputManager.isTouchPrimarySession = true;
+      this.touchSessionPlayerId = playerId;
       this.activeTouchSessionDevice = "touch";
       this.activeTouchSessionGamepadSlot = null;
-      this.inputManager.isKeyboardActive = false;
+      this.inputManager.notifyTouchActive();
     } else if (isKeyboard) {
       this.inputManager.isKeyboardActive = true;
       this.inputManager.hasGameViewFocus = true;
@@ -1075,6 +1088,15 @@ export class PlayerManager {
 
     this.players.delete("keyboard");
     this.localJoinOrderByPlayerId.delete("keyboard");
+    if (this.touchSessionPlayerId === "keyboard") {
+      this.isTouchPrimarySession = false;
+      this.inputManager.isTouchPrimarySession = false;
+      this.touchSessionPlayerId = null;
+      this.activeTouchSessionDevice = "touch";
+      this.activeTouchSessionGamepadSlot = null;
+      this.touchControlsRuntime.clearAllTouches();
+      this.onTouchUiVisibilityChanged?.(false);
+    }
     this.inputManager.isKeyboardActive = false;
     this.syncLocalPlayerSlots();
     this.onPlayersChanged?.();
@@ -1222,6 +1244,15 @@ export class PlayerManager {
 
     this.players.delete(key);
     this.localJoinOrderByPlayerId.delete(key);
+    if (this.touchSessionPlayerId === key) {
+      this.isTouchPrimarySession = false;
+      this.inputManager.isTouchPrimarySession = false;
+      this.touchSessionPlayerId = null;
+      this.activeTouchSessionDevice = "touch";
+      this.activeTouchSessionGamepadSlot = null;
+      this.touchControlsRuntime.clearAllTouches();
+      this.onTouchUiVisibilityChanged?.(false);
+    }
 
     const slot = this.inputManager.gamepadSlots.get(slotIndex);
     if (slot) {
@@ -1231,6 +1262,43 @@ export class PlayerManager {
     this.syncLocalPlayerSlots();
     this.onPlayersChanged?.();
     this.onPlayerRemoved?.(key);
+  }
+
+  public getTouchSessionEntry(): PlayerEntry | null {
+    if (!this.isTouchPrimarySession) return null;
+    if (this.touchSessionPlayerId) {
+      const byId = this.players.get(this.touchSessionPlayerId);
+      if (byId) return byId;
+    }
+    const direct = this.players.get("touch");
+    if (direct) return direct;
+    for (const p of this.players.values()) {
+      if (p.isTouch) return p;
+    }
+    return null;
+  }
+
+  public adoptSinglePlayerIntoTouchSession(): boolean {
+    if (this.isTouchPrimarySession) {
+      this.switchTouchSessionToTouch();
+      return true;
+    }
+    if (this.players.size !== 1 || CharacterSelectModal.getInstance().isOpen()) {
+      return false;
+    }
+    const soleEntry = this.players.values().next().value;
+    if (!soleEntry) return false;
+    ControlsInspector.getActiveSchema(soleEntry.character);
+    soleEntry.isTouch = true;
+    soleEntry.isKeyboard = false;
+    soleEntry.slotIndex = undefined;
+    this.isTouchPrimarySession = true;
+    this.inputManager.isTouchPrimarySession = true;
+    this.touchSessionPlayerId = soleEntry.id;
+    this.activeTouchSessionDevice = "gamepad";
+    this.activeTouchSessionGamepadSlot = null;
+    this.switchTouchSessionToTouch();
+    return true;
   }
 
   public spawnTouchPlayer(): Character {
@@ -1260,9 +1328,10 @@ export class PlayerManager {
 
     this.isTouchPrimarySession = true;
     this.inputManager.isTouchPrimarySession = true;
+    this.touchSessionPlayerId = "touch";
     this.activeTouchSessionDevice = "touch";
     this.activeTouchSessionGamepadSlot = null;
-    this.inputManager.isKeyboardActive = false;
+    this.inputManager.notifyTouchActive();
 
     const entry: PlayerEntry = {
       id: "touch",
@@ -1293,7 +1362,7 @@ export class PlayerManager {
     this.inputManager.isKeyboardActive = false;
     this.activeTouchSessionDevice = "gamepad";
     this.activeTouchSessionGamepadSlot = slotIndex;
-    const touchEntry = this.players.get("touch");
+    const touchEntry = this.getTouchSessionEntry();
     if (touchEntry) {
       touchEntry.slotIndex = slotIndex;
     }
@@ -1313,7 +1382,7 @@ export class PlayerManager {
     this.inputManager.suppressHeldGamepadButtons();
     this.activeTouchSessionDevice = "keyboard";
     this.activeTouchSessionGamepadSlot = null;
-    const touchEntry = this.players.get("touch");
+    const touchEntry = this.getTouchSessionEntry();
     if (touchEntry) {
       touchEntry.slotIndex = undefined;
     }
@@ -1327,15 +1396,16 @@ export class PlayerManager {
   public switchTouchSessionToTouch(): void {
     if (!this.isTouchPrimarySession) return;
     if (this.activeTouchSessionDevice === "touch") {
+      this.inputManager.notifyTouchActive();
       this.onTouchUiVisibilityChanged?.(true);
       return;
     }
     this.inputManager.clearHeldInputs();
     this.inputManager.suppressHeldGamepadButtons();
-    this.inputManager.isKeyboardActive = false;
+    this.inputManager.notifyTouchActive();
     this.activeTouchSessionDevice = "touch";
     this.activeTouchSessionGamepadSlot = null;
-    const touchEntry = this.players.get("touch");
+    const touchEntry = this.getTouchSessionEntry();
     if (touchEntry) {
       touchEntry.slotIndex = undefined;
     }
@@ -1344,8 +1414,9 @@ export class PlayerManager {
   }
 
   public removeTouchPlayer(): void {
-    const entry = this.players.get("touch");
+    const entry = this.players.get("touch") || this.getTouchSessionEntry();
     if (!entry) return;
+    const removedId = entry.id;
     this.touchControlsRuntime.clearAllTouches();
     entry.character.cleanupBeforeRemoval();
     entry.character.resetTransientControlState();
@@ -1353,16 +1424,17 @@ export class PlayerManager {
     entry.character.velocity.y = 0;
     entry.character.playerId = "";
     this.baseCharacter = entry.character;
-    this.players.delete("touch");
-    this.localJoinOrderByPlayerId.delete("touch");
+    this.players.delete(removedId);
+    this.localJoinOrderByPlayerId.delete(removedId);
     this.isTouchPrimarySession = false;
     this.inputManager.isTouchPrimarySession = false;
+    this.touchSessionPlayerId = null;
     this.activeTouchSessionDevice = "touch";
     this.activeTouchSessionGamepadSlot = null;
     this.onTouchUiVisibilityChanged?.(false);
     this.syncLocalPlayerSlots();
     this.onPlayersChanged?.();
-    this.onPlayerRemoved?.("touch");
+    this.onPlayerRemoved?.(removedId);
   }
 
   public removePlayer(playerId: string): void {
@@ -1386,9 +1458,15 @@ export class PlayerManager {
     const input = this.inputManager;
 
     // 1. Keyboard & Mouse Input Capture (Fully Schema-Driven via kSchema)
-    const tEntry = this.players.get("touch");
+    const tEntry = this.getTouchSessionEntry();
     const touchUsingKeyboard = Boolean(tEntry && this.isTouchPrimarySession && this.activeTouchSessionDevice === "keyboard");
-    const kEntry = this.players.get("keyboard") ?? (touchUsingKeyboard ? tEntry : undefined);
+    const rawKbEntry = this.players.get("keyboard");
+    const kEntry =
+      rawKbEntry && (!rawKbEntry.isTouch || touchUsingKeyboard)
+        ? rawKbEntry
+        : touchUsingKeyboard
+          ? tEntry ?? undefined
+          : undefined;
     const isUnassignedKeyboard = !kEntry && !this.isTouchPrimarySession && this.players.size === 0 && input.isKeyboardActive && !input.isKeyboardSuspended;
     const kCharCheck = kEntry ? kEntry.character : this.baseCharacter;
     if ((kEntry || isUnassignedKeyboard) && !input.isKeyboardSuspended && !input.isKeyboardMenuBlockingInput?.() && !kCharCheck.isDying && !(kCharCheck as any).isAwaitingRespawn) {
@@ -3629,7 +3707,7 @@ export class PlayerManager {
     }
 
     // Always highlight nearest pickable target for mobile touch players + show active selection/gun aim cursors
-    const touchEntry = this.players.get("touch");
+    const touchEntry = this.getTouchSessionEntry();
     if (touchEntry && this.isTouchPrimarySession && this.activeTouchSessionDevice === "touch") {
       const tChar = touchEntry.character;
       const grabCursor = (tChar as any)._touchGrabCursorPos as { x: number; y: number; active: boolean } | undefined;
