@@ -531,7 +531,7 @@ export class TouchControlsBuilderUi {
             </label>
             <label style="display:inline-flex;align-items:center;gap:4px;">
               <span style="color:#94a3b8;">Hold Min (ms):</span>
-              <input id="touch-w-hold-ms" type="number" step="10" min="60" max="1000" class="dev-input" value="${widget.holdMinMs ?? 220}" style="width:52px;font-size:0.66rem;padding:1px 4px;" />
+              <input id="touch-w-hold-ms" type="number" step="10" min="0" max="1000" class="dev-input" value="${widget.holdMinMs ?? 220}" style="width:52px;font-size:0.66rem;padding:1px 4px;" />
             </label>
             <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
               <input id="touch-w-drag-cancel" type="checkbox" ${widget.enableDragCancel !== false ? "checked" : ""} />
@@ -658,7 +658,7 @@ export class TouchControlsBuilderUi {
             </label>
             <label style="display:inline-flex;align-items:center;gap:4px;">
               <span style="color:#94a3b8;">Hold Min (ms):</span>
-              <input id="touch-w-hold-ms" type="number" step="10" min="60" max="1000" class="dev-input" value="${widget.holdMinMs ?? 220}" style="width:52px;font-size:0.66rem;padding:1px 4px;" />
+              <input id="touch-w-hold-ms" type="number" step="10" min="0" max="1000" class="dev-input" value="${widget.holdMinMs ?? 220}" style="width:52px;font-size:0.66rem;padding:1px 4px;" />
             </label>
           </div>
         ` : kind === "trackpad" ? `
@@ -684,7 +684,7 @@ export class TouchControlsBuilderUi {
             </label>
             <label style="display:inline-flex;align-items:center;gap:4px;">
               <span style="color:#94a3b8;">Hold Min (ms):</span>
-              <input id="touch-w-hold-ms" type="number" step="10" min="60" max="1000" class="dev-input" value="${widget.holdMinMs ?? 220}" style="width:52px;font-size:0.66rem;padding:1px 4px;" />
+              <input id="touch-w-hold-ms" type="number" step="10" min="0" max="1000" class="dev-input" value="${widget.holdMinMs ?? 220}" style="width:52px;font-size:0.66rem;padding:1px 4px;" />
             </label>
             <label style="display:inline-flex;align-items:center;gap:4px;" title="Optional: tapping this button toggles Position Lock for joysticks in this Lock Group (e.g. 'aim')">
               <span style="color:#94a3b8;">Lock Group:</span>
@@ -1182,7 +1182,7 @@ export class TouchControlsBuilderUi {
     const holdInput = root.querySelector("#touch-w-hold-ms") as HTMLInputElement | null;
     holdInput?.addEventListener("change", () => {
       const v = Number(holdInput.value);
-      if (Number.isFinite(v)) selected.holdMinMs = Math.max(60, Math.min(1000, v));
+      if (Number.isFinite(v)) selected.holdMinMs = Math.max(0, Math.min(1000, v));
       cb.onMutated(false);
     });
 
