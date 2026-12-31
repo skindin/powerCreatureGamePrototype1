@@ -65,17 +65,25 @@ export class OfflineModeController {
     );
   }
 
+  private getPillMountContainer(): HTMLElement {
+    return (
+      (document.querySelector(".canvas-wrapper") as HTMLElement) ||
+      this.getMountContainer()
+    );
+  }
+
   private bindFullscreenReparenting(): void {
     if (this.fsListenerBound) return;
     this.fsListenerBound = true;
 
     const handleFsChange = () => {
       const mount = this.getMountContainer();
-      if (this.pillEl && this.pillEl.parentElement !== mount) {
-        mount.appendChild(this.pillEl);
-      }
       if (this.toastEl && this.toastEl.parentElement !== mount) {
         mount.appendChild(this.toastEl);
+      }
+      const pillMount = this.getPillMountContainer();
+      if (this.pillEl && this.pillEl.parentElement !== pillMount) {
+        pillMount.appendChild(this.pillEl);
       }
     };
 
@@ -145,6 +153,10 @@ export class OfflineModeController {
 
   public isMultiplayerLocked(): boolean {
     return this.multiplayerLocked;
+  }
+
+  public isPendingUpdateRefresh(): boolean {
+    return this.pendingUpdateRefresh;
   }
 
   public isBootedOffline(): boolean {
@@ -241,7 +253,7 @@ export class OfflineModeController {
         }
       });
       this.pillEl = pill;
-      this.getMountContainer().appendChild(pill);
+      this.getPillMountContainer().appendChild(pill);
     }
 
     this.pillEl.classList.remove("refresh-ready");

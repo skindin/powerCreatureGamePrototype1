@@ -1808,6 +1808,12 @@ async function bootstrap(): Promise<void> {
     const canRespawn = Boolean(
       targetChar && !targetChar.isDying && !(targetChar as any).isAwaitingRespawn
     );
+    const canSwitchToOnline = !offlineModeController.isMultiplayerLocked();
+    const switchToOnlineBlockedReason = canSwitchToOnline
+      ? undefined
+      : offlineModeController.isPendingUpdateRefresh()
+        ? "Back online — refresh to update and enable Online Mode"
+        : "Offline — connect to the internet to play Online Mode";
 
     return {
       currentMode: activeGameMode,
@@ -1818,6 +1824,8 @@ async function bootstrap(): Promise<void> {
       removePlayersBlockedReason,
       canRemoveSelf: Boolean(selfPlayerId && gameLoop.playerManager.players.has(selfPlayerId)),
       canRespawn,
+      canSwitchToOnline,
+      switchToOnlineBlockedReason,
     };
   };
 
@@ -1875,6 +1883,8 @@ async function bootstrap(): Promise<void> {
       canChangeMap: perms.canChangeMap,
       changeMapBlockedReason: perms.changeMapBlockedReason,
       currentMapTitle: perms.currentMapTitle,
+      canSwitchToOnline: perms.canSwitchToOnline,
+      switchToOnlineBlockedReason: perms.switchToOnlineBlockedReason,
       selfPlayerId,
       playerLabel,
       onSwitchMode: (targetMode) => {
@@ -1957,6 +1967,8 @@ async function bootstrap(): Promise<void> {
       canChangeMap: perms.canChangeMap,
       changeMapBlockedReason: perms.changeMapBlockedReason,
       currentMapTitle: perms.currentMapTitle,
+      canSwitchToOnline: perms.canSwitchToOnline,
+      switchToOnlineBlockedReason: perms.switchToOnlineBlockedReason,
       selfPlayerId,
       playerLabel,
       onSwitchMode: (targetMode) => {
@@ -3257,6 +3269,8 @@ async function bootstrap(): Promise<void> {
       canChangeMap: perms.canChangeMap,
       changeMapBlockedReason: perms.changeMapBlockedReason,
       currentMapTitle: perms.currentMapTitle,
+      canSwitchToOnline: perms.canSwitchToOnline,
+      switchToOnlineBlockedReason: perms.switchToOnlineBlockedReason,
       selfPlayerId,
       playerLabel,
       onSwitchMode: (targetMode) => {

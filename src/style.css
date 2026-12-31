@@ -7083,24 +7083,26 @@ html.pwa-standalone #mobile-btn-install-pwa {
 }
 
 .offline-status-pill {
-  position: fixed;
-  top: 54px;
-  right: 14px;
-  z-index: 99985;
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  right: auto;
+  z-index: 60;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 12px;
+  gap: 6px;
+  padding: 3px 10px 3px 8px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.92);
-  border: 1px solid rgba(245, 158, 11, 0.5);
+  background: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(245, 158, 11, 0.52);
   color: #fde68a;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 700;
+  line-height: 1.25;
   letter-spacing: 0.01em;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
   cursor: pointer;
   transition: transform 0.15s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -7143,14 +7145,6 @@ html.pwa-standalone #mobile-btn-install-pwa {
 
 .offline-status-pill.pulse-attention {
   animation: offlinePillPulse 0.32s ease-in-out 2;
-}
-
-:fullscreen .offline-status-pill,
-:-webkit-full-screen .offline-status-pill,
-html.fullscreen-active .offline-status-pill,
-body.fullscreen-active .offline-status-pill {
-  top: max(12px, env(safe-area-inset-top));
-  right: max(12px, env(safe-area-inset-right));
 }
 
 .offline-reconnect-toast {
@@ -7281,13 +7275,6 @@ body.fullscreen-active .offline-reconnect-toast {
 }
 
 @media (max-width: 768px) {
-  .offline-status-pill {
-    top: max(10px, env(safe-area-inset-top));
-    right: max(56px, calc(env(safe-area-inset-right) + 52px));
-    padding: 5px 10px;
-    font-size: 0.7rem;
-  }
-
   .offline-reconnect-toast {
     top: max(10px, env(safe-area-inset-top));
     width: calc(100vw - 20px);
