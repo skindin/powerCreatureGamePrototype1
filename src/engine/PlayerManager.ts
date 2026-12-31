@@ -785,6 +785,29 @@ export class PlayerManager {
     openModal();
   }
 
+  private resetCharacterLifecycleForSpawn(char: Character): void {
+    char.isDying = false;
+    (char as any).isAwaitingCharacterSelect = false;
+    (char as any).isAwaitingRespawn = false;
+    (char as any).isAwaitingInitialServerAdd = false;
+    (char as any).awaitingServerSpawnConfirm = false;
+    char.hasDiedAwaitingNewPickup = false;
+    char.isClimbing = false;
+    char.standingWall = null;
+    char.isInFlight = false;
+    char.knockbackUntilTime = 0;
+    char.velocity.x = 0;
+    char.velocity.y = 0;
+    if (char.hasVerticalVelocity) {
+      char.verticalVelocity = 0;
+    }
+    if (char.rollModule) {
+      char.rollModule.angularVelocity.x = 0;
+      char.rollModule.angularVelocity.y = 0;
+      char.rollModule.angularVelocity.z = 0;
+    }
+  }
+
   public spawnPlayerWithPrefab(
     playerId: string,
     prefabId: string,
@@ -888,6 +911,8 @@ export class PlayerManager {
       const config = serializeCharacter(targetPrefab.archetype, { skipControlSchema: true });
       applyCharacterConfig(char, config);
     }
+    this.resetCharacterLifecycleForSpawn(char);
+    char.resetDynamicValues();
 
     if (preservedServerIdentity) {
       char.serverCharId = preservedServerIdentity.serverCharId;
@@ -1038,6 +1063,9 @@ export class PlayerManager {
       }
       this.arena.syncEntitiesWithWalls([char]);
     }
+    char.resetTransientControlState();
+    this.resetCharacterLifecycleForSpawn(char);
+    char.resetDynamicValues();
 
     this.inputManager.isKeyboardActive = true;
     const entry: PlayerEntry = {
@@ -1076,6 +1104,7 @@ export class PlayerManager {
     const isLastPlayer = this.players.size <= 1;
     if (isLastPlayer) {
       // Don't delete the character! Just remove the keyboard connection
+      this.resetCharacterLifecycleForSpawn(entry.character);
       entry.character.playerId = "";
       this.baseCharacter = entry.character;
     } else {
@@ -1089,7 +1118,15 @@ export class PlayerManager {
 
     this.players.delete("keyboard");
     this.localJoinOrderByPlayerId.delete("keyboard");
-    if (this.touchSessionPlayerId === "keyboard") {
+    if (this.players.size === 0) {
+      this.isTouchPrimarySession = false;
+      this.inputManager.isTouchPrimarySession = false;
+      this.touchSessionPlayerId = null;
+      this.activeTouchSessionDevice = "touch";
+      this.activeTouchSessionGamepadSlot = null;
+      this.touchControlsRuntime.clearAllTouches();
+      this.onTouchUiVisibilityChanged?.(false);
+    } else if (this.touchSessionPlayerId === "keyboard") {
       this.isTouchPrimarySession = false;
       this.inputManager.isTouchPrimarySession = false;
       this.touchSessionPlayerId = null;
@@ -1187,6 +1224,9 @@ export class PlayerManager {
       }
       this.arena.syncEntitiesWithWalls([char]);
     }
+    char.resetTransientControlState();
+    this.resetCharacterLifecycleForSpawn(char);
+    char.resetDynamicValues();
 
     const entry: PlayerEntry = {
       id: key,
@@ -1232,6 +1272,7 @@ export class PlayerManager {
     const isLastPlayer = this.players.size <= 1;
     if (isLastPlayer) {
       // Don't delete the character! Just remove the gamepad connection
+      this.resetCharacterLifecycleForSpawn(entry.character);
       entry.character.playerId = "";
       this.baseCharacter = entry.character;
     } else {
@@ -1245,7 +1286,7 @@ export class PlayerManager {
 
     this.players.delete(key);
     this.localJoinOrderByPlayerId.delete(key);
-    if (this.touchSessionPlayerId === key) {
+    if (this.players.size === 0 || this.touchSessionPlayerId === key) {
       this.isTouchPrimarySession = false;
       this.inputManager.isTouchPrimarySession = false;
       this.touchSessionPlayerId = null;
@@ -1326,6 +1367,9 @@ export class PlayerManager {
 
     // Ensure touch schema widgets/blocks are initialized (defaults to Laser Goat)
     ControlsInspector.getActiveSchema(char);
+    char.resetTransientControlState();
+    this.resetCharacterLifecycleForSpawn(char);
+    char.resetDynamicValues();
 
     this.isTouchPrimarySession = true;
     this.inputManager.isTouchPrimarySession = true;
@@ -1421,18 +1465,19 @@ export class PlayerManager {
     this.touchControlsRuntime.clearAllTouches();
     entry.character.cleanupBeforeRemoval();
     entry.character.resetTransientControlState();
-    entry.character.velocity.x = 0;
-    entry.character.velocity.y = 0;
+    this.resetCharacterLifecycleForSpawn(entry.character);
     entry.character.playerId = "";
     this.baseCharacter = entry.character;
     this.players.delete(removedId);
     this.localJoinOrderByPlayerId.delete(removedId);
-    this.isTouchPrimarySession = false;
-    this.inputManager.isTouchPrimarySession = false;
-    this.touchSessionPlayerId = null;
-    this.activeTouchSessionDevice = "touch";
-    this.activeTouchSessionGamepadSlot = null;
-    this.onTouchUiVisibilityChanged?.(false);
+    if (this.players.size === 0 || this.touchSessionPlayerId === removedId) {
+      this.isTouchPrimarySession = false;
+      this.inputManager.isTouchPrimarySession = false;
+      this.touchSessionPlayerId = null;
+      this.activeTouchSessionDevice = "touch";
+      this.activeTouchSessionGamepadSlot = null;
+      this.onTouchUiVisibilityChanged?.(false);
+    }
     this.syncLocalPlayerSlots();
     this.onPlayersChanged?.();
     this.onPlayerRemoved?.(removedId);
@@ -2618,19 +2663,24 @@ export class PlayerManager {
         char.rollSteerDirection = null;
       }
 
-      char.updateCharacter(
-        dt,
-        { x: pkt.moveX, y: pkt.moveY },
-        pkt.isAiming,
-        aimTarget,
-        this.arena,
-        pkt.isJumpHeld,
-        this.arena.entities,
-        false,
-        (pkt as any).lockedAimPos ?? null,
-        (pkt as any).aimLockDelta ?? 0,
-        pkt.facingAngle !== undefined
-      );
+      (char as any)._isReplayTick = isReplay;
+      try {
+        char.updateCharacter(
+          dt,
+          { x: pkt.moveX, y: pkt.moveY },
+          pkt.isAiming,
+          aimTarget,
+          this.arena,
+          pkt.isJumpHeld,
+          this.arena.entities,
+          false,
+          (pkt as any).lockedAimPos ?? null,
+          (pkt as any).aimLockDelta ?? 0,
+          pkt.facingAngle !== undefined
+        );
+      } finally {
+        (char as any)._isReplayTick = false;
+      }
 
       // Track explicit & distance-breakout grapple disconnections to dispatch priority grapple_release
       const curGrappledNetId = char.grappledTarget

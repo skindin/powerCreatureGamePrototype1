@@ -2388,11 +2388,13 @@ export class TouchControlsRuntime {
             heldMs >= holdMinMs
           ) {
             st.holdBeforeDragActive = true;
-            try {
-              if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-                navigator.vibrate(12);
-              }
-            } catch {}
+            if (holdMinMs > 0) {
+              try {
+                if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+                  navigator.vibrate(12);
+                }
+              } catch {}
+            }
           }
           if (!st.hasDraggedOut && st.rawMag <= cz && heldMs >= holdMinMs) {
             st.isCenterHold = true;

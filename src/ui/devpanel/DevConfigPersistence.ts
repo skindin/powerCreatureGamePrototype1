@@ -1053,7 +1053,10 @@ export class DevConfigPersistence {
 
       c.resetTransientControlState();
       c.isDying = false;
+      (c as any).isAwaitingCharacterSelect = false;
       (c as any).isAwaitingRespawn = false;
+      (c as any).isAwaitingInitialServerAdd = false;
+      (c as any).awaitingServerSpawnConfirm = false;
       c.hasDiedAwaitingNewPickup = false;
       c.velocity = { x: 0, y: 0 };
       c.verticalVelocity = 0;

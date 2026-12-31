@@ -226,6 +226,50 @@ export class VomitCapability {
     return { globRadius, globMass };
   }
 
+  public static isAutoBarfBall(char: Character, obj: GameObject | null | undefined): boolean {
+    return Boolean(obj && ((obj as any)._createdByAutoBarf || (obj.id && obj.id === (char as any)._lastAutoBarfGlobId)));
+  }
+
+  public static resolveAutoBarfTargetEnergy(
+    char: Character,
+    activeBarfObj: GameObject | null,
+    isRisingEdge: boolean,
+    nowMs: number
+  ): number {
+    const maxCap = char.vomitModule ? char.vomitModule.getMaxBallEnergy(char.properties) : 8000;
+    const defaultE = char.vomitModule ? char.vomitModule.energyPerGlobProp.get(char.properties) : 1200;
+
+    if (isRisingEdge) {
+      const priorNormalBallId = (char as any)._normalDepositNewBallId as string | null | undefined;
+      const priorNormalStartMs = Number((char as any)._normalDepositNewBallStartMs ?? -1e9);
+      const savedBeforeNormal = (char as any)._autoBarfTargetEnergyBeforeNormalDeposit;
+      if (
+        activeBarfObj?.consumableModule &&
+        priorNormalBallId &&
+        activeBarfObj.id === priorNormalBallId &&
+        nowMs - priorNormalStartMs <= 180 &&
+        typeof savedBeforeNormal === "number" &&
+        Number.isFinite(savedBeforeNormal)
+      ) {
+        char.autoBarfTargetEnergy = Math.max(80, Math.min(maxCap, savedBeforeNormal));
+        (activeBarfObj as any)._createdByAutoBarf = true;
+        (char as any)._lastAutoBarfGlobId = activeBarfObj.id;
+      } else if (
+        activeBarfObj?.consumableModule &&
+        (!this.isAutoBarfBall(char, activeBarfObj) ||
+          char.autoBarfTargetEnergy === null ||
+          !Number.isFinite(char.autoBarfTargetEnergy))
+      ) {
+        const heldRem = activeBarfObj.consumableModule.getRemainingEnergy(activeBarfObj.properties);
+        char.autoBarfTargetEnergy = Math.max(80, Math.min(maxCap, heldRem));
+      } else if (char.autoBarfTargetEnergy === null || !Number.isFinite(char.autoBarfTargetEnergy)) {
+        char.autoBarfTargetEnergy = Math.max(80, Math.min(maxCap, defaultE || 1200));
+      }
+    }
+
+    return Math.max(80, Math.min(maxCap, char.autoBarfTargetEnergy ?? defaultE ?? 1200));
+  }
+
   public static getAutoBarfPreviewSpec(char: Character, arena: Arena): AutoBarfPreviewSpec | null {
     if (!this.canDepositIntoMouth(char)) return null;
     const mod = char.vomitModule;
@@ -320,6 +364,10 @@ export class VomitCapability {
       : maxBallCap;
     const effectiveRate = Math.max(100, Number.isFinite(rateWatts) && rateWatts > 0 ? rateWatts : 3500);
     const stepJoules = effectiveRate * dt;
+    const hasTargetCap = typeof targetCapEnergy === "number" && Number.isFinite(targetCapEnergy) && targetCapEnergy > 0;
+    const isAutoBarfDeposit = Boolean((char as any)._isAutoBarfActive) || hasTargetCap;
+    const isReplayTick = Boolean((char as any)._isReplayTick);
+    const isAutoFillDrop = Boolean((char as any)._isVomitAutoFillDropActive);
 
     // Case 1: Empty-handed -> create a new barf ball directly in the character's mouth
     if (!char.heldObject && !char.grappledTarget) {
@@ -409,9 +457,16 @@ export class VomitCapability {
       char.heldObject = glob;
       (char as any)._heldAttachedAtMs = performance.now();
       char.hasDiedAwaitingNewPickup = false;
-      (glob as any)._createdByAutoBarf = Boolean((char as any)._isAutoBarfActive);
-      if (!(char as any)._isAutoBarfActive) {
-        char.autoBarfTargetEnergy = initialEnergy;
+      (glob as any)._createdByAutoBarf = isAutoBarfDeposit;
+      if (isAutoBarfDeposit) {
+        (char as any)._lastAutoBarfGlobId = glob.id;
+      } else if (!isReplayTick) {
+        (char as any)._autoBarfTargetEnergyBeforeNormalDeposit = char.autoBarfTargetEnergy;
+        (char as any)._normalDepositNewBallStartMs = performance.now();
+        (char as any)._normalDepositNewBallId = glob.id;
+        if (!isAutoFillDrop || char.autoBarfTargetEnergy === null || !Number.isFinite(char.autoBarfTargetEnergy)) {
+          char.autoBarfTargetEnergy = Math.min(maxBallCap, Math.max(80, initialEnergy));
+        }
       }
       char.onBarfBallCreated?.(glob, initialEnergy, effectiveRate);
 
@@ -426,9 +481,19 @@ export class VomitCapability {
     const curBallEnergy = Math.max(0, cons.getRemainingEnergy(glob.properties));
     const effectiveCap = Math.max(maxBallCap, curBallEnergy);
     cons.setEnergyEffect(effectiveCap, curBallEnergy, undefined, glob.properties);
-    if (!(char as any)._isAutoBarfActive) {
+    if (isAutoBarfDeposit) {
+      (glob as any)._createdByAutoBarf = true;
+      (char as any)._lastAutoBarfGlobId = glob.id;
+    } else {
       (glob as any)._createdByAutoBarf = false;
-      char.autoBarfTargetEnergy = Math.min(maxBallCap, Math.max(80, curBallEnergy));
+      if ((char as any)._lastAutoBarfGlobId === glob.id) {
+        (char as any)._lastAutoBarfGlobId = null;
+      }
+      if (!isReplayTick) {
+        if (!isAutoFillDrop || curBallEnergy >= (char.autoBarfTargetEnergy ?? 0)) {
+          char.autoBarfTargetEnergy = Math.min(maxBallCap, Math.max(80, curBallEnergy));
+        }
+      }
     }
     const headroom = Math.max(0, effectiveMaxCap - curBallEnergy);
     if (headroom <= 0.001) {
@@ -463,8 +528,10 @@ export class VomitCapability {
     const effectiveTotalEnergy = Math.max(maxBallCap, newBallEnergy);
     cons.setEnergyEffect(effectiveTotalEnergy, newBallEnergy, undefined, glob.properties);
     cons.isConsumed = false;
-    if (!(char as any)._isAutoBarfActive) {
-      char.autoBarfTargetEnergy = newBallEnergy;
+    if (!isAutoBarfDeposit && !isReplayTick) {
+      if (!isAutoFillDrop || newBallEnergy >= (char.autoBarfTargetEnergy ?? 0)) {
+        char.autoBarfTargetEnergy = Math.min(maxBallCap, Math.max(80, newBallEnergy));
+      }
     }
 
     const { globRadius, globMass } = this.computeGlobPhysicalSize(char, newBallEnergy);
@@ -1215,7 +1282,12 @@ export class VomitCapability {
     // If staged with trajectory preview, use the exact solved ballistic launch velocity and origin!
     const kbmVomitBlk = char.controlSchema?.keyboardMouse?.blocks?.find((b) => b.type === "vomit" && b.enabled) as VomitControlBlock | undefined;
     const gpVomitBlk = char.controlSchema?.gamepad?.blocks?.find((b) => b.type === "vomit" && b.enabled) as VomitControlBlock | undefined;
-    const activeVomitBlk = (char as any)._lastControlDevice === "gamepad" ? (gpVomitBlk || kbmVomitBlk) : (kbmVomitBlk || gpVomitBlk);
+    const touchVomitBlk = char.controlSchema?.touch?.blocks?.find((b) => b.type === "vomit" && b.enabled) as VomitControlBlock | undefined;
+    const activeVomitBlk = (char as any)._lastControlDevice === "touch"
+      ? (touchVomitBlk || kbmVomitBlk)
+      : (char as any)._lastControlDevice === "gamepad"
+        ? (gpVomitBlk || kbmVomitBlk)
+        : (kbmVomitBlk || gpVomitBlk);
     const useHorizontalDirection = activeVomitBlk?.arcStrategy === "horizontalDirection";
     const useShortestFastest = activeVomitBlk?.arcStrategy === "shortestFastest";
 
