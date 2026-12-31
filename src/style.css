@@ -1198,12 +1198,28 @@ body.edit-mode #game-canvas {
   cursor: crosshair;
 }
 
-/* Persistent Top-Left Ping HUD */
-.persistent-ping-hud {
+/* Unified Top-Right Status HUD (Offline/No Internet, Ping, and FPS share one flex row) */
+.canvas-status-hud {
   position: absolute;
   top: 14px;
-  left: 14px;
+  right: 14px;
   z-index: 60;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: calc(100% - 28px);
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Ping HUD Pill (inside #canvas-status-hud flex container) */
+.persistent-ping-hud {
+  position: static;
+  order: 2;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -1220,6 +1236,7 @@ body.edit-mode #game-canvas {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5), 0 0 8px rgba(34, 197, 94, 0.15);
   pointer-events: none;
   user-select: none;
+  white-space: nowrap;
   transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
@@ -1239,6 +1256,49 @@ body.edit-mode #game-canvas {
 }
 
 .persistent-ping-hud.quality-critical {
+  border-color: rgba(239, 68, 68, 0.85);
+  color: #ef4444;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55), 0 0 14px rgba(239, 68, 68, 0.4);
+}
+
+/* FPS HUD Pill (inside #canvas-status-hud flex container) */
+.persistent-fps-hud {
+  position: static;
+  order: 3;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(15, 23, 42, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 999px;
+  padding: 3px 9px 3px 7px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #22c55e;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5), 0 0 8px rgba(34, 197, 94, 0.15);
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.persistent-fps-hud .fps-icon {
+  font-size: 0.78rem;
+  line-height: 1;
+}
+
+.persistent-fps-hud.quality-poor {
+  border-color: rgba(245, 158, 11, 0.7);
+  color: #f59e0b;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5), 0 0 10px rgba(245, 158, 11, 0.28);
+}
+
+.persistent-fps-hud.quality-critical {
   border-color: rgba(239, 68, 68, 0.85);
   color: #ef4444;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55), 0 0 14px rgba(239, 68, 68, 0.4);
@@ -1333,7 +1393,7 @@ body.edit-mode #game-canvas {
 /* Online Top-Left Kills Leaderboard HUD (Top 10 players) */
 .online-leaderboard-hud {
   position: absolute;
-  top: 44px;
+  top: 14px;
   left: 14px;
   z-index: 55;
   min-width: 185px;
@@ -7083,11 +7143,10 @@ html.pwa-standalone #mobile-btn-install-pwa {
 }
 
 .offline-status-pill {
-  position: absolute;
-  top: 14px;
-  left: 14px;
-  right: auto;
-  z-index: 60;
+  position: static;
+  order: 1;
+  flex-shrink: 0;
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -7104,6 +7163,7 @@ html.pwa-standalone #mobile-btn-install-pwa {
   -webkit-backdrop-filter: blur(8px);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
   cursor: pointer;
+  white-space: nowrap;
   transition: transform 0.15s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -7913,4 +7973,41 @@ html.mobile-touch-active #header-volume-popover {
 
 .cqm-vol-pct.is-muted {
   color: #fda4af;
+}
+
+/* Safe top-right offsets for unified status HUD in mobile, fullscreen & PWA modes */
+@media (pointer: coarse) and (orientation: landscape),
+(max-height: 600px) and (orientation: landscape),
+(max-width: 1000px) and (max-height: 600px),
+(max-height: 520px) {
+  .canvas-status-hud {
+    top: max(16px, calc(env(safe-area-inset-top) + 6px));
+    right: max(186px, calc(env(safe-area-inset-right) + 182px));
+    max-width: calc(100% - 200px);
+  }
+}
+
+@media (max-width: 540px) {
+  .canvas-status-hud {
+    right: max(122px, calc(env(safe-area-inset-right) + 118px));
+    max-width: calc(100% - 134px);
+  }
+}
+
+:fullscreen .canvas-status-hud,
+:-webkit-full-screen .canvas-status-hud,
+html.fullscreen-active .canvas-status-hud,
+body.fullscreen-active .canvas-status-hud,
+html.pwa-standalone .canvas-status-hud {
+  top: max(16px, calc(env(safe-area-inset-top) + 6px));
+  right: max(68px, calc(env(safe-area-inset-right) + 64px));
+  max-width: calc(100% - 84px);
+}
+
+@media (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui) {
+  .canvas-status-hud {
+    top: max(16px, calc(env(safe-area-inset-top) + 6px));
+    right: max(68px, calc(env(safe-area-inset-right) + 64px));
+    max-width: calc(100% - 84px);
+  }
 }

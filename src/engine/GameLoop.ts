@@ -137,6 +137,7 @@ export class GameLoop {
   public deletedConsumableIds = new Set<string>();
   public energyHud?: { update: (deltaSeconds?: number) => void };
   public onTouchFrame?: () => void;
+  public onFrameRendered?: (nowMs: number) => void;
 
   public get isSplitScreen(): boolean {
     return this.playerManager.players.size >= 2;
@@ -729,6 +730,7 @@ export class GameLoop {
     }
 
     this.renderFrame(deltaSeconds);
+    this.onFrameRendered?.(currentTime);
     if (currentTime - this.lastInspectorUpdateMs >= 100) {
       this.lastInspectorUpdateMs = currentTime;
       const panelContainer = (this.devPanel as any)?.container as HTMLElement | undefined;

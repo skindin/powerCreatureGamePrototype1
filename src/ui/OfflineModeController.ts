@@ -67,6 +67,7 @@ export class OfflineModeController {
 
   private getPillMountContainer(): HTMLElement {
     return (
+      document.getElementById("canvas-status-hud") ||
       (document.querySelector(".canvas-wrapper") as HTMLElement) ||
       this.getMountContainer()
     );

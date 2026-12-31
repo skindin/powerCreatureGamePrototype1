@@ -50,6 +50,7 @@ import {
 import { CharacterSelectModal } from "./ui/CharacterSelectModal.js";
 import { ControlMapOverlay } from "./ui/ControlMapOverlay.js";
 import { HeaderAudioControls } from "./ui/HeaderAudioControls.js";
+import { FpsHud } from "./ui/FpsHud.js";
 import { musicMixer } from "./audio/MusicMixer.js";
 import { registerViewportLayoutGameLoop } from "./ui/ViewportLayout.js";
 import { ClientActionDispatcher } from "./network/ClientActionDispatcher.js";
@@ -727,6 +728,8 @@ async function bootstrap(): Promise<void> {
     touchControlsOverlay.setVisible(visible);
     refreshJoinBanner?.();
   };
+  const fpsHud = new FpsHud();
+  gameLoop.onFrameRendered = (nowMs) => fpsHud.recordFrame(nowMs);
   gameLoop.onTouchFrame = () => {
     if (!touchControlsOverlay.isVisible()) return;
     const tChar = gameLoop.playerManager.getTouchSessionEntry()?.character ?? null;
