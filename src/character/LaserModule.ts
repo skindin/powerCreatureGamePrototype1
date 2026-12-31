@@ -4,7 +4,7 @@ import type { Character } from "./Character.js";
 import type { Arena, Wall } from "../engine/Arena.js";
 import type { GameObject } from "../engine/GameObject.js";
 import { ElevationRaycaster } from "../engine/physics/ElevationRaycaster.js";
-import { getCanonicalEntityId } from "../engine/KillAttribution.js";
+import { getCanonicalEntityId, recordHostileImpulse } from "../engine/KillAttribution.js";
 
 export interface LaserModuleOptions {
   damageRate?: number;
@@ -23,6 +23,13 @@ export interface LaserHitResult {
   hitWall: Wall | null;
   hitEntities: GameObject[];
   isBlockedByWall: boolean;
+}
+
+export interface LaserRecoilHit {
+  entity: GameObject;
+  enterDist: number;
+  along: number;
+  absorbedFraction: number;
 }
 
 /**
@@ -287,6 +294,112 @@ export class LaserModule {
   }
 
   /**
+   * Computes front-to-back beam cross-section occlusion so closer entities subtract
+   * their blocked portion of the laser's width from entities behind them.
+   * Returned fractions sum to at most 1.0 (exact Newton's 3rd law recoil conservation).
+   */
+  public static computeBeamRecoilHits(
+    start: { x: number; y: number; z: number },
+    beamDirX: number,
+    beamDirY: number,
+    thickness: number,
+    hitEntities: GameObject[]
+  ): LaserRecoilHit[] {
+    const safeThickness = Math.max(0.05, thickness);
+    const halfW = safeThickness * 0.5;
+    const perpX = -beamDirY;
+    const perpY = beamDirX;
+
+    const spans: Array<{
+      entity: GameObject;
+      enterDist: number;
+      along: number;
+      lo: number;
+      hi: number;
+    }> = [];
+
+    for (const ent of hitEntities) {
+      if (!ent.hasCollider || ent.isHeld || (ent as any).isDying) continue;
+
+      const entRadius = ent.colliderRadius > 0 ? ent.colliderRadius : (ent.colliderModule?.radius ?? 0.35);
+      const pDx = ent.position.x - start.x;
+      const pDy = ent.position.y - start.y;
+      const pDz = (ent.position.z ?? 0) - start.z;
+
+      const along = pDx * beamDirX + pDy * beamDirY;
+      const clampedDz = Math.max(-halfW, Math.min(halfW, pDz));
+      const deltaZ = pDz - clampedDz;
+      const rHSq = entRadius * entRadius - deltaZ * deltaZ;
+      if (rHSq <= 1e-8) continue;
+
+      const rH = Math.sqrt(rHSq);
+      if (along + rH <= 1e-4) continue;
+
+      const perp = pDx * perpX + pDy * perpY;
+      const lo = perp - rH;
+      const hi = perp + rH;
+      if (hi <= -halfW || lo >= halfW) continue;
+
+      spans.push({
+        entity: ent,
+        enterDist: along - rH,
+        along,
+        lo,
+        hi,
+      });
+    }
+
+    spans.sort((a, b) => {
+      if (Math.abs(a.enterDist - b.enterDist) > 1e-6) return a.enterDist - b.enterDist;
+      if (Math.abs(a.along - b.along) > 1e-6) return a.along - b.along;
+      return (a.entity.id || "").localeCompare(b.entity.id || "");
+    });
+
+    let remainingIntervals: Array<[number, number]> = [[-halfW, halfW]];
+    const results: LaserRecoilHit[] = [];
+
+    for (const span of spans) {
+      if (remainingIntervals.length === 0) break;
+
+      let capturedWidth = 0;
+      const nextIntervals: Array<[number, number]> = [];
+
+      for (const [intLo, intHi] of remainingIntervals) {
+        if (span.hi <= intLo || span.lo >= intHi) {
+          nextIntervals.push([intLo, intHi]);
+          continue;
+        }
+
+        const ovLo = Math.max(intLo, span.lo);
+        const ovHi = Math.min(intHi, span.hi);
+        if (ovHi > ovLo) {
+          capturedWidth += ovHi - ovLo;
+        }
+
+        if (ovLo - intLo > 1e-6) {
+          nextIntervals.push([intLo, ovLo]);
+        }
+        if (intHi - ovHi > 1e-6) {
+          nextIntervals.push([ovHi, intHi]);
+        }
+      }
+
+      remainingIntervals = nextIntervals;
+      const absorbedFraction = Math.max(0, Math.min(1, capturedWidth / safeThickness));
+      if (absorbedFraction > 1e-6) {
+        results.push({
+          entity: span.entity,
+          enterDist: span.enterDist,
+          along: span.along,
+          absorbedFraction,
+        });
+      }
+    }
+
+    return results;
+  }
+
+  /**
    * Per-frame update for LaserModule.
    * @param powerFraction Degree of trigger pull (0.0 to 1.0) scaling laser wattage and damage rate
    */
@@ -456,9 +569,34 @@ export class LaserModule {
       const list = candidateEntities ?? arena.entities ?? [];
       this.hitEntities = this.findIntersectingEntities(this.startPoint, this.currentEndpoint, thickness, list, character);
 
+      const shooterId = getCanonicalEntityId(character);
+
+      // 2b. Apply forward recoil to hit entities, front-to-back with beam width subtraction
+      if (kickbackForce > 0.0001 && this.hitEntities.length > 0) {
+        const recoilHits = LaserModule.computeBeamRecoilHits(
+          this.startPoint,
+          beamDirX,
+          beamDirY,
+          thickness,
+          this.hitEntities
+        );
+        for (const hit of recoilHits) {
+          const ent = hit.entity;
+          if (ent.isImmovable || ent.isHeld || !ent.hasRigidbody || !ent.hasMass) continue;
+          const targetForce = kickbackForce * hit.absorbedFraction;
+          const targetMass = Math.max(0.2, ent.mass);
+          const targetDv = (targetForce * dt) / targetMass;
+          ent.velocity.x += beamDirX * targetDv;
+          ent.velocity.y += beamDirY * targetDv;
+          if (typeof (ent as any).wakeUp === "function") {
+            (ent as any).wakeUp();
+          }
+          recordHostileImpulse(ent, shooterId);
+        }
+      }
+
       // 3. Apply continuous damage to pierced entities
       const damageTick = effectiveDamageRate * dt;
-      const shooterId = getCanonicalEntityId(character);
       for (const ent of this.hitEntities) {
         if (ent.isCharacter) {
           const targetChar = ent as Character;
