@@ -41,6 +41,7 @@ const MIME_TYPES = {
   '.wasm': 'application/wasm',
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
+  '.webmanifest': 'application/manifest+json',
 };
 
 function sendFile(res, filePath, statusCode = 200) {

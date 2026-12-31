@@ -15,6 +15,7 @@ import { OnlineHudController } from "./network/OnlineHudController.js";
 import type { LeaderboardEntry } from "./network/RelayClient.js";
 import { OnlineUsernamePrompt } from "./ui/OnlineUsernamePrompt.js";
 import { DeployNotifier } from "./ui/DeployNotifier.js";
+import { PwaInstallPrompt } from "./ui/PwaInstallPrompt.js";
 import { EnergyHud } from "./ui/EnergyHud.js";
 import { TouchControlsOverlay } from "./ui/touch/TouchControlsOverlay.js";
 import QRCode from "qrcode";
@@ -69,6 +70,9 @@ if ((import.meta as any).hot) {
 }
 
 async function bootstrap(): Promise<void> {
+  // Instantiate immediately so early beforeinstallprompt events are never missed
+  new PwaInstallPrompt();
+
   const canvas = document.getElementById("game-canvas") as HTMLCanvasElement;
   const devContainer = document.getElementById("dev-sidebar") as HTMLElement;
 
@@ -626,14 +630,21 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  // Register PWA Service Worker for offline play on explicit tunnel, unregister on cloud/dev for live updates
+  // Register PWA Service Worker on public tunnels and production hosts; unregister on local dev for live updates
   if ("serviceWorker" in navigator) {
-    if (window.location.hostname.includes("loca.lt")) {
+    const isLocalHost =
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1" ||
+      window.location.hostname === "[::1]";
+    const shouldRegisterSw =
+      window.location.hostname.includes("loca.lt") ||
+      (!(import.meta as any).env?.DEV && !isLocalHost);
+    if (shouldRegisterSw) {
       navigator.serviceWorker.register("/sw.js").catch((err) => {
         console.warn("PWA ServiceWorker registration notice:", err);
       });
     } else {
-      // On dev / cloud run preview / localhost: unregister service workers so changes and styles are always 100% live
+      // On dev / localhost: unregister service workers so changes and styles are always 100% live
       navigator.serviceWorker.getRegistrations().then((registrations) => {
         for (const registration of registrations) {
           registration.unregister();
