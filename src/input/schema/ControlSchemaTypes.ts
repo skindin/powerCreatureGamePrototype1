@@ -1353,7 +1353,6 @@ export interface ControlExecutionContext {
   heldItemIsEdible: boolean;
   heldItemHasPrimaryAbility?: boolean;
   targetInReach: GameObject | null;
-  consumeTargetInReach?: GameObject | null;
   stagedAction: string | null;
   stagedActions?: Record<string, string>;
   getStage?: (group?: string) => string;

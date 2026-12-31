@@ -3225,7 +3225,7 @@ export class ModularBlockEvaluator {
       }
       return ent.id ?? null;
     };
-    let grabTargetObjectId = getNetEntityId(execCtx.targetInReach);
+    const grabTargetObjectId = getNetEntityId(execCtx.targetInReach);
 
     // Shared directional key evaluator (WASD / D-Pad) for locomotion and flight blocks
     const evalDirectionalMoveKeys = (
@@ -7330,12 +7330,7 @@ export class ModularBlockEvaluator {
             b.consume?.code ? b.consume : b.pickupAndConsume;
           const consumeCodePre = effectiveConsumeSlotPre?.code ?? null;
           const allowPickupWhenEmptyPre = b.pickupAndConsumeWhenEmpty !== false;
-          const targetInReachPre =
-            execCtx.consumeTargetInReach !== undefined
-              ? execCtx.consumeTargetInReach
-              : (execCtx.targetInReach && ConsumeModule.needsConsumable(char, execCtx.targetInReach)
-                ? execCtx.targetInReach
-                : null);
+          const targetInReachPre = execCtx.targetInReach;
           const isTargetEdibleForCharPre = Boolean(
             targetInReachPre &&
             char.consumeModule &&
@@ -7680,8 +7675,7 @@ export class ModularBlockEvaluator {
           const isConsumeJustReleased = !isConsumeActive && wasConsumeActive;
 
           const triggerEatGrab = (isHoldChain: boolean): boolean => {
-            const eatTargetId = getNetEntityId(targetInReach);
-            if (!eatTargetId || !isTargetEdibleForChar || !targetInReach || !ConsumeModule.needsConsumable(char, targetInReach)) return false;
+            if (!grabTargetObjectId || !isTargetEdibleForChar || !targetInReach || !ConsumeModule.needsConsumable(char, targetInReach)) return false;
             const canEmptyGrab =
               isHandEmptyForEatGrab &&
               (isHoldChain
@@ -7690,7 +7684,7 @@ export class ModularBlockEvaluator {
             const canSwapGrab = canSwapNonFoodForEatGrab;
             if (!canEmptyGrab && !canSwapGrab) return false;
 
-            const targetNetId = eatTargetId;
+            const targetNetId = grabTargetObjectId;
             const pendingSentAt = Number((char as any)._consumePendingGrabSentAt ?? 0);
             if (
               (char as any)._pendingConsumeAfterGrab &&
@@ -7700,7 +7694,6 @@ export class ModularBlockEvaluator {
               return false;
             }
 
-            grabTargetObjectId = eatTargetId;
             if (canSwapGrab) {
               isSwap = true;
               (char as any)._isConsumeToggledOn = false;
