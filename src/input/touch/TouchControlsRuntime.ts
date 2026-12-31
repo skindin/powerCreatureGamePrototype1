@@ -838,13 +838,9 @@ export class TouchControlsRuntime {
     st.ringVectors.clear();
     if (kind === "switch") {
       if ((widget.switchNotches ?? 2) >= 3) {
-        const startInButtonMode = widget.switchAppearance !== "full" && st.switchNotch === 0;
-        if (startInButtonMode) {
-          st.switchDragActive = false;
-          st.switchVisualNotch = 0;
-        } else {
-          st.switchDragActive = true;
-        }
+        st.switchOnAtTouchStart = st.switchNotch > 0;
+        st.switchDragActive = false;
+        st.switchVisualNotch = st.switchNotch;
       } else {
         st.switchOnAtTouchStart = st.switchOn;
         st.switchDragActive = false;
@@ -925,9 +921,19 @@ export class TouchControlsRuntime {
       } else if (kind === "switch") {
         if ((widget?.switchNotches ?? 2) >= 3) {
           if (!st.switchDragActive) {
-            st.switchNotch = 0;
-            st.switchVisualNotch = 0;
-            st.switchOn = false;
+            if (st.switchOnAtTouchStart && heldMs < tapMaxMs) {
+              st.switchNotch = 0;
+              st.switchVisualNotch = 0;
+              st.switchOn = false;
+              this.pendingPulseCodes.add(`Touch:${st.id}:tap`);
+            } else if (!st.switchOnAtTouchStart) {
+              st.switchNotch = 0;
+              st.switchVisualNotch = 0;
+              st.switchOn = false;
+            } else {
+              st.switchVisualNotch = st.switchNotch;
+              st.switchOn = st.switchNotch > 0;
+            }
           } else {
             st.switchVisualNotch = st.switchNotch;
             st.switchOn = st.switchNotch > 0;
@@ -1606,16 +1612,25 @@ export class TouchControlsRuntime {
         const halfSpanPx = Math.max(38, radiusPx * Math.max(1.1, trackMult - 1.0) * 0.92);
         const totalSpanPx = halfSpanPx * 2;
         if (!st.switchDragActive) {
-          const progressPx = isHorizontal ? localX - st.startPxX : st.startPxY - localY;
           const dragStartPx = Math.max(10, radiusPx * 0.25);
-          if (progressPx >= dragStartPx) {
-            st.switchDragActive = true;
-            st.switchNotch = 0;
-            st.switchOn = false;
+          if (!st.switchOnAtTouchStart) {
+            const progressPx = isHorizontal ? localX - st.startPxX : st.startPxY - localY;
+            if (progressPx >= dragStartPx) {
+              st.switchDragActive = true;
+              st.switchNotch = 0;
+              st.switchOn = false;
+            } else {
+              st.thumbPxX = st.basePxX;
+              st.thumbPxY = st.basePxY;
+              return;
+            }
           } else {
-            st.thumbPxX = st.basePxX;
-            st.thumbPxY = st.basePxY;
-            return;
+            const axisDelta = isHorizontal ? localX - st.startPxX : localY - st.startPxY;
+            if (Math.abs(axisDelta) >= dragStartPx) {
+              st.switchDragActive = true;
+            } else {
+              return;
+            }
           }
         }
         const rawFrac = isHorizontal
