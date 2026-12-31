@@ -666,7 +666,12 @@ export class ThrowCapability {
 
       const kbmThrowBlk = char.controlSchema?.keyboardMouse?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
       const gpThrowBlk = char.controlSchema?.gamepad?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
-      const throwBlock = ((char as any)._lastControlDevice === "gamepad" ? (gpThrowBlk || kbmThrowBlk) : (kbmThrowBlk || gpThrowBlk));
+      const touchThrowBlk = char.controlSchema?.touch?.blocks?.find((b) => b.type === "throw" && b.enabled) as ThrowControlBlock | undefined;
+      const throwBlock = (char as any)._lastControlDevice === "touch"
+        ? (touchThrowBlk || kbmThrowBlk)
+        : (char as any)._lastControlDevice === "gamepad"
+          ? (gpThrowBlk || kbmThrowBlk)
+          : (kbmThrowBlk || gpThrowBlk);
 
       const virtualBarfObj = {
         hasMass: true,

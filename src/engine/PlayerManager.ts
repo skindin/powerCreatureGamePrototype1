@@ -2618,19 +2618,24 @@ export class PlayerManager {
         char.rollSteerDirection = null;
       }
 
-      char.updateCharacter(
-        dt,
-        { x: pkt.moveX, y: pkt.moveY },
-        pkt.isAiming,
-        aimTarget,
-        this.arena,
-        pkt.isJumpHeld,
-        this.arena.entities,
-        false,
-        (pkt as any).lockedAimPos ?? null,
-        (pkt as any).aimLockDelta ?? 0,
-        pkt.facingAngle !== undefined
-      );
+      (char as any)._isReplayTick = isReplay;
+      try {
+        char.updateCharacter(
+          dt,
+          { x: pkt.moveX, y: pkt.moveY },
+          pkt.isAiming,
+          aimTarget,
+          this.arena,
+          pkt.isJumpHeld,
+          this.arena.entities,
+          false,
+          (pkt as any).lockedAimPos ?? null,
+          (pkt as any).aimLockDelta ?? 0,
+          pkt.facingAngle !== undefined
+        );
+      } finally {
+        (char as any)._isReplayTick = false;
+      }
 
       // Track explicit & distance-breakout grapple disconnections to dispatch priority grapple_release
       const curGrappledNetId = char.grappledTarget

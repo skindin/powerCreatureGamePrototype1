@@ -2042,6 +2042,47 @@ export class ModularBlockEvaluator {
       return false;
     };
     const autoBarfSlotPreEval = vomitBlock?.autoBarfTrigger;
+    const computeAutoBarfStandby = (
+      vomitBlk: VomitControlBlock | undefined,
+      autoSlot: BlockInputSlot | undefined,
+      opts: {
+        isVomitDepositingNow: boolean;
+        isTouchAutoFillDropHeldNow: boolean;
+        isAutoBarfDownNow: boolean;
+      }
+    ): boolean => {
+      if (
+        !vomitBlk?.enabled ||
+        (vomitBlk.mode || "depositInMouth") !== "depositInMouth" ||
+        !autoSlot?.code ||
+        !isSlotStageSatisfied(autoSlot) ||
+        isLaserAiming ||
+        isLaserFiring ||
+        isVomitAiming ||
+        opts.isVomitDepositingNow ||
+        opts.isTouchAutoFillDropHeldNow ||
+        Boolean(vomitBlk.autoDropAtFullSizeOnDropHold && isItemDropSlotHeldPre) ||
+        char.telekineticTarget ||
+        char.grappledTarget ||
+        !VomitCapability.canDepositIntoMouth(char) ||
+        !char.throwModule?.enabled ||
+        !char.hasStrength
+      ) {
+        return false;
+      }
+      if (execCtx.touchStates && vomitBlk.touchAimVectorCode && vomitBlk.touchAimVectorCode.startsWith("Touch:")) {
+        const touchWid = vomitBlk.touchAimVectorCode.split(":")[1];
+        return Boolean(
+          touchWid &&
+          execCtx.touchStates.isWidgetTouching(touchWid) &&
+          execCtx.touchStates.hasWidgetDraggedOut(touchWid)
+        );
+      }
+      if (execCtx.gamepadStates) {
+        return !char.heldObject && opts.isAutoBarfDownNow;
+      }
+      return autoSlot.inputMode === "staged";
+    };
     const isAutoBarfPreEval = Boolean(
       vomitBlock?.enabled &&
       autoBarfSlotPreEval?.code &&
@@ -2054,23 +2095,16 @@ export class ModularBlockEvaluator {
       (!autoBarfSlotPreEval.gateButtons?.length ||
         autoBarfSlotPreEval.gateButtons.every((g) => !g || isAutoBarfCodeDownPre(g)))
     );
-    const isAutoBarfStandbyPreEval = Boolean(
-      vomitBlock?.enabled &&
-      (vomitBlock.mode || "depositInMouth") === "depositInMouth" &&
-      autoBarfSlotPreEval?.code &&
-      isSlotStageSatisfied(autoBarfSlotPreEval) &&
-      !isLaserAiming &&
-      !isLaserFiring &&
-      !isVomitAiming &&
-      !char.telekineticTarget &&
-      !char.grappledTarget &&
-      VomitCapability.canDepositIntoMouth(char) &&
-      char.throwModule?.enabled &&
-      char.hasStrength &&
-      (execCtx.gamepadStates
-        ? (!char.heldObject && isAutoBarfCodeDownPre(autoBarfSlotPreEval.code))
-        : (autoBarfSlotPreEval.inputMode === "staged"))
-    );
+    const isAutoBarfStandbyPreEval = computeAutoBarfStandby(vomitBlock, autoBarfSlotPreEval, {
+      isVomitDepositingNow: false,
+      isTouchAutoFillDropHeldNow: Boolean(
+        execCtx.touchStates &&
+        vomitBlock?.touchAimVectorCode &&
+        vomitBlock.touchAimVectorCode.startsWith("Touch:") &&
+        execCtx.touchStates.isDown(`Touch:${vomitBlock.touchAimVectorCode.split(":")[1]}:switchOn`)
+      ),
+      isAutoBarfDownNow: Boolean(autoBarfSlotPreEval?.code && isAutoBarfCodeDownPre(autoBarfSlotPreEval.code)),
+    });
     const isBlockSlotHeldPre = (slot?: BlockInputSlot | null): boolean => Boolean(
       slot?.code &&
       isSlotStageSatisfied(slot) &&
@@ -5220,10 +5254,16 @@ export class ModularBlockEvaluator {
               execCtx.touchStates.isDown(`Touch:${touchBarfWid}:switchOn`)
             );
 
+            const depSlot = b.depositTrigger?.code
+              ? b.depositTrigger
+              : (b.aimTrigger?.code ? b.aimTrigger : b.chargeTrigger);
+
             if (isAutoBarfHeld && autoBarfSlot) {
               isAutoBarfActive = true;
               isAutoBarfPreview = true;
               (char as any)._isAutoBarfActive = true;
+              (char as any)._isVomitAutoFillDropActive = false;
+              (char as any)._suppressNormalBarfUntilReleaseCode = null;
               if (!char.throwStyleMode) {
                 char.throwStyleMode = throwBlockForPreEval?.defaultThrowStyle || "power";
               }
@@ -5235,7 +5275,6 @@ export class ModularBlockEvaluator {
               char.powerThrowChargeStartTime = null;
               char.isThrowCancelZone = false;
 
-              const maxCap = char.vomitModule ? char.vomitModule.getMaxBallEnergy(char.properties) : 8000;
               const heldBarfObj = char.heldObject && VomitCapability.isVomitBall(char, char.heldObject)
                 ? char.heldObject
                 : null;
@@ -5244,22 +5283,12 @@ export class ModularBlockEvaluator {
                 : null;
               const activeBarfObj = heldBarfObj || grappledBarfObj;
 
-              if (!wasAutoBarfActive) {
-                if (
-                  activeBarfObj?.consumableModule &&
-                  (!(activeBarfObj as any)._createdByAutoBarf ||
-                    char.autoBarfTargetEnergy === null ||
-                    !Number.isFinite(char.autoBarfTargetEnergy))
-                ) {
-                  const heldRem = activeBarfObj.consumableModule.getRemainingEnergy(activeBarfObj.properties);
-                  char.autoBarfTargetEnergy = Math.max(80, Math.min(maxCap, heldRem));
-                } else if (char.autoBarfTargetEnergy === null || !Number.isFinite(char.autoBarfTargetEnergy)) {
-                  const defaultE = char.vomitModule ? char.vomitModule.energyPerGlobProp.get(char.properties) : 1200;
-                  char.autoBarfTargetEnergy = Math.max(80, Math.min(maxCap, defaultE || 1200));
-                }
-              }
-
-              const targetEnergy = Math.max(80, Math.min(maxCap, char.autoBarfTargetEnergy ?? 1200));
+              const targetEnergy = VomitCapability.resolveAutoBarfTargetEnergy(
+                char,
+                activeBarfObj,
+                !wasAutoBarfActive,
+                now
+              );
               const depositRate = typeof b.sizeChargeRate === "number" && b.sizeChargeRate > 0 ? b.sizeChargeRate : 3500;
               const effAimForBarf = getEffectiveAimPos();
               const originObjForBarf = activeBarfObj || char;
@@ -5361,28 +5390,19 @@ export class ModularBlockEvaluator {
                 (char as any)._isAutoBarfActive = false;
                 (char as any)._throwRequiresFreshPress = true;
                 char.powerThrowAimAngle = null;
+                if (depSlot?.code && (isVomitCodeHeld(depSlot.code) || isButtonCodePhysicallyDown(depSlot.code))) {
+                  (char as any)._suppressNormalBarfUntilReleaseCode = depSlot.code;
+                }
               }
 
-              const isAutoBarfStandby = Boolean(
-                autoBarfSlot?.code &&
-                isSlotStageSatisfied(autoBarfSlot) &&
-                !isLaserAiming &&
-                !isLaserFiring &&
-                !isVomitAiming &&
-                !isVomitDepositing &&
-                !isTouchAutoFillDropHeld &&
-                !(b.autoDropAtFullSizeOnDropHold && isItemDropSlotHeldPre) &&
-                !char.telekineticTarget &&
-                !char.grappledTarget &&
-                VomitCapability.canDepositIntoMouth(char) &&
-                char.throwModule?.enabled &&
-                char.hasStrength &&
-                (execCtx.touchStates && touchBarfWid
-                  ? (execCtx.touchStates.isWidgetTouching(touchBarfWid) && execCtx.touchStates.hasWidgetDraggedOut(touchBarfWid))
-                  : execCtx.gamepadStates
-                    ? (!char.heldObject && (isVomitCodeHeld(autoBarfSlot.code) || isButtonCodePhysicallyDown(autoBarfSlot.code)))
-                    : (autoBarfSlot.inputMode === "staged"))
-              );
+              const isAutoBarfStandby = computeAutoBarfStandby(b, autoBarfSlot, {
+                isVomitDepositingNow: isVomitDepositing,
+                isTouchAutoFillDropHeldNow: isTouchAutoFillDropHeld,
+                isAutoBarfDownNow: Boolean(
+                  autoBarfSlot?.code &&
+                  (isVomitCodeHeld(autoBarfSlot.code) || isButtonCodePhysicallyDown(autoBarfSlot.code))
+                ),
+              });
 
               if (isAutoBarfStandby) {
                 const heldBarfObj = char.heldObject && VomitCapability.isVomitBall(char, char.heldObject)
@@ -5400,6 +5420,11 @@ export class ModularBlockEvaluator {
                   char.powerThrowChargeProgress = 1.0;
                 }
                 if (execCtx.touchStates && touchBarfWid && execCtx.arena) {
+                  char.isAutoBarfPreview = true;
+                  char.autoBarfPreviewSpec =
+                    !char.heldObject && !char.grappledTarget && !char.telekineticTarget
+                      ? VomitCapability.getAutoBarfPreviewSpec(char, execCtx.arena)
+                      : null;
                   const previewOrigin = heldBarfObj || char;
                   ThrowCapability.updateTrajectoryPreview(
                     char,
@@ -5425,12 +5450,14 @@ export class ModularBlockEvaluator {
               }
             }
 
-            const depSlot = b.depositTrigger?.code
-              ? b.depositTrigger
-              : (b.aimTrigger?.code ? b.aimTrigger : b.chargeTrigger);
+            const suppressNormalBarfCode = (char as any)._suppressNormalBarfUntilReleaseCode as string | null | undefined;
+            if (suppressNormalBarfCode && !isVomitCodeHeld(suppressNormalBarfCode) && !isButtonCodePhysicallyDown(suppressNormalBarfCode)) {
+              (char as any)._suppressNormalBarfUntilReleaseCode = null;
+            }
             const gatesOk = !depSlot?.gateButtons?.length || depSlot.gateButtons.every((g) => !g || isVomitCodeHeld(g) || isButtonCodePhysicallyDown(g));
             const isDepHeld = Boolean(
               depSlot?.code &&
+              !(char as any)._suppressNormalBarfUntilReleaseCode &&
               isSlotStageSatisfied(depSlot) &&
               !isSlotStageLocked(depSlot) &&
               gatesOk &&
@@ -5441,6 +5468,9 @@ export class ModularBlockEvaluator {
                 isSlotActive(depSlot, "hold", false, b.id, "vomit.deposit") ||
                 isVomitCodeHeld(depSlot.code) ||
                 isButtonCodePhysicallyDown(depSlot.code))
+            );
+            (char as any)._isVomitAutoFillDropActive = Boolean(
+              isDepHeld && b.autoDropAtFullSizeOnDropHold && (isItemDropSlotHeldPre || isTouchAutoFillDropHeld)
             );
             if (isDepHeld && depSlot) {
               if (b.autoDropAtFullSizeOnDropHold && (isItemDropSlotHeldPre || isTouchAutoFillDropHeld)) {
@@ -9441,6 +9471,10 @@ export class ModularBlockEvaluator {
           meleeAimX = char.position.x + meleeAimDirX * 3;
           meleeAimY = char.position.y + meleeAimDirY * 3;
         }
+      }
+      if ((isAutoBarfActive || isAutoBarfPreview) && autoBarfAimAngle !== null) {
+        finalAimPos.x = char.position.x + Math.cos(autoBarfAimAngle) * 6;
+        finalAimPos.y = char.position.y + Math.sin(autoBarfAimAngle) * 6;
       }
     }
 
